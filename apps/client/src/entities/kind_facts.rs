@@ -29,7 +29,8 @@ pub(crate) fn kind_id_filters_on() -> bool {
 /// Whether the crosshair may aim at an entity of this type (`targeting.md` § 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PickRule {
-    /// Never aimed at (non-living types outside the game's list, arrows and tridents).
+    /// Never aimed at (non-living types outside the game's list, arrows and tridents, and the
+    /// ender dragon, whose parts are).
     #[default]
     Never,
     /// Always aimed at (living types, hanging entities, vehicles, a few objects).
@@ -66,11 +67,33 @@ pub enum MotionFamily {
     FishingBobber,
 }
 
+/// What turns the body of a mob type besides the common rule (`entity_render::body_turn` reads
+/// the state of the entity).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum BodyRule {
+    #[default]
+    Common,
+    /// Silverfish, endermite: the body starts every tick on the entity's yaw.
+    FollowsYaw,
+    /// Shulker: nothing turns it.
+    Still,
+    /// Creaking: nothing turns it while it is watched.
+    Creaking,
+    /// Armadillo: nothing turns it while it hides in its shell.
+    Armadillo,
+    /// Camels: nothing turns them while they sit, sit down or stand up.
+    Camel,
+    /// Happy ghast: faces its yaw while it carries somebody.
+    HappyGhast,
+    /// Phantom: the head takes the yaw the body leaves.
+    Phantom,
+}
+
 /// Facts of one entity type, stored in each entity at spawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct KindFacts {
     pub pick: PickRule,
-    /// Aimed-at box inflated by 1 (fireballs, wind charges).
+    /// Aimed-at box inflated by 1: every projectile one can aim at.
     pub pick_radius_one: bool,
     /// The `player` type (remote players).
     pub player: bool,
@@ -95,6 +118,10 @@ pub struct KindFacts {
     pub motion: MotionFamily,
     /// Size, age and render-distance rules (`size_rules.rs`).
     pub size_rules: SizeRules,
+    /// How a mob of this type turns its body.
+    pub body_rule: BodyRule,
+    /// Largest angle between the head and the body of a mob of this type (degrees).
+    pub head_limit: u8,
 }
 
 impl KindFacts {
@@ -104,7 +131,7 @@ impl KindFacts {
         let vehicle_like = name.ends_with("boat") || name.ends_with("raft") || name.ends_with("minecart");
         KindFacts {
             pick: pick_rule(name, living, vehicle_like),
-            pick_radius_one: matches!(name, "fireball" | "wind_charge" | "breeze_wind_charge"),
+            pick_radius_one: matches!(name, "shulker_bullet" | "fireball" | "wind_charge" | "breeze_wind_charge"),
             player: name == "player",
             avatar: matches!(name, "player" | "mannequin"),
             boat_or_raft: name.ends_with("boat") || name.ends_with("raft"),
@@ -117,6 +144,8 @@ impl KindFacts {
             box_cacheable: !matches!(name, "painting" | "shulker" | "polar_bear"),
             motion: motion_family(name),
             size_rules: SizeRules::of(name),
+            body_rule: body_rule(name),
+            head_limit: head_limit(name),
         }
     }
 }
@@ -127,6 +156,8 @@ fn pick_rule(name: &str, living: bool, vehicle_like: bool) -> PickRule {
         "armor_stand" => PickRule::UnlessMarker,
         // Outside the `redirectable_projectile` tag: never aimed at, in flight or stuck.
         "arrow" | "spectral_arrow" | "trident" => PickRule::Never,
+        // Aimed at by its parts only (`dragon_parts`).
+        "ender_dragon" => PickRule::Never,
         // Hanging entities and the few objects the game lets the crosshair hit.
         "painting" | "item_frame" | "glow_item_frame" | "leash_knot" | "end_crystal" | "interaction"
         | "falling_block" | "tnt" | "shulker_bullet" | "fireball" | "wind_charge" | "breeze_wind_charge" => {
@@ -134,6 +165,33 @@ fn pick_rule(name: &str, living: bool, vehicle_like: bool) -> PickRule {
         }
         _ if vehicle_like || living => PickRule::Always,
         _ => PickRule::Never,
+    }
+}
+
+fn body_rule(name: &str) -> BodyRule {
+    match name {
+        "silverfish" | "endermite" => BodyRule::FollowsYaw,
+        "shulker" => BodyRule::Still,
+        "creaking" => BodyRule::Creaking,
+        "armadillo" => BodyRule::Armadillo,
+        "camel" | "camel_husk" => BodyRule::Camel,
+        "happy_ghast" => BodyRule::HappyGhast,
+        "phantom" => BodyRule::Phantom,
+        _ => BodyRule::Common,
+    }
+}
+
+fn head_limit(name: &str) -> u8 {
+    match name {
+        "axolotl" | "dolphin" => 1,
+        "frog" => 5,
+        "goat" => 15,
+        "camel" | "camel_husk" | "breeze" => 30,
+        "armadillo" => 32,
+        "ravager" => 45,
+        "sniffer" => 50,
+        "shulker" => 180,
+        _ => 75,
     }
 }
 

@@ -11,6 +11,7 @@ use rc_commands::suggest::{Builder, Suggestions, Tooltip, fast_suggestions};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::commands::{ArgType, Kind};
 
+use super::cmds_s9a::escape_if_required;
 use crate::server::Server;
 
 impl Server {
@@ -22,6 +23,9 @@ impl Server {
             return;
         }
         let sugg = self.compute_suggestions(text, op);
+        if std::mem::take(&mut self.cmd.suggestions_failed) {
+            return;
+        }
         let units = |chars: usize| text.chars().take(chars).map(char::len_utf16).sum::<usize>() as i32;
         let (start, end) = (units(sugg.start), units(sugg.end));
         let list = sugg
@@ -162,12 +166,17 @@ impl Server {
                 let keys: Vec<String> = self.cmd.storage.keys().cloned().collect();
                 b.suggest_resources(keys);
             }
-            ("time", "timemarker") => {
-                let v: Vec<String> = self.cmd.time_markers.iter().filter(|m| m.show).map(|m| m.id.clone()).collect();
-                b.suggest_resources(v);
-            }
-            ("time", "timeline") => {
-                let v: Vec<String> = self.data.timelines.iter().map(|t| t.name.clone()).collect();
+            // Those of the clock the command is about: `time of <clock>`, or the dimension's.
+            ("time", "timemarker" | "timeline") => {
+                let named = read.iter().find(|(n, _)| n == "clock").map(|(_, v)| super::args::id(v));
+                let own = || self.default_clock_of(&self.player_source().dim).map(str::to_owned);
+                let Some(clock) = named.or_else(own) else { return };
+                let v: Vec<String> = if name == "timeline" {
+                    self.data.timelines.iter().filter(|t| t.clock == clock).map(|t| t.name.clone()).collect()
+                } else {
+                    let shown = self.cmd.time_markers.iter().filter(|m| m.show && m.clock == clock);
+                    shown.map(|m| m.id.clone()).collect()
+                };
                 b.suggest_resources(v);
             }
             ("tick", "rate") => b.suggest_matching(["20"]),
@@ -178,9 +187,22 @@ impl Server {
                     b.suggest_matching(["60s", "1d", "3d"]);
                 }
             }
+            // Packs to enable: those the world's features allow; the others name a chosen pack.
+            ("datapack", "name") if path.iter().any(|p| p == "enable") => {
+                let ids: Vec<String> = self.packs_to_enable().iter().map(|p| escape_if_required(&p.id)).collect();
+                b.suggest_matching(ids);
+            }
+            ("datapack", "name" | "existing") => {
+                b.suggest_matching(self.cmd.packs.selected.iter().map(|id| escape_if_required(id)));
+            }
             ("schedule", "function") if path.iter().any(|p| p == "clear") => {
-                let v = self.cmd.scheduled.names();
-                b.suggest_matching(v);
+                // The game reads each waiting id as an identifier: a tag (`#ns:path`) is none, the
+                // whole request then fails and the client gets no answer.
+                let names = self.cmd.scheduled.names();
+                match names.iter().map(|n| super::schedule::identifier(n)).collect::<Option<Vec<_>>>() {
+                    Some(ids) => b.suggest_resources(ids),
+                    None => self.cmd.suggestions_failed = true,
+                }
             }
             // G3-F06: test instances, the game's own ones shown without their namespace.
             ("test", "tests" | "test") => {

@@ -14,7 +14,7 @@ use crate::player::Stack;
 use crate::server::Server;
 
 /// Keys read in the structure (never kept in the raw compound).
-const SIMULATED: [&str; 26] = [
+const SIMULATED: [&str; 27] = [
     "id",
     "Pos",
     "Motion",
@@ -41,6 +41,7 @@ const SIMULATED: [&str; 26] = [
     "explosion_power",
     "explosion_speed_factor",
     "Enabled",
+    "leash",
 ];
 
 /// Common entity fields kept as is, in the order the game writes them.
@@ -88,8 +89,8 @@ impl Server {
             ("Invulnerable".into(), byte(c.invulnerable)),
             ("PortalCooldown".into(), Nbt::Int(self.portal_cooldown(c.id))),
         ];
-        if let Some(v) = get("invulnerable_time") {
-            f.push(("invulnerable_time".into(), v));
+        if c.invulnerable_time > 0 {
+            f.push(("invulnerable_time".into(), Nbt::Int(c.invulnerable_time)));
         }
         f.push(("UUID".into(), uuid_nbt(c.uuid)));
         for k in COMMON {
@@ -108,8 +109,8 @@ impl Server {
         }
         // The write of the vehicle's own fields: a boat's leash, a minecart's display and flags.
         if c.kind.is_boat() {
-            if let Some(v) = get("leash") {
-                f.push(("leash".into(), v));
+            if let Some(l) = c.leash.as_deref() {
+                f.push(("leash".into(), crate::mobs::leash::written(l)));
             }
         } else {
             if let Some(s) = c.display {
@@ -144,29 +145,12 @@ impl Server {
         }
         // Other fields kept (generator, command block, team…), in the order read.
         for (k, v) in kept {
-            let known = k == "Air"
-                || COMMON.contains(&k.as_str())
-                || BEFORE_UUID.contains(&k.as_str())
-                || (c.kind.is_boat() && k == "leash");
+            let known = k == "Air" || COMMON.contains(&k.as_str()) || BEFORE_UUID.contains(&k.as_str());
             if !known {
                 f.push((k.clone(), v.clone()));
             }
         }
-        let mut passengers: Vec<Nbt> = Vec::new();
-        let mut kept_passengers = c.foreign.iter().peekable();
-        for p in &c.passengers {
-            let Passenger::Mob(pid) = p else { continue };
-            while let Some(k) = kept_passengers.next_if(|k| !k.after.contains(pid)) {
-                passengers.push(k.nbt.clone());
-            }
-            if let Some(o) = self.mob_ref(*pid)
-                && !o.removed
-                && !o.dead
-            {
-                passengers.push(self.save_with_passengers(o));
-            }
-        }
-        passengers.extend(kept_passengers.map(|k| k.nbt.clone()));
+        let passengers = self.passengers_nbt(&c.passengers, &c.foreign);
         if !passengers.is_empty() {
             f.push(("Passengers".into(), Nbt::List(passengers)));
         }
@@ -184,7 +168,7 @@ impl Server {
         c.load(self, e);
         // Portal return delay in progress.
         self.load_portal_cooldown(id, e);
-        // Passengers: simulated mobs adopted, the others kept as NBT.
+        // Passengers: mobs adopted, the others made real once it is in its list (`rides_settle`).
         for p in list(e.get("Passengers")) {
             if p.get("id").and_then(Nbt::as_str).and_then(Kind::from_name).is_some() {
                 self.next_entity += 1;
@@ -193,6 +177,7 @@ impl Server {
                     && let Some(i) = self.mob_index(mid)
                     && let Some(m) = self.mobs.list.get_mut(i)
                 {
+                    crate::mobs::end::shulker::asked_to_ride(m);
                     m.mount.vehicle = Some(c.id);
                     c.passengers.push(Passenger::Mob(mid));
                 }
@@ -200,6 +185,9 @@ impl Server {
                 let after = c.passengers.iter().map(|q| q.id()).collect();
                 c.foreign.push(KeptPassenger { nbt: p.clone(), after });
             }
+        }
+        if !c.foreign.is_empty() {
+            self.rides.arrives(c.id);
         }
         Some(c)
     }
@@ -238,7 +226,7 @@ impl Server {
     /// closing).
     pub(crate) fn carts_into_chunks(&self, by_chunk: &mut BTreeMap<(i32, i32), Vec<Nbt>>) {
         for c in self.carts.list.iter().flatten().filter(|c| !c.removed) {
-            if self.pcart.unloading && self.pcart.vehicle == Some(c.id) {
+            if self.rides.carried(c.id) || self.leaves_under_player(c.id) {
                 continue;
             }
             let ch = ((c.pos[0].floor() as i32) >> 4, (c.pos[2].floor() as i32) >> 4);
@@ -281,7 +269,7 @@ fn write_container(c: &Cart, f: &mut Vec<(String, Nbt)>) {
 }
 
 /// Every passenger of compound `e`, at any depth, placed at `pos`.
-fn place_passengers_at(e: &mut Nbt, pos: [f64; 3]) {
+pub(crate) fn place_passengers_at(e: &mut Nbt, pos: [f64; 3]) {
     let Some(Nbt::List(passengers)) = crate::nbtio::get_mut(e, "Passengers") else { return };
     for p in passengers {
         set(p, "Pos", dbl(pos));
@@ -298,9 +286,7 @@ impl Cart {
         }
         let m = crate::nbtio::motion(e.get("Motion")).unwrap_or_default();
         self.vel = m.map(|v| if v.abs() > 10.0 { 0.0 } else { v });
-        if let Some(Nbt::List(r)) = e.get("Rotation")
-            && let [Nbt::Float(y), Nbt::Float(x)] = r.as_slice()
-        {
+        if let Some([y, x]) = crate::nbtio::f32s::<2>(e.get("Rotation")) {
             self.yaw = y % 360.0;
             self.pitch = (x % 360.0).clamp(-90.0, 90.0);
             self.yaw_o = self.yaw;
@@ -310,14 +296,17 @@ impl Cart {
         self.fire = int(e, "Fire").unwrap_or(0) as i16 as i32;
         self.on_ground = flag(e, "OnGround");
         self.invulnerable = flag(e, "Invulnerable");
+        self.invulnerable_time = int(e, "invulnerable_time").unwrap_or(0) as i32;
         if let Some(u) = crate::nbtio::uuid(e.get("UUID")) {
             self.uuid = u;
         }
         self.silent = flag(e, "Silent");
         self.no_gravity = flag(e, "NoGravity");
-        // The reading of the minecart's own fields (a boat has none but its leash, kept as is, and
-        // its "first tick" flag is that of a new entity).
-        if !self.kind.is_boat() {
+        // The reading of the minecart's own fields (a boat has none but its lead, and its "first
+        // tick" flag is that of a new entity).
+        if self.kind.is_boat() {
+            self.leash = crate::mobs::leash::read(e);
+        } else {
             self.display = e.get("DisplayState").and_then(|d| s.states.state_of(&s.data, d));
             self.display_offset = int(e, "DisplayOffset").map_or_else(|| self.kind.default_offset(), |v| v as i32);
             self.flipped = flag(e, "FlippedRotation");
@@ -352,6 +341,9 @@ impl Cart {
             _ => Vec::new(),
         };
         self.nbt = Nbt::Compound(kept);
+        if self.kind == CKind::Spawner {
+            crate::loot::be::settle_cage(&mut self.nbt);
+        }
         self.sync_hurt();
         self.sync_display();
     }

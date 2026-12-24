@@ -13,20 +13,20 @@ use rc_worldgen::template::BBox;
 use super::far_pieces_tests::{worker_on, world};
 use crate::server::Server;
 
-type Pos = (i32, i32);
+pub(super) type Pos = (i32, i32);
 
 fn distance(a: Pos, b: Pos) -> i32 {
     (a.0 - b.0).abs().max((a.1 - b.1).abs())
 }
 
 /// A spider corridor over exactly two chunks.
-struct TwoChunkCorridor {
-    start: Pos,
-    bbox: BBox,
-    chunks: [Pos; 2],
+pub(super) struct TwoChunkCorridor {
+    pub(super) start: Pos,
+    pub(super) bbox: BBox,
+    pub(super) chunks: [Pos; 2],
     /// Chunk to make full so that one of `chunks` is decorated and not the other (a full chunk
     /// decorates its 3 × 3): one step beyond it, along the corridor.
-    beyond: [Pos; 2],
+    pub(super) beyond: [Pos; 2],
     /// Chunk to make full so that the starting chunk receives its terrain only (two steps away from
     /// it), on the side away from the corridor.
     beside_start: Pos,
@@ -71,7 +71,7 @@ impl TwoChunkCorridor {
 
 /// The first corridor near the origin each of whose two chunks receives a spawner when it is the only one
 /// decorated: the second would receive one more if the first one's was forgotten.
-fn corridor_with_a_spawner_from_either_end(dir: &std::path::Path) -> TwoChunkCorridor {
+pub(super) fn corridor_with_a_spawner_from_either_end(dir: &std::path::Path) -> TwoChunkCorridor {
     let (mut one, _rx1) = worker_on(dir);
     let (mut other, _rx2) = worker_on(dir);
     let dg = one.dg.clone();

@@ -29,12 +29,13 @@ de cette liste.
 
 | Domaine | Où on en est |
 |---|---|
-| Client et monde solo | **jouables** sous Windows et Linux ; sept versions publiées, la dernière est la [v0.0.7](https://github.com/neotoxicfr/rustcraft/releases/latest) |
-| Fidélité au jeu officiel | **132 missions d'audit sur 157** corrigées et intégrées ; il en reste 25, soit environ 170 écarts moyens (visibles mais rares), plus des détails mineurs notés pour plus tard |
+| Client et monde solo | **jouables** sous Windows et Linux ; huit versions publiées, la dernière est la [v0.0.8](https://github.com/neotoxicfr/rustcraft/releases/latest) |
+| Fidélité au jeu officiel | toutes les missions d'audit sont corrigées et intégrées ; il reste des détails mineurs, et les différences trouvées en jouant les mêmes scènes dans les deux jeux ([tools/compare](tools/compare/README.md)) |
 | Optimisation | **133 missions sur 236** de la passe d'optimisation en cours faites, chacune mesurée |
-| Tests | environ **4 500** tests automatiques, dont beaucoup comparés bit à bit avec le jeu officiel |
-| Conversion des anciens mondes | commencée : les données sauvegardées par la 26.2 sont converties en 26.3 à la lecture ; un tronçon sauvegardé par une version plus ancienne n'est jamais écrasé et sa zone reste vide |
-| Narrateur, packs de shaders | prévus, pas commencés |
+| Tests | environ **7 800** tests automatiques, dont beaucoup comparés bit à bit avec le jeu officiel |
+| Conversion des anciens mondes | tous les mondes depuis la 1.2.1 sont mis à niveau en 26.3 comme le fait le jeu ; un monde d'avant la 1.2 est refusé, comme dans le jeu |
+| Narrateur | fait : écrans, discussion, annonces |
+| Shaders et effets d'écran des packs de ressources | faits, terrain compris ; Rustcraft prévient quand il en laisse de côté. Les packs de shaders OptiFine et Iris sont autre chose et ne sont pas pris en charge |
 | Distance de rendu au-delà de 32 chunks, terrain lointain | prévus en options supplémentaires, désactivées par défaut ; pas commencés |
 | macOS | prévu en dernier |
 
@@ -62,19 +63,24 @@ de cette liste.
 
 ### En cours
 
-Encore sur la liste de fidélité (25 missions, environ 170 écarts moyens), par domaine :
-
-- détails du client : caméra, menus, animations des blocs, livres, sons ;
-- cerveaux et comportements des créatures (allay, tatou, breeze, dromadaire…), blocs et redstone ;
-- commandes, menus, invités en réseau local, objets et combat, progrès et statistiques ;
-- quelques détails de la génération du monde et des packs ;
-- le carré de tronçons que le serveur intégré simule autour du joueur, un peu plus petit que celui du jeu ;
-- la conversion des mondes antérieurs à la 26.2, version par version ;
-- shaders core des packs de ressources (après le travail d'optimisation, à trancher).
+- **Comparaison avec le jeu officiel** : les mêmes scènes sont jouées dans les deux, et chaque différence est corrigée ou
+  expliquée. Premiers résultats : 22 montages de redstone sur 23 identiques ; 66 créatures sur 68 identiques sur une
+  scène courte, 43 genres sur 600 ticks.
 
 Faits mais **pas encore comparés systématiquement** au jeu officiel : écoulement des fluides,
 mouvement et collisions des entités, chaîne de dégâts, faim, clics génériques des menus, lignes
 d'attributs des infobulles.
+
+### La suite
+
+1. **Finir les comparaisons** avec le jeu officiel et corriger ce qu'elles trouvent.
+2. **Vitesse** : une passe d'optimisation complète, sans changer le comportement.
+3. **Serveur dédié**, après le client.
+4. **Distance de rendu au-delà de 32 chunks et terrain lointain**, en options supplémentaires, désactivées par défaut
+   (le jeu officiel s'arrête à 32).
+5. **macOS**, en dernier.
+
+Pas de dates : une étape est publiée quand elle est prête.
 
 ### Manques connus
 
@@ -82,11 +88,10 @@ d'attributs des infobulles.
 - **Linux** compile et se lance, mais a très peu servi en vraie partie. Il faut une carte graphique
   avec un pilote Vulkan : il n'y a pas de repli OpenGL, les vieilles puces intégrées tombent sur un
   rendu logiciel.
-- Pas de **narrateur**, pas de **packs de shaders**, et les packs de ressources qui remplacent les
-  shaders du jeu ne sont pas pris en charge.
-- Les données des **versions antérieures à la 26.2** ne sont pas encore converties : ouvre un tel
-  monde avec la 26.3 et lances-y d'abord « Optimiser le monde » (l'ouvrir seulement ne convertit que
-  les tronçons lus).
+- Pas de **packs de shaders OptiFine ou Iris**. Les shaders des packs de ressources sont affichés, sauf quelques-uns que
+  Rustcraft signale au chargement du pack ; le terrain d'un pack coûte des images par seconde et de la mémoire.
+- Les **anciens mondes** n'ont été essayés que sur des mondes fabriqués pour les tests : garde une copie, que le jeu
+  propose avant la mise à niveau.
 - Pas de distance de rendu au-delà de **32 chunks** ni de terrain lointain pour l'instant : les deux
   sont prévus en options supplémentaires, désactivées par défaut (le jeu officiel s'arrête à 32).
 - Le **serveur dédié** est prévu, après le client. Pour installer et piloter dès aujourd'hui des

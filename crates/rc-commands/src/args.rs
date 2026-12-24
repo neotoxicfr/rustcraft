@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use hashbrown::HashMap;
 use rc_proto_v777::commands::{ArgType, Bounds};
 
+use crate::component_value::tag_of;
 use crate::parse::Source;
 use crate::reader::{Reader, is_id_char, java_split_space, read_id};
 use crate::selector::{SelParser, is_uuid};
@@ -77,7 +78,7 @@ fn slot_names() -> Cow<'static, [(String, usize)]> {
 }
 
 /// Number of slots `name` names, `None` for an unknown name.
-pub(crate) fn slot_count(name: &str) -> Option<usize> {
+pub fn slot_count(name: &str) -> Option<usize> {
     if fast_suggestions() {
         SLOT_COUNTS.get(name).copied()
     } else {
@@ -298,17 +299,19 @@ pub fn parse(ty: &ArgType, r: &mut Reader<'_>, data: &Data, src: Source) -> Resu
             }
         }
         A::Component => {
-            crate::snbt::parse_argument(r)?;
+            let at = r.cursor;
+            let v = crate::snbt::parse_argument(r)?;
+            if let Some(msg) = crate::text_schema::read(&tag_of(&v), Some(data)).error {
+                r.cursor = at;
+                return Err(r.err("argument.component.invalid", vec![msg]));
+            }
         }
         A::Style => {
             let at = r.cursor;
-            match crate::snbt::parse_argument(r) {
-                Ok(crate::snbt::Value::Compound(_)) => {}
-                Ok(_) => {
-                    r.cursor = at;
-                    return Err(r.err("argument.style.invalid", vec![String::new()]));
-                }
-                Err(e) => return Err(e),
+            let v = crate::snbt::parse_argument(r)?;
+            if let Some(msg) = crate::text_schema::style(&tag_of(&v), Some(data)).error {
+                r.cursor = at;
+                return Err(r.err("argument.style.invalid", vec![msg]));
             }
         }
         A::Message => message(r, src.selectors, data)?,
@@ -490,7 +493,7 @@ fn enum_word(r: &mut Reader<'_>, values: &[&str], key: &'static str, rewind: boo
 }
 
 /// Coordinates (§ 2.4): `n` components, integer or real; rotation without `^`.
-fn coords(r: &mut Reader<'_>, n: usize, int: bool, rotation: bool) -> Result<(), CmdError> {
+pub(crate) fn coords(r: &mut Reader<'_>, n: usize, int: bool, rotation: bool) -> Result<(), CmdError> {
     let start = r.cursor;
     let incomplete = match (n, rotation) {
         (_, true) => "argument.rotation.incomplete",
@@ -583,7 +586,13 @@ fn message(r: &mut Reader<'_>, selectors: bool, data: &Data) -> Result<(), CmdEr
     Ok(())
 }
 
-fn nbt_path(r: &mut Reader<'_>) -> Result<(), CmdError> {
+/// Is `text` an NBT path? Like in the game, only its start up to a space is read.
+pub fn is_nbt_path(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    nbt_path(&mut Reader::new(&chars, 0)).is_ok()
+}
+
+pub(crate) fn nbt_path(r: &mut Reader<'_>) -> Result<(), CmdError> {
     let mut first = true;
     let mut depth = 0;
     let unquoted = |c: char| !matches!(c, ' ' | '"' | '\'' | '[' | ']' | '.' | '{' | '}');
@@ -782,29 +791,37 @@ fn resource_or_id_registry(ty: &ArgType) -> &'static str {
         ArgType::ContextFloatProvider => "minecraft:context_float_provider",
         ArgType::ContextIntProvider => "minecraft:context_int_provider",
         ArgType::Dialog => "minecraft:dialog",
-        _ => "minecraft:worldgen/configured_feature",
+        _ => "minecraft:worldgen/feature",
     }
 }
 
-/// Identifier of a registry element or inline SNBT value.
+/// Identifier of a registry element or inline SNBT value. The identifier is tried first and wins
+/// as soon as it reads, like the game: `12` is the element `minecraft:12`, never a number. One
+/// that no element bears is refused after it was read: the error stands at its end.
 fn resource_or_inline(r: &mut Reader<'_>, reg: &str, data: &Data) -> Result<(), CmdError> {
     let start = r.cursor;
-    let starts_id =
-        r.can_read() && is_id_char(r.peek()) && !r.peek().is_ascii_digit() && r.peek() != '-' && r.peek() != '.';
-    if starts_id {
-        let id = read_id(r);
-        if let Ok(id) = id
-            && (!r.can_read() || r.peek() == ' ')
-        {
+    if r.can_read() && is_id_char(r.peek()) {
+        if let Ok(id) = read_id(r) {
             if data.has_registry(reg) && !data.contains(reg, &id) {
-                r.cursor = start;
                 return Err(r.err("argument.resource_or_id.no_such_element", vec![id, reg.to_owned()]));
             }
             return Ok(());
         }
         r.cursor = start;
     }
-    crate::snbt::parse_argument(r).map(|_| ())
+    let value = crate::snbt::parse_argument(r)?;
+    // A feature written inline is a whole definition (a quoted identifier is not one), read with
+    // the command: a line of a function that holds a wrong one refuses the function. Whoever does
+    // not know the features, a client, lets any value through.
+    if reg == "minecraft:worldgen/feature" && data.has_registry(reg) {
+        let read = match (&value, &data.feature_check) {
+            (crate::snbt::Value::Compound(_), Some(check)) => (check.0)(&r.slice(start, r.cursor)),
+            (crate::snbt::Value::Compound(_), None) => Ok(()),
+            _ => Err(format!("Not a map: {}", crate::component_value::tag_text(&crate::component_value::tag_of(&value)))),
+        };
+        read.map_err(|detail| r.err("argument.resource_or_id.failed_to_parse", vec![detail]))?;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1147,8 +1164,14 @@ enum ItemSugg {
 }
 
 /// Component value checked by its format (error at the start of the value, like the game).
-fn check_component(r: &mut Reader<'_>, at: usize, id: &str, v: &crate::snbt::Value) -> Result<(), CmdError> {
-    crate::components::check(id, v).map_err(|msg| {
+fn check_component(
+    r: &mut Reader<'_>,
+    at: usize,
+    id: &str,
+    v: &crate::snbt::Value,
+    data: &Data,
+) -> Result<(), CmdError> {
+    crate::components::check(id, v, Some(data)).map_err(|msg| {
         r.cursor = at;
         r.err("arguments.item.component.malformed", vec![id.to_owned(), msg])
     })
@@ -1231,7 +1254,7 @@ impl<'a, 'r> ItemParser<'a, 'r> {
                 self.r.skip_whitespace();
                 let at = self.r.cursor;
                 let v = crate::snbt::parse_argument(self.r)?;
-                check_component(self.r, at, &c, &v)?;
+                check_component(self.r, at, &c, &v, self.data)?;
                 self.r.skip_whitespace();
             }
             self.sugg = ItemSugg::NextOrEnd;
@@ -1351,9 +1374,10 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
             Ok(id) => {
                 // Unknown identifier: its error, like the game, as soon as something was read
                 // (`foo:` too); nothing read leaves the plain invalid-identifier error.
+                // Its context stops after it, though the failure is where it starts.
                 let read_any = self.r.cursor > at;
-                self.r.cursor = at;
                 let e = read_any.then(|| self.r.err(key, vec![id]));
+                self.r.cursor = at;
                 self.fail(at, what, e);
                 false
             }
@@ -1474,7 +1498,9 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
             let after = self.r.cursor;
             let id = full_id(self.r.slice(s, after).trim_start());
             if self.ch('=') {
-                return self.tag(&id, "arguments.item.component.malformed", |v| crate::components::check(&id, v));
+                return self.tag(&id, "arguments.item.component.malformed", |v, d| {
+                    crate::components::check(&id, v, Some(d))
+                });
             }
             self.r.cursor = after;
         }
@@ -1482,8 +1508,8 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
         if self.id_in(Expect::Predicates, pred, "arguments.item.predicate.unknown") {
             let id = full_id(self.r.slice(s, self.r.cursor).trim_start());
             if self.ch('~') {
-                return self.tag(&id, "arguments.item.predicate.malformed", |v| {
-                    if id == COUNT { crate::components::check(&id, v) } else { Ok(()) }
+                return self.tag(&id, "arguments.item.predicate.malformed", |v, d| {
+                    crate::components::check_predicate(&id, v, Some(d))
                 });
             }
         }
@@ -1500,12 +1526,12 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
         &mut self,
         id: &str,
         malformed: &'static str,
-        check: impl Fn(&crate::snbt::Value) -> Result<(), String>,
+        check: impl Fn(&crate::snbt::Value, &Data) -> Result<(), String>,
     ) -> bool {
         let at = self.r.cursor;
         match crate::snbt::value(self.r) {
             Ok(v) => {
-                let Err(msg) = check(&v) else { return true };
+                let Err(msg) = check(&v, self.data) else { return true };
                 let e = self.r.err(malformed, vec![id.to_owned(), msg]);
                 self.fail(self.r.cursor, Expect::Nothing, Some(e));
                 false
@@ -1549,7 +1575,7 @@ fn suggest_coords(b: &mut Builder<'_>, n: usize, int: bool, data: &Data) {
     } else if int && let Some(p) = data.target_block {
         [p[0].to_string(), p[1].to_string(), p[2].to_string()]
     } else if !int && let Some(p) = data.target_point {
-        [format!("{:.2}", p[0]), format!("{:.2}", p[1]), format!("{:.2}", p[2])]
+        p.map(|v| crate::javafmt::fixed(v, 2))
     } else {
         ["~".into(), "~".into(), "~".into()]
     };
@@ -1827,6 +1853,38 @@ mod tests {
         assert!(!glob("minecraft:a*b", "minecraft:axxbc"));
         assert_eq!(run(&ArgType::Message, "hi @e[", &d), Err("argument.entity.options.unterminated"));
         assert_eq!(run(&ArgType::Message, "mail me @ home", &d), Ok(14));
+    }
+
+    /// A feature is named under the game's registry (so an unknown one is refused while typed, and
+    /// the known ones are suggested), its identifier wins over an inline value as soon as it reads,
+    /// and the refusal stands at its end.
+    #[test]
+    fn feature_ids_are_checked_and_win_over_inline_values() {
+        let mut d = Data::default();
+        d.set_registry("minecraft:worldgen/feature", vec!["minecraft:ore_iron".into(), "minecraft:12".into()]);
+        let refusal = |text: &str| {
+            let c: Vec<char> = text.chars().collect();
+            let mut r = Reader::new(&c, 0);
+            let e = parse(&ArgType::Feature, &mut r, &d, Source { restricted: true, selectors: true }).unwrap_err();
+            (e.key, e.cursor)
+        };
+        assert_eq!(run(&ArgType::Feature, "ore_iron 1 2 3", &d), Ok(8));
+        assert_eq!(run(&ArgType::Feature, "12", &d), Ok(2));
+        assert_eq!(run(&ArgType::Feature, "{type:\"x\"} 1", &d), Ok(10));
+        assert_eq!(refusal("minecraft:nope 1"), ("argument.resource_or_id.no_such_element", Some(14)));
+        assert_eq!(refusal("13"), ("argument.resource_or_id.no_such_element", Some(2)));
+        assert_eq!(refusal("\"minecraft:ore_iron\" 1"), ("argument.resource_or_id.failed_to_parse", Some(20)));
+        assert_eq!(refusal("[]"), ("argument.resource_or_id.failed_to_parse", Some(2)));
+        // The client never receives this registry: nothing turns red while typing, the server refuses.
+        let client = Data::default();
+        assert_eq!(run(&ArgType::Feature, "\"minecraft:ore_iron\" 1", &client), Ok(20));
+        assert_eq!(run(&ArgType::Feature, "[]", &client), Ok(2));
+        assert_eq!(run(&ArgType::Feature, "minecraft:nope 1", &client), Ok(14));
+        let typed: Vec<char> = "ore".chars().collect();
+        let mut b = Builder::new(&typed, 0);
+        let ask_server = suggest(&ArgType::Feature, &mut b, &d, Source { restricted: true, selectors: true });
+        assert!(!ask_server, "the registry is known here");
+        assert_eq!(b.out.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["minecraft:ore_iron"]);
     }
 
     #[test]

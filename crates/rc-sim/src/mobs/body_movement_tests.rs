@@ -262,7 +262,7 @@ fn crowd_on_course(n: usize, ticks: i32) -> (String, usize) {
 
 /// Expected crowd fingerprint (1,000 mobs, 400 ticks) and number of sounds, recorded on the new
 /// paths and identical with `RUSTCRAFT_OPT_SUPPORTSHARE`, `SIMWORLDCURSOR`, `MOBSTATES`,
-/// `FREEZESHARE`, `FREEZE_SKIP_UNFROZEN`, `DIMFLAGS` and `STEPSOUNDREF` all at 0. Replaced on purpose
+/// `FREEZESHARE`, `FREEZE_SKIP_UNFROZEN`, `DIMFLAGS` (removed since) and `STEPSOUNDREF` all at 0. Replaced on purpose
 /// by L15-ENTITES: the crowd killed the player, who now leaves the world 20 ticks after its death
 /// (nothing simulated around it, the rest of the run frozen: "d2fe1e38…6724", 11,504 sounds), so
 /// the player takes no damage now; the value is the same with the removal neutralised (checked),
@@ -287,7 +287,13 @@ fn crowd_on_course(n: usize, ticks: i32) -> (String, usize) {
 /// Measured at the merges of integration v13: L18-P2-28 then L18-P2-10 "829e8270…6bc2" 25,167, then
 /// L18-P2-15 (world generation only) and L18-P2-29 the value below, unchanged by the later merges
 /// of the wave (L18-P2-04, v12).
-const CROWD_ON_COURSE: (&str, usize) = ("0bed8939bc800f5423bd0b3d96b2e15dbf23d4a6e1f023c950672c439b1c5fd4", 24769);
+/// Replaced on purpose by ECART-M01: a mob with its feet in the course's powder snow is slowed (0.9,
+/// 1.5, 0.9) and forgets its fall, like the game's ("0bed8939…5fd4", 24,769 before; with that
+/// slowing alone taken out it comes back, checked).
+/// Replaced on purpose by ECART-M16: the yaw a mob is given when it appears is no longer brought
+/// back between -180 and 180, like the game's ("8cbf84f5…50f1", 24,997 before; it comes back with
+/// that yaw brought back again, checked).
+const CROWD_ON_COURSE: (&str, usize) = ("b19536723c2a48ba73408a7e249bda35b5e1237203387170076079891217253c", 24863);
 
 /// 1,000 mobs, 400 ticks on the course: same bodies and sounds as the stored fingerprint, in a
 /// fresh thread (the per-thread test seed restarts there).

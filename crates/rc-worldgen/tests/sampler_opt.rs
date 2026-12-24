@@ -785,6 +785,8 @@ fn with_children(n: &S, mut f: impl FnMut(Sid) -> Sid) -> S {
     let mut f = |c: &Sid| f(*c);
     match n {
         S::Const(_)
+        | S::BlendAlpha
+        | S::BlendOffset
         | S::Noise { .. }
         | S::ShiftB { .. }
         | S::EndIslands { .. }
@@ -797,6 +799,7 @@ fn with_children(n: &S, mut f: impl FnMut(Sid) -> Sid) -> S {
             S::ShiftedXyz { sx: f(sx), sy: f(sy), sz: f(sz), noise: *noise, xz: *xz, y: *y }
         }
         S::Add(a, b) => S::Add(f(a), f(b)),
+        S::BlendDensity(a) => S::BlendDensity(f(a)),
         S::ConstAdd(a, v) => S::ConstAdd(f(a), *v),
         S::ConstSub(v, a) => S::ConstSub(*v, f(a)),
         S::Sub(a, b) => S::Sub(f(a), f(b)),

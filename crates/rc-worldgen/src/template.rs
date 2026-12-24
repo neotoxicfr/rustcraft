@@ -506,8 +506,8 @@ pub struct StateTransforms {
 
 /// Properties that rotation or mirror can change (north/east/south/west faces included):
 /// a block that has none keeps all its states.
-const ORIENTED_PROPS: [&str; 11] =
-    ["north", "east", "south", "west", "facing", "axis", "rotation", "shape", "orientation", "hinge", "type"];
+const ORIENTED_PROPS: [&str; 10] =
+    ["north", "east", "south", "west", "facing", "axis", "rotation", "shape", "orientation", "hinge"];
 
 /// Name of a transformed rail shape (directions of the name transformed, name normalised).
 fn rail_shape(v: &str, f: &dyn Fn(Dir) -> Dir) -> Option<String> {
@@ -596,8 +596,10 @@ struct BlockFamily {
     stairs: bool,
     /// Doors: a mirror swaps the hinge.
     door: bool,
-    /// Chests: a mirror swaps the left and right halves.
-    chest: bool,
+    /// Anvils: a mirror leaves their facing (the game has no rule for them).
+    anvil: bool,
+    /// Fire and chorus plants: their sides neither turn nor flip (no rule either).
+    fixed_sides: bool,
 }
 
 impl BlockFamily {
@@ -606,14 +608,16 @@ impl BlockFamily {
             rail: name.ends_with("rail"),
             stairs: name.ends_with("_stairs"),
             door: name.ends_with("_door"),
-            chest: name.ends_with("chest"),
+            anvil: name.ends_with("anvil"),
+            fixed_sides: matches!(name, "fire" | "chorus_plant"),
         }
     }
 }
 
-/// Side named by a property (north, east, south, west): the four values turn together.
-fn side_of(prop: &str) -> Option<Dir> {
-    Dir::from_name(prop).filter(|d| d.is_horizontal())
+/// Side named by a property (north, east, south, west): the four values turn together, except on
+/// the blocks whose sides are fixed.
+fn side_of(family: BlockFamily, prop: &str) -> Option<Dir> {
+    Dir::from_name(prop).filter(|d| d.is_horizontal() && !family.fixed_sides)
 }
 
 /// Side whose value arrives on side `d` (the one the change turns onto it).
@@ -625,6 +629,7 @@ fn side_source(change: StateChange, d: Dir) -> Option<Dir> {
 fn changed_value(change: StateChange, family: BlockFamily, prop: &str, value: &str) -> Option<String> {
     let turn = |name: &str| Dir::from_name(name).map(|d| change.dir(d).name());
     match (change, prop) {
+        (StateChange::Mirror(_), "facing") if family.anvil => None,
         (_, "facing") => turn(value).map(str::to_owned),
         (StateChange::Rotate(Rot::Cw90 | Rot::Ccw90), "axis") => match value {
             "x" => Some("z".into()),
@@ -649,11 +654,6 @@ fn changed_value(change: StateChange, family: BlockFamily, prop: &str, value: &s
             Some(format!("{}_{}", turn(front)?, turn(top)?))
         }
         (_, "hinge") if family.door && change.flips() => Some(if value == "left" { "right" } else { "left" }.to_owned()),
-        (_, "type") if family.chest && change.flips() => match value {
-            "left" => Some("right".into()),
-            "right" => Some("left".into()),
-            _ => None,
-        },
         _ => None,
     }
 }
@@ -717,10 +717,10 @@ fn transform_state(b: &Blocks, s: State, change: StateChange, half_turn: Option<
 fn rewrite(b: &Blocks, s: State, change: StateChange, family: BlockFamily) -> State {
     let props: Vec<(Prop, String, String)> =
         b.props_of(s).into_iter().map(|(p, n, v)| (p, n.to_owned(), v.to_owned())).collect();
-    let sides: HashMap<Dir, String> = props.iter().filter_map(|(_, n, v)| Some((side_of(n)?, v.clone()))).collect();
+    let sides: HashMap<Dir, String> = props.iter().filter_map(|(_, n, v)| Some((side_of(family, n)?, v.clone()))).collect();
     let mut out = s;
     for (p, name, value) in &props {
-        let new = match side_of(name) {
+        let new = match side_of(family, name) {
             Some(d) => side_source(change, d).and_then(|from| sides.get(&from).cloned()),
             None => changed_value(change, family, name, value),
         };
@@ -760,7 +760,7 @@ impl PlannedBlock<'_> {
     fn property_rule(&self, change: StateChange, prop: Prop, name: &str) -> Option<PropertyRule> {
         let (b, any) = (self.blocks, self.any);
         let values = b.values_of(any, prop)?;
-        let (source, new_value): (Prop, Vec<Option<u8>>) = match side_of(name) {
+        let (source, new_value): (Prop, Vec<Option<u8>>) = match side_of(self.family, name) {
             Some(d) => {
                 let from = side_source(change, d)?;
                 let &(source, _, _) = self.props.iter().find(|(_, n, _)| *n == from.name())?;
@@ -1123,7 +1123,16 @@ impl Templates {
         let mut raw = Vec::new();
         flate2::read::GzDecoder::new(bytes).read_to_end(&mut raw).ok()?;
         let mut r = rc_proto::Reader::new(&raw);
-        let (_, root) = rc_proto::nbt::read_named(&mut r).ok()??;
+        let (_, mut root) = rc_proto::nbt::read_named(&mut r).ok()??;
+        // A data pack's may be older: brought to this version like the game's, or read as it is when
+        // that cannot be done.
+        let kind = rc_datafix::FileKind::Structure;
+        let from = rc_datafix::data_version(&root, kind);
+        let outcome = rc_datafix::upgrade_from(kind, &mut root, from, &Default::default());
+        if let rc_datafix::Outcome::Failed(failure) = outcome {
+            eprintln!("structure template: {failure}");
+            return None;
+        }
         Template::parse(&root, b).ok().map(Arc::new)
     }
 

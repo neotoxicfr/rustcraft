@@ -53,6 +53,7 @@ fn open(tag: &str) -> T {
         uuid,
         info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
+        packs: Default::default(),
     };
     let mut s = match Server::open(opts, uuid, data, peer, Arc::new(AtomicBool::new(false))) {
         Ok(s) => s,
@@ -111,8 +112,7 @@ fn run(t: &mut T, c: &str) -> (bool, i32) {
 }
 
 fn publish(t: &mut T) {
-    let req = super::Publish { open: true, port: 0, guest_commands: false, force_mode: None };
-    t.s.lan_publish(&req).expect("opening");
+    t.s.lan_publish(0).expect("opening");
 }
 
 /// A plugged-in guest: what it is sent, and the sender that keeps its connection open (dropped
@@ -249,7 +249,8 @@ fn teammsg_recipients() {
     let _ = (got(&bob, "-"), got(&carl, "-"));
     assert_eq!(run(&mut t, "teammsg hi"), (true, 2));
     assert!(chat_keys(&drain(&t)).contains(&"chat.type.team.sent".to_owned()));
-    assert!(got(&bob, "chat.type.team.text"), "teammate");
+    // The name of the team is in the message of the player; the key of the line is their client's.
+    assert!(got(&bob, "chat.type.team.hover"), "teammate");
     assert!(!got(&carl, "chat.type.team"), "outside the team");
     let src = t.s.server_source();
     assert!(!t.s.perform(src, "teammsg hi").0, "without an entity");

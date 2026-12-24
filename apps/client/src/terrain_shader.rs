@@ -295,6 +295,11 @@ impl FadeRing {
         fade_clock(self.epoch, now)
     }
 
+    /// A column has not finished its fade.
+    pub fn fades(&self) -> bool {
+        !self.fading.is_empty()
+    }
+
     /// `k` counts as compiled at instant `t` (later calls do not restart the fade).
     pub fn birth(&mut self, k: (i32, i32), t: std::time::Instant) {
         if let hashbrown::hash_map::Entry::Vacant(e) = self.born.entry(k) {

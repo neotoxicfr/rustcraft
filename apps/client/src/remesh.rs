@@ -24,6 +24,7 @@ use rc_mesh::wire::Sections;
 use rc_world::{LIGHT_BYTES, LightLayer, edge};
 
 use crate::World;
+use crate::pack_shaders::terrain::{Expanded, Expander};
 
 /// Flattening of the base of partial remeshes (`RUSTCRAFT_OPT_MESHPACK`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,6 +150,8 @@ pub struct Done {
     pub packed: Option<rc_mesh::blocks::Packed>,
     /// GPU bytes prepared on the pool (`RUSTCRAFT_OPT_MESHPREP`).
     pub prep: Option<crate::render::Prepared>,
+    /// Written out on the pool for the shaders of packs, instead of these bytes.
+    pub expanded: Option<Expanded>,
     /// Partial remesh of the same size as its base: version of the base and ranges to rewrite.
     pub in_place: Option<(u64, rc_mesh::blocks::InPlace)>,
     /// Sections meshed from the world as it was at the launch; the others come from the base.
@@ -163,9 +166,10 @@ impl Done {
 
     /// Bytes to upload (budget per frame).
     pub fn bytes(&self) -> usize {
-        match &self.prep {
-            Some(p) => p.bytes(),
-            None => {
+        match (&self.expanded, &self.prep) {
+            (Some(expanded), _) => expanded.bytes(),
+            (_, Some(p)) => p.bytes(),
+            _ => {
                 let f = crate::render::gpu_formats();
                 let m = &self.mesh;
                 m.layers.iter().map(Vec::len).sum::<usize>() * 24
@@ -210,34 +214,43 @@ pub struct PartialBase<'a> {
 }
 
 /// End of the pool task: flattening of the base, GPU bytes and in-place write prepared
-/// according to the switches. `base`: base of the partial remesh.
-pub fn finish(mut mesh: BlockMesh, live: bool, urgent: bool, base: Option<PartialBase<'_>>) -> Done {
+/// according to the switches. `base`: base of the partial remesh. `packs`: writes the mesh out for the shaders of packs,
+/// with the shades of the faces.
+pub fn finish(
+    mut mesh: BlockMesh,
+    live: bool,
+    urgent: bool,
+    base: Option<PartialBase<'_>>,
+    packs: Option<(&Expander, [f32; 6])>,
+) -> Done {
     let o = opts();
     let formats = crate::render::gpu_formats();
     let remeshed = base.as_ref().map_or(Sections::ALL, |b| b.remeshed);
+    let expanded = packs.map(|(expander, shade)| expander.expand(&mesh, &shade));
+    let prepares = o.prep && expanded.is_none();
     // Base flattened with the column's GPU tag: its faces are then the upload's too, no other copy.
-    let base_is_prepared = o.base_is_prepared && o.prep && live && o.pack == PackAt::Pool;
+    let base_is_prepared = o.base_is_prepared && prepares && live && o.pack == PackAt::Pool;
     let tag = if base_is_prepared { crate::render::region_tag(mesh.x, mesh.z) } else { 0 };
     let packed = (live && o.pack == PackAt::Pool)
         .then(|| Arc::new(rc_mesh::blocks::pack_exact_tagged(&mesh, tag)) as rc_mesh::blocks::Packed);
-    let in_place = base.filter(|_| o.inplace).and_then(|b| {
+    let in_place = base.filter(|_| o.inplace && expanded.is_none()).and_then(|b| {
         rc_mesh::blocks::in_place_diff_with(b.packed, &mesh, Some(b.remeshed), o.in_place_paths(formats))
             .map(|d| (b.version, d))
     });
     // The main thread still reads the faces only to flatten the base itself (`PackAt::Pool` off).
     let faces_read_later = live && packed.is_none();
-    let prep = o.prep.then(|| {
+    let prep = prepares.then(|| {
         let shared = packed.as_ref().filter(|_| base_is_prepared);
         let shared = shared.and_then(|b| crate::render::prepare_from_base(&mesh, b.clone(), o.transfree, formats));
         shared.unwrap_or_else(|| prepare_on_pool(&mut mesh, o.prepare_by_move && !faces_read_later, formats))
     });
     // Faces and fluids that became useless on the main thread: freed here (the check keeps everything
     // for its fingerprints).
-    if prep.is_some() && !faces_read_later && !checking() {
+    if (prep.is_some() || expanded.is_some()) && !faces_read_later && !checking() {
         mesh.layers = Default::default();
         mesh.fluids = Default::default();
     }
-    Done { mesh, live, urgent, packed, prep, in_place, remeshed }
+    Done { mesh, live, urgent, packed, prep, expanded, in_place, remeshed }
 }
 
 /// GPU bytes of the mesh made on the pool; `moving`: its faces moved into them. The check keeps a
@@ -820,6 +833,7 @@ mod tests {
                 meshes: Default::default(),
                 counter: 0,
                 hm_rules: Vec::new(),
+                held_over: Vec::new(),
             };
             w.grid.insert(col.clone());
             assert!(!w.touch_light(0, 0, &[None, a.clone(), None, None], &none, same_arc), "same shared layer");
@@ -920,6 +934,7 @@ mod tests {
             urgent,
             packed: None,
             prep: None,
+            expanded: None,
             in_place: None,
             remeshed: Sections::ALL,
         };

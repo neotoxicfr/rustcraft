@@ -1,0 +1,131 @@
+# Comparison with the official game
+
+Development tools which make Rustcraft and the installed official game do the same thing and compare
+what comes out. Nothing here is part of the game delivered, nothing is downloaded, and no output of
+the official game enters the repository: everything goes to `target/compare/`.
+
+```bash
+python -I tools/compare/run.py                     # every scene
+python -I tools/compare/run.py --only redstone     # a domain: a folder of `scenes/`
+python -I tools/compare/run.py --scene clock       # a scene
+```
+
+`run.py` plays the scenes on both sides, compares every block and every entity at every tick, and shows a line
+per scene, then a table:
+
+```
+domain    scenes  identical  different  not comparable  fault seen  first difference
+redstone  23      22         1          0               yes         tnt, tick 285, tnt.mot (tnt 2 x): ...
+```
+
+It fails if anything differs which is not a choice written in `known.toml`. Its top gives its options, the files it
+writes and the keys of `domain.toml`, which each folder of scenes has.
+
+A table without a difference is worth nothing if the comparison is blind. So, each time:
+
+- a record of the game is only kept once two starts of the game, which play the scenes in opposite orders, gave the
+  same bytes; kept (`target/compare/cache`), it is not made again until the scene, the game or its server changes;
+- each domain names a fault, an item less in a chain of hoppers for instance: put in the scene on our side only, it must
+  come out as a difference;
+- a scene in which nothing changes after the first record is not comparable;
+- what a side does not hold (ours, the generator of an item...) is not compared: the line of the scene counts these
+  fields, and `report.md` lists them.
+
+Our side is always played. `run.py` builds it with `cargo`, or with the command `COMPARE_CARGO` names (`/` in its
+paths); `--probe PROGRAM` plays the tests of rc-sim already built, and tells when the sources have changed since. Working copies which give `COMPARE_CACHE` the same
+folder share the records of the game, and those which give `RUSTCRAFT_JAVA_LOCK` the same file start it one at a time.
+
+`diff_state.py` compares two records, `diff_world.py` two worlds: every file, blocks and biomes cell by cell.
+
+## The two sides
+
+`reference.py` is the official side. It starts the world code of the installed game from a small Java
+program (`tools/extractor/reference/`), without window, account or dedicated server, and plays scenes
+tick by tick, faster than real time. Alone:
+
+```bash
+python -I tools/compare/reference.py gen target/compare/flat --no-structures --chunks -3 -3 14 14
+python -I tools/compare/reference.py scene target/compare/flat tools/compare/scenes/entities/every-kind.txt --out target/compare/kinds
+python -I tools/compare/reference.py scene target/compare/flat tools/testmap/scenarios-blocks/*.txt \
+    --before tools/compare/scenes/before/builds.txt --out target/compare/builds
+```
+
+The top of `reference.py` gives the commands, the words of a scene and the format of a record.
+
+`crates/rc-sim/src/compare_probe.rs` is our side: an ignored test which plays the same scenes on
+Rustcraft's server, in copies of the same world, and writes records of the same format. `-` stands for
+what Rustcraft does not hold (the generator of an item...), and is not to be compared. The program
+delivered contains none of it.
+
+```bash
+COMPARE_WORLD=$PWD/target/compare/flat COMPARE_OUT=$PWD/target/compare/ours \
+    COMPARE_BEFORE=$PWD/tools/compare/scenes/before/builds.txt \
+    COMPARE_SCRIPT=$PWD/tools/testmap/scenarios-blocks/tnt.txt \
+    cargo test --release -p rc-sim compare_scene -- --ignored --nocapture
+```
+
+`COMPARE_SCRIPT` takes several scenes, separated like the folders of `PATH`; whole paths, as the test runs
+in the folder of its crate.
+
+## What makes two runs identical
+
+The game takes seven things from outside its world; the reference fixes each of them
+(`FixedSeeds.java`):
+
+| Source | Fixed by |
+|---|---|
+| Seeds of the generators created without one | a counter, put back to a known value by `seed N` |
+| Generators of a thread | the same counter |
+| List shuffles without a generator | a generator of their own, which `seed N` puts back too |
+| Clock and date | 50 ms a tick from the start of the scene; 15 June 2026 |
+| Work of the other threads | one queue, run by the server thread between two ticks |
+| Hash codes Java draws for the objects which have none (order of decoration of the chunks, recipes used by a furnace...) | the same for all, by an option of Java |
+| Order of Java's small fixed sets and maps, drawn at each start (mobs of a trial spawner in its save...) | drawn from zero instead of the clock, in a copy of the class of Java which holds them |
+
+Not fixed: the identifiers of the boss bars read back from a world, drawn at each start; only packets
+carry them, which no record holds.
+
+The real game varies in all of them: where the result depends on one, the reference gives one of the
+results the game can give, not the only one.
+
+## Randomness on both sides
+
+After `load`, both sides hold the same seeds: one generator per level, one counter for the generators
+created next (each entity takes one). Two sides which draw the same things in the same order therefore
+write the same record. When a record differs, `random min`, `mid` and `max` tell why: they give every draw
+of the levels the same value on both sides, so what still differs is a rule, and what no longer does was
+only the order of the draws. `scenes/blocks/tnt-imposed.txt` and `wind-imposed.txt` do it for explosions and
+wind bursts; `scenes/draws/seeds-taken.txt` shows what takes a seed of the counter
+and what does not; `level-draws.txt` shows that a condition read by a command, the seed of `/playsound` and what a
+command breaks in another dimension draw from the same generator on both sides.
+
+A difference proves nothing where our side draws from another place:
+
+- `@e[sort=random]`;
+- the player's own draws (its level's here), and what the effects which break out of it set off (a wind burst
+  at its death: a generator apart here);
+- what an item or an experience orb draws after its creation (its push out of a block, an orb thrown up by
+  lava, the pitch of their sounds): from its number and its age here, from its own generator in the game;
+- the draws of an armour stand or a mannequin: the generator of the entity in the game, a sequence of sounds here;
+- the angles tried for the long jump of a goat or a frog, and the cells around a villager kept in at night:
+  shuffled apart on both sides, with other values;
+- a template placed without a seed (`/place template`, structure block): what an integrity below 1 leaves out
+  and the seeds of its chests come from the clock in the game, from a fixed value here. Give it a seed.
+
+None of these takes a seed of the counter, on either side. Where the counts differ, put `seed N` before what is
+created next:
+
+- a villager and a copper golem do not take as many as in the game;
+- an entity which goes to another dimension is a new one in the game, with new seeds; here only falling
+  blocks and primed TNT are, the others keep their generator;
+- the passengers this side keeps as data (an armour stand in a boat...) take none here;
+- the entities of a chunk read during the scene: the game creates them again each time the player comes back,
+  here a chunk once read stays, and what it keeps as data (armour stands, frames, crystals, fangs) takes none;
+- each part of the End the dragon's fight builds (portal, pillar, gateway) takes one in the game, none here.
+
+Each scene has its own copy of the world and its own server, so its record does not depend on the
+scenes played before it in the same start of Java. `distance` and the size of the area loaded count,
+though: each chunk which ticks draws from the generator of its level.
+
+Tests: `test_compare.py`, without the game, and `test_reference.py`; those which need the installed game are
+skipped without it.

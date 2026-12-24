@@ -11,7 +11,7 @@ use winit::event_loop::{ControlFlow, EventLoop};
 use crate::{
     App, World, alloc_trace, audio_slot, block_anim, block_entities, boot, camera, chat, commands, crash_report,
     debug_screen, debug_sys, entities, environ, flow, front, gpu_backend, hud, hud_extra, interact, inventory, launch,
-    level_events, light_engine, memstats, menus, options, pack_stack, particles, players, pool_threads, present_watch,
+    level_events, light_engine, memstats, menus, narrator, options, pack_stack, particles, players, pool_threads, present_watch,
     quickplay, recipe_book, reload, resources, riding, scoreboard, screens, servers, skins, stack, tablist,
     tech_blocks, video, weather, world_sounds,
 };
@@ -86,8 +86,8 @@ pub(crate) fn run() {
     // `--demo`: the worlds opened by this client are in demo mode (integrated server).
     rc_sim::demo::set_launch_demo(args.launch.demo);
     rc_client::session::start_discovery();
+    rc_client::chat_verify::start_services_keys();
     rc_client::session::start_account_services();
-    launch::set_window_size(&args.launch);
 
     let threads = pool_threads();
     rayon::ThreadPoolBuilder::new()
@@ -121,6 +121,7 @@ pub(crate) fn run() {
     // "startedCleanly" safeguard of the game: set back to true at the first frame drawn.
     opts.begin_startup(rc_data::env_flag!("RUSTCRAFT_BACKEND"));
     let _ = opts.save(&options_path);
+    launch::set_window_size(&args.launch, &mut opts);
     gpu_backend::set_startup_preference(opts.s("preferredGraphicsBackend"));
     // Offline username: `--username`, otherwise the last one used (option `lastUsername`).
     if let Some(u) = &args.username
@@ -144,9 +145,13 @@ pub(crate) fn run() {
     let mut audio = audio_slot::Audio::off();
     let (server_paths, player_paths) = pack_stack.split_paths();
     let progress = resources::LoadProgress::default();
-    let lang = resources::LanguageToLoad { code: opts.s("lang"), in_use: None };
+    let options = resources::LoadOptions {
+        lang: resources::LanguageToLoad { code: opts.s("lang"), in_use: None },
+        // The card is not known yet.
+        atlases: crate::pack_shaders::atlas::settings(&opts, u32::MAX),
+    };
     let (loaded, dropped) =
-        resources::load_recovering(&data, &server_paths, &player_paths, &lang, &progress, &mut |assets| {
+        resources::load_recovering(&data, &server_paths, &player_paths, &[], &options, &progress, &mut |assets| {
             if !no_audio && aopt.join {
                 // Called for each stack tried (`AUDIOEARLY`): the last one is the one retained.
                 audio.respawn(
@@ -178,6 +183,8 @@ pub(crate) fn run() {
         particle_assets,
         weather_images,
         languages,
+        pack_shaders,
+        pack_images,
     } = loaded;
     // GPU formats fixed from the mesh tables before any meshing task can read them.
     crate::render::init_gpu_formats(&tables);
@@ -224,7 +231,16 @@ pub(crate) fn run() {
         front.open_title(&opts, true);
     }
     let (meshes_tx, meshes_rx) = crossbeam_channel::unbounded();
+    let narrator = narrator::Narrator::start();
+    // The option asks for a voice this machine does not have: better known now than never heard.
+    if narrator::Status::of(&opts) != narrator::Status::Off
+        && !narrator.wait_available()
+        && !video::ask_box(narrator::NO_VOICE)
+    {
+        return;
+    }
     let mut app = App {
+        narrator,
         session,
         tables,
         clocks: vec![rc_assets::AnimationClock::default(); models.animations.len()],
@@ -242,6 +258,7 @@ pub(crate) fn run() {
         hotbars: Default::default(),
         recipe_book: recipe_book::RecipeBook::new(),
         toasts: Default::default(),
+        storage: Default::default(),
         fx: Default::default(),
         ev: Default::default(),
         block_anim: block_anim::BlockAnim::new(&data),
@@ -285,6 +302,7 @@ pub(crate) fn run() {
         spawn: None,
         last_death: None,
         sun_angle: 0.0,
+        moon_phase: 0.0,
         death: None,
         show_death_screen: true,
         win: None,
@@ -300,6 +318,7 @@ pub(crate) fn run() {
         palette: Arc::new(Vec::new()),
         env: environ::EnvState::default(),
         biome_names: Vec::new(),
+        world_types: Arc::default(),
         world: World {
             grid: ChunkGrid::new(16),
             min_y: 0,
@@ -310,6 +329,7 @@ pub(crate) fn run() {
             meshes: Default::default(),
             counter: 0,
             hm_rules: Vec::new(),
+            held_over: Vec::new(),
         },
         renderer: None,
         early_gpu,
@@ -355,6 +375,7 @@ pub(crate) fn run() {
         exact: Default::default(),
         riding: riding::Riding::new(),
         misc: Default::default(),
+        change_delays: Default::default(),
         front,
         debug: debug_screen::DebugScreen::new(Some(servers::game_dir())),
         tick_acc: 0.0,
@@ -382,6 +403,9 @@ pub(crate) fn run() {
             .or_else(|| args.launch.quick_play_multiplayer.clone().map(|a| (quickplay::Kind::Multiplayer, a))),
         quick_log: quickplay::Log::new(args.launch.quick_play_path.as_deref(), &servers::game_dir()),
     };
+    app.packs.set_shaders(pack_shaders);
+    app.packs.images = pack_images;
+    app.cmd.set_post_effects(app.packs.shaders.as_deref());
     // The game's launch screen (Mojang Studios logo), then its exit over the title screen.
     app.packs.reload = Some(reload::Reload::startup());
     app.menus.high_contrast_pack = app.packs.stack.get(pack_stack::HIGH_CONTRAST).is_some();
@@ -395,7 +419,7 @@ pub(crate) fn run() {
     // `RUSTCRAFT_SOLO=<saves folder>`: singleplayer world opened at startup (test scripts).
     if let Some(w) = rc_data::env_str!("RUSTCRAFT_SOLO") {
         app.front.direct = true;
-        app.open_world(&servers::game_dir().join("saves").join(w), false);
+        app.open_world(&servers::game_dir().join("saves").join(w), crate::world_list::Opening::Normal);
         boot::mark("singleplayer world opened");
     }
     present_watch::start();
@@ -404,6 +428,7 @@ pub(crate) fn run() {
     el.set_control_flow(ControlFlow::Poll);
     el.run_app(&mut app).expect("run");
     app.close_solo();
+    app.finish_screenshots();
     rc_assets::cache::wait_writer();
 }
 

@@ -20,7 +20,7 @@ fn file(world: &Path) -> std::path::PathBuf {
 }
 
 fn read(tree: &Arc<Tree>, world: &Path, paths: ProgressPaths) -> Progress {
-    ProgressPaths::forced(paths, || Progress::new(tree.clone(), world, 7))
+    ProgressPaths::forced(paths, || Progress::new(tree.clone(), world, 7, "")).expect("file read")
 }
 
 /// The file our progress writes after granting `picks` (advancement, criterion) in that order.

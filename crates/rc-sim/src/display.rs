@@ -732,17 +732,7 @@ impl Server {
             }
         }
         for (c, k, kb) in hits {
-            let Some((id, n)) = self.entities.get_mut(&c).and_then(|l| l.get_mut(k)) else { continue };
-            let id = *id;
-            let old = crate::nbtio::motion(n.get("Motion")).unwrap_or_default();
-            let new = [old[0] + kb[0], old[1] + kb[1], old[2] + kb[2]];
-            crate::nbtio::set(n, "Motion", Nbt::List(new.iter().map(|&v| Nbt::Double(v)).collect()));
-            let visible = crate::decoration::client_visible(n);
-            self.life.drop_chunks.insert(c);
-            if visible && crate::mobs::track::velocity_changed(old, new) {
-                let velocity = crate::mobs::track::lp_quantize(new);
-                let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Motion { id, velocity }));
-            }
+            self.push_still(c, k, kb);
         }
         for i in 0..self.proj.clouds.len() {
             let c = &self.proj.clouds[i];
@@ -756,36 +746,37 @@ impl Server {
             if crate::mobs::track::velocity_changed(c.sent_vel, c.vel) {
                 c.sent_vel = c.vel;
                 let (id, velocity) = (c.id, crate::mobs::track::lp_quantize(c.vel));
-                if c.seen {
-                    let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Motion { id, velocity }));
-                }
+                let push = rc_client::Event::Entity(rc_client::EntityEvent::Motion { id, velocity });
+                self.tell_holders(self.proj.clouds[i].observers, push);
             }
         }
     }
 
-    /// Interaction entity `id` reachable by the player (eyes within the interaction range + 3 of
-    /// its box, block inside the border): its compound's position, otherwise nothing.
-    fn interaction_target(&self, id: i32) -> Option<((i32, i32), usize, bool)> {
+    /// Interaction entity `id`: its compound's place in the lists, otherwise nothing.
+    fn interaction_target(&self, id: i32) -> Option<((i32, i32), usize)> {
         let (c, i) = self
             .entities
             .iter()
             .find_map(|(c, l)| l.iter().position(|e| e.0 == id).map(|i| (*c, i)))?;
-        let e = &self.entities[&c][i].1;
+        (kind_of(&self.entities[&c][i].1) == Some(Kind::Interaction)).then_some((c, i))
+    }
+
+    /// Box of an interaction entity, of the width and height it carries; `None` for another kind.
+    pub(crate) fn interaction_box(e: &Nbt) -> Option<rc_physics::Aabb> {
         if kind_of(e) != Some(Kind::Interaction) {
             return None;
         }
         let p = crate::nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
         let (w, h) = (f64::from(get_float(e, "width", 1.0)), f64::from(get_float(e, "height", 1.0)));
-        let b = rc_physics::Aabb {
+        Some(rc_physics::Aabb {
             min: [p[0] - w / 2.0, p[1], p[2] - w / 2.0],
             max: [p[0] + w / 2.0, p[1] + h, p[2] + w / 2.0],
-        };
-        let range = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
-        let eye = [self.pos[0], self.pos[1] + self.ent_eye_height(E::Player), self.pos[2]];
-        let d2: f64 = (0..3).map(|a| (eye[a] - eye[a].clamp(b.min[a], b.max[a])).powi(2)).sum();
-        let block = crate::mobs::mth::block_of(p);
-        let ok = d2 < range * range && Self::block_in_border(self.border_bounds(), block);
-        Some((c, i, ok))
+        })
+    }
+
+    /// Height of an interaction entity; `None` for another kind.
+    pub(crate) fn interaction_height(e: &Nbt) -> Option<f32> {
+        (kind_of(e) == Some(Kind::Interaction)).then(|| get_float(e, "height", 1.0))
     }
 
     /// Records `{player, timestamp}` (player's UUID, game time) under `key`; chunk to rewrite.
@@ -800,19 +791,41 @@ impl Server {
         }
     }
 
-    /// Player hit on entity `id`; true if it is an interaction entity (handled). The hit is
-    /// recorded and `player_hurt_entity` fires (generic damage, 1 dealt and taken); without
-    /// `response` the attack stops there, otherwise it goes on as on a target that takes no
-    /// damage (charge spent, knockback sound when sprinting at full charge, "no damage" sound).
-    pub(crate) fn interaction_attacked(&mut self, id: i32) -> bool {
-        let Some((c, i, ok)) = self.interaction_target(id) else { return false };
-        if !ok || self.game_mode == 3 || self.life.vit.dead {
-            return true;
+    /// Motion `kb` added to the compound of slot `k` of chunk `c`, an entity that never moves by
+    /// itself (`blast_push_still`).
+    pub(crate) fn push_still(&mut self, c: (i32, i32), k: usize, kb: [f64; 3]) {
+        let Some((id, n)) = self.entities.get_mut(&c).and_then(|l| l.get_mut(k)) else { return };
+        let id = *id;
+        let old = crate::nbtio::motion(n.get("Motion")).unwrap_or_default();
+        let new = [old[0] + kb[0], old[1] + kb[1], old[2] + kb[2]];
+        crate::nbtio::set(n, "Motion", Nbt::List(new.iter().map(|&v| Nbt::Double(v)).collect()));
+        let visible = crate::decoration::client_visible(n);
+        self.life.drop_chunks.insert(c);
+        if visible && crate::mobs::track::velocity_changed(old, new) {
+            let velocity = crate::mobs::track::lp_quantize(new);
+            let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Motion { id, velocity }));
         }
+    }
+
+    /// The player's attack reaches interaction entity `id` (`None`: not one): recorded, and
+    /// `player_hurt_entity` fires (generic damage, 1 dealt and taken). True if the attack goes on
+    /// (`response`).
+    pub(crate) fn interaction_struck(&mut self, id: i32) -> Option<bool> {
+        let (c, i) = self.interaction_target(id)?;
         self.interaction_record(c, i, "attack");
         let dmg = crate::progress::pred::Dmg::plain("minecraft:generic");
         self.trig_player_hurt_entity(Some(crate::progress::pred::Who::E(E::Other(id))), &dmg, 1.0, 1.0, false);
-        if !get_bool(&self.entities[&c][i].1, "response") {
+        Some(get_bool(&self.entities[&c][i].1, "response"))
+    }
+
+    /// Player hit on entity `id`; true if it is an interaction entity (handled). Without
+    /// `response` the attack stops there, otherwise it goes on as on a target that takes no
+    /// damage (charge spent, knockback sound when sprinting at full charge, "no damage" sound).
+    pub(crate) fn interaction_attacked(&mut self, id: i32) -> bool {
+        if self.interaction_target(id).is_none() {
+            return false;
+        }
+        if self.game_mode == 3 || self.life.vit.dead || self.interaction_struck(id) != Some(true) {
             return true;
         }
         // Damage of a charge-weighted hit (enchantment bonus only counts when the base is
@@ -836,8 +849,8 @@ impl Server {
     /// recorded, `player_interacted_with_entity` with the stack held before (no swing, the game
     /// consumes the action). A spectator does nothing.
     pub(crate) fn interaction_used(&mut self, id: i32, hand: i32) -> bool {
-        let Some((c, i, ok)) = self.interaction_target(id) else { return false };
-        if !ok || self.game_mode == 3 || self.life.vit.dead {
+        let Some((c, i)) = self.interaction_target(id) else { return false };
+        if self.game_mode == 3 || self.life.vit.dead {
             return true;
         }
         let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
@@ -847,8 +860,8 @@ impl Server {
         true
     }
 
-    /// Who last attacked (`attack`) or used (`interaction`) an interaction entity: the local
-    /// player if it is them (the game looks the player up by UUID).
+    /// Who last attacked (`attack`) or used (`interaction`) an interaction entity: the player of
+    /// that UUID, looked up among those standing in the entity's world.
     pub(crate) fn interaction_player(&self, e: &Nbt, key: &str) -> Option<E> {
         if kind_of(e) != Some(Kind::Interaction) {
             return None;
@@ -857,7 +870,8 @@ impl Server {
         let action = e.get(key)?;
         action.get("timestamp").and_then(Nbt::as_i64)?;
         let who = crate::nbtio::uuid(action.get("player"))?;
-        (who == self.uuid).then_some(E::Player)
+        let player = self.ent_id(self.player_with_uuid(who)?);
+        self.player_in_world(player, &self.dim.name)
     }
 }
 

@@ -13,6 +13,11 @@
 //! `level.dat` is then to be read again. It does nothing to a world that needs no upgrade. On an
 //! error the lock is released, and [`UpgradeError`] says which message the game shows. The caller
 //! asks for a backup first. The screen reads [`Progress`] from another thread, and cancels there.
+//! Without a screen ([`unattended`]), nothing is asked and the percentage in the log is all there is.
+//!
+//! An exchange cut once the new world is complete leaves it beside the old folder, which may have
+//! lost its files: that folder is not upgraded again, and no new world is to be created in its
+//! place ([`cut_upgrade_of`]). The game does both, and the player finds an empty world.
 //!
 //! # For the file rules
 //!
@@ -48,11 +53,12 @@ mod structures;
 mod swap;
 mod tree;
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
-use rc_datafix::{CURRENT_VERSION, Context, FileKind, Outcome, SavedData};
+use rc_datafix::{CURRENT_VERSION, FileKind, Outcome, SavedData};
 use rc_proto::Reader;
 use rc_proto::nbt::{self, Nbt};
 
@@ -61,7 +67,7 @@ use self::swap::Carry;
 use self::tree::Tree;
 use crate::Error;
 use crate::lock::SessionLock;
-use crate::nbtio::{self, set};
+use crate::nbtio::{self, set, take};
 
 /// Working folder of an upgrade, in the world.
 const WORK_FOLDER: &str = "filefix";
@@ -123,7 +129,8 @@ pub enum UpgradeError {
     /// The game's crash report "Failed to update file structure".
     #[error("failed to update file structure: {0}")]
     Unexpected(String),
-    /// Not in the game: a conversion this version of Rustcraft cannot do yet.
+    /// Not in the game: what the conversion of data from before 1.13 reads in the installed game is
+    /// not to be had.
     #[error("{0}: open the world first with the official game 26.3")]
     Unsupported(String),
 }
@@ -170,6 +177,8 @@ pub struct Progress {
     pub work_operations: Count,
     /// File rules begun, out of those the world needs.
     pub stages: Count,
+    /// When the percentage was last written to the log.
+    logged: Mutex<Option<Instant>>,
 }
 
 impl Progress {
@@ -182,8 +191,12 @@ impl Progress {
         if self.legacy_structures.load(Ordering::Relaxed) { Work::LegacyStructures } else { Work::Files }
     }
 
+    pub fn is_canceled(&self) -> bool {
+        self.canceled.load(Ordering::Relaxed)
+    }
+
     fn check_canceled(&self) -> Result<(), UpgradeError> {
-        if self.canceled.load(Ordering::Relaxed) { Err(UpgradeError::Canceled) } else { Ok(()) }
+        if self.is_canceled() { Err(UpgradeError::Canceled) } else { Ok(()) }
     }
 
     fn set_work(&self, work: Work) {
@@ -199,6 +212,19 @@ impl Progress {
     fn finish(&self, operations: u32) {
         self.operations.done.fetch_add(operations, Ordering::Relaxed);
         self.work_operations.done.fetch_add(operations, Ordering::Relaxed);
+        if let Some(percent) = self.percent_to_log(Instant::now()) {
+            eprintln!("Upgrading progress: {percent}%");
+        }
+    }
+
+    /// The percentage done, at most once a second.
+    fn percent_to_log(&self, now: Instant) -> Option<u32> {
+        let mut logged = self.logged.lock().unwrap_or_else(PoisonError::into_inner);
+        if logged.is_some_and(|last| now.duration_since(last) < Duration::from_secs(1)) {
+            return None;
+        }
+        *logged = Some(now);
+        Some((self.operations.done() as f32 / self.operations.total() as f32 * 100.0) as u32)
     }
 }
 
@@ -207,7 +233,8 @@ impl Progress {
 pub fn upgrade(world: &Path, lock: SessionLock, progress: &Progress) -> Result<SessionLock, UpgradeError> {
     // The world is known by the name of its folder: `.` has one.
     let world = &std::path::absolute(world).map_err(|e| Error::io(world, e))?;
-    let (_, version) = level_data(nbtio::read_dat(&world.join("level.dat"))?);
+    let (data, version) = level_data(nbtio::read_dat(&world.join("level.dat"))?);
+    crate::level::refuse_before_anvil(&data)?;
     if !rc_datafix::requires_file_fixing(version) {
         return Ok(lock);
     }
@@ -215,6 +242,45 @@ pub fn upgrade(world: &Path, lock: SessionLock, progress: &Progress) -> Result<S
         return Err(Error::Refused(format!("{} has no name of its own", world.display())).into());
     }
     upgrade_with(world, lock, progress, RULES, version, has_hard_links)
+}
+
+/// [`upgrade`] of a world opened without the screens (what a dedicated server does): no question
+/// before or after it. An error is told to whoever opens the world.
+pub(crate) fn unattended(world: &Path) -> Result<(), Error> {
+    let lock = SessionLock::take(world)?;
+    match upgrade(world, lock, &Progress::default()) {
+        Ok(lock) => {
+            lock.release();
+            Ok(())
+        }
+        Err(e) => Err(Error::Refused(e.to_string())),
+    }
+}
+
+/// The folder in which a cut upgrade left the upgraded `world`, whole, beside what is left of the old
+/// one: the latest, when several upgrades were cut. A world by the name of `world` is then never to be
+/// created without being asked for.
+pub fn cut_upgrade_of(world: &Path) -> Option<String> {
+    let world = std::path::absolute(world).ok()?;
+    let base = crate::storage::sanitize_name(&swap::upgraded_name(world.file_name()?));
+    let ours = |name: &str| {
+        name.strip_prefix(&base).is_some_and(|rest| {
+            let number = rest.strip_prefix(" (").and_then(|n| n.strip_suffix(')'));
+            rest.is_empty() || number.is_some_and(|n| n.parse::<u32>().is_ok())
+        })
+    };
+    let beside = std::fs::read_dir(world.parent()?).ok()?.flatten();
+    let names = beside.filter_map(|entry| {
+        let name = entry.file_name().into_string().ok().filter(|name| ours(name))?;
+        let level = std::fs::metadata(entry.path().join("level.dat")).ok().filter(std::fs::Metadata::is_file)?;
+        Some((level.modified().ok(), name))
+    });
+    names.max().map(|(_, name)| name)
+}
+
+/// Whether an upgrade was cut in this folder: without `level.dat`, it is what is left of a world.
+pub(crate) fn was_cut_in(folder: &Path) -> bool {
+    folder.join(WORK_FOLDER).is_dir()
 }
 
 fn upgrade_with(
@@ -227,6 +293,12 @@ fn upgrade_with(
 ) -> Result<SessionLock, UpgradeError> {
     let work = world.join(WORK_FOLDER);
     let list = work.join(MOVE_LIST);
+    if emptied_by_exchange(&work, &list)
+        && let Some(new_world) = cut_upgrade_of(world)
+    {
+        let cause = Error::Refused("cut before it took the place of the old one".into());
+        return Err(UpgradeError::FailedCleanup { new_world, cause });
+    }
     if list.exists() {
         // The rules have run and files have begun to move: those that remain are moved, even when
         // the file system now has hard links.
@@ -237,9 +309,6 @@ fn upgrade_with(
     // The game counts every version before its first moves of folders as 0.
     let from = if version < 4772 { 0 } else { version };
     let rules: Vec<&FileRule> = rules.iter().filter(|r| r.version > from && r.version <= CURRENT_VERSION).collect();
-    if version < rc_datafix::OLDEST_CONVERTIBLE {
-        return Err(too_old(version));
-    }
     if work.exists() {
         // Without a list, no file of the old world is in there.
         swap::remove_tree(&work).map_err(|e| Error::io(&work, e))?;
@@ -251,6 +320,12 @@ fn upgrade_with(
             Err(e)
         }
     }
+}
+
+/// Whether the working folder is as an exchange leaves it once the new world has gone out of it: with
+/// nothing in it, or the list of moves alone.
+fn emptied_by_exchange(work: &Path, list: &Path) -> bool {
+    std::fs::read_dir(work).is_ok_and(|mut entries| entries.all(|e| e.is_ok_and(|e| e.path() == list)))
 }
 
 /// Runs `rules` on the tree of the world and lays the new world out in `work`; the old world does
@@ -380,21 +455,10 @@ impl Upgrade<'_> {
     }
 }
 
-/// The root compound of a gzip NBT file. The game reads the file in blocks and stops at the end of
-/// the root, so a wrong checksum or bytes added after it do no harm. An error before the content of
-/// the root aborts the upgrade; one inside it is unexpected.
+/// The root compound of a gzip NBT file, read as far as [`nbtio::gunzip_as_far`] goes. An error
+/// before the content of the root aborts the upgrade; one inside it is unexpected.
 fn read_compressed(path: &str, bytes: &[u8]) -> Result<Nbt, UpgradeError> {
-    // Sizes of the game's blocks: they decide how much is read before damaged data is noticed.
-    let mut gzip = flate2::bufread::GzDecoder::new(std::io::BufReader::with_capacity(512, bytes));
-    let mut block = [0; 8192];
-    let mut raw = Vec::new();
-    let damage = loop {
-        match gzip.read(&mut block) {
-            Ok(0) => break None,
-            Ok(n) => raw.extend_from_slice(&block[..n]),
-            Err(e) => break Some(e),
-        }
-    };
+    let (raw, damage) = nbtio::gunzip_as_far(bytes);
     match nbt::read_named(&mut Reader::new(&raw)) {
         Ok(Some((_, root @ Nbt::Compound(_)))) => Ok(root),
         Ok(_) => Err(Error::Format(format!("{path}: NBT root is not a compound")).into()),
@@ -418,17 +482,10 @@ fn level_data(root: Nbt) -> (Nbt, i32) {
     (data, version)
 }
 
-fn take(compound: Nbt, key: &str) -> Option<Nbt> {
-    match compound {
-        Nbt::Compound(fields) => fields.into_iter().find(|(k, _)| k == key).map(|(_, v)| v),
-        _ => None,
-    }
-}
-
 /// Converts `data` from a version to another. Its `DataVersion` stays as it was, like the game's.
 fn convert(kind: FileKind, data: &mut Nbt, from: i32, to: i32) -> Result<(), UpgradeError> {
     let written = data.get("DataVersion").cloned();
-    converted(rc_datafix::upgrade_to(kind, data, from, to, &Context::default()))?;
+    converted(nbtio::upgrade_to(kind, data, from, to))?;
     match written {
         Some(version) => set(data, "DataVersion", version),
         None => nbtio::remove(data, "DataVersion"),
@@ -440,16 +497,14 @@ fn convert(kind: FileKind, data: &mut Nbt, from: i32, to: i32) -> Result<(), Upg
 fn converted(outcome: Outcome) -> Result<(), UpgradeError> {
     match outcome {
         Outcome::Current | Outcome::Newer(_) | Outcome::Upgraded(_) => Ok(()),
-        Outcome::TooOld(version) => Err(too_old(version)),
+        Outcome::TooOld(version) => {
+            Err(UpgradeError::Unsupported(format!("data version {version} needs tables of the installed game")))
+        }
         Outcome::Failed(failure) => Err(UpgradeError::Unexpected(format!(
             "conversion of data version {} stopped at {}.{}: {}",
             failure.from, failure.version, failure.step, failure.reason
         ))),
     }
-}
-
-fn too_old(version: i32) -> UpgradeError {
-    UpgradeError::Unsupported(format!("data version {version} is not converted yet"))
 }
 
 /// Size of a tag as the game counts it when it reads one with a limit.
@@ -500,6 +555,13 @@ fn step() {
         steps => left.set(steps.map(|n| n - 1)),
     });
 }
+
+#[cfg(test)]
+mod tests_ecarts_am4;
+#[cfg(test)]
+mod tests_ecarts_am5;
+#[cfg(test)]
+mod tests_ecarts_am7;
 
 #[cfg(test)]
 mod tests {
@@ -686,10 +748,16 @@ mod tests {
                     assert_eq!(flaw(&world), None, "{context}");
                     continue;
                 }
-                // The world list shows the upgraded world, whatever becomes of the old one.
+                // The world list shows the upgraded world. The old one, which may have lost its files,
+                // is not upgraded into an empty one: the player is told the name of the other.
+                let name = left[0].file_name().unwrap().to_str().unwrap();
+                assert_eq!(cut_upgrade_of(&world).as_deref(), Some(name), "{context}");
                 if world.join("level.dat").exists() {
-                    let _ = run(&world, &Progress::default(), links);
+                    let error = run(&world, &Progress::default(), links).map(SessionLock::release).unwrap_err();
+                    let named = matches!(&error, UpgradeError::FailedCleanup { new_world, .. } if new_world == name);
+                    assert!(named, "{context}: {error}");
                 }
+                assert_eq!(upgraded_beside(&world), left, "{context}");
                 assert_eq!(flaw(&left[0]), None, "{context}");
             }
         }
@@ -838,7 +906,7 @@ mod tests {
     #[test]
     fn a_world_too_old_is_refused() {
         let world = world("too-old");
-        let version = Nbt::Int(rc_datafix::OLDEST_CONVERTIBLE - 1);
+        let version = Nbt::Int(nbtio::UNCONVERTED);
         write_level(&world, compound(&[("Data", compound(&[("DataVersion", version)]))]));
         let level = std::fs::read(world.join("level.dat")).unwrap();
         let result = upgrade(&world, SessionLock::take(&world).unwrap(), &Progress::default());

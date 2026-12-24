@@ -7,6 +7,8 @@
 
 use super::mob::{Ent, Mob};
 use super::species::Kind;
+use crate::commands::scores::Team;
+use crate::commands::ents::E;
 use crate::server::Server;
 
 /// One side of an ally test. A mob is held by reference: the mob being ticked is out of the list,
@@ -57,12 +59,72 @@ impl Server {
         matches!((self.team_of_party(a), self.team_of_party(b)), (Some(x), Some(y)) if x == y)
     }
 
-    fn team_of_party(&self, p: Party) -> Option<&str> {
-        let team = match p {
+    fn scoreboard_team(&self, p: Party) -> Option<&Team> {
+        match p {
             Party::Player => self.cmd.scores.team_of(&self.name),
-            Party::Mob(m) => self.cmd.scores.team_of_uuid(m.uuid),
-        };
-        team.map(|t| t.name.as_str())
+            Party::Mob(m) => self.team_of_mob(m),
+        }
+    }
+
+    fn team_of_party(&self, p: Party) -> Option<&str> {
+        self.scoreboard_team(p).map(|t| t.name.as_str())
+    }
+
+    /// The scoreboard lets `by` hurt `to`: always, except inside one team without friendly fire.
+    /// Being allies any other way (illagers together…) changes nothing.
+    pub(crate) fn teams_allow_damage(&self, by: Party, to: Party) -> bool {
+        self.cmd.scores.teams.is_empty() || self.team_allows_damage(self.scoreboard_team(by), to)
+    }
+
+    /// [`Self::teams_allow_damage`] for a source of team `team`.
+    pub(crate) fn team_allows_damage(&self, team: Option<&Team>, to: Party) -> bool {
+        team.is_none_or(|t| t.friendly_fire || self.team_of_party(to) != Some(t.name.as_str()))
+    }
+
+    /// Team of mob `m`: its own, otherwise, for a tamed animal, the one of its owner.
+    pub(crate) fn team_of_mob(&self, m: &Mob) -> Option<&Team> {
+        // No team at all, the usual world: nothing to look up.
+        if self.cmd.scores.teams.is_empty() {
+            return None;
+        }
+        self.cmd.scores.team_of_uuid(m.uuid).or_else(|| self.team_of_owner(m))
+    }
+
+    /// Team of the owner of tamed animal `m`. While that owner is a kind that can have one too (a
+    /// tamable animal, a horse or a cousin, a vex; tamed or not), the next one of the chain counts
+    /// instead, whatever the teams passed on the way. An owner that is not loaded, or a loop: none.
+    pub(crate) fn team_of_owner(&self, m: &Mob) -> Option<&Team> {
+        if !(super::species::tamable(m.kind) && m.tame) {
+            return None;
+        }
+        let mut seen = vec![m.uuid];
+        let mut owner = m.owner?;
+        loop {
+            if self.uuid == owner {
+                return self.cmd.scores.team_of(&self.name);
+            }
+            // A player counts wherever they are.
+            if let Some((_, player)) = self.kept_players().find(|(_, c)| c.uuid == owner) {
+                return self.cmd.scores.team_of(&player.name);
+            }
+            let next = match self.ent_by_uuid(owner)? {
+                E::Mob(id) => self.mob_ref(id).map(|o| match o.kind {
+                    k if super::species::tamable(k) => Some(o.owner),
+                    k if super::mounts::handles(k) => Some(o.mount.owner),
+                    Kind::Vex => Some(o.ill.owner),
+                    _ => None,
+                })?,
+                e if self.ent_is_living(e) => None,
+                _ => return None,
+            };
+            let Some(next) = next else { return self.cmd.scores.team_of_uuid(owner) };
+            let next = next?;
+            if seen.contains(&next) {
+                return None;
+            }
+            seen.push(owner);
+            owner = next;
+        }
     }
 
     fn on_a_team(&self, p: Party) -> bool {

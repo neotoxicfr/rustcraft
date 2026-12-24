@@ -40,7 +40,15 @@ pub struct SpawnerBlocks {
     /// Trial spawners whose settings are written in their block entity (a spawn egg used on one
     /// writes them there).
     inline_configs: HashMap<P, InlineConfigs>,
-    items: Vec<OminousItem>,
+    pub(crate) items: Vec<OminousItem>,
+}
+
+#[cfg(test)]
+impl SpawnerBlocks {
+    /// Number and position of the ominous item spawners (record of the comparison probe).
+    pub(crate) fn ominous_items(&self) -> impl Iterator<Item = (i32, [f64; 3])> {
+        self.items.iter().filter(|o| !o.removed).map(|o| (o.id, o.pos))
+    }
 }
 
 /// Settings written in a trial spawner's block entity (normal, ominous), as last read: lent to
@@ -49,16 +57,19 @@ type InlineConfigs = [Option<Arc<Nbt>>; 2];
 
 /// Ominous item spawner (entity without physics): drops or shoots its item at the end of the delay.
 #[derive(Debug, Clone)]
-struct OminousItem {
-    id: i32,
-    uuid: u128,
-    pos: [f64; 3],
-    item: Stack,
-    after: i64,
+pub(crate) struct OminousItem {
+    pub(crate) id: i32,
+    pub(crate) uuid: u128,
+    pub(crate) pos: [f64; 3],
+    pub(crate) item: Stack,
+    pub(crate) after: i64,
     age: i64,
     /// Rank in the entity walk (`walk::next_rank`); released (removed after the walk).
     rank: u64,
-    removed: bool,
+    pub(crate) removed: bool,
+    pub(crate) kept: crate::common_fields::Kept,
+    /// Clients holding it.
+    pub(crate) observers: super::track::Observers,
 }
 
 /// Loot tables ejected by a configuration that names none (weight 1 each).
@@ -299,6 +310,13 @@ fn same_stack(a: &Stack, b: &Stack) -> bool {
         _ => None,
     };
     a.id == b.id && comps(a) == comps(b)
+}
+
+impl SpawnerBlocks {
+    /// The clients holding each ominous item spawner, with its id.
+    pub(crate) fn held_items(&mut self) -> impl Iterator<Item = (i32, &mut super::track::Observers)> {
+        self.items.iter_mut().map(|o| (o.id, &mut o.observers))
+    }
 }
 
 impl Server {
@@ -700,7 +718,7 @@ impl Server {
             t.tracked_entities.push(u);
             t.total += 1;
             t.next_mob_spawns_at = self.time + i64::from(cfg.ticks_between_spawn);
-            if let Some(d) = super::spawn::pick_weighted(cfg.spawn_potentials(), &mut self.mobs.rng) {
+            if let Some(d) = self.trial_pick(cfg) {
                 t.spawn_data = Some(d);
                 tick.updated = true;
             }
@@ -813,6 +831,14 @@ impl Server {
         t.cooldown_ends_at = 0;
     }
 
+    /// Spawn data drawn from the potentials of `config`, settled: those of a data pack are read as
+    /// written.
+    fn trial_pick(&mut self, config: &TrialSpawnSettings) -> Option<Nbt> {
+        let mut data = super::spawn::pick_weighted(config.spawn_potentials(), &mut self.mobs.rng)?;
+        crate::loot::be::settle_spawn_data(&mut data);
+        Some(data)
+    }
+
     /// Spawn data drawn from the potentials when the spawner has none (`{entity: {}}` without
     /// potentials); the client then receives the block entity again.
     fn trial_draw_next_data(&mut self, tick: &mut TrialTick, ctx: &TrialCtx) {
@@ -820,7 +846,7 @@ impl Server {
             return;
         }
         // An empty list draws nothing (no random number either).
-        let picked = super::spawn::pick_weighted(ctx.config(tick.ominous).spawn_potentials(), &mut self.mobs.rng);
+        let picked = self.trial_pick(ctx.config(tick.ominous));
         tick.data.spawn_data = Some(picked.unwrap_or_else(empty_spawn_data));
         tick.updated = true;
     }
@@ -920,6 +946,11 @@ impl Server {
         let t = &mut tick.data;
         for u in std::mem::take(&mut t.tracked_entities) {
             let Some(i) = self.mobs.index_of_uuid(u) else {
+                // Not a mob: it goes too, like any entity the spawner follows.
+                if let Some(e) = self.ent_by_uuid(u) {
+                    self.level_event(3012, block_of(self.e_pos(e)), 0);
+                    self.ent_discard(e);
+                }
                 continue;
             };
             let Some(mut m) = self.mobs.list.take(i) else { continue };
@@ -951,12 +982,12 @@ impl Server {
         let type_name = ent.get("id").and_then(Nbt::as_str)?;
         let kind = Kind::from_name(type_name);
         let [width, height] = match kind {
-            Some(kind) => [kind.info().width, kind.info().height],
+            Some(kind) => super::spawn::spawn_size(kind),
             None => self.type_dims(type_name).map(|d| [d[0], d[1]])?,
         };
-        let pos = match nbtio::list(ent.get("Pos")) {
-            [Nbt::Double(x), Nbt::Double(y), Nbt::Double(z)] => [*x, *y, *z],
-            _ => {
+        let pos = match nbtio::f64s::<3>(ent.get("Pos")) {
+            Some(at) => at,
+            None => {
                 let range = f64::from(ctx.config(ominous).spawn_range);
                 let r = &mut self.mobs.rng;
                 let x = f64::from(p[0]) + (r.next_double() - r.next_double()) * range + 0.5;
@@ -994,24 +1025,30 @@ impl Server {
     }
 
     /// The mob of a trial spawner's spawn data, placed at `pos` facing a random way: read from
-    /// its compound (or finalised when only its id is given), a spot free of other mobs and
-    /// liquids, persistent, equipped. Its UUID and the source of its placement event.
+    /// its compound with its riders (or finalised when only its id is given), a spot free of other
+    /// mobs and liquids, persistent, equipped (the riders are neither). Nothing is placed when an
+    /// entity of the world has the UUID of one of them. Its UUID and the source of its placement
+    /// event.
     fn trial_place_mob(&mut self, kind: Kind, ent: &Nbt, next: &Nbt, pos: [f64; 3]) -> Option<(u128, Src)> {
         let only_id = matches!(ent, Nbt::Compound(f) if f.len() == 1);
-        let yaw = self.mobs.rng.next_float() * 360.0;
-        let mut m = self.new_mob(kind, pos, yaw);
-        if !only_id {
+        let type_name = kind.info().name;
+        let mut riders = Vec::new();
+        let read = (!only_id).then(|| {
             let mut full = ent.clone();
-            nbtio::set(&mut full, "Pos", Nbt::List(pos.iter().map(|&v| Nbt::Double(v)).collect()));
-            self.load_mob(&mut m, &full);
-            m.set_pos(pos);
-            m.old = pos;
-            m.yaw = super::mth::wrap(yaw);
-            m.pitch = 0.0;
-            m.sync_data();
-        }
-        m.head_yaw = m.yaw;
-        m.body_yaw = m.yaw;
+            self.join_teams_of_compound(&mut full);
+            self.turn_riders(&mut full, false);
+            full
+        });
+        let mut m = match &read {
+            None => {
+                let mut m = self.new_mob_facing_south(kind, pos);
+                m.yaw = self.mobs.rng.next_float() * 360.0;
+                m
+            }
+            Some(full) => {
+                self.loaded_mob(kind, type_name, pos, full, crate::mobs::spawn::LoadedFacing::Drawn, &mut riders)
+            }
+        };
         if !self.spawn_obstruction(&m, crate::mobs::spawn::SpawnRegion::LiveWorld) {
             return None;
         }
@@ -1023,35 +1060,46 @@ impl Server {
         if let Some(eq) = next.get("equipment") {
             self.equip_from_table(&mut m, eq);
         }
+        if read.is_some_and(|full| !self.uuids_free(type_name, &full)) {
+            return None;
+        }
         let (id, uuid) = (m.id, m.uuid);
         self.add_mob(m);
+        for rider in riders {
+            self.add_mob(rider);
+        }
+        self.rides_settle(Some(pos));
         Some((uuid, Src::Living(Ent::Mob(id))))
     }
 
+    /// The passengers of compound `e`, at any depth, each made to face a random way. Without `all`,
+    /// the mobs that ride mobs alone are left out: their reading draws it.
+    fn turn_riders(&mut self, e: &mut Nbt, all: bool) {
+        let Some(Nbt::List(passengers)) = nbtio::get_mut(e, "Passengers") else { return };
+        for p in passengers {
+            let all = all || p.get("id").and_then(Nbt::as_str).and_then(Kind::from_name).is_none();
+            if all {
+                let yaw = self.mobs.rng.next_float() * 360.0;
+                nbtio::set(p, "Rotation", Nbt::List(vec![Nbt::Float(yaw), Nbt::Float(0.0)]));
+            }
+            self.turn_riders(p, all);
+        }
+    }
+
     /// An entity that is not a mob (primed TNT, armor stand, arrow…) read from a trial spawner's
-    /// spawn data like a summon, facing a random way. Its UUID (0 when it has none here: primed
-    /// TNT and falling blocks, then forgotten at the next tick) and its placement event source.
+    /// spawn data like a summon, facing a random way. Its UUID and its placement event source.
     fn trial_place_other_entity(&mut self, type_name: &str, ent: &Nbt, pos: [f64; 3]) -> Option<(u128, Src)> {
         let yaw = self.mobs.rng.next_float() * 360.0;
         let mut compound = ent.clone();
         nbtio::set(&mut compound, "Rotation", Nbt::List(vec![Nbt::Float(yaw), Nbt::Float(0.0)]));
+        self.turn_riders(&mut compound, true);
         let source = self.server_source();
         let placed = self.summon_entity(&source, type_name, pos, Some(compound)).ok()?;
-        Some((self.placed_entity_uuid(placed), Src::Other))
+        Some((self.ent_uuid(placed), Src::Other))
     }
 
-    /// UUID of an entity just placed: a projectile's own, otherwise the one of its family.
-    fn placed_entity_uuid(&self, placed: crate::commands::ents::E) -> u128 {
-        if let crate::commands::ents::E::Other(id) = placed
-            && let Some(projectile) = self.proj.list.iter().find(|p| p.id == id)
-        {
-            return projectile.uuid;
-        }
-        self.ent_uuid(placed)
-    }
-
-    /// Block a trial spawner's tracked entity stands in, found by its UUID among the mobs, the
-    /// projectiles in flight and the other entities; `None` once it is dead or gone.
+    /// Block a trial spawner's tracked entity stands in, found by its UUID among the mobs and the
+    /// other entities; `None` once it is dead or gone.
     fn tracked_entity_block(&self, uuid: u128) -> Option<P> {
         if let Some(m) = self.mobs.get_uuid(uuid) {
             return (m.alive() && !m.removed).then(|| m.block_pos());
@@ -1059,9 +1107,6 @@ impl Server {
         // Many kept compounds carry no UUID (read as 0): nothing to follow.
         if uuid == 0 {
             return None;
-        }
-        if let Some(projectile) = self.proj.list.iter().find(|p| p.uuid == uuid && !p.removed) {
-            return Some(block_of(projectile.pos));
         }
         self.ent_by_uuid(uuid).map(|e| block_of(self.e_pos(e)))
     }
@@ -1175,7 +1220,7 @@ impl Server {
             .iter()
             .filter_map(|u| self.mobs.get_uuid(*u))
             .filter(|m| m.alive() && dist2(m.pos(), c) <= r2)
-            .map(|m| (m.pos(), f64::from(m.kind.info().height)))
+            .map(|m| (m.pos(), f64::from(m.height())))
             .collect();
         let use_mobs = self.mobs.rng.next_bool();
         let pool: Vec<([f64; 3], f64)> = if use_mobs { mobs } else { near.iter().map(|s| (s.pos, s.height)).collect() };
@@ -1200,17 +1245,40 @@ impl Server {
 
     // ---------- Ominous item spawner ----------
 
-    fn ominous_item_add(&mut self, pos: [f64; 3], item: Stack) {
+    pub(crate) fn ominous_item_add(&mut self, pos: [f64; 3], item: Stack) {
         let after = i64::from(self.mobs.rng.next_int_bound(61) + 60);
         self.next_entity += 1;
         let id = self.next_entity;
         let mut rng = super::jrand::JRand::from_time(i64::from(id));
         let uuid = (rng.next_long() as u128) << 64 | rng.next_long() as u64 as u128;
+        let rank = crate::walk::next_rank();
+        let (kept, observers) = Default::default();
+        let mut o = OminousItem { id, uuid, pos, item, after, age: 0, rank, removed: false, kept, observers };
+        self.ominous_item_show(&mut o);
+        self.mobs.spawners.blocks.items.push(o);
+    }
+
+    /// The clients that now see ominous item spawner `o` are given it, those that no longer do lose
+    /// it.
+    fn ominous_item_show(&self, o: &mut OminousItem) {
+        let at = (!o.removed).then(|| self.shown_from(o.pos, 8));
+        o.observers = self.update_shown(o.observers, o.id, at, |s| s.ominous_item_pair(o));
+    }
+
+    /// Network tracking of the ominous item spawners: they never move.
+    pub(crate) fn track_ominous_items(&mut self) {
+        let mut list = std::mem::take(&mut self.mobs.spawners.blocks.items);
+        list.iter_mut().for_each(|o| self.ominous_item_show(o));
+        self.mobs.spawners.blocks.items = list;
+    }
+
+    fn ominous_item_pair(&self, o: &OminousItem) {
+        let id = o.id;
         let add = AddEntity {
             id,
-            uuid,
+            uuid: o.uuid,
             kind: self.entity_kind_id("minecraft:ominous_item_spawner"),
-            pos,
+            pos: o.pos,
             velocity: [0.0; 3],
             pitch: 0.0,
             yaw: 0.0,
@@ -1218,11 +1286,9 @@ impl Server {
             data: 0,
         };
         let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Add(Box::new(add))));
-        let net = self.net(Some(&item));
-        let _ = self
-            .send(rc_client::Event::Entity(rc_client::EntityEvent::Data { id, values: vec![(8, Meta::Item(net))] }));
-        let rank = crate::walk::next_rank();
-        self.mobs.spawners.blocks.items.push(OminousItem { id, uuid, pos, item, after, age: 0, rank, removed: false });
+        let mut values = o.kept.announced_data(o.kept.shared_flags(0));
+        values.push((8, Meta::Item(self.net(Some(&o.item)))));
+        let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Data { id, values }));
     }
 
     /// The ominous item spawners as their own walk (tests).
@@ -1279,11 +1345,9 @@ impl Server {
         if !self.mobs.spawners.blocks.items.iter().any(|o| o.removed) {
             return;
         }
-        let gone: Vec<i32> = self.mobs.spawners.blocks.items.iter().filter(|o| o.removed).map(|o| o.id).collect();
-        self.mobs.spawners.blocks.items.retain(|o| !o.removed);
-        {
-            let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Remove(gone)));
-        }
+        let gone: Vec<OminousItem> = self.mobs.spawners.blocks.items.extract_if(.., |o| o.removed).collect();
+        gone.iter().for_each(|o| self.entity_scores_removed(o.uuid));
+        self.tell_gone(&gone.iter().map(|o| (o.id, o.observers)).collect::<Vec<_>>());
     }
 
     /// Item dropped (item entity) or shot downward (arrows, lingering potions, charges).
@@ -1852,6 +1916,8 @@ mod tests {
             age: 0,
             rank: crate::walk::next_rank(),
             removed: false,
+            observers: Default::default(),
+            kept: Default::default(),
         };
         p.s.mobs.spawners.blocks.items.push(o);
         p.s.game_tick();
@@ -2081,7 +2147,10 @@ mod tests {
         assert!(p.s.chunk_entity_ticking(at(5), &centers) && !p.s.chunk_entity_ticking(at(6), &centers));
         assert!(p.s.chunk_simulated(at(6), &centers) && !p.s.chunk_simulated(at(7), &centers));
         p.s.sim_dist = 12;
+        // The view is the shorter one: it holds back the blocks and the random ticks too.
         assert!(p.s.mob_chunk_ticking(at(8)) && !p.s.mob_chunk_ticking(at(9)));
+        assert!(p.s.chunk_entity_ticking(at(9), &centers) && !p.s.chunk_entity_ticking(at(10), &centers));
+        assert!(p.s.chunk_simulated(at(9), &centers) && !p.s.chunk_simulated(at(10), &centers));
         finish(p, dir);
     }
 
@@ -2156,19 +2225,19 @@ mod tests {
         let height = |asleep, swimming, shift_held, flying| {
             PlayerPose::wanted(PoseWish { asleep, swimming, shift_held, flying, ..PoseWish::default() }).dims().1
         };
-        assert_eq!(height(false, false, false, false), 1.8);
+        assert_eq!(height(false, false, false, false), 1.8f32);
         assert_eq!(height(false, false, true, false), 1.5);
         assert_eq!(height(false, false, true, true), 1.8, "shift held while flying: standing");
         assert_eq!(height(false, true, true, false), 0.6);
-        assert_eq!(height(true, true, true, false), f64::from(0.2f32));
+        assert_eq!(height(true, true, true, false), 0.2);
         let Some((mut p, dir)) = probe("trial-player-height") else { return };
-        assert_eq!(p.s.seen_players()[0].height, 1.8, "standing");
+        assert_eq!(p.s.seen_players()[0].height, f64::from(1.8f32), "standing");
         p.s.sneaking = true;
         p.s.update_player_pose();
         assert_eq!(p.s.seen_players()[0].height, 1.5, "sneaking");
         p.s.mobs.sea.player_swimming = true;
         p.s.update_player_pose();
-        assert_eq!(p.s.seen_players()[0].height, 0.6, "swimming");
+        assert_eq!(p.s.seen_players()[0].height, f64::from(0.6f32), "swimming");
         // A guest is seen in its own pose too: box height and eye.
         let feet = [218.5, -59.0, 206.5];
         let _link = super::super::tests_spawn_paths::add_guest(&mut p.s, "Guest", feet);
@@ -2180,9 +2249,10 @@ mod tests {
             let seen = p.s.seen_players();
             (seen[1].height, seen[1].eye[1])
         };
-        assert_eq!(guest_pose(&mut p, false, false), (1.8, feet[1] + 1.62), "guest standing");
-        assert_eq!(guest_pose(&mut p, true, false), (1.5, feet[1] + 1.27), "guest sneaking");
-        assert_eq!(guest_pose(&mut p, true, true), (0.6, feet[1] + f64::from(0.4f32)), "guest swimming");
+        let seen = |height: f32, eye: f32| (f64::from(height), feet[1] + f64::from(eye));
+        assert_eq!(guest_pose(&mut p, false, false), seen(1.8, 1.62), "guest standing");
+        assert_eq!(guest_pose(&mut p, true, false), seen(1.5, 1.27), "guest sneaking");
+        assert_eq!(guest_pose(&mut p, true, true), seen(0.6, 0.4), "guest swimming");
         finish(p, dir);
     }
 

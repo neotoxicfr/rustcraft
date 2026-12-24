@@ -16,7 +16,7 @@ Two steps, a quiet machine is mandatory for the second:
 `prepare` builds the model world with a temporary official server (127.0.0.1 only, RCON password
 drawn for the run, stopped at the end; it starts only with `--accept-eula`, the user's acceptance
 of the Minecraft EULA, as for `seed-model`): fixed seed, locations found with `locate` (plains, dark forest, village, deep ocean,
-lush caves, Nether, trial chambers, Nether fortress), zones generated in advance with tickets (radius 33 chunks around the
+lush caves, Nether, trial chambers, Nether fortress, basalt deltas, a Nether portal leading to the plains), zones generated in advance with tickets (radius 33 chunks around the
 plains; elsewhere `--pregen-radius`, 16 ≥ distance 12 + 2, centred on the chunk of the scene's
 CAMERA; `--pregen-radius 13 --pregen-center site` = old model), time set to noon, weather and
 spawning switched off, two flat pads (crowd, redstone); a `perf` data pack (`perf_pack.py`:
@@ -46,7 +46,8 @@ is skipped with the reason.
 Readings: frame time (median, 99th percentile), CPU and GPU per frame, columns meshed, light,
 memory, VRAM, integrated server ticks, startup (milestones `[startup] <step> at N ms`, audio,
 world opening, generator) and loading, generation (ms/chunk, chunks/s, first batch), saves, LAN
-guests, longest tick of the window, entities drawn, allocator and server chunk data over the
+guests, longest frame and tick of the window (what they were made of with `--env RUSTCRAFT_PERFLOG_STAGES=1`,
+the phases of the longest save with `--env RUSTCRAFT_SAVE_TIMINGS=1`: `waits.py`), entities drawn, allocator and server chunk data over the
 window, and any generic counter `[perf] [ t s] counter <name> <value>` (mean over the window,
 column `c:<name>`). Output: `target/perf/<label>/resultats.json`, Markdown table (median of the
 passes and min–max spread) and `bruit.md` (spread of the passes of one exe per scene; an A/B whose
@@ -57,6 +58,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -72,6 +74,7 @@ import uuid as uuidlib
 sys.path.insert(0, os.path.dirname(__file__))
 import fixtures  # noqa: E402
 import nbt  # noqa: E402
+import waits  # noqa: E402
 # The `perf` data pack (one function per staged scene) and the map data.
 from perf_pack import pack_functions, write_maps, write_pack  # noqa: E402
 
@@ -228,7 +231,19 @@ def pregen_zones(found, sites_xz, radius=16, center="camera"):
 
 
 # Located views that are in the Nether (the others are in the overworld).
-NETHER_VIEWS = {"nether", "fortress"}
+NETHER_VIEWS = {"nether", "fortress", "basalt", "portal"}
+# Height of the closed room of the view `portal`.
+PORTAL_ROOM_Y = 70
+
+
+def nether_portal_room(x, y, z):
+    """Commands (run in the Nether) that build the view `portal`: a closed room, the camera on its
+    floor in the block (x, y, z), a lit portal six blocks further along +z. Closed: no mob, lava or
+    distant terrain in the frame, whatever the seed put there."""
+    return [f"fill {x - 5} {y - 1} {z - 3} {x + 5} {y + 6} {z + 9} minecraft:polished_blackstone_bricks hollow",
+            f"fill {x - 2} {y - 1} {z + 6} {x + 1} {y + 3} {z + 6} minecraft:obsidian",
+            f"fill {x - 1} {y} {z + 6} {x} {y + 2} {z + 6} minecraft:air",
+            f"setblock {x} {y} {z + 6} minecraft:fire"]
 
 
 def underground_view(r, dim, x, z, ys, fallback_y):
@@ -302,7 +317,11 @@ def prepare(a):
             # Series 3: spawners and vaults of a trial chamber, natural spawning of a fortress.
             "trial": locate(r, "structure minecraft:trial_chambers"),
             "fortress": locate(r, "structure minecraft:fortress", ne),
+            # Particles all the time, on both sides of the count that used to share the tick.
+            "basalt": locate(r, "biome minecraft:basalt_deltas", ne),
         }
+        # Portal of the Nether leading into the plains, whose chunks are all generated in advance.
+        found["portal"] = (found["plains"][0] // 8, None, found["plains"][2] // 8)
         print("locations:", found)
         px, _, pz = found["plains"]
         sites_xz = {"crowd": (px + 640, pz), "redstone": (px + 640, pz + 640)}
@@ -343,6 +362,14 @@ def prepare(a):
         x, _, z = found["fortress"]
         scenes["fortress"] = {"dim": ne, "pos": underground_view(r, ne, x, z, list(range(64, 90)) + list(range(40, 64)), 70),
                               "rot": [0.0, 10.0]}
+        x, _, z = found["basalt"]
+        scenes["basalt"] = {"dim": ne, "pos": underground_view(r, ne, x, z, list(range(34, 110)), 64), "rot": [0.0, 5.0]}
+        x, _, z = found["portal"]
+        for c in nether_portal_room(x, PORTAL_ROOM_Y, z):
+            r.cmd(f"execute in {ne} run {c}")
+        if "passed" not in r.cmd(f"execute in {ne} if block {x} {PORTAL_ROOM_Y} {z + 6} minecraft:nether_portal"):
+            raise SystemExit("the portal of the view `portal` did not light")
+        scenes["portal"] = {"dim": ne, "pos": [x + 0.5, PORTAL_ROOM_Y + 0.0, z + 0.5], "rot": [0.0, 5.0]}
         sites = {}
         for k, (x, z) in sites_xz.items():
             y = surface(r, x, z, "motion_blocking_no_leaves")
@@ -572,6 +599,13 @@ SCENES.update({
     # Generation alone: world without regions, all cores then a single thread.
     "generation": {"at": "plains", "rd": 12, "secs": 40, "from": 20, "world": "fresh"},
     "generation-1thread": {"at": "plains", "rd": 12, "secs": 60, "from": 40, "world": "fresh", "env": {"RUSTCRAFT_THREADS": "1"}},
+    # Request list of the generation: world left 2 s after entering (read `generation_stop_ms`; the
+    # window of the frames stays empty), then a teleport out of the view 2 s after entering, thousands
+    # of chunks still waiting (also with `--env RUSTCRAFT_THREADS=4`, then 1).
+    "leave-while-loading": {"at": "plains", "rd": 32, "secs": 30, "from": 20, "world": "fresh",
+                            "env": {"RUSTCRAFT_ACTTEST": "wait:40;shot"}},
+    "teleport-while-loading": {"at": "plains", "rd": 32, "secs": 25, "from": 3, "world": "fresh",
+                               "cmd": cmd_of((40, "tp @s ~6000 ~ ~6000"))},
     # Integrated server: local network (host + 1, 2, 4 windowless guests), close-together saves.
     **{f"lan-{n}": {"at": "plains", "rd": 12, "secs": 50, "from": 25, "guests": n,
                     "cmd": cmd_of(*PUBLISH), "env": {"RUSTCRAFT_LAN_AUTH": "0"}} for n in (1, 2, 4)},
@@ -653,6 +687,10 @@ SCENES.update({
     "first-nether-trip": {"at": "plains", "rd": 12, "secs": 50, "from": 25,
                           "cmd": cmd_of((600, "execute in minecraft:the_nether run tp @s {view:nether}"),
                                         (200, "execute in minecraft:overworld run tp @s {view:plains}"))},
+    # Terrain explored in an earlier session, met for the first time in this one: its chunks are read
+    # from the disk by the tick (`@disk-reads`).
+    **{f"teleport-explored-{v}": {"at": "plains", **STANDARD, "cmd": cmd_of((600, f"tp @s {{view:{v}}}"))}
+       for v in ("forest", "village")},
     # Rendering (C3): culling, maps, arenas, improved transparency.
     "maps-1": {"site": "crowd", "d": [0.5, 11.0, -14.5], "rot": [0.0, 0.0], "rd": 12, "secs": 50, "from": 30,
                "cmd": FUNCTION("maps_wall")},
@@ -764,6 +802,90 @@ SCENES.update({
     "tnt-during-generation": {**CROWD, "rd": 32, "world": "fresh", "cmd": FUNCTION("tnt", 520)},
 })
 
+# Scenes of the single waits (one long frame or one long tick, seen once): read the longest ones
+# (`frame_max_ms`, `tick_max_ms`), `frame_max_after_click_ms`, `click_to_world_ms`; what they were
+# made of comes from one more run with `--env RUSTCRAFT_PERFLOG_STAGES=1`. Extra keys: `data_packs`
+# (zipped data packs of the first world), `services_down` (account services that never answer),
+# `host` (a world opened to the local network by a second client of the same exe, that many
+# seconds before the measured client joins it), `dimension_changes` (how many the player makes: a
+# portal missed, on another relief than the one the scene was tried on, leaves the pass out).
+WORLD_LIST_EDIT, WORLD_LIST_RECREATE = "147:282", "305:282"
+CREATE_MORE_TAB, CREATE_DATA_PACKS = "390:12", "266:117"
+OPTIONS_RESOURCE_PACKS = "187:173"
+EDIT_OPTIMIZE, OPTIMIZE_ERASE, OPTIMIZE_NO_BACKUP, OPTIMIZE_CANCEL = "266:207", "199:130", "346:155", "266:235"
+
+
+def key_presses(key, first_tick, n, every):
+    """`RUSTCRAFT_KEYTEST` script: `n` presses of `key`, each released two ticks later."""
+    return ",".join(f"{t}:+:{key},{t + 2}:-:{key}" for t in range(first_tick, first_tick + n * every, every))
+
+
+def place_and_break(first_tick, n, every=10):
+    """`RUSTCRAFT_KEYTEST` script: a right click (block placed), a left click five ticks later (block
+    broken), `n` times. The chat must be closed by then: it would take the clicks."""
+    return ",".join(f"{t}:+:key.mouse.right,{t + 1}:-:key.mouse.right,{t + 5}:+:key.mouse.left,{t + 6}:-:key.mouse.left"
+                    for t in range(first_tick, first_tick + n * every, every))
+
+
+# Looking down at a lone stone three blocks below, stone in hand: each block placed stands alone in
+# the frame, one block under the player.
+STONE_BELOW = ((20, "execute at @s run setblock ~ ~-3 ~ minecraft:stone"),
+               (1, "item replace entity @s weapon.mainhand with minecraft:stone 64"))
+PORTAL_ITEM = 'summon minecraft:item ~ ~1 ~6 {Item:{id:"minecraft:stone",count:1},PickupDelay:32767}'
+SCENES.update({
+    # Particles (more of them than the count that used to be shared with the pool) while the pool
+    # generates and meshes, then a place that keeps thousands of them alive by itself.
+    "particles-fresh-flight": {**SCENES["fresh-forest-rd16"], "env": {"RUSTCRAFT_PARTICLES_BENCH": "4000"}},
+    "basalt-deltas": {"at": "basalt", **STANDARD},
+    # Portals. World reopened in the Nether, so the overworld is not in memory: a first item makes
+    # the portal there, then, its ticket gone, twelve items cross one by one inside the window.
+    "portal-items": {"at": "portal", **STANDARD, "cmd": cmd_of((100, PORTAL_ITEM), (380, PORTAL_ITEM), *[(17, PORTAL_ITEM)] * 11)},
+    # Real crossings (the teleports of first-nether-trip show another loading screen): through, out
+    # of the portal long enough to be let in again, back.
+    "nether-portal-crossing": {"at": "portal", "rd": 12, "secs": 65, "from": 25, "dimension_changes": 3, "cmd": cmd_of(
+        (500, "tp @s ~ ~ ~6"), (200, "tp @s ~ ~ ~4"), (60, "tp @s ~ ~ ~-4"), (200, "tp @s ~ ~ ~-4"), (60, "tp @s ~ ~ ~4"))},
+    "end-portal-crossing": {"at": "plains", "rd": 12, "secs": 60, "from": 25, "dimension_changes": 3, "cmd": cmd_of(
+        (100, "setblock ~ ~ ~3 minecraft:end_portal"), (400, "tp @s ~ ~ ~3"),
+        (200, "execute in minecraft:overworld run tp @s {view:plains}"), (60, "tp @s ~ ~ ~3"))},
+    # Two gateways without a known exit, over the void: each looks for its island chunk by chunk.
+    "end-gateway": {"pos": [400.5, 75.0, 0.5], "dim": "minecraft:the_end", "rot": [0.0, 0.0], "rd": 12, "secs": 60,
+                    "from": 25, "cmd": cmd_of(
+                        (100, "setblock ~ ~ ~3 minecraft:end_gateway"), (400, "tp @s ~ ~ ~3"),
+                        (200, "tp @s 0.5 75 400.5"), (100, "setblock ~ ~ ~3 minecraft:end_gateway"), (40, "tp @s ~ ~ ~3"))},
+    # F3 open at the first arrival in a dimension: its generator is still being built. The lines
+    # read from it are left out of F3 until the player asks for them: `f3_entries`.
+    "f3-first-nether": {"at": "plains", **STANDARD, "env": {"RUSTCRAFT_DEBUGTEST": "f3"}, "f3_entries": ["chunk_generation_stats"],
+                        "cmd": cmd_of((600, "execute in minecraft:the_nether run tp @s {view:nether}"))},
+    # From a block placed to the block shown: pool idle, then busy. The forest is generated up to 16
+    # chunks only (`pregen_zones`): the world shows at once, the rest up to 32 is generated behind it,
+    # on two threads to outlast the window (`--env RUSTCRAFT_THREADS=32` for all).
+    "place-blocks": {"at": "plains", "rot": [0.0, 90.0], **STANDARD, "keys": place_and_break(480, 40), "cmd": cmd_of(*STONE_BELOW)},
+    "place-blocks-generating": {"at": "forest", "rot": [0.0, 90.0], "rd": 32, "secs": 15, "from": 6,
+                                "env": {"RUSTCRAFT_THREADS": "2"}, "keys": place_and_break(80, 20), "cmd": cmd_of(*STONE_BELOW)},
+    "screenshot-f2": {"at": "plains", **STANDARD, "keys": key_presses("key.keyboard.f2", 520, 8, 40)},
+    # Pack screens left open for the whole window, without then with 30 zipped packs.
+    **{f"pack-screen-{n}": {"at": "plains", **STANDARD, "packs": n, "menu": "options",
+                            "env": {"RUSTCRAFT_MENUCLICKS": OPTIONS_RESOURCE_PACKS}} for n in (0, 30)},
+    **{f"create-world-packs-{n}": {**OFF_WORLD, "secs": 42, "from": 24, "data_packs": n, "env": {"RUSTCRAFT_MENUCLICKS": ",".join([
+        "~200:m:0:0", f"~40:{TITLE_SINGLEPLAYER}", f"~40:{WORLD_LIST_FIRST}", f"~80:{WORLD_LIST_RECREATE}",
+        f"~20:{CREATE_MORE_TAB}", f"~420:{CREATE_DATA_PACKS}", "quit"])}} for n in (0, 30)},
+    # "Optimize World" with the cached data erased, cancelled a second after it starts. One thread: on
+    # all of them the model's chunks would be done before the click.
+    "world-optimize-cancel": {**OFF_WORLD, "secs": 45, "from": 20, "env": {"RUSTCRAFT_THREADS": "1", "RUSTCRAFT_MENUCLICKS": ",".join([
+        "~200:m:0:0", f"~40:{TITLE_SINGLEPLAYER}", f"~40:{WORLD_LIST_FIRST}", f"~40:{WORLD_LIST_EDIT}",
+        f"~20:{EDIT_OPTIMIZE}", f"~10:{OPTIMIZE_ERASE}", f"~20:{OPTIMIZE_NO_BACKUP}", f"~400:{OPTIMIZE_CANCEL}", "quit"])}},
+    # Title screen with an account whose services stay silent (window from the first frames).
+    "title-services-down": {**OFF_WORLD, "secs": 30, "from": 1, "services_down": True,
+                            "env": {"RUSTCRAFT_MENUCLICKS": "~560:m:0:0,quit"}},
+    # Joining a world hosted by another client of this machine, distance 32: read `in_game_ms`,
+    # `caught_up_ms`, `pool_wait_*`. The host shares the processor: compare two exes, not two scenes.
+    "join-lan-32": {"at": "plains", "rd": 32, "secs": 60, "from": 30, "title": True, "host": 60},
+    "join-lan-services-down": {"at": "plains", "rd": 12, "secs": 45, "from": 25, "title": True, "host": 40, "services_down": True},
+    # Simulation distance equal to the render distance (every other scene simulates 12 chunks).
+    "plains32-sim32": {"at": "plains", "rd": 32, "secs": 70, "from": 45, "opts": {"simulationDistance": 32}},
+    "plains8-sim8": {"at": "plains", "rd": 8, "secs": 45, "from": 25, "opts": {"simulationDistance": 8}},
+})
+
 # Named lists for `--scenes @name` (C3-M01: the extended reference pass is `reference-extended`).
 SCENE_GROUPS = {
     "reference": ["plains12", "plains32", "forest", "village", "nether", "ocean", "cave", "crowd", "redstone",
@@ -776,6 +898,7 @@ SCENE_GROUPS = {
                    "fresh-village-rd16", "fresh-forest-rd16", "fresh-ocean-rd16", "fresh-mountain-rd16"],
     # Generation measured end to end (profile with `--samply`, then `tools/hot_map.py`): the
     # 1-thread run gives clean self times, the fresh flights steady generation inside the window.
+    "generation-requests": ["leave-while-loading", "teleport-while-loading"],
     "generation-zone": ["generation", "generation-1thread", "fresh-village-rd16", "fresh-ocean-rd16",
                         "fresh-mountain-rd16", "crowd"],
     "first-use": ["first-locate", "first-place", "first-bonemeal", "first-ender-eye", "first-nether-trip",
@@ -787,7 +910,17 @@ SCENE_GROUPS = {
                   "advancements", "f3-open", "team-crowd", "team-crowd-named", "signs-chests", "displays-1",
                   "structure-show-air", "packs-20", "reload-f3t"],
     "off-world": ["multiplayer", "world-list", "world-create"],
+    "waits": ["particles-fresh-flight", "basalt-deltas", "portal-items", "nether-portal-crossing", "end-portal-crossing",
+              "end-gateway", "f3-first-nether", "place-blocks", "place-blocks-generating", "screenshot-f2",
+              "pack-screen-0", "pack-screen-30", "create-world-packs-0", "create-world-packs-30", "world-optimize-cancel",
+              "title-services-down", "join-lan-32", "join-lan-services-down"],
+    # Which chunks a simulation distance keeps alive (`plains32` is the control: same ticks expected).
+    "simulation-distance": ["plains12", "forest", "village", "nether", "ocean", "redstone", "flight", "plains32", "save",
+                            "lan-4-spread", "plains32-sim32", "plains8-sim8"],
     "disk": ["world-create-play", "open-from-list", "long-flight-save", "save"],
+    # Reads of saved chunks: entry, flights in explored then new terrain, teleports, other dimension.
+    "disk-reads": ["plains32", "flight", "fresh-village-rd16", "fresh-forest-rd16", "teleport-explored-forest",
+                   "teleport-explored-village", "first-nether-trip"],
     "server": ["save", "flight", "long-flight", "hoppers-1", "smelter-1", "sculk-1", "carts-1", "items-merge-1",
                "redstone-dense", "tnt-cannon"],
     "lan": ["crowd-1000-lan-1", "tnt-lan-1", "lan-4-spread", "lan-1-join", "redstone-published", "lan-1", "lan-2", "lan-4"],
@@ -936,10 +1069,11 @@ def offline_uuid(name):
     return str(uuidlib.UUID(bytes=bytes(h)))
 
 
-def stage(run_dir, view, rd, extra_opts=None, fresh_world=False, model=None, survival=False):
+def stage(run_dir, view, rd, extra_opts=None, fresh_world=False, model=None, survival=False, players=(NAME,)):
     """Fresh game folder: copy of the model, player placed, options fixed. `fresh_world`: without
     the regions (terrain, entities, points of interest) of all dimensions, everything is generated.
-    `survival`: player in survival mode (no flight, no instant building, not invulnerable)."""
+    `survival`: player in survival mode (no flight, no instant building, not invulnerable).
+    `players`: names standing at the view (the host of a LAN scene and the client that joins it)."""
     if os.path.exists(run_dir):
         shutil.rmtree(run_dir)
     world = os.path.join(run_dir, "saves", "perf")
@@ -960,7 +1094,8 @@ def stage(run_dir, view, rd, extra_opts=None, fresh_world=False, model=None, sur
             "flySpeed": (nbt.FLOAT, 0.05), "walkSpeed": (nbt.FLOAT, 0.1),
         },
     }
-    nbt.write_dat(os.path.join(pdir, offline_uuid(NAME) + ".dat"), player)
+    for name in players:
+        nbt.write_dat(os.path.join(pdir, offline_uuid(name) + ".dat"), player)
     # "Custom" preset with the values of "fancy" (game default), except the scene's render
     # distance (a named preset would force it: 16 for "fancy").
     fancy = {
@@ -1005,6 +1140,9 @@ FIRST_CHUNK = re.compile(r"\[perf\] first chunk received at (\d+) ms")
 CAUGHT_UP = re.compile(r"\[perf\] meshing caught up at (\d+) ms")
 SERVER_FIRST_CHUNK = re.compile(r"singleplayer: first chunk sent (\d+) ms after opening")
 SERVER_QUEUE_EMPTY = re.compile(r"singleplayer: chunk queue empty (\d+) ms after opening")
+FAR_MOVE_FIRST = re.compile(r"singleplayer: first chunk sent (\d+) ms after a far move")
+FAR_MOVE_AROUND = re.compile(r"singleplayer: 3x3 around the player sent (\d+) ms after a far move")
+GEN_STOP = re.compile(r"singleplayer: generation stopped in (\d+) ms, (\d+) chunks left in the queue")
 FIRST = re.compile(r"first frame: (\d+) ms")
 GEN = re.compile(r"singleplayer: generated (\d+) chunks in ([\d.]+) ms")
 # Phases of a generation batch and steps of the generator setup (`rc-sim/src/generation_timing.rs`).
@@ -1149,7 +1287,8 @@ def loading_landmarks(lines):
         return float(x.group(1)) if x else float("nan")
 
     m = {"first_chunk_ms": first(FIRST_CHUNK), "caught_up_ms": first(CAUGHT_UP), "stable_ms": first(STABLE),
-         "server_first_chunk_ms": first(SERVER_FIRST_CHUNK), "server_queue_empty_ms": first(SERVER_QUEUE_EMPTY)}
+         "server_first_chunk_ms": first(SERVER_FIRST_CHUNK), "server_queue_empty_ms": first(SERVER_QUEUE_EMPTY),
+         "far_move_first_chunk_ms": first(FAR_MOVE_FIRST), "far_move_around_ms": first(FAR_MOVE_AROUND)}
     m["meshing_after_last_column_ms"] = m["caught_up_ms"] - m["stable_ms"]
     return m
 
@@ -1234,6 +1373,8 @@ def analyse(log_path, frames_path, frm, secs):
     m["open_ms"] = first(OPENING)
     m["generator_ms"] = first(GEN_READY)
     m["closing_total_ms"] = first(SAVE_END, 3)
+    # Before that save, not counted in it: the generation threads ending.
+    m["generation_stop_ms"], m["generation_left"] = first(GEN_STOP), first(GEN_STOP, 2)
     for x in (STARTUP.search(l) for l in lines):
         if x:
             m.setdefault(f"startup:{x.group(1)}", float(x.group(2)))
@@ -1251,14 +1392,15 @@ def analyse(log_path, frames_path, frm, secs):
     for k, v in counters.items():
         m[f"c:{k}"] = sum(v) / len(v)
     # Frames: interval of each frame in the window.
-    ft = []
+    frames = []
     if os.path.exists(frames_path):
         with open(frames_path, encoding="utf-8") as f:
             for l in f:
                 parts = l.split()
-                if len(parts) == 2 and win(float(parts[0]) / 1e3):
-                    ft.append(float(parts[1]))
-    ft.sort()
+                if len(parts) == 2:
+                    frames.append((float(parts[0]) / 1e3, float(parts[1])))
+    m.update(waits.metrics(lines, frames, win))
+    ft = sorted(ms for t, ms in frames if win(t))
     if ft:
         m["frames_s"] = len(ft) / max(1e-9, sum(ft) / 1e3)
         m["frame_med_ms"] = ft[len(ft) // 2]
@@ -1310,7 +1452,8 @@ SCENE_VARS = ("RUSTCRAFT_CMDTEST", "RUSTCRAFT_KEYTEST", "RUSTCRAFT_MENUTEST", "R
               "RUSTCRAFT_CREATIVETEST", "RUSTCRAFT_PARTICLES_BENCH", "RUSTCRAFT_THREADS",
               "RUSTCRAFT_AUTOSAVE_TICKS", "RUSTCRAFT_LAN_AUTH", "RUSTCRAFT_INVTEST", "RUSTCRAFT_INVCLICKS",
               "RUSTCRAFT_INVMOUSE", "RUSTCRAFT_BOOKTEST", "RUSTCRAFT_TABTEST", "RUSTCRAFT_DEBUGTEST",
-              "RUSTCRAFT_PACKSCREEN", "RUSTCRAFT_RELOADTEST", "RUSTCRAFT_BENCH_TURN", "RUSTCRAFT_FPSLIMIT")
+              "RUSTCRAFT_PACKSCREEN", "RUSTCRAFT_RELOADTEST", "RUSTCRAFT_BENCH_TURN", "RUSTCRAFT_FPSLIMIT",
+              "RUSTCRAFT_ACTTEST")
 # Variables of every launch (with the folders of the launch, set in `launch_env`).
 FIXED_ENV = {
     "RUSTCRAFT_BACKGROUND": "1", "RUSTCRAFT_LAN_BIND": "127.0.0.1", "RUSTCRAFT_SOLO": "perf",
@@ -1422,6 +1565,18 @@ def guests_missing(sc, m):
     return max(0, min(sc["guests"], LAN_GUEST_SEATS) - m.get("guests_joined", 0))
 
 
+def crossings_missed(sc, m):
+    """Changes of dimension of the scene that did not happen: such a pass measured other work, it is
+    left out."""
+    return max(0, sc.get("dimension_changes", 0) - m.get("dimension_changes", 0))
+
+
+def host_refused(sc, m):
+    """Client of a scene with a host that never got into its world (name already held by the world's
+    owner, port taken): nothing was measured, the pass is left out."""
+    return bool(sc.get("host")) and math.isnan(m.get("in_game_ms", math.nan))
+
+
 def guest_stats(out, n):
     joined = []
     for k in range(n):
@@ -1439,6 +1594,12 @@ def guest_stats(out, n):
 WARMUP = {"at": "plains", "rd": 12, "secs": 15, "from": 5}
 
 
+def write_f3_entries(game, entries):
+    """`debug-profile.json`: these entries alone in the F3 screen, whatever its default ones."""
+    with open(os.path.join(game, "debug-profile.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump({"custom": {f"minecraft:{e}": "inOverlay" for e in entries}}, f)
+
+
 def stage_scene(a, sc, info, game):
     """Game folder of a launch: model copy, player, options, then the off-world fixtures."""
     opts = dict(sc.get("opts", {}))
@@ -1448,12 +1609,63 @@ def stage_scene(a, sc, info, game):
         opts["fullscreen"] = "true"
     model = os.path.join(PERF, sc.get("model", "model"))
     stage(game, view_of(sc, info), sc["rd"], opts, sc.get("world") == "fresh", model, sc.get("survival", False))
+    if sc.get("f3_entries"):
+        write_f3_entries(game, sc["f3_entries"])
     if sc.get("servers"):
         fixtures.write_servers(game, sc["servers"])
     if sc.get("worlds"):
         fixtures.write_worlds(game, model, sc["worlds"])
     if sc.get("packs"):
         fixtures.write_resource_packs(game, sc["packs"])
+    if sc.get("data_packs"):
+        fixtures.write_data_packs(os.path.join(game, "saves", "perf"), sc["data_packs"])
+
+
+# The host of the scenes that join a world: small window at 30 frames per second.
+HOST_NAME, HOST_FPS = "PerfHost", 30
+
+
+def scene_args(sc):
+    """Launcher arguments of the scene. `services_down`: an account whose token is no token (the
+    launcher's are never read) and the launcher's proxy set to the fixture that never answers: no
+    request leaves the machine but the name lookups, which the client makes itself before it asks
+    the proxy. Without a name server they fail at once, and the scene no longer shows silent
+    services. The identifier is the offline one: same player file."""
+    args = ["--quickPlayMultiplayer", f"127.0.0.1:{LAN_PORT}"] if sc.get("host") else []
+    if sc.get("services_down"):
+        args += ["--uuid", offline_uuid(NAME), "--accessToken", "no-account-this-is-the-bench",
+                 "--proxyHost", "127.0.0.1", "--proxyPort", str(fixtures.PROXY_PORT)]
+    return args
+
+
+@contextlib.contextmanager
+def host_to_join(a, sc, info, out, exe, cache_dir, own):
+    """Second client of the same exe, for the time of a `with`: the scene's world, opened to the
+    local network. Yields whether the measured client can start, `host` seconds after the launch (its
+    own loading done); True at once for a scene without a host. Always stopped at the end."""
+    if not sc.get("host"):
+        yield True
+        return
+    game, folder = os.path.join(PERF, "game-host"), os.path.join(out, "host")
+    os.makedirs(folder, exist_ok=True)
+    stage(game, view_of(sc, info), sc["rd"], {"maxFps": HOST_FPS}, model=os.path.join(PERF, sc.get("model", "model")),
+          players=(HOST_NAME, NAME))
+    # The capture ends the host by itself if the bench is killed.
+    limit = sc["host"] + sc["secs"] + 120
+    env = launch_env(a, {"secs": limit, "cmd": cmd_of(*PUBLISH), "env": {**LAN, "RUSTCRAFT_FPSLIMIT": "1"}},
+                     folder, game, cache_dir, own)
+    log = os.path.join(folder, "client.log")
+    with open(log, "w", encoding="utf-8") as f:
+        t0 = time.time()
+        host = subprocess.Popen([os.path.abspath(exe), "--username", HOST_NAME, "--width", "320", "--height", "240"],
+                                env=env, stdout=f, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
+        try:
+            published = wait_published(log, host, limit)
+            if published:
+                time.sleep(max(0.0, sc["host"] - (time.time() - t0)))
+            yield published
+        finally:
+            stop_processes([host])
 
 
 def run_one(a, name, sc, info, pass_no, exe_no=0, warm=False):
@@ -1493,7 +1705,7 @@ def run_one(a, name, sc, info, pass_no, exe_no=0, warm=False):
         cache_dir = seed_cache(exe_cache_dir(exe), cache_source(a))
     env = launch_env(a, sc, out, game, cache_dir, own)
     w, h = a.size.split("x")
-    cmd = [os.path.abspath(exe), "--username", NAME, "--width", w, "--height", h]
+    cmd = [os.path.abspath(exe), "--username", NAME, "--width", w, "--height", h, *scene_args(sc)]
     if a.samply and not warm:
         # CPU profile of the whole process (`tools/cpu_profile.py`, PROFIL_FIL=all|<thread name>), bounded to
         # the measurement window by `window.json` (`--whole-profile` for the whole profile).
@@ -1505,7 +1717,11 @@ def run_one(a, name, sc, info, pass_no, exe_no=0, warm=False):
             return {}
         log = os.path.join(out, "client.log")
         status = fixtures.StatusServers(sc["servers"]) if sc.get("servers") else contextlib.nullcontext()
-        with open(log, "w", encoding="utf-8") as f, status:
+        proxy = fixtures.SilentServer() if sc.get("services_down") else contextlib.nullcontext()
+        with open(log, "w", encoding="utf-8") as f, status, proxy, host_to_join(a, sc, info, out, exe, cache_dir, own) as ready:
+            if not ready:
+                print(f"  {name}: the host never opened its world to the local network, pass left out")
+                return {}
             p = subprocess.Popen(cmd, env=env, stdout=f, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
             guests = []
             try:
@@ -1533,6 +1749,12 @@ def run_one(a, name, sc, info, pass_no, exe_no=0, warm=False):
             except OSError:
                 pass
     m = analyse(log, os.path.join(out, "images.txt"), sc["from"], sc["secs"])
+    if host_refused(sc, m):
+        print(f"  {name}: the client never got into the hosted world, pass left out")
+        return {}
+    if not warm and (missed := crossings_missed(sc, m)):
+        print(f"  {name}: {missed} change(s) of dimension missed, pass left out")
+        return {}
     if sc.get("guests"):
         m.update(guest_stats(out, sc["guests"]))
         if missing := guests_missing(sc, m):
@@ -1543,6 +1765,10 @@ def run_one(a, name, sc, info, pass_no, exe_no=0, warm=False):
 
 KEYS = [
     ("frames_s", "fps", ".0f"), ("frame_med_ms", "frame med. ms", ".3f"), ("frame_p99_ms", "frame p99 ms", ".3f"),
+    ("frame_p999_ms", "frame p99.9 ms", ".3f"), ("frame_max_ms", "frame max ms", ".3f"),
+    ("frame_max_after_save_ms", "frame max after a save ms", ".3f"),
+    ("frame_max_after_click_ms", "frame max after the last click ms", ".3f"),
+    ("click_to_world_ms", "click to world ms", ".0f"), ("click_to_game_ms", "click to in game ms", ".0f"),
     ("cpu_ms", "CPU ms", ".3f"), ("gpu_ms", "GPU ms", ".3f"), ("columns", "columns", ".0f"),
     ("meshed_s", "meshed/s (window)", ".1f"), ("meshed_s_max", "meshed/s max", ".0f"),
     ("sections_s", "sections meshed/s", ".0f"), ("meshing_ms_s", "meshing ms/s (pool)", ".1f"),
@@ -1562,6 +1788,9 @@ KEYS = [
     ("meshing_after_last_column_ms", "meshing after last column ms", ".0f"),
     ("server_first_chunk_ms", "server first chunk sent ms", ".0f"),
     ("server_queue_empty_ms", "server chunk queue empty ms", ".0f"),
+    ("far_move_first_chunk_ms", "first chunk after a far move ms", ".0f"),
+    ("far_move_around_ms", "3x3 after a far move ms", ".0f"),
+    ("generation_stop_ms", "generation stop ms", ".0f"), ("generation_left", "chunks given up at closing", ".0f"),
     ("last_mesh_ms", "last mesh ms", ".0f"), ("receive_load_ms", "receive 0-5 s ms", ".0f"),
     ("audio_ready_ms", "audio ready ms", ".0f"), ("audio_joined_ms", "audio joined ms", ".0f"),
     ("audio_wait_ms", "audio wait ms", ".0f"), ("open_ms", "world opening ms", ".0f"),
@@ -1577,6 +1806,9 @@ KEYS = [
     ("block_entities_drawn", "block entities drawn", ".0f"), ("allocator_mb", "allocator MB", ".0f"),
     ("allocator_growth_mb", "allocator growth MB", ".1f"), ("server_chunks", "server chunks", ".0f"),
     ("server_mem_mb", "server chunk data MB", ".1f"), ("server_mem_growth_mb", "server chunk data growth MB", ".1f"),
+    ("dimension_changes", "changes of dimension", ".0f"),
+    ("pool_packets", "packets read on the pool", ".0f"), ("pool_wait_ms", "packet wait for the pool ms", ".3f"),
+    ("pool_wait_max_ms", "packet wait for the pool max ms", ".3f"), ("pool_read_ms", "packet reading ms", ".3f"),
 ]
 
 
@@ -1701,8 +1933,8 @@ def kept(name, runs, include_cold=False):
 def table(res, include_cold=False):
     res = {k: v for k, v in res.items() if k != "exe"}
     rows = ["| measurement | " + " | ".join(res) + " |", "|---|" + "---|" * len(res)]
-    dyn = sorted({k for runs in res.values() for r in runs for k in r if k.startswith(("startup:", "c:", "gen:", "gen setup:"))})
-    for k, label, fmt in KEYS + [(k, k, ".1f") for k in dyn]:
+    dyn = sorted({k for runs in res.values() for r in runs for k in r if k.startswith(("startup:", "c:", "gen:", "gen setup:", *waits.PREFIXES))})
+    for k, label, fmt in KEYS + [(k, k, ".3f" if k.startswith(waits.PREFIXES) else ".1f") for k in dyn]:
         cells = []
         for n, runs in res.items():
             v = [r[k] for r in kept(n, runs, include_cold) if k in r and r[k] == r[k]]
@@ -1816,6 +2048,8 @@ def reanalyse(label):
     for n, _, e, d in sorted(runs, key=lambda t: (t[0], t[2] or 0, t[1])):
         sc = SCENES[n]
         m = analyse(os.path.join(base, d, "client.log"), os.path.join(base, d, "images.txt"), sc["from"], sc["secs"])
+        if host_refused(sc, m) or crossings_missed(sc, m):
+            continue  # left out, as by `run`
         if sc.get("guests"):
             m.update(guest_stats(os.path.join(base, d), sc["guests"]))
             if guests_missing(sc, m):
@@ -1885,6 +2119,10 @@ def pack_files(a):
     (`RUSTCRAFT_PERF_PACK=<out>/datapacks/perf`)."""
     write_pack(a.out, FLAT_SITES)
     write_chat_commands(a.out)
+    # `prepare` builds this room through the official server: checked with our parser all the same.
+    x, y, z = FLAT_SITES["crowd"]
+    with open(os.path.join(a.out, "chat-commands", "prepare-portal-room.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.writelines(c + "\n" for c in nether_portal_room(x, y + 1, z))
     print(os.path.join(os.path.abspath(a.out), "datapacks", "perf"))
 
 

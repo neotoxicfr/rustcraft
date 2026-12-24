@@ -1083,7 +1083,9 @@ pub fn bucket_empty_sound(k: Kind) -> Option<&'static str> {
 /// Dimensions of a pose (long jump: goat × 0.7; frog unchanged).
 pub fn pose_dims_for(m: &Mob, pose: i32) -> (f32, f32, f32) {
     let (w, h, e) = super::species::dims(m.kind, m.is_baby());
-    if m.kind == Kind::Goat && pose == POSE_LONG_JUMPING { (w * 0.7, h * 0.7, e * 0.7) } else { (w, h, e) }
+    let of_pose = if m.kind == Kind::Goat && pose == POSE_LONG_JUMPING { 0.7 } else { 1.0 };
+    let scale = m.scale as f32;
+    (w * of_pose * scale, h * of_pose * scale, e * of_pose * scale)
 }
 
 /// Pushed by currents: neither the frog, nor the axolotl, nor the tadpole.
@@ -1176,7 +1178,7 @@ pub fn spawn_child(s: &mut Server, m: &mut Mob, b: &mut Brain, partner: i32) {
 }
 
 /// Breeding statistic and trigger (player who caused the love), ages, love forgotten, event 18,
-/// orbs (1 to 7).
+/// a single orb (1 to 7).
 pub fn finalize_breeding(s: &mut Server, m: &mut Mob, partner: i32, child: Option<&Mob>) {
     s.s9_bred(m, partner, child);
     m.age = 6000;
@@ -1190,7 +1192,7 @@ pub fn finalize_breeding(s: &mut Server, m: &mut Mob, partner: i32, child: Optio
     s.mob_event(m, 18);
     if s.rule("minecraft:mob_drops", true) {
         let xp = m.rng.next_int_bound(7) + 1;
-        s.spawn_orbs(m.pos(), xp);
+        s.add_orb(m.pos(), xp);
     }
 }
 
@@ -1285,7 +1287,7 @@ impl Server {
                 let kind = self
                     .mob_ref(id)
                     .map(|o| o.kind)
-                    .or_else(|| self.mobs.killer.as_ref().filter(|k| k.2 == id).map(|k| k.1))?;
+                    .or_else(|| self.mobs.killer.as_ref().filter(|k| k.id == id).map(|k| k.kind))?;
                 let comps =
                     self.mobs.brainy.killer.as_ref().filter(|k| k.0 == id).map(|k| k.1.clone()).unwrap_or_default();
                 Some((kind.info().name.to_owned(), comps))
@@ -1313,9 +1315,7 @@ impl Server {
             let can_love = m.in_love <= 0 && !(m.kind == Kind::Armadillo && armadillo::is_scared(m));
             if m.age == 0 && can_love {
                 self.bz_use_player_item(m, slot, item);
-                m.in_love = 600;
-                m.love_cause = true;
-                self.mob_event(m, 18);
+                self.fall_in_love(m);
                 eating_sound(self, m);
                 return Some(true);
             }
@@ -1356,7 +1356,7 @@ impl Server {
             }
             return;
         }
-        self.consume_held(slot);
+        self.feed_from(slot);
     }
 }
 

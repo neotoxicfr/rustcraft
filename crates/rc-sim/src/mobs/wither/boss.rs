@@ -40,17 +40,18 @@ fn net_id(s: &Server, e: Ent) -> i32 {
     }
 }
 
-/// Side heads at 1.3 blocks on either side of the body (index 3 ≡ index 1).
+/// Side heads at 1.3 blocks (times the wither's scale) on either side of the body (index 3 ≡
+/// index 1).
 pub fn head_x(m: &Mob, i: i32) -> f64 {
     if i <= 0 {
         return m.pos()[0];
     }
     let a = (m.body_yaw + (180 * (i - 1)) as f32) * mth::DEG;
-    m.pos()[0] + f64::from(mth::cos(a)) * 1.3
+    m.pos()[0] + f64::from(mth::cos(a)) * 1.3 * m.scale
 }
 
 pub fn head_y(m: &Mob, i: i32) -> f64 {
-    m.pos()[1] + f64::from(if i <= 0 { 3.0f32 } else { 2.2f32 })
+    m.pos()[1] + f64::from(if i <= 0 { 3.0f32 } else { 2.2f32 } * m.scale as f32)
 }
 
 pub fn head_z(m: &Mob, i: i32) -> f64 {
@@ -58,7 +59,7 @@ pub fn head_z(m: &Mob, i: i32) -> f64 {
         return m.pos()[2];
     }
     let a = (m.body_yaw + (180 * (i - 1)) as f32) * mth::DEG;
-    m.pos()[2] + f64::from(mth::sin(a)) * 1.3
+    m.pos()[2] + f64::from(mth::sin(a)) * 1.3 * m.scale
 }
 
 /// A float draw between two bounds.
@@ -278,7 +279,8 @@ fn destroy_blocks(s: &mut Server, m: &mut Mob) {
             for x in b[0] - w..=b[0] + w {
                 let p = [x, y, z];
                 if can_destroy(s, p) {
-                    destroyed = s.mob_destroy_block(p, true, m.id) || destroyed;
+                    s.hive_blown(p, true); // The bees come out before the loot.
+                    destroyed = s.mob_destroy_block(p, true, m) || destroyed;
                 }
             }
         }
@@ -300,7 +302,7 @@ fn by_friend(s: &Server, by: Option<Ent>) -> bool {
     // During its own melee the attacker is out of the list: its type is in `killer`.
     matches!(by, Some(Ent::Mob(id)) if s.mobs.wither.ticking == Some(id)
         || s.mob_ref(id).is_some_and(|o| o.kind.undead())
-        || s.mobs.killer.as_ref().is_some_and(|k| k.2 == id && k.1.undead()))
+        || s.mobs.killer.as_ref().is_some_and(|k| k.id == id && k.kind.undead()))
 }
 
 /// The wither's server-side damage computation before the common damage; `Some(false)`: hit refused.
@@ -347,7 +349,7 @@ fn send_bar(s: &Server, m: &Mob, op: BossOp) {
 /// Change of the bar sent to the players holding it, whoever is being sent to at the moment.
 fn send_bar_to_holders(s: &Server, m: &Mob, op: BossOp) {
     if m.track.paired() {
-        s.to_audience(Audience::observers_of(&m.track), || send_bar(s, m, op));
+        s.to_audience(Audience::of(m.track.observers()), || send_bar(s, m, op));
     }
 }
 
@@ -444,8 +446,8 @@ impl Server {
         }
     }
 
-    /// Same rule on the player's death: the mob of the killing hit, not remembered as its last
-    /// attacker until that hit is over, before the one remembered; never when a player is credited.
+    /// Same rule on the player's death: the mob of the killing hit (it may be out of the list),
+    /// before the one remembered; never when a player is credited.
     pub(crate) fn wither_rose_player(&mut self) {
         let by_player = self.recent_player_attacker().is_some();
         let by_wither = match self.prog.attacker.as_deref() {

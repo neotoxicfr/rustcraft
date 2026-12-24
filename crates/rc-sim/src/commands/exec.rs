@@ -697,16 +697,8 @@ impl Server {
     }
 
     /// `execute on passengers`: direct passengers, in order.
-    fn relation_passengers(&self, e: E) -> Vec<E> {
-        // G5-F06: passengers of a minecart.
-        if let E::Other(i) = e
-            && let Some(c) = self.cart_ref(i)
-        {
-            return c.passengers.iter().map(|&p| self.passenger_entity(p)).collect();
-        }
-        let E::Mob(i) = e else { return Vec::new() };
-        let Some(m) = self.mobs.mob_ref_any(i) else { return Vec::new() };
-        m.mount.passengers.iter().map(|&p| self.passenger_entity(p)).collect()
+    pub(crate) fn relation_passengers(&self, e: E) -> Vec<E> {
+        self.riders_of(self.ent_id(e)).iter().map(|&p| self.passenger_entity(p)).collect()
     }
 
     /// `execute on controller`: the passenger that steers (player on a saddled mount, mob
@@ -724,17 +716,19 @@ impl Server {
     /// `execute on origin`: thrower of a thrown item, summoner of a vex, registered
     /// owner (`Owner`) of a projectile, a cloud or a TNT.
     fn relation_origin(&self, e: E) -> Option<E> {
-        use crate::mobs::mob::Ent;
         match e {
-            E::Item(i) => match self.life.drops.iter().find(|d| d.id == i)?.thrower? {
-                Ent::Player => Some(E::Player),
-                Ent::Mob(x) => Some(E::Mob(x)).filter(|m| self.ent_exists(*m)),
-            },
+            E::Item(i) => {
+                let u = self.life.drops.iter().find(|d| d.id == i)?.kept.thrown_by?;
+                self.player_with_uuid(u).or_else(|| self.ent_by_uuid(u))
+            }
             E::Mob(i) => {
                 let m = self.mobs.mob_ref_any(i)?;
                 self.ent_by_uuid(m.ill.owner?)
             }
-            E::Other(_) => {
+            E::Other(i) => {
+                if let Some(l) = self.loose_ent(i) {
+                    return self.ent_by_uuid(self.loose_owner(l)?);
+                }
                 let n = self.ent_nbt(e);
                 self.ent_by_uuid(crate::nbtio::uuid(n.get("Owner"))?)
             }
@@ -839,8 +833,10 @@ impl Server {
             }
             ["dimension", _] => i32::from(args::id(&a("dimension")) == s.dim),
             ["loaded", _] => {
+                // A chunk where the entities live: one seen beyond the simulation distance does
+                // not count.
                 let pos = args::block_pos(self, s, &a("pos"));
-                i32::from(self.is_loaded(pos))
+                i32::from(self.is_loaded(pos) && self.entities_tick_in((pos[0] >> 4, pos[2] >> 4)))
             }
             ["biome", _, _] => {
                 let pos = self.loaded_pos(s, &a("pos"))?;

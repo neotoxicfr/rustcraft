@@ -1,6 +1,7 @@
 """Game-folder fixtures of the off-world scenes of the bench (`scenes.py`): server list with fake
-local status servers (favicons), extra worlds in the world list, resource packs. All of it is
-written into the staged game folder; nothing listens outside 127.0.0.1.
+local status servers (favicons), a proxy that never answers, extra worlds in the world list,
+resource and data packs. All of it is written into the staged game folder; nothing listens outside
+127.0.0.1.
 """
 import base64
 import json
@@ -15,6 +16,7 @@ import zlib
 import nbt
 
 STATUS_PORT = 25601
+PROXY_PORT = 25621
 PROTOCOL = 777
 
 
@@ -134,6 +136,9 @@ class StatusServers:
         self.ports = [s.getsockname()[1] for s in self.socks]
         self.threads = [threading.Thread(target=self._loop, args=(s, k), daemon=True) for k, s in enumerate(self.socks)]
 
+    def serve(self, conn, k):
+        serve_status(conn, k)
+
     def _loop(self, s, k):
         while not self.stop.is_set():
             try:
@@ -147,7 +152,7 @@ class StatusServers:
                 self.conns.add(conn)
             with conn:
                 try:
-                    serve_status(conn, k)
+                    self.serve(conn, k)
                 except (OSError, ConnectionError):
                     pass
                 finally:
@@ -177,7 +182,19 @@ class StatusServers:
             s.close()
 
 
-# --- Worlds and resource packs ----------------------------------------------------------------
+class SilentServer(StatusServers):
+    """One port that takes every connection, reads what comes and never answers: account services
+    out of reach behind the launcher's proxy, for the time of a `with`."""
+
+    def __init__(self, port=PROXY_PORT):
+        super().__init__(1, port)
+
+    def serve(self, conn, k):
+        while conn.recv(4096):
+            pass
+
+
+# --- Worlds, resource and data packs ----------------------------------------------------------------
 
 
 def write_worlds(game, model, n):
@@ -199,7 +216,16 @@ def write_resource_packs(game, n):
     d = os.path.join(game, "resourcepacks")
     if os.path.exists(d):
         shutil.rmtree(d)
-    os.makedirs(d)
+    write_zipped_packs(d, n)
+
+
+def write_data_packs(world, n):
+    """`n` zipped data packs (nothing in them) next to those the world already has."""
+    write_zipped_packs(os.path.join(world, "datapacks"), n)
+
+
+def write_zipped_packs(d, n):
+    os.makedirs(d, exist_ok=True)
     for k in range(n):
         meta = {"pack": {"description": f"Perf pack {k + 1}", "min_format": 65, "max_format": 999}}
         with zipfile.ZipFile(os.path.join(d, f"perf-pack-{k + 1:02d}.zip"), "w", zipfile.ZIP_DEFLATED) as z:

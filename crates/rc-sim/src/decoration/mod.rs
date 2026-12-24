@@ -13,6 +13,7 @@ mod living_attribute_and_effect_tests;
 mod living_blocks;
 #[cfg(test)]
 mod living_tests;
+mod living_push;
 mod living_tick;
 mod mannequin;
 pub(crate) mod stand;
@@ -24,7 +25,7 @@ mod tests;
 
 pub(crate) use hanging::framed_map_of;
 pub(crate) use living_blocks::decoration_sound_rng;
-pub(crate) use summoned::{entity_fields, summoned};
+pub(crate) use summoned::{default_description, entity_fields, summoned};
 
 use hashbrown::HashSet;
 
@@ -34,6 +35,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
 use crate::blocks::{Dir, P};
+use crate::mobs::brains::InteractSwing;
 use crate::nbtio::{self, int};
 use crate::player::Stack;
 use crate::server::Server;
@@ -87,7 +89,7 @@ impl DKind {
     }
 
     /// Attached to a block: survival checked every 100 ticks.
-    fn attached(self) -> bool {
+    pub fn attached(self) -> bool {
         self.hanging() || matches!(self, DKind::Cushion | DKind::Knot)
     }
 }
@@ -108,6 +110,15 @@ pub(crate) fn tracked_position(e: &Nbt) -> Option<[f64; 3]> {
         return None;
     }
     nbtio::f64s::<3>(e.get("Pos"))
+}
+
+/// Position the clients are told for the kept compound `e`: a painting's is the corner of its block
+/// (the middle of an even one lies in the next block, where they would hang it), otherwise its own.
+pub(crate) fn synced_position(e: &Nbt) -> [f64; 3] {
+    if kind_of(e) == Some(DKind::Painting) {
+        return block_pos_of(e).map(f64::from);
+    }
+    nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default()
 }
 
 /// Push scans reach each compound from its registry entry (`RUSTCRAFT_OPT_DECOSCAN=0`: by
@@ -188,6 +199,8 @@ struct Live {
     removed: bool,
     /// Network tracking of a decoration that moves (armor stand, mannequin).
     track: crate::mobs::track::Tracker,
+    /// Mannequin: ticks before it may get on a vehicle by itself (60 once it got off one, not saved).
+    boarding_cooldown: i32,
     /// Mannequin: hurt cooldown (ticks) and the damage of the last hit (not saved, like the game).
     hurt_cooldown: i32,
     last_hurt: f32,
@@ -216,6 +229,10 @@ struct Live {
     stuck: [f64; 3],
     /// In powder snow at its last crossed-block pass (its freezing does not thaw).
     in_powder_snow: bool,
+    /// Armor stand, mannequin: where its last tick started, and how far it had moved since the one
+    /// before (the speed a spear reads).
+    last_known: Option<[f64; 3]>,
+    known_speed: [f64; 3],
 }
 
 impl Live {
@@ -231,6 +248,7 @@ impl Live {
             last_hit: 0,
             removed: false,
             track: Default::default(),
+            boarding_cooldown: 0,
             hurt_cooldown: 0,
             last_hurt: 0.0,
             piston: Default::default(),
@@ -243,6 +261,8 @@ impl Live {
             was_in_water: false,
             stuck: [0.0; 3],
             in_powder_snow: false,
+            last_known: None,
+            known_speed: [0.0; 3],
         }
     }
 }
@@ -316,6 +336,8 @@ struct Brief {
 #[derive(Default)]
 pub(crate) struct Decos {
     live: Vec<Live>,
+    /// Mannequins among `live`: with none, nothing that pushes has to look for one.
+    mannequins: usize,
     /// Entity chunks already read (single registration).
     pub(crate) adopted: HashSet<(i32, i32)>,
     /// Cushion on which the player is sitting.
@@ -330,6 +352,8 @@ pub(crate) struct Decos {
     pub(crate) frame_maps_due: Vec<crate::maps::FramedMap>,
     /// The server tick `frame_maps_due` was drawn up for (a world not ticked since keeps an old one).
     pub(crate) frame_maps_due_tick: Option<u64>,
+    /// Modifiers `/attribute` took from the equipment of armor stands and mannequins.
+    pub(crate) taken_mods: Vec<crate::attrs::TakenMod>,
 }
 
 // ---------- Directions and boxes ----------
@@ -465,6 +489,11 @@ fn named(id: &str, e: &Nbt) -> Stack {
     s
 }
 
+/// Invulnerable for good or for the ticks it has left: every ordinary hit is refused.
+pub(crate) fn invulnerable(e: &Nbt) -> bool {
+    flag(e, "Invulnerable") || int(e, "invulnerable_time").is_some_and(|left| left > 0)
+}
+
 fn flag(e: &Nbt, k: &str) -> bool {
     int(e, k).is_some_and(|v| v != 0)
 }
@@ -502,8 +531,10 @@ impl Server {
             for (slot, (id, e)) in list.iter().enumerate() {
                 if let Some(kind) = kind_of(e) {
                     self.deco.live.push(Live::new(*id, kind, *p, slot, e));
+                    self.deco.mannequins += usize::from(kind == DKind::Mannequin);
                 }
             }
+            self.loaded_frame_sounds(*p);
         }
     }
 
@@ -513,6 +544,7 @@ impl Server {
             let chunk = chunk_of(nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default());
             // Its place in the chunk's list is not known yet: the first lookup records it.
             self.deco.live.push(Live::new(id, kind, chunk, 0, e));
+            self.deco.mannequins += usize::from(kind == DKind::Mannequin);
         }
     }
 
@@ -596,7 +628,7 @@ impl Server {
     }
 
     /// Edit of a decoration's compound, entry `slot` of chunk `chunk`'s list (just found).
-    fn edit_kept_at(&mut self, id: i32, chunk: (i32, i32), slot: usize, f: impl FnOnce(&mut Nbt)) {
+    pub(crate) fn edit_kept_at(&mut self, id: i32, chunk: (i32, i32), slot: usize, f: impl FnOnce(&mut Nbt)) {
         let Some((_, n)) = self.entities.get_mut(&chunk).and_then(|list| list.get_mut(slot)) else { return };
         f(n);
         let (filed_under, now_in) = (chunk, chunk_of(nbtio::f64s::<3>(n.get("Pos")).unwrap_or_default()));
@@ -607,16 +639,19 @@ impl Server {
         }
     }
 
-    /// Announces decoration `id` (`e`: its compound) and, for one whose tracking began (armor
-    /// stand, mannequin), codes its next relative move from the announced position. The game
-    /// announces at the tracking's last sent position, then sends the move to the current one in
-    /// the same tick, even frozen or outside the entity simulation range; announcing straight at
-    /// the current position leaves the clients in that same state.
-    pub(crate) fn deco_announce_tracked(&mut self, id: i32, e: &Nbt) {
-        self.deco_announce(id, e);
-        if let Some(pos) = tracked_position(e) {
-            self.deco_announced_at(id, pos);
-        }
+    /// Announces decoration `id` (`e`: its compound) to the players of `to`. One whose tracking
+    /// began (armor stand, mannequin) while other players hold it (`shared`) is announced like the
+    /// game's: at the last position sent, which its next relative move is coded from. Otherwise
+    /// straight at its current position, the next move to be coded from there
+    /// (`deco_announced_at`): the game announces at the last position sent, then sends the move to
+    /// the current one in the same tick, even frozen or outside the entity simulation range, which
+    /// leaves the client in that same state.
+    pub(crate) fn deco_announce_to(&self, to: crate::lan::Audience, id: i32, e: &Nbt, shared: bool) {
+        let known = tracked_position(e).filter(|_| shared).and_then(|pos| {
+            let l = self.deco.live.iter().find(|l| l.id == id && !l.removed)?;
+            Some(l.track.announce_state(pos, nbtio::motion(e.get("Motion")).unwrap_or_default()))
+        });
+        self.to_audience(to, || self.deco_announce_at(id, e, known));
     }
 
     /// The clients were just given tracked decoration `id` at `pos`.
@@ -643,6 +678,8 @@ impl Server {
 
     /// Adds a placed decoration: identifier, announcement to the client, registry.
     pub(crate) fn deco_spawn(&mut self, n: Nbt) -> i32 {
+        #[cfg(test)]
+        crate::compare_probe::next_seed();
         self.next_entity += 1;
         let id = self.next_entity;
         let pos = nbtio::f64s::<3>(n.get("Pos")).unwrap_or_default();
@@ -686,6 +723,12 @@ impl Server {
     /// Appearance on the client of a decoration (or of any frozen entity): painting and frames
     /// announced at the corner of the hanging block with their 3D direction, like the game's server.
     pub(crate) fn deco_announce(&self, id: i32, e: &Nbt) {
+        self.deco_announce_at(id, e, None);
+    }
+
+    /// [`Server::deco_announce`] at the position and velocity the other clients know (`known`),
+    /// otherwise at its own.
+    fn deco_announce_at(&self, id: i32, e: &Nbt, known: Option<([f64; 3], [f64; 3])>) {
         if !client_visible(e) {
             return;
         }
@@ -695,7 +738,10 @@ impl Server {
         else {
             return;
         };
-        let mut pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
+        let (mut pos, velocity) = known.unwrap_or_else(|| {
+            let pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
+            (pos, nbtio::motion(e.get("Motion")).unwrap_or_default())
+        });
         let [yaw, pitch] = nbtio::f32s::<2>(e.get("Rotation")).unwrap_or_default();
         let mut data = int(e, "Facing").unwrap_or(0) as i32;
         if let Some(k) = kind_of(e)
@@ -714,7 +760,7 @@ impl Server {
             uuid: nbtio::uuid(e.get("UUID")).unwrap_or(0),
             kind: kind as i32,
             pos,
-            velocity: nbtio::motion(e.get("Motion")).unwrap_or_default(),
+            velocity,
             pitch,
             yaw,
             head_yaw: yaw,
@@ -731,6 +777,29 @@ impl Server {
                 let _ = self.send(Event::Attributes { entity: id, attributes });
             }
         }
+    }
+
+    /// Where the clients place kept entity `e`, and its angles.
+    fn announced_place(e: &Nbt) -> ([f64; 3], [f32; 2]) {
+        (synced_position(e), nbtio::f32s::<2>(e.get("Rotation")).unwrap_or_default())
+    }
+
+    /// Kept entity `id`, read again as `new` (`/data`) instead of `old`: the clients are told when
+    /// it is elsewhere or turned. The tick of an armor stand or of a mannequin tells it itself.
+    pub(crate) fn announce_kept_move(&mut self, id: i32, old: &Nbt, new: &Nbt) {
+        let (place, was) = (Self::announced_place(new), Self::announced_place(old));
+        // The angles of a hung one follow the side it hangs on, not those of its compound.
+        let turned = was.1 != place.1 && !kind_of(new).is_some_and(DKind::hanging);
+        if !client_visible(new) || (was.0 == place.0 && !turned) {
+            return;
+        }
+        if tracked_position(new).is_some() {
+            if let Some(l) = self.deco.live.iter_mut().find(|l| l.id == id) {
+                l.track.needs_sync = true;
+            }
+            return;
+        }
+        self.announce_still_move(id, place.0, [0.0; 3], place.1, flag(new, "OnGround"));
     }
 
     /// Data specific to decorations, added to those of `send_entity_meta`.
@@ -812,7 +881,7 @@ impl Server {
                 kind: kind as i32,
                 color: 0,
                 state: state as i32,
-                item: -1,
+                item: None,
                 scale: 1.0,
                 color2: 0,
                 vib: None,
@@ -842,6 +911,29 @@ impl Server {
 
     pub(crate) fn deco_live_len(&self) -> usize {
         self.deco.live.len()
+    }
+
+    pub(crate) fn deco_live_id(&self, i: usize) -> Option<i32> {
+        self.deco.live.get(i).map(|l| l.id)
+    }
+
+    /// Registry slot of decoration `id`.
+    pub(crate) fn deco_live_slot(&self, id: i32) -> Option<usize> {
+        self.deco.live.iter().position(|l| l.id == id && !l.removed)
+    }
+
+    /// Decoration `id` has just got off its vehicle: its place is sent in full at the next tracking.
+    pub(crate) fn deco_got_off(&mut self, id: i32) {
+        if let Some(l) = self.deco_live(id) {
+            l.track.got_off();
+            l.track.needs_sync = true;
+            l.boarding_cooldown = 60;
+        }
+    }
+
+    /// Ticks before decoration `id` may get on a vehicle by itself.
+    pub(crate) fn deco_boarding_cooldown(&self, id: i32) -> i32 {
+        self.deco.live.iter().find(|l| l.id == id && !l.removed).map_or(0, |l| l.boarding_cooldown)
     }
 
     pub(crate) fn deco_rank(&self, i: usize) -> Option<u64> {
@@ -885,6 +977,7 @@ impl Server {
         }
         let first_tick = !self.deco.live[i].ticked;
         self.deco.live[i].ticked = true;
+        self.deco_invulnerable_time_runs(i);
         if !l.kind.attached() {
             // Armor stand, mannequin: a living entity's tick (under the world, it is hurt).
             self.living_tick(i, pos, first_tick);
@@ -913,6 +1006,15 @@ impl Server {
                 self.deco_drop_item(&e, None);
             }
         }
+    }
+
+    /// Its temporary invulnerability, if any, loses a tick (the field goes with the last one).
+    fn deco_invulnerable_time_runs(&mut self, i: usize) {
+        let Some(left) = self.live_nbt(i).and_then(|e| nbtio::int(e, "invulnerable_time")) else { return };
+        self.deco_edit_at(i, |n| match left - 1 {
+            left @ 1.. => nbtio::set(n, "invulnerable_time", Nbt::Int(left as i32)),
+            _ => nbtio::remove(n, "invulnerable_time"),
+        });
     }
 
     /// The frames due to show their map this tick: the clock of each frame in an entity-ticking
@@ -946,6 +1048,7 @@ impl Server {
     pub(crate) fn deco_post(&mut self) {
         if self.deco.live.iter().any(|l| l.removed) {
             self.deco.live.retain(|l| !l.removed);
+            self.deco.mannequins = self.deco.live.iter().filter(|l| l.kind == DKind::Mannequin).count();
         }
     }
 
@@ -1060,9 +1163,12 @@ impl Server {
             let o = [pos[0] - center[0], pos[1] + eye - center[1], pos[2] - center[2]];
             let olen = (o[0] * o[0] + o[1] * o[1] + o[2] * o[2]).sqrt();
             let exposure = f64::from(self.seen_percent(center, &b));
-            let refused = (by_mob && !griefing) || self.deco_refuses_blast(k, &e, ty, by);
+            let spared = !self.blast_may_hurt_object(nbtio::uuid(e.get("UUID")).unwrap_or(0));
+            let refused = spared || (by_mob && !griefing) || self.deco_refuses_blast(k, &e, ty, by);
             if matches!(k, DKind::Stand | DKind::Mannequin) {
-                if k == DKind::Mannequin {
+                if k == DKind::Mannequin && spared {
+                    // Unhurt, still pushed below.
+                } else if k == DKind::Mannequin {
                     let pow = (1.0 - dist) * exposure;
                     let dmg = ((pow * pow + pow) / 2.0 * 7.0 * double + 1.0) as f32;
                     self.mannequin_hurt(id, ty, dmg, by, Some(center));
@@ -1154,7 +1260,8 @@ impl Server {
             return None;
         }
         let reach = self.deco_blast_reach(compound, blast.center, blast.diameter)?;
-        let refused = blast.refused_by_rule || self.deco_refuses_blast(kind, compound, blast.ty, blast.by);
+        let spared = !self.blast_may_hurt_object(nbtio::uuid(compound.get("UUID")).unwrap_or(0));
+        let refused = spared || blast.refused_by_rule || self.deco_refuses_blast(kind, compound, blast.ty, blast.by);
         let living = matches!(kind, DKind::Stand | DKind::Mannequin);
         // A smashed stand or a killed attached decoration does not read its exposure: deciding
         // these first spares the rays cast towards its box (the blast's dominant cost).
@@ -1171,7 +1278,7 @@ impl Server {
             // by the resistance read before any hurt (as the former copy did).
             let strength = (1.0 - dist) * exposure * (1.0 - self.deco_knockback_resistance(kind, compound));
             let knockback = crate::mobs::mth::normalize(to_eye).map(|v| v * strength);
-            if kind == DKind::Mannequin {
+            if kind == DKind::Mannequin && !spared {
                 let power = (1.0 - dist) * exposure;
                 let damage = ((power * power + power) / 2.0 * 7.0 * blast.diameter + 1.0) as f32;
                 return Some(DecoBlastEffect::HurtMannequin { damage, knockback });
@@ -1310,6 +1417,79 @@ impl Server {
             .count()
     }
 
+    /// Decorations a projectile or a fishing hook can touch in `area` (all but marker stands), with
+    /// their box and position; `solid_only`: without those that have no physics (weightless stand).
+    pub(crate) fn for_each_hittable_deco(
+        &self,
+        area: &Aabb,
+        solid_only: bool,
+        mut visit: impl FnMut(i32, Aabb, [f64; 3]),
+    ) {
+        // As in `deco_trigger_count`: filed farther than two chunks away, it cannot reach.
+        const REACH: i32 = 2;
+        let chunk = |v: f64| (v.floor() as i32) >> 4;
+        let (x0, x1) = (chunk(area.min[0]) - REACH, chunk(area.max[0]) + REACH);
+        let (z0, z1) = (chunk(area.min[2]) - REACH, chunk(area.max[2]) + REACH);
+        for i in 0..self.deco.live.len() {
+            let l = &self.deco.live[i];
+            if l.removed || !(x0..=x1).contains(&l.chunk.0) || !(z0..=z1).contains(&l.chunk.1) {
+                continue;
+            }
+            // A dying mannequin is no longer touched.
+            if l.kind == DKind::Mannequin && !self.deco_alive_at(i) {
+                continue;
+            }
+            let Some(e) = self.live_nbt(i) else { continue };
+            if l.kind == DKind::Stand && (flag(e, "Marker") || (solid_only && flag(e, "NoGravity"))) {
+                continue;
+            }
+            let b = self.deco_box_of(l.kind, e);
+            if b.intersects(area) {
+                visit(l.id, b, nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default());
+            }
+        }
+    }
+
+    /// Position and height of a decoration still in the world (what hangs is half a block tall for
+    /// the game, whatever its box).
+    pub(crate) fn deco_place(&self, id: i32) -> Option<([f64; 3], f64)> {
+        let i = self.deco.live.iter().position(|l| l.id == id && !l.removed)?;
+        let (kind, e) = (self.deco.live[i].kind, self.live_nbt(i)?);
+        let height = if kind.hanging() {
+            0.5
+        } else {
+            let b = self.deco_box_of(kind, e);
+            b.max[1] - b.min[1]
+        };
+        self.deco_alive_at(i).then(|| (nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default(), height))
+    }
+
+    /// Damage of a projectile on decoration `id`; `kb`: knockback direction, against its flight;
+    /// `burning`: it lights a living one for 5 s, taken back when the hit is refused. True if the
+    /// hit landed.
+    pub(crate) fn deco_hit_by_projectile(
+        &mut self,
+        id: i32,
+        ty: &str,
+        amount: f32,
+        by: Option<crate::mobs::mob::Ent>,
+        kb: (f64, f64),
+        burning: bool,
+    ) -> bool {
+        let living = |l: &Live| l.id == id && !l.removed && matches!(l.kind, DKind::Stand | DKind::Mannequin);
+        let lit = self.deco.live.iter().position(living).filter(|_| burning);
+        let before = lit.map_or(0, |i| self.deco_fire_at(i));
+        if lit.is_some() {
+            self.deco_ignite(id, 100);
+        }
+        let src = self.deco_place(id).map(|(at, _)| [at[0] + kb.0, at[1], at[2] + kb.1]);
+        let hurt = self.deco_hurt(id, ty, amount, by, src).unwrap_or(false);
+        if !hurt && let Some(i) = lit.and_then(|_| self.deco.live.iter().position(living)) {
+            self.deco_set_fire_at(i, before);
+        }
+        hurt
+    }
+
     /// A non-zero move given to something attached to a block: it dies and drops its item
     /// (a fixed frame does not move). True if it fell.
     pub(crate) fn deco_attached_moved(&mut self, id: i32, d: [f64; 3]) -> bool {
@@ -1324,15 +1504,16 @@ impl Server {
         }
     }
 
-    /// An opening shulker's push on the decorations touching `area`: what hangs on a block
-    /// falls with its item, an armor stand or a mannequin is moved with its collisions (a
-    /// marker or weightless stand has no physics and stays).
-    pub(crate) fn deco_shove(&mut self, area: &Aabb, d: [f64; 3]) {
+    /// An opening lid's push on the decorations touching `area`: what hangs on a block falls with
+    /// its item, an armor stand or a mannequin is moved with its collisions. A marker stand never
+    /// moves; a weightless one, without physics, is left by a shulker and placed as is by a
+    /// shulker box (`boxed`).
+    pub(crate) fn deco_shove(&mut self, area: &Aabb, d: [f64; 3], boxed: bool) {
         for (id, k) in self.deco_touching(area, false) {
             if k.attached() {
                 self.deco_attached_moved(id, d);
-            } else {
-                self.living_shove(id, d);
+            } else if !(boxed && self.deco_place_weightless(id, d)) {
+                self.living_shove(id, d, false);
             }
         }
     }
@@ -1488,7 +1669,14 @@ impl Server {
             }
             nbtio::set(n, "attributes", Nbt::List(list));
         });
-        // A synchronised attribute goes to the client (scale, armor…).
+        // Its scale moves the seats.
+        self.rides.disturbed(id);
+        self.tell_deco_attribute(id, name);
+    }
+
+    /// Sends the clients attribute `name` of living decoration `id` as it stands (scale, armor…);
+    /// nothing for one that is not synchronised or that its type does not have.
+    pub(crate) fn tell_deco_attribute(&self, id: i32, name: &str) {
         if let Some(e) = self.deco_nbt(id)
             && let Some(ty) = e.get("id").and_then(Nbt::as_str)
             && client_visible(e)
@@ -1496,6 +1684,19 @@ impl Server {
             let attributes = self.nbt_synced_attributes(e, ty, Some(name));
             if !attributes.is_empty() {
                 let _ = self.send(Event::Attributes { entity: id, attributes });
+            }
+        }
+    }
+
+    /// Living decoration `id`, read again (`/data`) from what `old` was: the clients are told the
+    /// attributes that changed.
+    pub(crate) fn tell_deco_attributes_changed(&self, id: i32, old: &Nbt) {
+        let Some(e) = self.deco_nbt(id) else { return };
+        let Some(ty) = e.get("id").and_then(Nbt::as_str) else { return };
+        for d in crate::attrs::ATTRS.iter().filter(|d| d.synced) {
+            let now = self.nbt_synced_attributes(e, ty, Some(d.name));
+            if now != self.nbt_synced_attributes(old, ty, Some(d.name)) {
+                self.tell_deco_attribute(id, d.name);
             }
         }
     }
@@ -1515,6 +1716,9 @@ impl Server {
                 },
             },
         };
+        if r != Use::Success {
+            self.mobs.interaction_swing = InteractSwing::None;
+        }
         // "Used" statistic for a successful or consumed use.
         if r != Use::Fail {
             self.award_stat("minecraft:used", &st.id, 1);
@@ -1555,7 +1759,7 @@ impl Server {
     /// it or comes from a creative player), or a fall on a type the fall-immune tag holds.
     pub(super) fn deco_refuses_hit(&self, k: DKind, e: &Nbt, ty: &str, by: Option<crate::mobs::mob::Ent>) -> bool {
         let creative_author = by == Some(crate::mobs::mob::Ent::Player) && self.game_mode == 1;
-        if flag(e, "Invulnerable") && !creative_author && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
+        if invulnerable(e) && !creative_author && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
             return true;
         }
         self.dmg_tag(ty, "minecraft:is_fall")
@@ -1564,7 +1768,7 @@ impl Server {
 
     /// A living decoration set on fire for `ticks` (times its burning time), like the game's
     /// ignition: a longer fire is kept, and the entity thaws.
-    pub(super) fn deco_ignite(&mut self, id: i32, ticks: i32) {
+    pub(crate) fn deco_ignite(&mut self, id: i32, ticks: i32) {
         if let Some(i) = self.deco.live.iter().position(|l| l.id == id && !l.removed) {
             self.deco_ignite_at(i, ticks);
         }
@@ -1575,12 +1779,11 @@ impl Server {
         let Some(kind) = self.deco.live.iter().find(|l| l.id == id && !l.removed).map(|l| l.kind) else {
             return false;
         };
-        if self.game_mode == 3 || self.life.vit.dead || !self.deco_in_reach(id) {
+        if self.game_mode == 3 || self.life.vit.dead {
             return true;
         }
         match kind {
-            DKind::Stand => self.stand_attacked(id),
-            DKind::Mannequin => self.mannequin_attacked(id),
+            DKind::Stand | DKind::Mannequin => self.living_decoration_attacked(id, kind == DKind::Stand),
             k => {
                 // Hit at 0 if the block is reachable.
                 let Some(e) = self.deco_nbt(id).cloned() else { return true };
@@ -1593,12 +1796,27 @@ impl Server {
         true
     }
 
+    /// What a player's attack does first to the attached entity `id`: nothing where the player may
+    /// not interact, otherwise a hit of 0, which is enough to bring it down. True: the attack ends
+    /// there; false: the hit was refused, the attack goes on.
+    pub(crate) fn attached_skips_player_attack(&mut self, id: i32) -> bool {
+        let Some(e) = self.deco_nbt(id).cloned() else { return true };
+        let Some(k) = kind_of(&e) else { return true };
+        !self.may_interact(self.attached_pos(k, &e))
+            || self.attached_hurt(id, k, &e, "minecraft:player_attack", Some(crate::mobs::mob::Ent::Player))
+    }
+
+    /// Speed known to the server of armor stand or mannequin `id`, per tick.
+    pub(crate) fn deco_known_speed(&self, id: i32) -> Option<[f64; 3]> {
+        self.deco.live.iter().find(|l| l.id == id && !l.removed).map(|l| l.known_speed)
+    }
+
     /// Player right click on a decoration; true if the entity is one (handled).
     pub(crate) fn deco_interact(&mut self, id: i32, hand: i32, at: [f64; 3], secondary: bool) -> bool {
         let Some(kind) = self.deco.live.iter().find(|l| l.id == id && !l.removed).map(|l| l.kind) else {
             return false;
         };
-        if self.life.vit.dead || !self.deco_in_reach(id) {
+        if self.life.vit.dead {
             return true;
         }
         let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
@@ -1609,6 +1827,12 @@ impl Server {
             DKind::Knot if self.game_mode != 3 => self.knot_interact(id, slot),
             _ => false,
         };
+        if used {
+            self.mobs.interaction_swing = match kind {
+                DKind::Stand | DKind::Cushion => InteractSwing::ServerOnly,
+                _ => InteractSwing::Predicted,
+            };
+        }
         // Unconsumed click on a living entity: the held item acts on it
         // (the interaction with a mob); only the name tag concerns stand and mannequin.
         if !used && self.game_mode != 3 && matches!(kind, DKind::Stand | DKind::Mannequin) {
@@ -1638,22 +1862,8 @@ impl Server {
         }
         self.consume_held(slot);
         self.send_slot(slot);
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.game_event_at("minecraft:entity_interact", pos, Some(crate::mobs::mob::Ent::Player));
-    }
-
-    /// Interaction range (margin of 3) from the eyes.
-    fn deco_in_reach(&self, id: i32) -> bool {
-        let Some(e) = self.deco_nbt(id) else { return false };
-        let Some(b) = self.deco_box(e) else { return false };
-        let range = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
-        let eye = [self.pos[0], self.pos[1] + self.ent_eye_height(crate::commands::ents::E::Player), self.pos[2]];
-        let d2: f64 = (0..3)
-            .map(|a| {
-                let c = eye[a].clamp(b.min[a], b.max[a]);
-                (eye[a] - c) * (eye[a] - c)
-            })
-            .sum();
-        d2 < range * range
     }
 
     /// Eye height of a decoration of kind `k` (what an explosion pushes from): 0.85 of the height of

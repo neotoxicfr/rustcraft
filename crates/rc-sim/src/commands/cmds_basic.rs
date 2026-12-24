@@ -11,7 +11,8 @@ use super::ents::E;
 use super::src::{Fail, Src};
 use super::text::{self, GRAY, jf, lit};
 use super::{Parsed, R, Seg, args};
-use crate::player::Stack;
+use crate::lan::player_message::PlayerMessage;
+use crate::player::{BODY_SLOT, SADDLE_SLOT, Stack};
 use crate::server::Server;
 use crate::tr;
 
@@ -218,14 +219,11 @@ impl Server {
             }
             "defaultgamemode" => {
                 let mode = mode_id(&a("gamemode"));
-                self.level.game_type = mode;
-                if let Some(d) = crate::nbtio::get_mut(&mut self.level.root, "Data") {
-                    crate::nbtio::set(d, "GameType", Nbt::Int(mode));
-                }
+                let changed = self.command_default_mode(mode);
                 self.ok_with(s, |_| {
                     tr!("commands.defaultgamemode.success", tr!(&format!("gameMode.{}", mode_name(mode))))
                 });
-                Ok(0)
+                Ok(changed)
             }
             "difficulty" => self.cmd_difficulty(s, seg.path.get(1).map(String::as_str)),
             "seed" => {
@@ -237,15 +235,11 @@ impl Server {
             "weather" => self.cmd_weather(s, p, seg),
             "gamerule" => self.cmd_gamerule(s, p, seg),
             "say" => {
-                let msg = self.arg_message(s, &a("message"));
-                let c = tr!("chat.type.announcement", s.display.clone(), msg);
-                self.chat_broadcast(c);
+                self.chat_broadcast(s, "minecraft:say_command", "chat.type.announcement", &a("message"));
                 Ok(1)
             }
             "me" => {
-                let msg = self.arg_message(s, &a("action"));
-                let c = tr!("chat.type.emote", s.display.clone(), msg);
-                self.chat_broadcast(c);
+                self.chat_broadcast(s, "minecraft:emote_command", "chat.type.emote", &a("action"));
                 Ok(1)
             }
             "msg" => self.cmd_msg(s, &a("targets"), &a("message")),
@@ -364,9 +358,17 @@ impl Server {
 
     /// A command's chat message broadcast to every player (`say`, `me`), tagged by its sender:
     /// the player who typed the command, or none (disguised as a system message).
-    pub fn chat_broadcast(&self, c: Component) {
-        let tag = self.chat_tag_from(self.cmd.typed_by_player);
-        self.chat_out(Event::Chat { component: Box::new(c), tag });
+    fn chat_broadcast(&mut self, s: &Src, kind: &'static str, key: &str, typed: &str) {
+        let content = self.arg_message(s, typed);
+        self.send_message(&PlayerMessage {
+            kind,
+            sender: self.cmd.typed_by_player,
+            name: s.display.clone(),
+            target: None,
+            typed,
+            line: tr!(key, s.display.clone(), content.clone()),
+            content,
+        });
     }
 
     /// `msg` (`tell`, `w`): to each target, the incoming line; to the source (unless silent, as in
@@ -375,25 +377,37 @@ impl Server {
     fn cmd_msg(&mut self, s: &Src, targets: &str, message: &str) -> R {
         let targets = self.arg_players(s, targets)?;
         let msg = self.arg_message(s, message);
-        let tag = self.chat_tag_from(self.cmd.typed_by_player);
+        let sender = self.cmd.typed_by_player;
         let whisper = |key: &str, who: Component| {
             let mut line = tr!(key, who, msg.clone());
             line.style.color = Some(GRAY);
             line.style.italic = Some(true);
             line
         };
+        let said = |kind: &'static str, target: Option<Component>, line: Component| PlayerMessage {
+            kind,
+            sender,
+            name: s.display.clone(),
+            target,
+            typed: message,
+            content: msg.clone(),
+            line,
+        };
         let source_player = s.entity.filter(|e| e.is_player());
         for &t in &targets {
-            let out = whisper("commands.message.display.outgoing", self.ent_display(t));
+            let to = self.ent_display(t);
+            let out = whisper("commands.message.display.outgoing", to.clone());
             match source_player {
                 _ if s.silent => {}
                 Some(me) => {
-                    let _ = self.on_player(me, |sv| sv.send_to_current(Event::Chat { component: Box::new(out), tag }));
+                    let out = said("minecraft:msg_command_outgoing", Some(to), out);
+                    let _ = self.on_player(me, |sv| sv.send_message_to_current(&out));
                 }
                 None => self.tell_source(s, out),
             }
             let inc = whisper("commands.message.display.incoming", s.display.clone());
-            let _ = self.on_player(t, |sv| sv.send_to_current(Event::Chat { component: Box::new(inc), tag }));
+            let inc = said("minecraft:msg_command_incoming", None, inc);
+            let _ = self.on_player(t, |sv| sv.send_message_to_current(&inc));
         }
         Ok(targets.len() as i32)
     }
@@ -469,11 +483,23 @@ impl Server {
         text::hover_text(&mut tname, tr!("chat.type.team.hover"));
         text::suggest_click(&mut tname, "/teammsg ".into());
         let line = |key: &str| tr!(key, tname.clone(), s.display.clone(), msg.clone());
-        let tag = self.chat_tag_from(self.cmd.typed_by_player);
+        let sender = self.cmd.typed_by_player;
         for &p in &receivers {
-            let key = if p == e { "chat.type.team.sent" } else { "chat.type.team.text" };
-            let ev = Event::Chat { component: Box::new(line(key)), tag };
-            let _ = self.on_player(p, |sv| sv.send_to_current(ev));
+            let (kind, key) = if p == e {
+                ("minecraft:team_msg_command_outgoing", "chat.type.team.sent")
+            } else {
+                ("minecraft:team_msg_command_incoming", "chat.type.team.text")
+            };
+            let m = PlayerMessage {
+                kind,
+                sender,
+                name: s.display.clone(),
+                target: Some(tname.clone()),
+                typed: text,
+                content: msg.clone(),
+                line: line(key),
+            };
+            let _ = self.on_player(p, |sv| sv.send_message_to_current(&m));
         }
         Ok(receivers.len() as i32)
     }
@@ -632,6 +658,7 @@ impl Server {
     pub(crate) fn after_rule_change(&mut self, key: &str) {
         match key {
             "minecraft:advance_time" => self.send_time(true),
+            "minecraft:spectators_generate_chunks" => self.generation_follows_players_everywhere(),
             "minecraft:reduced_debug_info" => {
                 // Each player receives the event on their own entity (guests included).
                 let ev = if self.rule(key, false) { 22 } else { 23 };
@@ -667,7 +694,7 @@ impl Server {
                     let n = text::to_nbt(&c);
                     match what.as_str() {
                         "subtitle" => Event::Subtitle(Some(n)),
-                        "actionbar" => Event::ActionBar(Box::new(c)),
+                        "actionbar" => Event::SilentActionBar(Box::new(c)),
                         _ => Event::Title(Some(n)),
                     }
                 }
@@ -866,19 +893,7 @@ impl Server {
             let mut st = proto.clone();
             st.count = size;
             let creative = self.game_mode == 1;
-            // Remainder not stored (the game drops what found no room, even after a
-            // partial store); in creative everything is absorbed.
-            let like = |sv: &Self| -> i32 {
-                sv.slots.iter().flatten().filter(|t| t.id == st.id && t.components == st.components).map(|t| t.count).sum()
-            };
-            let before = like(self);
-            let _ = crate::menus::inventory_add(&mut self.slots, &self.life.items, self.held as usize, st.clone(), creative);
-            let left = if creative { 0 } else { size - (like(self) - before) };
-            let rest = (left > 0).then(|| {
-                let mut r = st.clone();
-                r.count = left;
-                r
-            });
+            let rest = crate::menus::inventory_add(&mut self.slots, &self.life.items, self.held as usize, st, creative);
             // Item and sound in the player's own world, even under `execute in`.
             match rest {
                 None => self.in_players_world(|sv| {
@@ -932,10 +947,10 @@ impl Server {
     /// `clear` on the installed player: the items removed (or counted when `counting`).
     fn clear_installed_player(&mut self, pred: Option<&super::itempred::ItemPred>, max: i32, counting: bool) -> i32 {
         // Game order: inventory in its internal order (hotbar, storage, armor from the feet
-        // to the head, offhand), then crafting grid, then the item on the cursor.
+        // to the head, offhand, body, saddle), then crafting grid, then the item on the cursor.
         // The remainder to remove is `maxCount − already removed` (−1 − n stays unlimited).
         let mut n = 0;
-        let order = (36..45).chain(9..36).chain([8, 7, 6, 5, 45]).chain(1..5);
+        let order = (36..45).chain(9..36).chain([8, 7, 6, 5, 45, BODY_SLOT, SADDLE_SLOT]).chain(1..5);
         for i in order {
             let Some(st) = self.slots[i].clone() else { continue };
             let r = self.clear_stack(&st, pred, max - n, counting);
@@ -969,16 +984,17 @@ impl Server {
         n
     }
 
-    /// Item dropped by `give`: in front of the player,
-    /// without a thrower, pickup delay and age imposed.
+    /// Item dropped by `give`: in front of the player, without a thrower, pickup delay and age
+    /// imposed; the surplus (no age imposed) is reserved to the player.
     fn give_drop(&mut self, stack: Stack, pickup_delay: i32, age: Option<i32>) {
         let before = self.life.drops.len();
         self.drop_from_player_with(stack, false);
         if self.life.drops.len() > before
             && let Some(d) = self.life.drops.last_mut()
         {
-            d.thrower = None;
             d.pickup_delay = pickup_delay;
+            let reserved_for = age.is_none().then_some(self.uuid);
+            d.kept.update(|k| (k.thrown_by, k.reserved_for) = (None, reserved_for));
             if let Some(a) = age {
                 d.age = a;
             }
@@ -1176,7 +1192,7 @@ impl Server {
             let touched = self.teleport_to_location(s, e, to);
             t.track(touched, 1);
         }
-        let f = |v: f64| format!("{v:.6}");
+        let f = |v: f64| text::fixed(v, 6);
         self.track_feedback(
             s,
             &t,
@@ -1211,8 +1227,13 @@ impl Server {
         // absent from).
         if e == E::Player && s.dim != self.client_world {
             // `execute in … run tp`: change of world (S6), the player arrives in the
-            // dimension of the source.
-            let [yaw, pitch] = rot.unwrap_or([self.yaw, self.pitch]);
+            // dimension of the source. A sleeper gets up first: its turn towards the bed adds to
+            // a relative rotation, resolved while it was lying.
+            let lying = [self.yaw, self.pitch];
+            self.in_players_world(|sv| sv.stop_sleep_in_bed(true, true));
+            let up = [self.yaw, self.pitch];
+            let turned = |k: usize, v: f32| if rot_rel[k] { v + (up[k] - lying[k]) } else { v };
+            let [yaw, pitch] = rot.map_or(up, |[y, p]| [turned(0, y), turned(1, p)]);
             let transition = crate::dims::Transition {
                 dim: s.dim.clone(),
                 pos,
@@ -1334,7 +1355,7 @@ impl Server {
         let (volume, pitch, min_volume) = (f("volume", 1.0), f("pitch", 1.0), f("minVolume", 0.0));
         let range = if volume > 1.0 { 16.0 * volume } else { 16.0 };
         let max_d2 = f64::from(range * range);
-        let seed = self.life.rng.next_long();
+        let seed = self.life.rng.next_level_long();
         let mut t: Track<Touched> = Track::default();
         for e in targets {
             // Player in a different dimension than the source: nothing. Sending cut off = execution in
@@ -1447,13 +1468,22 @@ impl Server {
 
     /// Particle and its options (`name{…}`), decoded like the game's codecs (see
     /// `decode_particle`).
-    fn particle_options(&self, name: &str, o: &Nbt) -> Result<rc_proto_v777::entity::Particle, Fail> {
+    pub(crate) fn particle_options(&self, name: &str, o: &Nbt) -> Result<rc_proto_v777::entity::Particle, Fail> {
         // Registry identifiers through the name index (`RUSTCRAFT_OPT_NAMEINDEX`).
         let kind = self.data.particle_types().and_then(|r| r.id(name)).map_or(0, |i| i as i32);
-        decode_particle(kind, name, o, &|v| self.states.state_of(&self.data, v).map(|s| s as i32), &|id| {
-            self.data.items().and_then(|r| r.id(id)).map(|i| i as i32).filter(|&i| i != 0)
-        })
-        .map_err(|m| Fail(tr!("particle.invalidOptions", m)))
+        let block_state = |v: &Nbt| self.states.state_of(&self.data, v).map(|s| s as i32);
+        let item_index = |id: &str| self.data.items().and_then(|r| r.id(id)).map(|i| i as i32).filter(|&i| i != 0);
+        let mut part = decode_particle(kind, name, o, &block_state, &item_index)
+            .map_err(|m| Fail(tr!("particle.invalidOptions", m)))?;
+        // `item{item:{id:…,components:{…}}}`: the components go to the client with the item.
+        if let (Some(plain), Some(given)) = (&part.item, o.get("item").filter(|v| v.get("components").is_some())) {
+            let id = self.data.items().and_then(|r| r.entries.get(plain.item as usize)).cloned();
+            let stack = id.and_then(|id| Stack::from_nbt(given).map(|s| Stack { id, count: 1, ..s }));
+            if let Some(net) = self.net(stack.as_ref()) {
+                part.item = Some(Box::new(net));
+            }
+        }
+        Ok(part)
     }
 
     fn cmd_random(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
@@ -1508,10 +1538,9 @@ impl Server {
         let (clock, rest) = if w.get(1) == Some(&"of") {
             (args::id(&p.arg(seg, "clock").unwrap_or_default()), &w[3..])
         } else {
-            let def = self.data.dimension_types.iter().find(|t| t.name == s.dim).map(|t| t.default_clock.clone());
-            match def.filter(|c| !c.is_empty()) {
-                Some(c) => (c, &w[1..]),
-                None => return Err(Fail(tr!("commands.time.no_default_clock", s.dim.clone()))),
+            match self.default_clock_of(&s.dim) {
+                Some(c) => (c.to_owned(), &w[1..]),
+                None => return Err(Fail(tr!("commands.time.no_default_clock", self.dimension_type_of(&s.dim)))),
             }
         };
         let ticks = self.clock_total(&clock);
@@ -1670,6 +1699,7 @@ pub fn rule_default(key: &str) -> &'static str {
         "max_command_sequence_length" => "65536",
         "max_command_forks" => "65536",
         "max_block_modifications" => "32768",
+        "max_minecart_speed" => "8",
         "max_snow_accumulation_height" => "1",
         "players_nether_portal_creative_delay" => "0",
         "players_nether_portal_default_delay" => "80",
@@ -1800,7 +1830,7 @@ fn vec3_tag(v: &Nbt) -> Result<[f64; 3], String> {
 }
 
 /// Stream of `n` integers (int array, or list or array of numbers).
-fn ints_tag(v: &Nbt, n: usize) -> Result<Vec<i32>, String> {
+pub(crate) fn ints_tag(v: &Nbt, n: usize) -> Result<Vec<i32>, String> {
     let all: Option<Vec<i32>> = match v {
         Nbt::IntArray(a) => Some(a.clone()),
         Nbt::List(l) => l.iter().map(int_of).collect(),
@@ -1846,7 +1876,7 @@ fn vibration_destination(v: &Nbt) -> Result<[i32; 3], String> {
 }
 
 /// Particle options decoded like the game's codecs: integer color or floats 0–1
-/// (`floor(x × 255)`), block state (compound `Name`/`Properties` or identifier), item
+/// (`floor(x × 255)`), block state (compound `id`/`properties` or identifier), item
 /// (identifier or compound `id`), bounded scale, power, delay, trail target and duration,
 /// vibration destination, geyser water and impulse. Shared by execution (`particle_options`) and
 /// parsing (`check_particle`): the game refuses at parse time.
@@ -1889,7 +1919,9 @@ fn decode_particle(
                 item_index(&id)
                     .ok_or_else(|| format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: {id}"))
             });
-            part.item = item.unwrap_or(-1);
+            part.item = item.map(|item| {
+                Box::new(rc_proto_v777::item::ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() })
+            });
         }
         "vibration" => {
             let dest = f.req("destination", vibration_destination);
@@ -1933,10 +1965,10 @@ pub fn check_particle(d: &rc_commands::Data, text: &str) -> Result<(), String> {
             let v = crate::nbtio::unwrap_hetero(v);
             let id = match v {
                 Nbt::String(s) => s.as_str(),
-                Nbt::Compound(_) => v.get("id").or_else(|| v.get("Name")).and_then(Nbt::as_str)?,
+                Nbt::Compound(_) => v.get("id").and_then(Nbt::as_str)?,
                 _ => return None,
             };
-            d.blocks.contains_key(id).then_some(0)
+            d.blocks.contains_key(args::id(id).as_str()).then_some(0)
         },
         &|id| {
             d.registry("minecraft:item")

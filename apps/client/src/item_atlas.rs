@@ -13,6 +13,8 @@ use rc_assets::item::{BakedItem, ItemModels, Layer, Mat4, apply, mat_mul, scale,
 use rc_assets::texture::Image;
 use wgpu::util::DeviceExt;
 
+use crate::pack_shaders::draws::{Layer as Moment, Phase};
+use crate::pack_shaders::pipelines::{Family, PackShaders};
 use crate::render::upload::Uploader;
 use crate::render::upload::per_frame::FrameBuffer;
 use crate::sprite_anim::{FramePixels, SpriteAnim};
@@ -33,6 +35,14 @@ struct Vertex {
 /// GUI item lights already transformed (`items.md` part 2 § 6.1): flat items, then blocks.
 const LIGHTS_FRONT: [[f32; 3]; 2] = [[-0.222_519, -0.171_499, 0.959_726], [-0.215_012, -0.971_825, 0.096_568]];
 const LIGHTS_SIDE: [[f32; 3]; 2] = [[-0.933_439, -0.262_695, -0.244_300], [-0.103_571, -0.976_607, 0.188_446]];
+
+/// Layers of an icon that the shaders of the packs draw (`entity_render/handover.rs`).
+pub(crate) struct IconForPacks {
+    /// Left, top, width and height of its cell, in pixels of the atlas.
+    pub cell: [u32; 4],
+    pub lights: [[f32; 3]; 2],
+    pub layers: Vec<Layer>,
+}
 
 struct Slot {
     cell: u32,
@@ -212,6 +222,11 @@ pub struct ItemAtlas {
     started: std::time::Instant,
     /// `glintSpeed` and `glintStrength` settings (defaults 0.5 and 0.75).
     pub glint: (f32, f32),
+    /// The packs draw the special models, then the other ones; what they have to draw since the last frame.
+    by_packs: [bool; 2],
+    for_packs: Vec<IconForPacks>,
+    /// Format of the target: the one of the frame, that the pipelines of the packs are made for.
+    format: wgpu::TextureFormat,
     /// Target: color and depth, side in pixels, side of a cell.
     target: Option<(wgpu::Texture, wgpu::TextureView, wgpu::TextureView)>,
     pub size: u32,
@@ -238,6 +253,8 @@ pub struct ItemAtlas {
     head_base: usize,
     head_next: usize,
     head_slots: HashMap<u128, usize>,
+    /// Heads whose default skin was looked for, whatever came of it.
+    default_heads: hashbrown::HashSet<u128>,
     /// Animated sprites, by rising sprite index: rewritten into the sheet when they change.
     animated_sprites: Vec<AnimatedSprite>,
     /// Per sprite index: the sheet is behind the playback (`visible_sprites_only`: changed since
@@ -272,7 +289,7 @@ pub struct ItemAtlas {
     sabotage_skip_stale_sprites: bool,
     /// Forced instant (tests): duration since `started`.
     #[cfg(test)]
-    fake_now: Option<std::time::Duration>,
+    pub(crate) fake_now: Option<std::time::Duration>,
 }
 
 #[cfg(test)]
@@ -367,12 +384,20 @@ fn normal_matrix(m: &Mat4) -> [[f32; 3]; 3] {
 }
 
 impl ItemAtlas {
+    /// Sprite sheet of the items.
+    pub(crate) fn sheet(&self) -> &wgpu::Texture {
+        &self.sheet
+    }
+
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
         mut models: ItemModels,
         mut special: crate::item_special::SpecialAssets,
     ) -> Self {
+        // Its sheet holds no skin of a head yet.
+        crate::item_special::forget_dressed_heads();
         // Textures of the special models following the sprites of the models.
         let special_base = models.sprites.len();
         let mut all = std::mem::take(&mut models.sprites);
@@ -534,7 +559,7 @@ impl ItemAtlas {
                     entry_point: Some(fs),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        format,
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
@@ -583,6 +608,9 @@ impl ItemAtlas {
             uniform,
             started,
             glint: (0.5, 0.75),
+            by_packs: [false; 2],
+            for_packs: Vec::new(),
+            format,
             target: None,
             size: 0,
             cell: 0,
@@ -601,6 +629,7 @@ impl ItemAtlas {
             head_base,
             head_next: 0,
             head_slots: HashMap::new(),
+            default_heads: Default::default(),
             animated_sprites,
             stale_in_sheet: vec![false; anim_sprite.len()],
             sprites_to_upload: Vec::new(),
@@ -627,6 +656,12 @@ impl ItemAtlas {
 
     pub fn view(&self) -> Option<&wgpu::TextureView> {
         self.target.as_ref().map(|t| &t.1)
+    }
+
+    /// The image that holds the icons.
+    #[cfg(test)]
+    pub(crate) fn image(&self) -> Option<&wgpu::Texture> {
+        self.target.as_ref().map(|t| &t.0)
     }
 
     /// Current instant (forced in tests).
@@ -701,7 +736,7 @@ impl ItemAtlas {
         };
         let color = make(
             "item atlas",
-            wgpu::TextureFormat::Rgba8Unorm,
+            self.format,
             wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | if cfg!(test) { wgpu::TextureUsages::COPY_SRC } else { wgpu::TextureUsages::empty() },
@@ -712,6 +747,7 @@ impl ItemAtlas {
         self.target = Some((color, cv, dv));
         self.size = size;
         self.cell = cell;
+        self.for_packs.clear();
         self.slots.clear();
         self.free.clear();
         self.next = 0;
@@ -819,8 +855,27 @@ impl ItemAtlas {
         push_quad(&mut self.clears, &clear_corners, self.opts.indexed);
         let Some(first) = layers.first() else { return };
         let lights = if self.baked(first.model).gui_front { LIGHTS_FRONT } else { LIGHTS_SIDE };
+        let theirs: Vec<Layer> = layers.iter().filter(|layer| self.is_for_packs(layer)).cloned().collect();
+        if !theirs.is_empty() {
+            let cell = [cx as u32, cy as u32, self.cell, self.cell];
+            self.for_packs.push(IconForPacks { cell, lights, layers: theirs });
+        }
+        self.draw_layers([cx, cy], lights, layers);
+    }
+
+    /// The shaders of the packs draw the layer.
+    fn is_for_packs(&self, layer: &Layer) -> bool {
+        self.by_packs[usize::from(layer.special == 0)]
+    }
+
+    /// Our own quads of the layers of an icon, but for those left to the packs.
+    fn draw_layers(&mut self, [cx, cy]: [f32; 2], lights: [[f32; 3]; 2], layers: &[Layer]) {
+        let s = self.cell as f32;
         let base = mat_mul(&translate([cx + s / 2.0, cy + s / 2.0, 0.0]), &scale([s, -s, s]));
         for layer in layers {
+            if self.is_for_packs(layer) {
+                continue;
+            }
             let model = mat_mul(&self.baked(layer.model).display, &layer.local);
             let pose = mat_mul(&base, &model);
             let nm = normal_matrix(&mat_mul(&scale([1.0, -1.0, 1.0]), &model));
@@ -874,6 +929,27 @@ impl ItemAtlas {
                 }
             }
         }
+    }
+
+    /// From this frame on, the shaders of the packs draw the special models, or the other ones, or both. When that changes,
+    /// what this frame asked for is drawn our way, and all the icons are drawn again at the next one.
+    pub(crate) fn hand_over(&mut self, by_packs: [bool; 2]) {
+        if by_packs == self.by_packs {
+            return;
+        }
+        self.by_packs = [false; 2];
+        for icon in std::mem::take(&mut self.for_packs) {
+            self.draw_layers([icon.cell[0], icon.cell[1]].map(|c| c as f32), icon.lights, &icon.layers);
+        }
+        self.by_packs = by_packs;
+        self.slots.clear();
+        self.free.clear();
+        self.next = 0;
+    }
+
+    /// What the shaders of the packs have to draw in the pass of [`Self::encode`].
+    pub(crate) fn take_for_packs(&mut self) -> Vec<IconForPacks> {
+        std::mem::take(&mut self.for_packs)
     }
 
     /// One tick of the texture animation: every playback advances, and the animated cells that
@@ -954,11 +1030,29 @@ impl ItemAtlas {
         self.sprites_to_upload = sprites;
     }
 
+    /// This head has no skin yet, and its default one is asked for the first time: giving it again at each frame would
+    /// redraw every icon, and an image that found no place (larger than the slots) would be read again at each frame.
+    pub fn wants_default_skin(&mut self, key: u128) -> bool {
+        !self.head_slots.contains_key(&key) && self.default_heads.insert(key)
+    }
+
     /// Skin (64 × 64) of a player head that arrived: written into a reserved slot of the
     /// sheet, used from the next frame by the icons of this head.
     pub fn set_head_skin(&mut self, queue: &wgpu::Queue, key: u128, img: &Image) {
-        if img.width != 64 || img.height != 64 {
+        // The shaders of the packs read the skin in the sheet of the entities, where any skin has its place.
+        if !self.place_head_skin(queue, key, img) && !self.by_packs[0] {
             return;
+        }
+        // Cells already drawn with the default skin are redrawn.
+        self.slots.clear();
+        self.free.clear();
+        self.next = 0;
+    }
+
+    /// `false`: there is no slot for this skin.
+    fn place_head_skin(&mut self, queue: &wgpu::Queue, key: u128, img: &Image) -> bool {
+        if img.width != 64 || img.height != 64 {
+            return false;
         }
         let slot = match self.head_slots.get(&key) {
             Some(&s) => s,
@@ -967,18 +1061,15 @@ impl ItemAtlas {
                 self.head_slots.insert(key, self.head_next - 1);
                 self.head_next - 1
             }
-            None => return,
+            None => return false,
         };
-        let Some(r) = self.rects.get(self.head_base + slot) else { return };
+        let Some(r) = self.rects.get(self.head_base + slot) else { return false };
         let rect = PixelRect::from_fractions(*r, self.sheet_side as f32);
         // By the queue, where the animated frames may take the uploader's ring: the head slots
         // and the animated sprites never overlap, so the order of the two kinds of write in a
         // submission changes nothing.
         SheetWriter::Queue(queue).write(&self.sheet, rect, &img.rgba);
-        // Cells already drawn with the default skin are redrawn.
-        self.slots.clear();
-        self.free.clear();
-        self.next = 0;
+        true
     }
 
     /// Geometry of a special model (`item_special.rs`), same lighting as the baked quads;
@@ -1023,7 +1114,8 @@ impl ItemAtlas {
         }
     }
 
-    /// Draws the pending cells into the atlas (before the frame's pass).
+    /// Draws the pending cells into the atlas (before the frame's pass). `packs`: what [`Self::take_for_packs`] gave is
+    /// recorded there.
     pub fn encode(
         &mut self,
         device: &wgpu::Device,
@@ -1031,6 +1123,7 @@ impl ItemAtlas {
         up: &mut Uploader,
         enc: &mut wgpu::CommandEncoder,
         timer: Option<&crate::gpu_time::GpuTimer>,
+        packs: Option<&PackShaders>,
     ) {
         if self.clears.is_empty() || self.target.is_none() {
             return;
@@ -1068,11 +1161,19 @@ impl ItemAtlas {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_bind_group(0, &self.sprite_bind, &[]);
-        pass.set_vertex_buffer(0, vertices.slice(..bytes.len() as u64));
-        if let Some((indices, _)) = self.quad_indices.as_ref().filter(|_| indexed) {
-            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-        }
+        let bind = |pass: &mut wgpu::RenderPass<'_>| {
+            pass.set_bind_group(0, &self.sprite_bind, &[]);
+            pass.set_vertex_buffer(0, vertices.slice(..bytes.len() as u64));
+            if let Some((indices, _)) = self.quad_indices.as_ref().filter(|_| indexed) {
+                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+            }
+        };
+        let replay = |phase, pass: &mut wgpu::RenderPass<'_>| {
+            for family in [Family::Entities, Family::Items] {
+                packs.iter().for_each(|packs| packs.draws.replay(family, Moment::Icons(phase), pass));
+            }
+        };
+        bind(&mut pass);
         // A range of the pass vertices: as it is, or through the indices of its quads
         // (4 vertices and 6 indices per quad).
         let draw = |pass: &mut wgpu::RenderPass<'_>, vertices: std::ops::Range<u32>| {
@@ -1086,17 +1187,25 @@ impl ItemAtlas {
         draw(&mut pass, 0..clear_end);
         pass.set_pipeline(&self.solid);
         draw(&mut pass, clear_end..solid_end);
+        replay(Phase::Solid, &mut pass);
+        bind(&mut pass);
         pass.set_pipeline(&self.translucent);
         draw(&mut pass, solid_end..self.all.len() as u32);
+        replay(Phase::Translucent, &mut pass);
+    }
+
+    /// How far the glint went by now, in images (`items.md` part 2 § 7.3: speed setting).
+    pub(crate) fn glint_scroll(&self) -> [f32; 2] {
+        let t = self.now().duration_since(self.started);
+        let ms = (t.as_secs_f64() * 1000.0 * f64::from(self.glint.0) * 8.0).floor() as i64;
+        [(ms % 110_000) as f32 / 110_000.0, (ms % 30_000) as f32 / 30_000.0]
     }
 
     /// Uniform of the atlas pass: atlas side, glint strength and glint scrolling
     /// (`items.md` part 2 § 7.3: speed and intensity settings).
     fn write_pass_uniform(&mut self, queue: &wgpu::Queue, up: &mut Uploader) {
-        let (speed, strength) = self.glint;
-        let t = self.now().duration_since(self.started);
-        let ms = (t.as_secs_f64() * 1000.0 * f64::from(speed) * 8.0).floor() as i64;
-        let (o0, o1) = ((ms % 110_000) as f32 / 110_000.0, (ms % 30_000) as f32 / 30_000.0);
+        let strength = self.glint.1;
+        let [o0, o1] = self.glint_scroll();
         let (s, c) = (std::f32::consts::PI / 18.0).sin_cos();
         // TM = T(−o0, o1) · Rz(10°) · S(8): its first two rows (u, v, 1).
         let u: [f32; 12] =

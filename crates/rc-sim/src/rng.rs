@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rc_proto::nbt::Nbt;
 
-use crate::nbtio::{self, int, set};
+use crate::nbtio::int;
 
 const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
 const SILVER: u64 = 0x6A09_E667_F3BC_C909;
@@ -18,16 +18,46 @@ fn mix(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// First line of a draw of a level's generator: while the comparison probe plays a scene, the
+/// generators a level has here draw from a single one, as in the game (`compare_probe.rs`). Empty
+/// outside the tests.
+macro_rules! level_draw {
+    ($rng:expr, $draw:ident($($arg:expr),*)) => {
+        #[cfg(test)]
+        if let Some(l) = $rng.level() {
+            return l.$draw($($arg),*);
+        }
+    };
+}
+pub(crate) use level_draw;
+
 /// Xoroshiro128++ generator and its draws (same formulas as the game).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), derive(Debug))]
 pub struct Rng {
     lo: u64,
     hi: u64,
+    #[cfg(test)]
+    level: Option<crate::compare_probe::LevelRandom>,
+}
+
+/// The text of the program delivered, which recorded fingerprints hold: nothing about the probe.
+#[cfg(test)]
+impl std::fmt::Debug for Rng {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Rng").field("lo", &self.lo).field("hi", &self.hi).finish()
+    }
 }
 
 impl Rng {
     pub fn from_parts(lo: u64, hi: u64) -> Rng {
-        if lo | hi == 0 { Rng { lo: GOLDEN, hi: SILVER } } else { Rng { lo, hi } }
+        let (lo, hi) = if lo | hi == 0 { (GOLDEN, SILVER) } else { (lo, hi) };
+        Rng {
+            lo,
+            hi,
+            #[cfg(test)]
+            level: None,
+        }
     }
 
     /// 64-bit seed expanded then mixed.
@@ -47,8 +77,26 @@ impl Rng {
         Rng::new(n ^ 0x0123_4567_89AB_CDEFi64)
     }
 
+    /// The level whose shared generator it draws from, during a scene of the comparison probe.
+    #[cfg(test)]
+    pub(crate) fn level(&self) -> Option<crate::compare_probe::LevelRandom> {
+        self.level
+    }
+
+    #[cfg(test)]
+    pub(crate) fn follow(&mut self, level: Option<crate::compare_probe::LevelRandom>) {
+        self.level = level;
+    }
+
     pub fn parts(&self) -> (u64, u64) {
         (self.lo, self.hi)
+    }
+
+    /// A long the game draws on its level's generator (the seed of `/playsound`). Those of
+    /// [`Rng::next_long`] are parts of identifiers, which each entity draws on its own there.
+    pub(crate) fn next_level_long(&mut self) -> i64 {
+        level_draw!(self, next_long());
+        self.next_long()
     }
 
     pub fn next_long(&mut self) -> i64 {
@@ -61,6 +109,7 @@ impl Rng {
     }
 
     pub fn next_int(&mut self) -> i32 {
+        level_draw!(self, next_int());
         self.next_long() as i32
     }
 
@@ -69,6 +118,7 @@ impl Rng {
         if bound <= 0 {
             return 0;
         }
+        level_draw!(self, next_int_bound(bound));
         let b = bound as u64;
         let mut m = u64::from(self.next_int() as u32) * b;
         let mut frac = m & 0xFFFF_FFFF;
@@ -92,19 +142,23 @@ impl Rng {
     }
 
     pub fn next_float(&mut self) -> f32 {
+        level_draw!(self, next_float());
         self.bits(24) as f32 * 5.960_464_5e-8
     }
 
     pub fn next_double(&mut self) -> f64 {
+        level_draw!(self, next_double());
         self.bits(53) as f64 * f64::from(1.110_223e-16f32)
     }
 
     pub fn next_bool(&mut self) -> bool {
+        level_draw!(self, next_bool());
         self.next_long() & 1 != 0
     }
 
     /// Gaussian draw (Marsaglia polar method, no reserve kept between calls).
     pub fn next_gaussian(&mut self) -> f64 {
+        level_draw!(self, next_gaussian());
         loop {
             let a = 2.0 * self.next_double() - 1.0;
             let b = 2.0 * self.next_double() - 1.0;
@@ -187,7 +241,7 @@ pub struct Sequences {
 impl Sequences {
     pub fn load(world_dir: &Path, world_seed: i64) -> Sequences {
         let path = world_dir.join("data").join("minecraft").join("random_sequences.dat");
-        let root = nbtio::read_dat(&path).ok();
+        let root = crate::saved_data::read(&path, rc_datafix::SavedData::RandomSequences);
         let d = root.as_ref().and_then(|r| r.get("data"));
         let mut seqs = BTreeMap::new();
         if let Some(Nbt::Compound(f)) = d.and_then(|d| d.get("sequences")) {
@@ -271,13 +325,13 @@ impl Sequences {
         &self.path
     }
 
-    /// File to write (`None` if nothing changed).
+    /// File to write (`None` if nothing changed): the sequences, their defaults and the data
+    /// version, whatever else the file held, like the game, which never reads it again.
     pub fn to_nbt(&mut self) -> Option<Nbt> {
         if !self.dirty {
             return None;
         }
         self.dirty = false;
-        let mut root = nbtio::read_dat(&self.path).unwrap_or(Nbt::Compound(Vec::new()));
         let seqs = self
             .seqs
             .iter()
@@ -292,9 +346,8 @@ impl Sequences {
             ("include_sequence_id".into(), Nbt::Byte(i8::from(self.include_id))),
             ("sequences".into(), Nbt::Compound(seqs)),
         ]);
-        set(&mut root, "data", data);
-        set(&mut root, "DataVersion", Nbt::Int(crate::chunk::DATA_VERSION));
-        Some(root)
+        let version = Nbt::Int(crate::chunk::DATA_VERSION);
+        Some(Nbt::Compound(vec![("data".into(), data), ("DataVersion".into(), version)]))
     }
 }
 

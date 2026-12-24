@@ -5,7 +5,8 @@
 
 use rc_proto::nbt::Nbt;
 
-use crate::nbtio::{list, set};
+use crate::nbtio::{get_mut, list, set};
+use crate::player::Stack;
 
 /// Families of block entities by identifier.
 fn is_container(id: &str) -> bool {
@@ -50,6 +51,14 @@ pub(crate) fn randomizable(id: &str) -> bool {
         && !matches!(id, "minecraft:furnace" | "minecraft:blast_furnace" | "minecraft:smoker" | "minecraft:brewing_stand")
 }
 
+/// Is the loot of this container still sealed? A table name with a character no identifier allows
+/// counts as none, like in the game.
+fn is_sealed(be: &Nbt) -> bool {
+    let allowed = |b: u8| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'/' | b':');
+    be.get("id").and_then(Nbt::as_str).is_some_and(randomizable)
+        && be.get("LootTable").and_then(Nbt::as_str).is_some_and(|table| table.bytes().all(allowed))
+}
+
 /// Block entity fields that its collected components replace, specific to each type: they
 /// are removed from the data copied onto the item (block pick with Ctrl).
 pub fn carried(id: &str) -> &'static [&'static str] {
@@ -67,6 +76,131 @@ pub fn carried(id: &str) -> &'static [&'static str] {
         "minecraft:enchanting_table" => &["CustomName"],
         _ => &[],
     }
+}
+
+/// Number of slots of the contents (`Items`) a block entity reads, by type.
+fn stored_slots(id: &str) -> Option<usize> {
+    Some(match id {
+        "minecraft:hopper" | "minecraft:brewing_stand" => 5,
+        "minecraft:dispenser" | "minecraft:dropper" | "minecraft:crafter" => 9,
+        "minecraft:furnace" | "minecraft:blast_furnace" | "minecraft:smoker" | "minecraft:shelf" => 3,
+        "minecraft:campfire" => 4,
+        "minecraft:chiseled_bookshelf" => 6,
+        _ if is_container(id) => 27,
+        _ => return None,
+    })
+}
+
+/// Field of the block entities that keep a single stack, by type.
+fn single_stack(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "minecraft:jukebox" => "RecordItem",
+        "minecraft:decorated_pot" | "minecraft:brushable_block" => "item",
+        "minecraft:lectern" => "Book",
+        _ => return None,
+    })
+}
+
+/// The stacks of a block entity just read (chunk, command, placed item) in the form every other
+/// stack has (`Stack::from_nbt`): the contents are kept as NBT and compared as such, so a chest
+/// written by hand or by an older version would otherwise never stack with the same item thrown
+/// in. Like the game's own reading, a stack it refuses goes, the last entry of a slot wins, and
+/// the slots end up in order.
+pub(crate) fn settle_stacks(be: &mut Nbt) {
+    let id = be.get("id").and_then(Nbt::as_str).unwrap_or("");
+    let (size, single) = (stored_slots(id), single_stack(id));
+    let Nbt::Compound(fields) = be else { return };
+    if let Some(size) = size
+        && let Some((_, Nbt::List(items))) = fields.iter_mut().find(|(k, _)| k == "Items")
+        && !already_settled(items, size)
+    {
+        let mut slots: Vec<Option<Nbt>> = vec![None; size];
+        for it in items.iter() {
+            // An unsigned byte, 0 when absent; anything else refuses the entry.
+            let slot = it.get("Slot").map_or(Some(0), Nbt::as_i64).map(|s| usize::from(s as u8));
+            let Some(slot) = slot.filter(|&s| s < size) else { continue };
+            match Stack::from_nbt(it) {
+                Some(st) => slots[slot] = Some(st.to_nbt(Some(slot as i8))),
+                None => crate::items::tell_unknown("block entity", it),
+            }
+        }
+        *items = slots.into_iter().flatten().collect();
+    }
+    if let Some(key) = single
+        && let Some(i) = fields.iter().position(|(k, _)| k == key)
+    {
+        match Stack::from_nbt(&fields[i].1) {
+            Some(st) => fields[i].1 = st.to_nbt(None),
+            None => drop(fields.remove(i)),
+        }
+    }
+}
+
+/// [`settle_stacks`] of a block entity read whole (chunk, `/data`): a container whose loot is still
+/// sealed is then empty, whatever is written beside its table.
+pub(crate) fn settle_read(be: &mut Nbt) {
+    if is_sealed(be) {
+        crate::nbtio::remove(be, "Items");
+    }
+    settle_stacks(be);
+    settle_spawns(be);
+}
+
+/// The spawn data of a block entity just read, of a monster or a trial spawner, settled
+/// ([`settle_spawn_data`]).
+fn settle_spawns(be: &mut Nbt) {
+    match be.get("id").and_then(Nbt::as_str) {
+        Some("minecraft:mob_spawner") => settle_cage(be),
+        Some("minecraft:trial_spawner") => {
+            get_mut(be, "spawn_data").into_iter().for_each(settle_spawn_data);
+            for key in ["normal_config", "ominous_config"] {
+                get_mut(be, key).into_iter().for_each(|config| settle_potentials(config, "spawn_potentials"));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Spawn data of a monster spawner just read, in its block or in a minecart, settled.
+pub(crate) fn settle_cage(cage: &mut Nbt) {
+    get_mut(cage, "SpawnData").into_iter().for_each(settle_spawn_data);
+    settle_potentials(cage, "SpawnPotentials");
+}
+
+fn settle_potentials(n: &mut Nbt, key: &str) {
+    if let Some(Nbt::List(potentials)) = get_mut(n, key) {
+        potentials.iter_mut().filter_map(|p| get_mut(p, "data")).for_each(settle_spawn_data);
+    }
+}
+
+/// One spawn data as the game reads it: the type of its entity gets the namespace it was written
+/// without; a name that cannot be one goes.
+pub(crate) fn settle_spawn_data(data: &mut Nbt) {
+    let Some(entity) = get_mut(data, "entity") else { return };
+    let Some(id) = entity.get("id") else { return };
+    match id.as_str().and_then(crate::commands::schedule::identifier) {
+        Some(full) if Some(full.as_str()) == id.as_str() => {}
+        Some(full) => set(entity, "id", Nbt::String(full)),
+        None => crate::nbtio::remove(entity, "id"),
+    }
+}
+
+/// Contents `settle_stacks` would leave as they are, told without decoding: the usual case, no
+/// stack with components.
+fn already_settled(items: &[Nbt], size: usize) -> bool {
+    let mut next = 0;
+    items.iter().all(|it| {
+        let Nbt::Compound(f) = it else { return false };
+        let (Some(Nbt::Byte(slot)), Some(Nbt::String(id)), Some(Nbt::Int(count))) =
+            (it.get("Slot"), it.get("id"), it.get("count"))
+        else {
+            return false;
+        };
+        let slot = i64::from(*slot);
+        let in_order = slot >= next && slot < size as i64;
+        next = slot + 1;
+        f.len() == 3 && in_order && *count > 0 && id.contains(':') && crate::items::exists(id)
+    })
 }
 
 /// `Items` list (`Slot` slots) → `container` component (`slot`, `item`).
@@ -186,6 +320,20 @@ pub fn collect(be: &Nbt) -> Vec<(String, Nbt)> {
     out
 }
 
+/// The empty value of component `name` a block entity still carries when it has nothing in it
+/// (contents, patterns, bees, sherds): a predicate reads it, a copied stack does not need it.
+pub(crate) fn empty_of(be: &Nbt, name: &str) -> Option<Nbt> {
+    let id = be.get("id").and_then(Nbt::as_str).unwrap_or("");
+    let carried = match name {
+        "minecraft:container" => is_container(id) || holds_items(id) || id == "minecraft:decorated_pot",
+        "minecraft:banner_patterns" => id == "minecraft:banner",
+        "minecraft:bees" => id == "minecraft:beehive",
+        "minecraft:pot_decorations" => id == "minecraft:decorated_pot",
+        _ => false,
+    };
+    carried.then(|| Nbt::List(Vec::new()))
+}
+
 /// Block entity types whose item data only applies for an operator in
 /// creative.
 const OP_ONLY: [&str; 6] = [
@@ -207,8 +355,13 @@ pub fn apply(be: &mut Nbt, comps: &Nbt, op: bool) {
         let ty = data.iter().find(|(k, _)| k == "id").and_then(|(_, v)| v.as_str()).unwrap_or("");
         let same = if ty.contains(':') { ty == id } else { id.strip_prefix("minecraft:") == Some(ty) };
         if same && (op || !OP_ONLY.contains(&id.as_str())) {
+            // What a component stands for (contents, name, lock, texts of a sign…) is the stack's own
+            // component or its default, never its data; sealed loot alone waits for one to change it.
+            let own = |k: &str| {
+                carried(&id).contains(&k) && !matches!(k, "LootTable" | "LootTableSeed" | "conditionMet" | "powered")
+            };
             for (k, v) in data {
-                if k != "id" && k != "x" && k != "y" && k != "z" {
+                if !matches!(k.as_str(), "id" | "x" | "y" | "z") && !own(k) {
                     set(be, k, v.clone());
                 }
             }
@@ -298,4 +451,6 @@ pub fn apply(be: &mut Nbt, comps: &Nbt, op: bool) {
     } else {
         set(be, "components", Nbt::Compound(kept));
     }
+    settle_stacks(be);
+    settle_spawns(be);
 }

@@ -391,17 +391,25 @@ fn run_pen(tag: &str) -> PenRun {
 /// zombified piglin alone, and the polar bear cubs of the pen leave its foxes alone. Measured
 /// together: without the llama's rule the last four are 0xa685_00b4_6287_3cdd …
 /// 0xccab_e189_166d_8240, without the cubs' the eight are 0xd004_b600_134a_23d1 …
-/// 0x14ec_48f4_3c78_4924, without both the values before come back (… 0xbad6_f2e4_5d94_8398). The
-/// old and the new search paths give the values below alike.
+/// 0x14ec_48f4_3c78_4924, without both the values before come back (… 0xbad6_f2e4_5d94_8398).
+/// Then a birth leaves a single orb, like in the game: fewer orbs take fewer entity numbers, so
+/// the mobs born afterwards carry others. With the former scattered orbs put back, the values
+/// 0x090c_4df2_beda_6906 … 0xd994_5a48_d96f_fbf9 return (checked). Then ECART-M17: a llama's
+/// spit flies on the common projectile engine and draws its aim from that engine's random source;
+/// with the spit's former seed alone put back 0x225b_68bd_6eef_88c6 … 0x3895_df3f_ee70_a0fa come
+/// back (checked). Then ECART-M16: the two jockeys sit where the game puts them, lower on the spider,
+/// behind the middle of the chicken; both on top of the box again, 0x8d5e_51b3_db81_abf8 …
+/// 0x0b38_5016_de53_7180 come back (checked). The old and the new search paths give the values below
+/// alike.
 const PEN_CHECKPOINTS: [u64; 8] = [
-    0x225b_68bd_6eef_88c6,
-    0x090c_4df2_beda_6906,
-    0xbd79_1628_f9ed_41a2,
-    0x2a61_9c7f_840f_c12b,
-    0x6ec9_b514_14e9_91e6,
-    0x3c62_a73c_0eed_d442,
-    0xe631_c87d_5775_5f0f,
-    0xd994_5a48_d96f_fbf9,
+    0x61e7_d7f1_455f_335c,
+    0x1b2f_772d_2b75_a52e,
+    0xd035_b5e7_9eb4_4027,
+    0x0435_66c2_36e7_9831,
+    0x371d_65ca_5d5c_a9d2,
+    0x4029_262e_a8ff_c60a,
+    0x6222_410c_176d_6014,
+    0x8daf_3984_21f0_b175,
 ];
 
 fn check_pen(run: &PenRun, what: &str) {
@@ -569,7 +577,7 @@ fn nearest_by_whole_list_walk(s: &Server, m: &mut Mob, who: Who, inflate: [f64; 
     let area = inflated(m.bbox(), inflate);
     let mut candidates: Vec<Ent> = Vec::new();
     if who == Who::Player {
-        candidates.push(Ent::Player);
+        candidates.extend(s.player_aabb().intersects(&area).then_some(Ent::Player));
     } else {
         candidates.extend(s.mobs.list.iter().filter(|o| who_fits(who, o) && o.touches(&area)).map(|o| Ent::Mob(o.id)));
         if who == Who::WitherPrey && s.player_aabb().intersects(&area) {

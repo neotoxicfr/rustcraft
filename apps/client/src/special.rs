@@ -8,7 +8,7 @@ use std::sync::{LazyLock, Mutex};
 
 use rc_proto_v777::item::ItemStack;
 use rc_text::StyledChar;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::KeyCode;
 
 use crate::entities::{Entities, Entity};
@@ -74,7 +74,8 @@ fn give_storage_back(queue: &Mutex<Vec<ModelReq>>, mut handled: Vec<ModelReq>) {
 
 /// Request for a 3D model at this place of the interface (above what precedes).
 pub fn request_model(gui: &mut Gui, req: ModelReq) {
-    gui.models_here();
+    let (ModelReq::Entity { rect, .. } | ModelReq::Book { rect, .. } | ModelReq::Stand { rect, .. }) = &req;
+    gui.models_in(*rect);
     let mut m = MODELS.lock().unwrap_or_else(|p| p.into_inner());
     // Without an entity renderer, the requests are never consumed: bound.
     if m.len() < 8 {
@@ -185,6 +186,8 @@ pub fn push_models(
                 let xa = ((cx - mouse.0) / 40.0).atan();
                 let ya = ((cy - mouse.1) / 40.0).atan();
                 let saved = (e.body, e.body_o, e.head, e.head_o, e.yaw, e.yaw_o, e.pitch, e.pitch_o);
+                // The body faces the cursor, not the mount.
+                let mount = e.mount.take();
                 let body = 180.0 + xa * 20.0;
                 let head = 180.0 + xa * 40.0;
                 (e.body, e.body_o) = (body, body);
@@ -197,6 +200,7 @@ pub fn push_models(
                 let root = gui_root(cx, cy, size / scale_e, h / 2.0 + offset * scale_e, rot);
                 er.push_gui_entity(e, root, items);
                 (e.body, e.body_o, e.head, e.head_o, e.yaw, e.yaw_o, e.pitch, e.pitch_o) = saved;
+                e.mount = mount;
                 let _ = pt;
             }
             ModelReq::Book { rect, open, flip } => {
@@ -237,7 +241,7 @@ impl Special {
     ) {
         match &mut self.overlay {
             Some(Overlay::Book(b)) => b.draw(gui, queue, it, mouse, time),
-            Some(Overlay::Sign(s)) => s.draw(gui, queue, time),
+            Some(Overlay::Sign(s)) => s.draw(gui, queue, mouse),
             Some(Overlay::Op(o)) => o.draw(gui, queue, mouse, time),
             None => {}
         }
@@ -264,8 +268,24 @@ thread_local! {
         const { Cell::new((Vec::new(), Vec::new())) };
 }
 
-/// Item of a stack at `(x, y)` (item atlas render).
+/// Item of a stack of the local player at `(x, y)` (item atlas render).
 pub fn item(gui: &mut Gui, it: &HotbarItems<'_>, st: &ItemStack, x: f32, y: f32) {
+    item_of(gui, it, st, x, y, it.env);
+}
+
+/// [`item`] shown without belonging to anyone (offer, list of a flat world).
+pub fn fake_item(gui: &mut Gui, it: &HotbarItems<'_>, st: &ItemStack, x: f32, y: f32) {
+    item_of(gui, it, st, x, y, &crate::stack::NoHolder(it.env, "gui"));
+}
+
+fn item_of(
+    gui: &mut Gui,
+    it: &HotbarItems<'_>,
+    st: &ItemStack,
+    x: f32,
+    y: f32,
+    env: &dyn rc_assets::item::EvalEnv,
+) {
     let Some(models) = gui.items.as_ref().map(|a| &a.models) else { return };
     let info = usize::try_from(st.item).ok().and_then(|i| it.infos.get(i));
     let name = usize::try_from(st.item).ok().and_then(|i| it.names.get(i)).map_or("", String::as_str);
@@ -274,7 +294,7 @@ pub fn item(gui: &mut Gui, it: &HotbarItems<'_>, st: &ItemStack, x: f32, y: f32)
     layers.clear();
     key.clear();
     if let Some(model) = view.model() {
-        models.layers(name, &model, &view, it.env, (x as i32) ^ ((y as i32) << 10), &mut layers, &mut key);
+        models.layers(name, &model, &view, env, (x as i32) ^ ((y as i32) << 10), &mut layers, &mut key);
     }
     if !layers.is_empty() {
         gui.stratum(Blend::Premultiplied);
@@ -319,9 +339,9 @@ pub fn decorations(
     }
 }
 
-/// Item and decorations.
-pub fn stack(gui: &mut Gui, queue: &wgpu::Queue, it: &HotbarItems<'_>, st: &ItemStack, x: i32, y: i32) {
-    item(gui, it, st, x as f32, y as f32);
+/// [`fake_item`] and decorations.
+pub fn fake_stack(gui: &mut Gui, queue: &wgpu::Queue, it: &HotbarItems<'_>, st: &ItemStack, x: i32, y: i32) {
+    fake_item(gui, it, st, x as f32, y as f32);
     decorations(gui, queue, it, st, x as f32, y as f32, false);
 }
 
@@ -463,6 +483,11 @@ struct GuiTest {
     release_use: u32,
 }
 
+/// Keys that activate the button that has the focus.
+pub(crate) fn activates_button(k: KeyCode) -> bool {
+    matches!(k, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space)
+}
+
 fn key_code(name: &str) -> Option<KeyCode> {
     Some(match name {
         "Escape" => KeyCode::Escape,
@@ -516,7 +541,7 @@ impl crate::App {
     /// Closing a screen outside a container (Esc, Done, forced closing).
     pub(crate) fn close_overlay(&mut self) {
         match self.special.overlay.take() {
-            Some(Overlay::Sign(s)) => self.sign_close(*s),
+            Some(Overlay::Sign(s)) => self.sign_close(&s),
             Some(Overlay::Book(b)) if b.is_lectern() => {
                 self.special.overlay = Some(Overlay::Book(b));
                 self.close_screen();
@@ -525,11 +550,12 @@ impl crate::App {
             Some(_) => {}
             None => return,
         }
-        self.grab(true);
+        self.mouse_to_game();
     }
 
     /// Opens a screen outside a container.
     pub(crate) fn open_overlay(&mut self, o: Overlay) {
+        self.leave_screen();
         self.special.overlay = Some(o);
         self.keys.clear();
         self.grab(false);
@@ -547,15 +573,10 @@ impl crate::App {
         let Some(m) = self.gui_mouse() else { return false };
         match event {
             WindowEvent::MouseInput { state, button, .. } => {
-                let b = match button {
-                    MouseButton::Left => 0,
-                    MouseButton::Right => 1,
-                    _ => return false,
-                };
                 if *state == ElementState::Pressed {
-                    self.special_press(s, m, b)
+                    crate::keys::mouse_index(*button).is_some_and(|b| self.special_press(s, m, b))
                 } else {
-                    self.special_release(s, m, b)
+                    self.special_release(s)
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -595,11 +616,11 @@ impl crate::App {
         }
     }
 
-    fn special_release(&mut self, s: Sp, m: (f32, f32), b: u8) -> bool {
+    fn special_release(&mut self, s: Sp) -> bool {
         match s {
-            Sp::Merchant => self.trade_release(m, b),
+            Sp::Merchant => self.trade_release(),
             Sp::Mount(_) => false,
-            _ => self.work_release(s, m, b),
+            _ => self.work_release(),
         }
     }
 
@@ -622,6 +643,8 @@ impl crate::App {
     fn special_key(&mut self, s: Sp, k: KeyCode, text: Option<&str>) -> bool {
         match s {
             Sp::Anvil => self.anvil_key(k, text),
+            Sp::Merchant if activates_button(k) => self.trade_button(),
+            Sp::Beacon if activates_button(k) => self.beacon_button(),
             _ => false,
         }
     }
@@ -632,14 +655,18 @@ impl crate::App {
             WindowEvent::CloseRequested | WindowEvent::Resized(_) | WindowEvent::ModifiersChanged(_) => false,
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Some((position.x, position.y));
+                if let Some(m) = self.gui_mouse() {
+                    self.overlay_drag(Some(m));
+                }
                 true
             }
+            // The rest of the application sees the release too.
+            WindowEvent::MouseInput { state: ElementState::Released, .. } => {
+                self.overlay_drag(None);
+                false
+            }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
-                let b = match button {
-                    MouseButton::Left => 0,
-                    MouseButton::Right => 1,
-                    _ => return true,
-                };
+                let Some(b) = crate::keys::mouse_index(*button) else { return true };
                 if let Some(m) = self.gui_mouse() {
                     self.overlay_press(m, b);
                 }
@@ -677,6 +704,22 @@ impl crate::App {
         }
     }
 
+    /// Mouse moved to `m` or button let go (`None`): selections that follow the mouse.
+    fn overlay_drag(&mut self, m: Option<(f32, f32)>) {
+        let mods = self.mods;
+        let actions = match (&mut self.special.overlay, &self.renderer, m) {
+            (Some(Overlay::Book(b)), Some(r), Some(m)) => return b.motion(&r.gui, m, mods.shift_key()),
+            (Some(Overlay::Book(b)), _, None) => return b.release(),
+            (Some(Overlay::Op(op)), Some(r), Some(m)) => {
+                op.drag_info(&r.gui, m);
+                op.motion(m, mods)
+            }
+            (Some(Overlay::Op(op)), _, None) => op.release(mods),
+            _ => return,
+        };
+        self.op_action(actions);
+    }
+
     fn overlay_press(&mut self, m: (f32, f32), b: u8) {
         let Some(o) = self.special.overlay.take() else { return };
         let Some(gui) = self.renderer.as_ref().map(|r| &r.gui) else {
@@ -693,6 +736,7 @@ impl crate::App {
                 let done = sg.press(gui, m, b);
                 self.special.overlay = Some(Overlay::Sign(sg));
                 if done {
+                    self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
                     self.close_overlay();
                 }
             }
@@ -715,12 +759,16 @@ impl crate::App {
             }
             Overlay::Sign(mut sg) => {
                 let gui = self.renderer.as_ref().map(|r| &r.gui);
+                let pressed = sg.key_presses_done(k);
                 let done = sg.key(gui, k, mods, text);
                 let edited = sg.take_edit();
                 let (pos, front, lines) = (sg.pos, sg.front, sg.lines());
                 self.special.overlay = Some(Overlay::Sign(sg));
                 if edited {
                     self.sign_live(pos, front, &lines);
+                }
+                if pressed {
+                    self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
                 }
                 if done {
                     self.close_overlay();
@@ -742,7 +790,7 @@ impl crate::App {
             && matches!(self.inventory.container.as_ref().map(|c| c.kind), Some(Kind::Special(Sp::Lectern)));
         if !lectern && matches!(&self.special.overlay, Some(Overlay::Book(b)) if b.is_lectern()) {
             self.special.overlay = None;
-            self.grab(true);
+            self.mouse_to_game();
         }
         if let Some(c) = &self.inventory.container
             && let Kind::Special(s) = c.kind
@@ -753,7 +801,10 @@ impl crate::App {
                 _ => self.work_tick(s),
             }
         }
-        if let Some(Overlay::Sign(_)) = &self.special.overlay {
+        // Under a dialog the editor is not the screen shown: checked again when it is back.
+        if let Some(Overlay::Sign(_)) = &self.special.overlay
+            && self.exact.dialog.is_none()
+        {
             self.sign_tick();
         }
         if let Some(Overlay::Op(_)) = &self.special.overlay {
@@ -792,8 +843,8 @@ impl crate::App {
         match verb {
             "use" => match self.pick() {
                 crate::pick::Hit::Entity { id, at } => {
-                    let Some(e) = self.entities.map.get(&id) else { return };
-                    let rel = [at[0] - e.pos[0], at[1] - e.pos[1], at[2] - e.pos[2]];
+                    let Some((e, feet)) = self.entities.aimed(id) else { return };
+                    let rel = [at[0] - feet[0], at[1] - feet[1], at[2] - feet[2]];
                     let kind = e.kind.clone();
                     let _ = self.session.link.send_interact(id, 0, rel, false);
                     if kind == "command_block_minecart" {
@@ -889,11 +940,12 @@ impl crate::App {
         if let Some(Kind::Special(s)) = self.inventory.container.as_ref().map(|c| c.kind)
             && self.special_press(s, m, b)
         {
-            self.special_release(s, m, b);
+            self.special_release(s);
             return;
         }
         let Some(r) = &self.renderer else { return };
         let creative = self.env.game_mode == 1;
+        let b = crate::screens::ScreenButton { index: b, picks: b == 2, swaps: &[] };
         let mut clicks = self.screens.press(&r.gui, &self.inventory, b, m, shift, creative);
         clicks.extend(self.screens.release(&r.gui, &self.inventory, b, m, shift));
         self.screen_clicks(clicks);
@@ -1101,7 +1153,7 @@ mod tests {
                     enchantments: &[],
                 };
                 titles(&mut cx, c, Some((title_x, 6)), Some((8, 72)));
-                stack(cx.gui, &e.queue, &it, &st, 120, 80);
+                fake_stack(cx.gui, &e.queue, &it, &st, 120, 80);
             };
             for repeat in 0..2 {
                 draw(&mut guis[1]);

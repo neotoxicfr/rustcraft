@@ -49,7 +49,8 @@ struct Out {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
-    @location(2) @interpolate(flat) light: vec3<f32>,
+    // Lightmap colour: the same at every vertex, except on a moving block lit per corner.
+    @location(2) light: vec3<f32>,
     @location(3) @interpolate(flat) overlay: u32,
     @location(4) normal: vec3<f32>,
     @location(5) fogd: vec2<f32>,
@@ -110,21 +111,26 @@ fn vs(
     @location(7) light: u32,
     @location(8) overlay: u32,
 ) -> Out {
-    let p = parts[base + part];
+    // Face of a moving block (bit 24 of the light word): `part` is the corner, the rectangle holds
+    // the light of the four corners, the texture coordinates are already those of the sheet.
+    let corner_lit = (light & 0x1000000u) != 0u;
+    let p = parts[base + select(part, 0u, corner_lit)];
+    let area = select(rect, vec4<f32>(0.0, 0.0, 1.0, 1.0), corner_lit);
+    let light_word = select(light, u32(rect[part & 3u]), corner_lit);
     let world = (p.m * vec4<f32>(pos / 16.0, 1.0)).xyz;
     var o: Out;
     o.pos = cam.view_proj * vec4<f32>(world, 1.0);
     // Rectangle in pixels of the sheet (loaded on demand, it can grow).
-    o.uv = (rect.xy + uv * rect.zw) / vec2<f32>(textureDimensions(sheet));
+    o.uv = (area.xy + uv * area.zw) / vec2<f32>(textureDimensions(sheet));
     o.color = color;
-    o.rect = rect;
-    // Constant light per entity: sampled at the vertex (emissive: full, no lightmap).
+    o.rect = area;
+    // Light sampled at the vertex, constant per entity (emissive: full, no lightmap).
     o.flags = (light >> 18u) & 63u;
     o.guv = vec2<f32>(0.0);
     if (o.flags & 8u) != 0u {
         o.guv = special_glint_uv(pos, normal, glint_scale(o.flags));
     }
-    o.light = select(light_color(light), vec3<f32>(1.0), (o.flags & 1u) != 0u);
+    o.light = select(light_color(light_word), vec3<f32>(1.0), (o.flags & 1u) != 0u);
     o.glint = (light >> 16u) & 3u;
     o.overlay = overlay;
     o.normal = mat3x3<f32>(p.n0.xyz, p.n1.xyz, p.n2.xyz) * normal;
@@ -139,8 +145,13 @@ fn linear_fog(d: f32, s: f32, e: f32) -> f32 {
     return (d - s) / (e - s);
 }
 
+// Fog without the color's alpha factor (lightning and rays: color × (1 − value)).
+fn fog_raw(d: vec2<f32>) -> f32 {
+    return max(linear_fog(d.x, cam.fog.x, cam.fog.y), linear_fog(d.y, cam.fog.z, cam.fog.w));
+}
+
 fn fog_value(d: vec2<f32>) -> f32 {
-    return max(linear_fog(d.x, cam.fog.x, cam.fog.y), linear_fog(d.y, cam.fog.z, cam.fog.w)) * cam.fog_color.a;
+    return fog_raw(d) * cam.fog_color.a;
 }
 
 fn apply_fog(c: vec3<f32>, d: vec2<f32>) -> vec3<f32> {
@@ -310,6 +321,16 @@ fn fs_eyes(i: Out) -> @location(0) vec4<f32> {
     return vec4<f32>(apply_fog(t.rgb, i.fogd), t.a);
 }
 
+// Lightning: color and alpha erased by the fog, which adds nothing to what is behind.
+fn bolt_color(i: Out) -> vec4<f32> {
+    return textureSampleLevel(sheet, nearest, i.uv, 0.0) * i.color * (1.0 - fog_raw(i.fogd));
+}
+
+@fragment
+fn fs_bolt(i: Out) -> @location(0) vec4<f32> {
+    return bolt_color(i);
+}
+
 // Cutout with dissolve (dying dragon): mask at the same UV, offset by (dx, dy) pixels
 // encoded as i16 in the overlay word (no overlay for this type); rejected if the alpha of the
 // color is below the mask's, then opaque.
@@ -389,10 +410,14 @@ fn fs_gbeam(i: FreeOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     return vec4<f32>(apply_fog(rgb, i.fogd), 1.0);
 }
 
-// Rays: vertex color alone (additive blend).
+// Rays (additive blend): vertex color alone, erased by the fog like the lightning.
+fn rays_color(i: FreeOut) -> vec4<f32> {
+    return i.color * (1.0 - fog_raw(i.fogd));
+}
+
 @fragment
 fn fs_rays(i: FreeOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(apply_fog(i.color.rgb, i.fogd), i.color.a);
+    return rays_color(i);
 }
 
 // Ground shadows: texture × alpha, fog; position moved closer to the camera by 1/4096

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 /// Folders kept (the rest of the pack serves the registries and is not kept).
-const KEPT: [&str; 44] = [
+const KEPT: [&str; 47] = [
     // Dimensions declared by data packs, merged into the world's own at opening.
     "dimension/",
     // G6-F01: jukebox songs (duration, comparator output).
@@ -22,6 +22,8 @@ const KEPT: [&str; 44] = [
     "worldgen/feature/",
     "worldgen/placed_feature/",
     "tags/worldgen/feature/",
+    // Block state providers named by the effects of the enchantments.
+    "worldgen/block_state_provider/",
     // F07: structures (own spawn lists, enlarged boxes); F08: monument.
     "worldgen/structure/",
     // S7: enchantments and their tags (enchanting table, anvil, loot, enchanted offers of
@@ -32,8 +34,10 @@ const KEPT: [&str; 44] = [
     "tags/banner_pattern/",
     "enchantment/",
     "tags/enchantment/",
-    // S6: dimension types (scale, logical height, rules).
+    // S6: dimension types (scale, logical height, rules), the timelines they name.
     "dimension_type/",
+    "timeline/",
+    "tags/timeline/",
     // F05: merchant trades.
     "trade_set/",
     "villager_trade/",
@@ -128,6 +132,8 @@ pub struct DataPack {
     structure_spawns: Cache<Option<Arc<SpawnOverride>>>,
     /// S7: enchantment definitions built on first request.
     pub(crate) ench: std::sync::OnceLock<crate::enchanting::Enchants>,
+    /// Enchantments acting where their wearer stands or as it ticks, on first request.
+    worn: std::sync::OnceLock<Vec<String>>,
     /// Tags of a data-driven registry folder, all resolved at its first request.
     tags: Mutex<HashMap<Box<str>, Arc<FolderTags>>>,
     /// Loot table of each block, by block id: `None` until the block is first broken,
@@ -208,6 +214,7 @@ impl DataPack {
         self.block_tables.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
         self.tags.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
         self.ench.take();
+        self.worn.take();
     }
 
     fn key(dir: &str, id: &str) -> String {
@@ -321,6 +328,20 @@ impl DataPack {
         hit.cloned().unwrap_or_else(|| Arc::from(Vec::new()))
     }
 
+    /// Goes through the definitions a holder set names: a list, one lone definition, or the members
+    /// of a `#tag` of the folder `dir`, in order. `f` gets each one where it is written (a tag's
+    /// members where the pack keeps them); the walk stops at the first `false`, which is returned.
+    pub(crate) fn every_holder(&self, dir: &str, set: &Value, f: &mut dyn FnMut(&Value) -> bool) -> bool {
+        match set {
+            Value::Null => true,
+            Value::Array(list) => list.iter().all(f),
+            Value::String(id) if id.starts_with('#') => {
+                self.tag(dir, id).iter().all(|m| self.enter(dir, m).is_none_or(|p| f(&p)))
+            }
+            one => f(one),
+        }
+    }
+
     /// Every tag of the registry folder `dir`, resolved as [`Self::tag`] says, by tag name
     /// (`ns:path`): built at the folder's first request, then kept.
     pub(crate) fn folder_tags(&self, dir: &str) -> Arc<FolderTags> {
@@ -341,8 +362,23 @@ impl DataPack {
         t
     }
 
+    /// The enchantments with an effect `tick` or `location_changed` (Soul Speed, Frost Walker): the
+    /// only ones an entity's worn items are looked over for at each of its ticks.
+    pub(crate) fn worn_enchantments(&self) -> &[String] {
+        self.worn.get_or_init(|| {
+            let acts = |v: &Value| ["minecraft:tick", "minecraft:location_changed"].iter().any(|k| v["effects"].get(k).is_some());
+            self.all("enchantment").into_iter().filter(|(_, v)| acts(v)).map(|(id, _)| id).collect()
+        })
+    }
+
     /// All files of a folder: (identifier, contents), in identifier order.
     pub fn all(&self, dir: &str) -> Vec<(String, Value)> {
+        let read = |(id, b): (String, &Arc<[u8]>)| Some((id, serde_json::from_slice(b).ok()?));
+        self.texts(dir).into_iter().filter_map(read).collect()
+    }
+
+    /// All files of a folder, unread: (identifier, bytes), in identifier order.
+    pub(crate) fn texts(&self, dir: &str) -> Vec<(String, &Arc<[u8]>)> {
         let prefix = format!("{dir}/");
         let mut out = Vec::new();
         for (k, b) in &self.files {
@@ -351,9 +387,7 @@ impl DataPack {
                 None => ("minecraft", k.as_str()),
             };
             let Some(id) = path.strip_prefix(&prefix) else { continue };
-            if let Ok(v) = serde_json::from_slice::<Value>(b) {
-                out.push((format!("{ns}:{id}"), v));
-            }
+            out.push((format!("{ns}:{id}"), b));
         }
         out.sort_by(|a, b| {
             let (an, ap) = a.0.split_once(':').unwrap_or(("", &a.0));

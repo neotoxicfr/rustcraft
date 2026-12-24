@@ -15,6 +15,9 @@ use crate::widgets::chars;
 /// Speed without the poem: 0.75 unit per tick.
 const SPEED: f32 = 0.75;
 
+/// Line above and below the name of a section.
+const RULE: &str = "============";
+
 /// Width of a centred line not measured yet.
 const NOT_MEASURED: i32 = i32::MIN;
 
@@ -54,9 +57,9 @@ impl CreditsRoll {
         });
         let s = |v: &serde_json::Value, k: &str| v[k].as_str().unwrap_or("").to_owned();
         for section in v.as_array().into_iter().flatten() {
-            lines.push((chars("§f============"), true));
+            lines.push((chars(&format!("§f{RULE}")), true));
             lines.push((chars(&format!("§e{}", s(section, "section"))), true));
-            lines.push((chars("§f============"), true));
+            lines.push((chars(&format!("§f{RULE}")), true));
             empty(&mut lines);
             empty(&mut lines);
             for d in section["disciplines"].as_array().into_iter().flatten() {
@@ -86,6 +89,12 @@ impl CreditsRoll {
             ctrl: [false; 2],
             direction: 1.0,
         }
+    }
+
+    /// Everything written, for the narrator: the empty lines count, not the rules of the sections.
+    pub(crate) fn narration(&self) -> String {
+        let lines = self.lines.iter().map(|l| crate::widgets::text_of(&l.0));
+        lines.filter(|l| l != RULE).collect::<Vec<_>>().join(". ")
     }
 
     /// Speed in units per tick: base × (5 + 15 per Ctrl) with Space, sign of the direction.

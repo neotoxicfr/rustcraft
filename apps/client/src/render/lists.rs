@@ -305,6 +305,32 @@ pub(super) fn build(input: &ListIn<'_>, out: &mut Lists, paths: ListPaths, order
     (drawn, faces)
 }
 
+/// Sections in the field for the shaders of packs, column after column and from the nearest to the farthest, given to
+/// `each` with their column, its coordinates and their height; our own lists stay empty. Returns the columns.
+/// `ordered`: see [`build`].
+pub(super) fn each_section_in_field(
+    input: &ListIn<'_>,
+    out: &mut Lists,
+    paths: ListPaths,
+    ordered: impl FnOnce(),
+    mut each: impl FnMut(&ColumnGpu, (i32, i32), usize),
+) -> usize {
+    let (mut visible, mut candidates) = (Vec::new(), Vec::new());
+    select_visible(input, out, paths, &mut candidates, &mut visible);
+    ordered();
+    out.batches.clear();
+    out.args.clear();
+    let eye_height = input.eye[1] - f64::from(input.min_y);
+    let mut sections: Vec<usize> = Vec::new();
+    for VisibleColumn { column, key, runs } in visible.iter().rev() {
+        sections.clear();
+        sections.extend(out.runs[runs.clone()].iter().cloned().flatten());
+        sections.sort_by(|a, b| section_dist(*a, eye_height).total_cmp(&section_dist(*b, eye_height)));
+        sections.iter().for_each(|section| each(column, *key, *section));
+    }
+    visible.len()
+}
+
 /// `v` emptied, its allocation kept for elements of the same layout: the selection buffers hold
 /// borrows of one frame's columns, so only their room is carried to the next build. Collecting
 /// an emptied vector into one of the same layout reuses its buffer.

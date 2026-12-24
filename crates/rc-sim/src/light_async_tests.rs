@@ -42,8 +42,10 @@ struct Side {
     generator_out: Option<crossbeam_channel::Receiver<Out>>,
 }
 
-/// Flat world, chunks −3..=3 loaded and known to the client, view centred (no tracking change),
-/// automatic save off until asked. Under a stone roof (the light a command reads is the block
+/// Flat world, view centred on chunk (−1, 0) (no tracking change), the whole square loaded around
+/// the player (−5..=3 by −4..=4) already there and known to the client: the generator only answers
+/// the chunks a step asks for, its other outputs would come at different turns on the two sides.
+/// Automatic save off until asked. Under a stone roof (the light a command reads is the block
 /// light), a sticky piston fed by an observer clock pushes a glowstone block back and forth in
 /// chunk (2, 0): its light changes every few ticks, inside the tick, over chunks 1 to 3. No random
 /// ticks nor spawns: the two sides draw different numbers, and the grass under the blocks above
@@ -60,19 +62,20 @@ fn side(tag: &str, threaded: bool) -> Side {
     w.allow_commands = true;
     create_world(&dir, &version_data(), &w).expect("world creation");
     let mut p = Probe::open(&dir, version_data());
-    p.s.pos = [0.5, -60.0, 0.5];
+    p.s.pos = [-7.5, -60.0, 0.5];
     p.s.loaded = true;
     p.s.teleport = None;
-    let around: Vec<(i32, i32)> = (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))).collect();
+    let around: Vec<(i32, i32)> = (-5..=3).flat_map(|x| (-4..=4).map(move |z| (x, z))).collect();
     p.s.load_now(&around);
     p.s.sent.extend(around);
-    p.s.center = Some((0, 0));
+    p.s.center = Some((-1, 0));
     p.s.light_async.on = threaded;
     p.s.light_async.hold = threaded;
     p.s.light_async.saves = Some(Vec::new());
     p.s.turn_without_sleep = true;
     p.s.autosave = u64::MAX;
     for c in [
+        // The two sides draw different numbers: no block may change by chance on one of them only.
         "gamerule minecraft:random_tick_speed 0",
         "gamerule minecraft:spawn_mobs false",
         "fill 20 -58 -12 63 -58 28 minecraft:stone",
@@ -266,6 +269,10 @@ fn play(a: &mut Side, b: &mut Side) -> Result<(), String> {
             if pa != pb {
                 return Err(format!("step {k} ({step:?}), attempt {attempt}: packets differ"));
             }
+            // At once: a save whose join is skipped never counts as met, the end is not reached.
+            if a.p.s.light_async.saves != b.p.s.light_async.saves {
+                return Err(format!("step {k} ({step:?}), attempt {attempt}: the light written by a save differs"));
+            }
             if open_a != open_b {
                 return Err(format!("step {k} ({step:?}): one side closed"));
             }
@@ -279,6 +286,10 @@ fn play(a: &mut Side, b: &mut Side) -> Result<(), String> {
             if met || !open_b {
                 break;
             }
+        }
+        // Before `met`: a save that skipped its join is never met, and what it wrote shows it.
+        if a.p.s.light_async.saves != b.p.s.light_async.saves {
+            return Err(format!("step {k} ({step:?}): the light written by a save differs"));
         }
         // A panic, not an `Err`: a join site never reached proves no difference, so a skipped join
         // must not pass for caught on that alone.

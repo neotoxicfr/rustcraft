@@ -5,23 +5,23 @@
 //! reach like the spears of mobs (`mobs::piglins::spear`).
 //!
 //! Targets: mobs, the parts of the Ender dragon (never the dragon's own box), the other players of
-//! the local network, the projectiles a hit sends back, and shulker bullets.
-//! Known differences: the other non-living entities (minecarts, boats, primed TNT, falling blocks,
-//! decorations, End crystals, interaction entities) are not reached; a dismount only takes a rider
-//! off a mob; the swing shown to the other players is sent even while a previous swing still plays;
-//! the speed of a projectile target other than a shulker bullet is its velocity.
+//! the local network, and every other entity a projectile could hit (`spear_objects`).
+//! Known difference: a dismount only takes off a mob or a player, the only riders of this server.
+//! Also the reach of the plain clicks and hits, whatever the entity (`click_in_reach`,
+//! `hit_in_reach`).
 
 use rc_client::{EntityEvent, Event};
 use rc_data::KineticParams;
 
+use crate::ench_fx::Side;
 use crate::mobs::cubes::view_vector;
 use crate::mobs::end::dragon::{PART_SIZES, part_box};
-use crate::mobs::mob::{Ent, Mob};
-use crate::mobs::mth::{DEG, cos, sin};
+use crate::mobs::mob::{Ent, Mob, Passenger};
+use crate::mobs::mth::{DEG, block_of, cos, dist2, sin};
 use crate::mobs::species::Kind;
 use crate::player::Stack;
-use crate::projectiles::PKind;
 use crate::server::Server;
+use crate::spear_objects::SpearObject;
 
 #[cfg(test)]
 #[path = "player_spear_tests.rs"]
@@ -67,7 +67,7 @@ mod charge_alloc_tests {
 pub(crate) const KINETIC_USE_TICKS: i32 = 72_000;
 
 /// Knockback every stab deals before the weapon's own.
-const STAB_BASE_KNOCKBACK: f32 = 0.4;
+pub(crate) const STAB_BASE_KNOCKBACK: f32 = 0.4;
 
 /// Sound category of the player's sounds.
 const PLAYERS: i32 = 7;
@@ -85,14 +85,18 @@ pub(crate) enum SpearTarget {
     DragonPart { dragon: i32, part: usize },
     /// Another player of the local network (entity id).
     OtherPlayer(i32),
-    /// A projectile a hit sends back along the player's gaze, or a shulker bullet (entity id).
-    Projectile(i32),
+    /// Neither a mob, a player nor a part of the dragon.
+    Object(SpearObject),
 }
 
 impl SpearTarget {
     /// Living targets count for the `spear_mobs` criterion.
     fn living(self) -> bool {
-        matches!(self, SpearTarget::Mob(_) | SpearTarget::OtherPlayer(_))
+        match self {
+            SpearTarget::Mob(_) | SpearTarget::OtherPlayer(_) => true,
+            SpearTarget::Object(o) => o.living(),
+            SpearTarget::DragonPart { .. } => false,
+        }
     }
 
     /// The charge remembers and stabs the dragon itself for any of its parts.
@@ -199,7 +203,7 @@ impl Server {
 
     /// Attack animation of the stack (kind 0 none, 1 whack, 2 stab; duration in ticks); a whack
     /// of 6 ticks without one.
-    fn attack_animation(&self, s: Option<&Stack>) -> [u8; 2] {
+    pub(crate) fn attack_animation(&self, s: Option<&Stack>) -> [u8; 2] {
         self.swing_animation(s, "minecraft:attack_animation", |i| i.attack_anim)
     }
 
@@ -252,10 +256,67 @@ impl Server {
         main.is_some_and(|s| self.has_piercing_weapon(s)) || self.cannot_attack_with_item(main, 5)
     }
 
-    /// Base damage and enchantment bonus of a stab with the weapon of `hand`: both reduced by the
+    /// Box and block of the entity `id` named by a click or a hit (a part of the Ender dragon has
+    /// its own); `None` when this world has no such entity.
+    fn clicked_box(&self, id: i32) -> Option<(rc_physics::Aabb, [i32; 3])> {
+        if let Some((_, b)) = self.dragon_part_box(id) {
+            let feet = [(b.min[0] + b.max[0]) / 2.0, b.min[1], (b.min[2] + b.max[2]) / 2.0];
+            return Some((b, block_of(feet)));
+        }
+        if let Some(m) = self.mob_ref(id) {
+            return Some((m.bbox(), m.block_pos()));
+        }
+        if let Some((_, pos, b, ..)) = self.lan_player(id) {
+            return Some((b, block_of(pos)));
+        }
+        if let Some(p) = self.proj.list.iter().find(|p| p.id == id && !p.removed) {
+            return Some((p.bbox(), block_of(p.pos)));
+        }
+        if let Some(e) = self.bs.entities.list.iter().find(|e| e.id == id && !e.removed) {
+            return Some((Self::entity_box(e), block_of(e.pos)));
+        }
+        if let Some(c) = self.mobs.end.crystals.iter().find(|c| c.id == id && !c.removed) {
+            return Some((c.bbox(), c.block_pos()));
+        }
+        let e = self.e_of_net(id)?;
+        let b = self.other(id).and_then(Self::interaction_box).unwrap_or_else(|| self.e_bbox(e));
+        Some((b, block_of(self.e_pos(e))))
+    }
+
+    /// Distance from the player's eyes to the box of the entity `id`, whose block has to be inside
+    /// the world border (`None` otherwise).
+    fn distance_to_clicked(&self, id: i32) -> Option<f64> {
+        let (b, block) = self.clicked_box(id)?;
+        let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
+        let nearest = std::array::from_fn(|a| eye[a].clamp(b.min[a], b.max[a]));
+        Self::block_in_border(self.border_bounds(), block).then(|| dist2(eye, nearest).sqrt())
+    }
+
+    /// A right click on the entity `id` is accepted: strictly within the player's entity reach
+    /// plus 3 blocks. Asked once per packet, whatever the entity.
+    pub(crate) fn click_in_reach(&self, id: i32) -> bool {
+        let range = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
+        self.distance_to_clicked(id).is_some_and(|d| d < range)
+    }
+
+    /// A hit on the entity `id` is accepted: within the reach of the weapon in the main hand (the
+    /// player's own without one) widened by 3 blocks on both sides, bounds included.
+    pub(crate) fn hit_in_reach(&self, id: i32) -> bool {
+        let WeaponReach { reach: (min, max), margin } =
+            self.player_weapon_reach(self.slots[36 + self.held as usize].as_ref());
+        // The weapon's own numbers add up in single precision, like the game's.
+        let min = f64::from(min as f32 - margin as f32) - 3.0;
+        let max = f64::from(max as f32 + margin as f32) + 3.0;
+        self.distance_to_clicked(id).is_some_and(|d| (min..=max).contains(&d))
+    }
+
+    /// Base damage and enchantment bonus against `target` of a stab of type `ty` with the weapon of
+    /// `hand` (the bonus is read on the main hand's weapon, whatever the hand): both reduced by the
     /// attack charge (the base by 0.2 + 0.8 × charge², the bonus by the charge) unless that hand is
     /// the one in use (the charge of a held spear hits at full strength).
-    pub(crate) fn stab_damage(&self, hand: i32, base: f32, bonus: f32) -> (f32, f32) {
+    pub(crate) fn stab_damage(&mut self, hand: i32, base: f32, ty: &str, target: Side<'_>) -> (f32, f32) {
+        let main = self.slots[36 + self.held as usize].clone();
+        let bonus = self.player_blow_value(target, ty, main.as_ref(), "minecraft:damage", base) - base;
         if self.life.vit.using.is_some_and(|(h, _)| h == hand) {
             return (base, bonus);
         }
@@ -263,12 +324,12 @@ impl Server {
         (base * (0.2 + charge * charge * 0.8), bonus * charge)
     }
 
-    /// The weapon's own knockback after the stab's 0.4: the attack knockback attribute plus the
-    /// main hand's Knockback level, halved.
-    pub(crate) fn stab_weapon_knockback(&self) -> f32 {
-        let enchantment =
-            self.slots[36 + self.held as usize].as_ref().map_or(0, |w| self.life.items.enchantment(w, "minecraft:knockback"));
-        (self.player_attribute("minecraft:attack_knockback") as f32 + enchantment as f32) / 2.0
+    /// The weapon's own knockback after the stab's 0.4: the attack knockback attribute after the
+    /// enchantments of the main hand, halved.
+    pub(crate) fn stab_weapon_knockback(&mut self, ty: &str, target: Side<'_>) -> f32 {
+        let main = self.slots[36 + self.held as usize].clone();
+        let own = self.player_attribute("minecraft:attack_knockback") as f32;
+        self.player_blow_value(target, ty, main.as_ref(), "minecraft:knockback", own) / 2.0
     }
 
     /// Wear of a stab that touched a living target (the weapon's `weapon` component).
@@ -298,47 +359,96 @@ impl Server {
         }
     }
 
-    /// The vehicle the player rides without steering it: it moves the player.
-    fn unsteered_vehicle(&self) -> Option<&Mob> {
-        let v = self.mob_ref(self.mobs.mounts.riding.vehicle?)?;
-        (!Self::player_controls(v)).then_some(v)
+    /// The mob that carries the player `id` riding `vehicle` without being steered by it.
+    fn carrying_mob(&self, id: i32, vehicle: Option<i32>) -> Option<&Mob> {
+        let v = self.mob_ref(vehicle?)?;
+        let steers = Self::player_controls(v) && v.mount.passengers.first() == Some(&Passenger::Player(id));
+        (!steers).then_some(v)
     }
 
-    /// The minecart the player rides: nobody steers a minecart, so it always moves the player.
-    fn ridden_minecart(&self) -> Option<&crate::minecart::Cart> {
-        self.cart_ref(self.pcart.vehicle?)
+    /// The minecart (nobody steers one) or boat that carries the player `id` riding `vehicle`
+    /// without being piloted by it.
+    fn carrying_cart(&self, id: i32, vehicle: Option<i32>) -> Option<&crate::minecart::Cart> {
+        let c = self.cart_ref(vehicle?)?;
+        let pilots = crate::boat::riding::player_pilots(c) && c.passengers.first() == Some(&Passenger::Player(id));
+        (!pilots).then_some(c)
     }
 
-    /// Movement of the player known to the server for the reach (that of a vehicle it does not
-    /// steer), per tick.
-    pub(crate) fn player_known_movement(&self) -> [f64; 3] {
-        if let Some(cart) = self.ridden_minecart() {
-            return cart.known_movement();
+    /// Movement known to the server of a minecart or a boat: that of the player piloting the
+    /// boat, otherwise its own.
+    pub(crate) fn known_movement_of_cart(&self, c: &crate::minecart::Cart) -> [f64; 3] {
+        self.pilot_of_cart(c).unwrap_or_else(|| c.known_movement(self.minecart_improvements))
+    }
+
+    /// Movement received from the player piloting the boat `c` (`None`: nobody does).
+    pub(crate) fn pilot_of_cart(&self, c: &crate::minecart::Cart) -> Option<[f64; 3]> {
+        if !crate::boat::riding::player_pilots(c) {
+            return None;
         }
-        self.unsteered_vehicle().map_or(self.proj_player.known_move, |v| v.vel)
+        match c.passengers.first() {
+            Some(&Passenger::Player(id)) => self.received_movement(id),
+            _ => None,
+        }
+    }
+
+    /// Movement last received from the client of the player `id`, installed or not.
+    pub(crate) fn received_movement(&self, id: i32) -> Option<[f64; 3]> {
+        if id == self.player_id {
+            return Some(self.proj_player.known_move);
+        }
+        self.other_player(id).map(|c| c.proj_player.known_move)
+    }
+
+    /// Movement known to the server of the vehicle that carries the player `id` without being
+    /// steered by it.
+    fn carried_movement(&self, id: i32, mob: Option<i32>, cart: Option<i32>) -> Option<[f64; 3]> {
+        self.carrying_cart(id, cart)
+            .map(|c| self.known_movement_of_cart(c))
+            .or_else(|| self.carrying_mob(id, mob).map(|v| self.known_movement_of(v)))
+    }
+
+    /// Movement of the player known to the server (that of a vehicle it does not steer), per tick.
+    pub(crate) fn player_known_movement(&self) -> [f64; 3] {
+        self.carried_movement(self.player_id, self.mobs.mounts.riding.vehicle, self.pcart.vehicle)
+            .unwrap_or(self.proj_player.known_move)
+    }
+
+    /// The same for another player in game, from its kept state.
+    pub(crate) fn other_known_movement(&self, c: &crate::lan::ctx::PlayerCtx) -> [f64; 3] {
+        self.carried_movement(c.player_id, c.ride.vehicle, c.pcart.vehicle).unwrap_or(c.proj_player.known_move)
     }
 
     /// Speed of the player known to the server (that of a vehicle it does not steer), per tick.
     pub(crate) fn player_known_speed(&self) -> [f64; 3] {
-        if let Some(cart) = self.ridden_minecart() {
-            return cart.known_speed;
+        let steered = |first: Option<&Passenger>| match first {
+            Some(&Passenger::Player(id)) => self.received_movement(id),
+            _ => None,
+        };
+        if let Some(c) = self.carrying_cart(self.player_id, self.pcart.vehicle) {
+            return self.pilot_of_cart(c).unwrap_or(c.known_speed);
         }
-        self.unsteered_vehicle().map_or(self.proj_player.known_move, |v| v.pig.known_speed)
+        match self.carrying_mob(self.player_id, self.mobs.mounts.riding.vehicle) {
+            Some(v) if Self::player_controls(v) => steered(v.mount.passengers.first()).unwrap_or(v.pig.known_speed),
+            Some(v) => v.pig.known_speed,
+            None => self.proj_player.known_move,
+        }
     }
 
     /// A mob the spear can hit: alive, not invulnerable (a primed sulfur cube is hit all the
     /// same), not riding with the player. Never the Ender dragon itself, whose parts are hit
     /// instead.
     pub(crate) fn spear_can_hit_mob(&self, o: &Mob) -> bool {
-        o.kind != Kind::EnderDragon
-            && o.alive()
-            && (!o.is_invulnerable() || o.is_primed())
-            && !self.player_same_root(o)
+        Self::spear_touches_mob(o) && !self.player_same_root(o)
+    }
+
+    /// The same whoever holds the spear, the vehicles left aside.
+    pub(crate) fn spear_touches_mob(o: &Mob) -> bool {
+        o.kind != Kind::EnderDragon && o.alive() && (!o.is_invulnerable() || o.is_primed())
     }
 
     /// The parts of the Ender dragon `o` along the reach (`hits`), the head first. A part is not
     /// invulnerable by itself and rides nothing: the dragon's own flags do not matter.
-    fn dragon_parts_hit(&self, o: &Mob, hits: impl Fn(&rc_physics::Aabb) -> bool) -> Vec<SpearTarget> {
+    pub(crate) fn dragon_parts_hit(&self, o: &Mob, hits: impl Fn(&rc_physics::Aabb) -> bool) -> Vec<SpearTarget> {
         let Some(d) = o.end.dragon.as_ref().filter(|_| o.kind == Kind::EnderDragon && o.alive()) else {
             return Vec::new();
         };
@@ -348,11 +458,6 @@ impl Server {
             .collect()
     }
 
-    /// A projectile the spear can hit: one a hit sends back, or a shulker bullet.
-    fn spear_can_hit_projectile(p: &crate::projectiles::Proj) -> bool {
-        !p.removed && (p.kind == PKind::ShulkerBullet || crate::mobs::fireballs::redirectable_by_hit(p))
-    }
-
     /// Can the current player hurt the other player of seat `who` (`pvp` rule, friendly fire)?
     fn may_harm_other_player(&mut self, who: Option<usize>) -> bool {
         let me = self.name.clone();
@@ -360,7 +465,7 @@ impl Server {
     }
 
     /// Targets along the reach of the held weapon, from the player's eye along its gaze: mobs,
-    /// then the other players, then the projectiles, then the dragon parts (listed last, like the
+    /// then the other players, then everything else, then the dragon parts (listed last, like the
     /// game's search).
     fn player_spear_targets(&mut self, weapon: Option<&Stack>) -> Vec<SpearTarget> {
         let use_search_area = crate::mobs::piglins::spear::use_spear_search_area();
@@ -403,8 +508,9 @@ impl Server {
                 out.push(SpearTarget::OtherPlayer(p.id));
             }
         }
-        let projectiles = self.proj.list.iter().filter(|p| Self::spear_can_hit_projectile(p));
-        out.extend(projectiles.filter(|p| hits(self, &p.bbox())).map(|p| SpearTarget::Projectile(p.id)));
+        let mut objects = Vec::new();
+        self.spear_objects(&seg, r.margin, self.root_of(self.player_id, self.player_seat_or_vehicle()), &mut objects);
+        out.extend(objects.into_iter().map(SpearTarget::Object));
         for o in self.mobs.list.iter().filter(|o| o.kind == Kind::EnderDragon) {
             out.extend(self.dragon_parts_hit(o, |bb| hits(self, bb)));
         }
@@ -415,16 +521,14 @@ impl Server {
     fn spear_target_motion(&mut self, t: SpearTarget) -> [f64; 3] {
         let per_tick = match t {
             SpearTarget::Mob(id) | SpearTarget::DragonPart { dragon: id, .. } => {
-                self.mob_ref(id).map_or([0.0; 3], |o| o.pig.known_speed)
+                self.mob_ref(id).map_or([0.0; 3], |o| self.mob_known_speed(o))
             }
             // Another player in a vehicle it does not steer moves at the vehicle's speed.
             SpearTarget::OtherPlayer(id) => match self.lan_player(id) {
                 Some((who, ..)) => self.as_player(who, |sv| sv.player_known_speed()),
                 None => [0.0; 3],
             },
-            SpearTarget::Projectile(id) => self.proj.list.iter().find(|p| p.id == id).map_or([0.0; 3], |p| {
-                p.bullet.as_deref().map_or(p.vel, |b| b.known_speed)
-            }),
+            SpearTarget::Object(o) => self.spear_object_speed(o),
         };
         per_tick.map(|c| c * 20.0)
     }
@@ -433,9 +537,10 @@ impl Server {
 
     /// Stab of a left click (`player_action` 8): nothing for a spectator, nor with an item that
     /// cannot attack yet or carries no piercing weapon. Otherwise every target along the weapon's
-    /// reach is stabbed with the player's attack damage; then the attack charge restarts, the
-    /// weapon's after-stab enchantment effects run (Lunge), the hit sound plays for everyone when
-    /// something was hit and the weapon's sound for the others, who also see the arm swing.
+    /// reach is stabbed with the player's attack damage; then the attack charge restarts, whether or
+    /// not the arm is free to swing, the weapon's after-stab enchantment effects run (Lunge), the
+    /// hit sound plays for everyone when something was hit and the weapon's sound for the others,
+    /// who also see the arm swing unless a swing keeps it busy.
     pub(crate) fn player_stab(&mut self) {
         if self.game_mode == 3 {
             return;
@@ -464,7 +569,7 @@ impl Server {
         if let Some(s) = &piercing.sound {
             self.play_sound_for_others(s, PLAYERS, pos, 1.0, 1.0);
         }
-        self.swing_main_hand_for_observers(weapon.as_ref());
+        self.swing_arm(0, self.attack_animation(weapon.as_ref()), false);
     }
 
     /// One stab of the weapon of `hand` on `target`; true if it touched it.
@@ -473,7 +578,7 @@ impl Server {
             SpearTarget::Mob(id) => self.player_stab_mob_by_id(id, None, hand, fx),
             SpearTarget::DragonPart { dragon, part } => self.player_stab_mob_by_id(dragon, Some(part), hand, fx),
             SpearTarget::OtherPlayer(id) => self.player_stab_other_player(id, hand, fx),
-            SpearTarget::Projectile(id) => self.player_stab_projectile(id, hand, fx),
+            SpearTarget::Object(o) => self.player_stab_object(o, hand, fx),
         }
     }
 
@@ -490,53 +595,6 @@ impl Server {
         touched
     }
 
-    /// Stab on projectile `id`. One a hit sends back is only sent back, by a stab that knocks
-    /// back; nothing else touches it. A shulker bullet is destroyed by a stab that deals damage
-    /// (its own hurt) and pushed by one that only knocks back; touched either way, it counts as a
-    /// hit on a non-living target: the last target forgotten, the exhaustion.
-    fn player_stab_projectile(&mut self, id: i32, hand: i32, fx: StabEffects) -> bool {
-        let Some(i) = self.proj.list.iter().position(|p| p.id == id && !p.removed) else { return false };
-        if self.proj.list[i].kind != PKind::ShulkerBullet {
-            return fx.deals_knockback && self.deflect_by_player_hit(i);
-        }
-        let destroyed = fx.deals_damage && self.bullet_destroy(id);
-        if fx.deals_knockback {
-            self.stab_push_entity(i);
-        }
-        if !destroyed && !fx.deals_knockback {
-            return false;
-        }
-        // A bullet is neither undead, nor arthropod, nor aquatic: the sharpness bonus alone.
-        let bonus = self.slots[36 + self.held as usize].as_ref().map_or(0.0, |w| self.sharpness_bonus(w));
-        if self.stab_damage(hand, fx.damage, bonus).1 > 0.0 {
-            let _ = self.send(Event::Entity(EntityEvent::Animate { id, action: 2 }));
-        }
-        self.set_last_hurt_mob(Some(Ent::Player), None);
-        let invulnerable = self.abilities().invulnerable;
-        self.life.vit.exhaust(0.1, invulnerable);
-        true
-    }
-
-    /// The two knockbacks of a stab on a non-living entity (projectile `i`): each pushes it along
-    /// the player's yaw and 0.1 up (nothing left to push once destroyed), and stops the player's
-    /// sprint.
-    fn stab_push_entity(&mut self, i: usize) {
-        let (s, c) = (sin(self.yaw * DEG), cos(self.yaw * DEG));
-        for power in [STAB_BASE_KNOCKBACK, self.stab_weapon_knockback()] {
-            if power <= 0.0 {
-                continue;
-            }
-            let p = &mut self.proj.list[i];
-            if !p.removed {
-                // The game multiplies in single precision before widening.
-                let (xa, za) = (f64::from(-s * power), f64::from(c * power));
-                p.vel = [p.vel[0] + xa, p.vel[1] + 0.1, p.vel[2] + za];
-                p.needs_sync = true;
-            }
-            self.life.vit.sprinting = false;
-        }
-    }
-
     /// Stab of the weapon of `hand` on mob `m` (held out of the list), or on its dragon `part`:
     /// damage of the stab type, knockbacks, dismount; then, if any of them happened, the
     /// enchantment spark, the last target, the after-hit effects of a hurt, the weapon's wear, the
@@ -544,11 +602,8 @@ impl Server {
     fn player_stab_mob(&mut self, m: &mut Mob, part: Option<usize>, hand: i32, fx: StabEffects) -> bool {
         let slot = self.hand_slot(hand);
         let weapon = self.slots[slot].clone();
-        // The enchantment bonus is read on the main hand's weapon, whatever the hand.
-        let main = self.slots[36 + self.held as usize].clone();
-        let bonus = main.as_ref().map_or(0.0, |w| self.enchanted_bonus(w, m));
-        let (base, magic) = self.stab_damage(hand, fx.damage, bonus);
         let ty = self.weapon_damage_type(weapon.as_ref(), false, "minecraft:player_attack");
+        let (base, magic) = self.stab_damage(hand, fx.damage, &ty, Side::Mob(m));
         let total = if fx.deals_damage { base + magic } else { 0.0 };
         let health_before = m.health;
         let hurt = fx.deals_damage && {
@@ -558,7 +613,7 @@ impl Server {
             hurt
         };
         if fx.deals_knockback {
-            self.stab_knockback_mob(m, total, part.is_some());
+            self.stab_knockback_mob(m, total, &ty, part.is_some());
         }
         // A dragon part rides nothing.
         let dismounted = fx.dismounts && part.is_none() && self.dismount_by_item(m);
@@ -575,61 +630,58 @@ impl Server {
                 ty: &ty,
                 victim: crate::ench_fx::Side::Mob(m),
                 attacker: Some(crate::ench_fx::Side::Player),
+                proj: None,
                 direct: true,
             };
             self.post_attack(&mut hit, weapon.as_ref());
         }
-        self.stab_weapon_wear(slot, weapon.as_ref());
         // A dragon part is not a living entity: no damage statistic nor damage particles (the
         // weapon's use still counts, on the dragon).
         let dealt = if part.is_some() { 0.0 } else { health_before - m.health };
-        self.s9_player_hit(dealt, weapon.as_ref());
-        if dealt > 2.0 {
-            let at = [m.pos()[0], m.pos()[1] + f64::from(m.height()) * 0.5, m.pos()[2]];
-            self.particles("minecraft:damage_indicator", at, [0.1, 0.0, 0.1], 0.2, (dealt * 0.5) as i32);
-        }
+        self.stab_on_living(slot, weapon.as_ref(), dealt, [m.pos()[0], m.pos()[1] + f64::from(m.height()) * 0.5, m.pos()[2]]);
         let invulnerable = self.abilities().invulnerable;
         self.life.vit.exhaust(0.1, invulnerable);
         true
     }
 
+    /// What a stab that touched a living target, `dealt` points of its health lost, adds: the wear of
+    /// the weapon in `slot`, the statistics, the damage particles at its `middle`.
+    pub(crate) fn stab_on_living(&mut self, slot: usize, weapon: Option<&Stack>, dealt: f32, middle: [f64; 3]) {
+        self.stab_weapon_wear(slot, weapon);
+        self.s9_player_hit(dealt, weapon);
+        if dealt > 2.0 {
+            self.particles("minecraft:damage_indicator", middle, [0.1, 0.0, 0.1], 0.2, (dealt * 0.5) as i32);
+        }
+    }
+
     /// The two knockbacks of a stab on a mob, along the player's yaw: 0.4, then the weapon's own;
     /// each one that pushes stops the player's sprint. On a dragon part, the push goes to the part,
     /// never to the dragon.
-    fn stab_knockback_mob(&mut self, m: &mut Mob, damage: f32, on_dragon_part: bool) {
+    fn stab_knockback_mob(&mut self, m: &mut Mob, damage: f32, ty: &str, on_dragon_part: bool) {
         let (xd, zd) = (f64::from(sin(self.yaw * DEG)), f64::from(-cos(self.yaw * DEG)));
-        for (power, from_effect) in [(STAB_BASE_KNOCKBACK, false), (self.stab_weapon_knockback(), true)] {
+        let own = self.stab_weapon_knockback(ty, Side::Mob(m));
+        for (power, from_effect) in [(STAB_BASE_KNOCKBACK, false), (own, true)] {
             if power > 0.0 {
                 if !on_dragon_part {
                     self.mob_knockback(m, f64::from(power), xd, zd, Some(Ent::Player), damage, from_effect);
                 }
-                self.life.vit.sprinting = false;
+                self.player_gave_knockback();
             }
         }
     }
 
-    /// A stab takes mob `m` off its mob vehicle unless its kind resists it; true if it did.
-    fn dismount_by_item(&mut self, m: &mut Mob) -> bool {
-        let Some(vid) = m.mount.vehicle else { return false };
-        if self.entity_in(m.kind, &[CANNOT_BE_DISMOUNTED.to_owned()]) {
-            return false;
-        }
-        let Some(i) = self.mob_index(vid) else { return false };
-        let Some(mut v) = self.mobs.list.take(i) else { return false };
-        self.mob_dismount_from(m, &mut v);
-        self.mobs.list.put(i, v);
-        true
+    /// A stab takes mob `m` off its vehicle (a mob, a minecart, a boat) unless its kind resists it;
+    /// true if it did.
+    pub(crate) fn dismount_by_item(&mut self, m: &mut Mob) -> bool {
+        m.mount.vehicle.is_some()
+            && !self.entity_in(m.kind, &[CANNOT_BE_DISMOUNTED.to_owned()])
+            && self.mob_leave_vehicle(m)
     }
 
-    /// The main-hand swing of a stab, shown to the players who see the current player (its own
-    /// client already swung), with the weapon's attack animation.
-    fn swing_main_hand_for_observers(&self, weapon: Option<&Stack>) {
-        if self.lan.is_none() {
-            return;
-        }
-        let [kind, duration] = self.attack_animation(weapon);
-        let swing = EntityEvent::Swing { id: self.player_id, hand: MAIN_HAND, kind: i32::from(kind), duration: i32::from(duration) };
-        self.send_to_observers_of_current_player(Event::Entity(swing));
+    /// The same for the installed player.
+    pub(crate) fn player_dismount_by_item(&mut self) -> bool {
+        !self.entity_type_in("minecraft:player", CANNOT_BE_DISMOUNTED.trim_start_matches('#'))
+            && self.player_leave_any_vehicle()
     }
 
     // ---------- Charge ----------

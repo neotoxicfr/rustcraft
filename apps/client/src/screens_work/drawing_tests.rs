@@ -11,14 +11,14 @@ use crate::screens::Screens;
 use crate::tooltips::test_fixture::{TooltipWorld, world_inputs_lock};
 
 /// Puts a menu in one of its states, whatever its state before.
-type Step = Box<dyn Fn(&TooltipWorld, &mut Container)>;
+pub(crate) type Step = Box<dyn Fn(&TooltipWorld, &mut Container)>;
 
-fn stack(world: &TooltipWorld, item: &str, count: i32) -> Option<ItemStack> {
+pub(crate) fn stack(world: &TooltipWorld, item: &str, count: i32) -> Option<ItemStack> {
     Some(ItemStack { count, ..world.stack(&format!("minecraft:{item}"), Vec::new()) })
 }
 
 /// Offers of a merchant of `level`; the second one asks for two stacks and is discounted.
-fn merchant(level: i32, show_progress: bool) -> Step {
+pub(crate) fn merchant(level: i32, show_progress: bool) -> Step {
     use rc_proto_v777::special::{MerchantOffers, Offer};
     Box::new(move |world, c| {
         let offer = |cost_a: Option<ItemStack>, cost_b, uses, special_diff| Offer {
@@ -43,7 +43,7 @@ fn merchant(level: i32, show_progress: bool) -> Step {
 }
 
 /// Costs and seed of an enchanting table; the player has `level` levels and 2 lapis lazuli.
-fn enchanting(costs: [i32; 3], seed: i32, level: i32) -> Step {
+pub(crate) fn enchanting(costs: [i32; 3], seed: i32, level: i32) -> Step {
     Box::new(move |world, c| {
         c.props[..3].copy_from_slice(&costs);
         c.props[3] = seed;
@@ -62,7 +62,7 @@ fn anvil(cost: i32, creative: bool) -> Step {
     })
 }
 
-fn beacon(levels: i32, primary: Option<&'static str>) -> Step {
+pub(crate) fn beacon(levels: i32, primary: Option<&'static str>) -> Step {
     Box::new(move |world, c| {
         let w = &mut c.extra.work;
         w.effects = world.data.registry("minecraft:mob_effect").expect("effects").entries.clone();
@@ -75,7 +75,7 @@ fn beacon(levels: i32, primary: Option<&'static str>) -> Step {
 
 /// A loom whose result carries `layers` (network bytes of `banner_patterns`), as does its banner
 /// when `full`; the first patterns are offered.
-fn loom(layers: &'static [u8], full: bool) -> Step {
+pub(crate) fn loom(layers: &'static [u8], full: bool) -> Step {
     Box::new(move |world, c| {
         let banner = |item: &str| Some(world.stack(item, vec![("minecraft:banner_patterns", layers.to_vec())]));
         c.slots[0] = if full { banner("minecraft:red_banner") } else { stack(world, "white_banner", 1) };
@@ -85,6 +85,35 @@ fn loom(layers: &'static [u8], full: bool) -> Step {
         w.patterns = vec![0, 2, 1];
         w.show_patterns = !full;
         c.props[0] = 1;
+    })
+}
+
+/// A stonecutter with `recipes` recipes for its input, the first one chosen; its bar held or not.
+pub(crate) fn stonecutter(recipes: usize, dragging: bool) -> Step {
+    Box::new(move |world, c| {
+        c.slots[0] = stack(world, "stone", 1);
+        c.props[0] = 0;
+        c.extra.work.recipes = vec![stack(world, "stone_bricks", 1); recipes];
+        c.extra.work.dragging = dragging;
+    })
+}
+
+/// The loom of [`loom`] offering `patterns` patterns; its bar held or not.
+pub(crate) fn full_loom(patterns: usize, dragging: bool) -> Step {
+    Box::new(move |world, c| {
+        loom(&[0], false)(world, c);
+        c.extra.work.patterns = vec![0; patterns];
+        c.extra.work.dragging = dragging;
+    })
+}
+
+/// An anvil holding an item or not, its name in the field.
+pub(crate) fn naming(filled: bool) -> Step {
+    Box::new(move |world, c| {
+        c.slots[0] = if filled { stack(world, "diamond_sword", 1) } else { None };
+        let mut name = crate::widgets::TextField::new(Vec::new());
+        name.set_value("Sting");
+        c.extra.work.name = Some(name);
     })
 }
 
@@ -164,6 +193,75 @@ fn screens() -> Vec<(Kind, Vec<Step>)> {
         special(Sp::Shulker, vec![second_slot("stone")]),
         (Kind::Chest(3), vec![chest(3, "stone"), chest(3, "stone"), chest(17, "stone"), chest(17, "emerald")]),
     ]
+}
+
+/// The tooltip of an offer and that of a sold-out one are drawn with an item in hand too: more is
+/// placed over a stack of the offer than between two of them, over the arrow than beside it.
+#[test]
+fn offer_tooltips_are_shown_with_an_item_in_hand() {
+    let Some(e) = tests_opt::env() else { return };
+    let _one_at_a_time = world_inputs_lock();
+    let world = TooltipWorld::new();
+    let models = rc_assets::item::ItemModels::load(&e.assets, world.data.items.iter().map(|i| i.model.as_str()));
+    let mut gui = tests_opt::gui_with_item_models(&e, tests_opt::ALL, Some(models));
+    let mut inventory = PlayerInventory::default();
+    inventory.open(1, Kind::Special(Sp::Merchant), Some(rc_text::Component::text("Farmer")));
+    let c = inventory.container.as_mut().expect("menu");
+    merchant(1, true)(&world, c);
+    // The second offer is sold out.
+    c.extra.trade.selected = 1;
+    let mut placed = |carried: Option<ItemStack>, (x, y): (i32, i32)| {
+        inventory.carried = carried;
+        gui.begin(1600, 900);
+        let mouse = Some((((gui.width as i32 - 276) / 2 + x) as f32, ((gui.height as i32 - 166) / 2 + y) as f32));
+        let mut screen = Screens::default();
+        screen.open = true;
+        let env = crate::stack::HudEnv::empty();
+        let it = HotbarItems { inv: &inventory, env: &env, ..world.items() };
+        screen.draw(&mut gui, &e.queue, &inventory, &it, mouse);
+        tests_opt::layer_bytes(&gui).len()
+    };
+    for carried in [None, stack(&world, "wheat", 7)] {
+        let held = carried.is_some();
+        // First offer: cost at 5, nothing from 25 to 35.
+        let (cost, between) = (placed(carried.clone(), (10, 28)), placed(carried.clone(), (30, 28)));
+        assert!(cost > between, "offer, item in hand: {held} ({cost}, {between})");
+        let (arrow, beside) = (placed(carried.clone(), (190, 40)), placed(carried.clone(), (190, 60)));
+        assert!(arrow > beside, "sold out, item in hand: {held} ({arrow}, {beside})");
+    }
+}
+
+/// The map of a cartography table held open over a reload of the resources: the new interface shows it like the old one. Its
+/// slot stayed empty until the map changed.
+#[test]
+fn the_map_of_the_cartography_table_is_there_after_a_reload() {
+    use rc_proto_v777::map::{MapItemData, MapPatch};
+    let Some(e) = tests_opt::env() else { return };
+    let _one_at_a_time = world_inputs_lock();
+    let world = TooltipWorld::new();
+    let (id, grass) = (77, 1 << 2 | 2);
+    let patch = Some(MapPatch { x0: 0, y0: 0, width: 128, height: 128, colors: vec![grass; 128 * 128] });
+    crate::maps::store().apply(MapItemData { id, scale: 0, locked: false, decorations: None, patch });
+    let mut inventory = PlayerInventory::default();
+    inventory.open(1, Kind::Special(Sp::Cartography), Some(rc_text::Component::text("Table")));
+    inventory.container.as_mut().expect("menu").slots[0] =
+        Some(world.stack("minecraft:filled_map", vec![("minecraft:map_id", vec![77])]));
+    let mut up = crate::render::upload::Uploader::new(&e.device, true);
+    let color = crate::maps::palette()[usize::from(grass)];
+    for interface in ["first", "after a reload"] {
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        gui.begin(tests_opt::W, tests_opt::H);
+        let mut screen = Screens::default();
+        screen.open = true;
+        let env = crate::stack::HudEnv::empty();
+        let it = HotbarItems { inv: &inventory, env: &env, ..world.items() };
+        screen.draw(&mut gui, &e.queue, &inventory, &it, None);
+        gui.overlays_here();
+        gui.models_here();
+        let image = tests_opt::render(&e, &mut gui, &mut up);
+        let shown = image.as_chunks::<4>().0.iter().filter(|texel| **texel == color).count();
+        assert!(shown > 1000, "{interface}: {shown} pixels of the map");
+    }
 }
 
 /// Mouse positions relative to the middle of the interface: none, over the options, over a slot.

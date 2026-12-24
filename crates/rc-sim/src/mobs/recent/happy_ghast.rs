@@ -15,13 +15,12 @@ use super::super::mob::{Ent, Mob, MoveOp};
 use super::super::mounts::BODY;
 use super::super::species::Kind;
 use super::xbrain::{XBk, XSn};
+use crate::attrs::flying_speed;
 use crate::nbtio;
 use crate::server::Server;
 
 /// Scale of the baby.
 pub const BABY_SCALE: f32 = 0.2375;
-/// Flight speed (`flying_speed`).
-const FLYING_SPEED: f64 = 0.05;
 
 // ---------- Adult goals ----------
 
@@ -292,7 +291,7 @@ pub fn move_control(s: &Server, m: &mut Mob) -> bool {
     let travel = [w[0] - m.pos()[0], w[1] - m.pos()[1], w[2] - m.pos()[2]];
     if careful_can_reach(s, m, travel) {
         let n = crate::mobs::mth::normalize(travel);
-        let k = FLYING_SPEED * 5.0 / 3.0;
+        let k = flying_speed(m) * 5.0 / 3.0;
         m.vel = [m.vel[0] + n[0] * k, m.vel[1] + n[1] * k, m.vel[2] + n[2] * k];
     } else {
         m.move_ctl.op = MoveOp::Wait;
@@ -319,7 +318,7 @@ fn fly_move_control(m: &mut Mob, max_turn: f32) {
         let speed = if m.on_ground {
             (m.move_ctl.speed_mod * m.movement_speed()) as f32
         } else {
-            (m.move_ctl.speed_mod * FLYING_SPEED) as f32
+            (m.move_ctl.speed_mod * flying_speed(m)) as f32
         };
         m.speed = speed;
         m.zza = speed;
@@ -440,7 +439,7 @@ fn wrap_degrees_90(a: f32) -> f32 {
 
 /// `travel`: flight movement at 0.05 × 5/3 (water × 0.8, lava × 0.5, air × 0.91).
 pub fn travel(s: &mut Server, m: &mut Mob) {
-    let speed = (FLYING_SPEED * 5.0 / 3.0) as f32;
+    let speed = (flying_speed(m) * 5.0 / 3.0) as f32;
     s.move_relative_pub(m, speed);
     let v = m.vel;
     s.mob_move(m, v);
@@ -474,7 +473,7 @@ pub fn passenger_point(v: &Mob, rank: usize) -> Option<[f64; 3]> {
     if v.kind != Kind::HappyGhast {
         return None;
     }
-    let s = f64::from(if v.is_baby() { BABY_SCALE } else { 1.0 });
+    let s = f64::from(if v.is_baby() { BABY_SCALE } else { 1.0 }) * v.scale;
     let p = match rank {
         0 => [0.0, 4.0, 1.7],
         1 => [-1.7, 4.0, 0.0],

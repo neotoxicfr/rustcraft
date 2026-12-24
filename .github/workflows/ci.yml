@@ -76,7 +76,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     # Frozen inputs: actions pinned to a commit (the tag only in the comment, which Dependabot
     # keeps up to date) and `--locked` on every cargo call, so a Cargo.lock that no longer
     # matches the manifests fails instead of being rewritten silently on the runner.
@@ -111,6 +111,8 @@ jobs:
         run: cargo test --locked --release --workspace --no-fail-fast
       - name: Reference converter of the datafix tests
         run: python -I tools/extractor/datafix_oracle/test_oracle.py
+      - name: Reference server of the comparisons
+        run: python -I tools/compare/test_reference.py
       # One invalid line makes the game refuse a whole function, and one refused chat command
       # leaves a scene measuring an empty view: the bench's `perf` pack functions and every
       # scene's chat commands are compiled with our command parser
@@ -121,7 +123,8 @@ jobs:
           RUSTCRAFT_PERF_PACK: ${{ github.workspace }}/target/perf-pack/datapacks/perf
         run: |
           python -I tools/bench/scenes.py pack-files target/perf-pack
-          cargo test --locked --release -p rc-sim tests_perf_pack:: -- --ignored
+          # The whole workspace, filtered: `-p rc-sim` alone has other features and compiles all of it again.
+          cargo test --locked --release --workspace tests_perf_pack:: -- --ignored
 
   tools:
     name: Python tools
@@ -134,6 +137,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -I tools/bench/test_scenes.py
+      - run: python -I tools/bench/test_waits.py
       - run: python -I tools/test_hot_map.py
       - run: python -I tools/bench/test_perf_pack.py
       - run: python -I tools/bench/test_fixtures.py
@@ -143,6 +147,7 @@ jobs:
       - run: python -I tools/release/test_release.py
       - run: python -I tools/release/test_launcher.py
       - run: python -I tools/test_callers.py
+      - run: python -I tools/compare/test_compare.py
 
   # The one check dev requires. A skipped matrix job reports under its unexpanded name
   # ("Clippy and tests (${{ matrix.os }})"), never under the names a branch protection can require:

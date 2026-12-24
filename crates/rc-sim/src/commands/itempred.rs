@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::cmds_s9b::nbt_to_json;
 use super::snbt;
+use crate::items::{canonical, effective_canonical, nbt_eq};
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -33,27 +34,14 @@ enum Test {
     Count(Option<Value>),
     /// Presence of the effective component.
     Has(String),
-    /// Equality of the effective component.
-    Eq(String, Want),
+    /// Equality of the effective component, both in the game's form (`items::canonical`).
+    Eq(String, Nbt),
     /// Partial predicate (`~`).
     Pred(String, Value),
     /// `custom_data~`: the NBT as written, types kept (`{a:2s}` is a short, not an int);
     /// `None`: unreadable text, never matches, even negated.
     Data(Option<Nbt>),
 }
-
-/// Expected value of an equality: typed components go through their decoder (numbers brought back
-/// to their type, comparison by value); those carrying raw NBT are compared tag by
-/// tag, type included (`{a:1}` ≠ `{a:1b}`, `"stone"` ≠ `"minecraft:stone"`).
-#[derive(Debug, Clone, PartialEq)]
-enum Want {
-    Typed(Value),
-    Raw(Nbt),
-}
-
-/// Components whose value is a free NBT compound.
-const RAW_NBT: [&str; 4] =
-    ["minecraft:custom_data", "minecraft:entity_data", "minecraft:block_entity_data", "minecraft:bucket_entity_data"];
 
 /// NBT compound of a raw component; the text form (quoted SNBT) is read.
 fn raw_compound(n: Nbt) -> Option<Nbt> {
@@ -139,8 +127,12 @@ impl Rd<'_> {
         snbt::parse_at(self.c, &mut self.i).ok()
     }
 
-    fn value(&mut self) -> Value {
-        self.nbt().map(|n| nbt_to_json(&n)).unwrap_or(Value::Null)
+    /// Value of the partial predicate `id` in the form the game reads it: ints for the bounds and
+    /// booleans for the flags, whatever the type written (`damage:0b` is 0, not a boolean).
+    fn partial(&mut self, id: &str) -> Value {
+        let v = self.nbt().unwrap_or(Nbt::Compound(Vec::new()));
+        let short = id.strip_prefix("minecraft:").unwrap_or(id);
+        nbt_to_json(&rc_commands::component_value::predicate(short, &v, None).value.unwrap_or(v))
     }
 
     fn count(&mut self) -> Test {
@@ -153,12 +145,10 @@ impl Rd<'_> {
         let test = if self.eat('=') {
             if id == COUNT {
                 self.count()
-            } else if RAW_NBT.contains(&id.as_str()) {
-                let v = self.nbt().and_then(raw_compound).unwrap_or(Nbt::Compound(Vec::new()));
-                Test::Eq(id, Want::Raw(v))
             } else {
-                let v = self.value();
-                Test::Eq(id, Want::Typed(v))
+                let v = self.nbt().unwrap_or(Nbt::Compound(Vec::new()));
+                let v = canonical(&id, &v).unwrap_or(v);
+                Test::Eq(id, v)
             }
         } else if self.eat('~') {
             if id == COUNT {
@@ -166,7 +156,8 @@ impl Rd<'_> {
             } else if id == CUSTOM_DATA {
                 Test::Data(self.nbt().and_then(raw_compound))
             } else {
-                Test::Pred(id, self.value())
+                let v = self.partial(&id);
+                Test::Pred(id, v)
             }
         } else if id == COUNT {
             Test::Always
@@ -225,12 +216,7 @@ impl Server {
             Test::Count(None) | Test::Data(None) => t.neg,
             Test::Count(v) => crate::progress::pred::ints(v.as_ref(), i64::from(s.count)),
             Test::Has(id) => self.p_component(s, id).is_some(),
-            Test::Eq(id, Want::Typed(want)) => {
-                self.p_component(s, id).is_some_and(|have| crate::progress::pred::json_eq_nbt(want, &have))
-            }
-            Test::Eq(id, Want::Raw(want)) => {
-                self.p_component(s, id).and_then(raw_compound).is_some_and(|have| crate::items::nbt_eq(want, &have))
-            }
+            Test::Eq(id, want) => effective_canonical(s, id).is_some_and(|have| nbt_eq(want, &have)),
             Test::Pred(id, v) => self.p_partial(id, v, s),
             // A stack without custom data is compared as an empty compound, like the game's.
             Test::Data(Some(want)) => {
@@ -251,7 +237,7 @@ mod tests {
         assert_eq!(p.head, Head::Any);
         assert_eq!(p.all.len(), 3);
         assert_eq!(p.all[0].len(), 2);
-        assert_eq!(p.all[0][0].test, Test::Eq("minecraft:damage".into(), Want::Typed(Value::from(0))));
+        assert_eq!(p.all[0][0].test, Test::Eq("minecraft:damage".into(), Nbt::Int(0)));
         assert!(p.all[0][1].neg);
         assert_eq!(p.all[0][1].test, Test::Count(Some(Value::from(2))));
         assert!(matches!(&p.all[1][0].test, Test::Pred(k, _) if k == "minecraft:enchantments"));

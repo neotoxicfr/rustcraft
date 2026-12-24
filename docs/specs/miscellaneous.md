@@ -128,8 +128,8 @@ Two ribbons as triangle strips (each pair of vertices = one step):
    darkened when `k` is odd.
 
 The two ribbons cross in an X (section: diamond 0.05 wide and 0.05 high) and their dark
-bands are offset by one step; the colours are interpolated between two steps (gradient,
-no flat fills). Render: no texture, colour × light table (lightmap), fog, depth test and
+bands are offset by one step. Each triangle has one colour and one light, those of its first vertex in the strip (last
+vertex under the game's OpenGL backend, a step further): bands with sharp edges, no gradient. Render: no texture, colour × light table (lightmap), fog, depth test and
 write, **no back-face culling**, opaque.
 
 ### 1.8 Lead knot
@@ -312,9 +312,9 @@ On each frame, requested list = `minecraft:end_of_frame` (exists only if a resou
 provides it; absent, ignored without a warning — this is the natural hook point for
 shader packs), then the server's list (§ 5.3) in order, then the entity effect if it is
 active. Applied only if there is a player, **after** all the world rendering, including the
-first-person hand, the 3D overlays (fire, block in the head) and the glow
-outlines, and **before** the interface (HUD, screens). An effect that cannot be found or that fails is set
-aside (not requested again) until the next resource reload.
+first-person hand, the 3D overlays (fire, block in the head, totem, 3D crosshair) and the glow
+outlines, after the picture for the icon of the world is taken, and **before** the interface (HUD, screens). An effect
+that cannot be found or that fails is set aside (not requested again) until the next resource reload.
 
 ### 6.3 What the three effects do (all output an alpha of 1)
 A "pass" reads one or more images (the main image or intermediate targets of
@@ -357,15 +357,14 @@ the same size) and writes into a target. Texture coordinates `u, v` ∈ [0, 1] w
 3. Final copy × (1, 0.8, 0.8): reddish tint.
 
 The effects imposed by the server follow the resources' `post_effect/*.json` files; for
-us, only these three (and `blur`, already described for the menus in `option-menus.md`) are to be
-hard-wired; an unknown id is ignored. Possible graphics setting: video menu.
+us, these three (and `blur`, already described for the menus in `option-menus.md`) are
+hard-wired as long as no resource pack touches them; those a pack replaces or adds are drawn from their files
+(`resource-packs.md` § 6.1). An unknown id is ignored.
 
 ## 7. Uncertain points
 
-- Lead rope: the two ribbons are emitted one after the other in the same triangle strip, and
-  all the ropes of a frame share the same buffer; the junction triangles between ribbon A
-  and ribbon B (and between two ropes) are either degenerate or cut by the driver. For us:
-  one strip per ribbon (or indexed triangles), no junction.
+- Lead rope: the two ribbons are emitted one after the other in the same triangle strip: two triangles join them at the
+  end, across the rope. One draw per rope: nothing joins two of them.
 - Vertical rope (`dx = dz = 0`): the half-thickness is undefined (division by zero) in the
   game; provide a guard (zero-thickness ribbon or arbitrary orientation).
 - Pitch of the player's grab point: inverted, half-speed interpolation
@@ -377,7 +376,10 @@ hard-wired; an unknown id is ignored. Possible graphics setting: video menu.
   feature → packet never received. Behaviour not verified in game.
 - `post_effects` in the configuration phase: error on the official client; our choice (ignore)
   deliberately differs.
-- Spider effect: vertical flip of the coordinates (OpenGL → wgpu) to be checked against a capture; the
-  offsets in the table assume `v = 0` at the bottom.
+- Creeper, spider: some reads fall right between two rows of the image (corner of every mosaic block; first eye of the spider
+  when the height is a multiple of 10). The rounding of the coordinate then decides, and it often gives the row below,
+  not the corner. Our work images are therefore laid out and drawn like the game's (first row at the bottom,
+  `post_fx.wgsl`), and the spider's coordinate is computed at the vertices: against the game's files, creeper and
+  invert give the same bytes, spider and blur one level at most (RTX 5080, Vulkan).
 - Observed-entity effect and server list: the same effect requested twice would be applied
   twice (no deduplication seen).

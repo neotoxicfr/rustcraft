@@ -8,7 +8,8 @@ use std::time::Instant;
 
 use rc_mesh::blocks::Tables;
 
-use crate::{entity_render, front, gui, memstats, menus, panorama, particles, sky, weather_render};
+use crate::pack_shaders::gui::PackImages;
+use crate::{entity_render, front, gui, memstats, menus, pack_shaders, panorama, particles, sky, weather_render};
 
 /// Everything drawn from the resources (outside version data).
 pub(crate) struct Loaded {
@@ -26,6 +27,10 @@ pub(crate) struct Loaded {
     pub particle_assets: particles::ParticleAssets,
     pub weather_images: weather_render::WeatherImages,
     pub languages: Vec<menus::Language>,
+    /// `None`: every shader and screen effect is the game's.
+    pub pack_shaders: Option<Arc<pack_shaders::PackShaderSources>>,
+    /// What they read; `None`: nothing of the resources.
+    pub pack_images: Option<PackImages>,
 }
 
 /// The game's fonts drawn by the interface tests (the first is the default font).
@@ -49,9 +54,10 @@ pub(crate) fn font_ids(assets: &rc_assets::Assets) -> Vec<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dropped {
     Nothing,
-    /// Player choices removed (server packs kept).
-    Player,
-    /// All packs removed.
+    /// Loaded with the server packs already in use alone: the player's choices and the server
+    /// packs being loaded are removed.
+    ToInUse,
+    /// All packs removed, those in use too: the session cannot go on.
     All,
 }
 
@@ -62,18 +68,27 @@ pub(crate) struct LanguageToLoad<'a> {
     pub in_use: Option<&'a Arc<rc_text::Lang>>,
 }
 
-/// Like the game: if loading fails (default font), the player's packs are removed
-/// and loading restarts with the server's, then without any pack. `progress` follows the steps
-/// of the stack being tried (loading screen bar).
+/// What the options of the player change in the resources.
+pub(crate) struct LoadOptions<'a> {
+    pub lang: LanguageToLoad<'a>,
+    /// For the shaders of the packs.
+    pub atlases: rc_pack_shaders::AtlasSettings,
+}
+
+/// Like the game: if loading fails (default font, refused shader), the player's packs are removed and loading
+/// restarts once with the server packs already `in_use`, not the ones that were being loaded; then,
+/// the session being lost, without any pack. `progress` follows the steps of the stack being tried
+/// (loading screen bar).
 pub(crate) fn load_recovering(
     data: &Arc<rc_data::VersionData>,
     server: &[PathBuf],
     player: &[PathBuf],
-    lang: &LanguageToLoad<'_>,
+    in_use: &[PathBuf],
+    options: &LoadOptions<'_>,
     progress: &LoadProgress,
     on_assets: &mut dyn FnMut(&Arc<rc_assets::Assets>),
 ) -> (Loaded, Dropped) {
-    recover(server, player, |packs| load(data, packs, lang, progress, &mut *on_assets))
+    recover(server, player, in_use, |packs| load(data, packs, options, progress, &mut *on_assets))
 }
 
 /// Steps of a resource load (the startup milestones of [`load`]).
@@ -103,20 +118,24 @@ impl LoadProgress {
 }
 
 /// Stacks tried by [`load_recovering`]; `load` returns `None` on failure (never without a pack).
-fn recover<T>(server: &[PathBuf], player: &[PathBuf], mut load: impl FnMut(&[PathBuf]) -> Option<T>) -> (T, Dropped) {
+pub(crate) fn recover<T>(
+    server: &[PathBuf],
+    player: &[PathBuf],
+    in_use: &[PathBuf],
+    mut load: impl FnMut(&[PathBuf]) -> Option<T>,
+) -> (T, Dropped) {
     let all: Vec<PathBuf> = server.iter().chain(player).cloned().collect();
     if let Some(l) = load(&all) {
         return (l, Dropped::Nothing);
     }
-    if !player.is_empty()
-        && !server.is_empty()
-        && let Some(l) = load(server)
+    // The very same stack would only fail again.
+    if in_use != all
+        && let Some(l) = load(in_use)
     {
-        return (l, Dropped::Player);
+        return (l, Dropped::ToInUse);
     }
-    let dropped = if server.is_empty() { Dropped::Player } else { Dropped::All };
     match load(&[]) {
-        Some(l) => (l, dropped),
+        Some(l) => (l, Dropped::All),
         None => unreachable!("without a pack, the fonts load with fallback"),
     }
 }
@@ -197,14 +216,14 @@ fn fonts_with_hook<A: ?Sized, F>(
 
 /// Loads the resources with `packs` (decreasing priority) above the jar; `lang`: the chosen
 /// language and the table kept if its translations fail. Exits the process if the jar is unreadable. `None`: the default font
-/// fails with these packs (never without a pack). `on_assets` receives the stack before baking (audio
-/// engine started in the background, `audio_slot.rs`): from the index, before the fonts, hence also for a
-/// stack that then fails (`RUSTCRAFT_OPT_AUDIOEARLY`, the next call replaces it); or after the
-/// fonts, never for a failing stack (`=0`). `progress` counts the steps done (restarted here).
+/// fails with these packs, or the game refuses one of their shaders (never without a pack). `on_assets` receives the stack
+/// before baking (audio engine started in the background, `audio_slot.rs`): from the index, before the fonts, or after them
+/// (`RUSTCRAFT_OPT_AUDIOEARLY=0`), hence also for a stack that then fails (the next call replaces it).
+/// `progress` counts the steps done (restarted here).
 pub(crate) fn load(
     data: &Arc<rc_data::VersionData>,
     packs: &[PathBuf],
-    lang: &LanguageToLoad<'_>,
+    options: &LoadOptions<'_>,
     progress: &LoadProgress,
     on_assets: &mut dyn FnMut(&Arc<rc_assets::Assets>),
 ) -> Option<Loaded> {
@@ -244,14 +263,18 @@ pub(crate) fn load(
     // game (a failing font is absent from the list). Without a pack, fallback tolerated. The block
     // models bake meanwhile (`RUSTCRAFT_OPT_RESPAR`), handed to the cache only if the
     // stack is retained. Audio engine started in the background by the hook: before the fonts
-    // (`RUSTCRAFT_OPT_AUDIOEARLY`) or right after, on the retained stack only (`=0`).
+    // (`RUSTCRAFT_OPT_AUDIOEARLY`) or right after (`=0`). The shaders of the packs are judged at the same time: one the
+    // game refuses fails the loading too.
     let early = crate::audio_slot::opt().early;
-    let (fonts, (mut models, blocks_bytes)) = fonts_then_blocks(
-        respar(),
-        || fonts_with_hook(early, &assets, on_assets, || load_fonts(&asset_cache, &assets, packs)),
-        || {},
-        || asset_cache.get_unkept("blocks", &assets, |a| rc_assets::build(a, data)),
-    )?;
+    let judge = |replaced: &_| pack_shaders::verdict_of_the_game(&install, replaced);
+    let (pack_shaders, (fonts, (mut models, blocks_bytes))) = pack_shaders::judged_beside(&assets, judge, || {
+        fonts_then_blocks(
+            respar(),
+            || fonts_with_hook(early, &assets, on_assets, || load_fonts(&asset_cache, &assets, packs)),
+            || {},
+            || asset_cache.get_unkept("blocks", &assets, |a| rc_assets::build(a, data)),
+        )
+    })?;
     asset_cache.keep("blocks", blocks_bytes);
     memstats::step("model baking");
     progress.step("resources: block models");
@@ -295,7 +318,7 @@ pub(crate) fn load(
     // Interface: sprite atlas, fonts, translations (English, then the chosen language, then renames).
     let t = Instant::now();
     let languages = stack_languages(&assets);
-    let lang = translations_or_kept(&assets, lang, &languages);
+    let lang = translations_or_kept(&assets, &options.lang, &languages);
     let vignette = rc_assets::texture::load(&assets, "minecraft:misc/vignette");
     let weather_images = weather_render::WeatherImages {
         rain: rc_assets::texture::load(&assets, "minecraft:environment/rain"),
@@ -323,6 +346,7 @@ pub(crate) fn load(
     progress.step("resources: sky, fonts, language, items");
     let t_ent = Instant::now();
     let mut entity_textures = entity_render::EntityTextures::load(&assets, &items.sprites)
+        .with_item_names(&items.sprite_names)
         .with_item_animations(&items.animations, &items.frames)
         .with_blocks(models.clone(), &textures);
     eprintln!(
@@ -332,16 +356,28 @@ pub(crate) fn load(
         t_ent.elapsed().as_secs_f64() * 1e3
     );
     progress.step("resources: entities");
-    let particle_assets = asset_cache
+    let mut particle_assets = asset_cache
         .get("particules", &assets, |a| particles::ParticleAssets::load(a, data, &models, &items));
     progress.step("resources: particles");
     let atlas = asset_cache.get("interface", &assets, rc_assets::gui::GuiAtlas::load);
+    // Images for the shaders of the packs. An atlas that cannot be made fails the loading, like in the game.
+    let pack_images = pack_shaders.as_deref().map_or(Ok(None), |shaders| {
+        let mut others = crate::overlays::misc_ids(data);
+        others.extend(["minecraft:misc/vignette", "minecraft:gui/title/background/panorama_overlay"].map(String::from));
+        PackImages::load(&assets, shaders, pack_shaders::pipelines::DRAWN, options.atlases, (&atlas, &others))
+    });
+    let pack_images = pack_images.map_err(|why| eprintln!("resources: {why}")).ok()?;
+    let by_packs = |images: &PackImages| images.atlases.contains_key(pack_shaders::atlas::PARTICLES);
+    particle_assets.name_images(&models, pack_images.as_ref().is_some_and(by_packs));
     // Special models of the icons (`item_special.rs`): entity textures already in the cache.
     let special = crate::item_special::SpecialAssets::load(&assets, data);
     progress.step("resources: interface");
     // The same models drawn in the world (hand, ground, frames): layers and names only.
     entity_textures.special = special.geometry_only();
-    let gui_assets = gui::GuiAssets { atlas, fonts, lang, vignette, items: Some(items), special };
+    let waypoint_styles = crate::waypoint_styles::WaypointStyles::load(&assets, &atlas);
+    let portal = gui::GuiAssets::portal(&assets);
+    let gui_assets =
+        gui::GuiAssets { atlas, fonts, lang, vignette, items: Some(items), special, waypoint_styles, portal };
     eprintln!(
         "interface: {} sprites, {} translations, in {:.0} ms",
         gui_assets.atlas.sprites.len(),
@@ -388,7 +424,7 @@ pub(crate) fn load(
         [
             "entity/beacon/beacon_beam",
             "entity/end_portal/end_gateway_beam",
-            "entity/end_portal/end_sky",
+            "environment/end_sky",
             "entity/end_portal/end_portal",
         ]
         .map(tex),
@@ -402,6 +438,8 @@ pub(crate) fn load(
     langs.extend(assets.list("data/minecraft/damage_type/", ".json"));
     // Goat horn instruments (sound, duration, range: `interact/instrument.rs`).
     langs.extend(assets.list("data/minecraft/instrument/", ".json"));
+    // What axes, hoes and shovels make of blocks (`interact/click_blocks.rs`).
+    langs.extend(assets.list("data/minecraft/block_transformer/", ".json"));
     langs.extend(assets.list("data/minecraft/dialog/", ".json"));
     // Sound table (read on the "audio-engine" thread, maybe not there yet): its two lists and
     // the `sounds.json` of every pack put in the snapshot for sure, cold only.
@@ -426,6 +464,8 @@ pub(crate) fn load(
         particle_assets,
         weather_images,
         languages,
+        pack_shaders,
+        pack_images,
     })
 }
 
@@ -813,17 +853,31 @@ mod tests {
         assert_eq!(p.fraction(), 0.0);
     }
 
+    /// One second attempt, with the server packs in use alone: the player's choices and the server
+    /// packs being loaded go together, whichever is broken. Only when it fails too is every pack
+    /// removed. The old code tried the packs being loaded a second time, and removed the server
+    /// pack already in use along with the broken one.
     #[test]
-    fn a_failing_stack_drops_player_packs_then_server_packs() {
+    fn a_failing_stack_goes_back_to_the_server_packs_in_use() {
         let p = |s: &str| PathBuf::from(s);
-        // Failure as soon as a "broken" pack is in the stack.
-        let fake = |broken: &'static str| move |packs: &[PathBuf]| (!packs.iter().any(|x| x == broken)).then_some(packs.len());
-        assert_eq!(recover(&[p("srv")], &[p("player")], fake("none")), (2, Dropped::Nothing));
-        // Player pack broken: server packs kept.
-        assert_eq!(recover(&[p("srv")], &[p("player")], fake("player")), (1, Dropped::Player));
-        // Server pack broken: no pack any more.
-        assert_eq!(recover(&[p("srv")], &[p("player")], fake("srv")), (0, Dropped::All));
-        assert_eq!(recover(&[], &[p("player")], fake("player")), (0, Dropped::Player));
+        // Stacks tried; failure as soon as a "broken" pack is in the stack.
+        let run = |server: &[PathBuf], in_use: &[PathBuf], broken: &str| {
+            let mut tried = Vec::new();
+            let (n, dropped) = recover(server, &[p("player")], in_use, |packs| {
+                tried.push(packs.iter().map(|x| x.display().to_string()).collect::<Vec<_>>().join("+"));
+                (!packs.iter().any(|x| x == broken)).then_some(packs.len())
+            });
+            (n, dropped, tried.join(" "))
+        };
+        let result = |n: usize, dropped, tried: &str| (n, dropped, tried.to_owned());
+        let (both, in_use) = ([p("new"), p("used")], [p("used")]);
+        assert_eq!(run(&both, &in_use, "none"), result(3, Dropped::Nothing, "new+used+player"));
+        assert_eq!(run(&both, &in_use, "new"), result(1, Dropped::ToInUse, "new+used+player used"));
+        assert_eq!(run(&both, &in_use, "player"), result(1, Dropped::ToInUse, "new+used+player used"));
+        assert_eq!(run(&both, &in_use, "used"), result(0, Dropped::All, "new+used+player used "));
+        // First packs of a server, and no server pack at all: nothing in use.
+        assert_eq!(run(&[p("new")], &[], "new"), result(0, Dropped::ToInUse, "new+player "));
+        assert_eq!(run(&[], &[], "player"), result(0, Dropped::ToInUse, "player "));
     }
 
     /// `RUSTCRAFT_OPT_RESPAR` 0 and 1: same retained stack, same `Dropped`, same models, and the
@@ -837,10 +891,11 @@ mod tests {
             (&[p("srv")], &[p("player")], "srv"),
             (&[], &[p("player")], "player"),
         ];
+        // The server pack is in use.
         for (server, player, broken) in cases {
             let run = |par: bool| {
                 let mut retained = Vec::new();
-                let got = recover(server, player, |packs| {
+                let got = recover(server, player, server, |packs| {
                     fonts_then_blocks(
                         par,
                         || (!packs.iter().any(|x| x == broken)).then_some(packs.len()),
@@ -953,7 +1008,7 @@ mod tests {
         let calls = |early: bool| {
             let log = std::cell::RefCell::new(Vec::new());
             let mut hook = |packs: &[PathBuf]| log.borrow_mut().push(format!("hook({})", name(packs)));
-            let (n, dropped) = recover(&[p("srv")], &[p("player")], |packs| {
+            let (n, dropped) = recover(&[p("srv")], &[p("player")], &[p("srv")], |packs| {
                 fonts_with_hook(early, packs, &mut hook, || {
                     let ok = !packs.iter().any(|x| x == "srv");
                     log.borrow_mut().push(format!("{}({})", if ok { "fonts" } else { "failure" }, name(packs)));

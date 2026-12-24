@@ -358,10 +358,14 @@ fn recipe_book_all_kinds() {
         RecipeDisplay::Stonecutter { .. }
     ));
     assert!(matches!(one("minecraft:netherite_axe_smithing").display, RecipeDisplay::Smithing { .. }));
-    assert!(matches!(
-        one("minecraft:bolt_armor_trim_smithing_template_smithing_trim").display,
-        RecipeDisplay::Smithing { result: SlotDisplay::SmithingTrim(..), .. }
-    ));
+    // The trimmed armour shown carries the pattern of its own recipe.
+    for name in ["bolt", "coast", "wild"] {
+        let id = format!("minecraft:{name}_armor_trim_smithing_template_smithing_trim");
+        let RecipeDisplay::Smithing { result: SlotDisplay::SmithingTrim(_, _, pattern), .. } = one(&id).display else {
+            panic!("{id}")
+        };
+        assert_eq!(s.regs.entries("minecraft:trim_pattern")[pattern as usize], format!("minecraft:{name}"));
+    }
     assert!(s.book_entries("minecraft:repair_item", 0).is_empty(), "special recipe outside the book");
     // Recipe with shape: ingredients as sets (never a bare item).
     let RecipeDisplay::Shaped { ingredients, .. } = one("minecraft:stick").display else { panic!() };

@@ -147,8 +147,8 @@ fn packets_kept_as_bytes_are_the_decoded_ones() {
         let path = rc_data::commands_path(&data.version);
         let file = std::fs::read(&path).expect("command tree missing: redo the data preparation");
         let bodies = crate::lan::split_levels(&file);
-        let decoded = super::load_levels_with(&path, false);
-        let bytes_only = super::load_levels_with(&path, true);
+        let decoded = super::load_levels_with(&path, false, true);
+        let bytes_only = super::load_levels_with(&path, true, true);
         assert_eq!((decoded.len(), bytes_only.len(), bodies.len()), (5, 5, 5), "command tree incomplete");
         let (mut decoded_heap, mut bytes_heap) = (0, 0);
         for op in 0..5 {

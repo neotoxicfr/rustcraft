@@ -42,7 +42,7 @@ fn written(outs: &[Out]) -> Vec<(i32, i32)> {
 }
 
 /// A finished 1.18-style chunk and a proto-chunk keeping everything under the old `Level`
-/// compound (before 1.18), both older than the conversion covers, next to the chunk asked for.
+/// compound (before 1.18), both of a version that cannot be converted, next to the chunk asked for.
 /// Neither is generated over nor written: the chunks asked for whose generation reaches them are
 /// refused, a distant one is still made. The old code read both as absent, made them again and
 /// wrote the proto-chunk over the player's.
@@ -52,14 +52,14 @@ fn chunks_too_old_to_convert_are_never_generated_over() {
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-old-chunks-{}", std::process::id())));
     let (mut w, rx) = worker_in(&data, &template, &biomes, &dir);
     let old_full = Nbt::Compound(vec![
-        ("DataVersion".into(), Nbt::Int(3700)),
+        ("DataVersion".into(), Nbt::Int(crate::nbtio::UNCONVERTED)),
         ("xPos".into(), Nbt::Int(1)),
         ("zPos".into(), Nbt::Int(0)),
         ("Status".into(), Nbt::String("minecraft:full".into())),
         ("sections".into(), Nbt::List(Vec::new())),
     ]);
     let old_proto = Nbt::Compound(vec![
-        ("DataVersion".into(), Nbt::Int(2586)),
+        ("DataVersion".into(), Nbt::Int(crate::nbtio::UNCONVERTED)),
         (
             "Level".into(),
             Nbt::Compound(vec![
@@ -73,7 +73,7 @@ fn chunks_too_old_to_convert_are_never_generated_over() {
     write_raw(&dir, (2, 0), &old_proto);
     let before = (read_raw(&dir, (1, 0)), read_raw(&dir, (2, 0)));
     let outs = generate(&mut w, &rx, &[(0, 0), (4, 0), (30, 0)]);
-    let refused: Vec<(i32, i32)> = outs.iter().filter_map(|o| if let Out::Refused(p) = o { Some(*p) } else { None }).collect();
+    let refused: Vec<(i32, i32)> = outs.iter().filter_map(|o| if let Out::Refused(p, false) = o { Some(*p) } else { None }).collect();
     // (4, 0) itself is clear, but its neighbour (3, 0) still to decorate touches the old proto-chunk.
     assert_eq!(refused, [(0, 0), (4, 0)], "the chunks whose generation reaches the old ones are refused");
     assert_eq!(made(&outs), [(30, 0)], "only the distant chunk is made");
@@ -103,6 +103,8 @@ fn convertible_old_chunk_is_kept_not_generated_again() {
     let gold = w.states().state_of(&data, &Nbt::String("minecraft:gold_block".into())).expect("gold block");
     drop(w);
     crate::nbtio::set(&mut root, "DataVersion", Nbt::Int(4950));
+    // The conversion is told the type of the world's generator: without it, this one would fail.
+    crate::nbtio::set(&mut root, crate::nbtio::CONVERTS_FOR, Nbt::String("minecraft:noise".into()));
     // The player's own blocks: every solid block turned to gold, which a regenerated chunk lacks.
     let swapped = age_palette(&mut root, "minecraft:gold_block");
     assert!(swapped > 0, "no block to swap in the chunk");

@@ -3,6 +3,8 @@
 //! (`options.txt`) and active server packs; paths in priority order for `resources.rs`.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant, SystemTime};
 
 use rc_assets::packs::Compat;
 use rc_text::Component;
@@ -26,8 +28,13 @@ pub(crate) struct PackEntry {
     pub compat: Compat,
     /// File or folder of the pack; `vanilla`: version jar (icon only).
     pub path: PathBuf,
-    /// Required (never removed from the selected ones): `vanilla`.
+    /// Required (never removed from the selected ones): the resources' `vanilla`.
     pub required: bool,
+    /// Key of the source written after the description (`None`: a pack of the folder of resource
+    /// packs, whose description stays alone).
+    pub source: Option<&'static str>,
+    /// Joins a list at its end (the `vanilla` packs) instead of its head.
+    pub bottom: bool,
 }
 
 /// Known packs, player's choice, server packs.
@@ -52,27 +59,118 @@ fn description(v: &serde_json::Value) -> Component {
     rc_client::status::json_component(v).unwrap_or_else(|| Component::text(""))
 }
 
-/// Path of a built-in pack in the launcher's objects (`minecraft/resourcepacks/<name>.zip`).
-fn built_in_paths() -> Vec<(String, PathBuf)> {
-    let Ok(install) = rc_data::locate("26.3") else { return Vec::new() };
+/// Name and path of the built-in packs that the asset index lists.
+pub(crate) type BuiltInPaths = Vec<(String, PathBuf)>;
+
+/// Paths of the built-in packs in the launcher's objects (`minecraft/resourcepacks/<name>.zip`), kept in
+/// `kept` once the index could be read: like the game, which reads it at launch only, that half
+/// megabyte of JSON is decoded once.
+pub(crate) fn built_in_paths(install: &rc_data::Install, kept: Option<&OnceLock<BuiltInPaths>>) -> BuiltInPaths {
+    if let Some(paths) = kept.and_then(OnceLock::get) {
+        return paths.clone();
+    }
     let Some((index, objects)) = install.asset_index() else { return Vec::new() };
     let Some(v) = std::fs::read(&index).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else {
         return Vec::new();
     };
-    BUILT_IN
+    let paths: BuiltInPaths = BUILT_IN
         .iter()
         .filter_map(|n| {
             let h = v["objects"][format!("minecraft/resourcepacks/{n}.zip")]["hash"].as_str()?;
-            let p = objects.join(h.get(..2)?).join(h);
-            p.is_file().then(|| ((*n).to_owned(), p))
+            Some(((*n).to_owned(), objects.join(h.get(..2)?).join(h)))
         })
-        .collect()
+        .collect();
+    if let Some(kept) = kept {
+        let _ = kept.set(paths.clone());
+    }
+    paths
+}
+
+/// Entries of a folder with their size and date, and those directly inside its own folders.
+type FolderState = Vec<(PathBuf, u64, Option<SystemTime>)>;
+
+fn folder_state(dir: &Path) -> FolderState {
+    fn list(dir: &Path, folders: bool, out: &mut FolderState) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = e.path();
+            // A folder counts by what it holds: its own date may follow late on Windows.
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                if folders {
+                    list(&path, false, out);
+                }
+                out.push((path, 0, None));
+            } else {
+                let m = e.metadata().ok();
+                out.push((path, m.as_ref().map_or(0, |m| m.len()), m.and_then(|m| m.modified().ok())));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    list(dir, true, &mut out);
+    out.sort();
+    out
+}
+
+/// Watch of the pack folder shown by a pack screen: its packs, each an archive to open, are read
+/// again only once it has changed (a pack added, removed, or a file at the root of a pack
+/// folder edited), one second after the last change like the game, which so leaves alone a pack
+/// still being copied.
+pub(crate) struct FolderWatch {
+    dir: PathBuf,
+    looked: Instant,
+    state: FolderState,
+    reread_at: Option<Instant>,
+    /// Read again every second, changed or not (old path of the data pack screen).
+    pub blind: bool,
+}
+
+impl FolderWatch {
+    /// Time between two looks at the names and dates.
+    const LOOK: Duration = Duration::from_millis(250);
+    const SECOND: Duration = Duration::from_secs(1);
+
+    /// To make before reading the packs: a change that comes in between is then seen.
+    pub fn new(dir: PathBuf, now: Instant) -> FolderWatch {
+        FolderWatch { state: folder_state(&dir), dir, looked: now, reread_at: None, blind: false }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Called every frame; true when the packs are to be read again.
+    pub fn due(&mut self, now: Instant) -> bool {
+        let wait = if self.blind { Self::SECOND } else { Self::LOOK };
+        if now.saturating_duration_since(self.looked) >= wait {
+            self.looked = now;
+            if self.blind {
+                self.reread_at = Some(now);
+            } else {
+                let state = folder_state(&self.dir);
+                if state != self.state {
+                    self.state = state;
+                    self.reread_at = Some(now + Self::SECOND);
+                }
+            }
+        }
+        self.reread_at.take_if(|at| *at <= now).is_some()
+    }
+
+    /// The screen itself put packs into the folder: read again at once.
+    pub fn changed_here(&mut self, now: Instant) {
+        self.state = folder_state(&self.dir);
+        self.reread_at = Some(now);
+    }
 }
 
 /// All the known packs (§ 1, 2), sorted by id.
 pub(crate) fn scan() -> Vec<PackEntry> {
+    static BUILT_IN_PATHS: OnceLock<BuiltInPaths> = OnceLock::new();
     let mut out = Vec::new();
+    let mut built_in = Vec::new();
     if let Ok(install) = rc_data::locate("26.3") {
+        let kept = rc_data::opt_switch!("RUSTCRAFT_OPT_PACK_INDEX_KEPT").then_some(&BUILT_IN_PATHS);
+        built_in = built_in_paths(&install, kept);
         out.push(PackEntry {
             id: VANILLA.into(),
             title: Component::translate("resourcePack.vanilla.name", vec![]),
@@ -80,9 +178,11 @@ pub(crate) fn scan() -> Vec<PackEntry> {
             compat: Compat::Compatible,
             path: install.client_jar,
             required: true,
+            source: Some("pack.source.builtin"),
+            bottom: true,
         });
     }
-    for (name, path) in built_in_paths() {
+    for (name, path) in built_in {
         let Some(meta) =
             rc_assets::packs::read_root(&path, "pack.mcmeta").and_then(|b| rc_assets::packs::parse_meta(&b))
         else {
@@ -95,6 +195,8 @@ pub(crate) fn scan() -> Vec<PackEntry> {
             compat: meta.compat,
             path,
             required: false,
+            source: Some("pack.source.builtin"),
+            bottom: false,
         });
     }
     let dir = pack_dir();
@@ -107,6 +209,8 @@ pub(crate) fn scan() -> Vec<PackEntry> {
             compat: p.meta.compat,
             path: p.path,
             required: false,
+            source: None,
+            bottom: false,
         });
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -208,6 +312,11 @@ impl PackStack {
         opts.set("incompatibleResourcePacks", Val::L(Vec::new()));
     }
 
+    /// The player chose packs that a failure can take away: without any, only the session can be given up.
+    pub fn can_drop_any(&self) -> bool {
+        self.selected.iter().any(|id| id != VANILLA)
+    }
+
     /// "High Contrast" option switched: its pack goes on top of the chosen ones, or leaves them,
     /// like the game. True if the choice changed (an absent pack is never added).
     pub fn set_high_contrast(&mut self, on: bool) -> bool {
@@ -223,10 +332,13 @@ impl PackStack {
         }
     }
 
-    /// Rereads the folder (screen open, folder modified): choices kept if they still exist.
+    /// Rereads the folder (screen open, folder modified, resources reloaded): choices kept if they
+    /// still exist.
     pub fn rescan(&mut self) {
-        self.known = scan();
-        let known = std::mem::take(&mut self.known);
+        self.set_known(scan());
+    }
+
+    fn set_known(&mut self, known: Vec<PackEntry>) {
         self.selected.retain(|id| known.iter().any(|p| p.id == *id));
         self.known = known;
     }
@@ -244,6 +356,8 @@ mod tests {
             compat: Compat::Compatible,
             path: PathBuf::from(id),
             required: id == VANILLA,
+            source: None,
+            bottom: id == VANILLA,
         }
     }
 
@@ -257,6 +371,21 @@ mod tests {
         };
         let p: Vec<String> = s.paths().iter().map(|p| p.display().to_string()).collect();
         assert_eq!(p, ["s2", "s1", "file/b", "file/a"]);
+    }
+
+    /// Folder read again when the resources reload (F3+T): a pack gone from it leaves the chosen ones and
+    /// the paths to load, a new one is only known.
+    #[test]
+    fn a_pack_gone_from_the_folder_is_no_longer_loaded() {
+        let mut s = PackStack {
+            known: vec![entry("file/a"), entry("file/b"), entry(VANILLA)],
+            selected: vec![VANILLA.into(), "file/a".into(), "file/b".into()],
+            ..Default::default()
+        };
+        s.set_known(vec![entry("file/b"), entry("file/c"), entry(VANILLA)]);
+        assert_eq!(s.selected, [VANILLA, "file/b"]);
+        assert_eq!(s.paths(), [PathBuf::from("file/b")]);
+        assert!(s.get("file/c").is_some());
     }
 
     #[test]

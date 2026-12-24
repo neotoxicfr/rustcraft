@@ -95,6 +95,7 @@ fn column(
         view_epoch: 0,
         version: next_version(),
         trans_slot: None,
+        in_pack: None,
     }
 }
 

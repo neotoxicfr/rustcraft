@@ -380,11 +380,13 @@ fn tripwire_tightened_only_by_its_shape() {
     let y = f64::from(Y);
     // Player jumping over (feet at 0.3, above the 2.5 px).
     w.p.s.pos = [10.5, y + 0.3, 10.5];
-    w.p.s.player_touch_blocks([9.9, y + 0.3, 10.5]);
+    w.p.s.inside_record_player([9.9, y + 0.3, 10.5]);
+    w.p.s.vitals_tick();
     assert!(w.block([10, Y, 10]).contains("powered=false"), "player above: {}", w.block([10, Y, 10]));
     // Player walking on it: tightened.
     w.p.s.pos = [14.5, y, 10.5];
-    w.p.s.player_touch_blocks([13.9, y, 10.5]);
+    w.p.s.inside_record_player([13.9, y, 10.5]);
+    w.p.s.vitals_tick();
     assert!(w.block([14, Y, 10]).contains("powered=true"), "player on the ground: {}", w.block([14, Y, 10]));
     w.p.s.pos = [40.5, y, 40.5];
     // Mob passing above the attached wire.

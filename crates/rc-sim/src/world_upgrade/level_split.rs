@@ -304,17 +304,12 @@ pub(super) mod tests {
     ];
 
     /// What the game's own converter makes at 4772 of `Data`, of its player and of its generation
-    /// settings, each in its file. Refused as long as the rules in between are not all there.
+    /// settings, each in its file.
     #[test]
     fn older_worlds_are_converted_as_they_are_split() {
         let parse = |text: &str| crate::commands::snbt::parse(text).unwrap();
         for (version, level, files) in [(2230, LEVEL_2230, FILES_2230), (4543, LEVEL_4543, FILES_4543)] {
-            let result = after("split-older", split_level, 4772, parse(level), &[]);
-            if version < rc_datafix::OLDEST_CONVERTIBLE {
-                assert!(matches!(result, Err(UpgradeError::Unsupported(_))), "{version}");
-                continue;
-            }
-            let tree = result.unwrap();
+            let tree = after("split-older", split_level, 4772, parse(level), &[]).unwrap();
             for (file, expected) in files {
                 assert_eq!(content(&tree, file).map(sorted), Some(sorted(parse(expected))), "{version}, {file}");
             }

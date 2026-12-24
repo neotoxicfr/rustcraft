@@ -553,14 +553,33 @@ fn object_info(v: &Nbt) -> Option<ObjectInfo> {
     }
 }
 
+/// `text` without the blanks at its ends as the game removes them: the characters up to U+0020
+/// only, a no-break or ideographic space stays.
+pub fn java_trim(text: &str) -> &str {
+    text.trim_matches(|c: char| c <= ' ')
+}
+
+/// Value of a Unicode decimal digit (category Nd) of the basic plane: runs of ten starting at
+/// these characters.
+pub fn decimal_digit(c: char) -> Option<u32> {
+    const ZEROS: [u32; 37] = [
+        0x30, 0x660, 0x6F0, 0x7C0, 0x966, 0x9E6, 0xA66, 0xAE6, 0xB66, 0xBE6, 0xC66, 0xCE6, 0xD66, 0xDE6, 0xE50, 0xED0,
+        0xF20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90, 0x1B50, 0x1BB0, 0x1C40, 0x1C50, 0xA620,
+        0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10,
+    ];
+    let c = c as u32;
+    ZEROS.iter().find(|&&zero| (zero..zero + 10).contains(&c)).map(|zero| c - zero)
+}
+
 /// Character allowed in chat (no `§`, no control, no DEL).
 pub fn allowed_chat_char(c: char) -> bool {
     c != '§' && c >= ' ' && c != '\u{7f}'
 }
 
-/// Accepted address of a server (§ 3.6): a strict generic URI (RFC 2396, bracketed IPv6 hosts), as
-/// the game reads it, whose scheme is `http` or `https`. `https://` alone is refused (an authority is
-/// due after `//`), but a host is not required: `https:///a` or `http:a` pass, like in the game.
+/// Address accepted from a server, a click's (§ 3.6) or one of its links: a strict generic URI (RFC
+/// 2396, bracketed IPv6 hosts), as the game reads it, whose scheme is `http` or `https`.
+/// `https://` alone is refused (an authority is due after `//`), but a host is not required:
+/// `https:///a` or `http:a` pass, like in the game.
 pub fn valid_url(url: &str) -> bool {
     let Some((scheme, rest)) = url.split_once(':') else { return false };
     if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
@@ -618,7 +637,8 @@ fn uri_chars(s: &str, punctuation: &str) -> bool {
 }
 
 /// Authority of an address: any name, otherwise `user@[IPv6%zone]:port` (brackets are the only
-/// thing a name cannot hold).
+/// thing a name cannot hold). Approximation: the game also takes zero-padded parts in an IPv4 tail
+/// (`::ffff:01.2.3.4`).
 fn valid_authority(authority: &str) -> bool {
     if uri_chars(authority, URI_NAME) {
         return true;
@@ -2088,6 +2108,108 @@ mod tests {
             "http://[example]/",
         ] {
             assert!(!valid_url(url), "{url} is refused");
+        }
+    }
+
+    /// Verdicts of the game's own check of an address, measured on its Java runtime for every string
+    /// below.
+    #[test]
+    fn addresses_judged_like_the_game_s_runtime() {
+        for url in [
+            "http://x:99999/",
+            "HTTP://x",
+            "http://a.b/p.zip",
+            "https://x",
+            "Http://x/p?q#f",
+            "http://x:80/p",
+            "http://x/p;a=b,c$d",
+            "http:x",
+            "http:?x",
+            "http:/x",
+            "http:///p.zip",
+            "http://?pack.zip",
+            "http://#f",
+            "http://?",
+            "http://x#[f]",
+            "http://x?[a]",
+            "http://x?a?b",
+            "http://x/a%20b",
+            "http://%41/",
+            "http://\u{e9}\u{e9}/",
+            "http://x/\u{e9}",
+            "http://x\u{ff1f}",
+            "http://x/\u{1f600}",
+            "http://a@b@c/",
+            "http://x:/",
+            "http://x:abc/",
+            "http://x:-1/",
+            "http://-x-/",
+            "http://[::1]/",
+            "http://[::1]:80/",
+            "http://u@[::1]/",
+            "http://u%41@[::1]/",
+            "http://\u{e9}@[::1]/",
+            "http://[fe80::1%eth0]/",
+            "http://[fe80::1%e_t.h]/",
+            "http://[::1%25]/",
+            "http://[::ffff:1.2.3.4]/",
+            "http://[::1]:/",
+            "http://[::1]:99999/",
+            "http://[1:2:3:4:5:6:7:8]/",
+            "http://[1:2:3:4:5:6::8]/",
+        ] {
+            assert!(valid_url(url), "{url:?} refused");
+        }
+        for url in [
+            "http://",
+            " http://x ",
+            "url:http://x",
+            "http://a b@h/",
+            "http:////a b",
+            "http://h?a b",
+            "ftp://x",
+            "whatever",
+            "1http://x",
+            "h-t+t.p://x",
+            "https:",
+            "http:#f",
+            "http://x#a#b",
+            "http://x/[a]",
+            "http://x/%zz",
+            "http://x/%",
+            "http://a%zz/",
+            "http://x/\u{a0}",
+            "http://x/\u{85}",
+            "http://\u{3000}/",
+            "http://x\u{2028}",
+            "http://a|b/",
+            "http://a\\b/",
+            "http://a\"b/",
+            "http://a^b/",
+            "http://a`b/",
+            "http://a{b/",
+            "http://x\0y",
+            "http://[fe80::1%e-t]/",
+            "http://[::1%]/",
+            "http://[%eth0]/",
+            "http://[::1]x/",
+            "http://[::1",
+            "http://[]/",
+            "http://[1.2.3.4]/",
+            "http://[::1]:-1/",
+            "http://[::1]:+80/",
+            "http://[::1]:99999999999/",
+            "http://[::1]@h/",
+            "http://x[/",
+            "http://x]/",
+            "http://a[::1]/",
+            "http://u%zz@[::1]/",
+            "http://[1:2:3:4:5:6:7::8]/",
+            "http://[12345::1]/",
+            "http://[::1]]/",
+            "http://[g::1]/",
+        ] {
+            assert!(!valid_url(url), "{url:?} accepted");
         }
     }
 

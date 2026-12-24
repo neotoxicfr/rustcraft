@@ -1,16 +1,42 @@
 //! A JSON object read with its top-level keys in their written order (`serde_json`'s map sorts
 //! them, and its order-keeping feature would change the maps of the whole repository).
 
-use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
+use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde_json::Value;
 
+/// The number `name` at the top of a JSON object, the rest of the text checked but not kept.
+pub fn top_number(text: &[u8], name: &str) -> serde_json::Result<Option<f64>> {
+    struct Field<'a>(&'a str);
+    impl<'de> Visitor<'de> for Field<'_> {
+        type Value = Option<f64>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a JSON object")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Option<f64>, A::Error> {
+            let mut found = None;
+            while let Some(key) = map.next_key::<String>()? {
+                if key == self.0 {
+                    found = map.next_value::<Value>()?.as_f64();
+                } else {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+            Ok(found)
+        }
+    }
+    let mut reader = serde_json::Deserializer::from_slice(text);
+    let found = reader.deserialize_map(Field(name))?;
+    reader.end()?;
+    Ok(found)
+}
+
 /// Top-level entries of a JSON object, in the order of the text.
-pub(crate) struct Entries(Vec<(String, Value)>);
+pub struct Entries(Vec<(String, Value)>);
 
 impl Entries {
     /// A key written twice keeps its first place with its last value: what the sorted map of the
     /// former reading held, placed where the former text search found the key first.
-    pub(crate) fn into_unique(self) -> Vec<(String, Value)> {
+    pub fn into_unique(self) -> Vec<(String, Value)> {
         let mut entries = self.0;
         let mut repeated: Vec<(usize, usize)> = Vec::new();
         {

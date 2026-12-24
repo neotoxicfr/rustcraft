@@ -36,17 +36,30 @@ pub struct DecorData {
     files: HashMap<String, Arc<[u8]>>,
 }
 
+/// Type under which the files of a folder of [`KINDS`] are indexed.
+fn type_of(folder: &str) -> String {
+    match folder {
+        "structure/" => "template".to_owned(),
+        k => k.trim_end_matches('/').trim_start_matches("worldgen/").replace('/', "_"),
+    }
+}
+
+/// Entry of the jar behind a key of [`classify`].
+fn entry_of(key: &str) -> Option<String> {
+    let (kind, name) = key.split_once(':')?;
+    let (kind, ns) = kind.split_once('/')?;
+    let folder = KINDS.into_iter().find(|k| type_of(k) == kind)?;
+    let extension = if folder == "structure/" { "nbt" } else { "json" };
+    Some(format!("data/{ns}/{folder}{name}.{extension}"))
+}
+
 fn classify(entry: &str) -> Option<String> {
     let rest = entry.strip_prefix("data/")?;
     let (ns, rest) = rest.split_once('/')?;
     for k in KINDS {
         if let Some(name) = rest.strip_prefix(k) {
-            if k == "structure/" {
-                return Some(format!("template/{ns}:{}", name.strip_suffix(".nbt")?));
-            }
-            let name = name.strip_suffix(".json")?;
-            let kind = k.trim_end_matches('/').trim_start_matches("worldgen/").replace('/', "_");
-            return Some(format!("{kind}/{ns}:{name}"));
+            let name = name.strip_suffix(if k == "structure/" { ".nbt" } else { ".json" })?;
+            return Some(format!("{}/{ns}:{name}", type_of(k)));
         }
     }
     None
@@ -126,6 +139,18 @@ impl DecorData {
         self.files.iter().map(|(k, v)| (k.as_str(), &**v)).collect()
     }
 
+    /// These data under a world's data packs ([`crate::data::DataPack::apply`]).
+    pub fn apply(&mut self, packs: &crate::PackOverlay) {
+        if !packs.filters.is_empty() {
+            self.files.retain(|key, _| entry_of(key).is_none_or(|entry| !packs.hides(&entry)));
+        }
+        for (entry, bytes) in &packs.files {
+            if let Some(key) = classify(entry) {
+                self.files.insert(key, bytes.clone());
+            }
+        }
+    }
+
     pub fn insert(&mut self, key: &str, text: String) {
         self.files.insert(key.to_owned(), Arc::from(text.into_bytes()));
     }
@@ -170,6 +195,26 @@ impl DecorData {
 
     pub fn fluid_tags(&self) -> HashMap<String, Vec<(String, bool)>> {
         self.tags("tags_fluid")
+    }
+
+    /// Biomes of the tag `name` (no `#`), nested tags included; `None`: no such tag.
+    pub fn biomes_tagged(&self, name: &str) -> Option<Vec<String>> {
+        let tags = self.tags("tags_worldgen_biome");
+        let mut wanted = vec![crate::data::full_id(name)];
+        tags.get(&wanted[0])?;
+        let mut biomes = Vec::new();
+        let mut next = 0;
+        while let Some(tag) = wanted.get(next).cloned() {
+            next += 1;
+            for (entry, _) in tags.get(&tag).into_iter().flatten() {
+                match entry.strip_prefix('#') {
+                    Some(nested) if !wanted.iter().any(|w| w == nested) => wanted.push(nested.to_owned()),
+                    Some(_) => {}
+                    None => biomes.push(entry.clone()),
+                }
+            }
+        }
+        Some(biomes)
     }
 
     fn tags(&self, kind: &str) -> HashMap<String, Vec<(String, bool)>> {

@@ -274,7 +274,7 @@ impl Server {
                     .list
                     .iter()
                     .find(|o| {
-                        o.kind != m.kind && o.id != m.id && o.alive() && o.touches(&area) && !o.invisible()
+                        o.kind != m.kind && o.id != m.id && !o.removed && o.touches(&area) && !o.invisible()
                     })
                     .map(|o| o.id);
                 following.is_some()
@@ -502,6 +502,9 @@ impl Server {
                 }
             }
             SGoal::FollowMob { following, recalc, .. } => {
+                if crate::mobs::leash::is_leashed(m) {
+                    return;
+                }
                 let Some(o) = following.and_then(|id| self.mob_ref(id)).map(|o| (o.pos(), o.eye_y(), o.look.wanted))
                 else {
                     return;

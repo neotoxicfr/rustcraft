@@ -186,7 +186,7 @@ pub struct BiomeClimate {
 }
 
 impl BiomeClimate {
-    pub fn new(d: &rc_data::VersionData, biomes: &[String], sea_level: i32) -> Self {
+    pub fn new(d: &rc_data::WorldTypes, biomes: &[String], sea_level: i32) -> Self {
         let mut c = BiomeClimate { sea_level, ..Default::default() };
         for n in biomes {
             let b = d.biomes.iter().find(|b| &b.name == n);
@@ -637,6 +637,13 @@ fn half_width(dx: i32, dz: i32) -> (f32, f32) {
 }
 
 impl WeatherState {
+    /// Rain, when it rains, falls down to block `p`: open sky, nothing above, a rainy biome.
+    pub(crate) fn rain_reaches(&self, w: &WorldView<'_>, [x, y, z]: [i32; 3]) -> bool {
+        w.light_pair(x, y, z).1 == 15
+            && self.heights.get(x, z, self.climate.sea_level) <= y
+            && self.climate.at(w, x, y, z) == Precip::Rain
+    }
+
     /// Rain and snow columns of the frame (§ 1.4-1.7). Redone only when the camera block,
     /// the radius or the world change: the rest (scrolling, alpha) is in the shader.
     #[allow(clippy::too_many_arguments)]
@@ -733,17 +740,16 @@ impl WeatherState {
         WeatherState { images: Some(images), ..Default::default() }
     }
 
-    /// Entering a world; `sea_level`: `None` keeps the previous one (respawn).
+    /// Entering a world, whose generator's sea level the server tells.
     pub fn join(
         &mut self,
-        d: &rc_data::VersionData,
+        d: &rc_data::WorldTypes,
         biomes: &[String],
-        sea_level: Option<i32>,
+        sea_level: i32,
         min_y: i32,
         height: i32,
     ) {
-        let sea = sea_level.unwrap_or(self.climate.sea_level);
-        self.climate = BiomeClimate::new(d, biomes, sea);
+        self.climate = BiomeClimate::new(d, biomes, sea_level);
         self.heights.reset(min_y, height);
         // The columns of the previous world are not those of this one, even from the same block.
         self.built = None;
@@ -836,8 +842,19 @@ mod tests {
         let data = rc_testdata::version_data().expect("version data missing (extraction)");
         let mut w = WeatherState::default();
         w.built = Some(([0, 70, 0], 5, w.rev));
-        w.join(&data, &[], None, -64, 384);
+        w.join(&data.world_types(), &[], 63, -64, 384);
         assert_eq!(w.built, None);
+    }
+
+    /// Each world tells its own sea level: that of the Nether is not kept on the way back.
+    #[test]
+    fn each_world_brings_its_sea_level() {
+        let Some(data) = rc_testdata::version_data() else { return };
+        let mut w = WeatherState::default();
+        for sea_level in [63, 32, -63] {
+            w.join(&data.world_types(), &[], sea_level, -64, 384);
+            assert_eq!(w.climate.sea_level, sea_level);
+        }
     }
 
     #[test]

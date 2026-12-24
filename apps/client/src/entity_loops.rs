@@ -6,9 +6,11 @@
 //! started at zero volume; it stops for good if the entity disappears or becomes silent.
 //! Volumes follow the synchronized velocity (`set_entity_motion`) on every tick.
 
+use rc_data::VersionData;
 use rc_proto_v777::entity::Meta;
 
 use crate::entities::{Entities, Entity};
+use crate::environ::WorldView;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -55,6 +57,15 @@ fn mob_speed(v: [f64; 3]) -> f32 {
 /// a pitch rise in a field that is never read.
 pub(crate) fn minecart_volume(speed: f32, runs: bool) -> f32 {
     if speed >= 0.01 && runs { speed.clamp(0.0, 0.5) * 0.7 } else { 0.0 }
+}
+
+/// An improved minecart off the rails makes no rolling sound, outside nor inside.
+pub(crate) fn silent_off_rails(e: &Entity, data: &VersionData, state: impl Fn(i32, i32, i32) -> u32) -> bool {
+    let rail = |y: f64| {
+        let [x, y, z] = [e.pos[0], y, e.pos[2]].map(|v| v.floor() as i32);
+        data.block_of(state(x, y, z)).is_some_and(|b| b.name.ends_with("rail"))
+    };
+    e.way.is_some() && !rail(e.pos[1] - 0.1 - f64::from(1.0e-5f32)) && !rail(e.pos[1])
 }
 
 /// Volume and pitch of the buzzing: `1.2 × min(v, 0.5)` (cap 0.6) and pitch
@@ -117,6 +128,7 @@ impl crate::App {
         let Some(a) = self.audio.get() else { return };
         let game_time = self.env.env.clocks.game_time;
         let runs = self.exact.rate.runs;
+        let view = WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         let loops = &mut self.riding.loops;
         for (id, uuid, angry) in std::mem::take(&mut loops.queued) {
             let Some(e) = instance(&self.entities, id, uuid) else { continue };
@@ -142,7 +154,8 @@ impl crate::App {
             let (volume, pitch) = match l.kind {
                 Kind::Minecart => {
                     let v = e.velocity;
-                    (minecart_volume(v[0].hypot(v[2]) as f32, runs), 1.0)
+                    let rolls = runs && !silent_off_rails(e, &self.data, |x, y, z| view.state(x, y, z));
+                    (minecart_volume(v[0].hypot(v[2]) as f32, rolls), 1.0)
                 }
                 Kind::Bee { angry } => {
                     // Anger gained or lost: the other loop takes over at the next tick.

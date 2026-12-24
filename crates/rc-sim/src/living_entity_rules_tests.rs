@@ -227,12 +227,12 @@ fn a_fox_left_with_the_bowl_of_its_stew_gives_off_a_vibration() {
 
     fox.equipment[0] = food("minecraft:sweet_berries", 2);
     p.s.mobs.rec.vib.log.clear();
-    crate::mobs::wild::fox::eat_mouth_item(&mut p.s, &mut fox);
+    p.s.mob_consume(&mut fox, 0);
     assert_eq!(fox.equipment[0].as_ref().map(|s| s.count), Some(1), "one berry left");
     assert_eq!(game_events_named_any(&mut p, &EQUIP_EVENTS), 0, "same stack");
 
     fox.equipment[0] = food("minecraft:mushroom_stew", 1);
-    crate::mobs::wild::fox::eat_mouth_item(&mut p.s, &mut fox);
+    p.s.mob_consume(&mut fox, 0);
     assert_eq!(main_hand(&fox), Some("minecraft:bowl"), "the stew's bowl");
     assert_eq!(game_events(&mut p, "minecraft:unequip"), 1, "the bowl taken in the mouth");
     p.s.mobs.list.put(at, fox);
@@ -527,11 +527,11 @@ fn an_emptied_mob_bucket_gives_off_the_placed_mob_only() {
 }
 
 /// After the end credits the new player entity takes its kept health and its effects before its
-/// inventory, like the game: the health is capped by the maximum of the bases and the saved
-/// modifiers alone (a health boost does not hold it up), and the absorption effect fills its
-/// reserve under a maximum the worn equipment does not lower until the new entity's first tick
-/// spots that equipment again. Fails on the code before (health 28 kept; the reserve held at 0 by
-/// the helmet).
+/// inventory, like the game: the health is capped by the maximum of the bases and of the modifiers
+/// saved with them (those of the effects are: a health boost holds it up, a worn piece does not),
+/// and the absorption effect fills its reserve under a maximum the worn equipment does not lower
+/// until the new entity's first tick spots that equipment again. Fails on the code before (health
+/// brought down to 20; the reserve held at 0 by the helmet).
 #[test]
 fn after_the_end_credits_health_and_effects_come_before_the_equipment() {
     let (mut p, _dir) = new_world("credits-order");
@@ -545,7 +545,7 @@ fn after_the_end_credits_health_and_effects_come_before_the_equipment() {
     assert_eq!(p.s.life.fx.absorption, 0.0, "the helmet holds the maximum absorption at 0");
     p.s.dims.won_game = true;
     p.s.respawn_after_credits();
-    assert_eq!(p.s.life.vit.health, 20.0, "the kept health under the bare maximum");
+    assert_eq!(p.s.life.vit.health, 28.0, "the kept health under the boosted maximum");
     assert_eq!(p.s.life.fx.absorption, 4.0, "the effect's reserve, the helmet not counted yet");
     p.s.equipment_tick();
     assert_eq!(p.s.life.fx.absorption, 0.0, "the helmet spotted again caps the reserve");

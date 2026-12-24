@@ -612,7 +612,9 @@ impl Blocks {
         let raw = data.block_tags();
         let mut resolving = Vec::new();
         for name in raw.keys() {
-            resolve_tag(name, &raw, &by_name, v.blocks.len(), &mut tags, &mut tag_by_name, &mut resolving)?;
+            // A data pack's tag missing one of its references is left out, like the game: what asks
+            // for it by name says so.
+            let _ = resolve_tag(name, &raw, &by_name, v.blocks.len(), &mut tags, &mut tag_by_name, &mut resolving);
         }
         let tag = |n: &str| -> BlockSet { tag_by_name.get(n).map(|&i| tags[i as usize].0.clone()).unwrap_or_default() };
         let motion = tag("minecraft:blocks_motion_in_heightmap");
@@ -1167,32 +1169,26 @@ impl Blocks {
         out
     }
 
-    /// State from an object `{"Name": …, "Properties": {…}}` or a bare identifier.
+    /// State from an object `{"id": …, "properties": {…}}` or a bare identifier. Like in the game,
+    /// a property the block does not have, or whose value is not one of its texts, keeps its default.
     pub fn parse_state(&self, j: &crate::json::Json) -> Result<State, Error> {
         use crate::json::Json;
         let (name, props) = match j {
             Json::Str(s) => (s.as_str(), None),
             _ => (
-                j.get("Name")
-                    .or_else(|| j.get("id"))
-                    .and_then(Json::as_str)
-                    .ok_or_else(|| Error::Format("state without name".into()))?,
-                j.get("Properties").or_else(|| j.get("properties")),
+                j.get("id").and_then(Json::as_str).ok_or_else(|| Error::Format("state without id".into()))?,
+                j.get("properties"),
             ),
         };
         let b = self.block_id(name).ok_or_else(|| Error::Missing(format!("block {name}")))?;
         let mut s = self.default_state(b);
         if let Some(Json::Obj(m)) = props {
             for (k, v) in m {
-                let p = self.prop(k).ok_or_else(|| Error::Format(format!("property {k} of {name}")))?;
-                let val = match v {
-                    Json::Str(x) => x.clone(),
-                    Json::Num(x) => x.to_string(),
-                    Json::Bool(b) => b.to_string(),
-                    _ => return Err(Error::Format(format!("value of {k}"))),
-                };
-                let vi = self.value_index(s, p, &val).ok_or_else(|| Error::Format(format!("{name}[{k}={val}]")))?;
-                s = self.with(s, p, vi);
+                if let (Some(p), Some(value)) = (self.prop(k), v.as_str())
+                    && let Some(index) = self.value_index(s, p, value)
+                {
+                    s = self.with(s, p, index);
+                }
             }
         }
         Ok(s)

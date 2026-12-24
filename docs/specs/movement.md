@@ -340,8 +340,9 @@ vy = (0.42 − 0.08)·0.98 = 0.3332 (without collision).
 The fall distance (`f64`) increases by −dy at each downward movement out of water.
 It is reset to 0 on touching the ground (after the "fall on the block" call of the block at
 offset 0.2F), in water, on a ladder, in a cobweb, in flight, and in a movement
-≥ 1 block that crosses a "fall-cancelling" block. Damage is computed by the server;
-on the client side, this distance serves edge caution (§6.4) and bounces.
+≥ 1 block that crosses water or a "fall-cancelling" block (climbables, cobweb, berry bush; for
+a player the End portal and gateway too). Damage is computed by the server; on the client side,
+this distance serves edge caution (§6.4), bounces and the fall sounds.
 
 ---
 
@@ -658,6 +659,10 @@ Detection box = player's box shrunk by 0.001 on each face.
 - **In water** = water height > 0. **Underwater** = eyes in water at the previous tick
   **and** in water. **Shallow water** = in water but not underwater.
 - In water: fall distance to 0.
+- During a movement (§6.2, step 6), before the fall is counted: if not in water at the last
+  reading, the whole detection is done again at the arrival position, current included. The
+  current of lava therefore pushes twice a tick, and water reached forgets the fall before the
+  landing. Same for the living mounts, except the happy ghast and a strider in lava.
 - **Current** (if pushed by fluids): for the player, impulse = sum of the
   flows / number of flows (average, without normalization), × 0.014 for water,
   × 0.0023333333333333335 for lava (0.007 in a "fast lava" dimension). If
@@ -718,6 +723,12 @@ The entity movement packet targeting the local player replaces their velocity as
 The sprint modifier carries the id `minecraft:sprinting` (+0.3F, multiplicative on the
 total). A received attribute replaces base and modifiers entirely: the one the server sends back
 after `START_SPRINTING` takes the place of ours instead of adding to it (speed ×1.3, not ×1.69).
+
+The server also ends a sprint by itself (a hit that knocks back further because the player runs):
+it removes the modifier and clears bit 8 of the shared flags (data 0) of the player's own entity.
+With the sprint key held the client sprints again at the next tick, and tells the server only a
+state that differs from the last it sent: here none, so the next hit has no extra knockback.
+A new entity after a death starts without a sprint and with the bases of its attributes only.
 
 ### 9.3 Box in `f32`
 
@@ -790,6 +801,9 @@ normalized), 20 ticks of spin attack (pose 0.6 × 0.6), and on the ground a move
 1.1999999F upward. Each tick: countdown; an entity in the swept zone stops the attack
 (living: v × −0.2), otherwise a horizontal collision.
 
+The client pushes its own player on release (held for 10 ticks, in water or rain, not riding, the
+trident not about to break); the pose waits for the server's entity flags.
+
 ---
 
 ## Uncertain points / to complete
@@ -799,4 +813,3 @@ normalized), 20 ticks of spin attack (pose 0.6 × 0.6), and on the ground a move
   default value to be noted in the data.
 - "Camera" height of a fluid for the eyes test.
 - Push: minecarts not handled; width of the neighbors without their scale attribute.
-- Riptide: the client-side trigger (enchantment strength, rain) is not wired up.

@@ -56,7 +56,7 @@ pub(super) fn configure_surface(
 }
 
 /// Depth target of the frame; `sampled`: also read as a texture (the depth copies of the improved
-/// transparency).
+/// transparency, the screen effects of packs).
 pub(super) fn depth_view(device: &wgpu::Device, w: u32, h: u32, sampled: bool) -> wgpu::TextureView {
     let sampling = if sampled { wgpu::TextureUsages::TEXTURE_BINDING } else { wgpu::TextureUsages::empty() };
     device
@@ -78,45 +78,37 @@ pub(super) fn depth_view(device: &wgpu::Device, w: u32, h: u32, sampled: bool) -
 pub(super) struct DepthPaths {
     /// `RUSTCRAFT_OPT_DEPTH_DISCARD`: the depth is not kept at the end of a pass no later pass reads
     /// (the world pass without improved transparency, the pass after the transparency: every pass
-    /// that follows clears it).
+    /// that follows clears it, unless a pack has an effect that reads it).
     pub discard_unread: bool,
     /// `RUSTCRAFT_OPT_DEPTH_NO_SAMPLING`: the depth target is made without the texture usage while
-    /// improved transparency is off (made again when it turns on), so that the driver may keep it
-    /// in its fully compressed form.
-    pub sampled_only_for_transparency: bool,
+    /// nothing reads it (made again when improved transparency turns on, or an effect of a pack that
+    /// reads it), so that the driver may keep it in its fully compressed form.
+    pub sampled_only_when_read: bool,
 }
 
 impl DepthPaths {
     pub(super) fn from_switches() -> Self {
         DepthPaths {
             discard_unread: rc_data::opt_switch!("RUSTCRAFT_OPT_DEPTH_DISCARD"),
-            sampled_only_for_transparency: rc_data::opt_switch!("RUSTCRAFT_OPT_DEPTH_NO_SAMPLING"),
+            sampled_only_when_read: rc_data::opt_switch!("RUSTCRAFT_OPT_DEPTH_NO_SAMPLING"),
         }
     }
 
     /// Paths before these switches.
     #[cfg(test)]
-    pub(super) const OLD: DepthPaths = DepthPaths { discard_unread: false, sampled_only_for_transparency: false };
+    pub(super) const OLD: DepthPaths = DepthPaths { discard_unread: false, sampled_only_when_read: false };
 
-    /// End of the world pass: improved transparency reads the depth after it (copies, culling,
-    /// composition); without it, the next pass that has a depth clears it.
-    pub(super) fn world_pass_store(self, improved_transparency: bool) -> wgpu::StoreOp {
-        self.store_unless_unread(improved_transparency)
-    }
-
-    /// End of the pass after the transparency: the passes that follow (glowing outlines, screen
-    /// effects, hand and interface) clear the depth or have none.
-    pub(super) fn after_transparency_store(self) -> wgpu::StoreOp {
-        self.store_unless_unread(false)
-    }
-
-    fn store_unless_unread(self, read_later: bool) -> wgpu::StoreOp {
+    /// End of the world pass, or of the pass after the transparency. `read_later`: improved
+    /// transparency reads the depth after the first (copies, culling, composition), an effect of a
+    /// pack may read it after both; otherwise the passes that follow clear it or have none.
+    pub(super) fn store(self, read_later: bool) -> wgpu::StoreOp {
         if read_later || !self.discard_unread { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard }
     }
 
-    /// The depth target needs the texture usage this frame.
-    pub(super) fn depth_sampled(self, improved_transparency: bool) -> bool {
-        improved_transparency || !self.sampled_only_for_transparency
+    /// The depth target needs the texture usage this frame; `read`: by improved transparency or by
+    /// an effect of a pack.
+    pub(super) fn depth_sampled(self, read: bool) -> bool {
+        read || !self.sampled_only_when_read
     }
 }
 
@@ -242,18 +234,25 @@ impl Renderer {
         self.remake_depth(self.depth_sampled);
     }
 
-    /// Depth target of the frame with the usage `improved_transparency` needs: made again when that
-    /// changes (`RUSTCRAFT_OPT_DEPTH_NO_SAMPLING`).
-    pub(super) fn keep_depth_usage(&mut self, improved_transparency: bool) {
-        let sampled = self.depth_paths.depth_sampled(improved_transparency);
+    /// Depth target of the frame with the usage it needs, `read` as a texture or not: made again when
+    /// that changes (`RUSTCRAFT_OPT_DEPTH_NO_SAMPLING`). The one of the hand (`apart`) only exists while an
+    /// effect of a pack reads the depth of the frame.
+    pub(super) fn keep_depth_usage(&mut self, read: bool, apart: bool) {
+        let sampled = self.depth_paths.depth_sampled(read);
         if sampled != self.depth_sampled {
             self.remake_depth(sampled);
+        }
+        if !apart {
+            self.hand_depth = None;
+        } else if self.hand_depth.is_none() {
+            self.hand_depth = Some(depth_view(&self.device, self.config.width, self.config.height, true));
         }
     }
 
     fn remake_depth(&mut self, sampled: bool) {
         self.depth = depth_view(&self.device, self.config.width, self.config.height, sampled);
         self.depth_sampled = sampled;
+        self.hand_depth = None;
         // Improved transparency targets bound to the old depth: redone as needed.
         if let Some(o) = &mut self.oit {
             o.release();
@@ -284,7 +283,7 @@ impl Renderer {
 
 #[cfg(all(test, windows))]
 #[path = "surface_real_tests.rs"]
-mod real_surface_tests;
+pub(super) mod real_surface_tests;
 
 #[cfg(test)]
 #[path = "depth_target_test.rs"]
@@ -294,19 +293,17 @@ mod depth_target_tests;
 mod tests {
     use super::{AcquiredAhead, DepthPaths};
 
-    /// The depth is kept only for improved transparency, the one reader after the world pass, and
-    /// made with the texture usage only for it; the old path keeps and samples it always.
+    /// The depth is kept only when something reads it after the pass (improved transparency, an effect
+    /// of a pack), and made with the texture usage only then; the old path keeps and samples it always.
     #[test]
-    fn depth_is_kept_and_sampled_only_for_improved_transparency() {
+    fn depth_is_kept_and_sampled_only_when_it_is_read() {
         let (store, discard) = (wgpu::StoreOp::Store, wgpu::StoreOp::Discard);
-        let new = DepthPaths { discard_unread: true, sampled_only_for_transparency: true };
-        let rows = [(new, false, discard, discard, false), (new, true, store, discard, true)];
+        let new = DepthPaths { discard_unread: true, sampled_only_when_read: true };
         let old = DepthPaths::OLD;
-        let old_rows = [(old, false, store, store, true), (old, true, store, store, true)];
-        for (paths, oit, world, after_transparency, sampled) in rows.into_iter().chain(old_rows) {
-            assert_eq!(paths.world_pass_store(oit), world, "{paths:?}, improved transparency {oit}");
-            assert_eq!(paths.after_transparency_store(), after_transparency, "{paths:?}");
-            assert_eq!(paths.depth_sampled(oit), sampled, "{paths:?}, improved transparency {oit}");
+        let rows = [(new, false, discard, false), (new, true, store, true), (old, false, store, true)];
+        for (paths, read, kept, sampled) in rows.into_iter().chain([(old, true, store, true)]) {
+            assert_eq!(paths.store(read), kept, "{paths:?}, read {read}");
+            assert_eq!(paths.depth_sampled(read), sampled, "{paths:?}, read {read}");
         }
     }
 

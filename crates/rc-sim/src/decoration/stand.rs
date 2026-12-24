@@ -176,6 +176,11 @@ pub(super) fn rotations(v: Option<&Nbt>, d: [f32; 3]) -> [f32; 3] {
     [x, y, z].map(|a| if a.is_finite() { a % 360.0 } else { 0.0 })
 }
 
+/// Default of the data `i` holding the angles of a stand's part.
+pub(crate) fn stand_pose_default(i: u8) -> Meta {
+    Meta::Rotations(POSES[usize::from(i - 16).min(POSES.len() - 1)].1)
+}
+
 /// Network data: flags (small, arms, no base plate, marker), non-default poses.
 pub(super) fn meta(e: &Nbt, values: &mut Vec<(u8, Meta)>) {
     let mut f = 0i8;
@@ -205,10 +210,11 @@ pub(crate) fn is_disabled(e: &Nbt, i: usize) -> bool {
     disabled_slots(e) & (1 << SLOTS[i].2) != 0 || (SLOTS[i].3 && !show_arms(e))
 }
 
-/// Slot targeted by the click from the relative height of the point touched.
-fn clicked_slot(e: &Nbt, at_y: f64) -> usize {
+/// Slot targeted by the click from the relative height of the point touched, brought back to a
+/// stand of ordinary size (`scale`: its scale attribute; a small stand is half as tall).
+fn clicked_slot(e: &Nbt, at_y: f64, scale: f32) -> usize {
     let sm = small(e);
-    let y = at_y / if sm { 0.5 } else { 1.0 };
+    let y = at_y / f64::from(scale * if sm { 0.5 } else { 1.0 });
     let has = |i| slot_item(e, i).is_some();
     if y >= 0.1 && y < 0.1 + if sm { 0.8 } else { 0.45 } && has(FEET) {
         FEET
@@ -261,8 +267,18 @@ impl Server {
         // Orientation: the player's, reversed, rounded to the eighth of a turn.
         let wrapped = wrap_degrees(self.yaw - 180.0);
         let yaw = ((wrapped + 22.5) / 45.0).floor() * 45.0;
+        let at = self.stand_spawn([c[0], y, c[2]], yaw, st);
+        self.world_sound("minecraft:entity.armor_stand.place", 4, at, 0.75, 0.8);
+        self.game_event_at("minecraft:entity_place", at, Some(Ent::Player));
+        self.consume_held(slot);
+        Some(Use::Success)
+    }
+
+    /// An armor stand put in the world at `at`, facing `yaw`, then set by its item `st` (name,
+    /// entity data). Returns where it stands: the entity data may move it.
+    pub(crate) fn stand_spawn(&mut self, at: [f64; 3], yaw: f32, st: &Stack) -> [f64; 3] {
         let u = self.deco_uuid();
-        let mut f = base_fields(DKind::Stand, [c[0], y, c[2]], yaw, 0.0, u);
+        let mut f = base_fields(DKind::Stand, at, yaw, 0.0, u);
         f.extend(living_fields());
         f.extend([
             ("Invisible".into(), Nbt::Byte(0)),
@@ -276,10 +292,7 @@ impl Server {
         self.apply_stack_config(&mut e, st);
         let at = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
         self.deco_spawn(e);
-        self.world_sound("minecraft:entity.armor_stand.place", 4, at, 0.75, 0.8);
-        self.game_event_at("minecraft:entity_place", at, Some(Ent::Player));
-        self.consume_held(slot);
-        Some(Use::Success)
+        at
     }
 
     /// Blocks and solid entities: a free-room test made for no entity (the border does not count).
@@ -288,12 +301,12 @@ impl Server {
     }
 
     /// An entity of any family (spectators excluded) whose box overlaps `b`. The entity list of the
-    /// commands leaves out the other players, and the projectiles, falling blocks and primed TNT,
-    /// which `entities_in` counts.
-    pub(super) fn any_entity_in(&self, b: &Aabb) -> bool {
+    /// commands leaves out the other players; the shorter lists are asked first.
+    pub(crate) fn any_entity_in(&self, b: &Aabb) -> bool {
         use crate::commands::ents::E;
         self.lan_others_here().any(|c| c.game_mode != 3 && crate::mobs::guest_box(c).intersects(b))
             || self.entities_in(b, false, None, false) > 0
+            || self.proj.hooks.iter().flatten().any(|h| !h.p.removed && h.p.bbox().intersects(b))
             || self
                 .all_ents()
                 .into_iter()
@@ -311,7 +324,7 @@ impl Server {
         let item_slot = self.stand_slot_for(&e, held.as_ref());
         match held {
             None => {
-                let clicked = clicked_slot(&e, at[1]);
+                let clicked = clicked_slot(&e, at[1], self.living_scale(&e, "minecraft:armor_stand"));
                 let target = if is_disabled(&e, clicked) { item_slot } else { clicked };
                 slot_item(&e, target).is_some() && self.stand_swap(id, &e, target, slot)
             }
@@ -384,6 +397,7 @@ impl Server {
         });
         let net = self.net(new.as_ref());
         let _ = self.send(Event::Entity(EntityEvent::Equipment { id, slots: vec![(SLOTS[i].1, net)] }));
+        self.tell_deco_equipment_attributes(id, SLOTS[i].0, old, new.as_ref());
         self.living_decoration_equip_reaction(id, e, SLOTS[i].0, old, new.as_ref());
     }
 
@@ -421,76 +435,6 @@ impl Server {
         let at = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
         let ev = if eqp.is_some() { "minecraft:equip" } else { "minecraft:unequip" };
         self.game_event_at(ev, at, None);
-    }
-
-    /// Player hit on a stand (the player attack then the damage taken by an armor stand on the server side).
-    pub(super) fn stand_attacked(&mut self, id: i32) {
-        let Some(e) = self.deco_nbt(id).cloned() else { return };
-        let pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-        if !self.may_interact(pos.map(|v| v.floor() as i32)) {
-            return;
-        }
-        let weapon = self.player_weapon();
-        let speed = self.player_attribute("minecraft:attack_speed");
-        let delay = (1.0 / speed * 20.0) as f32;
-        let scale = ((self.mobs.attack_ticker as f32 + 0.5) / delay).clamp(0.0, 1.0);
-        let base = self.player_base_damage() * (0.2 + scale * scale * 0.8);
-        self.mobs.attack_ticker = 0;
-        if base <= 0.0 {
-            return;
-        }
-        let full = scale > 0.9;
-        let crit = full
-            && self.life.vit.fall > 0.0
-            && !self.on_ground
-            && !self.life.vit.sprinting
-            && !self.phys.climbable(self.st(pos.map(|v| v.floor() as i32)));
-        // G5-F04: damage source of the weapon (its type, the mace's smash), like on a mob; the
-        // damage itself does not matter to a stand.
-        let smash = weapon.as_ref().is_some_and(|w| w.id == crate::mace::MACE)
-            && crate::mace::can_smash(self.life.vit.fall, self.proj_player.fall_flying);
-        let ty = self.weapon_damage_type(weapon.as_ref(), smash, "minecraft:player_attack");
-        if !self.stand_hurt(id, &e, &ty, Some(Ent::Player)) {
-            self.world_sound("minecraft:entity.player.attack.nodamage", 7, self.pos, 1.0, 1.0);
-            return;
-        }
-        if crit {
-            self.world_sound("minecraft:entity.player.attack.crit", 7, self.pos, 1.0, 1.0);
-            let _ = self.send(Event::Entity(EntityEvent::Animate { id, action: 1 }));
-        } else {
-            let s = if full { "minecraft:entity.player.attack.strong" } else { "minecraft:entity.player.attack.weak" };
-            self.world_sound(s, 7, self.pos, 1.0, 1.0);
-        }
-        // The stand is a living entity: the mace's smash (fall stopped, sound, knockback around
-        // it), the weapon's after-hit effects (Wind Burst; the stand's own equipment is not
-        // read), then the fall reset.
-        if smash {
-            let bbox = self.deco_box(&e).unwrap_or(Aabb { min: pos, max: pos });
-            let st = crate::mace::Struck {
-                ent: Ent::Mob(id),
-                uuid: nbtio::uuid(e.get("UUID")).unwrap_or(0),
-                pos,
-                bbox,
-                on_ground: flag(&e, "OnGround"),
-                on_pos: self.on_pos(pos, None, 1.0e-5),
-            };
-            self.player_smash(&st);
-        }
-        self.player_weapon_post_attack(crate::commands::ents::E::Other(id), pos, &ty, weapon.as_ref());
-        if smash && crate::mace::can_smash(self.life.vit.fall, self.proj_player.fall_flying) {
-            self.life.vit.fall = 0.0;
-        }
-        // Weapon wear (the stand is a living entity).
-        if let Some(w) = &weapon {
-            let per = self.weapon_wear(w);
-            if per > 0
-                && let Some(slot) = self.hit_wear_slot()
-            {
-                self.hurt_item(slot, per);
-            }
-        }
-        let invul = self.abilities().invulnerable;
-        self.life.vit.exhaust(0.1, invul);
     }
 
     /// The damage taken by an armor stand on the server side from a source of type `ty` whose
@@ -643,21 +587,34 @@ impl Server {
     }
 
     /// Piston move of an armor stand or a mannequin: a weightless stand has no physics and is
-    /// placed as is (no cap, no collision); the others are capped at 0.51 block per axis and per
-    /// tick (their own total), then moved with their collisions. Its tick's tracking sends it.
+    /// placed as is (no cap, no collision, no block effects); the others are capped at 0.51 block
+    /// per axis and per tick (their own total), moved with their collisions, then get the effects of
+    /// the blocks the push crossed, even when the cap brought it to zero (a plate is pressed by the
+    /// push itself, not by their next tick). Its tick's tracking sends it.
     pub(crate) fn deco_piston_move(&mut self, id: i32, d: [f64; 3]) {
-        let Some(i) = self.deco.live.iter().position(|l| l.id == id && !l.removed) else { return };
-        let Some(e) = self.live_nbt(i) else { return };
-        if self.deco.live[i].kind == DKind::Stand && flag(e, "NoGravity") {
-            let Some(p) = nbtio::f64s::<3>(e.get("Pos")) else { return };
-            let np = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
-            self.deco_edit(id, |n| nbtio::set(n, "Pos", super::dbl(np)));
+        if self.deco_place_weightless(id, d) {
             return;
         }
+        let Some(i) = self.deco.live.iter().position(|l| l.id == id && !l.removed) else { return };
+        let Some(from) = self.deco_nbt(id).and_then(|e| nbtio::f64s::<3>(e.get("Pos"))) else { return };
         let d = self.deco.live[i].piston.limit(self.time, d);
         if d != [0.0; 3] {
-            self.living_shove(id, d);
+            self.living_shove(id, d, true);
         }
+        self.living_pushed_effects(i, from);
+    }
+
+    /// A weightless stand has no physics: pushed, it is placed as is. True if `id` is one (a
+    /// marker, which ignores the pushes, stays where it is).
+    pub(super) fn deco_place_weightless(&mut self, id: i32, d: [f64; 3]) -> bool {
+        let Some(e) = self.deco_nbt(id) else { return false };
+        if kind_of(e) != Some(DKind::Stand) || !flag(e, "NoGravity") || marker(e) {
+            return false;
+        }
+        let Some(p) = nbtio::f64s::<3>(e.get("Pos")) else { return false };
+        let np = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
+        self.deco_edit(id, |n| nbtio::set(n, "Pos", super::dbl(np)));
+        true
     }
 
     /// Velocity of an armor stand or a mannequin set on one axis (slime block in motion: the
@@ -671,9 +628,10 @@ impl Server {
 
     /// An ordinary move of an armor stand or a mannequin by `d` with its collisions (opening
     /// shulker, capped piston push): position, ground flag, horizontal speed stopped against a
-    /// wall. A marker or a weightless stand has no physics and is not moved. The tracking of its
+    /// wall. Caught in a cobweb or a berry bush, it is slowed, except by a piston, and its speed is
+    /// lost. A marker or a weightless stand has no physics and is not moved. The tracking of its
     /// tick sends it.
-    pub(super) fn living_shove(&mut self, id: i32, d: [f64; 3]) {
+    pub(super) fn living_shove(&mut self, id: i32, mut d: [f64; 3], piston: bool) {
         let Some(e) = self.deco_nbt(id) else { return };
         let stand = kind_of(e) == Some(DKind::Stand);
         if stand && (marker(e) || flag(e, "NoGravity")) {
@@ -683,6 +641,14 @@ impl Server {
         let (w, h, _) = self.living_size(e, stand);
         let on_ground = flag(e, "OnGround");
         let mut vel = nbtio::motion(e.get("Motion")).unwrap_or_default();
+        let stuck = self.deco.live.iter().find(|l| l.id == id).map_or([0.0; 3], |l| l.stuck);
+        let caught = stuck.iter().map(|c| c * c).sum::<f64>() > 1.0e-7;
+        if caught {
+            vel = [0.0; 3];
+            if !piston {
+                d = std::array::from_fn(|a| d[a] * stuck[a]);
+            }
+        }
         let b = Aabb { min: [pos[0] - w / 2.0, pos[1], pos[2] - w / 2.0], max: [pos[0] + w / 2.0, pos[1] + h, pos[2] + w / 2.0] };
         let step = if stand { 0.0 } else { f64::from(0.6f32) };
         let world = self.world_for_room(Self::room_for_object(id, pos));
@@ -703,6 +669,9 @@ impl Server {
             nbtio::set(n, "Motion", super::dbl(vel));
             nbtio::set(n, "OnGround", Nbt::Byte(i8::from(ground)));
         });
+        if caught && let Some(l) = self.deco.live.iter_mut().find(|l| l.id == id) {
+            l.stuck = [0.0; 3];
+        }
     }
 }
 

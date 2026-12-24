@@ -65,7 +65,7 @@ fn same_item(a: &Stack, b: &Stack) -> bool {
 fn can_add(s: &Server, m: &Mob, st: &Stack) -> bool {
     match &m.bm.inventory {
         None => true,
-        Some(inv) => inv.id == st.id && inv.components == st.components && inv.count < s.life.items.max_stack(inv),
+        Some(inv) => crate::items::same(inv, st) && inv.count < s.life.items.max_stack(inv),
     }
 }
 
@@ -230,7 +230,7 @@ fn throw_stack(s: &mut Server, m: &Mob, st: Stack, target: [f64; 3], vel: [f64; 
     let v = [n[0] * vel[0], n[1] * vel[1], n[2] * vel[2]];
     let pos = [m.pos()[0], m.eye_y() - f64::from(hand), m.pos()[2]];
     s.spawn_item(pos, v, st, 10);
-    s.set_last_thrower(Ent::Mob(m.id)); // W8c: thrower
+    s.set_last_thrower(m.uuid); // W8c: thrower
 }
 
 // ---------- Flight ----------
@@ -337,7 +337,7 @@ pub fn fly_move_control(m: &mut Mob) {
         let speed = if m.on_ground {
             (m.move_ctl.speed_mod * m.movement_speed()) as f32
         } else {
-            (m.move_ctl.speed_mod * f64::from(0.1f32)) as f32
+            (m.move_ctl.speed_mod * crate::attrs::flying_speed(m)) as f32
         };
         m.speed = speed;
         m.zza = speed;
@@ -535,6 +535,8 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
     let held = s.slots[slot].clone();
     if m.bm.dancing && s.item_tag(item, "minecraft:duplicates_allays") && m.bm.dup_cooldown == 0 {
         let mut a = s.new_mob(super::super::species::Kind::Allay, m.pos(), 0.0);
+        // Placed without a yaw: it keeps the small one it was built with.
+        a.yaw = a.head_yaw;
         a.persistent = true;
         a.bm.dup_cooldown = 6000;
         m.bm.dup_cooldown = 6000;
@@ -556,7 +558,8 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         }
         return Some(true);
     }
-    if m.equipment[0].is_some() && s.slots[slot].is_none() {
+    // Only the main hand takes the item back.
+    if slot != 45 && m.equipment[0].is_some() && s.slots[slot].is_none() {
         let hand = s.mob_set_item_slot(m, 0, None);
         s.send_mob_equipment(m, &[0]);
         s.entity_sound_for_others(m.id, "minecraft:entity.allay.item_taken", 6, m.pos(), 2.0, 1.0);
@@ -569,23 +572,25 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
             b.mem.liked_player.erase();
         }
         if let Some(h) = hand {
+            // An item without room in the inventory is lost, like in the game.
             let held = s.held as usize;
             let creative = s.game_mode == 1;
-            if let Some(rest) = s.pickup_into_inventory(h, creative, held) {
-                s.drop_from_player(rest, false);
-            }
+            let _ = s.pickup_into_inventory(h, creative, held);
         }
         return Some(true);
     }
     None
 }
 
-/// Death: inventory and held item dropped.
+/// Death: inventory and held item dropped (not one cursed with vanishing: an enchantment that
+/// prevents equipment drops).
 pub fn drop_inventory(s: &mut Server, m: &mut Mob) {
     if let Some(inv) = m.bm.inventory.take() {
         super::armadillo::spawn_at_location(s, m, inv);
     }
-    if let Some(h) = m.equipment[0].clone() {
+    if let Some(h) = m.equipment[0].clone()
+        && !s.ench_has(&h, "minecraft:prevent_equipment_drop")
+    {
         super::armadillo::spawn_at_location(s, m, h);
         s.mob_set_item_slot(m, 0, None);
     }

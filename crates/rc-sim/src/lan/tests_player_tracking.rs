@@ -266,7 +266,7 @@ fn a_low_ceiling_forces_a_crouch_then_a_crawl() {
     assert!(run(&mut t, &format!("setblock 0 {} 0 minecraft:stone", FLOOR + 2)));
     t.s.update_player_pose();
     assert_eq!(t.s.player_pose(), PlayerPose::Swimming);
-    assert_eq!(t.s.player_dims().1, 0.6);
+    assert_eq!(t.s.player_dims().1, f64::from(0.6f32));
     t.s.lan_tick();
     assert_eq!(last_value(&guest_told(&t, &g, host), 6), Some(Meta::Pose(3)));
     // A spectator is never forced.
@@ -325,7 +325,9 @@ fn a_player_asleep_under_glass_stays_asleep() {
 #[test]
 fn a_shulker_overhead_forces_a_crouch() {
     let mut t = open("shulker-ceiling");
-    let shulker = t.s.new_mob(crate::mobs::species::Kind::Shulker, [0.5, f64::from(FLOOR) + 2.5, 0.5], 0.0);
+    let mut shulker = t.s.new_mob(crate::mobs::species::Kind::Shulker, [0.5, f64::from(FLOOR) + 3.0, 0.5], 0.0);
+    shulker.mount.vehicle = Some(i32::MAX); // riding, the only time a shulker is off the grid
+    shulker.set_pos([0.5, f64::from(FLOOR) + 2.5, 0.5]);
     t.s.add_mob(shulker);
     t.s.update_player_pose();
     assert_eq!(t.s.player_pose(), PlayerPose::Crouching, "the shulker's box is the ceiling");
@@ -552,7 +554,8 @@ fn the_pose_boxes_follow_the_players_scale() {
     t.s.update_player_pose();
     assert_eq!(t.s.player_pose(), PlayerPose::Standing, "half size: room to stand under one block");
     let b = t.s.player_aabb();
-    assert!((b.max[1] - b.min[1] - 0.9).abs() < 1e-9 && (b.max[0] - b.min[0] - 0.3).abs() < 1e-9, "{b:?}");
+    let (w, h) = (f64::from(0.6f32 * 0.5), f64::from(1.8f32 * 0.5));
+    assert!((b.max[1] - b.min[1] - h).abs() < 1e-9 && (b.max[0] - b.min[0] - w).abs() < 1e-9, "{b:?}");
 
     assert!(run(&mut t, &format!("fill -1 {0} -1 1 {0} 1 minecraft:air", FLOOR + 2)));
     assert!(run(&mut t, &format!("fill -1 {0} -1 1 {0} 1 minecraft:stone", FLOOR + 4)));
@@ -605,11 +608,9 @@ fn a_removed_host_leaves_the_guests_world_as_it_was() {
     assert!(!added.contains(&orb) && !added.contains(&item), "nothing announced again to the guest: {added:?}");
 }
 
-/// A host removed while no guest stands in its world keeps its view, the area whose world events
-/// reach the guests: a guest joining before the host respawns is told about a mob summoned near
-/// it and about a block change. Fails on the code before (the view kept only with a guest
-/// present at the removal: emptied here, so the guest saw no mob and no block change until the
-/// host respawned).
+/// A host removed while no guest stands in its world holds no chunk any more, and a guest joining
+/// before it respawns is still told, by the guest's own view, about a mob summoned near it and
+/// about a block change.
 #[test]
 fn a_guest_joining_while_the_host_is_removed_sees_the_world_move() {
     let mut t = open("removed-host-late-guest");

@@ -215,103 +215,6 @@ fn refused_in_host(c: char) -> bool {
     c <= ' ' || REFUSED.contains(c)
 }
 
-/// Server link URL the game keeps (`protocol-supplements.md`, `server_links`). Unlike a pack URL,
-/// the whole text must be a strict generic URI (RFC 2396, bracketed IPv6 hosts), with nothing
-/// trimmed or skipped, and its scheme `http` or `https` in any case. Verdicts measured on the
-/// game's Java runtime (see the tests).
-fn valid_link(url: &str) -> bool {
-    let Some(colon) = url.find([':', '/', '?', '#']).filter(|&i| url.as_bytes()[i] == b':') else { return false };
-    let scheme = &url[..colon];
-    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-        return false;
-    }
-    let (body, fragment) = url[colon + 1..].split_once('#').map_or((&url[colon + 1..], None), |(b, f)| (b, Some(f)));
-    if fragment.is_some_and(|f| !uri_chars(f, URIC)) {
-        return false;
-    }
-    if !body.starts_with('/') {
-        // Opaque form (`http:x`): anything legal, but not nothing.
-        return !body.is_empty() && uri_chars(body, URIC);
-    }
-    let (before_query, query) = body.split_once('?').map_or((body, None), |(b, q)| (b, Some(q)));
-    if query.is_some_and(|q| !uri_chars(q, URIC)) {
-        return false;
-    }
-    let path = match before_query.strip_prefix("//") {
-        Some(after) => {
-            let (authority, path) = after.split_at(after.find('/').unwrap_or(after.len()));
-            if authority.is_empty() {
-                // An empty authority needs something after it: `http://` alone is refused.
-                if path.is_empty() && query.is_none() && fragment.is_none() {
-                    return false;
-                }
-            } else if !valid_link_authority(authority) {
-                return false;
-            }
-            path
-        }
-        None => before_query,
-    };
-    uri_chars(path, PATH)
-}
-
-/// Authority of a server link: any registry name, otherwise a server form whose host is a
-/// bracketed IPv6 literal (the only shape a registry name cannot cover).
-fn valid_link_authority(authority: &str) -> bool {
-    if uri_chars(authority, REG_NAME) {
-        return true;
-    }
-    let host_port = match authority.split_once('@') {
-        Some((user, host_port)) if uri_chars(user, USERINFO) => host_port,
-        Some(_) => return false,
-        None => authority,
-    };
-    let Some((literal, after)) = host_port.strip_prefix('[').and_then(|inside| inside.split_once(']')) else {
-        return false;
-    };
-    let address = match literal.split_once('%') {
-        Some((address, zone)) => {
-            if zone.is_empty() || !zone.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.') {
-                return false;
-            }
-            address
-        }
-        None => literal,
-    };
-    let port_ok = match after.strip_prefix(':') {
-        Some(port) => port.is_empty() || (port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<i32>().is_ok()),
-        None => after.is_empty(),
-    };
-    // Approximation: the game also takes zero-padded parts in an IPv4 tail (`::ffff:01.2.3.4`).
-    port_ok && address.parse::<std::net::Ipv6Addr>().is_ok()
-}
-
-/// ASCII punctuation allowed, beside letters and digits, in each part of a server link.
-const URIC: &str = "-_.!~*'();/?:@&=+$,[]";
-const PATH: &str = "-_.!~*'():@&=+$,;/";
-const USERINFO: &str = "-_.!~*'();:&=+$,";
-const REG_NAME: &str = "-_.!~*'()$,;:@&=+";
-
-/// Every character of `s` is a letter, a digit, one of `extra`, a `%` escape with two hex digits,
-/// or a visible non-ASCII character (neither a control nor a Unicode space).
-fn uri_chars(s: &str, extra: &str) -> bool {
-    let mut chars = s.chars();
-    while let Some(c) = chars.next() {
-        let ok = match c {
-            '%' => {
-                chars.next().is_some_and(|h| h.is_ascii_hexdigit())
-                    && chars.next().is_some_and(|h| h.is_ascii_hexdigit())
-            }
-            c if c.is_ascii() => c.is_ascii_alphanumeric() || extra.contains(c),
-            c => !c.is_control() && !c.is_whitespace(),
-        };
-        if !ok {
-            return false;
-        }
-    }
-    true
-}
-
 fn read_text(r: &mut Reader<'_>) -> rc_proto::Result<Component> {
     Ok(rc_proto::nbt::read(r)?.as_ref().and_then(rc_text::from_nbt).unwrap_or_else(|| Component::text("")))
 }
@@ -327,7 +230,8 @@ fn read_links(r: &mut Reader<'_>) -> rc_proto::Result<Vec<ServerLink>> {
             (None, Some(read_text(r)?))
         };
         let url = str_owned(r, 32767)?;
-        if valid_link(&url) {
+        // Unlike a pack URL, the whole text must be a strict address, nothing trimmed or skipped.
+        if rc_text::valid_url(&url) {
             out.push(ServerLink { kind, label, url });
         } else {
             eprintln!("server link ignored (scheme): {url}");
@@ -606,107 +510,18 @@ mod tests {
         assert_eq!((id, url.as_str(), required), (7, "https://h/p.zip", true));
     }
 
-    /// Server links are checked strictly, unlike pack URLs: verdicts of the game's own check,
-    /// measured on its Java runtime for every string below.
+    /// A server link whose address is not a strict one is dropped (unlike a pack's, whose spaces are
+    /// trimmed), the others kept; the rules themselves are `rc_text::valid_url`'s, tested there.
     #[test]
-    fn server_link_urls() {
-        let accepted = [
-            "http://x:99999/",
-            "HTTP://x",
-            "http://a.b/p.zip",
-            "https://x",
-            "Http://x/p?q#f",
-            "http://x:80/p",
-            "http://x/p;a=b,c$d",
-            "http:x",
-            "http:?x",
-            "http:/x",
-            "http:///p.zip",
-            "http://?pack.zip",
-            "http://#f",
-            "http://?",
-            "http://x#[f]",
-            "http://x?[a]",
-            "http://x?a?b",
-            "http://x/a%20b",
-            "http://%41/",
-            "http://\u{e9}\u{e9}/",
-            "http://x/\u{e9}",
-            "http://x\u{ff1f}",
-            "http://x/\u{1f600}",
-            "http://a@b@c/",
-            "http://x:/",
-            "http://x:abc/",
-            "http://x:-1/",
-            "http://-x-/",
-            "http://[::1]/",
-            "http://[::1]:80/",
-            "http://u@[::1]/",
-            "http://u%41@[::1]/",
-            "http://\u{e9}@[::1]/",
-            "http://[fe80::1%eth0]/",
-            "http://[fe80::1%e_t.h]/",
-            "http://[::1%25]/",
-            "http://[::ffff:1.2.3.4]/",
-            "http://[::1]:/",
-            "http://[::1]:99999/",
-            "http://[1:2:3:4:5:6:7:8]/",
-            "http://[1:2:3:4:5:6::8]/",
-        ];
-        for url in accepted {
-            assert!(valid_link(url), "{url:?} refused");
+    fn server_links_keep_the_strict_addresses() {
+        let mut body = Vec::new();
+        write_varint(&mut body, 3);
+        for url in ["https://x", " http://x ", "http://[::1]:80/"] {
+            true.encode(&mut body);
+            write_varint(&mut body, 0);
+            rc_proto::write_str(&mut body, url);
         }
-        let refused = [
-            "http://",
-            " http://x ",
-            "url:http://x",
-            "http://a b@h/",
-            "http:////a b",
-            "http://h?a b",
-            "ftp://x",
-            "whatever",
-            "1http://x",
-            "h-t+t.p://x",
-            "https:",
-            "http:#f",
-            "http://x#a#b",
-            "http://x/[a]",
-            "http://x/%zz",
-            "http://x/%",
-            "http://a%zz/",
-            "http://x/\u{a0}",
-            "http://x/\u{85}",
-            "http://\u{3000}/",
-            "http://x\u{2028}",
-            "http://a|b/",
-            "http://a\\b/",
-            "http://a\"b/",
-            "http://a^b/",
-            "http://a`b/",
-            "http://a{b/",
-            "http://x\0y",
-            "http://[fe80::1%e-t]/",
-            "http://[::1%]/",
-            "http://[%eth0]/",
-            "http://[::1]x/",
-            "http://[::1",
-            "http://[]/",
-            "http://[1.2.3.4]/",
-            "http://[::1]:-1/",
-            "http://[::1]:+80/",
-            "http://[::1]:99999999999/",
-            "http://[::1]@h/",
-            "http://x[/",
-            "http://x]/",
-            "http://a[::1]/",
-            "http://u%zz@[::1]/",
-            "http://[1:2:3:4:5:6:7::8]/",
-            "http://[12345::1]/",
-            "http://[::1]]/",
-            "http://[g::1]/",
-        ];
-        for url in refused {
-            assert!(!valid_link(url), "{url:?} accepted");
-        }
+        let links = read_links(&mut Reader::new(&body)).expect("links");
+        assert_eq!(links.iter().map(|l| l.url.as_str()).collect::<Vec<_>>(), ["https://x", "http://[::1]:80/"]);
     }
 }

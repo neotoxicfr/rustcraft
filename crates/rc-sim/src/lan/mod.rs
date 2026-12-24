@@ -12,8 +12,10 @@ mod bench_player_tracking; // pose of the tick, own entity data, tracking pass b
 pub mod conn;
 pub mod ctx;
 pub mod encode;
+pub(crate) mod player_message;
 pub(crate) mod entity_data;
 pub mod recipes;
+pub mod rights;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -25,6 +27,8 @@ mod tests_command_relay;
 #[cfg(test)]
 mod tests_dimensions; // players of different worlds: presence, cracks, tracking and world events
 #[cfg(test)]
+mod tests_ecarts_m24; // a chunk read late reaches every player of its world
+#[cfg(test)]
 mod tests_commands_reach_guests; // selectors, player commands, whispers, bars, chat tags, arrival scoreboard
 #[cfg(test)]
 mod tests_shared_vehicles; // host and guest on one camel, in one boat: an entry and a seat each
@@ -34,6 +38,8 @@ mod tests_player_attackers; // a player as another player's attacker: `damage â€
 mod tests_guest_worlds; // guests in their own worlds: portals, respawn, commands, worlds ticked
 #[cfg(test)]
 mod tests_basic_commands;
+#[cfg(test)]
+pub(crate) mod tests_ecarts_m09; // what each player is told by its own view: blocks, light, tracked entities
 #[cfg(test)]
 mod tests_guest_play; // a guest's pickups, bobber and mobs tracked around it
 #[cfg(test)]
@@ -59,6 +65,34 @@ mod tests_sounds_for_others;
 #[cfg(test)]
 mod tests_waypoints;
 #[cfg(test)]
+mod tests_ecarts_m23; // frames read with their chunk as a guest arrives
+#[cfg(test)]
+mod tests_ecarts_m26; // steps of the improved minecarts
+#[cfg(test)]
+mod tests_ecarts_m27; // vehicles pushed and boarded by a guest
+#[cfg(test)]
+mod tests_ecarts_m28; // a guest's tamed animals
+#[cfg(test)]
+mod tests_ecarts_m39; // a respawn at once: what the player no longer sees
+#[cfg(test)]
+mod tests_ecarts_m40;
+#[cfg(test)]
+mod tests_ecarts_m43; // the player hurt named to a criterion
+#[cfg(test)]
+mod tests_ecarts_m41; // the messages of the players as the guests read and hear them
+#[cfg(test)]
+mod tests_ecarts_m12; // thorns, fire and credits between players
+#[cfg(test)]
+mod tests_ecarts_m14; // the arm swing of a player as the others see it
+#[cfg(test)]
+mod tests_ecarts_m11; // a guest saved asleep
+#[cfg(test)]
+mod tests_ecarts_m05; // a guest on a mount that takes a portal
+#[cfg(test)]
+mod tests_ecarts_m16; // riders and vehicles of every kind with a guest: tracking, portals, pushes
+#[cfg(test)]
+mod tests_ecarts_m10; // rights and modes, arrivals and departures, waypoints of every world
+#[cfg(test)]
 mod tests_world_events_reach_guests; // spawners, fight and raid bars, roar, summons, projectile owners
 
 use hashbrown::{HashMap, HashSet};
@@ -74,19 +108,6 @@ use smallvec::SmallVec;
 
 use crate::player::Stack;
 use crate::server::Server;
-
-/// Opening request coming from the client (world options).
-#[derive(Debug, Clone)]
-pub struct Publish {
-    /// Open (`false`: close to the local network).
-    pub open: bool,
-    /// Wanted port (0: free port chosen by the system).
-    pub port: u16,
-    /// Commands allowed to the guests.
-    pub guest_commands: bool,
-    /// Mode imposed on the guests (`None`: the one from their file or the world).
-    pub force_mode: Option<i32>,
-}
 
 /// Connected guest.
 pub struct Guest {
@@ -166,6 +187,10 @@ pub struct GuestNet {
     pub pending: Option<i64>,
     /// The player's choice to appear in server lists.
     pub allow_listing: bool,
+    /// World where the guest arrived and the chunks around it whose entities were not read yet.
+    pub arrival: (String, Vec<(i32, i32)>),
+    /// A position received since the end of its client's last tick: it sends one per tick at most.
+    pub position_this_client_tick: bool,
 }
 
 /// Player-list actions on a player's arrival (like those of the host, `join`).
@@ -251,9 +276,32 @@ impl Audience {
         Audience { host: false, guests: 1u32.checked_shl(seat as u32).unwrap_or(0) }
     }
 
-    /// The players paired with a tracked mob.
-    pub(crate) fn observers_of(t: &crate::mobs::track::Tracker) -> Audience {
-        Audience { host: t.seen(), guests: u32::from(t.guests()) }
+    /// The players holding a tracked entity.
+    pub(crate) fn of(held: crate::mobs::track::Observers) -> Audience {
+        Audience { host: held.host(), guests: u32::from(held.guests()) }
+    }
+
+    /// Its players one by one, the host first.
+    pub(crate) fn each(self) -> impl Iterator<Item = Audience> {
+        let guests = (0..GUEST_SEATS).map(Audience::guest).filter(move |one| self.guests & one.guests != 0);
+        self.host.then_some(Audience::HOST).into_iter().chain(guests)
+    }
+
+    pub(crate) fn and(self, other: Audience) -> Audience {
+        Audience { host: self.host && other.host, guests: self.guests & other.guests }
+    }
+
+    pub(crate) fn or(self, other: Audience) -> Audience {
+        Audience { host: self.host || other.host, guests: self.guests | other.guests }
+    }
+
+    pub(crate) fn without(self, other: Audience) -> Audience {
+        Audience { host: self.host && !other.host, guests: self.guests & !other.guests }
+    }
+
+    /// Nobody: nothing is to be sent.
+    pub(crate) fn is_empty(self) -> bool {
+        !self.host && self.guests == 0
     }
 }
 
@@ -268,8 +316,6 @@ pub struct Lan {
     pub guests: Vec<Guest>,
     /// Guest whose state is installed (`None`: the host).
     pub active: Option<usize>,
-    pub guest_op: u8,
-    pub force_mode: Option<i32>,
     /// Last broadcast position of each player (entity id).
     seen: HashMap<i32, Placed>,
     /// Last broadcast equipment of each player.
@@ -340,12 +386,8 @@ fn is_world(sv: &Server, e: &Event) -> bool {
         // Rain, thunder; immediate respawn and limited crafting (world rules, to everyone).
         Event::GameEvent { kind, .. } => matches!(kind, 1 | 2 | 7 | 8 | 11 | 12),
         Event::Attributes { entity, .. } => *entity != sv.player_id,
-        // Players' messages (secure for the host's own client, not secure, disguised) reach
-        // everyone, like the game's broadcast of a chat message.
-        Event::Chat { component, tag } => {
-            matches!(tag, ChatTag::Secure | ChatTag::NotSecure | ChatTag::Modified | ChatTag::Disguised)
-                || world_key(component)
-        }
+        // The messages of the players take their own way (`player_message.rs`).
+        Event::Chat { component, .. } => world_key(component),
         _ => false,
     }
 }
@@ -357,18 +399,17 @@ fn world_key(c: &rc_text::Component) -> bool {
             key.starts_with("multiplayer.player.")
                 || key.starts_with("chat.type.advancement.")
                 || key.starts_with("death.")
-                || key == "chat.type.announcement"
-                || key == "chat.type.emote"
         }
         _ => false,
     }
 }
 
 /// Body of the `commands` packet of permission level `op`, as the extractor wrote it: the bytes the
-/// level keeps (`RUSTCRAFT_OPT_CMDPACKETBYTES`), or else a copy read from the file.
+/// level keeps (`RUSTCRAFT_OPT_CMDPACKETBYTES`, or a world without the speed rule of the improved
+/// minecarts: the file has it), or else a copy read from the file.
 pub(crate) fn commands_body(sv: &Server, op: u8) -> Option<Arc<[u8]>> {
     let level = usize::from(op.min(4));
-    if crate::commands::packet_kept_as_bytes() {
+    if crate::commands::packet_kept_as_bytes() || !sv.minecart_improvements {
         return sv.cmd.levels.get(level).map(|l| Arc::clone(l.packet_bytes()));
     }
     if let Some(l) = &sv.lan {
@@ -518,6 +559,16 @@ impl Server {
         r
     }
 
+    /// Whether the events sent now go to players chosen by the caller ([`Server::to_audience`]).
+    pub(crate) fn audience_chosen(&self) -> bool {
+        self.lan.as_ref().is_some_and(|l| l.audience.get().is_some())
+    }
+
+    /// The players chosen by the caller for the events sent now; `None`: every player concerned.
+    pub(crate) fn chosen_audience(&self) -> Option<Audience> {
+        self.lan.as_ref().and_then(|l| l.audience.get())
+    }
+
     /// Event to the players who see the current player (paired with it at the last tracking
     /// pass), not to the current player itself: what the game sends to the trackers of an entity.
     pub(crate) fn send_to_observers_of_current_player(&self, e: Event) {
@@ -621,8 +672,9 @@ impl Server {
         seats
     }
 
-    /// Opening to the local network (`publish`): listening, announcement; returns the port.
-    pub(crate) fn lan_publish(&mut self, req: &Publish) -> Result<u16, String> {
+    /// Opening to the local network: listening, announcement; returns the port (`port` 0: a free
+    /// one chosen by the system). The guests' rights are the session's (`rights.rs`).
+    pub(crate) fn lan_publish(&mut self, port: u16) -> Result<u16, String> {
         if self.lan.is_some() {
             return Err("already open".into());
         }
@@ -652,7 +704,7 @@ impl Server {
             auth::VERIFY.store(false, Ordering::Relaxed);
         }
         let (tx, rx) = crossbeam_channel::unbounded();
-        let port = conn::listen(req.port, shared.clone(), tx).map_err(|e| e.to_string())?;
+        let port = conn::listen(port, shared.clone(), tx).map_err(|e| e.to_string())?;
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         announce::start(motd, port, stop.clone());
         let commands = if crate::commands::packet_kept_as_bytes() {
@@ -666,8 +718,6 @@ impl Server {
             joined: rx,
             guests: Vec::new(),
             active: None,
-            guest_op: guest_level(self.level.allow_commands, req.guest_commands),
-            force_mode: req.force_mode,
             seen: HashMap::new(),
             equip: HashMap::new(),
             pairs: HashSet::new(),
@@ -838,7 +888,11 @@ impl Server {
             new.push(j);
         }
         for j in new {
+            // Everything of its arrival goes out in one piece.
+            let out = j.out.clone();
+            let _ = out.send(conn::MARK);
             self.lan_join(j);
+            let _ = out.send(conn::MARK);
         }
         let n = self.lan.as_ref().map_or(0, |l| l.guests.len());
         for i in 0..n {
@@ -880,6 +934,13 @@ impl Server {
         }
     }
 
+    /// Start, then end, of what one tick sends the guests ([`conn::MARK`]).
+    pub(crate) fn lan_tick_mark(&self) {
+        for g in self.lan.iter().flat_map(|l| &l.guests) {
+            let _ = g.out.send(conn::MARK);
+        }
+    }
+
     /// Packet from a client (host or current guest).
     pub(crate) fn dispatch_packet(&mut self, p: &[u8]) {
         if self.progress_packet(p) || self.life_packet(p) || self.mobs_packet(p) || self.commands_packet(p) {
@@ -891,7 +952,7 @@ impl Server {
         }
     }
 
-    fn lan_join(&mut self, j: conn::Joined) {
+    pub(crate) fn lan_join(&mut self, j: conn::Joined) {
         // Same profile already in game: the game kicks the old connection, then lets the
         // new one in.
         if let Some(old) = self.lan.as_ref().and_then(|l| l.guests.iter().position(|g| g.uuid == j.uuid)) {
@@ -899,16 +960,33 @@ impl Server {
             self.lan_leave(old);
         }
         if self.lan.as_ref().is_some_and(|l| l.guests.len() >= GUEST_SEATS) {
-            self.refuse_guest_beyond_seats(&j);
+            // The login's own check reads the player count before the players still in configuration
+            // are counted, so two guests arriving together can both pass it; the game would then
+            // take a ninth player, but the tracking has seven guest seats (`GUEST_SEATS`), and a
+            // guest without a seat would see no mob at all.
+            eprintln!("lan: {} refused, every guest seat is taken", j.name);
+            self.refuse_guest(&j, rc_text::Component::translate("multiplayer.disconnect.server_full", Vec::new()));
             return;
         }
-        let (op, force) =self.lan.as_ref().map_or((0, None), |l| (l.guest_op, l.force_mode));
+        let (op, imposed) = (self.level_of_seat(Some(0)), self.mode_imposed_on_arrival());
         // Requested view capped by the server's (the host's).
         let req_view = i32::from(j.info.view_distance);
         let view = req_view.clamp(2, self.lan_server_view());
         self.await_left_save(Some(j.uuid));
-        let mut ctx = self.new_player_ctx(&j.name, j.uuid, view, op, force);
+        let mut ctx = match self.new_player_ctx(&j.name, j.uuid, view, op, imposed) {
+            Ok(ctx) => ctx,
+            Err(e) => {
+                eprintln!("lan: {} refused, {e}", j.name);
+                self.refuse_guest(&j, e.told());
+                return;
+            }
+        };
         ctx.model = (j.info.skin_parts, j.info.main_hand);
+        // Saved asleep: the bed is freed in its world, seen by the players already in the game.
+        if let Some(bed) = ctx.vit.sleeping.take() {
+            ctx.vit.sleep_timer = 0;
+            self.in_world(&ctx.client_world, |sv| sv.free_bed_of_saved_sleeper(bed, ctx.pos, ctx.yaw));
+        }
         let id = ctx.player_id;
         let ctx_pos = ctx.pos;
         let Some(l) = &mut self.lan else { return };
@@ -940,6 +1018,7 @@ impl Server {
         eprintln!("lan: {} joined the game (entity {id})", j.name);
         // Guest enters the game: like the host, then the other players and entities.
         self.as_guest(i, |sv| {
+            sv.note_arrival();
             sv.join_player();
             sv.lan_show_others();
         });
@@ -951,6 +1030,34 @@ impl Server {
         self.lan_announce_player(i);
         // One more player in its world: that world's sleepers list refreshed.
         self.as_guest(i, Server::update_sleeping_list);
+    }
+
+    /// The installed guest arrives: the game reads the chunks around it (7 Ã— 7) before it is in the
+    /// world, so it hears nothing of their reading. Ours come in the next ticks: remembered here
+    /// until each one is read.
+    fn note_arrival(&mut self) {
+        let (x, z) = self.chunk_pos();
+        let around = (x - 3..=x + 3).flat_map(|x| (z - 3..=z + 3).map(move |z| (x, z)));
+        let unread = around.filter(|p| !self.deco.adopted.contains(p)).collect();
+        let world = self.dim.name.clone();
+        if let Some(g) = self.lan.as_mut().and_then(|l| l.active.and_then(|i| l.guests.get_mut(i))) {
+            g.net.arrival = (world, unread);
+        }
+    }
+
+    /// Whether chunk `p` of this world is one player `seat` (`None`: the host) waits for to arrive.
+    pub(crate) fn arrives_with_chunk(&self, seat: Option<usize>, p: (i32, i32)) -> bool {
+        let guest = self.lan.as_ref().and_then(|l| l.guests.get(seat?));
+        guest.is_some_and(|g| g.net.arrival.0 == self.dim.name && g.net.arrival.1.contains(&p))
+    }
+
+    /// The entities of chunk `p` of this world are read: no arrival waits for it any more.
+    pub(crate) fn arrival_chunk_read(&mut self, p: (i32, i32)) {
+        for g in self.lan.iter_mut().flat_map(|l| &mut l.guests) {
+            if g.net.arrival.0 == self.dim.name {
+                g.net.arrival.1.retain(|q| *q != p);
+            }
+        }
     }
 
     /// A profile back while the save of its departure may still be queued on the write thread
@@ -967,20 +1074,17 @@ impl Server {
         }
         l.left_saves.clear();
         if let Some(w) = self.writer.take() {
+            // Like the closing save: what this thread could not write goes away with it.
+            let failed = w.failed.clone();
             w.finish();
+            self.tell_storage_failures(failed.take());
         }
     }
 
-    /// Every guest seat is taken: the newcomer is told the server is full. The login's own check
-    /// reads the player count before the players still in configuration are counted, so two
-    /// guests arriving together can both pass it; the game would then take a ninth player, but
-    /// the tracking has seven guest seats (`GUEST_SEATS`), and a guest without a seat would see no
-    /// mob at all.
-    fn refuse_guest_beyond_seats(&self, j: &conn::Joined) {
-        eprintln!("lan: {} refused, every guest seat is taken", j.name);
-        let full = rc_text::Component::translate("multiplayer.disconnect.server_full", Vec::new());
+    /// The newcomer does not enter the game, and is told why.
+    fn refuse_guest(&self, j: &conn::Joined, why: rc_text::Component) {
         let mut out = Vec::new();
-        self.encode_event(&mut encode::EncState::default(), &Event::Kicked(Box::new(full)), &mut out);
+        self.encode_event(&mut encode::EncState::default(), &Event::Kicked(Box::new(why)), &mut out);
         for p in out {
             let _ = j.out.send(p);
         }
@@ -988,28 +1092,19 @@ impl Server {
 
     pub(crate) fn lan_leave(&mut self, i: usize) {
         let Some(name) = self.lan.as_ref().and_then(|l| l.guests.get(i)).map(|g| g.name.clone()) else { return };
+        // Told first, before anything of the player goes away.
+        let shown = self.as_guest(i, |sv| sv.player_display_name());
+        let mut left = rc_text::Component::translate("multiplayer.player.left", vec![rc_text::Arg::Component(shown)]);
+        left.style.color = Some(0xFFFF55);
+        let _ = self.send(Event::Chat { component: Box::new(left), tag: ChatTag::System });
         // Forced wake-up of the sleeper (bed freed, list refreshed after the removal), save of the
         // player, then removal for the others.
         let left = self.as_guest(i, |sv| {
             sv.stop_sleep_in_bed(true, false);
-            sv.award_custom("leave_game", 1);
-            let mut jobs = Vec::new();
-            jobs.push(crate::save::Job::Dat {
-                path: sv.pdata.path.clone(),
-                nbt: crate::nbtio::encode_root(&sv.player_nbt()),
-                backup: true,
-            });
-            sv.progress_save_jobs(&mut jobs);
-            let written = Arc::new(std::sync::atomic::AtomicU64::new(0));
-            jobs.push(crate::save::Job::Ack(written.clone(), 1));
-            let w = sv.writer.get_or_insert_with(crate::save::Writer::new);
-            w.send(jobs);
-            sv.close_menu(true);
-            // Written to their file, their vehicle and their pearls leave with them.
-            sv.unload_with_leaving_player();
-            (sv.uuid, sv.player_id, sv.player_display_name(), sv.pos, sv.dim.name.clone(), written)
+            let written = sv.write_leaving_guest();
+            (sv.uuid, sv.player_id, sv.pos, sv.dim.name.clone(), written)
         });
-        let (uuid, id, shown, pos, world, written) = left;
+        let (uuid, id, pos, world, written) = left;
         // A test run started by them keeps laying its grid around where they were.
         self.tests_player_left(uuid, pos);
         let Some(l) = &mut self.lan else { return };
@@ -1028,20 +1123,55 @@ impl Server {
         // Its entity leaves the world it stood in: the players standing there are told.
         let _ = self.in_world(&world, |s| s.send(Event::Entity(EntityEvent::Remove(vec![id]))));
         let _ = self.send(Event::PlayersRemoved(vec![uuid]));
-        let mut left = rc_text::Component::translate("multiplayer.player.left", vec![rc_text::Arg::Component(shown)]);
-        left.style.color = Some(0xFFFF55);
-        let _ = self.send(Event::Chat { component: Box::new(left), tag: ChatTag::System });
         // One player less in the world it stood in: that world's sleepers list refreshed.
         self.in_world(&world, Server::update_sleeping_list);
+        self.generation_follows_players_left_in(&world);
         eprintln!("lan: {name} left the game");
     }
 
-    /// Guest seat `seat` freed: the mobs of every world forget that guest, and the guests seated
-    /// above it move down one seat in their tracking.
+    /// The installed guest leaves the game: counted, written to its file, then its vehicle and its
+    /// pearls leave with it. Returns the number that becomes 1 once the file is written.
+    fn write_leaving_guest(&mut self) -> Arc<std::sync::atomic::AtomicU64> {
+        self.maps_forget_player();
+        self.award_custom("leave_game", 1);
+        let mut jobs = vec![crate::save::Job::Dat {
+            path: self.pdata.path.clone(),
+            nbt: crate::nbtio::encode_root(&self.player_nbt()),
+            backup: true,
+        }];
+        self.progress_save_jobs(&mut jobs);
+        let written = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        jobs.push(crate::save::Job::Ack(written.clone(), 1));
+        self.writer.get_or_insert_with(crate::save::Writer::new).send(jobs);
+        self.close_menu(true);
+        self.unload_with_leaving_player();
+        written
+    }
+
+    /// The host closes the world: the guests in game leave first, in their order. Unlike one who
+    /// leaves by itself, a guest in bed stays there: its file keeps the bed, freed when it is back.
+    pub(crate) fn lan_leave_at_closing(&mut self) {
+        while let Some(i) = self.lan.as_ref().and_then(|l| l.guests.iter().position(|g| g.joined)) {
+            self.as_guest(i, |sv| sv.write_leaving_guest());
+            if let Some(l) = &mut self.lan {
+                l.guests.remove(i);
+            }
+            self.mobs_forget_guest_seat(i);
+        }
+    }
+
+    /// Guest seat `seat` freed: the entities of every world forget that guest, and the guests
+    /// seated above it move down one seat in their tracking.
     fn mobs_forget_guest_seat(&mut self, seat: usize) {
         let parked = self.dims.parked.iter_mut().flat_map(|w| w.mobs.list.iter_mut());
         for m in parked.chain(self.mobs.list.iter_mut()) {
             m.track.guest_seat_freed(seat);
+        }
+        for held in self.dims.parked.iter_mut().flat_map(|w| w.observers_by_distance()) {
+            held.guest_seat_freed(seat);
+        }
+        for (_, held) in self.held_by_distance() {
+            held.guest_seat_freed(seat);
         }
     }
 
@@ -1079,29 +1209,9 @@ impl Server {
         // Player entities: added by their tracking (`lan_broadcast_players`); mobs by theirs
         // (`update_mob_observers`), once the guest's chunks have reached it.
         self.send_personal(Event::PlayerInfo(InfoUpdate { actions: INFO_ADD, entries }));
-        // Items (broadcast afterwards to everyone).
-        let drops: Vec<(i32, [f64; 3], Stack)> =
-            self.life.drops.iter().map(|d| (d.id, d.pos, d.stack.clone())).collect();
-        let item_kind = self.entity_kind_id("minecraft:item");
-        for (id, pos, st) in drops {
-            let add = rc_proto_v777::entity::AddEntity {
-                id,
-                uuid: 0x5332_0000_0000_0000_0000_0000_0000_0000 | id as u32 as u128,
-                kind: item_kind,
-                pos,
-                velocity: [0.0; 3],
-                pitch: 0.0,
-                yaw: 0.0,
-                head_yaw: 0.0,
-                data: 0,
-            };
-            self.send_personal(Event::Entity(EntityEvent::Add(Box::new(add))));
-            let net = self.net(Some(&st));
-            self.send_personal(Event::Entity(EntityEvent::Data {
-                id,
-                values: vec![(8, rc_proto_v777::entity::Meta::Item(net))],
-            }));
-        }
+        // Items and orbs (broadcast afterwards to everyone), as the other clients know them.
+        self.reannounce_items_to_current_client();
+        self.reannounce_orbs();
     }
 
     /// On the others' side (host included): player `i` listed and visible.
@@ -1235,9 +1345,15 @@ impl Server {
         seat.and_then(|g| g.ctx.as_mut()).is_some_and(|c| std::mem::take(&mut c.world_part_ticked))
     }
 
-    /// The other players standing in the world the server works in: their state.
+    /// The other players standing in the world the server works in: their state. One removed from
+    /// the world after its death stands nowhere until it respawns.
     pub(crate) fn lan_others_here(&self) -> impl Iterator<Item = &ctx::PlayerCtx> {
-        self.lan_others().filter(|c| self.stands_here(&c.client_world))
+        self.lan_others().filter(|c| self.stands_here(&c.client_world) && !c.vit.removed_after_death())
+    }
+
+    /// The same for the current player: it stands in the world the server works in.
+    pub(crate) fn player_present_here(&self) -> bool {
+        self.player_stands_here() && !self.life.vit.removed_after_death()
     }
 
     /// The joined guests standing in the world the server works in, with their seat: only they
@@ -1330,7 +1446,7 @@ impl Server {
     }
 
     /// Event to everyone except guest `skip` (host included).
-    fn send_others(&self, skip: usize, e: Event) {
+    pub(crate) fn send_others(&self, skip: usize, e: Event) {
         let Some(l) = &self.lan else { return };
         let mut out = Vec::new();
         self.encode_event(&mut encode::EncState::default(), &e, &mut out);
@@ -1477,6 +1593,7 @@ impl Server {
         }
         self.update_tracking();
         self.send_chunks();
+        self.load_zone();
         // Speed check: new starting point and packet count of the next tick.
         let pos = self.pos;
         if let Some(g) = self.lan.as_mut().and_then(|l| l.active.and_then(|i| l.guests.get_mut(i))) {
@@ -1493,9 +1610,14 @@ impl Server {
         self.proj_restore_pearls();
         self.tick_mining();
         self.demo_tick();
+        self.life.vit.warden_tracker.tick(); // F14
         self.player_world_rest();
         self.vitals_tick();
+        self.player_velocity_tick();
         self.mobs_player_tick(); // S4: hand, memory, parrots, swimming, darts
+        if self.player_stands_here() {
+            self.rec_world_tick(); // Sensors and shriekers stepped on
+        }
         self.proj_player_tick(); // S8: crossbow, reloads, stuck arrows, gliding
         self.mobs_player_touch(); // S4: mount, push, slimes, pufferfish
         self.proj_player_touch(); // S8: arrows picked up
@@ -1553,7 +1675,7 @@ impl Server {
     /// every tick positions, the tick's changed data in one packet, and equipment, to the observers
     /// already paired. A player entity replaced by a respawn is removed from its observers and
     /// paired again as the new entity; as an observer, it is told every player it saw again.
-    fn lan_broadcast_players(&mut self) {
+    pub(crate) fn lan_broadcast_players(&mut self) {
         // The working buffers of the last pass, emptied, taken out while the players are borrowed:
         // a pass where nothing changes allocates nothing.
         let Some((mut pairs, mut seen)) =
@@ -1574,6 +1696,7 @@ impl Server {
         let replaced: SmallVec<[i32; 1 + GUEST_SEATS]> =
             list.iter().filter(|t| t.entity_data.borrow_mut().take_replaced()).map(|t| t.id).collect();
         let mut out: Vec<(Option<usize>, Event)> = Vec::new();
+        let blocks = self.shown_blocks(PLAYER_TRACKING);
         for v in &list {
             for t in list.iter().filter(|t| t.id != v.id) {
                 let was = l.pairs.contains(&(v.id, t.id));
@@ -1584,7 +1707,7 @@ impl Server {
                 if renewed {
                     out.push((v.who, Event::Entity(EntityEvent::Remove(vec![t.id]))));
                 }
-                if v.sees(t) {
+                if v.sees(t, blocks) {
                     pairs.insert((v.id, t.id));
                     if !was || renewed {
                         out.extend(self.pair_player(t).into_iter().map(|e| (v.who, e)));
@@ -1733,61 +1856,38 @@ impl Server {
         }
     }
 
-    /// World options request: close, (re)open, guest settings. The message
-    /// to the player is that of the game's screen (`menu.multiplayerOptions.publish.*`).
+    /// Requests of the world options screen, then the guests' network.
     pub(crate) fn lan_requests(&mut self) {
-        let req = self.publish_req.lock().ok().and_then(|mut g| g.take());
-        if let Some(req) = req {
-            // Guests receive chunks and their light as soon as the world opens.
-            self.join_light(crate::light_async::Site::Lan);
-            let port_changed = self.lan.as_ref().is_some_and(|l| req.port != 0 && req.port != l.port);
-            if self.lan.is_some() && (!req.open || port_changed) {
-                self.lan_unpublish();
-                self.publish_message(rc_text::Component::translate(
-                    "menu.multiplayerOptions.publish.stopped",
-                    Vec::new(),
-                ));
-            }
-            let op = guest_level(self.level.allow_commands, req.guest_commands);
-            if let Some(l) = &mut self.lan {
-                let changed = l.guest_op != op;
-                l.guest_op = op;
-                l.force_mode = req.force_mode;
-                if changed {
-                    self.lan_send_permissions();
-                }
-            } else if req.open {
-                let msg = match self.lan_publish(&req) {
-                    Ok(port) => rc_text::Component::translate(
-                        "menu.multiplayerOptions.publish.started.lan",
-                        vec![rc_text::Arg::Component(crate::commands::text::copy_text(&port.to_string()))],
-                    ),
-                    Err(e) => {
-                        eprintln!("lan: cannot open to the local network: {e}");
-                        rc_text::Component::translate("commands.publish.failed", Vec::new())
-                    }
-                };
-                self.publish_message(msg);
-            }
+        let asked = std::mem::take(&mut *self.world_options_req.lock().unwrap_or_else(|e| e.into_inner()));
+        for changes in &asked {
+            self.apply_world_options(changes);
         }
         if self.lan.is_some() {
             self.lan_poll();
         }
     }
 
-    /// Permissions returned to each player after a change of command access for the guests:
-    /// level event (24 + level) and command tree, host included.
-    fn lan_send_permissions(&mut self) {
-        let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: crate::lan::op_event(self.cmd.op) }));
-        self.send_commands();
-        let (n, op) = self.lan.as_ref().map_or((0, 0), |l| (l.guests.len(), l.guest_op));
-        for i in 0..n {
-            self.as_guest(i, |sv| {
-                sv.cmd.op = op;
-                let _ = sv.send(Event::Entity(EntityEvent::Event { id: sv.player_id, event: crate::lan::op_event(op) }));
-                sv.send_commands();
-            });
+    /// Local network closed, opened, or moved to another port by the world options screen, whose
+    /// messages these are.
+    pub(crate) fn change_local_network(&mut self, to: rights::Lan) {
+        // Guests receive chunks and their light as soon as the world opens.
+        self.join_light(crate::light_async::Site::Lan);
+        if self.lan.is_some() {
+            self.lan_unpublish();
+            self.publish_message(rc_text::Component::translate("menu.multiplayerOptions.publish.stopped", Vec::new()));
         }
+        let rights::Lan::Open(port) = to else { return };
+        let msg = match self.lan_publish(port) {
+            Ok(port) => rc_text::Component::translate(
+                "menu.multiplayerOptions.publish.started.lan",
+                vec![rc_text::Arg::Component(crate::commands::text::copy_text(&port.to_string()))],
+            ),
+            Err(e) => {
+                eprintln!("lan: cannot open to the local network: {e}");
+                rc_text::Component::translate("commands.publish.failed", Vec::new())
+            }
+        };
+        self.publish_message(msg);
     }
 
     fn publish_message(&self, c: rc_text::Component) {
@@ -1821,8 +1921,8 @@ impl Server {
         }
         let guest_commands = p.arg(seg, "allowCommands").is_some_and(|b| b == "true");
         let port = p.arg(seg, "port").and_then(|x| x.parse().ok()).unwrap_or(0);
-        let req = Publish { open: true, port, guest_commands, force_mode: None };
-        match self.lan_publish(&req) {
+        self.set_guest_commands(guest_commands);
+        match self.lan_publish(port) {
             Ok(port) => {
                 let c = rc_text::Component::translate(
                     "commands.publish.started.lan",
@@ -1884,7 +1984,8 @@ impl Server {
 
     /// Sending of the pending chunks of the current guest `i`, like a network connection of the
     /// game: a batch (start, nearest chunks, end with their count) capped by the rate
-    /// the client acknowledges; a chunk being generated stays pending.
+    /// the client acknowledges, the nearest among those that are there; a chunk being generated
+    /// stays pending and holds back none of the others.
     pub(crate) fn lan_send_chunks(&mut self, i: usize) {
         let Some(n) = self.lan.as_mut().and_then(|l| l.guests.get_mut(i)).map(|g| g.chunks.batch()) else { return };
         if n == 0 || self.queue.is_empty() {
@@ -1893,12 +1994,17 @@ impl Server {
         let (cx, cz) = self.chunk_pos();
         let mut q = std::mem::take(&mut self.queue);
         q.sort_by_key(|&(x, z)| (x - cx) * (x - cx) + (z - cz) * (z - cz));
-        let rest = q.split_off(n.min(q.len()));
-        self.ensure_loaded(&q);
+        // A spectator may load nothing (`spectators_generate_chunks` false): like the host's, its
+        // client only gets the chunks already there.
+        let loads = self.loads_chunks();
+        if loads {
+            self.ensure_loaded(&q[..n.min(q.len())]);
+        }
+        self.wake_chunks();
         let mut chunks = Vec::new();
         let mut shown = Vec::new();
         for p in q {
-            if self.generator.as_ref().is_some_and(|g| g.pending.contains(&p)) {
+            if chunks.len() == n || !self.chunks.contains_key(&p) || self.waits_to_be_sent(p, loads) {
                 self.queue.push(p);
                 continue;
             }
@@ -1907,7 +2013,6 @@ impl Server {
             chunks.push(self.chunk_packet(c));
             shown.push(p);
         }
-        self.queue.extend(rest);
         if chunks.is_empty() {
             return;
         }
@@ -2093,7 +2198,7 @@ struct Shown<'a> {
     entity_data: &'a RefCell<entity_data::PlayerEntityData>,
     /// Its synced attributes as its own client holds them: what pairing tells.
     attributes: &'a crate::attrs::EquipAttrs,
-    equip: [Option<&'a Stack>; 6],
+    equip: [Option<&'a Stack>; 8],
     /// Chunks received by this player.
     sent: &'a HashSet<(i32, i32)>,
     /// The world its client shows: players of different worlds never see each other.
@@ -2101,13 +2206,13 @@ struct Shown<'a> {
 }
 
 /// Worn equipment as the others see it, in the game's slot order: main hand, off hand, feet,
-/// legs, chest, head.
-fn worn_equipment(slots: &[Option<Stack>], held: i32) -> [Option<&Stack>; 6] {
-    [36 + held as usize, 45, 8, 7, 6, 5].map(|i| slots.get(i).and_then(Option::as_ref))
+/// legs, chest, head, body, saddle.
+fn worn_equipment(slots: &[Option<Stack>], held: i32) -> [Option<&Stack>; 8] {
+    std::array::from_fn(|k| slots.get(crate::player::equipment_slot(held, k)).and_then(Option::as_ref))
 }
 
 /// Is the equipment last broadcast the one worn now?
-fn same_equipment(kept: &[Option<Stack>], worn: &[Option<&Stack>; 6]) -> bool {
+fn same_equipment(kept: &[Option<Stack>], worn: &[Option<&Stack>; 8]) -> bool {
     kept.len() == worn.len() && kept.iter().zip(worn).all(|(k, w)| k.as_ref() == *w)
 }
 
@@ -2139,16 +2244,14 @@ impl<'a> Shown<'a> {
         }
     }
 
-    /// Does this player (observer) see `t`?
-    fn sees(&self, t: &Shown<'_>) -> bool {
+    /// Does this player (observer) see `t`, players being shown `blocks` blocks away?
+    fn sees(&self, t: &Shown<'_>, blocks: i32) -> bool {
         if self.removed || t.removed || self.world != t.world {
             return false;
         }
-        let range = f64::from(PLAYER_TRACKING * 16).min(f64::from(self.view) * 16.0);
-        let (dx, dz) = (t.pos[0] - self.pos[0], t.pos[2] - self.pos[2]);
-        let chunk = ((t.pos[0].floor() as i32) >> 4, (t.pos[2].floor() as i32) >> 4);
         let shown = if self.spectator { t.own_camera } else { !t.spectator };
-        dx * dx + dz * dz <= range * range && shown && self.sent.contains(&chunk)
+        let from = crate::mobs::track::ShownFrom::new(t.pos, blocks);
+        shown && from.seen_by(&crate::mobs::track::ObserverView { pos: self.pos, view: self.view, sent: self.sent })
     }
 }
 
@@ -2243,6 +2346,33 @@ mod own_state_tests {
         crate::save::TEST_WRITER_DELAY_MS.with(|d| d.set(1_000));
         t.s.writer = Some(crate::save::Writer::new());
         crate::save::TEST_WRITER_DELAY_MS.with(|d| d.set(0));
+    }
+
+    /// A chunk that could not be written before a guest comes back (a folder in the place of its region
+    /// file): the host is told, though the return ends the write thread that knew of it.
+    #[test]
+    fn a_write_that_failed_before_a_guest_came_back_is_told() {
+        let mut t = open("failed-before-return");
+        publish(&mut t, false);
+        let _first = join(&mut t, "Guest", 2);
+        if let Some(w) = t.s.writer.take() {
+            w.finish();
+        }
+        // Written on this thread: the failure is noted before the guest is back.
+        crate::save::TEST_WRITER_NO_THREAD.set(true);
+        std::fs::create_dir_all(t.s.dim.region_path("entities", (320, 0))).expect("folder");
+        t.s.spawn_item([5120.5, 64.0, 0.5], [0.0; 3], stack("minecraft:stone", 1), 0);
+        t.s.save(false);
+        t.s.lan_leave(0);
+        // The save of the departure still queued, as when the disk is slow.
+        let queued = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let lan = t.s.lan.as_mut().expect("published");
+        lan.left_saves.last_mut().expect("just left").1 = queued;
+        assert!(t.s.alerts.take_failures().is_empty());
+        let _back = join(&mut t, "Guest", 2);
+        crate::save::TEST_WRITER_NO_THREAD.set(false);
+        let told: Vec<_> = t.s.alerts.take_failures().into_iter().map(|f| (f.load, f.storage, f.chunk)).collect();
+        assert_eq!(told, [(false, "entities", (320, 0))]);
     }
 
     /// The guest seated last: where it stands, what its first hotbar slot holds.

@@ -9,11 +9,11 @@ Floating-point parameter `p`, integer `n = floor(p + 0.5)`.
 
 | Type | Effect |
 |---|---|
-| 0 | System message `block.minecraft.spawn.not_valid` in the chat. |
+| 0 | System message `block.minecraft.spawn.not_valid` in the chat, unless the chat is hidden. |
 | 1, 2, 7, 8 | Rain and thunderstorm (`rc-env`). |
 | 3 | Local game mode = `n`. |
 | 4 | End screen (§ 1); when it closes, `client_command` 0 (respawn). |
-| 5 | Demo: 0 = welcome window (not done), 101–104 = hints in the chat (default keys). |
+| 5 | Demo: 0 = welcome window (in place of the open screen, the server is not told that this one closed), 101–104 = hints in the chat (default keys). |
 | 6 | Sound `entity.arrow.hit_player`, players category, volume 0.18, pitch 0.45, at the eyes. |
 | 9 | Sound `entity.puffer_fish.sting`, neutral category, 1 / 1, at the feet. |
 | 10 | Elder guardian appearance particle (`particles.md`, whatever `n`); if `n == 1`, sound `entity.elder_guardian.curse` (hostile, 1 / 1). |
@@ -37,7 +37,7 @@ seen" flag of the player); afterwards it brings the player straight back, and th
 - Credits, per section: white centered `============`, yellow centered section name,
   `============`, 2 empty lines; per non-empty discipline: yellow centered name, 2 empty lines; per title:
   gray title (left-aligned), each white name preceded by 11 spaces, then 2 empty lines.
-- Drawing: "End portal" background (15 layers, screen coordinates); vignette
+- Drawing: "End portal" background (15 layers, screen coordinates, `block-entities.md` § 4.10); vignette
   `misc/credits_vignette` in a darkening blend; logo + edition at `y = H + 50`, lines from
   `y + 100`, column `x = L/2 − 128`, line spacing 12, text with shadow; everything
   translated by `−scroll`. The last line stops at `H/2 − 6`. A line is drawn if
@@ -60,7 +60,11 @@ seen" flag of the player); afterwards it brings the player straight back, and th
   drawn even when the HUD is hidden, after the effects and the boss bars.
 - Chat in bed: opened automatically when no screen is open; "Leave Bed" button
   200 × 20 at `(L/2 − 100, H − 40)`; Escape and the button send
-  `player_command` 0 (get up) without closing. On waking: if the typed text is empty, the chat
+  `player_command` 0 (get up) without closing. The suggestion list comes first: Escape closes
+  it, a click chooses in it; then the clickable text of the messages (the queue line covers
+  the top of the button), then the button (left button, click sound), then the field. The up
+  arrow recalls a message and gives the focus to the button, which Enter and Space then press;
+  the field gets nothing typed until it is clicked. On waking: if the typed text is empty, the chat
   closes, otherwise it stays open as a normal chat.
 - "You can only sleep at night" and other refusals: server action message.
 
@@ -83,8 +87,12 @@ seen" flag of the player); afterwards it brings the player straight back, and th
   inactive), 12 × 12 faces at (2, 2), key number on the right; action text at `H − 35`
   (slot name, otherwise the category prompt), background if "text background everywhere".
   α = `clamp((5000 − ms since the last choice) / 2000, 0, 1)`; at 0 the menu closes.
-- Player outlines (key "highlight players", no default key):
-  not done (no glowing outline pass in the engine).
+- Player outlines (key "highlight players", no default key): held, every player in sight is
+  outlined, in the colour of its team or in white; players only (no mannequin).
+- Teams of the menu: order of the game's table of teams (hash of the name). A team opened leaves out
+  the members who became spectators since the menu was opened.
+- The menu key (middle button) is a game key: its presses are used at the tick, those made in
+  another mode wait for the spectator mode, and a screen drops them.
 
 ## 4. Spyglass and bow
 

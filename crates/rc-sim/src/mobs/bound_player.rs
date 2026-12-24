@@ -105,6 +105,15 @@ impl Server {
         installed.into_iter().chain(others).collect()
     }
 
+    /// Seats of the players of the world the server works in, the installed one first (`None`: the
+    /// host), spectators and the dead not yet removed included: the game's player list of a world.
+    /// Read before the loop that installs them in turn (`as_player`), whoever is installed.
+    pub(crate) fn seats_of_players_here(&self) -> smallvec::SmallVec<[Option<usize>; 8]> {
+        let installed = self.player_stands_here() && !self.life.vit.removed_after_death();
+        let others = self.kept_players().filter(|(_, c)| !c.vit.removed_after_death() && self.stands_here(&c.client_world));
+        installed.then(|| self.installed_seat()).into_iter().chain(others.map(|(seat, _)| seat)).collect()
+    }
+
     /// Seats of the living players of this world, spectators aside, whose box touches `area`, the
     /// installed one first (`None`: the host): what the game's search of the players in a box
     /// finds.
@@ -154,6 +163,26 @@ impl Server {
         here.find(|(_, c)| c.player_id == id).map(|(seat, _)| seat)
     }
 
+    /// Seat of the player of profile `uuid` in the world the server works in (the installed one
+    /// included), spectators and the dead not yet removed included.
+    pub(crate) fn seat_of_profile_here(&self, uuid: u128) -> Option<Option<usize>> {
+        if uuid == self.uuid {
+            return (self.player_stands_here() && !self.life.vit.removed_after_death()).then(|| self.installed_seat());
+        }
+        let mut here = self.kept_players().filter(|(_, c)| !c.vit.removed_after_death() && self.stands_here(&c.client_world));
+        here.find(|(_, c)| c.uuid == uuid).map(|(seat, _)| seat)
+    }
+
+    /// Runs `f` with the player of seat `seat`, who stands in the world the server works in,
+    /// installed, then puts back the player found.
+    pub(crate) fn with_player_here<R>(&mut self, seat: Option<usize>, f: impl FnOnce(&mut Server) -> R) -> R {
+        let before = self.installed_seat();
+        self.switch_installed_player(seat);
+        let r = f(self);
+        self.switch_installed_player(before);
+        r
+    }
+
     /// Installs, for mob `m`, the player of seat `seat`: the lines of sight the mob already traced
     /// to "the player" this tick were to the previous one.
     pub(crate) fn install_player_for_mob(&mut self, m: &mut Mob, seat: Option<usize>) {
@@ -182,6 +211,89 @@ impl Server {
         }
         tick(self, m);
         self.switch_installed_player(walk_player);
+    }
+
+    /// Seat of the owner of the tamed animal `m`, found by profile among the living players of its
+    /// world, when that player is not the one installed. `None`: nobody to install (always in
+    /// singleplayer), an owner in another world or out of the game included.
+    pub(crate) fn seat_of_owner_not_installed(&self, m: &Mob) -> Option<Option<usize>> {
+        if self.lan.is_none() || !m.tame || !super::species::tamable(m.kind) || self.carries_player(m) {
+            return None;
+        }
+        let owner = m.owner.filter(|&o| o != self.uuid)?;
+        self.players_standing_here().into_iter().find(|p| p.uuid == owner).map(|p| p.seat)
+    }
+
+    /// Runs `f`, a goal of the tamed animal `m` about its owner, with that owner (seat `owner`)
+    /// installed; then puts back the player installed before, or installs the one `f` bound the
+    /// animal to (its owner's enemy).
+    pub(crate) fn with_owner_installed<R>(
+        &mut self,
+        m: &mut Mob,
+        owner: Option<usize>,
+        f: impl FnOnce(&mut Server, &mut Mob) -> R,
+    ) -> R {
+        let (before, bound) = (self.installed_seat(), m.bound_player());
+        self.install_player_for_mob(m, owner);
+        let r = f(self, m);
+        let bound_since = m.bound_player().filter(|_| m.bound_player() != bound);
+        let after = bound_since.and_then(|id| self.seat_of_player_here(id)).unwrap_or(before);
+        self.install_player_for_mob(m, after);
+        r
+    }
+
+    /// The last attacker of the installed player it still remembers, or its last victim
+    /// (`victim`): who, the entity id when it is another player, and when. An attacker who died
+    /// since is forgotten, even back in the game; so is a victim ([`Self::forget_the_old_player`]).
+    pub(crate) fn foe_of_installed_player(&self, victim: bool) -> Option<(Ent, Option<i32>, i32)> {
+        let s = &self.mobs;
+        let (mob, player) = if victim {
+            (s.player_hit, s.player_hit_player)
+        } else {
+            // A mob's hit is forgotten by the player's tick after 100 ticks; a player's stays for
+            // the credit of a death, dated.
+            let remembered = |&(_, at): &(i32, i32)| !s.player_attacker_died && s.player_ticks - at <= 100;
+            (s.player_hurt_by, s.player_hurt_by_player.filter(remembered))
+        };
+        mob.map(|(e, at)| (e, None, at)).or_else(|| player.map(|(id, at)| (Ent::Player, Some(id), at)))
+    }
+
+    /// The installed player dies: the players it hurt no longer have it as their last attacker,
+    /// whatever world they stand in (the credit of their death stays).
+    pub(crate) fn forget_dead_attacker(&mut self) {
+        let id = self.player_id;
+        let Some(lan) = self.lan.as_deref_mut() else { return };
+        for c in lan.guests.iter_mut().filter_map(|g| g.ctx.as_deref_mut()) {
+            if c.player_hurt_by_player.is_some_and(|(by, _)| by == id) {
+                c.player_attacker_died = true;
+            }
+        }
+    }
+
+    /// The installed player becomes a new entity (respawn, end of the credits) under the same id:
+    /// the other players' last victim was the old one, forgotten.
+    pub(crate) fn forget_the_old_player(&mut self) {
+        let id = self.player_id;
+        let Some(lan) = self.lan.as_deref_mut() else { return };
+        for c in lan.guests.iter_mut().filter_map(|g| g.ctx.as_deref_mut()) {
+            c.player_hit_player = c.player_hit_player.filter(|&(victim, _)| victim != id);
+        }
+    }
+
+    /// Runs `test` with the player of entity `id`, whom the owner of `m` (the installed player)
+    /// fought, installed, then puts the owner back; false when that player is not here.
+    pub(crate) fn owners_enemy_passes(
+        &mut self,
+        m: &mut Mob,
+        id: i32,
+        test: impl FnOnce(&mut Server, &mut Mob) -> bool,
+    ) -> bool {
+        let Some(enemy) = self.seat_of_player_here(id) else { return false };
+        let owner = (self.installed_seat(), self.name.clone());
+        self.install_player_for_mob(m, enemy);
+        let passes = !self.refuses_player_damage(&owner.1) && test(self, m);
+        self.install_player_for_mob(m, owner.0);
+        passes
     }
 
     /// Whether target `t` of mob `m` is the mob's: any mob, or "the player" when the installed

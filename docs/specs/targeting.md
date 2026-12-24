@@ -4,9 +4,21 @@ Source: reading of the decompiled client (outside the repository), reworded.
 
 ## 1. Targeting result (computed every frame, partial tick included)
 
+It is also computed at the start of every tick, before anything moves, at fraction 1 (positions
+the last tick ended on): the clicks, the mining and the tutorial of the tick use that one.
+
+Everything starts from the camera entity (the local player, or the one followed after
+`set_camera`): eyes, view, box, root vehicle, main hand item for the block shapes. The ranges and
+the item in use stay the local player's.
+
 Ranges: player attributes `block_interaction_range` (4.5 by default) and
 `entity_interaction_range` (3 by default). A held item with the `attack_range` component
-(spears) has its own targeting, applied first (not tracked here for now).
+(spears) has its own targeting, applied first: its segment leaves the eyes at the END of the tick
+(not interpolated) along the head (yaw of the head, which the local player turns once per tick;
+current pitch; an entity without a head: south), from the minimum to the maximum reach, extended
+by the entity's movement along it. The nearest hit is the nearest to the interpolated eyes, and a
+block hit is kept if it is within the block range of those same eyes. Reaches: creative ones for a
+creative player, the others for another player, those times the mob factor for a non-player.
 
 1. `max` = max(block range, entity range). Origin = camera eyes, direction = view vector;
    end = origin + direction × `max`.
@@ -22,9 +34,12 @@ Ranges: player attributes `block_interaction_range` (4.5 by default) and
    never found, even when its box reaches the search box (huge or tall entities). Attack-range
    targeting searches a cube of side "margin" around its start stretched to its (shortened) end,
    inflated by 1; the brush searches the camera's box stretched by its whole segment, inflated by 1.
+   The parts of the dragons (§ 3) come after the other entities, tested by their box alone,
+   without the sections; those of a dragon the camera is on are left out like the dragon itself.
    For each candidate, its box inflated by the selection radius (0, or 1 for selectable projectiles):
    - if the box contains the origin (min ≤ v < max on all three axes): kept at distance 0,
-     point = entry of the box if there is one, otherwise the origin;
+     point = entry of the box if there is one, otherwise the origin; a sulfur cube with an item in
+     its body is ignored in that case (not by attack-range targeting);
    - otherwise, if the segment crosses it at point *p* with d² = |p − origin|² < best (or if
      the best is 0): kept (an entity of the same root vehicle as the camera is
      only kept if the best is 0, without changing it).
@@ -53,12 +68,20 @@ The targeted entity is used for the name at the crosshair (label of named mobs).
 
 ## 3. Selectable entities
 
-Living entities (armor stand except "marker", player except spectator), End crystals,
+Living entities (armor stand except "marker", player except spectator, never the ender dragon), End crystals,
 item frames, paintings, leash knots, `interaction`, falling blocks, primed TNT, arrows and
 tridents that are not stuck, redirectable projectiles (fireballs, wind charges…), shulker
 bullets, boats and rafts, minecarts.
 
 Box: current width × height centered on the entity's position (feet).
+
+**Ender dragon**: its eight parts are selectable instead of it, with the ids that follow its own
+(+1 to +8): head 1×1, neck 3×3, body 5×3, three tails 2×2, two wings 4×2 (width × height, position
+at the middle of the bottom), placed on each tick from the flight history, at the world origin before
+the first one; box of the current tick. An attack or an interaction names the part, the point of the
+latter being relative to the part's position; a part has no reaction of its own (the item in hand is
+used next), is not a living entity (no full attack indicator) and does not show the dragon's name;
+F3 and the recreate command read it as an `ender_dragon` standing where the part is.
 
 ## 4. Outline of the targeted block
 
@@ -72,7 +95,7 @@ on this block; as a spectator only for blocks with a menu.
   surround it, one or three are full, or two diagonally; consecutive aligned edges are
   merged.
 - Black color with alpha 102 (0.4); thickness max(2.5, window width / 1920 × 2.5) pixels.
-  High contrast option: black 7 px pass then color 0xFF57FFE1 (not tracked here).
+  High contrast option: black 7 px pass then color 0xFF57FFE1, both opaque.
 - Line drawn as a quadrilateral in screen space: each end projected, normalized screen
   direction, perpendicular offset of ± thickness / 2 pixels; the view is shrunk towards the
   camera by (1 − 1/256)(1 − 1/4096) to come in front of the faces: the line shader's own

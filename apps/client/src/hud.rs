@@ -330,6 +330,15 @@ fn normalize_id(s: &str) -> std::borrow::Cow<'_, str> {
     if s.contains(':') { std::borrow::Cow::Borrowed(s) } else { std::borrow::Cow::Owned(format!("minecraft:{s}")) }
 }
 
+/// Remaining fraction (1 → 0) of the cooldown of `stack` at the local player, at the tick.
+pub fn cooldown_of(stack: &rc_proto_v777::item::ItemStack) -> f32 {
+    COOLDOWNS.with(|c| {
+        let c = c.borrow();
+        let group = c.as_ref().and_then(|f| Some((f, cooldown_group(stack, &f.names, f.use_cooldown)?)));
+        group.map_or(0.0, |(f, group)| f.cooldowns.percent(&group, 0.0))
+    })
+}
+
 /// Translucent white veil of a slot on cooldown (pearl, shield, chorus…), between the durability
 /// bar and the count.
 pub fn cooldown_veil(gui: &mut Gui, stack: &rc_proto_v777::item::ItemStack, x: f32, y: f32) {
@@ -455,10 +464,22 @@ impl Hud {
         }
     }
 
+    /// World left: everything starts over but the HUD hidden by the player (F1), which stays so on the
+    /// title screen and in the next world.
+    pub fn leave_world(&mut self) {
+        *self = Hud { hidden: self.hidden, ..Default::default() };
+    }
+
     /// Food level received (20 before the first health packet).
     /// Experience level (enchantment and anvil costs).
     pub fn experience_level(&self) -> i32 {
         self.xp_level
+    }
+
+    /// Something eaten on the spot by the player: food then saturation, bounded by the food.
+    pub fn eat(&mut self, food: i32, saturation: f32) {
+        self.food = (self.food + food).clamp(0, 20);
+        self.saturation = (self.saturation + saturation).clamp(0.0, self.food as f32);
     }
 
     pub fn food_level(&self) -> i32 {
@@ -551,10 +572,11 @@ impl Hud {
             return;
         }
         // Vignette: `dst·(1 − tex·b)`; below b < 1/510 no byte changes (difference < ½ level),
-        // the full-screen quad is skipped (full-daylight case once the brightness is smoothed).
+        // the full-screen quad is skipped (full-daylight case once the brightness is smoothed). The shader of a pack may
+        // still show it: the game always draws it.
         let b = self.vignette.clamp(0.0, 1.0);
         let w = self.border_warn;
-        if (b >= 1.0 / 510.0 || w > 0.0) && !self.no_vignette {
+        if (b >= 1.0 / 510.0 || w > 0.0 || gui.records_game_faces()) && !self.no_vignette {
             let gb = b + (1.0 - b) * w;
             gui.vignette_rgb([b * (1.0 - w), gb, gb]);
         }
@@ -1061,6 +1083,17 @@ mod tests {
         (h.absorption, h.score) = (4.0, 17);
         h.respawn(true);
         assert_eq!((h.health, h.absorption, h.score), (7.0, 4.0, 17));
+    }
+
+    /// Leaving a world forgets its state, not the HUD hidden by the player.
+    #[test]
+    fn leaving_a_world_keeps_the_hud_hidden() {
+        for hidden in [true, false] {
+            let mut h = Hud { hidden, ..Default::default() };
+            h.set_health(3.0, 2, 0.0);
+            h.leave_world();
+            assert_eq!((h.hidden, h.health, h.food_level()), (hidden, 20.0, 20));
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::{Meta, Particle};
 
 use crate::nbtio::{int, list};
+use crate::resource_id::id_eq;
 use crate::server::Server;
 
 /// Category: beneficial, neutral, harmful.
@@ -319,6 +320,22 @@ pub(crate) fn saved(e: &Nbt) -> Vec<Inst> {
     list(e.get("active_effects")).iter().filter_map(Inst::from_nbt).collect()
 }
 
+/// Takes out of the attributes of the player file `root` the modifiers its active effects gave:
+/// the game saves them with the attributes, here the effects themselves give them.
+pub(crate) fn take_saved_modifiers(root: &mut Nbt) {
+    let given: Vec<Attr> = saved(root).iter().filter_map(|e| def(&e.id)).flat_map(|d| d.attrs).copied().collect();
+    let Some(Nbt::List(attributes)) = crate::nbtio::get_mut(root, "attributes") else { return };
+    for a in attributes {
+        let Some(name) = a.get("id").and_then(Nbt::as_str).map(str::to_owned) else { continue };
+        if let Some(Nbt::List(mods)) = crate::nbtio::get_mut(a, "modifiers") {
+            mods.retain(|m| {
+                let id = m.get("id").and_then(Nbt::as_str).unwrap_or("");
+                !given.iter().any(|g| id_eq(&name, g.0) && id_eq(id, g.1))
+            });
+        }
+    }
+}
+
 /// Active effects `effects` saved in the compound `e` of a living entity: no field without any.
 pub(crate) fn save(effects: &[Inst], e: &mut Nbt) {
     if effects.is_empty() {
@@ -343,6 +360,9 @@ pub struct Effects {
     /// player entity starts from the game's defaults (no particle, not ambient).
     synced_particles: Vec<Particle>,
     synced_ambient: bool,
+    /// Modifiers `/attribute` removed from the effects (attribute, identifier): each one is back
+    /// once its effect changes or is given again.
+    removed_modifiers: Vec<(String, String)>,
 }
 
 impl Effects {
@@ -374,10 +394,25 @@ impl Effects {
         for e in &self.list {
             let Some(d) = def(&e.id) else { continue };
             for (a, id, amount, op) in d.attrs {
-                if *a == attr {
+                if *a == attr && !self.removed_modifiers.iter().any(|r| r.0 == attr && r.1 == *id) {
                     visit(id, amount * f64::from(e.amp + 1), *op);
                 }
             }
+        }
+    }
+
+    /// Takes the modifier `id` the effects give attribute `attr` away, their next change apart.
+    pub(crate) fn remove_modifier(&mut self, attr: &str, id: &str) {
+        let given = |e: &Inst| def(&e.id).is_some_and(|d| d.attrs.iter().any(|m| m.0 == attr && m.1 == id));
+        if self.list.iter().any(given) {
+            self.removed_modifiers.push((attr.to_owned(), id.to_owned()));
+        }
+    }
+
+    /// Effect `id` put its modifiers on again, or left with them.
+    fn modifiers_renewed(&mut self, id: &str) {
+        if let Some(d) = def(id) {
+            self.removed_modifiers.retain(|r| !d.attrs.iter().any(|m| m.0 == r.0 && m.1 == r.1));
         }
     }
 
@@ -392,7 +427,7 @@ impl Effects {
 }
 
 /// Absorption reserve the absorption effect of amplifier `amp` fills when it starts: 4 per level.
-fn absorption_amount(amp: i32) -> f32 {
+pub(crate) fn absorption_amount(amp: i32) -> f32 {
     4.0 * (1 + amp) as f32
 }
 
@@ -435,6 +470,27 @@ pub fn attribute_value(base: f64, mods: &[(String, f64, i32)]) -> f64 {
     v
 }
 
+/// Each modifier of a saved attribute (`{id, base, modifiers}`), in their order.
+fn visit_saved_modifiers(attribute: &Nbt, visit: &mut dyn FnMut(&str, f64, i32)) {
+    for m in list(attribute.get("modifiers")) {
+        let Some(id) = m.get("id").and_then(Nbt::as_str) else { continue };
+        let amount = m.get("amount").and_then(crate::mobs::mob::f64_of).unwrap_or(0.0);
+        let op = match m.get("operation").and_then(Nbt::as_str) {
+            Some("add_multiplied_base") => 1,
+            Some("add_multiplied_total") => 2,
+            _ => 0,
+        };
+        visit(id, amount, op);
+    }
+}
+
+/// The modifiers of a saved attribute: identifier, amount, operation.
+pub(crate) fn saved_modifiers(attribute: &Nbt) -> Vec<(String, f64, i32)> {
+    let mut out = Vec::new();
+    visit_saved_modifiers(attribute, &mut |id, amount, op| out.push((id.to_owned(), amount, op)));
+    out
+}
+
 impl Server {
     pub(crate) fn fx(&self) -> &Effects {
         &self.life.fx
@@ -457,16 +513,7 @@ impl Server {
     pub(crate) fn for_each_stored_mod(&self, name: &str, mut visit: impl FnMut(&str, f64, i32)) {
         let registered = list(self.pdata.root.get("attributes"));
         let Some(a) = registered.iter().find(|a| a.get("id").and_then(Nbt::as_str) == Some(name)) else { return };
-        for m in list(a.get("modifiers")) {
-            let Some(id) = m.get("id").and_then(Nbt::as_str) else { continue };
-            let amount = m.get("amount").and_then(crate::mobs::mob::f64_of).unwrap_or(0.0);
-            let op = match m.get("operation").and_then(Nbt::as_str) {
-                Some("add_multiplied_base") => 1,
-                Some("add_multiplied_total") => 2,
-                _ => 0,
-            };
-            visit(id, amount, op);
-        }
+        visit_saved_modifiers(a, &mut visit);
     }
 
     /// Modifiers of a player attribute, in the order of [`Server::for_each_player_mod`].
@@ -474,14 +521,6 @@ impl Server {
         let mut out = Vec::new();
         self.for_each_player_mod(name, |id, amount, op| out.push((id.to_owned(), amount, op)));
         out
-    }
-
-    /// Maximum health of the entity the end credits just made, when it takes the health kept:
-    /// the base and the modifiers saved with the player (`/attribute`), its effects and
-    /// equipment not handed over yet.
-    fn max_health_before_effects(&self) -> f32 {
-        let name = "minecraft:max_health";
-        attribute_value(self.base_attr(name), &self.stored_mods(name)).clamp(1.0, 1024.0) as f32
     }
 
     fn max_absorption(&self) -> f32 {
@@ -513,6 +552,29 @@ impl Server {
             }
         }
         player_base(name)
+    }
+
+    /// Writes the modifiers of the effects with the attributes of the player file `root`, like the
+    /// game, which does not work them out again when it reads the file.
+    pub(crate) fn write_effect_modifiers(&self, root: &mut Nbt) {
+        let mut names: Vec<&str> =
+            self.life.fx.list.iter().filter_map(|e| def(&e.id)).flat_map(|d| d.attrs).map(|m| m.0).collect();
+        names.sort_unstable();
+        names.dedup();
+        for name in names {
+            let mut mods = self.stored_mods(name);
+            self.life.fx.visit_bonuses(name, |id, amount, op| {
+                mods.retain(|m| m.0 != id);
+                mods.push((id.to_owned(), amount, op));
+            });
+            let entry = crate::commands::cmds_s9b::attribute_entry(name, self.base_attr(name), &mods);
+            let mut attributes = list(root.get("attributes")).to_vec();
+            match attributes.iter_mut().find(|a| a.get("id").and_then(Nbt::as_str) == Some(name)) {
+                Some(a) => *a = entry,
+                None => attributes.push(entry),
+            }
+            crate::nbtio::set(root, "attributes", Nbt::List(attributes));
+        }
     }
 
     fn effect_index(&self, id: &str) -> Option<i32> {
@@ -573,6 +635,7 @@ impl Server {
                 self.life.fx.list[i] = cur.clone();
                 if changed {
                     self.life.fx.dirty = true;
+                    self.life.fx.modifiers_renewed(&cur.id);
                     self.attributes_changed();
                     self.send_effect(&cur, false);
                 }
@@ -609,6 +672,7 @@ impl Server {
     fn effects_removed(&mut self, list: &[Inst]) {
         self.life.fx.dirty = true;
         for e in list {
+            self.life.fx.modifiers_renewed(&e.id);
             if let Some(effect) = self.effect_index(&e.id) {
                 let _ = self.send(Event::Entity(EntityEvent::RemoveEffect { id: self.player_id, effect }));
             }
@@ -629,6 +693,9 @@ impl Server {
 
     /// The absorption reserve brought down to the maximum absorption when it is above.
     pub(crate) fn cap_absorption_to_maximum(&mut self) {
+        if self.life.fx.absorption <= 0.0 {
+            return; // asked at every player tick: nearly always there is no reserve
+        }
         let max = self.max_absorption();
         if self.life.fx.absorption > max {
             self.life.fx.absorption = max;
@@ -744,6 +811,7 @@ impl Server {
                     }
                     if down {
                         self.life.fx.dirty = true;
+                        self.life.fx.modifiers_renewed(&e.id);
                         self.attributes_changed();
                         self.send_effect(&e, false);
                         self.trig_effects_changed(None);
@@ -836,16 +904,17 @@ impl Server {
 
     /// The player entity was replaced while keeping its health and effects (after the end
     /// credits), in the game's order: the new entity takes the attribute bases and the modifiers
-    /// saved with the player, then the health kept (capped by that maximum: neither the effects
-    /// nor the equipment count yet), then every effect again, then the inventory (whose
+    /// saved with the player, those of its effects among them, then the health kept (capped by
+    /// that maximum: the equipment does not count yet), then every effect again, which puts back
+    /// the modifiers `/attribute` had taken from them, then the inventory (whose
     /// modifiers come back at its first tick: the caller has the equipment spotted afresh). Its
     /// absorption starts at 0: the reserve left is not carried over, the absorption effect fills
     /// it back to its full amount, capped by the maximum without the equipment. The new entity's
     /// values start from the defaults, so the next effect pass tells its particle list, ambient
     /// flag and absorption again, to its own client and to the other players.
     pub(crate) fn carry_health_and_effects_to_new_entity(&mut self) {
-        let max_health = self.max_health_before_effects();
-        self.life.vit.health = self.life.vit.health.min(max_health);
+        self.life.vit.health = self.life.vit.health.min(self.max_health());
+        self.life.fx.removed_modifiers.clear();
         let absorption_effects = self.life.fx.list.iter().filter(|e| e.id == "minecraft:absorption");
         let refilled = absorption_effects.map(|e| absorption_amount(e.amp)).fold(0.0, f32::max);
         let max = self.max_absorption();
@@ -883,9 +952,13 @@ impl Server {
         })
     }
 
-    /// Shared flags of the player entity (fire, sneaking, invisible, glowing).
+    /// Shared flags of the player entity (fire, sneaking, sprint, invisible, glowing).
     pub(crate) fn send_shared_flags(&mut self, burning: bool) {
         let mut flags = i8::from(burning) | if self.sneaking { 2 } else { 0 };
+        // The client reads it too: a sprinting hit ends the sprint on this side only.
+        if self.life.vit.sprinting {
+            flags |= 8;
+        }
         // A spectator is invisible whatever its effects, like the game: other spectators see it
         // translucent.
         if self.game_mode == 3 || self.life.fx.has("minecraft:invisibility") {
@@ -948,22 +1021,23 @@ impl Server {
     /// the water: water breathing of 10 s without particles, with icon, re-applied at each tick
     /// (the client thus receives the update at each tick, as with the game).
     pub(crate) fn turtle_helmet_tick(&mut self) {
-        // Slot of the component read without copy: component of the stack, otherwise default of the item
-        // (unless the component is removed).
-        let equips_to = |s: &crate::player::Stack, slot: &str| -> bool {
-            if let Some(n) = crate::items::component(s, "minecraft:equippable") {
-                return n.get("slot").and_then(Nbt::as_str) == Some(slot);
-            }
-            crate::items::component(s, "!minecraft:equippable").is_none()
-                && self.life.items.defaults(&s.id)["minecraft:equippable"]["slot"].as_str() == Some(slot)
-        };
         let worn = crate::attrs::SLOTS.iter().enumerate().any(|(k, slot)| {
-            self.equip_stack(k).is_some_and(|s| s.id == "minecraft:turtle_helmet" && equips_to(s, slot))
+            self.equip_stack(k).is_some_and(|s| s.id == "minecraft:turtle_helmet" && self.stack_equips_to(s, slot))
         });
         if worn && !self.eye_in_water() {
             let e = Inst { visible: false, ..Inst::new("minecraft:water_breathing", 200, 0) };
             self.add_effect(e);
         }
+    }
+
+    /// Does the `equippable` component of `s` name the slot `slot`? Read without a copy: that of the
+    /// stack, otherwise the default of the item (unless the component is removed).
+    pub(crate) fn stack_equips_to(&self, s: &crate::player::Stack, slot: &str) -> bool {
+        if let Some(n) = crate::items::component(s, "minecraft:equippable") {
+            return n.get("slot").and_then(Nbt::as_str) == Some(slot);
+        }
+        crate::items::component(s, "!minecraft:equippable").is_none()
+            && self.life.items.defaults(&s.id)["minecraft:equippable"]["slot"].as_str() == Some(slot)
     }
 
     /// Underwater without drowning: air rises except with the nautilus shell breath alone.

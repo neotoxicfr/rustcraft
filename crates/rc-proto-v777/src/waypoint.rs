@@ -1,7 +1,7 @@
 //! `waypoint` packet (waypoints of the locator bar, `docs/specs/hud.md` § 4.8).
 
 use rc_proto::varint::{read_varint, write_varint};
-use rc_proto::{Decode, Encode, Reader, Result};
+use rc_proto::{Decode, Encode, Error, Reader, Result};
 
 /// Waypoint identifier: UUID (player, entity) or free name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -35,11 +35,28 @@ pub enum WaypointOp {
 pub struct Waypoint {
     pub op: WaypointOp,
     pub id: WaypointId,
-    /// Style (`minecraft:default`, `minecraft:bowtie`…).
+    /// Style, full identifier (`minecraft:default`, `minecraft:bowtie`…).
     pub style: String,
     /// Imposed RGB colour.
     pub color: Option<u32>,
     pub pos: WaypointPos,
+}
+
+/// Identifier read like the game: `minecraft` when the namespace is missing or empty, the packet
+/// refused when a character is not allowed.
+fn read_identifier(r: &mut Reader<'_>) -> Result<String> {
+    let text = rc_proto::read_str(r, rc_proto::STRING_MAX_DEFAULT)?;
+    let (namespace, path) = match text.split_once(':') {
+        Some(("", path)) => ("minecraft", path),
+        Some(pair) => pair,
+        None => ("minecraft", text),
+    };
+    let allowed = |c: char| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '.');
+    let mut refused = namespace.chars().filter(|&c| !allowed(c)).chain(path.chars().filter(|&c| c != '/' && !allowed(c)));
+    match refused.next().or_else(|| (namespace == "..").then_some('.')) {
+        Some(c) => Err(Error::InvalidValue { what: "identifier character", value: i64::from(u32::from(c)) }),
+        None => Ok(format!("{namespace}:{path}")),
+    }
 }
 
 pub fn read_waypoint(r: &mut Reader<'_>) -> Result<Waypoint> {
@@ -54,7 +71,7 @@ pub fn read_waypoint(r: &mut Reader<'_>) -> Result<Waypoint> {
     } else {
         WaypointId::Name(rc_proto::read_str(r, rc_proto::STRING_MAX_DEFAULT)?.to_owned())
     };
-    let style = rc_proto::read_str(r, rc_proto::STRING_MAX_DEFAULT)?.to_owned();
+    let style = read_identifier(r)?;
     let color = if bool::decode(r)? {
         let (red, green, blue) = (u8::decode(r)?, u8::decode(r)?, u8::decode(r)?);
         Some(u32::from(red) << 16 | u32::from(green) << 8 | u32::from(blue))
@@ -138,6 +155,35 @@ mod tests {
         let mut again = Vec::new();
         write_waypoint(&mut again, &p);
         assert_eq!(again, w);
+    }
+
+    /// The style is a full identifier whatever the server wrote, like for the game: an unknown
+    /// namespace-less style was drawn as the missing texture. One it refuses fails the packet.
+    #[test]
+    fn style_is_completed_or_refused_like_the_game() {
+        let read = |style: &str| {
+            let p = Waypoint {
+                op: WaypointOp::Track,
+                id: WaypointId::Uuid(1),
+                style: style.into(),
+                color: None,
+                pos: WaypointPos::Empty,
+            };
+            let mut w = Vec::new();
+            write_waypoint(&mut w, &p);
+            read_waypoint(&mut Reader::new(&w)).ok().map(|p| p.style)
+        };
+        for (written, full) in [
+            ("bowtie", "minecraft:bowtie"),
+            (":bowtie", "minecraft:bowtie"),
+            ("mon:deep/one", "mon:deep/one"),
+            ("", "minecraft:"),
+        ] {
+            assert_eq!(read(written).as_deref(), Some(full), "{written:?}");
+        }
+        for refused in ["Bowtie", "a:b:c", "a/b:c", "..:c", "bow tie"] {
+            assert_eq!(read(refused), None, "{refused:?}");
+        }
     }
 
     /// Every kind of position read back as written; the removal is the game's empty waypoint

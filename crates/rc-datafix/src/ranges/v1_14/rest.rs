@@ -321,7 +321,7 @@ fn turn_shulker(shulker: &mut Nbt, _: &Step<'_>) {
 #[cfg(test)]
 mod tests {
     use crate::tests::snbt::{nbt, sorted};
-    use crate::{Context, FileKind, Outcome, convert};
+    use crate::{Context, FileKind, Outcome, upgrade_to};
 
     /// Values the reference cases leave out: the version of the chunk and the one to stop at, its
     /// only entity or block entity, and what the official converter makes of it.
@@ -405,7 +405,7 @@ mod tests {
             let list = if old.contains("furnace") { "TileEntities" } else { "Entities" };
             let chunk = |value: &str| nbt(&format!("{{Level: {{{list}: [{value}]}}}}"));
             let (mut ours, game) = (chunk(old), chunk(new));
-            assert_eq!(convert(FileKind::Chunk, &mut ours, from, to, &Context::default()), Outcome::Upgraded(from));
+            assert_eq!(upgrade_to(FileKind::Chunk, &mut ours, from, to, &Context::default()), Outcome::Upgraded(from));
             assert_eq!(ours.get("Level").map(sorted), game.get("Level").map(sorted), "{old}");
         }
     }

@@ -55,8 +55,6 @@ impl Server {
     fn spawn_infestation(&mut self, p: [i32; 3]) {
         let pos = [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
         let mut m = self.new_mob(Kind::Silverfish, pos, 0.0);
-        m.head_yaw = 0.0;
-        m.body_yaw = 0.0;
         self.send_changes(&mut m);
         self.mob_event(&m, 20);
         self.add_mob(m);
@@ -92,8 +90,7 @@ impl Server {
                     if is_infested(self.bname(p)) {
                         if griefing {
                             // Event 2001, loot (the silverfish) then removal.
-                            let by = super::recent::vibration::Src::Living(super::mob::Ent::Mob(m.id));
-                            self.destroy_block_by(p, true, 512, Some(by));
+                            self.mob_destroy_block(p, true, m);
                         } else {
                             let host = self.bname(p).replacen("infested_", "", 1);
                             if let Some(s) = self.swap_block(self.st(p), &host) {

@@ -59,7 +59,7 @@ pub(super) fn digest_all_but_matrices(r: &EntityRenderer, mut h: u64) -> u64 {
     for v in &r.free_verts {
         fnv(&mut h, bytemuck::cast_slice(v));
     }
-    for (p, t) in &r.crystals {
+    for (_, p, t) in &r.crystals {
         for c in p {
             fnv(&mut h, &c.to_le_bytes());
         }
@@ -243,6 +243,14 @@ pub(super) fn scene(k: &Kit) -> Vec<Entity> {
             "item" => e.meta.insert(8, Meta::Item(stack("minecraft:apple"))),
             "experience_orb" => e.meta.insert(8, Meta::Int(40)),
             "slime" | "magma_cube" => e.meta.insert(16, Meta::Int(3)),
+            // Swimming, whatever the world of the scene.
+            "axolotl" | "salmon" | "pufferfish" | "tropical_fish" | "glow_squid" | "squid" => e.in_water = true,
+            // Dashing since its first tick.
+            "camel" => e.extra[8] = 0.5,
+            "ender_dragon" => {
+                let crystal = KINDS.iter().position(|k| *k == "end_crystal").expect("crystal of the scene");
+                dragon::set_crystal(&mut e, crystal as i32 + 1);
+            }
             _ => {}
         }
         out.push(e);
@@ -262,7 +270,7 @@ pub(super) fn prep(k: &mut Kit, ents: &[Entity], opt: EntOpt) {
     let state = |x: i32, y: i32, z: i32| if y < 64 && (x + z) & 3 == 0 { 1u32 } else { 0 };
     let bright = |x: i32, y: i32, z: i32| (x * 3 + y + z * 5).rem_euclid(16);
     let tints = |_: i32, _: i32, _: i32| [0xff_ffff; 4];
-    let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.1, biome_tints: &tints };
+    let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.1, biome_tints: &tints, piglins_zombify: &|_| true };
     let light =
         |x: i32, y: i32, z: i32| ((x * 7 + y * 3 + z).rem_euclid(16) as u8, (x + y * 5 + z * 3).rem_euclid(16) as u8);
     k.r.prepare(
@@ -287,23 +295,26 @@ pub(super) fn prep(k: &mut Kit, ents: &[Entity], opt: EntOpt) {
 /// L16-CLIENT-RENDU: the five fingerprints changed for one cause, the tall entity textures placed
 /// whole (the witch and the strider of the scene: other rectangles, other places in the sheet);
 /// with the old cut of the sheet alone put back, the test passes with the values before.
-const GOLDEN_LIBRARY_SINE: u64 = 0xba5f_f7f6_90ab_0e61;
+/// ECART-M32: the five changed for one cause, the raised trident arm of the drowned swaying once
+/// and not twice; with the second sway alone put back, the test passes with the values before (the
+/// scene now says what the renderer used to guess: who swims, the camel's dash, the dragon's crystal).
+const GOLDEN_LIBRARY_SINE: u64 = 0x7058_46b0_111b_a2ff;
 
 /// The scene animated through the game's sine table, library rotations. Validated against the
 /// game by its parts: the table is the game's bit for bit (`frozen_table_is_the_game_table`),
 /// each animation site was checked in the game's code to read that table (the few that take
 /// the library sine in double precision do so here too), and the cow and zombie walk angles
 /// equal the game's formulas (`walk_angles_follow_the_game_sine_table`).
-const GOLDEN: u64 = 0x6f03_22dc_568b_789a;
+const GOLDEN: u64 = 0x81dc_2045_2bd7_ba2a;
 
 /// Every exact path new and the polynomial root rotations (the default before C3-M23).
-const GOLDEN_POLY_ROTATIONS: u64 = 0x4519_16f4_8b08_b63f;
+const GOLDEN_POLY_ROTATIONS: u64 = 0x0858_406d_b011_047f;
 
 /// The polynomial root rotations and the closed-form part rotations, layers placed one by one.
-const GOLDEN_ROUNDED_ROTATIONS: u64 = 0x6fe1_2aa8_3007_e9c5;
+const GOLDEN_ROUNDED_ROTATIONS: u64 = 0x7f27_b9ab_482a_41c8;
 
 /// Every path new (the default): the rounded rotations and the layers sharing their matrices.
-const GOLDEN_DEFAULT: u64 = 0x1b28_51a4_e1dd_148c;
+const GOLDEN_DEFAULT: u64 = 0x9795_530c_11f9_3971;
 
 /// Largest difference between two lists of part matrices, relative to each entry's size
 /// (at least 1: translations of a few blocks are compared absolutely).
@@ -328,6 +339,8 @@ fn prepare_snapshot_same_under_every_switch() {
     // Invisible glowing entity and ghost seen by the local player.
     k.r.glow.insert(5000 + KINDS.iter().position(|n| *n == "spider").unwrap() as u128, 0xff00ff);
     k.r.ghosts.insert(5000 + KINDS.iter().position(|n| *n == "enderman").unwrap() as u128);
+    // The player raising its shield is the local one: the arm of another would rest, its use unknown.
+    k.r.objects.local = 1 + KINDS.iter().position(|n| *n == "player").unwrap() as i32;
     // Every exact path new; the rounded rotations and the shared layer matrices are checked at the end.
     let all_new =
         EntOpt { poly_rotations: false, closed_form_part_rotation: false, share_layer_matrices: false, ..EntOpt::NEW };
@@ -357,7 +370,6 @@ fn prepare_snapshot_same_under_every_switch() {
         ("ITEMFLAGS", off(&|o| o.item_flags = false)),
         ("BLOCKTINTLAZY", off(&|o| o.block_tint_lazy = false)),
         ("DRAGON_EFFECTS_GATE", off(&|o| o.dragon_effects_gate = false)),
-        ("SHARED_BODY_ANGLE", off(&|o| o.shared_body_angle = false)),
         ("SKIP_IDENTITY_ROOT_FACTORS", off(&|o| o.skip_identity_root_factors = false)),
         ("KNOWN_PART_NAMES", off(&|o| o.known_part_names = false)),
         ("KEYFRAME_STATIC_NAMES", off(&|o| o.keyframe_static_names = false)),
@@ -380,7 +392,6 @@ fn prepare_snapshot_same_under_every_switch() {
         ("OBJEARLY", EntOpt { obj_early: true, ..EntOpt::OLD }),
         ("LIGHTONCE", EntOpt { light_once: true, ..EntOpt::OLD }),
         ("DRAGON_EFFECTS_GATE", EntOpt { dragon_effects_gate: true, kind_info: true, ..EntOpt::OLD }),
-        ("SHARED_BODY_ANGLE", EntOpt { shared_body_angle: true, ..EntOpt::OLD }),
         ("SKIP_IDENTITY_ROOT_FACTORS", EntOpt { skip_identity_root_factors: true, ..EntOpt::OLD }),
         ("KNOWN_PART_NAMES", EntOpt { known_part_names: true, ..EntOpt::OLD }),
         ("KEYFRAME_STATIC_NAMES", EntOpt { keyframe_static_names: true, ..EntOpt::OLD }),
@@ -535,7 +546,9 @@ fn kind_table_matches_predicates() {
             (K_MANNEQUIN, n == "mannequin"),
             (
                 K_SPEAR_MOB,
-                matches!(n, "zombie" | "husk" | "zombie_villager" | "drowned" | "zombified_piglin") || is_skeleton(n),
+                matches!(n, "zombie" | "husk" | "zombie_villager" | "drowned" | "zombified_piglin")
+                    || matches!(n, "piglin" | "piglin_brute")
+                    || is_skeleton(n),
             ),
             (K_SKELETON, is_skeleton(n)),
             (K_DROWNED, n == "drowned"),
@@ -577,7 +590,7 @@ fn kind_table_matches_predicates() {
         let state = |_: i32, _: i32, _: i32| 0u32;
         let bright = |_: i32, _: i32, _: i32| 15i32;
         let tints = |_: i32, _: i32, _: i32| [0xff_ffff; 4];
-        let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.0, biome_tints: &tints };
+        let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.0, biome_tints: &tints, piglins_zombify: &|_| true };
         let drawn = k.r.push_object(&e, 0.0, [0.0; 3], e.pos, [0.5, 65.0, 0.5], &light, Some(&k.items), &world);
         assert_eq!(info.has(K_OBJECT), drawn.is_some(), "{n}: item kind");
         let mut renamed = e.clone();
@@ -716,11 +729,10 @@ fn bench_entity_prepare() {
         ("all except OBJEARLY", EntOpt { obj_early: false, ..all_new }),
         ("all except ITEMFLAGS", EntOpt { reg_idx: false, item_flags: false, ..all_new }),
         (
-            "all, 7 animation ones off",
+            "all, 6 animation ones off",
             EntOpt {
                 poly_rotations: false,
                 dragon_effects_gate: false,
-                shared_body_angle: false,
                 skip_identity_root_factors: false,
                 animation_sine_table: false,
                 known_part_names: false,
@@ -729,7 +741,6 @@ fn bench_entity_prepare() {
             },
         ),
         ("all except DRAGON_EFFECTS_GATE", EntOpt { dragon_effects_gate: false, ..all_new }),
-        ("all except SHARED_BODY_ANGLE", EntOpt { shared_body_angle: false, ..all_new }),
         ("all except SKIP_IDENTITY_ROOT", EntOpt { skip_identity_root_factors: false, ..all_new }),
         ("all except ANIMATION_SINE_TABLE", EntOpt { animation_sine_table: false, ..all_new }),
         ("all except KNOWN_PART_NAMES", EntOpt { known_part_names: false, ..all_new }),

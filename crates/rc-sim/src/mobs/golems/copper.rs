@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 
+use super::super::brains::InteractSwing;
 use super::super::brainy::nbt::{gpos, read_gpos};
-use super::super::jrand::JRand;
+use super::super::jrand::{JRand, NO_SEED};
 use super::super::leash::is_leashed;
 use super::super::mob::{Ent, Mob};
 use super::super::mth::{block_of, dist2};
@@ -196,7 +197,8 @@ impl Default for Brain {
             run_one: false,
             run_order: [0, 1],
             do_nothing: Run::default(),
-            shuffle: JRand::from_time(0x00C0_FFEE),
+            // Every mob here holds one, in the game only a copper golem (`new_brain`).
+            shuffle: JRand::from_time(NO_SEED | 0x00C0_FFEE),
             pending: None,
             doors: None,
             door_last: None,
@@ -354,6 +356,14 @@ impl Server {
     }
 }
 
+/// What its antenna holds falls.
+pub(in crate::mobs) fn shear(s: &mut Server, m: &mut Mob, category: i32) {
+    s.entity_sound(m.id, "minecraft:entity.copper_golem.shear", category, 1.0, 1.0);
+    if let Some(a) = s.mob_set_item_slot(m, 7, None) {
+        s.drop_at_height(m, a, 1.5);
+    }
+}
+
 /// Right click: give back the carried item (empty hand), antenna shearing, wax, scraping.
 pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<bool> {
     if item.is_empty()
@@ -363,12 +373,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         s.mob_set_item_slot(m, 0, None);
         return Some(true);
     }
-    let shearable = |i: &Stack| s.item_tag(&i.id, "minecraft:shearable_from_copper_golem");
-    if item == "minecraft:shears" && m.equipment[7].as_ref().is_some_and(shearable) {
-        s.entity_sound(m.id, "minecraft:entity.copper_golem.shear", 7, 1.0, 1.0);
-        if let Some(a) = s.mob_set_item_slot(m, 7, None) {
-            s.drop_at_height(m, a, 1.5);
-        }
+    if item == "minecraft:shears" && s.mob_shear(m, 7, None) {
         s.sheared_by_player(m);
         s.hurt_item(slot, 1);
         return Some(true);
@@ -380,7 +385,8 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         s.level_event(3003, b, 0);
         s.world_sound("minecraft:item.honeycomb.wax_on", 4, center, 1.0, 1.0);
         m.golem.next_weather = -2;
-        s.consume_held(slot);
+        s.feed_from(slot);
+        s.mobs.interaction_swing = InteractSwing::ServerOnly;
         return Some(true);
     }
     if axe && m.golem.next_weather == -2 {
@@ -388,6 +394,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         s.level_event(3004, b, 0);
         m.golem.next_weather = -1;
         s.hurt_item(slot, 1);
+        s.mobs.interaction_swing = InteractSwing::ServerOnly;
         return Some(true);
     }
     if axe && m.golem.weather != 0 {
@@ -396,6 +403,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         m.golem.next_weather = -1;
         m.golem.weather -= 1;
         s.hurt_item(slot, 1);
+        s.mobs.interaction_swing = InteractSwing::ServerOnly;
         return Some(true);
     }
     None
@@ -874,7 +882,9 @@ impl Server {
     /// Sealed loot of one half drawn, like at any access to its slots.
     fn unseal_half(&mut self, h: &Half) {
         match h {
-            Half::Here(p) => self.unseal_for_access(*p),
+            Half::Here(p) => {
+                self.unseal_for_access(*p);
+            }
             Half::Removed(p, be) => {
                 self.unpack_loot_of(&mut lock(be), *p, false);
             }

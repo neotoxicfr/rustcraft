@@ -24,16 +24,17 @@ impl Cost {
         Stack { id: self.id.clone(), count, components: self.components.clone() }
     }
 
-    /// Same item and required components present identically.
+    /// Same item, and every required component is the item's own (its default included), both in
+    /// the game's form.
     pub fn test(&self, s: Option<&Stack>) -> bool {
         let Some(s) = s else { return false };
         if s.id != self.id {
             return false;
         }
         match &self.components {
-            Some(Nbt::Compound(want)) => want
-                .iter()
-                .all(|(k, v)| crate::items::component(s, k).is_some_and(|have| crate::items::nbt_eq(have, v))),
+            Some(Nbt::Compound(want)) => want.iter().all(|(k, v)| {
+                crate::items::effective_canonical(s, k).is_some_and(|have| crate::items::nbt_eq(&have, v))
+            }),
             _ => true,
         }
     }
@@ -48,9 +49,9 @@ impl Cost {
 
     fn from_nbt(v: &Nbt) -> Option<Cost> {
         Some(Cost {
-            id: v.get("id")?.as_str()?.to_owned(),
+            id: v.get("id")?.as_str().filter(|id| crate::items::exists(id))?.to_owned(),
             count: crate::nbtio::int(v, "count").unwrap_or(1) as i32,
-            components: v.get("components").cloned(),
+            components: v.get("components").and_then(|c| rc_commands::component_value::patch(c, None).value),
         })
     }
 }
@@ -71,10 +72,11 @@ pub struct Offer {
 }
 
 impl Offer {
-    /// Quantity requested for the first cost: base + demand × multiplier + difference, bounded.
+    /// Quantity requested for the first cost: base + demand × multiplier + difference, bounded. The
+    /// products and sums of integers wrap around (an offer written by a command can get there).
     pub fn cost_a_count(&self, items: &Items) -> i32 {
         let base = self.cost_a.count;
-        let demand = ((base * self.demand) as f32 * self.mult).floor() as i32;
+        let demand = (base.wrapping_mul(self.demand) as f32 * self.mult).floor() as i32;
         // The stack limit read from the cost itself (`RUSTCRAFT_OPT_TRADE_BORROW`); the old path
         // builds a stack (name and patch copied) to ask it.
         let max = if super::villager::switches::trade_borrow() {
@@ -82,7 +84,7 @@ impl Offer {
         } else {
             items.max_stack(&self.cost_a.stack(1))
         };
-        (base + demand.max(0) + self.special).clamp(1, max)
+        base.wrapping_add(demand.max(0)).wrapping_add(self.special).clamp(1, max)
     }
 
     pub fn out_of_stock(&self) -> bool {
@@ -94,7 +96,7 @@ impl Offer {
     }
 
     pub fn update_demand(&mut self) {
-        self.demand = self.demand + self.uses - (self.max_uses - self.uses);
+        self.demand = self.demand.wrapping_add(self.uses).wrapping_sub(self.max_uses.wrapping_sub(self.uses));
     }
 
     /// Payment A (adjusted quantity), then B (base quantity) or empty slot.
@@ -602,13 +604,8 @@ impl TradeData<'_> {
             return None;
         }
         let g = &t["gives"];
-        let mut result = Stack {
-            id: g["id"].as_str()?.to_owned(),
-            count: g["count"].as_i64().unwrap_or(1) as i32,
-            components: g["components"]
-                .as_object()
-                .map(|c| Nbt::Compound(c.iter().map(|(k, v)| (k.clone(), crate::recipes::json_to_nbt(v))).collect())),
-        };
+        let count = g["count"].as_i64().unwrap_or(1) as i32;
+        let mut result = crate::items::stack_of_json(g["id"].as_str()?, count, &g["components"]);
         let mut additional = 0;
         if !t["given_item_modifier"].is_null() {
             result = self.modify(&t["given_item_modifier"], result, ctx);
@@ -637,9 +634,7 @@ impl TradeData<'_> {
             Some(Cost {
                 id,
                 count: (n + extra).clamp(0, max),
-                components: v["components"].as_object().map(|c| {
-                    Nbt::Compound(c.iter().map(|(k, v)| (k.clone(), crate::recipes::json_to_nbt(v))).collect())
-                }),
+                components: crate::items::components_of_json(&v["components"]),
             })
         };
         let a = cost(&t["wants"], additional, ctx.rng)?;
@@ -761,7 +756,13 @@ impl Server {
 
     /// One offer of trade `id` drawn for a trader at `origin`, each exploration map it carries
     /// made when the draw reaches it (`ExplorationMaps`); `None` if the offer is refused.
-    fn draw_trade_offer(&mut self, id: &str, villager_type: &str, origin: [i32; 3], rng: &mut Rng) -> Option<Offer> {
+    pub(crate) fn draw_trade_offer(
+        &mut self,
+        id: &str,
+        villager_type: &str,
+        origin: [i32; 3],
+        rng: &mut Rng,
+    ) -> Option<Offer> {
         let mut maps = ExplorationMaps::default();
         loop {
             let before = *rng;

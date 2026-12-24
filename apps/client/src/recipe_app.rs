@@ -1,7 +1,7 @@
 //! Wiring of the recipe book and the notifications into the application.
 
 use rc_client::recipes::RecipeEvent;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, WindowEvent};
 
 use crate::App;
 use crate::recipe_book::{Ctx, book_type};
@@ -90,22 +90,20 @@ impl App {
     /// Mouse while a screen with a book is open; true if consumed.
     pub(crate) fn book_mouse(&mut self, e: &WindowEvent) -> bool {
         let WindowEvent::MouseInput { state, button, .. } = e else { return false };
-        let b = match button {
-            MouseButton::Left => 0,
-            MouseButton::Right => 1,
-            _ => return false,
-        };
-        if self.env.game_mode == 3 {
-            return false;
-        }
+        let Some(b) = crate::keys::mouse_index(*button) else { return false };
         let kind = crate::screens::current(&self.inventory).0;
         if book_type(kind).is_none() {
             return false;
         }
-        if *state == ElementState::Released {
-            return std::mem::take(&mut self.recipe_book.swallow_release);
+        // The book takes one release, after its button in the inventory; the others go to the slots.
+        if *state == ElementState::Released && self.recipe_book.release() {
+            return true;
         }
         let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse()) else { return false };
+        self.screens.over_chosen_tab = self.recipe_book.over_chosen_tab(m);
+        if *state == ElementState::Released {
+            return false;
+        }
         let env = self.hud_env();
 
         let it = crate::hud::HotbarItems {
@@ -119,6 +117,7 @@ impl App {
         };
         let ctx = Ctx { data: &self.data, rec: &self.creative_rec, item_names: &self.item_names };
         let shift = self.mods.shift_key();
+        self.recipe_book.quick = self.screens.clicks.quick;
         let used = self.recipe_book.press(
             &r.gui,
             &self.inventory,
@@ -128,17 +127,26 @@ impl App {
             m,
             b,
             shift,
+            self.env.game_mode == 3,
             &self.session.link,
         );
         let narrow = (r.gui.width as i32) < 379;
         self.screens.book = (self.recipe_book.visible, narrow);
+        self.play_book_clicks();
+        used
+    }
+
+    /// Mouse moved over a container screen: true if the search field of the book took it.
+    pub(crate) fn book_motion(&mut self) -> bool {
+        let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse()) else { return false };
+        book_type(crate::screens::current(&self.inventory).0).is_some() && self.recipe_book.motion(&r.gui, m)
+    }
+
+    /// Button sounds of the book since the last call.
+    fn play_book_clicks(&mut self) {
         for _ in 0..std::mem::take(&mut self.recipe_book.clicks) {
             self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
         }
-        if used {
-            self.recipe_book.swallow_release = true;
-        }
-        used
     }
 
     /// Keyboard while a screen with a book is open; true if consumed.
@@ -149,10 +157,10 @@ impl App {
                 return false;
             }
             let narrow = self.renderer.as_ref().is_some_and(|r| (r.gui.width as i32) < 379);
-            let window = crate::screens::current(&self.inventory).2;
+            let (kind, _, window, _) = crate::screens::current(&self.inventory);
             let k = crate::ime::TEXT_ONLY;
             let used = self.recipe_book.focused
-                && self.recipe_book.key(k, self.mods, Some(t), false, narrow, window, &self.session.link).0;
+                && self.recipe_book.key(k, self.mods, Some(t), false, narrow, (kind, window), false, &self.session.link);
             self.pirate_speech();
             return used;
         }
@@ -161,10 +169,6 @@ impl App {
             return false;
         }
         let Some(k) = crate::widgets::edit_key(event, self.mods) else { return false };
-        // The book does not respond to a spectator.
-        if self.env.game_mode == 3 {
-            return false;
-        }
         let kind = crate::screens::current(&self.inventory).0;
         if book_type(kind).is_none() {
             return false;
@@ -173,11 +177,10 @@ impl App {
             .is_some_and(|p| crate::options::key_name(p) == self.options.s("key_key.chat"));
         let narrow = self.renderer.as_ref().is_some_and(|r| (r.gui.width as i32) < 379);
         let window = crate::screens::current(&self.inventory).2;
-        let (used, click) =
-            self.recipe_book.key(k, self.mods, crate::widgets::typed_text(event, self.mods), chat_key, narrow, window, &self.session.link);
-        if click {
-            self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
-        }
+        let text = crate::widgets::typed_text(event, self.mods);
+        let spectator = self.env.game_mode == 3;
+        let used = self.recipe_book.key(k, self.mods, text, chat_key, narrow, (kind, window), spectator, &self.session.link);
+        self.play_book_clicks();
         self.pirate_speech();
         self.screens.book = (self.recipe_book.visible, narrow);
         used

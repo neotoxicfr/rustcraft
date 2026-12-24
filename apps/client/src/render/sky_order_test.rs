@@ -28,6 +28,9 @@ use crate::render::upload::Uploader;
 use crate::render::upload::tests::{gpu, gpu_with_timestamps, read};
 use crate::sky::{Sky, SkyAssets, SkyFrame, SkyOrder};
 
+#[path = "tests_ecarts_sh12.rs"]
+mod tests_ecarts_sh12;
+
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Far plane of render distance 2 with cloud range 2: max(64 × 2, 16 × 2).
 const FAR_RENDER_DISTANCE_2: f32 = 128.0;

@@ -58,6 +58,7 @@ fn new_world_regions_survive_two_sessions() {
             uuid: rc_client::offline_uuid("AgentX23"),
             info: rc_proto_v777::play::ClientInformation { view_distance: 10, ..Default::default() },
             sim_distance: 12,
+            packs: Default::default(),
         };
         crate::tests::solo_slot();
         let (session, handle) = crate::start(opts, data.clone()).expect("solo");
@@ -105,7 +106,9 @@ fn new_world_regions_survive_generation_and_saves() {
     // Generation concurrent with writes (like `poll_gen` + saves).
     let regs = crate::registries::load(&jar, &data).expect("registries");
     let height = crate::dimension_height(&data, "minecraft:overworld");
-    let mut g = crate::generation::start_for(&data, &dir, "minecraft:overworld", height, &regs).expect("generator");
+    let wgs = crate::dims::GenSettings::read(&dir);
+    let mut g =
+        crate::generation::start_for(&data, &dir, &wgs, "minecraft:overworld", height, &regs).expect("generator");
     let states = crate::states::States::new(&data, regs.entries("minecraft:worldgen/biome").to_vec());
     let writer = Writer::new();
     let mut want: Vec<(i32, i32)> = Vec::new();
@@ -138,7 +141,7 @@ fn new_world_regions_survive_generation_and_saves() {
             Out::Proto((cx, cz), nbt) => {
                 Job::Chunk { path: region.join(crate::region::region_name(cx, cz)), cx, cz, nbt }
             }
-            Out::Relight(..) | Out::Batch(_) | Out::ChangesApplied(_) | Out::PlacedPieces(..) | Out::Refused(_) => continue,
+            Out::Relight(..) | Out::Batch(_) | Out::ChangesApplied(_) | Out::PlacedPieces(..) | Out::Refused(..) | Out::FailedRead(..) | Out::Populated(_) | Out::OldHeights(_) => continue,
             Out::Disabled(e) => panic!("generation: {e}"),
         };
         writer.send(vec![job]);

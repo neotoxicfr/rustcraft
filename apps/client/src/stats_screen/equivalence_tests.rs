@@ -9,7 +9,7 @@ const NEW: StatsOpts = StatsOpts { indexed_sync: true, row_cache: true };
 
 /// Item data of the installed game, as the screens receive it, around a player in the overworld
 /// (the compass points to the world spawn).
-struct GameItems {
+pub(super) struct GameItems {
     data: rc_data::VersionData,
     names: Vec<String>,
     ids: crate::stack::ComponentIds,
@@ -18,7 +18,7 @@ struct GameItems {
 }
 
 impl GameItems {
-    fn load() -> Option<GameItems> {
+    pub(super) fn load() -> Option<GameItems> {
         let data = rc_testdata::version_data()?;
         let names = data.registry("minecraft:item").expect("item registry").entries.clone();
         let ids = crate::stack::ComponentIds::new(&data);
@@ -46,7 +46,7 @@ impl GameItems {
         self.env.pos = [300.0 * angle.cos(), 64.0, 300.0 * angle.sin()];
     }
 
-    fn items(&self) -> HotbarItems<'_> {
+    pub(super) fn items(&self) -> HotbarItems<'_> {
         HotbarItems {
             inv: &self.inventory,
             ids: &self.ids,
@@ -72,7 +72,7 @@ impl GameItems {
 
     /// A frozen statistics packet: mined blocks whose item bears another name, simple items,
     /// air (never listed), kills and deaths, a few custom statistics.
-    fn frozen_packet(&self) -> Vec<(i32, i32, i32)> {
+    pub(super) fn frozen_packet(&self) -> Vec<(i32, i32, i32)> {
         let mut values = Vec::new();
         for (n, block) in [
             "redstone_wire",
@@ -128,7 +128,7 @@ impl GameItems {
     }
 }
 
-fn stats_of(values: &[(i32, i32, i32)]) -> Stats {
+pub(super) fn stats_of(values: &[(i32, i32, i32)]) -> Stats {
     let mut s = Stats::default();
     s.award(values);
     s

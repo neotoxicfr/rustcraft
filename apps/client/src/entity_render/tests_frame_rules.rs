@@ -194,7 +194,7 @@ fn an_unknown_entity_type_does_not_grow_the_shadow_cache() {
     let state = |_: i32, _: i32, _: i32| full_cube;
     let bright = |_: i32, _: i32, _: i32| 15i32;
     let tints = |_: i32, _: i32, _: i32| [0xff_ffff; 4];
-    let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.0, biome_tints: &tints };
+    let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.0, biome_tints: &tints, piglins_zombify: &|_| true };
     let mut shadow_of_type = |kind_id: i32| {
         let zombie = Kit::entity("zombie", 7, |e| e.kind_id = kind_id);
         k.r.shadow_verts.clear();
@@ -238,8 +238,44 @@ fn the_entity_list_keeps_its_storage_between_frames() {
 }
 
 /// 64 × 64 image (BGRA) of the world pass of the last prepared frame, over white, seen by the
-/// kit's eye turned towards its entity. The lightmap is black: what is drawn is dark.
-fn world_pass(k: &mut Kit) -> Vec<u8> {
+/// kit's eye turned towards its entity. `lightmap`: its 64 × 64 texels (RGBA), black if shorter.
+pub(super) fn world_pass(k: &mut Kit, lightmap: &[u8]) -> Vec<u8> {
+    world_pass_over(k, lightmap, wgpu::Color::WHITE, &|_| {})
+}
+
+/// [`world_pass`] over `background`, and what `then` draws after the entities.
+pub(super) fn world_pass_over(
+    k: &mut Kit,
+    lightmap: &[u8],
+    background: wgpu::Color,
+    then: &dyn Fn(&mut wgpu::RenderPass<'_>),
+) -> Vec<u8> {
+    pass_over(k, lightmap, (wgpu::TextureFormat::Bgra8UnormSrgb, background), |k, _| {
+        let r = &k.r;
+        move |_: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| {
+            r.draw(pass, Half::Both);
+            then(pass);
+        }
+    })
+}
+
+/// [`world_pass`] with what `prepare`, once everything is sent to the card, gives to draw; it gets the lightmap, and the
+/// drawing the bindings of the camera. In the format of the silhouettes, no depth, like their pass.
+pub(super) fn pass_drawn_by<'a, D: FnOnce(&wgpu::BindGroup, &mut wgpu::RenderPass<'_>)>(
+    k: &'a mut Kit,
+    lightmap: &[u8],
+    format: wgpu::TextureFormat,
+    prepare: impl FnOnce(&'a mut Kit, &wgpu::Texture) -> D,
+) -> Vec<u8> {
+    pass_over(k, lightmap, (format, wgpu::Color::WHITE), prepare)
+}
+
+fn pass_over<'a, D: FnOnce(&wgpu::BindGroup, &mut wgpu::RenderPass<'_>)>(
+    k: &'a mut Kit,
+    lightmap: &[u8],
+    (format, background): (wgpu::TextureFormat, wgpu::Color),
+    prepare: impl FnOnce(&'a mut Kit, &wgpu::Texture) -> D,
+) -> Vec<u8> {
     use wgpu::util::DeviceExt;
     const SIZE: wgpu::Extent3d = wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 };
     let (device, queue) = k.gpu.clone();
@@ -257,22 +293,28 @@ fn world_pass(k: &mut Kit) -> Vec<u8> {
         })
     };
     let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
-    let color = target(wgpu::TextureFormat::Bgra8UnormSrgb, attachment | wgpu::TextureUsages::COPY_SRC);
+    let color = target(format, attachment | wgpu::TextureUsages::COPY_SRC);
     let depth = target(wgpu::TextureFormat::Depth32Float, attachment);
     // Camera uniform: projection (right angle, near plane at 0.05 and depth 1, far away at 0)
-    // of what the eye sees towards -Z, no fog (everything else at 0).
+    // of what the eye sees towards -Z, no fog (its distances, words 36 to 39, out of reach; everything else at 0).
     let mut projection = Mat4::IDENTITY.to_cols_array_2d();
     (projection[2], projection[3]) = ([0.0, 0.0, 0.0, -1.0], [0.0, 0.0, 0.05, 0.0]);
     let view = Mat4::from_translation(-Vec3::new(0.5, 65.0, 5.5));
     let mut camera = (Mat4::from_cols_array_2d(&projection) * view).to_cols_array().to_vec();
     camera.resize(64, 0.0f32);
+    camera[36..40].fill(1e9);
     let buffer = |contents: &[f32], usage| {
         let contents = bytemuck::cast_slice(contents);
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents, usage })
     };
     let uniform = buffer(&camera, wgpu::BufferUsages::UNIFORM);
     let storage = buffer(&[0.0; 64], wgpu::BufferUsages::STORAGE);
-    let black = target(wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureUsages::TEXTURE_BINDING);
+    let texels = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+    let black = target(wgpu::TextureFormat::Rgba8Unorm, texels);
+    if lightmap.len() == 64 * 64 * 4 {
+        let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(64) };
+        queue.write_texture(black.as_image_copy(), lightmap, layout, SIZE);
+    }
     let seen_as = |dimension| {
         black.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dimension), ..Default::default() })
     };
@@ -292,6 +334,8 @@ fn world_pass(k: &mut Kit) -> Vec<u8> {
         layout: &crate::render::camera_layout(&device, false),
         entries: &entries,
     });
+    let draw = prepare(k, &black);
+    let silhouettes = format == crate::entity_outline::TARGET_FORMAT;
     let mut encoder = device.create_command_encoder(&Default::default());
     {
         let color_view = color.create_view(&Default::default());
@@ -301,9 +345,9 @@ fn world_pass(k: &mut Kit) -> Vec<u8> {
                 view: &color_view,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::WHITE), store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(background), store: wgpu::StoreOp::Store },
             })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            depth_stencil_attachment: (!silhouettes).then_some(wgpu::RenderPassDepthStencilAttachment {
                 view: &depth_view,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(crate::render::DEPTH_CLEAR),
@@ -314,7 +358,7 @@ fn world_pass(k: &mut Kit) -> Vec<u8> {
             ..Default::default()
         });
         pass.set_bind_group(0, &camera_bind, &[]);
-        k.r.draw(&mut pass);
+        draw(&camera_bind, &mut pass);
     }
     let copy = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
@@ -343,9 +387,9 @@ fn a_beam_is_drawn_without_any_model() {
     k.draw(&crystal);
     assert!(k.r.mats.is_empty() && !k.r.free_verts[FREE_BEAM].is_empty(), "the beam alone");
     let marked = |image: &[u8]| image.as_chunks::<4>().0.iter().filter(|p| p[..3] != [255; 3]).count();
-    let beam = marked(&world_pass(&mut k));
+    let beam = marked(&world_pass(&mut k, &[]));
     assert!(beam > 20, "beam not drawn: {beam} pixels");
     // Nothing left in the next frame: nothing drawn, not even what was there before.
     k.draw(&Kit::entity("marker", 7, |_| {}));
-    assert_eq!(marked(&world_pass(&mut k)), 0);
+    assert_eq!(marked(&world_pass(&mut k, &[])), 0);
 }

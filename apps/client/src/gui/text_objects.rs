@@ -3,17 +3,21 @@
 //!
 //! Sprites of the interface atlas are taken as they are; the others are read on first
 //! request (atlas sources) and copied into a reserved slot `dyn/text_obj/<i>`, heads
-//! into `dyn/text_head/<i>`; the least recently drawn gives up its place. Sprite not found:
+//! into `dyn/text_head/<i>`; the least recently drawn gives up its place. An animated sprite
+//! follows the clock of the block textures, its slot rewritten when its frame changes and only
+//! while it is drawn. Sprite not found:
 //! missing texture; unknown atlas: the missing glyph (advance of that glyph), like the game.
 
 use std::sync::Arc;
 
 use hashbrown::{HashMap, HashSet};
+use rc_assets::font::{Bitmap, Glyph};
 use rc_assets::gui::{KNOWN_ATLASES, MISSING_SPRITE, Sprite, TEXT_HEAD_SLOTS, TEXT_OBJECT_SIZE, TEXT_OBJECT_SLOTS};
 use rc_assets::texture::Image;
 use rc_text::ObjectFont;
 
-use super::Gui;
+use super::{Gui, Slot};
+use crate::sprite_anim::{self, SpriteAnim};
 
 /// Content of a head slot: skin identity, hat, skin generation.
 type HeadKey = (u128, bool, u32);
@@ -28,6 +32,8 @@ pub struct TextObjects {
     resolved: HashMap<String, Resolved>,
     /// Slots `dyn/text_obj/<i>`: object font copied, last frame drawn.
     obj_slots: Vec<(Option<String>, u64)>,
+    /// Animation of the sprite of each slot (`None`: still).
+    obj_anims: [Option<SpriteAnim>; TEXT_OBJECT_SLOTS],
     head_slots: Vec<(Option<HeadKey>, u64)>,
     /// Skins received for the requested heads: face, hat, generation.
     skins: HashMap<u128, (Vec<u8>, Vec<u8>, u32)>,
@@ -36,6 +42,10 @@ pub struct TextObjects {
     pub wanted: Vec<(u128, String)>,
     pub(super) frame: u64,
     warned: bool,
+    /// What the slots hold, by place in the interface atlas, and what the pages of glyphs hold of it: the texts of the
+    /// world read nothing else.
+    texels: HashMap<(u32, u32), Arc<Image>>,
+    in_pages: HashMap<(u32, u32), Arc<Image>>,
 }
 
 #[derive(Clone, Copy)]
@@ -54,12 +64,15 @@ impl TextObjects {
             assets: None,
             resolved: HashMap::new(),
             obj_slots: Vec::new(),
+            obj_anims: [const { None }; TEXT_OBJECT_SLOTS],
             head_slots: Vec::new(),
             skins: HashMap::new(),
             asked: HashSet::new(),
             wanted: Vec::new(),
             frame: 0,
             warned: false,
+            texels: HashMap::new(),
+            in_pages: HashMap::new(),
         }
     }
 
@@ -93,6 +106,13 @@ impl TextObjects {
         }
     }
 
+    /// Pixels of slot `slot` after `ticks` advances of the animations, when they are not the ones
+    /// that it shows.
+    fn next_pixels(&mut self, slot: usize, ticks: u32) -> Option<Vec<u8>> {
+        let anim = self.obj_anims[slot].as_mut()?;
+        anim.seek(ticks).then(|| anim.current(TEXT_OBJECT_SIZE).map(|i| i.rgba))?
+    }
+
     /// More distinct objects in a frame than slots: reported once.
     fn saturated(&mut self) {
         if !self.warned {
@@ -100,6 +120,17 @@ impl TextObjects {
             eprintln!("text: more distinct objects in a frame than reserved slots");
         }
     }
+}
+
+/// Pixels of a sprite of an atlas after `ticks` advances of the animations, at the size of a slot,
+/// and its animation.
+fn atlas_pixels(assets: &rc_assets::Assets, atlas: &str, sprite: &str, ticks: u32) -> Option<(Vec<u8>, Option<SpriteAnim>)> {
+    let (frames, animation) = rc_assets::gui::atlas_frames(assets, atlas, sprite)?;
+    let size = |f: &Image| f.resized(TEXT_OBJECT_SIZE);
+    let Some(animation) = animation else { return Some((size(frames.first()?).rgba, None)) };
+    let mut anim = SpriteAnim::new(frames.iter().map(|f| vec![size(f)]).collect(), &animation)?;
+    anim.seek(ticks);
+    Some((anim.current(TEXT_OBJECT_SIZE)?.rgba, Some(anim)))
 }
 
 /// Skins kept without a text request (face + hat: 512 bytes each).
@@ -132,6 +163,9 @@ impl Gui {
             return None;
         }
         let frame = self.objects.frame;
+        // The sprites of the interface have a slot of their own outside of it.
+        let in_the_world = (self.outside && atlas == "minecraft:gui").then(|| format!("{font} "));
+        let font = in_the_world.as_deref().unwrap_or(font);
         let known = match self.objects.resolved.get(font) {
             Some(Resolved::Slot(i)) if self.objects.obj_slots[*i].0.as_deref() == Some(font) => Some(Resolved::Slot(*i)),
             Some(Resolved::Slot(_)) | None => None,
@@ -154,6 +188,10 @@ impl Gui {
             Resolved::Gui(s) => Some(s),
             Resolved::Slot(i) => {
                 self.objects.obj_slots[i].1 = frame;
+                if let Some(rgba) = self.objects.next_pixels(i, sprite_anim::ticks()) {
+                    let n = TEXT_OBJECT_SIZE;
+                    self.write_object(queue, &format!("dyn/text_obj/{i}"), n, rgba);
+                }
                 self.objects.obj_sprites.get(i).copied()
             }
             Resolved::Missing => self.atlas.sprites.get(MISSING_SPRITE).copied(),
@@ -163,21 +201,56 @@ impl Gui {
     /// `None`: no slot can be freed in this frame (nothing is read).
     fn load_atlas_object(&mut self, queue: &wgpu::Queue, font: &str, atlas: &str, sprite: &str) -> Option<Resolved> {
         if atlas == "minecraft:gui"
+            && !self.outside
             && let Some(&s) = self.atlas.sprites.get(sprite.strip_prefix("minecraft:").unwrap_or(sprite))
         {
             return Some(Resolved::Gui(s));
         }
         let o = &mut self.objects;
         let i = victim(&mut o.obj_slots, o.obj_sprites.len(), o.frame)?;
-        let Some(img) = o.assets.as_deref().and_then(|a| rc_assets::gui::atlas_sprite(a, atlas, sprite)) else {
+        let ticks = sprite_anim::ticks();
+        let Some((rgba, anim)) = o.assets.as_deref().and_then(|a| atlas_pixels(a, atlas, sprite, ticks)) else {
             return Some(Resolved::Missing);
         };
         let n = TEXT_OBJECT_SIZE;
-        if !self.write_sprite(queue, &format!("dyn/text_obj/{i}"), (n, n), &img.resized(n).rgba) {
+        if !self.write_object(queue, &format!("dyn/text_obj/{i}"), n, rgba) {
             return Some(Resolved::Missing);
         }
+        self.objects.obj_anims[i] = anim;
         self.objects.obj_slots[i] = (Some(font.to_owned()), self.objects.frame);
         Some(Resolved::Slot(i))
+    }
+
+    /// Fills the slot `name` of the interface atlas, `side` pixels wide.
+    fn write_object(&mut self, queue: &wgpu::Queue, name: &str, side: u32, rgba: Vec<u8>) -> bool {
+        if !self.write_sprite(queue, name, (side, side), &rgba) {
+            return false;
+        }
+        let slot = &self.atlas.sprites[name];
+        self.objects.texels.insert((slot.x, slot.y), Arc::new(Image { width: side, height: side, rgba }));
+        true
+    }
+
+    /// What the slot `s` shows, in the pages of glyphs.
+    pub(super) fn object_slot(&mut self, queue: &wgpu::Queue, s: &Sprite) -> Option<Slot> {
+        let at = (s.x, s.y);
+        let missing = || Arc::new(Image::missing(TEXT_OBJECT_SIZE));
+        let image = self.objects.texels.entry(at).or_insert_with(missing).clone();
+        let (key, size) = ((usize::MAX - 2, at.0 << 16 | at.1), 8.0);
+        let bitmap = Bitmap::Sheet { sheet: image.clone(), x: 0, y: 0, w: image.width, h: image.height };
+        match self.objects.in_pages.insert(at, image.clone()) {
+            Some(known) if Arc::ptr_eq(&known, &image) => self.slots.get(&key).copied(),
+            Some(_) => {
+                let slot = *self.slots.get(&key)?;
+                self.send_glyph(queue, slot, &bitmap);
+                Some(slot)
+            }
+            None => {
+                let (left, top, right, bottom) = (0.0, 0.0, size, size);
+                let bitmap = Some(bitmap);
+                self.slot(queue, key, &Glyph { advance: size, offset: 1.0, left, top, right, bottom, bitmap })
+            }
+        }
     }
 
     fn head_object(
@@ -202,12 +275,14 @@ impl Gui {
                 };
                 // Unreadable skin (resources absent): missing texture, advance 8 like the
                 // measure (the game always has a default skin).
-                let Some(rgba) = self.head_pixels(key, uuid, body) else {
+                let Some((face, hat_layer)) = self.head_pixels(key, uuid, body) else {
                     return self.atlas.sprites.get(MISSING_SPRITE).copied();
                 };
-                if !self.write_sprite(queue, &format!("dyn/text_head/{i}"), (8, 8), &rgba) {
+                let rgba = crate::tablist::compose(&face, &hat_layer, key.1, false);
+                if !self.write_object(queue, &format!("dyn/text_head/{i}"), 8, rgba) {
                     return self.atlas.sprites.get(MISSING_SPRITE).copied();
                 }
+                self.write_head(queue, &self.objects.head_sprites[i], &face, &hat_layer);
                 self.objects.head_slots[i].0 = Some(key);
                 i
             }
@@ -216,10 +291,10 @@ impl Gui {
         self.objects.head_sprites.get(slot).copied()
     }
 
-    /// 8 × 8 pixels of a head: skin received, otherwise forced skin or default skin.
-    fn head_pixels(&self, key: HeadKey, uuid: u128, body: &str) -> Option<Vec<u8>> {
+    /// 8 × 8 pixels of the face and of the hat of a head: skin received, otherwise forced skin or default skin.
+    fn head_pixels(&self, key: HeadKey, uuid: u128, body: &str) -> Option<(Vec<u8>, Vec<u8>)> {
         let o = &self.objects;
-        let (face, hat_layer) = match o.skins.get(&key.0).filter(|_| key.2 != 0 && key.2 != u32::MAX) {
+        Some(match o.skins.get(&key.0).filter(|_| key.2 != 0 && key.2 != u32::MAX) {
             Some(s) => (s.0.clone(), s.1.clone()),
             None => {
                 let assets = o.assets.as_deref()?;
@@ -231,10 +306,14 @@ impl Gui {
                 };
                 crate::tablist::face_parts(&img?)?
             }
-        };
-        Some(crate::tablist::compose(&face, &hat_layer, key.1, false))
+        })
     }
 }
+
+#[cfg(test)]
+mod tests_ecarts_m33;
+#[cfg(test)]
+mod tests_ecarts_sh11;
 
 #[cfg(test)]
 mod tests {

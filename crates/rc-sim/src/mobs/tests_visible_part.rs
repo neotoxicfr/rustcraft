@@ -329,7 +329,7 @@ fn twenty_tnt(p: &mut Probe, record: &mut SceneRecord) {
         cmd(p, &format!("summon minecraft:experience_orb {x:.3} -60 {z:.3} {{Value:3}}"));
     }
     for x in [85.5, 91.5] {
-        cmd(p, &format!("summon minecraft:falling_block {x} -57 5.5 {{BlockState:{{Name:\"minecraft:sand\"}},Time:1,NoGravity:1b}}"));
+        cmd(p, &format!("summon minecraft:falling_block {x} -57 5.5 {{BlockState:{{Name:\"minecraft:sand\"}},Time:1}}"));
     }
     for _ in 0..2 {
         cmd(p, "summon minecraft:tnt 87.5 -60 9.5 {fuse:30s}");
@@ -360,8 +360,14 @@ fn twenty_tnt(p: &mut Probe, record: &mut SceneRecord) {
 }
 
 /// Digest of the twenty TNT's state, recorded on the code before the visible-part paths
-/// (1e0a7de4, Windows); its events are compared with the former paths run here.
-const FROZEN_TWENTY_TNT: &str = "ba951c19508429c9";
+/// (1e0a7de4, Windows); its events are compared with the former paths run here. Then player boxes
+/// in single precision; with the former double sizes ba951c19508429c9 again (measured).
+/// Then ECART-M12: the player's velocity on the server is simulated at each tick; with the former
+/// damping and sending alone put back 305921969fff2620 again (measured).
+/// Then the size and the drag of TNT in single precision; without it 0d0a6243ffd04d9d again
+/// (measured). Then ECART-M16: a summoned mob faces exactly south and draws nothing for it; with the
+/// former draw put back 279131374566113f again (measured).
+const FROZEN_TWENTY_TNT: &str = "a3f17e9813ad70df";
 
 #[test]
 fn twenty_tnt_push_and_hurt_like_the_former_paths() {
@@ -401,7 +407,9 @@ fn tnt_heap(p: &mut Probe, record: &mut SceneRecord) {
 }
 
 /// Digest of the heap, recorded on the code before the visible-part paths (1e0a7de4, Windows).
-const FROZEN_TNT_HEAP: &str = "151af9d5fa45dd3d";
+// ECART-M12: the player's velocity on the server is simulated at each tick; the rest is unchanged.
+// Then the size and the drag of TNT in single precision; without it bccd27e25061d584 again (measured).
+const FROZEN_TNT_HEAP: &str = "2333128255267a32";
 
 #[test]
 fn tnt_heap_leaves_the_world_of_the_former_paths() {

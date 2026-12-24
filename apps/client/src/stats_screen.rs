@@ -9,10 +9,13 @@ use crate::gui::{Blend, Gui, TextContext};
 use crate::hud::HotbarItems;
 use crate::screens::{Cached, refresh};
 use crate::stats::{self, CUSTOM_STATS, Stats};
-use crate::widgets::{self, Entry, Event, List, Panel, Widget, chars, tr};
+use crate::widgets::{self, Entry, Event, List, Panel, TABS, TabFocus, Widget, chars, tr};
 
 #[cfg(test)]
 mod equivalence_tests;
+mod narration;
+#[cfg(test)]
+mod tests_ecarts_m41;
 
 /// Optimisations of the statistics screen, each behind its switch (`=0`: old path).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +40,13 @@ impl StatsOpts {
 const DONE: u32 = 1;
 const HEADER: i32 = 24;
 const FOOTER: i32 = 33;
+
+/// Backgrounds of the screen, one above the other over the blurred game: the header on its own texture,
+/// the menu background from under it (texture, size of its tile, rectangle).
+pub(crate) fn background_rects(w: i32, h: i32) -> [(&'static str, f32, [i32; 4]); 2] {
+    [("bg/tab_header_background", 16.0, [0, 0, w, HEADER]), ("bg/inworld_menu_background", 32.0, [0, HEADER, w, h])]
+}
+
 const ROW_WIDTH: i32 = 280;
 const GRAY: u32 = 0xffba_baba;
 
@@ -73,6 +83,14 @@ const ITEM_BLOCKS: [(&str, &str); 14] = [
     ("powder_snow_bucket", "powder_snow"),
 ];
 
+/// Further blocks tied to an item that places another block: read from the block only.
+const OTHER_BLOCKS: [(&str, &str); 4] = [
+    ("cauldron", "water_cauldron"),
+    ("cauldron", "lava_cauldron"),
+    ("cauldron", "powder_snow_cauldron"),
+    ("big_dripleaf", "big_dripleaf_stem"),
+];
+
 /// Simple items that bear the name of a block without being the block item.
 const SIMPLE_ITEMS: [&str; 1] = ["wheat"];
 
@@ -88,8 +106,8 @@ fn block_of_item(item: &str, is_block: impl Fn(&str) -> bool) -> Option<&str> {
 
 /// Item of a block (name without namespace): same name, item that places it under another name,
 /// or wall variant of the item (torch, sign, banner, head, coral); `None` otherwise (air).
-fn item_of_block(block: &str, is_item: impl Fn(&str) -> bool) -> Option<String> {
-    if let Some((i, _)) = ITEM_BLOCKS.iter().find(|(_, b)| *b == block) {
+pub(crate) fn item_of_block(block: &str, is_item: impl Fn(&str) -> bool) -> Option<String> {
+    if let Some((i, _)) = ITEM_BLOCKS.iter().chain(&OTHER_BLOCKS).find(|(_, b)| *b == block) {
         return Some((*i).to_owned());
     }
     if is_item(block) {
@@ -319,7 +337,8 @@ pub struct StatsScreen {
     tab: usize,
     /// Active tabs (General always).
     active: [bool; 3],
-    panel: Panel,
+    pub(crate) panel: Panel,
+    tabs: TabFocus,
     size: (i32, i32),
     /// Custom statistics sorted by translated name: (network id, name).
     general: Vec<(usize, Vec<StyledChar>)>,
@@ -357,6 +376,7 @@ impl StatsScreen {
             tab: 0,
             active: [true, false, false],
             panel,
+            tabs: TabFocus::default(),
             size: (-1, -1),
             general: Vec::new(),
             items: Vec::new(),
@@ -390,9 +410,9 @@ impl StatsScreen {
         self.active = [true, !self.items.is_empty(), !self.mobs.is_empty()];
         self.tab = 0;
         self.size = (-2, -2);
-        // The game replaces the "loading" tab with the General tab going through the focus
-        // of the tab bar: audible tab change, hence a click when the stats arrive.
-        self.clicks += 1;
+        // The bar is made again and takes the focus of the screen, none of its tabs having it: the
+        // General tab is then shown without a sound.
+        self.tabs.hold(&mut self.panel);
     }
 
     /// The kept texts follow the statistics, the language and the fonts: built from other ones,
@@ -456,12 +476,13 @@ impl StatsScreen {
             return;
         }
         let first = self.size.0 == -1;
-        let scroll = self.panel.list.as_ref().map(|l| l.scroll).or(Some(self.scrolls[self.tab]));
+        let old = self.panel.list.take();
+        let scroll = old.as_ref().map_or(self.scrolls[self.tab], |l| l.scroll);
         self.size = size;
         let (w, h) = size;
         let done = Widget::button(DONE, (w - 200) / 2, h - 26, 200, &tr(&gui.lang, "gui.done", &[]));
         let keyboard = self.panel.keyboard;
-        self.panel.widgets = vec![done];
+        self.panel.widgets = vec![TabFocus::component(w), done];
         if self.loaded {
             let rh = self.row_h();
             let mut l = List::new(0, HEADER, w, h - HEADER - FOOTER, ROW_WIDTH, rh);
@@ -470,15 +491,14 @@ impl StatsScreen {
             l.separators = self.tab == 1;
             l.entries = (0..self.rows()).map(|i| Entry { top: i as i32 * rh, h: rh, label: Vec::new() }).collect();
             l.content = self.rows() as i32 * rh + 4;
-            if let Some(s) = scroll {
-                l.set_scroll(s);
+            l.set_scroll(scroll);
+            if let Some(old) = old {
+                (l.selected, l.focused) = (old.selected, old.focused);
             }
             self.panel.list = Some(l);
-        } else {
-            self.panel.list = None;
         }
         if first {
-            self.panel.initial_focus(keyboard);
+            self.tabs.navigate(&mut self.panel, self.tab, |p| p.initial_focus(keyboard));
         }
     }
 
@@ -503,7 +523,10 @@ impl StatsScreen {
         if button == 0
             && let Some(i) = self.tab_at(m)
         {
-            self.select_tab(i);
+            if self.active[i] {
+                self.select_tab(i);
+                self.tabs.clicked(&mut self.panel, i);
+            }
             return None;
         }
         // Header of the Items list: sort.
@@ -575,13 +598,59 @@ impl StatsScreen {
             };
             if let Some(i) = target {
                 self.select_tab(i);
+                self.tabs.chosen(&mut self.panel, k, i);
                 return None;
             }
         }
+        if let Some(i) = self.tabs.key(&mut self.panel, k, self.tab, self.active) {
+            self.select_tab(i);
+            return None;
+        }
+        if self.list_key(k) {
+            return None;
+        }
         let mut ev = Vec::new();
-        let used = self.panel.key(k, winit::keyboard::ModifiersState::empty(), &mut ev);
+        let mods = self.mods;
+        let used = self.tabs.navigate(&mut self.panel, self.tab, |p| p.key(k, mods, &mut ev));
         self.clicks += std::mem::take(&mut self.panel.clicks);
         (ev.contains(&Event::Press(DONE)) || (!used && k == winit::keyboard::KeyCode::Escape)).then_some(Action::Back)
+    }
+
+    /// Tab and the arrows in the rows of General and Mobs, which take the focus between the tabs and
+    /// "Done": false if the key is not for them.
+    fn list_key(&mut self, k: winit::keyboard::KeyCode) -> bool {
+        use winit::keyboard::KeyCode as K;
+        let back = k == K::ArrowUp || k == K::Tab && self.mods.shift_key();
+        let at = self.panel.focus.and_then(|i| self.panel.widgets.get(i)).map(|w| w.id);
+        let Some(l) = self.panel.list.as_mut().filter(|l| self.tab != 1 && !l.entries.is_empty()) else { return false };
+        let (inside, last) = (at.is_none() && l.focused, l.entries.len() - 1);
+        let to = match k {
+            K::ArrowUp if inside => l.selected.and_then(|s| s.checked_sub(1)),
+            K::ArrowDown if inside => l.selected.map(|s| s + 1).filter(|&s| s <= last),
+            K::Tab | K::ArrowLeft | K::ArrowRight if inside => None,
+            K::Tab | K::ArrowUp | K::ArrowDown if at == Some(if back { DONE } else { TABS }) => {
+                Some(l.selected.unwrap_or(if back { last } else { 0 }))
+            }
+            _ => return false,
+        };
+        self.panel.note_key(k);
+        let Some(l) = &mut self.panel.list else { return false };
+        l.focused = to.is_some();
+        if let Some(row) = to {
+            l.select(row);
+            self.panel.focus = None;
+            return true;
+        }
+        // Out of the rows; an arrow also drops the row chosen, and those to the sides lead nowhere.
+        if k != K::Tab {
+            l.selected = None;
+        }
+        match k {
+            K::ArrowLeft | K::ArrowRight => {}
+            _ if back => self.tabs.enter(&mut self.panel, self.tab),
+            _ => self.panel.focus_widget(DONE),
+        }
+        true
     }
 
     /// Stable sort by the chosen column, ties: item id in the same direction.
@@ -635,8 +704,10 @@ impl StatsScreen {
         let f = |v: i32| v as f32;
         let (w, h) = (gui.width as i32, gui.height as i32);
         gui.next_layer();
-        widgets::menu_background(gui, blur, true);
-        gui.sprite_tiled("bg/tab_header_background", 0.0, 0.0, f(w), f(HEADER), 16.0, 16.0, 0.0, 0.0);
+        gui.blur(blur);
+        for (texture, tile, [x0, y0, x1, y1]) in background_rects(w, h) {
+            gui.sprite_tiled(texture, f(x0), f(y0), f(x1), f(y1), tile, tile, 0.0, 0.0);
+        }
         gui.sprite_tiled("bg/footer_separator", 0.0, f(h - FOOTER), f(w), f(h - FOOTER + 2), 32.0, 2.0, 0.0, 0.0);
         gui.next_layer();
         self.draw_tabs(gui, q, mouse, time);
@@ -676,6 +747,10 @@ impl StatsScreen {
                     continue;
                 }
                 let (xc, top, xd) = (x + 2, y + 2, x + ROW_WIDTH - 2);
+                if tab != 1 && l.selected == Some(i) {
+                    gui.fill(f(x), f(y), f(x + ROW_WIDTH), f(y + eh), widgets::selection_outline(l.focused));
+                    gui.fill(f(x + 1), f(y + 1), f(x + ROW_WIDTH - 1), f(y + eh - 1), 0xff00_0000);
+                }
                 let ym = top + (eh - 4) / 2;
                 match tab {
                     0 => {
@@ -702,6 +777,7 @@ impl StatsScreen {
                             gui.sprite(bg, f(bx), f(by), 18.0, 18.0, 0xffff_ffff);
                             gui.sprite(icon, f(bx), f(by), 18.0, 18.0, 0xffff_ffff);
                             if over {
+                                widgets::request_cursor(widgets::Cursor::Hand);
                                 header_tip = Some((c, (bx, by)));
                             }
                             if let Some(so) = sort.filter(|so| so.col == c) {
@@ -787,6 +863,7 @@ impl StatsScreen {
         gui.sprite_tiled("bg/header_separator", 0.0, 22.0, f(x0), 24.0, 32.0, 2.0, 0.0, 0.0);
         gui.sprite_tiled("bg/header_separator", f(x0 + 3 * tw), 22.0, f(w), 24.0, 32.0, 2.0, 0.0, 0.0);
         let hovered = mouse.and_then(|m| self.tab_at(m));
+        let focused = self.tabs.get(&self.panel);
         if !self.opts.row_cache || self.texts.tab_labels.is_none() {
             let keys = ["stat.generalButton", "stat.itemsButton", "stat.mobsButton"];
             self.texts.tab_labels = Some(keys.map(|key| chars(&tr(&gui.lang, key, &[]))));
@@ -798,13 +875,14 @@ impl StatsScreen {
             let selected = i == self.tab;
             let active = self.loaded && self.active[i] || i == 0;
             let hl = hovered == Some(i) && active;
-            let s = match (selected, hl) {
+            let s = match (selected, hl || focused == Some(i)) {
                 (true, true) => "widget/tab_selected_highlighted",
                 (true, false) => "widget/tab_selected",
                 (false, true) => "widget/tab_highlighted",
                 (false, false) => "widget/tab",
             };
             gui.sprite(s, f(x), 0.0, f(tw), f(HEADER), 0xffff_ffff);
+            widgets::button_cursor(hovered == Some(i), active);
             let color = if active { 0xffff_ffff } else { 0xffa0_a0a0 };
             if selected {
                 // Background of the chosen tab: always that of the out-of-world menus, like the game.
@@ -826,13 +904,13 @@ impl StatsScreen {
             let top = if selected { 0 } else { 3 };
             widgets::scrolling_text(gui, q, label, x + 1, top, x + tw - 1, HEADER, color, time);
         }
-        if let Some(i) = hovered
+        if let Some(i) = hovered.or_else(|| focused.filter(|_| self.panel.keyboard))
             && self.loaded
             && !self.active[i]
         {
             let tip = chars(&tr(&gui.lang, "gui.stats.none_found", &[]));
             let x = x0 + tw * i as i32;
-            widgets::draw_tooltip(gui, q, &[tip], (x, 0, tw, HEADER), mouse);
+            widgets::draw_tooltip(gui, q, &[tip], (x, 0, tw, HEADER), mouse.filter(|_| hovered.is_some()));
         }
     }
 }
@@ -876,6 +954,11 @@ mod tests {
         let is_item = |n: &str| n == "powder_snow_bucket";
         assert_eq!(item_of_block("powder_snow", is_item).as_deref(), Some("powder_snow_bucket"));
         assert_eq!(block_of_item("powder_snow_bucket", |n| n == "powder_snow"), Some("powder_snow"));
+        // Filled cauldrons and the dripleaf stem: row of an item that keeps its own block.
+        for (block, item) in OTHER_BLOCKS.map(|(i, b)| (b, i)) {
+            assert_eq!(item_of_block(block, |n| n == item).as_deref(), Some(item));
+            assert_eq!(block_of_item(item, |_| true), Some(item));
+        }
     }
 
     /// A language that names every custom statistic and the pig after `tag`.

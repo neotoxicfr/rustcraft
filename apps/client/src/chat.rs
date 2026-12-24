@@ -107,8 +107,21 @@ fn line_style_in<'a>(m: &dyn rc_text::Metrics, l: &'a Line, order_of: &OrderOf<'
     crate::links::style_in(m, rest, order_of(rest).as_deref(), x - w)
 }
 
-/// Queued message (chat delay): component, tag, signature, original text.
-type Queued = (Component, ChatTag, Option<rc_client::chat::Signature>, Option<Arc<str>>);
+/// Queued message (chat delay): component, tag, signature, original text, what the narrator says.
+type Queued = (Component, ChatTag, Option<rc_client::chat::Signature>, Option<Arc<str>>, Option<Component>);
+
+/// Who the narrator hears in a player message: the line of a refused one is from the game.
+fn spoken_by(tag: ChatTag) -> crate::narrator::Source {
+    use crate::narrator::Source::{Chat, SystemChat};
+    if tag == ChatTag::Error { SystemChat } else { Chat }
+}
+
+/// The integrated server sends what the game's client writes itself when the world options open or
+/// close the local network: a message of the client, shown and said whatever the visibility.
+fn is_of_the_client(c: &Component) -> bool {
+    let own = |k: &str| k.starts_with("menu.multiplayerOptions.publish.") || k == "commands.publish.failed";
+    matches!(&c.content, rc_text::Content::Translate { key, .. } if own(key))
+}
 
 /// Chat settings (`options.txt`), applied by [`Chat::apply_options`].
 #[derive(Clone, Debug, PartialEq)]
@@ -176,11 +189,14 @@ pub struct Input {
     pub anchor: usize,
     /// First character displayed (horizontal scrolling).
     display: usize,
-    /// Scrolling to recompute at the next draw (cursor moved).
-    rescroll: bool,
+    /// Places given to the cursor and to the anchor since the last draw: each one scrolls the
+    /// field ([`crate::widgets::scroll_to`]).
+    pending_scroll: Vec<usize>,
     focus: Instant,
     history_pos: usize,
     history_buffer: String,
+    /// The last input was Tab or an arrow, not the mouse.
+    navigated: bool,
     /// Draft restored, not yet modified: grey italic, Backspace erases everything.
     pub is_draft: bool,
     /// Length limit in UTF-16 units: `MAX_INPUT` for the chat; the command block editor mirrors
@@ -198,10 +214,11 @@ impl Input {
             cursor: n,
             anchor: n,
             display: 0,
-            rescroll: true,
+            pending_scroll: vec![n],
             focus: Instant::now(),
             history_pos: 0,
             history_buffer: String::new(),
+            navigated: false,
             is_draft,
             max: MAX_INPUT,
         }
@@ -227,15 +244,18 @@ impl Input {
     pub fn set(&mut self, mut text: Vec<char>, cursor: usize) {
         crate::book::truncate_u16(&mut text, self.max);
         self.text = text;
+        self.pending_scroll.clear();
+        self.move_to(self.text.len(), false);
         self.move_to(cursor, false);
     }
 
     pub fn move_to(&mut self, to: usize, extend: bool) {
         self.cursor = to.min(self.text.len());
+        self.pending_scroll.push(self.cursor);
         if !extend {
             self.anchor = self.cursor;
+            self.pending_scroll.push(self.cursor);
         }
-        self.rescroll = true;
     }
 
     /// Insertion in place of the selection (disallowed characters removed, length bounded in
@@ -328,33 +348,13 @@ impl Input {
         chars.len()
     }
 
-    /// Number of characters from the end that fit in `w` pixels.
-    fn fit_rev(gui: &Gui, chars: &[char], w: f32) -> usize {
-        let mut acc = 0.0;
-        for (i, &c) in chars.iter().rev().enumerate() {
-            acc += rc_text::Metrics::advance(gui, "", c).0;
-            if acc > w {
-                return i;
-            }
+    /// Horizontal scrolling for the places given to the cursor and to the anchor since the last draw.
+    fn follow_cursor(&mut self, m: &dyn rc_text::Metrics, inner: f32) {
+        let (n, text) = (self.text.len(), &self.text);
+        for pos in self.pending_scroll.drain(..) {
+            let width = |i: usize| m.advance("", text[i]).0;
+            crate::widgets::scroll_to(n, width, &mut self.display, pos.min(n), inner as i32);
         }
-        chars.len()
-    }
-
-    /// Horizontal scrolling to keep `pos` visible.
-    fn scroll_to(&mut self, gui: &Gui, pos: usize, inner: f32) {
-        let n = self.text.len();
-        self.display = self.display.min(n);
-        let shown = Self::fit(gui, &self.text[self.display..], inner);
-        let last = self.display + shown;
-        if pos == self.display {
-            self.display = self.display.saturating_sub(Self::fit_rev(gui, &self.text, inner));
-        }
-        if pos > last {
-            self.display += pos - last;
-        } else if pos <= self.display {
-            self.display = pos;
-        }
-        self.display = self.display.min(n);
     }
 
     /// Index of the character under `x` (interface units; field at x = 4).
@@ -481,6 +481,10 @@ pub struct Chat {
     deletions: Vec<rc_client::chat::Signature>,
     /// Queue of delayed player messages (`chatDelay`) and time of the last one displayed.
     queue: VecDeque<Queued>,
+    /// Texts for the narrator, in the order they were shown; those without a source are said at once.
+    pub(crate) told: Vec<(Option<crate::narrator::Source>, Component)>,
+    /// The last message added was shown.
+    last_shown: bool,
     last_player_message: Option<Instant>,
     /// Draft kept on closing (`chat.md` § 4.6).
     draft: Option<String>,
@@ -493,9 +497,10 @@ pub struct Chat {
     field_chars: Vec<StyledChar>,
     /// Confirmation screen (link, command) above everything (`links.rs`).
     pub confirm: Option<crate::links::Confirm>,
-    /// Selection drag in progress in the field; last click (double click).
+    /// Selection drag in progress in the field.
     pub dragging: bool,
-    pub last_click: Option<(Instant, (f32, f32))>,
+    /// Clicks the open screen took, on a text as in the field.
+    pub(crate) last_click: crate::widgets::ClickTimer,
     /// Mouse forced by the test script (`RUSTCRAFT_CMDTEST`, step `mX,Y`).
     pub test_mouse: Option<(f32, f32)>,
     /// Player message added last (signature to attach), even if delayed.
@@ -596,16 +601,57 @@ impl Chat {
     pub fn add(&mut self, component: Component, tag: ChatTag) {
         self.last_was_queued = false;
         if tag.delayed() && self.settings.delay > 0.0 {
-            self.queue.push_back((component, tag, None, None));
+            self.queue.push_back((component, tag, None, None, None));
             self.last_was_queued = true;
             return;
         }
-        self.show(component, tag, Source::of(tag), None, None);
+        if tag == ChatTag::System && is_of_the_client(&component) {
+            return self.add_client(component);
+        }
+        // A message of the game is said as it is written.
+        let told = (tag == ChatTag::System && Source::Server.visible(self.settings.visibility)).then(|| component.clone());
+        self.last_shown = self.show(component, tag, Source::of(tag), None, None);
+        if let Some(c) = told {
+            self.told.push((Some(crate::narrator::Source::SystemChat), c));
+        }
+    }
+
+    /// What the narrator says of the player message added just before.
+    pub fn attach_narration(&mut self, text: Component) {
+        if self.last_was_queued {
+            if let Some(q) = self.queue.back_mut() {
+                q.4 = Some(text);
+            }
+        } else if self.last_shown
+            && let Some(m) = self.messages.front()
+            && m.source.visible(self.settings.visibility)
+        {
+            self.told.push((Some(spoken_by(m.tag)), text));
+        }
+    }
+
+    /// Shows a message whose turn has come; false if it is filtered.
+    fn show_queued(&mut self, (component, tag, sig, original, told): Queued) -> bool {
+        let shown = self.show(component, tag, Source::of(tag), sig, original);
+        if let Some(text) = told.filter(|_| shown && Source::of(tag).visible(self.settings.visibility)) {
+            self.told.push((Some(spoken_by(tag)), text));
+        }
+        shown
     }
 
     /// Message from the client itself (bed, captures, debug keys, hidden players…):
-    /// never filtered by the chat visibility.
+    /// never filtered by the chat visibility. The narrator says it after what is waiting.
     pub fn add_client(&mut self, component: Component) {
+        self.add_client_told(component, Some(crate::narrator::Source::System));
+    }
+
+    /// The same, `told` as in [`Chat::told`]: said like a system message of the chat, the line is
+    /// hidden with them.
+    pub(crate) fn add_client_told(&mut self, component: Component, told: Option<crate::narrator::Source>) {
+        if told == Some(crate::narrator::Source::SystemChat) && !Source::Server.visible(self.settings.visibility) {
+            return;
+        }
+        self.told.push((told, component.clone()));
         self.last_was_queued = false;
         self.show(component, ChatTag::System, Source::Client, None, None);
     }
@@ -636,14 +682,14 @@ impl Chat {
 
     /// Next message of the queue (click on the `chat.queue` line).
     pub fn accept_next(&mut self) {
-        if let Some((c, t, s, o)) = self.queue.pop_front() {
-            self.show(c, t, Source::of(t), s, o);
+        if let Some(q) = self.queue.pop_front() {
+            self.show_queued(q);
         }
     }
 
     fn flush_queue(&mut self) {
-        while let Some((c, t, s, o)) = self.queue.pop_front() {
-            self.show(c, t, Source::of(t), s, o);
+        while let Some(q) = self.queue.pop_front() {
+            self.show_queued(q);
         }
         self.last_player_message = None;
     }
@@ -739,13 +785,24 @@ impl Chat {
         self.clear_session();
     }
 
+    /// Text of the client itself above the hotbar (mount, saved toolbar): the narrator says it at once.
     pub fn action_bar(&mut self, c: Component) {
+        self.told.push((None, c.clone()));
+        self.server_action_bar(c, false);
+    }
+
+    /// Text of the server above the hotbar, `told` if it is a message of the game.
+    pub(crate) fn server_action_bar(&mut self, c: Component, told: bool) {
+        if told {
+            self.told.push((Some(crate::narrator::Source::System), c.clone()));
+        }
         self.action_bar = Some((c, 60, false));
     }
 
     /// Jukebox message: same place, colour that cycles around the hue wheel.
     pub fn now_playing(&mut self, description: Component) {
         let c = Component::translate("record.nowPlaying", vec![rc_text::Arg::Component(description)]);
+        self.told.push((None, c.clone()));
         self.action_bar = Some((c, 60, true));
     }
 
@@ -769,9 +826,30 @@ impl Chat {
         self.tick_queue();
     }
 
-    /// Queue of delayed messages ("chat delay" setting): the only part of the tick that also runs
-    /// during the singleplayer pause (fade, deletions and action bar are frozen there).
-    pub fn tick_queue(&mut self) {
+    /// Tick during the singleplayer pause: everything is frozen, and the time paused does not count
+    /// towards the wait of the next delayed message.
+    pub fn tick_paused(&mut self) {
+        if self.settings.delay > 0.0
+            && let Some(last) = &mut self.last_player_message
+        {
+            *last += Duration::from_millis(50);
+        }
+    }
+
+    /// Displayed messages, delayed ones, and when the last player message was displayed.
+    #[cfg(test)]
+    pub(crate) fn queue_state(&self) -> (usize, usize, Option<Instant>) {
+        (self.messages.len(), self.queue.len(), self.last_player_message)
+    }
+
+    /// Messages the visibility lets through.
+    #[cfg(test)]
+    pub(crate) fn visible_messages(&self) -> usize {
+        self.messages.iter().filter(|m| m.source.visible(self.settings.visibility)).count()
+    }
+
+    /// Queue of delayed messages ("chat delay" setting).
+    pub(crate) fn tick_queue(&mut self) {
         if self.settings.delay <= 0.0 {
             if !self.queue.is_empty() {
                 self.flush_queue();
@@ -779,8 +857,8 @@ impl Chat {
         } else {
             let delay = Duration::from_millis((self.settings.delay * 1000.0) as u64);
             if self.last_player_message.is_none_or(|t| t.elapsed() >= delay) {
-                while let Some((c, t, s, o)) = self.queue.pop_front() {
-                    if self.show(c, t, Source::of(t), s, o) {
+                while let Some(q) = self.queue.pop_front() {
+                    if self.show_queued(q) {
                         break;
                     }
                 }
@@ -815,14 +893,47 @@ impl Chat {
         i.history_pos = self.history.len();
         self.input = Some(i);
         self.dragging = false;
+        self.last_click = Default::default();
+    }
+
+    /// Tab or an arrow pressed in the open chat, or a mouse button.
+    pub fn note_navigation(&mut self, key: bool) {
+        if let Some(i) = &mut self.input {
+            i.navigated = key;
+        }
+    }
+
+    /// The last input of the open chat was Tab or an arrow: the screen shown next gives the focus to
+    /// its first component.
+    pub fn navigated(&self) -> bool {
+        self.input.as_ref().is_some_and(|i| i.navigated)
+    }
+
+    /// Text of the open chat no longer shown as the draft kept from the last time.
+    pub fn no_longer_draft(&mut self) {
+        if let Some(i) = &mut self.input {
+            i.is_draft = false;
+        }
+    }
+
+    /// The chat is the screen shown again after another one: text kept, cursor at its end, the arrows
+    /// start again from the last message sent.
+    pub fn shown_again(&mut self) {
+        let newest = self.history.len();
+        if let Some(i) = &mut self.input {
+            let text = std::mem::take(&mut i.text);
+            i.set(text, usize::MAX);
+            i.history_pos = newest;
+        }
+        self.dragging = false;
+        self.last_click = Default::default();
     }
 
     /// Text inserted at the cursor (Shift + click on an insertion) or replaced (`suggest_command`).
     pub fn insert_text(&mut self, text: &str, replace: bool) -> bool {
         let Some(i) = &mut self.input else { return false };
         if replace {
-            i.text.clear();
-            i.move_to(0, false);
+            i.set(Vec::new(), 0);
         }
         let changed = i.insert(text) || replace;
         if changed {
@@ -880,7 +991,9 @@ impl Chat {
     pub fn select_all(&mut self) {
         if let Some(i) = &mut self.input {
             i.move_to(i.text.len(), false);
+            // The anchor, placed last, scrolls a long text back to its start.
             i.anchor = 0;
+            i.pending_scroll.push(0);
         }
     }
 
@@ -1071,9 +1184,10 @@ impl Chat {
         })
     }
 
-    /// `chat.queue` line (queue of delayed messages), with click and tooltip.
+    /// `chat.queue` line (queue of delayed messages), with click and tooltip: like all the chat, only
+    /// once a message has been displayed, or with the prompt of the restricted chat.
     fn queue_line(&self) -> Option<Component> {
-        if self.queue.is_empty() {
+        if self.queue.is_empty() || self.lines.is_empty() && !(self.restricted && self.shown()) {
             return None;
         }
         let mut c = Component::translate("chat.queue", vec![rc_text::Arg::Text(self.queue.len().to_string())]);
@@ -1307,6 +1421,8 @@ impl Chat {
         // Field (and IME cursor, `ime::field_cursor`) only if the input is visible.
         if self.shown() {
             self.draw_input(gui, queue);
+            let (w, h) = (gui.width as i32, gui.height as i32);
+            crate::widgets::text_cursor(crate::special::inside(mouse, 4, h - 12, w - 4, 12), true);
         }
     }
 
@@ -1329,11 +1445,7 @@ impl Chat {
         let Some(i) = &mut self.input else { return };
         gui.fill(2.0, h - 14.0, w - 2.0, h - 2.0, bg);
         let inner = w - 4.0;
-        if i.rescroll {
-            let c = i.cursor;
-            i.scroll_to(gui, c, inner);
-            i.rescroll = false;
-        }
+        i.follow_cursor(gui, inner);
         let (tx, ty) = (4.0f32, h - 12.0);
         let color = 0xFFE0_E0E0;
         let n = i.text.len();
@@ -1393,9 +1505,19 @@ impl Chat {
         }
     }
 
+    /// Left click at the instant `now`, which decides a double click, once nothing else took it; true
+    /// if it fell in the field.
+    pub fn press_field(&mut self, gui: &Gui, m: (f32, f32), shift: bool, now: Instant) -> bool {
+        let taken = self.field_click(gui, m, shift, self.last_click.double(now, 0));
+        if taken {
+            self.last_click.accept(now, 0);
+        }
+        taken
+    }
+
     /// Click in the field (`x`, `y` in interface units): cursor placed, Shift extends,
     /// double click selects the word; true if the click fell in the field.
-    pub fn field_click(&mut self, gui: &Gui, m: (f32, f32), shift: bool, double: bool) -> bool {
+    fn field_click(&mut self, gui: &Gui, m: (f32, f32), shift: bool, double: bool) -> bool {
         let (w, h) = (gui.width, gui.height);
         let Some(i) = &mut self.input else { return false };
         if !(m.0 >= 4.0 && m.0 < w && m.1 >= h - 12.0 && m.1 < h) {
@@ -1692,3 +1814,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/chat.rs"]
+mod tests_ecarts_m30;

@@ -35,7 +35,7 @@ pub struct EventFx {
     /// Sounds that follow an entity.
     follows: Vec<(SoundHandle, i32, Follow)>,
     /// Last sound feedback of a kinetic hit (spear) per entity: game time.
-    kinetic: HashMap<i32, i64>,
+    pub kinetic: HashMap<i32, i64>,
     /// Full-screen animation of the activated item (totem).
     pub totem: crate::totem_anim::ItemActivation,
 }
@@ -66,6 +66,36 @@ struct Body {
     silent: bool,
     kind: String,
     category: Category,
+}
+
+/// Push of a ravager's roar on a living being, both given by their position and their size (width,
+/// height): 4 divided by the horizontal distance away from the ravager and 0.2 upwards, when the
+/// being touches the ravager's box widened by 4.
+pub(crate) fn roar_push(
+    (from, (rw, rh)): ([f64; 3], (f64, f64)),
+    at: [f64; 3],
+    (w, h): (f64, f64),
+) -> Option<[f64; 3]> {
+    let reach = (rw + w) / 2.0 + 4.0;
+    let [dx, dy, dz]: [f64; 3] = std::array::from_fn(|i| at[i] - from[i]);
+    let touched = dx.abs() < reach && dz.abs() < reach && dy < rh + 4.0 && dy + h > -4.0;
+    let dd = (dx * dx + dz * dz).max(0.001);
+    touched.then(|| [dx / dd * 4.0, 0.2, dz / dd * 4.0])
+}
+
+/// Push of the roar on `mount`, the root vehicle of the local player: living beings only, neither
+/// another ravager nor a dead one. The server cannot push a mount the client steers.
+pub(crate) fn roar_on_mount(
+    ents: &crate::entities::Entities,
+    ravager: ([f64; 3], (f64, f64)),
+    mount: i32,
+) -> Option<[f64; 3]> {
+    let e = ents.map.get(&mount)?;
+    if e.class == crate::entities::Kind::Other || e.kind == "ravager" || !e.alive() {
+        return None;
+    }
+    let s = e.size(&ents.dims);
+    roar_push(ravager, e.pos, (f64::from(s.w), f64::from(s.h)))
 }
 
 // Player injury sound according to the damage type's effect (table shared with the integrated server).
@@ -285,7 +315,10 @@ impl crate::App {
             ("snowball" | "egg", 3) => {
                 let default = if k == "snowball" { "minecraft:snowball" } else { "minecraft:egg" };
                 let item = match self.entities.map.get(&id).and_then(|e| e.meta.get(&8)) {
-                    Some(Meta::Item(Some(s))) if s.count > 0 => Some(s.item),
+                    Some(Meta::Item(Some(s))) if s.count > 0 => {
+                        let s = s.clone();
+                        Some(self.item_shards(&s).item)
+                    }
                     Some(Meta::Item(_)) => None,
                     _ => self.ev_item_id(default),
                 };
@@ -381,7 +414,7 @@ impl crate::App {
             // Fox eating: 8 crumbs of the item in its mouth.
             ("fox", 45) => {
                 if let Some(s) = self.ev_equipment(id, 0) {
-                    let o = POptions { item: s.item, ..Default::default() };
+                    let o = self.item_shards(&s);
                     let look = rot_xy([0.0, 0.0, 1.0], b.pitch, b.yaw);
                     for _ in 0..8 {
                         let d = rot_xy([(self.ev_r() - 0.5) * 0.1, self.ev_r() * 0.1 + 0.1, 0.0], b.pitch, b.yaw);
@@ -637,13 +670,11 @@ impl crate::App {
             let pitch = (0.8 + self.ev_r() * 0.4) as f32;
             self.ev_sound(&name, b.category, b.pos, 0.8, pitch);
         }
-        let o = POptions { item: s.item, ..Default::default() };
+        let o = self.item_shards(s);
         for _ in 0..5 {
-            let d = rot_xy([(self.ev_r() - 0.5) * 0.1, self.ev_r() * 0.1 + 0.1, 0.0], b.pitch, b.yaw);
-            let y = -self.ev_r() * 0.6 - 0.3;
-            let p = rot_xy([(self.ev_r() - 0.5) * 0.3, y, 0.6], b.pitch, b.yaw);
+            let (p, v) = crate::entity_fx::crumb(|| self.ev_r(), b.pitch, b.yaw);
             let p = [p[0] + b.pos[0], p[1] + b.pos[1] + b.eye, p[2] + b.pos[2]];
-            self.ev_spawn(PKind::Item, &o, p, [d[0], d[1] + 0.05, d[2]]);
+            self.ev_spawn(PKind::Item, &o, p, v);
         }
     }
 
@@ -674,8 +705,8 @@ impl crate::App {
         self.ev_sound(name, b.category, b.pos, 1.0, 1.0);
     }
 
-    /// Roar: 40 puffs at the centre of the box; the living local player inside the box
-    /// widened by 4 is pushed back by 4/d² horizontally and 0.2 upwards.
+    /// Roar: 40 puffs at the centre of the box, then a push for the living beings this client moves:
+    /// the local player and the living mount they steer (`roar_on_mount`).
     fn ev_roar(&mut self, b: &Body) {
         let c = [b.pos[0], b.pos[1] + b.height / 2.0, b.pos[2]];
         for _ in 0..40 {
@@ -685,19 +716,13 @@ impl crate::App {
         if self.hud.dead() {
             return;
         }
-        let (w, h) = self.player.dimensions();
-        let p = self.player.pos;
-        let hw = b.width / 2.0 + 4.0;
-        let hit = p[0] - w / 2.0 < b.pos[0] + hw
-            && p[0] + w / 2.0 > b.pos[0] - hw
-            && p[1] < b.pos[1] + b.height + 4.0
-            && p[1] + h > b.pos[1] - 4.0
-            && p[2] - w / 2.0 < b.pos[2] + hw
-            && p[2] + w / 2.0 > b.pos[2] - hw;
-        if hit {
-            let (dx, dz) = (p[0] - b.pos[0], p[2] - b.pos[2]);
-            let dd = (dx * dx + dz * dz).max(0.001);
-            self.player.push([dx / dd * 4.0, 0.2, dz / dd * 4.0]);
+        let ravager = (b.pos, (b.width, b.height));
+        if let Some(v) = roar_push(ravager, self.player.pos, self.player.dimensions()) {
+            self.player.push(v);
+        }
+        let Some(mount) = self.player_vehicle().map(|v| self.root_vehicle(v)) else { return };
+        if let Some(push) = roar_on_mount(&self.entities, ravager, mount) {
+            self.piloted_velocity(mount, |v| (0..3).for_each(|i| v[i] += push[i]));
         }
     }
 

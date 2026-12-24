@@ -6,7 +6,7 @@
 pub mod criteria_index;
 pub mod hooks;
 pub mod layout;
-mod ordered_json;
+mod loot_text;
 pub mod paths;
 pub mod pred;
 pub mod trig;
@@ -351,7 +351,9 @@ pub struct Progress {
 }
 
 impl Progress {
-    pub(crate) fn new(tree: Arc<Tree>, world: &Path, uuid: u128) -> Progress {
+    /// Statistics and advancements of player `uuid`, called `name`. An error: one of the files could not be brought
+    /// to this version, and stays as it is.
+    pub(crate) fn new(tree: Arc<Tree>, world: &Path, uuid: u128, name: &str) -> Result<Progress, crate::Error> {
         let n = tree.list.len();
         let got = tree.list.iter().map(|a| vec![None; a.criteria.len()]).collect();
         // 26.3: `players/advancements/` (like `players/data/`).
@@ -375,7 +377,7 @@ impl Progress {
             inv_seen: Vec::new(),
             fall_start: None,
             keys: 0,
-            stats: crate::stats::Stats::read(world, uuid),
+            stats: crate::stats::Stats::read(world, uuid, name)?,
             attacker: None,
             attacker_player: None,
             attacker_weapon: None,
@@ -390,16 +392,17 @@ impl Progress {
             cmds: Default::default(),
             place: None,
         };
-        p.load();
-        p
+        p.load()?;
+        Ok(p)
     }
 
-    fn load(&mut self) {
-        let Ok(text) = std::fs::read(&self.path) else { return };
+    fn load(&mut self) -> Result<(), crate::Error> {
+        let Ok(text) = std::fs::read(&self.path) else { return Ok(()) };
+        let text = crate::saved_data::current_json(rc_datafix::FileKind::Advancements, &self.path, text)?;
         let read = if self.paths.fast_load { self.read_in_one_pass(&text) } else { self.read_searching_keys(&text) };
         let Some(started) = read else {
             eprintln!("singleplayer: advancements unreadable: {}", self.path.display());
-            return;
+            return Ok(());
         };
         for i in started {
             self.order.push(i);
@@ -407,6 +410,7 @@ impl Progress {
             self.changed.insert(i);
             self.roots.insert(self.tree.list[i].root);
         }
+        Ok(())
     }
 
     /// Criteria of the file's advancement `id` taken into `got`; `None` for an unknown advancement.
@@ -449,7 +453,7 @@ impl Progress {
     /// One pass over the file that keeps its keys in their written order, instead of a sorted map
     /// and one text search per key (about 1,900 searches over the whole text for a complete file).
     fn read_in_one_pass(&mut self, text: &[u8]) -> Option<Vec<usize>> {
-        let entries = serde_json::from_slice::<ordered_json::Entries>(text).ok()?.into_unique();
+        let entries = serde_json::from_slice::<rc_data::ordered_json::Entries>(text).ok()?.into_unique();
         let mut started = Vec::with_capacity(entries.len());
         for (id, v) in &entries {
             if id == "DataVersion" {
@@ -474,11 +478,27 @@ impl Progress {
         self.first = true;
         self.tab = None;
         self.tree = tree;
-        self.load();
+        // The file just written is of this version.
+        if let Err(e) = self.load() {
+            eprintln!("singleplayer: advancements not read again: {e}");
+        }
     }
 
     pub fn crit_done(&self, a: usize, c: usize) -> bool {
         self.got[a][c].is_some()
+    }
+
+    /// "Advancement" predicate: boolean (done) or criteria → boolean.
+    pub(crate) fn meets(&self, id: &str, want: &Value) -> bool {
+        let Some(a) = self.tree.get(id) else { return false };
+        match want {
+            Value::Bool(b) => self.done(a) == *b,
+            Value::Object(m) => m.iter().all(|(name, b)| {
+                let c = self.tree.list[a].criteria.iter().position(|c| &c.name == name);
+                c.is_some_and(|c| self.crit_done(a, c) == b.as_bool().unwrap_or(true))
+            }),
+            _ => false,
+        }
     }
 
     /// Requirements satisfied; no requirement: never.
@@ -711,10 +731,10 @@ pub fn now_ms() -> i64 {
     std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as i64)
 }
 
-/// `yyyy-MM-dd HH:mm:ss Z` in the local time zone.
+/// `yyyy-MM-dd HH:mm:ss Z` of instant `ms`, in the local time zone of that instant.
 pub fn format_date(ms: i64) -> String {
     let (y, mo, d, h, mi, s) = crate::storage::local_datetime(ms);
-    let off = crate::storage::local_offset_secs() / 60;
+    let off = crate::storage::local_offset_at(ms) / 60;
     let sign = if off < 0 { '-' } else { '+' };
     let off = off.abs();
     format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02} {sign}{:02}{:02}", off / 60, off % 60)
@@ -816,11 +836,11 @@ impl Server {
     }
 
     fn adv_display(&self, d: &Display) -> adv::Display {
-        let icon_stack = Stack {
-            id: crate::commands::args::id(d.icon.get("id").and_then(Value::as_str).unwrap_or("minecraft:air")),
-            count: d.icon.get("count").and_then(Value::as_i64).unwrap_or(1) as i32,
-            components: d.icon.get("components").filter(|c| c.is_object()).map(crate::recipes::json_to_nbt),
-        };
+        let icon_stack = crate::items::stack_of_json(
+            &crate::commands::args::id(d.icon.get("id").and_then(Value::as_str).unwrap_or("minecraft:air")),
+            d.icon.get("count").and_then(Value::as_i64).unwrap_or(1) as i32,
+            &d.icon["components"],
+        );
         let icon = self.net(Some(&icon_stack)).unwrap_or(rc_proto_v777::item::ItemStack {
             item: 0,
             count: 1,
@@ -946,15 +966,15 @@ impl Server {
     }
 
     /// Reward item that does not fit in the inventory: placed in front of the player like a
-    /// dropped item (not thrown by hand), pickable at once.
+    /// dropped item (not thrown by hand), pickable at once, by this player only.
     fn drop_reward(&mut self, stack: Stack) {
         let n = self.life.drops.len();
-        self.drop_from_player_with(stack, false);
+        self.drop_from_player(stack, false);
         if self.life.drops.len() > n
             && let Some(d) = self.life.drops.last_mut()
         {
             d.pickup_delay = 0;
-            d.thrower = None;
+            d.kept.update(|k| (k.thrown_by, k.reserved_for) = (None, Some(self.uuid)));
         }
     }
 
@@ -975,17 +995,13 @@ impl Server {
                 let b = data.blocks.iter().position(|x| x.name == name).map_or(u32::MAX, |i| i as u32);
                 tags.get(tag.trim_start_matches('#')).is_some_and(|v| v.binary_search(&b).is_ok())
             };
-            let world = self.loot_world(pred::Ctx {
+            let world = self.loot_world_with_entities(pred::Ctx {
                 this: Some(pred::Who::E(crate::commands::ents::E::Player)),
                 origin: Some(self.pos),
                 ..Default::default()
             });
             let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &bt };
-            let ctx = crate::loot::Ctx {
-                this_type: Some("minecraft:player".to_owned()),
-                world: Some(&world),
-                ..Default::default()
-            };
+            let ctx = crate::loot::Ctx { world: Some(&world), ..Default::default() };
             loot.drops(table, &ctx, &mut rng)
         };
         match &seq {
@@ -995,17 +1011,9 @@ impl Server {
         out
     }
 
-    /// "Advancement" predicate of a player: boolean (done) or criteria → boolean.
+    /// "Advancement" predicate of the installed player.
     pub(crate) fn adv_predicate(&self, id: &str, want: &Value) -> bool {
-        let Some(a) = self.prog.tree.get(id) else { return false };
-        match want {
-            Value::Bool(b) => self.prog.done(a) == *b,
-            Value::Object(m) => m.iter().all(|(name, b)| {
-                let c = self.prog.tree.list[a].criteria.iter().position(|c| &c.name == name);
-                c.is_some_and(|c| self.prog.crit_done(a, c) == b.as_bool().unwrap_or(true))
-            }),
-            _ => false,
-        }
+        self.prog.meets(id, want)
     }
 
     /// Advancements file to write with the save.

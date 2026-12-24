@@ -19,6 +19,12 @@ pub(super) enum Carry {
     Move,
 }
 
+/// The name the new world of the folder `world` takes, before the characters it cannot have are
+/// replaced and a number is added.
+pub(super) fn upgraded_name(world: &std::ffi::OsStr) -> String {
+    format!("{} upgraded", world.to_string_lossy())
+}
+
 /// Exchanges `world` with the new world prepared in its working folder. The lock is released for
 /// the time of the exchange and taken again in the new world.
 ///
@@ -35,7 +41,7 @@ pub(super) fn exchange(
     let list = work.join(MOVE_LIST);
     let saves = world.parent().unwrap_or_else(|| Path::new(""));
     let name = world.file_name().unwrap_or_default().to_string_lossy();
-    let upgraded_name = find_available_name(saves, &format!("{name} upgraded"), "");
+    let upgraded_name = find_available_name(saves, &upgraded_name(world.file_name().unwrap_or_default()), "");
     let upgraded = saves.join(&upgraded_name);
     let outdated = saves.join(find_available_name(saves, &format!("{name} OUTDATED"), ""));
 

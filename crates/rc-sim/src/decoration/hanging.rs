@@ -6,8 +6,8 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
 use super::{
-    DKind, Use, base_fields, block_pos_of, dbl, dir_2d, dir_3d, flag, frame_box, kind_of, named, painting_box,
-    put_after, value_2d,
+    DKind, Use, base_fields, block_pos_of, dbl, dir_2d, dir_3d, flag, floor_pos, frame_box, kind_of, named,
+    painting_box, put_after, value_2d,
 };
 use crate::blocks::{Dir, Kind, P, rel};
 use crate::mobs::mob::Ent;
@@ -28,11 +28,9 @@ pub(crate) fn framed_map_of(e: &Nbt) -> Option<(Stack, P)> {
     Some((e.get("Item").and_then(Stack::from_nbt)?, block_pos_of(e)))
 }
 
-/// Whether `Stack::from_nbt(item)` gives a stack (an identifier, not air, a positive count), told
-/// without building it.
-fn holds_stack(item: &Nbt) -> bool {
-    item.get("id").and_then(Nbt::as_str).is_some_and(|id| id != "minecraft:air")
-        && int(item, "count").unwrap_or(1) as i32 > 0
+/// The kind of a frame's compound that holds an item (`None`: empty frame, other entity).
+fn garnished_frame(e: &Nbt) -> Option<DKind> {
+    kind_of(e).filter(|k| k.frame() && e.get("Item").is_some_and(Stack::readable))
 }
 
 fn center(b: &Aabb) -> [f64; 3] {
@@ -49,6 +47,39 @@ impl Server {
             int(e, "Facing").map_or(Dir::Down, dir_3d)
         };
         (block_pos_of(e), d)
+    }
+
+    /// The compound `e` of a frame or a painting placed (`old`: its former one) as the game holds it:
+    /// on its block, whatever its `Pos` says within 16 blocks of it. Other entities are left alone.
+    pub(crate) fn settle_hung(&self, e: &mut Nbt, old: Option<&Nbt>) {
+        if !kind_of(e).is_some_and(DKind::hanging) {
+            return;
+        }
+        // One kept without its block: the one it hangs on until then.
+        if e.get("block_pos").is_none()
+            && let Some(old) = old.filter(|o| o.get("block_pos").is_none())
+        {
+            nbtio::set(e, "block_pos", Nbt::IntArray(block_pos_of(old).to_vec()));
+        }
+        let block = block_pos_of(e);
+        nbtio::set(e, "block_pos", Nbt::IntArray(block.to_vec()));
+        if let Some(b) = self.deco_box(e) {
+            nbtio::set(e, "Pos", dbl(center(&b)));
+        }
+    }
+
+    /// The compound `e` put at `pos`: what is attached to a block now is to the one of `pos`, a frame
+    /// or a painting back against its side, a knot in its middle; a cushion lies at `pos` itself.
+    pub(crate) fn put_kept_at(&self, e: &mut Nbt, pos: [f64; 3]) {
+        nbtio::set(e, "Pos", dbl(pos));
+        let Some(k) = kind_of(e).filter(|k| k.attached()) else { return };
+        let block = floor_pos(pos);
+        nbtio::set(e, "block_pos", Nbt::IntArray(block.to_vec()));
+        if k == DKind::Knot {
+            let [x, y, z] = block.map(f64::from);
+            nbtio::set(e, "Pos", dbl([x + 0.5, y + 0.375, z + 0.5]));
+        }
+        self.settle_hung(e, None);
     }
 
     /// Painting variants as synchronised with the clients: the pack stack's, in identifier order
@@ -92,14 +123,16 @@ impl Server {
         self.variant_size(name).unwrap_or((1, 1))
     }
 
-    /// Box colliding with a block or outside the border.
+    /// Box of a painting or frame colliding with a block or with the border, which counts only
+    /// close to it and from the inside: one hung well beyond the border stays up.
     pub(super) fn box_hits_level(&self, b: &Aabb) -> bool {
-        let k = self.border_bounds();
-        if b.min[0] < k[0] || b.max[0] > k[1] || b.min[2] < k[2] || b.max[2] > k[3] {
-            return true;
-        }
+        let world = self.world();
         let mut boxes = Vec::new();
-        rc_physics::collide::collect(&self.world(), b, &mut boxes);
+        rc_physics::collide::collect(&world, b, &mut boxes);
+        if let Some(border) = rc_physics::World::border(&world) {
+            let [x, _, z] = center(b);
+            border.collision([x, z], b, &mut boxes);
+        }
         boxes.iter().any(|s| s.intersects(b))
     }
 
@@ -258,6 +291,7 @@ impl Server {
         };
         // Stack settings: name, variant, entity data.
         self.apply_stack_config(&mut e, st);
+        self.frame_read_sound(&e);
         if k == DKind::Painting && let Some(v) = crate::items::component(st, "minecraft:painting/variant") {
             if let Some(v) = v.as_str() {
                 nbtio::set(&mut e, "variant", Nbt::String(v.to_owned()));
@@ -288,7 +322,8 @@ impl Server {
             put_after(e, "UUID", "CustomName", n.clone());
         }
         if let Some(d) = crate::items::component(st, "minecraft:entity_data")
-            && d.get("id").and_then(Nbt::as_str) == e.get("id").and_then(Nbt::as_str)
+            && let (Some(named), Some(own)) = (d.get("id").and_then(Nbt::as_str), e.get("id").and_then(Nbt::as_str))
+            && crate::resource_id::id_eq(named, own)
         {
             let uuid = e.get("UUID").cloned();
             let mut add = d.clone();
@@ -437,12 +472,16 @@ impl Server {
         let at = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
         if e.get("Item").and_then(Stack::from_nbt).is_none() {
             let Some(held) = self.slots[slot].clone() else { return false };
+            // The map's number is enough, whatever item carries it.
+            let map = crate::items::component(&held, "minecraft:map_id").and_then(Nbt::as_i64);
+            if map.is_some_and(|map| self.map_get(map as i32).is_some_and(|m| m.too_many_markers())) {
+                return false;
+            }
             let one = Stack { count: 1, ..held };
             let nbt = one.to_nbt(None);
             self.deco_edit(id, |n| nbtio::set(n, "Item", nbt));
             self.deco_data(id, vec![(9, Meta::Item(self.net(Some(&one))))]);
-            let s = if glow { "minecraft:entity.glow_item_frame.add_item" } else { "minecraft:entity.item_frame.add_item" };
-            self.deco_sound(&e, s, 6, 1.0, 1.0);
+            self.add_item_sound(k, &e, at);
             self.frame_signal_changed(k, &e);
             self.game_event_at("minecraft:block_change", at, Some(Ent::Player));
             self.consume_held(slot);
@@ -457,6 +496,82 @@ impl Server {
         self.frame_signal_changed(k, &e);
         self.game_event_at("minecraft:block_change", at, Some(Ent::Player));
         true
+    }
+
+    /// Reaction of frame `id` to the item a command gave it or took: neighbouring comparators
+    /// notified. The sound of an item added comes from the frame read again.
+    pub(crate) fn frame_item_reaction(&mut self, id: i32) {
+        let Some(e) = self.deco_nbt(id).cloned() else { return };
+        self.frame_signal_changed(kind_of(&e).unwrap_or(DKind::Frame), &e);
+    }
+
+    fn add_item_sound(&mut self, k: DKind, e: &Nbt, at: [f64; 3]) {
+        let glow = k == DKind::GlowFrame;
+        let s = if glow { "minecraft:entity.glow_item_frame.add_item" } else { "minecraft:entity.item_frame.add_item" };
+        if !flag(e, "Silent") {
+            self.world_sound(s, 6, at, 1.0, 1.0);
+        }
+    }
+
+    /// Sound of the item a frame's compound `e` holds, made again every time the game reads one: it
+    /// puts the item back into the frame. Nothing for an empty frame or another entity. For a frame
+    /// already hung; see `new_frame_sound` for one built from its compound.
+    pub(crate) fn frame_read_sound(&mut self, e: &Nbt) {
+        if let Some(k) = garnished_frame(e) {
+            self.add_item_sound(k, e, nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default());
+        }
+    }
+
+    /// The same for a hung frame whose compound `old` is replaced by `e`: the sound comes from the
+    /// block `e` names, against the side the frame was hung on until then.
+    pub(crate) fn frame_reread_sound(&mut self, e: &Nbt, old: Option<&Nbt>) {
+        if let Some(k) = garnished_frame(e) {
+            let facing = self.hang_place(k, old.unwrap_or(e)).1;
+            self.add_item_sound(k, e, center(&frame_box(block_pos_of(e), facing, false)));
+        }
+    }
+
+    /// The same for a frame built from its compound `e`: the item goes in before the frame is turned
+    /// (it still faces south) and, summoned, before it is placed: the sound is made where `e` says,
+    /// at the world's origin if it says nothing. Only when a player of this world hears it.
+    pub(crate) fn new_frame_sound(&mut self, e: &Nbt) {
+        self.new_frame_sound_facing(e, Dir::South, None);
+    }
+
+    /// The same for a frame a structure hangs with its item, turned from the start.
+    pub(crate) fn structure_frame_sound(&mut self, e: &Nbt) {
+        if let Some(k) = garnished_frame(e) {
+            self.new_frame_sound_facing(e, self.hang_place(k, e).1, None);
+        }
+    }
+
+    /// `chunk`: the one the frame is read with, silent for a guest who arrives with it.
+    fn new_frame_sound_facing(&mut self, e: &Nbt, facing: Dir, chunk: Option<(i32, i32)>) {
+        let Some(k) = garnished_frame(e) else { return };
+        let at = center(&frame_box(block_pos_of(e), facing, false));
+        let hears = |seat: Option<usize>, client_world: &str, pos: [f64; 3]| {
+            self.stands_here(client_world)
+                && (0..3).map(|i| (pos[i] - at[i]).powi(2)).sum::<f64>() < 16.0 * 16.0
+                && !chunk.is_some_and(|c| self.arrives_with_chunk(seat, c))
+        };
+        if hears(self.installed_seat(), &self.client_world, self.pos)
+            || self.kept_players().any(|(seat, c)| hears(seat, &c.client_world, c.pos))
+        {
+            self.add_item_sound(k, e, at);
+        }
+    }
+
+    /// Sounds of the frames read with chunk `p`; silent while a world opens, the player joins once
+    /// its surroundings are read.
+    pub(super) fn loaded_frame_sounds(&mut self, p: (i32, i32)) {
+        if self.prep.is_some() {
+            return;
+        }
+        let list = self.entities.get(&p).into_iter().flatten();
+        let frames: Vec<Nbt> = list.map(|(_, e)| e).filter(|e| garnished_frame(e).is_some()).cloned().collect();
+        for e in &frames {
+            self.new_frame_sound_facing(e, Dir::South, Some(p));
+        }
     }
 
     /// Item or rotation of a frame changed: neighbouring comparators notified
@@ -485,7 +600,7 @@ impl Server {
             if found.is_some() {
                 return None;
             }
-            let item = e.get("Item").is_some_and(holds_stack);
+            let item = e.get("Item").is_some_and(Stack::readable);
             found = Some(if item { (int(e, "ItemRotation").unwrap_or(0) as i32) % 8 + 1 } else { 0 });
         }
         found

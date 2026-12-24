@@ -426,8 +426,9 @@ fn bench_state_transforms() {
 }
 
 /// Fingerprint of the tables rot[1..3] then mirror[0..1] (26.3; changed by G6-F14: mirror of the
-/// 16-step rotation).
-const STORED_TRANSFORMS: u64 = 0xfa6c_ab13_8e6f_e4cb;
+/// 16-step rotation; then by ECART-M25: chest halves and anvils under a mirror, sides of fire and of
+/// chorus plants, the old value coming back with these states put back).
+const STORED_TRANSFORMS: u64 = 0x42ad_f2ea_5f5e_696b;
 
 /// Mirror of a 16-step rotation (standing signs, banners, heads): left-right swaps north and
 /// south (rotation 1 -> 7), front-back swaps east and west (rotation 1 -> 15); the cardinal
@@ -1075,7 +1076,7 @@ fn structure_index(dg: &DimGen, id: &str) -> usize {
 fn assembled_shape(s: usize, cx: i32, cz: i32, (pieces, next_draw): &AssembledStart) -> String {
     match pieces {
         Some((pos, pieces)) => {
-            let st = Start { structure: s, cx, cz, pieces: pieces.clone(), bbox: pieces[0].bbox() };
+            let st = Start { structure: s, cx, cz, pieces: pieces.clone(), unread: Vec::new(), bbox: pieces[0].bbox() };
             format!("{pos:?} {} next draw {next_draw}", shape(&[st]))
         }
         None => format!("- next draw {next_draw}"),
@@ -1419,7 +1420,7 @@ fn linear_pos_rule_uses_the_manhattan_distance() {
     let lists = ProcLists::new(&w.decor);
     let rule = |kind: &str| {
         let text = format!(
-            r#"{{"processors":[{{"processor_type":"minecraft:rule","rules":[{{"input_predicate":{{"predicate_type":"minecraft:always_true"}},"location_predicate":{{"predicate_type":"minecraft:always_true"}},"position_predicate":{{"predicate_type":"{kind}","axis":"x","min_chance":0.0,"max_chance":1.0,"min_dist":0,"max_dist":8}},"output_state":{{"Name":"minecraft:stone"}}}}]}}]}}"#
+            r#"{{"processors":[{{"processor_type":"minecraft:rule","rules":[{{"input_predicate":{{"predicate_type":"minecraft:always_true"}},"location_predicate":{{"predicate_type":"minecraft:always_true"}},"position_predicate":{{"predicate_type":"{kind}","axis":"x","min_chance":0.0,"max_chance":1.0,"min_dist":0,"max_dist":8}},"output_state":{{"id":"minecraft:stone"}}}}]}}]}}"#
         );
         let j = crate::json::parse(&text).expect("json");
         match lists.get(&j, &w.blocks).first() {

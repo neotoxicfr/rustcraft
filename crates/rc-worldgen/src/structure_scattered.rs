@@ -124,7 +124,7 @@ pub fn swamp_hut(g: &mut GenStart) -> Option<([i32; 3], Vec<Piece>)> {
 
 // ---------------------------------------------------------------- Igloo (§ 8.4)
 
-const IGLOO_TOP: &str = "minecraft:igloo/top";
+pub(crate) const IGLOO_TOP: &str = "minecraft:igloo/top";
 const IGLOO_MIDDLE: &str = "minecraft:igloo/middle";
 const IGLOO_BOTTOM: &str = "minecraft:igloo/bottom";
 
@@ -134,6 +134,11 @@ fn igloo_part(loc: &str) -> ([i32; 3], [i32; 3]) {
         IGLOO_MIDDLE => ([1, 3, 1], [2, -3, 4]),
         _ => ([3, 6, 7], [0, -3, -2]),
     }
+}
+
+/// [`igloo_part`] of a recorded piece, `None` for a template that is no igloo part.
+pub(crate) fn known_igloo_part(loc: &str) -> Option<([i32; 3], [i32; 3])> {
+    [IGLOO_TOP, IGLOO_MIDDLE, IGLOO_BOTTOM].contains(&loc).then(|| igloo_part(loc))
 }
 
 pub fn igloo(g: &mut GenStart) -> Option<([i32; 3], Vec<Piece>)> {
@@ -252,16 +257,16 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, sp: &ScatPiece, rng: &mut DecoRng,
             if p.zone.contains(w) && !(*witch && *cat) {
                 use crate::structure_entities as se;
                 let at = [f64::from(w[0]) + 0.5, f64::from(w[1]), f64::from(w[2]) + 0.5];
-                let mark = || vec![("rc_finalize_structure".into(), rc_proto::nbt::Nbt::Byte(1))];
                 if !*witch {
                     *witch = true;
-                    p.r.add_entity(w[0], w[2], se::with(se::mob("minecraft:witch", at, 0.0, true), mark()));
+                    let e = se::finalized(p.r, "minecraft:witch", at);
+                    p.r.add_entity(w[0], w[2], e);
                 }
                 if !*cat {
                     *cat = true;
-                    let mut extra = mark();
-                    extra.push(("variant".into(), rc_proto::nbt::Nbt::String("minecraft:all_black".into())));
-                    p.r.add_entity(w[0], w[2], se::with(se::mob("minecraft:cat", at, 0.0, true), extra));
+                    let black = ("variant".into(), rc_proto::nbt::Nbt::String("minecraft:all_black".into()));
+                    let e = se::with(se::finalized(p.r, "minecraft:cat", at), vec![black]);
+                    p.r.add_entity(w[0], w[2], e);
                 }
             }
         }

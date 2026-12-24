@@ -2,7 +2,10 @@
 //! proofs: every entity walked on every frame, the full tag rules for each one, new collections
 //! every frame. Code as it was, only its output handed to a [`TagSink`].
 
-use super::{EARS_TAG_RAISE, PickedTag, TagFrame, TagSink, frame_item_name, holder_name, mannequin_description};
+use super::{
+    EARS_TAG_RAISE, PickedTag, TagFrame, TagSink, drawn_on_way, frame_item_name, holder_name, mannequin_description,
+    team_holder,
+};
 use crate::{entities, entity_render, nametag, players, scoreboard, stack};
 
 /// Name tags shown this frame (`RUSTCRAFT_OPT_NAME_TAG_EARLY_REJECT=0`): every entity through
@@ -12,7 +15,7 @@ pub(super) fn pick_tags<'a>(
     players: &players::PlayerList,
     (scores, local_name): (&scoreboard::Scoreboard, &str),
     ids: &stack::ComponentIds,
-    f: &TagFrame,
+    f: &TagFrame<'_>,
 ) -> Vec<PickedTag<'a>> {
     let (eye, pt, target, hidden, spectator) = (f.eye, f.pt, f.target, f.hud_hidden, f.spectator);
     let mut list: Vec<(f64, i32, &entities::Entity)> = ents
@@ -24,7 +27,7 @@ pub(super) fn pick_tags<'a>(
             let frame_named = || frame_item_name(e, ids).is_some();
             // Team rules (`scoreboard-teams.md` § 8): final result if the entity has a team.
             let team = |invisible: bool| {
-                let holder = holder_name(e, players, !scores.members.is_empty());
+                let holder = team_holder(e, ents, players, scores);
                 let (name, t) = holder.as_deref().and_then(|h| scores.team_named(h))?;
                 let mine = scores.team_named(local_name).map(|(n, _)| n);
                 let allied = mine == Some(name);
@@ -32,13 +35,15 @@ pub(super) fn pick_tags<'a>(
                 let visible = !invisible || sees;
                 Some(match t.params.nametag {
                     1 => false,
-                    2 if mine.is_some() => allied && (t.params.options & 2 != 0 || !invisible),
-                    3 if mine.is_some() => !allied && !invisible,
+                    2 if mine.is_some() => allied && visible,
+                    3 if mine.is_some() => !allied && visible,
                     _ => visible,
                 })
             };
-            let ctx = TagCtx { picked: target == Some(id), hud_hidden: hidden, spectator };
-            tag_shown(e, d2, ctx, frame_named, team).then_some((d2, id, e))
+            let (is_camera, not_drawn) = f.followed(id, e);
+            let ctx = TagCtx { picked: target == Some(id), hud_hidden: hidden, spectator, is_camera };
+            let shown = !not_drawn && tag_shown(e, d2, ctx, frame_named, team);
+            (shown && (f.drawn)(e)).then_some((d2, id, e))
         })
         .collect();
     list.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -51,15 +56,15 @@ pub(super) fn pick_tags<'a>(
 pub(super) fn push_tags(
     sink: &mut impl TagSink,
     list: &[PickedTag<'_>],
-    players: &players::PlayerList,
+    (ents, players): (&entities::Entities, &players::PlayerList),
     dims_table: &[[f32; 4]],
     light_at: &impl Fn(i32, i32, i32) -> (u8, u8),
-    f: &TagFrame,
+    f: &TagFrame<'_>,
     scores: &scoreboard::Scoreboard,
     ids: &stack::ComponentIds,
 ) {
     let origin = [f.eye[0].floor() as i32, f.eye[2].floor() as i32];
-    let dims: Vec<[f32; 3]> = list.iter().map(|t| t.entity.dims(dims_table)).collect();
+    let dims: Vec<entities::Size> = list.iter().map(|t| t.entity.size(dims_table)).collect();
     let frame_names: Vec<Option<rc_proto::nbt::Nbt>> = list.iter().map(|t| frame_item_name(t.entity, ids)).collect();
     for ((t, d), frame_name) in list.iter().zip(dims).zip(&frame_names) {
         let (id, e) = (&t.id, t.entity);
@@ -77,7 +82,7 @@ pub(super) fn push_tags(
                 NameRef::Type(k) => rc_text::Component::translate(format!("entity.minecraft.{k}"), vec![]),
             };
             // Formatting by the holder's team (`scoreboard-teams.md` § 4).
-            let name = match holder_name(e, players, !scores.members.is_empty()) {
+            let name = match team_holder(e, ents, players, scores) {
                 Some(h) => scores.decorate(&h, name),
                 None => name,
             };
@@ -86,15 +91,14 @@ pub(super) fn push_tags(
         let p = e.render_pos(f.pt);
         let mut anchor = glam::Vec3::new(
             (p[0] - f64::from(origin[0])) as f32,
-            (p[1] + f64::from(d[2]) + 0.5 + entity_render::crouch_offset(e)) as f32,
+            (p[1] + f64::from(d.tag) + 0.5 + entity_render::crouch_offset(e)) as f32,
             (p[2] - f64::from(origin[1])) as f32,
-        );
+        ) + drawn_on_way(ents, e, f.pt);
         // "deadmau5" player (ears): the two lines raised by 10 px of the text.
         if e.kind == "player" && players.name(e.uuid) == Some("deadmau5") {
             anchor.y += EARS_TAG_RAISE;
         }
-        // Light at the entity's probe point (eyes).
-        let light = light_at(p[0].floor() as i32, (p[1] + f64::from(d[1])).floor() as i32, p[2].floor() as i32);
+        let light = entity_render::entity_light(e, d.eye, p, light_at);
         let discrete = e.flags() & 0x02 != 0;
         // "Below name" line (`scoreboard-teams.md` § 7) under the attribute distance (10 by
         // default, fixed for non-living), name raised above.
@@ -102,7 +106,7 @@ pub(super) fn push_tags(
         // Mannequin: its description replaces the scoreboard line.
         let below = || match e.kind.as_str() {
             "mannequin" => mannequin_description(e),
-            _ if scores.slots[2].is_some() => holder_name(e, players, true).and_then(|h| scores.below_name(&h)),
+            _ if scores.slots[2].is_some() => holder_name(e, players).and_then(|h| scores.below_name(&h)),
             _ => None,
         };
         if dist2 < e.below_dist * e.below_dist
@@ -125,12 +129,14 @@ pub(super) fn push_tags(
     }
 }
 
-/// Image context of the tags: targeted entity, hidden interface (F1), local spectator.
+/// Image context of the tags: targeted entity, hidden interface (F1), local spectator, entity
+/// followed by the camera.
 #[derive(Clone, Copy)]
 struct TagCtx {
     picked: bool,
     hud_hidden: bool,
     spectator: bool,
+    is_camera: bool,
 }
 
 /// Old order of the rules: distance and team before the name.
@@ -146,7 +152,7 @@ fn tag_shown(
     match e.kind.as_str() {
         "armor_stand" => d2 < e.tag_dist * e.tag_dist && e.meta_bool(3),
         "item_frame" | "glow_item_frame" => d2 < 64.0 * 64.0 && !c.hud_hidden && c.picked && frame_named(),
-        _ if e.class == entities::Kind::Other => d2 < 64.0 * 64.0 && by_name,
+        k if e.class == entities::Kind::Other || k == "ender_dragon" => d2 < 64.0 * 64.0 && by_name,
         _ => {
             if d2 >= e.tag_dist * e.tag_dist || (e.flags() & 0x02 != 0 && d2 >= 1024.0) {
                 return false;
@@ -154,7 +160,7 @@ fn tag_shown(
             let invisible = e.flags() & 0x20 != 0;
             let living = match team(invisible) {
                 Some(v) => v,
-                None => !c.hud_hidden && (!invisible || c.spectator) && e.passengers.is_empty(),
+                None => !c.hud_hidden && !c.is_camera && (!invisible || c.spectator) && e.passengers.is_empty(),
             };
             living && (e.kind == "player" || by_name)
         }
@@ -167,13 +173,12 @@ pub(super) fn glow_colors(
     players: &players::PlayerList,
     scores: &scoreboard::Scoreboard,
 ) -> hashbrown::HashMap<u128, u32> {
-    let teams = !scores.members.is_empty();
     ents.map
         .values()
         .chain(ents.me.as_ref())
         .filter(|e| e.flags() & 0x40 != 0)
         .map(|e| {
-            let rgb = holder_name(e, players, teams).and_then(|h| scores.team_rgb(&h)).unwrap_or(0xff_ffff);
+            let rgb = team_holder(e, ents, players, scores).and_then(|h| scores.team_rgb(&h)).unwrap_or(0xff_ffff);
             (e.uuid, rgb)
         })
         .collect()
@@ -190,8 +195,8 @@ pub(super) fn ghost_set(
     if spectator {
         return invisible.map(|e| e.uuid).collect();
     }
-    let teams = !scores.members.is_empty();
-    let team_of = |e: &entities::Entity| holder_name(e, players, teams).and_then(|h| scores.members.get(&*h).cloned());
+    let team_of =
+        |e: &entities::Entity| team_holder(e, ents, players, scores).and_then(|h| scores.members.get(&*h).cloned());
     let Some(mine) = ents.me.as_ref().and_then(team_of) else { return Default::default() };
     if scores.teams.get(&mine).is_none_or(|t| t.params.options & 2 == 0) {
         return Default::default();

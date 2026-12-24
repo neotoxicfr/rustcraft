@@ -5,10 +5,10 @@
 //! ground beyond 5 blocks, air), the living entities within 3.5 blocks of the target are pushed
 //! away (level event 2013) and, for a player, the fall distance is reset after the hit.
 
-use rc_client::{EntityEvent, Event};
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
 
+use crate::mobs::allies::Party;
 use crate::mobs::mob::{Ent, Mob};
 use crate::player::Stack;
 use crate::progress::pred::Ctx;
@@ -98,11 +98,7 @@ impl Server {
             _ => self.pos,
         };
         self.life.vit.impulse_from_explosion(true, impact);
-        let nv = self.mobs.player_vel;
-        let _ = self.send(Event::Entity(EntityEvent::Motion {
-            id: self.player_id,
-            velocity: crate::mobs::track::lp_quantize(nv),
-        }));
+        self.send_player_velocity();
         let sound = if t.on_ground {
             self.life.vit.extra_fall_particles = true;
             if fall > 5.0 { "minecraft:item.mace.smash_ground_heavy" } else { "minecraft:item.mace.smash_ground" }
@@ -167,17 +163,20 @@ impl Server {
             Ent::Mob(id) if borrow => self.mob_ref(id),
             _ => attacker_copy.as_ref(),
         };
-        // `same_team` with each entity, the attacker's team looked up once and the entities'
-        // UUIDs never formatted (team found by UUID).
+        let striker = if attacker == Ent::Player { Some(Party::Player) } else { attacker_mob.map(Party::Mob) };
+        // `same_team` with each living decoration, the attacker's team looked up once and the
+        // entities' UUIDs never formatted (team found by UUID).
         let attacker_team = self.cmd.scores.team_of(attacker_name).map(|t| t.name.clone());
-        let ally = |s: &Self, uuid: u128| attacker_team.as_ref().is_some_and(|own| s.cmd.scores.uuid_in_team(uuid, own));
+        let ally = |team: Option<&crate::commands::scores::Team>| {
+            attacker_team.as_deref().is_some_and(|own| team.is_some_and(|t| t.name == own))
+        };
         let ids: Vec<i32> = self
             .mobs
             .list
             .iter()
             .filter(|o| Ent::Mob(o.id) != attacker && Ent::Mob(o.id) != t.ent && o.touches(&area) && near(o.pos()))
             .filter(|o| !(o.tame && o.owner == Some(t.uuid) && crate::mobs::species::tamable(o.kind)))
-            .filter(|o| !ally(self, o.uuid) && !attacker_mob.is_some_and(|a| crate::mobs::illagers::allied(self, a, o)))
+            .filter(|o| !striker.is_some_and(|a| self.allied(a, Party::Mob(o))))
             .map(|o| o.id)
             .collect();
         for id in ids {
@@ -196,7 +195,7 @@ impl Server {
             {
                 continue;
             }
-            if ally(self, d.uuid) {
+            if ally(self.cmd.scores.team_of_uuid(d.uuid)) {
                 continue;
             }
             let res = self.deco_attribute(d.id, "minecraft:knockback_resistance").unwrap_or(0.0);
@@ -235,6 +234,7 @@ impl Server {
         let (p, kb) = smash_power(d, res, mult);
         if p > 0.0 {
             self.player_add_velocity([kb[0], f64::from(0.7f32), kb[1]]);
+            self.send_player_velocity();
         }
     }
 }

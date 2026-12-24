@@ -22,6 +22,10 @@
 //!   the nearer translucent fragments by a slightly different approximation. Every section is
 //!   drawn under that option until screenshots settle it (its own switch below).
 //!
+//! All this holds for the colours alone. A section left out leaves no depth where the game writes
+//! its own: while an effect of a resource pack reads the depth of the world, every section is
+//! drawn, under every switch.
+//!
 //! The visibility walk, the entities and the meshing still see every reached section: only the
 //! terrain draw lists read the trimmed list ([`DrawnSections`]), remade when the walk, the fog
 //! reach or the 8-block cell of the eye changes. A section goes only if it is in plain fog for
@@ -101,6 +105,8 @@ pub(super) struct FrameDraws {
     pub farthest_fog_piercing_draw: f64,
     /// Improved transparency composes the translucent fragments of the frame.
     pub improved_transparency: bool,
+    /// An effect of a resource pack reads the depth the world leaves.
+    pub depth_read: bool,
 }
 
 /// How far the fog of a frame lets anything show, in whole steps, and which hidden sections may
@@ -119,14 +125,15 @@ pub(super) struct FogReach {
 
 impl FogReach {
     /// Reach of the frame `env`, which also draws `draws`; `None` when every reached section is
-    /// drawn (cull off, or something other than the fog colour could show behind a hidden section).
+    /// drawn (cull off, something other than the fog colour could show behind a hidden section, or
+    /// the depth of the hidden sections is read).
     pub fn of_frame(env: &FrameEnv, draws: FrameDraws, paths: FogCullPaths) -> Option<FogReach> {
         let fog = &env.fog;
         // The shaders blend towards the fog colour by its alpha: under 1 the fog never hides whole.
         if fog.color[3] < 1.0 {
             return None;
         }
-        if draws.improved_transparency && !paths.under_improved_transparency {
+        if draws.depth_read || draws.improved_transparency && !paths.under_improved_transparency {
             return None;
         }
         // The shader's fog is 0 up to its start, even when its end comes first.

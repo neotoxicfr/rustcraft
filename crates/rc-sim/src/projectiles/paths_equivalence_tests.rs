@@ -305,9 +305,20 @@ fn shoot_at_player(p: &mut Probe, id: i32) {
 /// two ticks, where it waited for the end of the tick; the archers under it react from the first
 /// tick, which gives 0xb612_1d2c_3957_6381. L18-P2-08: the player's resistance given with hidden
 /// particles also hides its icon, like the game (that value comes back with the icon shown).
+/// ECART-M38: a particle now carries a whole stack, which the trace writes differently; with its
+/// item written as a number again 0xa1af_8455_fc60_9c95 comes back (measured).
+/// ECART-M11: player boxes in single precision, like the game's; with the former double sizes
+/// 0xb010_e274_4262_70a5 comes back, the value of the code before (measured).
+/// ECART-M12: the player's velocity on the server is simulated at each tick; with the former damping
+/// and sending alone put back 0x9da6_54c1_1343_e3bb comes back (measured).
+/// ECART-M16: an item stopped by a block is sent at its full place when the encoded step would not
+/// land there; with that rule alone turned off 0x0b07_f227_166a_731b comes back (measured). And a
+/// summoned mob faces exactly south, so the skeleton whose arrow sends the fireball back aims it south
+/// (ECART-M43), and draws nothing for it; with the draw put back and the rule above turned off
+/// 0x1555_0b8f_fa54_7bdb comes back (measured).
 #[test]
 fn archers_trace_is_the_same_on_every_path() {
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0xa1af_8455_fc60_9c95);
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0xeca5_a59f_2243_c034);
 }
 
 // ---------- Dimension change during a projectile's tick ----------
@@ -421,11 +432,13 @@ fn check_hit_kept(arrow: Option<&Proj>, place: &str, trace: &mut Vec<String>) {
 /// to the Nether (the game sends it to the overworld's players only): 0x8ab2_bd71_dd53_b070. Then
 /// the host is told the flat flag of the save in every dimension, like the game: the Nether of this
 /// flat save is announced flat, the only line of the trace that changes, here and in the bare walk
-/// below (0xba44_602b_a8a5_b35a before).
+/// below (0xba44_602b_a8a5_b35a before). ECART-M39: the respawn event carries the whole spawn
+/// information of its packet; with its two lines written as before, 0xcfc8_06c4_14f1_495d and
+/// 0xa224_a03c_17e5_0905 (bare walk) come back (measured).
 #[test]
 fn dimension_change_during_a_tick_keeps_the_parked_slot_whole() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0xcfc8_06c4_14f1_495d);
+    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0x3d0d_1cc4_412a_1763);
 }
 
 /// The write-back after a list change, reached when the move happens during an entity walk that
@@ -435,7 +448,7 @@ fn dimension_change_during_a_tick_keeps_the_parked_slot_whole() {
 fn dimension_change_during_a_bare_walk_writes_the_parked_slot_back() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
     let faults = [("slot-not-written-back", sabotaged(Sabotage::SlotNotWrittenBackAfterListChange))];
-    assert_paths_agree("proj-away-walk", AWAY_PACK, away_mid_walk, &paths, &faults, 0xa224_a03c_17e5_0905);
+    assert_paths_agree("proj-away-walk", AWAY_PACK, away_mid_walk, &paths, &faults, 0x4c1a_1ef0_b831_e199);
 }
 
 // ---------- Targets and owner in a crowd ----------
@@ -673,10 +686,12 @@ fn chorus(p: &mut Probe, trace: &mut Vec<String>) {
     }
 }
 
+/// ECART-M17: a fruit keeps the player's momentum (the teleport's flags); with the former flags
+/// 0x227a_5171_27ff_e49a comes back, the value of the code before (measured).
 #[test]
 fn chorus_destinations_are_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-chorus", &[], chorus, &paths, &[], 0x227a_5171_27ff_e49a);
+    assert_paths_agree("proj-chorus", &[], chorus, &paths, &[], 0x6f0a_86b5_c01d_7f98);
 }
 
 // ---------- Fishing ----------
@@ -684,6 +699,8 @@ fn chorus_destinations_are_the_same_on_every_path() {
 /// A 9 × 9 pond two blocks deep: open water for 1,000 ticks, then roofed with stone one block
 /// above the water for 1,000 more; the player reels in when a fish bites and casts again.
 fn fishing(p: &mut Probe, trace: &mut Vec<String>) {
+    // The probe streams no chunk: the bobber's counts as sent, so that it is paired.
+    p.s.sent.insert((0, 0));
     cmd(p, "fill 2 -62 -4 10 -61 4 minecraft:water");
     p.s.slots[36 + p.s.held as usize] = Some(Stack { id: "minecraft:fishing_rod".into(), count: 1, components: None });
     (p.s.yaw, p.s.pitch) = (-90.0, 20.0);
@@ -713,10 +730,16 @@ fn fishing(p: &mut Probe, trace: &mut Vec<String>) {
     }
 }
 
+/// ECART-M38: with the particles' item written as a number again in the trace, the value stored before
+/// comes back, 0x87e4_fc29_7704_5ace (measured).
+/// ECART-M11: player boxes in single precision, like the game's; with the former double sizes
+/// 0xb47d_6464_d92f_c9ea comes back, the value of the code before (measured).
+/// ECART-M16: a bobber is only told to those who hold its chunk, which the scene now sends; without
+/// the light and the blocks of the roof told with it 0x500b_34f8_48a8_c7e5 comes back (measured).
 #[test]
 fn fishing_is_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x87e4_fc29_7704_5ace);
+    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x570a_f290_9895_21d9);
 }
 
 // ---------- Mace smash of a mob ----------

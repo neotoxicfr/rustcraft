@@ -9,6 +9,7 @@ use rc_client::Event;
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 
+use crate::blocks::rules::BlockReader;
 use crate::items::{components_eq, same};
 use crate::menus::{Kind, Menu};
 use crate::nbtio::{int, list, set};
@@ -247,13 +248,14 @@ impl Server {
         let blocked = if chest {
             self.chest_blocked(pos)
         } else if short == "ender_chest" {
-            self.view().conductor(self.get([pos[0], pos[1] + 1, pos[2]]))
+            self.conducts([pos[0], pos[1] + 1, pos[2]])
         } else {
             // The spectator opens the box through its block entity, without a lid test.
             short.ends_with("shulker_box") && self.game_mode != 3 && !self.shulker_can_open(pos)
         };
-        if blocked {
-            return true;
+        // A spectator's click finds no menu there, nor in any Ender chest: nothing happens.
+        if blocked || self.game_mode == 3 && short == "ender_chest" {
+            return self.game_mode != 3;
         }
         let window = {
             self.life.counter = self.life.counter % 100 + 1;
@@ -436,7 +438,7 @@ impl Server {
     /// sit or sitting on the chest) whose box intersects the cube above.
     pub(crate) fn chest_blocked_at(&self, q: [i32; 3]) -> bool {
         let up = [q[0], q[1] + 1, q[2]];
-        if self.view().conductor(self.get(up)) {
+        if self.conducts(up) {
             return true;
         }
         let area = rc_physics::Aabb {
@@ -451,27 +453,9 @@ impl Server {
 
     /// Double chest: (top half of the menu, bottom half).
     fn chest_pair(&self, pos: [i32; 3]) -> Option<([i32; 3], [i32; 3])> {
-        let ty = self.prop(pos, PropKey::Type)?;
-        let facing = self.prop(pos, PropKey::Facing)?;
-        // Clockwise from the chest's gaze direction.
-        let cw = |f: &str| match f {
-            "north" => [1, 0, 0],
-            "east" => [0, 0, 1],
-            "south" => [-1, 0, 0],
-            _ => [0, 0, -1],
-        };
-        let d = cw(facing);
-        let (dx, dz) = match ty {
-            "left" => (d[0], d[2]),
-            "right" => (-d[0], -d[2]),
-            _ => return None,
-        };
-        let other = [pos[0] + dx, pos[1], pos[2] + dz];
-        if self.block_name(other) != self.block_name(pos) {
-            return None;
-        }
+        let other = self.chest_partner(self.get(pos), pos)?;
         // The "right" half comes first.
-        if ty == "right" { Some((pos, other)) } else { Some((other, pos)) }
+        if self.prop(pos, PropKey::Type) == Some("right") { Some((pos, other)) } else { Some((other, pos)) }
     }
 
     fn container_items(&self, pos: [i32; 3], size: usize) -> Vec<Option<Stack>> {
@@ -499,6 +483,9 @@ impl Server {
         }
         if let Some(id) = m.cart {
             return self.cart_menu_valid(id); // G5-F06: minecart with chest or hopper
+        }
+        if let Kind::Mount { entity, size } = m.kind {
+            return self.mount_menu_valid(entity, size);
         }
         let Some(p) = m.block else { return true };
         let ok_block = match m.kind {
@@ -695,6 +682,10 @@ impl Server {
         }
         // Menu change not yet copied back to the source: the menu's copy is authoritative.
         let Some(m) = self.life.menu.as_ref().filter(|m| !m.own_dirty) else { return };
+        if let (Kind::Container { menu_type: crate::blocks::lectern::MENU_TYPE, .. }, Some(p)) = (m.kind, m.block) {
+            self.lectern_pull(p);
+            return;
+        }
         let fresh: Option<Vec<Option<Stack>>> = match m.kind {
             // An Ender chest equal to the menu (or of another size, never taken) is not copied.
             Kind::Container { .. } if m.ender && in_place && !slots_differ(&self.life.vit.ender, &m.own) => None,
@@ -948,7 +939,7 @@ impl Server {
     /// Burn time and multiplier of the fuel (`cooking_fuel` component).
     fn fuel_values(&mut self, fuel: Option<&Stack>, kind: u8) -> (i32, f32) {
         let Some(fuel) = fuel else { return (0, 1.0) };
-        let Some(c) = self.life.items.default_component(fuel, "minecraft:cooking_fuel") else { return (0, 1.0) };
+        let Some(c) = self.life.items.stack_component(fuel, "minecraft:cooking_fuel") else { return (0, 1.0) };
         let block = match kind {
             0 => "minecraft:furnace",
             1 => "minecraft:blast_furnace",
@@ -970,9 +961,12 @@ impl Server {
         (burn, speed)
     }
 
-    /// Experience of the cooked recipes given back to the player who takes the result.
+    /// Recipes cooked since the last result taken, credited to the player who takes one: their
+    /// experience, their unlocking, then `recipe_crafted` for each, with what the furnace holds.
     pub(crate) fn furnace_xp(&mut self) {
-        let Some(p) = self.life.menu.as_ref().and_then(|m| m.block) else { return };
+        let Some(menu) = self.life.menu.as_ref() else { return };
+        let Some(p) = menu.block else { return };
+        let held: Vec<Stack> = menu.own.iter().take(3).flatten().cloned().collect();
         let Some(f) = self.life.furnaces.get_mut(&p) else { return };
         let used = std::mem::take(&mut f.used);
         f.dirty = true;
@@ -992,6 +986,9 @@ impl Server {
             }
         }
         self.award_recipes(&ids);
+        for id in &ids {
+            self.trig_recipe_crafted("minecraft:recipe_crafted", id, &held);
+        }
         if total > 0 {
             self.spawn_orbs(self.pos, total);
         }

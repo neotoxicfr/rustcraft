@@ -96,6 +96,24 @@ pub struct Team {
     pub players: Vec<String>,
 }
 
+impl Team {
+    /// Name decorated by the team: prefix, color, suffix.
+    pub fn decorate(&self, name: Component) -> Component {
+        let mut c = Component::text("");
+        if let Some(p) = rc_text::from_nbt(&self.prefix) {
+            c.extra.push(p);
+        }
+        c.extra.push(name);
+        if let Some(sf) = rc_text::from_nbt(&self.suffix) {
+            c.extra.push(sf);
+        }
+        if let Some(col) = &self.color {
+            c.style.color = rc_text::parse_color(col);
+        }
+        c
+    }
+}
+
 /// Code of a team collision rule: 0 always, 1 never, 2 other teams, 3 own team.
 pub fn collision_code(rule: &str) -> u8 {
     match rule {
@@ -323,11 +341,10 @@ impl Board {
     }
 
     pub fn read(world: &Path) -> Board {
-        let d = crate::nbtio::read_dat(&world.join("data").join("minecraft").join("scoreboard.dat"))
-            .ok()
-            .and_then(|r| r.get("data").cloned());
+        let path = world.join("data").join("minecraft").join("scoreboard.dat");
+        let root = crate::saved_data::read(&path, rc_datafix::SavedData::Scoreboard);
         let mut b = Board::default();
-        let Some(d) = d else { return b };
+        let Some(d) = root.as_ref().and_then(|r| r.get("data")) else { return b };
         for o in list(d.get("Objectives")) {
             let Some(name) = str_field(o, "Name") else { continue };
             b.obj_order.insert(&name);
@@ -919,21 +936,12 @@ impl Board {
         self.team_of_uuid(uuid).is_some_and(|t| t.name == team)
     }
 
-    /// Name decorated by the team: prefix, color, suffix.
+    /// Name decorated by the team of `holder` ([`Team::decorate`]).
     pub fn decorate(&self, holder: &str, name: Component) -> Component {
-        let Some(t) = self.team_of(holder) else { return name };
-        let mut c = Component::text("");
-        if let Some(p) = rc_text::from_nbt(&t.prefix) {
-            c.extra.push(p);
+        match self.team_of(holder) {
+            Some(t) => t.decorate(name),
+            None => name,
         }
-        c.extra.push(name);
-        if let Some(sf) = rc_text::from_nbt(&t.suffix) {
-            c.extra.push(sf);
-        }
-        if let Some(col) = &t.color {
-            c.style.color = rc_text::parse_color(col);
-        }
-        c
     }
 
     pub fn team_params(t: &Team) -> TeamParams {

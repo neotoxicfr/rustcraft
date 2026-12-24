@@ -213,10 +213,10 @@ fn damaged_streams_read_the_same_for_every_plan() {
     assert!(matches!(reference[7], Err(Unreadable::Inflate(_))), "{:?}", reference[7]);
     assert_eq!(reference[8], Ok(Some(nbt.clone())));
     assert_eq!(reference[9], Ok(Some(nbt.clone())));
-    assert!(matches!(reference[10], Err(Unreadable::Io(_))));
+    assert_eq!(reference[10], Err(Unreadable::NoExternal));
     assert_eq!(reference[15], Ok(Some(nbt)));
     assert_eq!(&reference[16..19], &[Ok(None), Ok(None), Ok(None)]);
-    assert!(matches!(reference[20], Err(Unreadable::Io(_))), "{:?}", reference[20]);
+    assert_eq!(reference[20], Err(Unreadable::Truncated));
     for plan in read_plans() {
         for (way, got) in
             [("own file", read_all_old_way(&dir, &chunks, plan)), ("shared file", read_all_shared(&dir, &chunks, plan))]

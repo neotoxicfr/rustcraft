@@ -3,17 +3,20 @@
 //! "in bed" chat with the "Leave Bed" button, field of view of the bow and of the
 //! spyglass, game events 0, 4, 5, 6, 9, 10, 12.
 
-use rc_proto_v777::entity::Meta;
 use rc_text::Component;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
+use crate::commands::Key;
 use crate::gui::Gui;
 
 #[derive(Default)]
 pub struct Bed {
     /// The open chat is the bed's (Esc = get up).
     pub in_bed_chat: bool,
+    /// "Leave Bed" has the focus (clicked, or reached with the up arrow): the field gets nothing
+    /// any more until it is clicked, like in the game.
+    pub leave_focused: bool,
     /// Bed where the player was placed (once per lying down).
     placed: Option<[i32; 3]>,
     /// Event 12: crafting limited to known recipes (no visible effect on the client).
@@ -92,7 +95,52 @@ fn long_leave_bed_label_scrolls_and_is_kept_per_language() {
     assert_eq!(text, "Up");
 }
 
+/// What the in-bed chat makes of a key before the ordinary chat sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BedKey {
+    /// For the ordinary chat.
+    Pass,
+    /// Nothing happens: "Leave Bed" has the focus and does not use this key.
+    Swallow,
+    /// Asks to get up.
+    Leave,
+    /// Presses "Leave Bed" (its click sound, then asks to get up).
+    Press,
+}
+
 impl Bed {
+    /// "Leave Bed" is on screen and contains `m`, in an interface of `size` units.
+    pub(crate) fn over_button(&self, size: (f32, f32), m: (f32, f32)) -> bool {
+        let r = button_rect(size.0, size.1);
+        self.in_bed_chat && m.0 >= r[0] && m.1 >= r[1] && m.0 < r[2] && m.1 < r[3]
+    }
+
+    /// "Leave Bed" has the focus: what is typed goes nowhere.
+    pub(crate) fn typing_blocked(&self) -> bool {
+        self.in_bed_chat && self.leave_focused
+    }
+
+    /// Key of the open chat (`list`: the suggestion list is shown, `draft`: the field holds an
+    /// untouched draft). The list comes first, as in every chat; the up arrow recalls a message and
+    /// gives the focus to "Leave Bed" at once, the button above the field.
+    pub(crate) fn key(&mut self, list: bool, draft: bool, k: &Key) -> BedKey {
+        let for_list = matches!(k, Key::Up | Key::Down | Key::Tab { .. } | Key::Escape);
+        if !self.in_bed_chat || list && for_list {
+            return BedKey::Pass;
+        }
+        match k {
+            Key::Escape => return BedKey::Leave,
+            Key::Up => self.leave_focused = true,
+            Key::Down | Key::PageUp | Key::PageDown => {}
+            Key::Backspace | Key::BackspaceWord if draft => {}
+            Key::Enter if self.leave_focused => return BedKey::Press,
+            Key::Text(t) if self.leave_focused && t == " " => return BedKey::Press,
+            _ if self.leave_focused => return BedKey::Swallow,
+            _ => {}
+        }
+        BedKey::Pass
+    }
+
     /// Button drawing (in-bed chat open); `mouse` in GUI pixels, `time` in seconds (scrolling of
     /// a label wider than the button).
     pub fn draw(&mut self, gui: &mut Gui, queue: &wgpu::Queue, mouse: Option<(f32, f32)>, chat_open: bool, time: f64) {
@@ -100,9 +148,10 @@ impl Bed {
             return;
         }
         let r = button_rect(gui.width, gui.height);
-        let hovered = mouse.is_some_and(|(x, y)| x >= r[0] && y >= r[1] && x < r[2] && y < r[3]);
+        let hovered = mouse.is_some_and(|m| self.over_button((gui.width, gui.height), m));
+        crate::widgets::button_cursor(hovered, true);
         gui.next_layer();
-        let sprite = if hovered { "widget/button_highlighted" } else { "widget/button" };
+        let sprite = if hovered || self.leave_focused { "widget/button_highlighted" } else { "widget/button" };
         gui.sprite(sprite, r[0], r[1], 200.0, 20.0, 0xffff_ffff);
         if !self.label.as_ref().is_some_and(|(lang, _)| std::sync::Arc::ptr_eq(lang, &gui.lang)) {
             let c = Component::translate("multiplayer.stopSleeping", vec![]);
@@ -115,13 +164,66 @@ impl Bed {
     }
 }
 
+/// Height of what a player lies on in the bed whose head is at `head`: the top of that block, but
+/// of the foot for the straw bed, whose head carries a higher pillow. None without a bed there, or
+/// without the foot of a straw one.
+fn lying_height(data: &rc_data::VersionData, head: [i32; 3], state_at: impl Fn([i32; 3]) -> u32) -> Option<f64> {
+    let mut on = state_at(head);
+    let block = data.block_of(on)?;
+    if block.name == "minecraft:straw_bed" {
+        let prop = |state: u32, name: &str| data.state_properties(state).find(|(n, _)| *n == name).map(|(_, v)| v);
+        if prop(on, "part") == Some("head") {
+            let [x, y, z] = head;
+            let foot = state_at(match prop(on, "facing")? {
+                "north" => [x, y, z + 1],
+                "south" => [x, y, z - 1],
+                "west" => [x + 1, y, z],
+                _ => [x - 1, y, z],
+            });
+            if data.block_of(foot).is_none_or(|b| b.name != block.name) || prop(foot, "part") != Some("foot") {
+                return None;
+            }
+            on = foot;
+        }
+    }
+    data.shape(data.state(on)?.outline).iter().map(|b| b.max[1]).reduce(f64::max)
+}
+
+/// The camera height over a straw bed is that of its foot (4/16), not of its pillow (5/16); an
+/// ordinary bed is as high at both ends.
+#[test]
+fn a_sleeper_lies_on_the_foot_of_a_straw_bed() {
+    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let state = |name: &str, part: &str, facing: &str| {
+        (0..data.states.len() as u32)
+            .find(|&s| {
+                let has = |n: &str, v: &str| data.state_properties(s).any(|p| p == (n, v));
+                data.block_of(s).is_some_and(|b| b.name == name) && has("part", part) && has("facing", facing)
+            })
+            .expect("bed state")
+    };
+    let head = [4, 64, -3];
+    for (facing, foot) in [("north", [4, 64, -2]), ("south", [4, 64, -4]), ("west", [5, 64, -3]), ("east", [3, 64, -3])] {
+        let lying = |name: &str, with_foot: bool| {
+            lying_height(&data, head, |at| match at {
+                at if at == head => state(name, "head", facing),
+                at if at == foot && with_foot => state(name, "foot", facing),
+                _ => 0,
+            })
+        };
+        assert_eq!(lying("minecraft:straw_bed", true), Some(0.25), "straw bed facing {facing}");
+        assert_eq!(lying("minecraft:straw_bed", false), None, "half a straw bed holds nobody");
+        assert_eq!(lying("minecraft:red_bed", true), Some(0.5625), "bed facing {facing}");
+    }
+}
+
+/// First-person camera of a sleeper: above their eyes by this much.
+pub(crate) const BED_VIEW_RAISE: f64 = 0.15;
+
 impl crate::App {
     /// Bed occupied by the local player (data 14 of the living entity).
     pub(crate) fn sleeping_pos(&self) -> Option<[i32; 3]> {
-        match self.entities.me.as_ref()?.meta.get(&14) {
-            Some(Meta::BlockPos(Some(p))) => Some(*p),
-            _ => None,
-        }
+        self.entities.me.as_ref()?.sleeping_pos()
     }
 
     /// Spyglass in use, seen in first person.
@@ -129,9 +231,10 @@ impl crate::App {
         self.hud.more.scoping && !self.camera.view.detached() && !self.free_cam
     }
 
-    /// Hand hidden: lying down, spyglass in use, end screen.
+    /// Hand hidden: whoever the camera is on lying down, spyglass in use, end screen.
     pub(crate) fn m5_hide_hand(&self) -> bool {
-        self.sleeping_pos().is_some() || self.scoping_first_person() || self.win.is_some()
+        let bed = self.looked_through().map_or_else(|| self.sleeping_pos(), crate::entities::Entity::sleeping_pos);
+        bed.is_some() || self.scoping_first_person() || self.win.is_some()
     }
 
     fn any_screen(&self) -> bool {
@@ -144,6 +247,7 @@ impl crate::App {
             || self.exact.dialog.is_some()
             || self.special.overlay.is_some()
             || self.progress.screen.is_some()
+            || self.debug.options_open()
     }
 
     /// One tick: sleep counter, player placed in the bed, in-bed chat, item in use.
@@ -155,6 +259,11 @@ impl crate::App {
             self.spectator.close();
         }
         self.spectator.game_modes(&self.players);
+        if pos.is_some() {
+            // The head lies straight in the bed, wherever the player looked when lying down.
+            self.pitch = 0.0;
+            self.player.pitch = 0.0;
+        }
         match pos {
             Some(p) if self.bed.placed != Some(p) => {
                 // Feet at the center of the bed, at its height + 0.125.
@@ -163,13 +272,7 @@ impl crate::App {
                     min_y: self.world.min_y,
                     height: self.world.height,
                 };
-                let state = view.state(p[0], p[1], p[2]);
-                let top = self
-                    .data
-                    .state(state)
-                    .map(|s| self.data.shape(s.outline).iter().map(|b| b.max[1]).fold(f64::NAN, f64::max))
-                    .filter(|h| h.is_finite());
-                if let Some(h) = top {
+                if let Some(h) = lying_height(&self.data, p, |c| view.state(c[0], c[1], c[2])) {
                     let feet = [f64::from(p[0]) + 0.5, f64::from(p[1]) + h + 0.125, f64::from(p[2]) + 0.5];
                     self.player.pos = feet;
                     self.player.vel = [0.0; 3];
@@ -190,7 +293,10 @@ impl crate::App {
                 if self.chat.input.as_ref().is_some_and(crate::chat::Input::closes_on_wake) {
                     self.cmd.close(&mut self.chat);
                     self.chat.close();
-                    self.grab(true);
+                    // A server dialog may be over the chat.
+                    if self.pause_top() == crate::pause::Top::None {
+                        self.grab(true);
+                    }
                 }
             }
         } else if pos.is_some() && !self.any_screen() && self.positioned {
@@ -201,6 +307,7 @@ impl crate::App {
             self.keys.clear();
             self.grab(false);
             self.bed.in_bed_chat = true;
+            self.bed.leave_focused = false;
         }
         // Item in use: field of view (bow, spyglass) and spyglass overlay.
         let using = self
@@ -208,11 +315,7 @@ impl crate::App {
             .using
             .as_ref()
             .map(|u| (self.item_names.get(u.item as usize).map_or("", String::as_str), u.duration - u.remaining));
-        self.camera.use_fov = match using {
-            Some(("minecraft:bow", t)) => crate::camera::UseFov::Bow(t),
-            Some(("minecraft:spyglass", _)) => crate::camera::UseFov::Spyglass,
-            _ => crate::camera::UseFov::None,
-        };
+        self.camera.use_fov = crate::camera::UseFov::of(using);
         self.hud.more.scoping = matches!(using, Some(("minecraft:spyglass", _)));
     }
 
@@ -257,7 +360,13 @@ impl crate::App {
                     self.close_win_screen();
                 }
             }
-            "bedbutton" if self.bed.in_bed_chat => self.wake_up(),
+            // A click in the middle of "Leave Bed", through the whole chat.
+            "bedbutton" if self.bed.in_bed_chat => {
+                if let Some(r) = &self.renderer {
+                    let [x0, y0, x1, y1] = button_rect(r.gui.width, r.gui.height);
+                    self.chat_click_at(((x0 + x1) / 2.0, (y0 + y1) / 2.0), true, false);
+                }
+            }
             "bedesc" if self.bed.in_bed_chat => self.wake_up(),
             "cmd" => {
                 let _ = self.session.link.send_command(&step[1..].join(":"));
@@ -279,19 +388,25 @@ impl crate::App {
         if self.camera.view.detached() {
             return None;
         }
-        let p = self.sleeping_pos()?;
+        let yaw = self.bed_view_yaw(self.sleeping_pos()?);
+        let f = self.player.pos;
+        Some(crate::camera::Shot { pos: [f[0], f[1] + 0.2 + BED_VIEW_RAISE, f[2]], yaw, pitch: 0.0 })
+    }
+
+    /// Yaw of the first-person camera of whoever sleeps at `pos`: toward the foot of the bed, 0 if
+    /// the block is not one.
+    pub(crate) fn bed_view_yaw(&self, pos: [i32; 3]) -> f32 {
         let view =
             crate::environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
-        let state = view.state(p[0], p[1], p[2]);
-        let facing = self.data.state_properties(state).find(|(n, _)| *n == "facing").map(|(_, v)| v);
-        let yrot = match facing? {
-            "south" => 0.0,
-            "west" => 90.0,
-            "north" => 180.0,
-            _ => 270.0,
-        };
-        let f = self.player.pos;
-        Some(crate::camera::Shot { pos: [f[0], f[1] + 0.2 + 0.15, f[2]], yaw: yrot - 180.0, pitch: 0.0 })
+        let state = view.state(pos[0], pos[1], pos[2]);
+        let is_bed = self.data.block_of(state).is_some_and(|b| b.name.ends_with("_bed"));
+        let facing = self.data.state_properties(state).find(|(n, _)| is_bed && *n == "facing").map(|(_, v)| v);
+        match facing {
+            Some("south") => -180.0,
+            Some("west") => -90.0,
+            Some("east") => 90.0,
+            _ => 0.0,
+        }
     }
 
     /// Entity event of the local player: wake-up (animation 0) → fade-out.
@@ -303,40 +418,14 @@ impl crate::App {
         }
     }
 
-    /// In-bed chat: Esc requests waking up (the chat closes when the server gets us up).
-    pub(crate) fn bed_key(&mut self, e: &WindowEvent) -> bool {
-        let WindowEvent::KeyboardInput { event, .. } = e else { return false };
-        if !self.bed.in_bed_chat || self.chat.input.is_none() {
-            return false;
-        }
-        if event.state == ElementState::Pressed && event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
-            self.wake_up();
-            return true;
-        }
-        false
+    /// "Leave Bed" pressed, with the mouse or the keyboard: click sound, then getting up asked for.
+    pub(crate) fn leave_bed(&mut self) {
+        self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
+        self.wake_up();
     }
 
-    /// Click on "Leave Bed".
-    pub(crate) fn bed_mouse(&mut self, e: &WindowEvent) -> bool {
-        let WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } = e else {
-            return false;
-        };
-        if !self.bed.in_bed_chat || self.chat.input.is_none() {
-            return false;
-        }
-        let (Some(r), Some((x, y))) = (&self.renderer, self.gui_mouse()) else { return false };
-        let b = button_rect(r.gui.width, r.gui.height);
-        if x >= b[0] && y >= b[1] && x < b[2] && y < b[3] {
-            if let Some(a) = self.audio.get() {
-                a.play("minecraft:ui.button.click", rc_audio::Category::Ui, None, 0.25, 1.0, None);
-            }
-            self.wake_up();
-            return true;
-        }
-        false
-    }
-
-    fn wake_up(&mut self) {
+    /// Asks the server to get up (the in-bed chat closes once it does).
+    pub(crate) fn wake_up(&mut self) {
         let _ = self.session.link.send_player_command(rc_client::link::action::STOP_SLEEPING);
     }
 
@@ -351,8 +440,12 @@ impl crate::App {
         };
         use rc_audio::Category as C;
         match kind {
-            0 => self.chat.add_client(Component::translate("block.minecraft.spawn.not_valid", vec![])),
+            0 => {
+                let c = Component::translate("block.minecraft.spawn.not_valid", vec![]);
+                self.chat.add_client_told(c, Some(crate::narrator::Source::SystemChat));
+            }
             4 => self.open_win_screen(),
+            5 if param == 0.0 => self.open_demo_intro(),
             5 => {
                 let msg = self.renderer.as_ref().and_then(|r| {
                     let options = &self.options;
@@ -378,14 +471,29 @@ impl crate::App {
         }
     }
 
+    /// Welcome of the demo, in place of the open screen, the loading one included (left open under a
+    /// welcome that pauses the game, it would never close): like in the game, the server is not told
+    /// that this one closed.
+    fn open_demo_intro(&mut self) {
+        let Some(r) = &self.renderer else { return };
+        let options = &self.options;
+        self.menus.world.demo_keys = ["forward", "left", "back", "right", "jump", "inventory"]
+            .map(|k| crate::options::key_label(&r.gui.lang, options.s(&format!("key_key.{k}"))));
+        self.leave_screen();
+        self.bed.in_bed_chat = false;
+        self.front.leave_loading(false);
+        self.menus.close_all();
+        self.menus.open(crate::menus::Id::Confirm(crate::menus::Confirm::DemoIntro), false);
+        self.keys.clear();
+        self.grab(false);
+        self.debug.modifier_down = false;
+    }
+
     /// Event 4: end screen (poem then credits), mouse released, chat closed.
     pub(crate) fn open_win_screen(&mut self) {
         let assets = self.assets.clone();
         self.win = Some(crate::win_screen::WinScreen::new(true, &self.local_name, |p| assets.read(p)));
-        if self.chat.input.is_some() {
-            self.cmd.close(&mut self.chat);
-            self.chat.close();
-        }
+        self.leave_screen();
         self.bed.in_bed_chat = false;
         self.keys.clear();
         self.grab(false);

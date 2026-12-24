@@ -48,6 +48,7 @@ fn fetch_server_book() -> Option<ServerBook> {
         uuid: rc_client::offline_uuid(name),
         info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 2,
+        packs: Default::default(),
     };
     let (session, server) = rc_sim::start(opts, data.clone()).expect("integrated server");
     let (mut tags, mut asked) = (Vec::new(), false);
@@ -274,18 +275,18 @@ impl BookUnderTest {
 
     fn click(&mut self, scene: &Scene, gui: &Gui, at: (f32, f32), button: u8) {
         let (it, ctx) = (scene.items(), scene.ctx());
-        self.book.press(gui, &scene.inventory, &it, &[], &ctx, at, button, false, &self.session.link);
+        self.book.press(gui, &scene.inventory, &it, &[], &ctx, at, button, false, false, &self.session.link);
     }
 
     fn type_text(&mut self, window: i32, text: &str) {
         let none = ModifiersState::empty();
-        self.book.key(KeyCode::KeyA, none, Some(text), false, false, window, &self.session.link);
+        self.book.key(KeyCode::KeyA, none, Some(text), false, false, (Kind::Player, window), false, &self.session.link);
     }
 
     fn erase(&mut self, window: i32, n: usize) {
         let none = ModifiersState::empty();
         for _ in 0..n {
-            self.book.key(KeyCode::Backspace, none, None, false, false, window, &self.session.link);
+            self.book.key(KeyCode::Backspace, none, None, false, false, (Kind::Player, window), false, &self.session.link);
         }
     }
 
@@ -793,14 +794,14 @@ fn bench_recipe_book_rebuilds() {
 
 /// Keeps rayon's global pool busy the way chunk generation and meshing do in the game: tasks of
 /// 2 ms below normal priority, four times as many queued as the pool has workers.
-struct BusyPool {
+pub(crate) struct BusyPool {
     stop: Arc<std::sync::atomic::AtomicBool>,
     queued: Arc<std::sync::atomic::AtomicUsize>,
     feeder: Option<std::thread::JoinHandle<()>>,
 }
 
 impl BusyPool {
-    fn start() -> BusyPool {
+    pub(crate) fn start() -> BusyPool {
         use std::sync::atomic::Ordering::Relaxed;
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -906,9 +907,15 @@ fn bench_search_index_with_busy_pool() {
 /// [`frame_digest`], and the stacks drawn) and the packets it sends, frozen on the code before
 /// the optimisations: the digests of all the frames and of the packets equal theirs. After an
 /// intended change of the drawing, the printed values renew the frozen ones.
+/// Renewed when the search hint became grey, italic and shadowed, and a click on a page arrow or a
+/// recipe no longer took the focus of the search (its cursor keeps blinking). With these two put
+/// back as before, the scenario gave the former digest, 0x2e27_397e_3ed2_47ba.
+/// Last renewal: the interface atlas keeps one image of the animated portal instead of all of them, so
+/// the other sprites are elsewhere in it, and their places are in the digest. With all of them back,
+/// the scenario gives the former digest, 0xe65f_d838_5469_cd2b.
 #[test]
 fn book_draws_its_frozen_frames() {
-    const FRAMES: u64 = 0x2e27_397e_3ed2_47ba;
+    const FRAMES: u64 = 0x6815_90dd_516b_a34a;
     const PACKETS: u64 = 0x66c0_d6f0_dc58_15c2;
     let Some(server) = rc_testdata::need(server_book(), "whole recipe book from the integrated server") else { return };
     let Some(e) = tests_opt::env() else { return };

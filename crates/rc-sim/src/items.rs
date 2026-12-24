@@ -4,7 +4,7 @@
 
 use hashbrown::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use rc_data::VersionData;
 use rc_proto::nbt::Nbt;
@@ -41,6 +41,41 @@ struct Reports {
 }
 
 static REPORTS: LazyLock<Mutex<Reports>> = LazyLock::new(|| Mutex::new(Reports { dir: None, cache: HashMap::new() }));
+
+/// The items of this version, alone: what a saved stack, and those it holds, are checked against.
+static ITEMS: OnceLock<rc_commands::Data> = OnceLock::new();
+
+/// To call before a world's first stack is read.
+pub(crate) fn know_items(data: &VersionData) {
+    if let Some(items) = data.registry("minecraft:item") {
+        ITEMS.get_or_init(|| {
+            let mut known = rc_commands::Data::default();
+            known.set_registry("minecraft:item", items.entries.clone());
+            known
+        });
+    }
+}
+
+/// `None`: not told yet, every item is taken.
+pub(crate) fn known_items() -> Option<&'static rc_commands::Data> {
+    ITEMS.get()
+}
+
+/// Whether `id` (its namespace may be left out) names an item a stack can be of.
+pub(crate) fn exists(id: &str) -> bool {
+    match id.strip_prefix("minecraft:").unwrap_or(id) {
+        "air" => false,
+        _ if !id.contains(':') => exists(&format!("minecraft:{id}")),
+        _ => known_items().is_none_or(|known| known.contains("minecraft:item", id)),
+    }
+}
+
+/// Says in the log which saved stack is lost because this version does not have its item.
+pub(crate) fn tell_unknown(holder: &str, stack: &Nbt) {
+    if let Some(id) = stack.get("id").and_then(Nbt::as_str).filter(|&id| id != "minecraft:air" && !exists(id)) {
+        eprintln!("singleplayer: {holder}: stack of the unknown item {id} left out");
+    }
+}
 
 /// Folder of the reports of an item table; an absent folder keeps the previous one (another
 /// world opened in the process may still use it) and will be searched again.
@@ -80,6 +115,11 @@ fn defaults_of(name: &str) -> Arc<Value> {
 /// Equality of two NBT ignoring the field order of the compounds.
 pub fn nbt_eq(a: &Nbt, b: &Nbt) -> bool {
     match (a, b) {
+        // Too many keys to look through at each one: a hostile stack may carry any number.
+        (Nbt::Compound(x), Nbt::Compound(y)) if x.len() > 32 => {
+            let by_key: hashbrown::HashMap<&str, &Nbt> = y.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            x.len() == y.len() && x.iter().all(|(k, v)| by_key.get(k.as_str()).is_some_and(|w| nbt_eq(v, w)))
+        }
         (Nbt::Compound(x), Nbt::Compound(y)) => {
             x.len() == y.len() && x.iter().all(|(k, v)| y.iter().any(|(k2, v2)| k == k2 && nbt_eq(v, v2)))
         }
@@ -118,15 +158,93 @@ pub fn matches(a: Option<&Stack>, b: Option<&Stack>) -> bool {
     }
 }
 
+/// Flight duration of a `fireworks` component: a byte without sign (200 is kept as -56), 0 left out.
+pub(crate) fn flight_duration(fireworks: &Nbt) -> u8 {
+    fireworks.get("flight_duration").and_then(Nbt::as_i64).unwrap_or(0) as u8
+}
+
 /// Component of a stack (disk NBT), full key `minecraft:…`.
 pub fn component<'a>(s: &'a Stack, name: &str) -> Option<&'a Nbt> {
     s.components.as_ref()?.get(name)
 }
 
-/// Writes a component into the stack's patch: a value equal to the item's default removes
-/// the entry (the patch only keeps the differences from the prototype); a `!name` removal is cancelled.
+/// Value of a component in the form the game keeps it: exact number types, fields equal to their
+/// default left out, a plain text as a string. Two stacks whose components mean the same are then
+/// the same. `None`: the game refuses the whole value, or never saves this component.
+pub(crate) fn canonical(name: &str, v: &Nbt) -> Option<Nbt> {
+    rc_commands::component_value::component(name, v, None)?.value
+}
+
+/// JSON of a data file as NBT, like the game converts the one into the other: the smallest integer
+/// type that holds a whole number (`2.0` is one), a float for a real it holds exactly, else a double.
+pub(crate) fn json_data(v: &Value) -> Nbt {
+    match v {
+        Value::Null => Nbt::Compound(Vec::new()),
+        Value::Bool(b) => Nbt::Byte(i8::from(*b)),
+        Value::Number(n) => {
+            let real = n.as_f64().unwrap_or(0.0);
+            let whole = n.as_i64().or_else(|| (real.fract() == 0.0 && real.abs() < 9.2e18).then_some(real as i64));
+            match whole {
+                Some(i) => i8::try_from(i)
+                    .map(Nbt::Byte)
+                    .or_else(|_| i16::try_from(i).map(Nbt::Short))
+                    .or_else(|_| i32::try_from(i).map(Nbt::Int))
+                    .unwrap_or(Nbt::Long(i)),
+                None if f64::from(real as f32) == real => Nbt::Float(real as f32),
+                None => Nbt::Double(real),
+            }
+        }
+        Value::String(s) => Nbt::String(s.clone()),
+        Value::Array(a) => Nbt::List(a.iter().map(json_data).collect()),
+        Value::Object(o) => Nbt::Compound(o.iter().map(|(k, v)| (k.clone(), json_data(v))).collect()),
+    }
+}
+
+/// `components` of a data file (a recipe result, a trade) in the form of [`canonical`], full
+/// identifiers. Values equal to the item's defaults stay: a patch laid over another stack resets
+/// them (`apply_patch`), only a stack of its own drops them (`normalize_patch`).
+pub(crate) fn components_of_json(v: &Value) -> Option<Nbt> {
+    let patch = v.is_object().then(|| rc_commands::component_value::patch(&json_data(v), None).value)?;
+    patch.filter(|c| !matches!(c, Nbt::Compound(f) if f.is_empty()))
+}
+
+/// Stack described by a data file: item, count and `components`.
+pub(crate) fn stack_of_json(id: &str, count: i32, components: &Value) -> Stack {
+    let mut s = Stack { id: id.to_owned(), count, components: components_of_json(components) };
+    normalize_patch(&mut s);
+    s
+}
+
+/// Lays a patch over the stack's own: each value written, each `!name` removed.
+pub(crate) fn apply_patch(s: &mut Stack, patch: &Nbt) {
+    let Nbt::Compound(f) = patch else { return };
+    for (k, v) in f {
+        match k.strip_prefix('!') {
+            Some(removed) => unset_component(s, removed),
+            None => set_component(s, k, v.clone()),
+        }
+    }
+}
+
+/// Effective value of a component in the form of [`canonical`], to compare two of them exactly.
+pub(crate) fn effective_canonical(s: &Stack, name: &str) -> Option<Nbt> {
+    let v = match component(s, name) {
+        Some(v) => v.clone(),
+        None if component(s, &format!("!{name}")).is_some() => return None,
+        None => {
+            let d = &defaults_of(&s.id)[name];
+            (!d.is_null()).then(|| json_data(d))?
+        }
+    };
+    Some(canonical(name, &v).unwrap_or(v))
+}
+
+/// Writes a component into the stack's patch, in the form of [`canonical`]: a value equal to the
+/// item's default removes the entry (the patch only keeps the differences from the prototype); a
+/// `!name` removal is cancelled.
 pub fn set_component(s: &mut Stack, name: &str, v: Nbt) {
     let default = &defaults_of(&s.id)[name];
+    let v = canonical(name, &v).unwrap_or(v);
     let c = s.components.get_or_insert_with(|| Nbt::Compound(Vec::new()));
     crate::nbtio::remove(c, &format!("!{name}"));
     if !default.is_null() && crate::progress::pred::json_eq_nbt(default, &v) {
@@ -137,6 +255,13 @@ pub fn set_component(s: &mut Stack, name: &str, v: Nbt) {
     if matches!(c, Nbt::Compound(f) if f.is_empty()) {
         s.components = None;
     }
+}
+
+/// Components gathered as they were written (a block's data copied onto an item) brought to the
+/// form every stack keeps.
+pub(crate) fn canonicalize(s: &mut Stack) {
+    s.components = s.components.take().and_then(|c| rc_commands::component_value::patch(&c, known_items()).value);
+    normalize_patch(s);
 }
 
 /// Patch read (command, disk, network, block copy) brought down to only the differences from the
@@ -165,7 +290,7 @@ fn patch_entry_kept(defaults: &Value, key: &str, v: &Nbt) -> bool {
 /// `normalize_patch` would leave these components of item `id` exactly as they are (nothing
 /// dropped, not emptied into none), told without copying them.
 pub fn patch_already_reduced(id: &str, components: &Nbt) -> bool {
-    let Nbt::Compound(f) = components else { return true };
+    let Nbt::Compound(f) = components else { return false };
     let defaults = defaults_of(id);
     defaults.is_null() || (!f.is_empty() && f.iter().all(|(k, v)| patch_entry_kept(&defaults, k, v)))
 }
@@ -208,6 +333,7 @@ pub fn remove_component(s: &mut Stack, name: &str) {
 
 impl Items {
     pub fn new(data: Arc<VersionData>, tags: &crate::registries::Tags) -> Items {
+        know_items(&data);
         let names = data.registry("minecraft:item").map(|r| r.entries.clone()).unwrap_or_default();
         let index = names.iter().enumerate().map(|(i, n)| (n.clone(), i as i32)).collect();
         let reports = rc_data::cache_root()
@@ -269,6 +395,15 @@ impl Items {
         }
         let v = self.defaults(&s.id)[name].clone();
         (!v.is_null()).then_some(v)
+    }
+
+    /// Component of the stack: its patch's when it sets one, none when the patch removes it,
+    /// otherwise its item's default.
+    pub fn stack_component(&self, s: &Stack, name: &str) -> Option<Value> {
+        match component(s, name) {
+            Some(own) => Some(crate::commands::cmds_s9b::nbt_to_json(own)),
+            None => self.default_component(s, name),
+        }
     }
 
     /// Dye colour of the stack (`minecraft:dye` component, of the stack or by default).

@@ -216,9 +216,9 @@ pub struct Ill {
     pub raid: Option<i32>,
     pub celebrating: bool,
     pub ticks_outside_raid: i32,
-    /// Pillager: crossbow loading, 5-slot inventory (white banners in a raid).
+    /// Pillager: crossbow loading, 5-slot inventory (white banners in a raid; `gear::bag_mut`).
     pub charging: bool,
-    pub inventory: Vec<Stack>,
+    pub inventory: Vec<Option<Stack>>,
     /// Spell casters: remaining casting ticks, displayed spell, targeted sheep.
     pub spell_ticks: i32,
     pub spell: Spell,
@@ -232,6 +232,8 @@ pub struct Ill {
     pub bound: Option<[i32; 3]>,
     pub life: Option<i32>,
     pub vex_charging: bool,
+    /// Vex: inside its own tick, the only moment it goes through blocks (`no_physics`).
+    pub in_own_tick: bool,
     /// Ravager: hit (10), stunned (40), roar (20).
     pub attack_tick: i32,
     pub stun_tick: i32,
@@ -286,10 +288,6 @@ pub fn define_data(m: &mut Mob) {
 }
 
 pub fn sync_data(m: &mut Mob) {
-    // Item in use (crossbow drawn, potion drunk): flag 1 of index 8, right hand.
-    // The witch never "uses" an item on the living side: her drink goes through index 17.
-    let using = m.kind != Kind::Witch && m.use_ticks >= 0;
-    m.set(8, Meta::Byte(i8::from(using)));
     // Vex: its no gravity from the first tick is a common value.
     if m.kind == Kind::Vex {
         m.set(16, Meta::Byte(i8::from(m.ill.vex_charging)));
@@ -318,7 +316,8 @@ pub fn load(m: &mut Mob, e: &Nbt) {
     }
     match m.kind {
         Kind::Pillager => {
-            m.ill.inventory = nbtio::list(e.get("Inventory")).iter().filter_map(Stack::from_nbt).collect();
+            // Every entry: `bag_settle` gathers the stacks, then keeps the slots of the bag.
+            m.ill.inventory = nbtio::list(e.get("Inventory")).iter().filter_map(Stack::from_nbt).map(Some).collect();
             m.can_pickup = true;
         }
         Kind::Vindicator => {
@@ -359,7 +358,7 @@ pub fn save(m: &Mob, e: &mut Nbt) {
     }
     match m.kind {
         Kind::Pillager => {
-            let items: Vec<Nbt> = m.ill.inventory.iter().map(|s| s.to_nbt(None)).collect();
+            let items: Vec<Nbt> = m.ill.inventory.iter().flatten().map(|s| s.to_nbt(None)).collect();
             if items.is_empty() {
                 nbtio::remove(e, "Inventory");
             } else {
@@ -644,19 +643,6 @@ pub fn can_attack(s: &Server, m: &Mob, target: Ent) -> bool {
     !s.mob_ref(id).is_some_and(|o| matches!(o.kind, Kind::Villager | Kind::WanderingTrader) && o.is_baby())
 }
 
-/// Allies without the teams (kept for the mace's knockback): illagers among themselves; the
-/// evoker and its vexes (and those of its allies).
-pub fn allied(s: &Server, m: &Mob, o: &Mob) -> bool {
-    if is_illager(m.kind) && is_illager(o.kind) {
-        return true;
-    }
-    if m.kind == Kind::Evoker && o.kind == Kind::Vex {
-        let root = o.ill.owner_id.and_then(|id| s.mob_ref(id));
-        return root.is_some_and(|r| r.id == m.id || is_illager(r.kind));
-    }
-    false
-}
-
 /// A raid pillager's hits do not trigger the
 /// retaliation of the family's species.
 pub fn ignores_attacker(s: &Server, m: &Mob, by: Ent) -> bool {
@@ -683,9 +669,15 @@ pub fn always_idle_wear(k: Kind) -> bool {
     is_raider(k) || k == Kind::Vex
 }
 
-/// Vex: passes through blocks during its tick (entity without physics).
+/// Entity without physics at this instant: the dragon always, the vex during its own tick only.
+/// The rest of the time a vex is an ordinary body: hit by fireballs, moved by pistons, lids and
+/// boats. The blocks it crosses act on it even during its tick.
 pub fn no_physics(m: &Mob) -> bool {
-    m.kind == Kind::Vex && !m.removed
+    match m.kind {
+        Kind::Vex => m.ill.in_own_tick,
+        Kind::EnderDragon => true,
+        _ => false,
+    }
 }
 
 /// Patroller, raid pillager.

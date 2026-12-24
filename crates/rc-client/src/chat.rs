@@ -2,13 +2,13 @@
 //! offline server (unsigned, accepted).
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::{ChatTypeRef, Decoration, PlayerChat};
+use rc_proto_v777::play::{ChatType, ChatTypeRef, Decoration, PlayerChat};
 use rc_text::{Arg, Component};
 
 use crate::ChatTag;
 
 /// Vanilla types, when the server does not send the registry content (known pack).
-fn vanilla(name: &str) -> Decoration {
+fn vanilla(name: &str) -> ChatType {
     let (key, params, gray_italic): (&str, &[u8], bool) = match name {
         "minecraft:say_command" => ("chat.type.announcement", &[0, 2], false),
         "minecraft:msg_command_incoming" => ("commands.message.display.incoming", &[0, 2], true),
@@ -20,12 +20,20 @@ fn vanilla(name: &str) -> Decoration {
     };
     let style = gray_italic
         .then(|| Nbt::Compound(vec![("color".into(), Nbt::String("gray".into())), ("italic".into(), Nbt::Byte(1))]));
-    Decoration { key: key.into(), params: params.to_vec(), style }
+    // Sender and content, whatever the type; an emote is said as it is written.
+    let told = if key == "chat.type.emote" { key } else { "chat.type.text.narrate" };
+    let narration = Decoration { key: told.into(), params: vec![0, 2], style: None };
+    ChatType { chat: Decoration { key: key.into(), params: params.to_vec(), style }, narration }
 }
 
-/// Decoration of an entry of the `chat_type` registry (NBT content, or vanilla by name).
-pub fn chat_type(name: &str, nbt: Option<&Nbt>) -> Decoration {
-    let Some(chat) = nbt.and_then(|n| n.get("chat")) else { return vanilla(name) };
+/// Entry of the `chat_type` registry (NBT content, or vanilla by name).
+pub fn chat_type(name: &str, nbt: Option<&Nbt>) -> ChatType {
+    let default = vanilla(name);
+    let part = |k: &str| nbt.and_then(|n| n.get(k)).map(decoration);
+    ChatType { chat: part("chat").unwrap_or(default.chat), narration: part("narration").unwrap_or(default.narration) }
+}
+
+fn decoration(chat: &Nbt) -> Decoration {
     let key = chat.get("translation_key").and_then(Nbt::as_str).unwrap_or("chat.type.text").to_owned();
     let params = match chat.get("parameters") {
         Some(Nbt::List(l)) => l
@@ -42,25 +50,31 @@ pub fn chat_type(name: &str, nbt: Option<&Nbt>) -> Decoration {
     Decoration { key, params, style: chat.get("style").cloned() }
 }
 
-/// Decorated message: translation of the key with the parameters, style of the decoration.
+/// Decorated message: what is written in the chat, and what the narrator says.
 pub fn decorate(
     kind: &ChatTypeRef,
-    types: &[Decoration],
+    types: &[ChatType],
     content: Component,
     sender: Option<&Nbt>,
     target: Option<&Nbt>,
-) -> Component {
+) -> (Component, Component) {
     let fallback;
-    let d = match kind {
+    let t = match kind {
         ChatTypeRef::Registry(i) => match types.get(*i as usize) {
-            Some(d) => d,
+            Some(t) => t,
             None => {
                 fallback = vanilla("");
                 &fallback
             }
         },
-        ChatTypeRef::Inline(d) => d,
+        ChatTypeRef::Inline(t) => t,
     };
+    let told = decorated(&t.narration, content.clone(), sender, target);
+    (decorated(&t.chat, content, sender, target), told)
+}
+
+/// Translation of the key of the decoration with its parameters, in its style.
+fn decorated(d: &Decoration, content: Component, sender: Option<&Nbt>, target: Option<&Nbt>) -> Component {
     let comp = |n: Option<&Nbt>| n.and_then(rc_text::from_nbt).unwrap_or_else(|| Component::text(""));
     let with = d
         .params
@@ -84,6 +98,8 @@ pub struct PlayerLine {
     pub component: Component,
     pub tag: ChatTag,
     pub original: Option<String>,
+    /// What the narrator says of it.
+    pub told: Component,
 }
 
 /// Player message after validation (`chat.md` § 1.8), like the game: decoration, trust
@@ -92,7 +108,7 @@ pub struct PlayerLine {
 /// lets player messages through. Returns the line (or nothing) and "displayed".
 pub fn player_message(
     m: &PlayerChat,
-    types: &[Decoration],
+    types: &[ChatType],
     verdict: crate::chat_verify::Verdict,
     visible: bool,
     now_ms: i64,
@@ -102,13 +118,14 @@ pub fn player_message(
         |content: Component| decorate(&m.chat_type, types, content, m.sender_name.as_ref(), m.target_name.as_ref());
     let signed = match verdict {
         Verdict::Rejected => {
-            if should_hide(m.sender) || friend_only_restricted(m.sender) || !visible {
+            if is_blocked(m.sender) || friend_only_restricted(m.sender) || !visible {
                 return (None, false);
             }
             let mut error = Component::translate("chat.validation_error", Vec::new());
             error.style.color = Some(0xFF5555);
             error.style.italic = Some(true);
-            let line = PlayerLine { component: decorate_with(error), tag: ChatTag::Error, original: None };
+            let (component, told) = decorate_with(error);
+            let line = PlayerLine { component, tag: ChatTag::Error, original: None, told };
             return (Some(line), true);
         }
         Verdict::Accepted { signed } => signed,
@@ -117,7 +134,8 @@ pub fn player_message(
     let unsigned = m.unsigned.as_ref().map(|n| rc_text::from_nbt(n).unwrap_or_else(|| Component::text("")));
     // Secure chat only: the content decorated by the server is ignored.
     let displayed = if only_secure { None } else { unsigned.clone() };
-    let decorated = decorate_with(displayed.unwrap_or_else(|| Component::text(m.content.clone())));
+    let signed_text = || Component::text(m.content.clone());
+    let (decorated, mut told) = decorate_with(displayed.unwrap_or_else(signed_text));
     let tag = if !signed || now_ms > m.timestamp_ms.saturating_add(crate::chat_verify::CLIENT_EXPIRY_MS) {
         ChatTag::NotSecure
     } else if !decorated_text(&decorated).contains(&m.content)
@@ -128,16 +146,22 @@ pub fn player_message(
         ChatTag::Secure
     };
     if (only_secure && tag == ChatTag::NotSecure)
-        || should_hide(m.sender)
+        || is_blocked(m.sender)
         || m.filter.0 == 1
         || friend_only_restricted(m.sender)
         || !visible
     {
         return (None, false);
     }
-    let component = if m.filter.0 == 2 { decorate_with(filtered(&m.content, &m.filter.1)) } else { decorated };
+    let mut component = decorated;
+    if m.filter.0 == 2 {
+        (component, told) = decorate_with(filtered(&m.content, &m.filter.1));
+    } else if only_secure && let Some(u) = unsigned {
+        // The content decorated by the server is still the one said, like in the game.
+        told = decorate_with(u).1;
+    }
     let original = (tag == ChatTag::Modified).then(|| m.content.clone());
-    (Some(PlayerLine { component, tag, original }), true)
+    (Some(PlayerLine { component, tag, original, told }), true)
 }
 
 /// Raw text of the decorated message for the "modified" check: decoration parameters put
@@ -294,7 +318,13 @@ pub fn set_hide_matched_names(on: bool) {
 
 /// Player whose messages are hidden (hidden or blocked), except the local player and the nil identifier.
 pub fn is_blocked(uuid: u128) -> bool {
-    uuid != 0 && !is_local(uuid) && should_hide(uuid)
+    asks_block_list(uuid) && should_hide(uuid)
+}
+
+/// Showing a message of this player depends on the account's block list: anyone but the local
+/// player and the nil identifier, whose messages never wait for it.
+pub(crate) fn asks_block_list(uuid: u128) -> bool {
+    uuid != 0 && !is_local(uuid)
 }
 
 /// Account limited to chat between friends: only friends (active friends list) are read. Rustcraft
@@ -306,12 +336,21 @@ pub fn friend_only_restricted(uuid: u128) -> bool {
 /// Is a system message displayed? Sender guessed from the raw text (known `<username>`):
 /// hidden if blocked (with `hideMatchedNames`) or if the account is limited to friends.
 pub fn system_message_shown(c: &Component) -> bool {
-    let text = rc_text::plain_string(c, &rc_text::Lang::default());
-    let guessed = text.split_once('<').and_then(|(_, r)| r.split_once('>')).map_or(0, |(n, _)| discovered(n));
+    let guessed = guessed_sender(c);
     if HIDE_MATCHED.load(std::sync::atomic::Ordering::Relaxed) && is_blocked(guessed) {
         return false;
     }
     guessed == 0 || !friend_only_restricted(guessed)
+}
+
+/// Whether [`system_message_shown`] consults the account's block list for this message.
+pub(crate) fn system_message_asks_block_list(c: &Component) -> bool {
+    HIDE_MATCHED.load(std::sync::atomic::Ordering::Relaxed) && asks_block_list(guessed_sender(c))
+}
+
+fn guessed_sender(c: &Component) -> u128 {
+    let text = rc_text::plain_string(c, &rc_text::Lang::default());
+    text.split_once('<').and_then(|(_, r)| r.split_once('>')).map_or(0, |(n, _)| discovered(n))
 }
 
 #[cfg(test)]
@@ -337,7 +376,7 @@ mod tests {
         }
     }
 
-    fn types() -> Vec<Decoration> {
+    fn types() -> Vec<ChatType> {
         vec![vanilla("minecraft:chat")]
     }
 
@@ -421,6 +460,10 @@ mod tests {
         // Local player: never hidden.
         set_local(0x7701);
         assert!(system_message_shown(&line));
+        assert!(!system_message_asks_block_list(&line), "own message held for the block list");
+        let mut own = msg("hello");
+        own.sender = 0x7701;
+        assert!(player_message(&own, &types(), Verdict::Accepted { signed: false }, true, 0).1, "own message hidden");
         set_local(0);
         set_hidden(0x7701, false);
     }

@@ -26,10 +26,12 @@ pub(crate) mod jukebox;
 pub(crate) mod lectern;
 pub(crate) mod shelf;
 pub(crate) mod use_block;
+pub(crate) mod wake; // marked positions and saved ticks of a chunk, once its neighbours are there
 pub(crate) mod hopper_items;
 pub(crate) mod level;
 pub(crate) mod moss_rules;
 pub(crate) mod nature;
+mod pushed_players; // the server's copy of a player follows the piston its client replays
 pub(crate) mod orientation; // orientation of the updates under the redstone experiments
 pub(crate) mod oriented_wire; // the dust's second power evaluator (redstone experiments)
 pub(crate) mod piston;
@@ -42,10 +44,12 @@ pub(crate) mod rules;
 pub(crate) mod sculk_catalyst; // deaths heard, charges spreading the sculk
 pub(crate) mod sculk_sensor;
 pub(crate) mod redstone;
+mod providers;
 pub(crate) mod shape;
 pub(crate) mod speleothem;
 pub(crate) mod table;
 pub(crate) mod ticks;
+pub(crate) mod transform_rules; // what a tool makes of a clicked block, server and client alike
 pub(crate) mod turtle_egg;
 
 #[cfg(test)]
@@ -79,6 +83,8 @@ mod g6f23_tests;
 #[cfg(test)]
 mod g6f09a_tests;
 #[cfg(test)]
+mod geyser_player_tests; // fall of the players standing in an erupting geyser
+#[cfg(test)]
 mod g6f07_tests;
 #[cfg(test)]
 mod draw_order_tests;
@@ -101,6 +107,8 @@ mod crafter_craft_tests;
 #[cfg(test)]
 mod bubble_column_tests;
 #[cfg(test)]
+mod melting_tests; // snow melted by light, broken ice and stalactite drops where water evaporates
+#[cfg(test)]
 mod use_on_block_tests; // off hand, entities in the way, concrete, candles, block entity data after its block
 #[cfg(test)]
 mod placement_fidelity_tests; // rails in a current, calibrated sensor, creaking heart, grindstone, plate source
@@ -110,6 +118,8 @@ mod piston_push_tests; // projectiles pushed, a stuck arrow freed, block effects
 mod redstone_experiments_tests; // the feature read from the world, oriented updates, second dust evaluator
 
 pub(crate) use table::{Kind, Table};
+
+use crate::rng::level_draw;
 
 /// Block position.
 pub(crate) type P = [i32; 3];
@@ -346,12 +356,24 @@ impl JavaRandom {
         JavaRandom { seed: (seed as u64 ^ Self::MUL) & ((1 << 48) - 1) }
     }
 
+    /// Like those of `JRand`.
+    #[cfg(test)]
+    pub fn level(&self) -> Option<crate::compare_probe::LevelRandom> {
+        crate::compare_probe::LevelRandom::marked(self.seed as i64)
+    }
+
+    #[cfg(test)]
+    pub fn follow(&mut self, level: Option<crate::compare_probe::LevelRandom>) {
+        self.seed = self.seed & ((1 << 48) - 1) | level.map_or(0, |l| l.mark()) as u64;
+    }
+
     fn next(&mut self, bits: u32) -> i32 {
         self.seed = (self.seed.wrapping_mul(Self::MUL).wrapping_add(0xB)) & ((1 << 48) - 1);
         (self.seed >> (48 - bits)) as i32
     }
 
     pub fn next_int(&mut self) -> i32 {
+        level_draw!(self, next_int());
         self.next(32)
     }
 
@@ -359,6 +381,7 @@ impl JavaRandom {
         if bound <= 0 {
             return 0;
         }
+        level_draw!(self, next_int_bound(bound));
         if bound.isolate_lowest_one() == bound {
             return ((i64::from(bound) * i64::from(self.next(31))) >> 31) as i32;
         }
@@ -372,15 +395,18 @@ impl JavaRandom {
     }
 
     pub fn next_float(&mut self) -> f32 {
+        level_draw!(self, next_float());
         self.next(24) as f32 / (1 << 24) as f32
     }
 
     /// One bit drawn.
     pub fn next_bool(&mut self) -> bool {
+        level_draw!(self, next_bool());
         self.next(1) != 0
     }
 
     pub fn next_double(&mut self) -> f64 {
+        level_draw!(self, next_double());
         let hi = i64::from(self.next(26)) << 27;
         (hi + i64::from(self.next(27))) as f64 * (1.0 / (1u64 << 53) as f64)
     }

@@ -2,8 +2,8 @@
 //! sessions (public key signed by the services), per-player validator (signature, chain,
 //! expiry), like the game.
 //!
-//! - Services key set (`playerCertificateKeys`, RSA 4096 bits, SHA1withRSA) read once
-//!   per launch (discovery address); empty if the services are unreachable:
+//! - Services key set (`playerCertificateKeys`, RSA 4096 bits, SHA1withRSA) read at
+//!   launch (discovery address); empty if the services are unreachable:
 //!   chat sessions are then ignored and secure chat is never enforced.
 //! - Player without a session: messages accepted unsigned ("not secure"), or refused if the
 //!   server enforces secure chat and the services keys are known.
@@ -11,11 +11,12 @@
 //!   increasing index; a single fault invalidates the chain until the next session.
 
 use hashbrown::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use rc_proto_v777::play::PlayerChat;
 use rc_proto_v777::players::{ChatSessionData, InfoUpdate, action};
 
+use crate::session::Refetched;
 use crate::signing::{Sig, signed_content};
 
 /// Grace period after the expiry of a profile key (8 h).
@@ -66,80 +67,64 @@ fn verify(alg: &'static ring::signature::RsaParameters, pkcs1: &[u8], msg: &[u8]
     ring::signature::UnparsedPublicKey::new(alg, pkcs1).verify(msg, sig).is_ok()
 }
 
-/// State of the key set reading, like the game: only the first attempt makes callers wait;
-/// after a failure, empty set and a new attempt in the background 5 min later (then 10, 20…
-/// up to 320 min).
-struct KeyState {
-    keys: Option<Arc<Vec<Vec<u8>>>>,
-    first_done: bool,
-    failures: u32,
-    retry_at: Option<std::time::Instant>,
+/// Key set of the services (`getPublicKeys`), in PKCS#1: one reading for the profile properties
+/// (skins) and for the profile keys (chat), like the game.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServicesKeys {
+    pub profile_properties: Vec<Vec<u8>>,
+    player_certificates: Arc<Vec<Vec<u8>>>,
+    /// The document itself, for a copy on disk.
+    pub text: String,
 }
 
-static KEY_STATE: Mutex<KeyState> = Mutex::new(KeyState { keys: None, first_done: false, failures: 0, retry_at: None });
+/// Read at launch; only the first attempt makes readers wait. After a failure, no keys and a new
+/// attempt 5 min later (then 10, 20… up to 320 min).
+static KEYS: Refetched<ServicesKeys> = Refetched::new(5);
 
-fn key_state() -> std::sync::MutexGuard<'static, KeyState> {
-    KEY_STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+/// Starts the readings of the key set (once; at startup, like the game, so that the keys are
+/// there on entering a server).
+pub fn start_services_keys() {
+    KEYS.start("service keys", fetch_services_keys);
 }
 
-/// Result of an attempt: keys kept, or next attempt scheduled.
-fn record_attempt(s: &mut KeyState, keys: Option<Vec<Vec<u8>>>) {
-    s.first_done = true;
-    match keys {
-        Some(k) => {
-            s.keys = Some(Arc::new(k));
-            s.retry_at = None;
-        }
-        None => {
-            let minutes = 5u64 << s.failures.min(6);
-            s.failures += 1;
-            s.retry_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(minutes * 60));
-        }
-    }
+/// Current key set; `None`: the services gave none.
+pub fn services_key_set() -> Option<Arc<ServicesKeys>> {
+    start_services_keys();
+    KEYS.read()
 }
 
-/// Services keys for the profile keys (`playerCertificateKeys`), in PKCS#1.
+/// Services keys for the profile keys (`playerCertificateKeys`).
 pub fn services_keys() -> Arc<Vec<Vec<u8>>> {
-    let mut s = key_state();
-    if !s.first_done {
-        // First attempt: the other callers wait for its end (lock held).
-        let keys = fetch_services_keys();
-        record_attempt(&mut s, keys);
-    } else if s.keys.is_none() && s.retry_at.is_some_and(|t| std::time::Instant::now() >= t) {
-        s.retry_at = None;
-        let _ = std::thread::Builder::new().name("service keys".into()).spawn(|| {
-            let keys = fetch_services_keys();
-            record_attempt(&mut key_state(), keys);
-        });
-    }
-    s.keys.clone().unwrap_or_default()
+    services_key_set().map(|k| k.player_certificates.clone()).unwrap_or_default()
 }
 
 /// Reading of the key set (request without token, TLS verified).
-fn fetch_services_keys() -> Option<Vec<Vec<u8>>> {
-    use base64::Engine;
+fn fetch_services_keys() -> Option<ServicesKeys> {
     let url = crate::session::endpoint("authentication", "getPublicKeys")?;
     let mut r = crate::session::agent().get(&url).call().ok()?;
     if r.status().as_u16() >= 400 {
         return None;
     }
-    let body = r.body_mut().with_config().limit(1 << 20).read_to_string().ok()?;
-    let v: serde_json::Value = serde_json::from_str(&body).ok()?;
-    let keys = v["playerCertificateKeys"].as_array()?;
-    // A malformed key invalidates the whole set, like the game ("malformed key data").
-    keys.iter()
-        .map(|k| {
-            let der = base64::engine::general_purpose::STANDARD.decode(k["publicKey"].as_str()?).ok()?;
-            rsa_from_spki(&der).map(<[u8]>::to_vec)
-        })
-        .collect()
+    parse_services_keys(r.body_mut().with_config().limit(1 << 20).read_to_string().ok()?)
 }
 
-/// Early reading of the key set (separate thread), so that it is ready on entering the game.
-pub fn prefetch_services_keys() {
-    let _ = std::thread::Builder::new().name("service keys".into()).spawn(|| {
-        services_keys();
-    });
+/// Key set of a `getPublicKeys` document. A malformed key invalidates the whole set, like the game
+/// ("malformed key data"); an absent list is empty.
+pub fn parse_services_keys(text: String) -> Option<ServicesKeys> {
+    use base64::Engine;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let list = |name: &str| -> Option<Vec<Vec<u8>>> {
+        if v[name].is_null() {
+            return Some(Vec::new());
+        }
+        let key = |k: &serde_json::Value| {
+            let der = base64::engine::general_purpose::STANDARD.decode(k["publicKey"].as_str()?).ok()?;
+            rsa_from_spki(&der).map(<[u8]>::to_vec)
+        };
+        v[name].as_array()?.iter().map(key).collect()
+    };
+    let (properties, certificates) = (list("profilePropertyKeys")?, list("playerCertificateKeys")?);
+    Some(ServicesKeys { profile_properties: properties, player_certificates: Arc::new(certificates), text })
 }
 
 /// Last accepted message of a chain (comparison "same message" and index).
@@ -376,6 +361,33 @@ mod tests {
         };
         r.apply(&InfoUpdate { actions: action::ADD_PLAYER | action::INITIALIZE_CHAT, entries: vec![entry] }).unwrap();
         (r, pk)
+    }
+
+    /// One document gives both sets of keys; an absent list is empty, a key that is not one
+    /// refuses the whole document.
+    #[test]
+    fn one_document_holds_both_key_sets() {
+        use base64::Engine;
+        let spki = |key: [u8; 2]| {
+            let mut der = vec![0x30, 20, 0x30, 11, 0x06, 9];
+            der.extend_from_slice(&RSA_OID);
+            der.extend_from_slice(&[0x03, 5, 0, 0x30, 2]);
+            der.extend_from_slice(&key);
+            base64::engine::general_purpose::STANDARD.encode(der)
+        };
+        let (skins, chat) = (spki([1, 2]), spki([3, 4]));
+        let text = format!(
+            r#"{{"profilePropertyKeys":[{{"publicKey":"{skins}"}}],"playerCertificateKeys":[{{"publicKey":"{chat}"}}]}}"#
+        );
+        let keys = parse_services_keys(text.clone()).expect("both sets");
+        assert_eq!(keys.profile_properties, [[0x30, 2, 1, 2]]);
+        assert_eq!(*keys.player_certificates, [[0x30, 2, 3, 4]]);
+        assert_eq!(keys.text, text);
+        let half = parse_services_keys(format!(r#"{{"profilePropertyKeys":[{{"publicKey":"{skins}"}}]}}"#));
+        assert!(half.is_some_and(|k| k.profile_properties.len() == 1 && k.player_certificates.is_empty()));
+        for bad in [text.replace(&chat, "AAAA"), text.replace(&skins, "?"), "not JSON".into()] {
+            assert_eq!(parse_services_keys(bad), None);
+        }
     }
 
     #[test]

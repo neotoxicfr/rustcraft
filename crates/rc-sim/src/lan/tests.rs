@@ -15,7 +15,7 @@ fn key(c: &rc_text::Component) -> Option<&str> {
 
 /// Waits for an event (`secs` seconds of game time, whatever the load; before the session has
 /// any game time, only the anti-hang guard); also returns those seen before.
-fn wait(s: &rc_client::Session, secs: u64, mut f: impl FnMut(&Event) -> bool) -> (Option<Event>, Vec<Event>) {
+pub(super) fn wait(s: &rc_client::Session, secs: u64, mut f: impl FnMut(&Event) -> bool) -> (Option<Event>, Vec<Event>) {
     let mut clock = crate::tests::GameClock::new();
     let mut seen = Vec::new();
     while clock.ticks() < secs as i64 * 20 {
@@ -29,7 +29,7 @@ fn wait(s: &rc_client::Session, secs: u64, mut f: impl FnMut(&Event) -> bool) ->
 }
 
 /// Value of the first click found (copyable argument, between brackets).
-fn click_value(c: &rc_text::Component) -> Option<String> {
+pub(super) fn click_value(c: &rc_text::Component) -> Option<String> {
     if let Some(k) = &c.style.click {
         return Some(k.value.clone());
     }
@@ -45,7 +45,7 @@ fn click_value(c: &rc_text::Component) -> Option<String> {
     c.extra.iter().find_map(click_value)
 }
 
-fn chat_key(e: &Event, k: &str) -> bool {
+pub(super) fn chat_key(e: &Event, k: &str) -> bool {
     matches!(e, Event::Chat { component, .. } if key(component) == Some(k))
 }
 
@@ -103,7 +103,8 @@ fn guest_joins_and_leaves() {
     }
     let data = std::sync::Arc::new(data);
     let (host, handle, _) = crate::tests::start_test(&dir, data.clone());
-    handle.publish(super::Publish { open: true, port: 0, guest_commands: false, force_mode: None });
+    let open = super::rights::WorldOptions { lan: Some(super::rights::Lan::Open(0)), ..Default::default() };
+    handle.change_world_options(open);
     let (e, _) = wait(&host, 10, |e| chat_key(e, "menu.multiplayerOptions.publish.started.lan"));
     let Some(Event::Chat { component, .. }) = e else { panic!("no opening") };
     let port: u16 = click_value(&component).expect("copyable port").parse().unwrap();
@@ -114,6 +115,7 @@ fn guest_joins_and_leaves() {
         name: "Guest".into(),
         info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
         transfer: false,
+        lan: true,
         cookies: Default::default(),
         uuid: None,
         token: None,
@@ -131,11 +133,8 @@ fn guest_joins_and_leaves() {
     guest.link.send_accept_teleport(p.id, p.pos, p.yaw, p.pitch).unwrap();
     guest.link.send_player_loaded().unwrap();
     // The guest receives chunks and sees the host (list and entity).
-    // The server uses the world's saved singleplayer UUID when there is one (offline UUID otherwise).
-    let host_uuid = crate::level::Level::read(&dir)
-        .ok()
-        .and_then(|l| l.singleplayer_uuid)
-        .unwrap_or_else(|| rc_client::offline_uuid("AgentSolo"));
+    // The host's own identifier, whoever the world was last played by.
+    let host_uuid = rc_client::offline_uuid("AgentSolo");
     let (mut chunks, mut listed, mut entity) = (0, false, false);
     let mut clock = crate::tests::GameClock::new();
     while clock.ticks() < 15 * 20 && !(chunks > 8 && listed && entity) {
@@ -178,10 +177,9 @@ fn keep_alive_challenge() {
     super::announce::LOCAL_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
     let dir = crate::tests::fresh_copy(&world, "lan-keepalive");
     let mut s = crate::portal_tests::open_world(&dir, std::sync::Arc::new(data));
-    let req = super::Publish { open: true, port: 0, guest_commands: false, force_mode: Some(0) };
-    s.lan_publish(&req).expect("opening");
+    s.lan_publish(0).expect("opening");
     let uuid = rc_client::offline_uuid("Guest");
-    let ctx = s.new_player_ctx("Guest", uuid, 2, 0, Some(0));
+    let ctx = s.new_player_ctx("Guest", uuid, 2, 0, Some(0)).expect("player entered");
     let (out, from_server) = crossbeam_channel::unbounded();
     let (to_server, inp) = crossbeam_channel::unbounded();
     let past = Instant::now() - Duration::from_secs(16);
@@ -352,6 +350,7 @@ fn demo_guest() {
         name: "Guest".into(),
         info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
         transfer: false,
+        lan: true,
         cookies: Default::default(),
         uuid: None,
         token: None,

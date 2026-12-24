@@ -104,9 +104,13 @@ pub(crate) fn plain_copy(world: &std::path::Path, tag: &str) -> PathBuf {
 /// Fresh copy of the test world ([`plain_copy`]) with the settings the tests count on, whatever the
 /// last session on the test map left: normal difficulty, commands allowed, and `AgentSolo` the only
 /// player known (every other name, those of the step by step tests, enters as a new player).
+/// The forced chunks of its surface stay behind: the recorded world keeps 172 of them, and opening it
+/// would load some 300 chunks, ticking far from every scene.
 pub(crate) fn fresh_copy(world: &std::path::Path, tag: &str) -> PathBuf {
     use rc_proto::nbt::Nbt;
     let dir = plain_copy(world, tag);
+    let surface = dir.join("dimensions").join("minecraft").join("overworld");
+    let _ = std::fs::remove_file(surface.join("data").join("minecraft").join("chunk_tickets.dat"));
     let path = dir.join("level.dat");
     let mut root = crate::nbtio::read_dat(&path).unwrap();
     let level = crate::nbtio::get_mut(&mut root, "Data").expect("level data");
@@ -138,6 +142,7 @@ fn solo_join_and_ticks() {
         uuid: rc_client::offline_uuid("AgentSolo"),
         info: rc_proto_v777::play::ClientInformation { view_distance: 4, ..Default::default() },
         sim_distance: 12,
+        packs: Default::default(),
     };
     solo_slot();
     let (session, handle) = crate::start(opts, data).expect("solo");
@@ -318,13 +323,23 @@ pub(crate) fn start_test(
     dir: &std::path::Path,
     data: std::sync::Arc<rc_data::VersionData>,
 ) -> (rc_client::Session, crate::Handle, rc_proto_v777::play::PlayerPosition) {
+    start_test_as("AgentSolo", dir, data)
+}
+
+/// [`start_test`] under another name.
+pub(crate) fn start_test_as(
+    name: &str,
+    dir: &std::path::Path,
+    data: std::sync::Arc<rc_data::VersionData>,
+) -> (rc_client::Session, crate::Handle, rc_proto_v777::play::PlayerPosition) {
     solo_slot();
     let opts = crate::Options {
         world: dir.to_owned(),
-        name: "AgentSolo".into(),
-        uuid: rc_client::offline_uuid("AgentSolo"),
+        name: name.into(),
+        uuid: rc_client::offline_uuid(name),
         info: rc_proto_v777::play::ClientInformation { view_distance: 3, ..Default::default() },
         sim_distance: 12,
+        packs: Default::default(),
     };
     let (session, handle) = crate::start(opts, data).expect("solo");
     let t0 = Instant::now();
@@ -464,8 +479,9 @@ fn save_round_trip_untouched() {
             assert_eq!(after.get("level.dat_old"), Some(v), "backup copy");
         } else if *k == player {
             let (a, b) = (dat(v), dat(new));
-            // `XpSeed` null in the file: drawn at loading like the game (S7).
-            let managed = ["abilities", "OnGround", "Inventory", "equipment", "XpSeed"];
+            // `XpSeed` null in the file: drawn at loading like the game (S7). The warden's warnings
+            // count the ticks since the last one.
+            let managed = ["abilities", "OnGround", "Inventory", "equipment", "XpSeed", "warden_spawn_tracker"];
             assert_eq!(without(&a, &managed), without(&b, &managed), "player");
         } else if k.starts_with("players/stats/") {
             // S9: play time and time counters advance during the session, as in the game.

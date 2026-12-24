@@ -378,12 +378,14 @@ impl Server {
     /// `kill` of an entity of the family that is not a mob; true if found.
     /// The crystal notifies the fight (without explosion).
     pub(crate) fn end_kill_other(&mut self, id: i32) -> bool {
-        if let Some(c) = self.mobs.end.crystals.iter_mut().find(|c| c.id == id && !c.removed) {
-            c.removed = true;
-            self.fight_crystal_destroyed(id, None);
-            return true;
-        }
-        false
+        let Some(c) = self.mobs.end.crystals.iter_mut().find(|c| c.id == id && !c.removed) else { return false };
+        c.removed = true;
+        let (uuid, pos) = (c.uuid, c.pos);
+        self.fight_crystal_destroyed(id, None);
+        self.entity_scores_removed(uuid);
+        self.game_event_src("minecraft:entity_die", pos, Some(super::recent::vibration::Src::Other), None);
+        self.end_snapshot();
+        true
     }
 
     /// `kill` of the dragon: removed on the spot, fight notified (victory).
@@ -436,10 +438,11 @@ impl Server {
             .crystals
             .iter()
             .filter(|c| !c.removed && Some(c.id) != exclude && super::mth::dist2(c.pos, center).sqrt() / reach <= 1.0)
+            .filter(|c| self.blast_may_hurt_object(c.uuid))
             .map(|c| c.id)
             .collect();
         for id in ids {
-            self.crystal_hurt(id, ty, by, false);
+            self.crystal_hurt(id, ty, by);
         }
         let bullets: Vec<i32> = self
             .proj
@@ -449,6 +452,7 @@ impl Server {
                 !p.removed
                     && p.kind == crate::projectiles::PKind::ShulkerBullet
                     && super::mth::dist2(p.pos, center).sqrt() / reach <= 1.0
+                    && self.blast_may_hurt_object(p.uuid)
             })
             .map(|p| p.id)
             .collect();
@@ -497,8 +501,8 @@ impl Server {
     /// Entities of the family in the entity chunks to write.
     pub(crate) fn end_into_chunks(&self, by_chunk: &mut std::collections::BTreeMap<(i32, i32), Vec<Nbt>>) {
         let chunk = |p: [f64; 3]| ((p[0].floor() as i32) >> 4, (p[2].floor() as i32) >> 4);
-        for c in self.mobs.end.crystals.iter().filter(|c| !c.removed) {
-            by_chunk.entry(chunk(c.pos)).or_default().push(c.save());
+        for c in self.mobs.end.crystals.iter().filter(|c| !c.removed && !self.rides.carried(c.id)) {
+            by_chunk.entry(chunk(c.pos)).or_default().push(self.with_passengers(c.id, c.save()));
         }
     }
 
@@ -518,6 +522,7 @@ impl Server {
             self.life.drop_chunks.insert(*p);
             for (id, e) in mine {
                 self.mobs.end.crystals.push(crystal::Crystal::load(id, &e));
+                self.passengers_to_read(id, nbtio::list(e.get("Passengers")));
             }
         }
     }
@@ -530,9 +535,10 @@ impl Server {
         // Persistent effect cloud: simulated (radius, wait, particle, effects), announced with its
         // metadata (8 radius, 9 wait, 10 particle).
         if ty == "minecraft:area_effect_cloud" {
-            let id = self.proj_new_id();
-            self.cloud_add(crate::projectiles::cloud::Cloud::from_nbt(id, &e));
-            return Some(id);
+            return Some(self.cloud_load(&e));
+        }
+        if ty == "minecraft:evoker_fangs" {
+            return Some(self.fangs_summon(&e));
         }
         if ty != "minecraft:end_crystal" {
             return None;
@@ -540,10 +546,14 @@ impl Server {
         self.next_entity += 1;
         let id = self.next_entity;
         let mut c = crystal::Crystal::load(id, &e);
+        // Drawn even when the compound has one, as by the game.
+        let drawn = self.end_uuid();
         if e.get("UUID").is_none() {
-            c.uuid = self.end_uuid();
+            c.uuid = drawn;
         }
         self.mobs.end.crystals.push(c);
+        // Seen by the commands that follow, the same tick.
+        self.end_snapshot();
         Some(id)
     }
 
@@ -560,23 +570,14 @@ impl Server {
         self.fight_save_jobs(jobs);
     }
 
-    /// Item used on a block (End crystal); true if handled.
-    pub(crate) fn end_use_item_on(&mut self, slot: usize, item: &str, clicked: [i32; 3]) -> bool {
-        if item != "minecraft:end_crystal" {
+    /// The End crystals of slot `slot` used on a block; true if one was placed.
+    pub(crate) fn crystal_use_on(&mut self, slot: usize, clicked: [i32; 3]) -> bool {
+        if !self.crystal_item_use(clicked) {
             return false;
         }
-        if self.crystal_item_use(clicked) {
-            self.award_stat("minecraft:used", item, 1);
-            if self.game_mode != 1 {
-                if let Some(s) = &mut self.slots[slot] {
-                    s.count -= 1;
-                    if s.count <= 0 {
-                        self.slots[slot] = None;
-                    }
-                }
-                self.broadcast_menus();
-            }
-        }
+        self.consume_held(slot);
+        self.award_stat("minecraft:used", "minecraft:end_crystal", 1);
+        self.broadcast_menus();
         true
     }
 }

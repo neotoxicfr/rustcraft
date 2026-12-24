@@ -20,10 +20,6 @@ fn approach_degrees(cur: f32, target: f32, inc: f32) -> f32 {
 }
 
 impl Server {
-    fn sea_level(&self) -> i32 {
-        if self.flat() { -63 } else { 63 }
-    }
-
     /// Attackable target (combat, line of sight).
     pub(crate) fn phantom_can_attack(&self, m: &mut Mob) -> bool {
         match m.target {
@@ -66,8 +62,9 @@ impl Server {
         let Some(tp) = m.target.and_then(|t| self.ent_pos(t)) else { return };
         let b = super::mth::block_of(tp);
         let mut a = [b[0], b[1] + 20 + m.rng.next_int_bound(20), b[2]];
-        if a[1] < self.sea_level() {
-            a[1] = self.sea_level() + 1;
+        let sea = super::surface::sea_level(self);
+        if a[1] < sea {
+            a[1] = sea + 1;
         }
         m.x.anchor = Some(a);
     }
@@ -139,7 +136,7 @@ impl Server {
         if grown.intersects(&tb) {
             self.mob_attack(m, t);
             m.x.swoop = false;
-            let _ = self.send(rc_client::Event::LevelEvent { kind: 1039, pos: m.block_pos(), data: 0, global: false });
+            self.mob_level_event(m, 1039, m.block_pos(), 0);
         } else if m.horizontal_collision || m.hurt_time > 0 {
             m.x.swoop = false;
         }
@@ -275,19 +272,16 @@ impl Server {
             return;
         }
         self.mobs.phantom_next += (60 + self.mobs.rng.next_int_bound(60)) * 20;
-        // The spawner exists only in the Overworld (which has sky light): the countdown
-        // continues there, but a player in the Nether or the End is never a candidate there.
-        if self.dim.name != "minecraft:overworld" || self.mob_sky_darken() < 5 {
+        // The spawner exists only in the Overworld: the countdown continues there, but a player in
+        // the Nether or the End is never a candidate there. Under a type without sky light (a
+        // pack's), neither the dark nor the open sky is asked for.
+        if self.dim.name != "minecraft:overworld" || self.dim_kind().sky && self.mob_sky_darken() < 5 {
             return;
         }
-        // Every player of the world is a candidate, in list order (host, then guests
-        // joined), with their own position, game mode and time since rest.
-        self.phantom_try_player();
-        let n = self.lan.as_ref().map_or(0, |l| l.guests.len());
-        for i in 0..n {
-            if self.lan.as_ref().is_some_and(|l| l.guests[i].joined && !l.guests[i].gone) {
-                self.as_guest(i, |sv| sv.phantom_try_player());
-            }
+        // Every player of this world is a candidate, and no other, in list order (host, then
+        // guests joined), with their own position, game mode and time since rest.
+        for seat in self.seats_of_players_here() {
+            self.as_player(seat, |sv| sv.phantom_try_player());
         }
     }
 
@@ -298,7 +292,7 @@ impl Server {
         }
         let rest = self.stat_value("minecraft:custom", "minecraft:time_since_rest");
         let pp = super::mth::block_of(self.pos);
-        if pp[1] < self.sea_level() || !self.can_see_sky(pp) {
+        if self.dim_kind().sky && (pp[1] < super::surface::sea_level(self) || !self.can_see_sky(pp)) {
             return;
         }
         let (eff, _) = self.local_difficulty(pp);
@@ -321,8 +315,6 @@ impl Server {
         for _ in 0..n {
             let pos = [f64::from(sp[0]) + 0.5, f64::from(sp[1]), f64::from(sp[2]) + 0.5];
             let mut m = self.new_mob(Kind::Phantom, pos, 0.0);
-            m.head_yaw = 0.0;
-            m.body_yaw = 0.0;
             self.finalize_spawn(&mut m, Reason::Natural, &mut group);
             self.add_mob(m);
         }

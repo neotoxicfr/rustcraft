@@ -134,6 +134,7 @@ impl Server {
             Passenger::Player(id) if id == self.player_id => E::Player,
             Passenger::Player(id) => E::OtherPlayer(id),
             Passenger::Mob(id) => E::Mob(id),
+            Passenger::Other(id) => self.command_entity(id),
         }
     }
 

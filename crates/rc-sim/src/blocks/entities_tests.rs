@@ -13,7 +13,9 @@ fn probe(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     Some((p, dir))
 }
 
-const BASE: &str = "fill 100 -60 100 131 -60 131 minecraft:stone\nfill 100 -59 100 131 -40 131 minecraft:air\n";
+/// Floor of the scenes, and the player above it: a chunk ticks only near a player (its view distance
+/// is 2 here), or forced, and the copy of the test world has no forced chunk.
+const BASE: &str = "fill 100 -60 100 131 -60 131 minecraft:stone\nfill 100 -59 100 131 -40 131 minecraft:air\nplayer 116 -30 116 0 0\n";
 
 fn name_at(p: &Probe, at: P) -> String {
     state_string(&p.s, p.s.get(at))
@@ -105,6 +107,7 @@ fn tnt_explodes_rule_off_keeps_blocks() {
 fn chained_tnt_sends_its_short_fuse() {
     let Some((mut p, dir)) = probe("w4b-fuse") else { return };
     p.run(BASE);
+    p.s.sent.insert((6, 6)); // the client holds the chunk of the TNT
     let _ = p.take_events();
     p.s.tnt_was_exploded([110, -58, 110], None);
     let fuse = p.s.bs.entities.list.last().and_then(|e| if let EntKind::Tnt(f) = e.kind { Some(f) } else { None });
@@ -204,9 +207,9 @@ fn concrete_powder_landing_beside_water_solidifies() {
     // Placed without a shape update: only the landing can harden it.
     p.s.set_block([120, -59, 120], s, flag::CLIENTS | flag::KNOWN_SHAPE);
     assert_eq!(name_at(&p, [120, -59, 120]), "minecraft:white_concrete_powder", "hardened before landing");
-    p.s.on_land([120, -59, 120], s, air);
+    p.s.on_land([120, -59, 120], s, air, false);
     assert_eq!(name_at(&p, [120, -59, 120]), "minecraft:white_concrete");
-    p.s.on_land([124, -59, 120], s, air);
+    p.s.on_land([124, -59, 120], s, air, false);
     assert_eq!(name_at(&p, [124, -59, 120]), "minecraft:white_concrete_powder");
     drop(p);
     let _ = std::fs::remove_dir_all(dir);

@@ -14,7 +14,7 @@ pub(crate) mod arrows;
 pub(crate) mod bar_viewers; // players registered in a world's boss bar (dragon fight, raids)
 mod bell;
 pub(crate) mod blast_rays;
-mod body;
+pub(crate) mod body;
 pub(crate) mod bound_player; // local network: the player a mob deals with, installed for its tick
 pub(crate) use body::{PlayerPose, PoseRoom, guest_box, guest_dims};
 #[cfg(test)]
@@ -27,6 +27,7 @@ pub(crate) mod move_stats; // rest rate of the movements (`RUSTCRAFT_PERFLOG`)
 mod resize; // refit after the box grows
 pub(crate) mod fireballs;
 pub(crate) mod gear; // G5-F04: attribute modifiers of the equipment
+pub(crate) mod item_use; // what a mob does with the item it uses, and finishes eating or drinking
 pub(crate) mod equip_choice; // which item a mob would rather wear or hold, and equipping it
 #[cfg(test)]
 mod loot_pickup_tests; // common pickup of ground items, fox stack split, summoned lightning
@@ -60,8 +61,10 @@ pub(crate) mod nav;
 mod pests;
 pub(crate) mod persistent_anger; // anger kept by UUID: iron golem, wolf, polar bear
 pub(crate) mod piglins; // F13: piglins and hoglins
+pub(crate) mod player_velocity; // the player's velocity on the server's side and its sending
 mod phantom;
 pub(crate) mod sealife;
+mod shearing; // what can be sheared, by hand or by a dispenser
 pub(crate) mod recent; // F14: warden, breeze, creaking, happy ghast
 pub(crate) mod spawn;
 pub(crate) mod species;
@@ -86,6 +89,8 @@ mod animal_scan_tests;
 mod goal_search_tests; // neighbour searches, melee reach, goal selector and block searches: old and new paths compared
 #[cfg(test)]
 mod enderman_stare_tests; // staring at an enderman makes it hostile
+#[cfg(test)]
+mod tests_ecarts_m28; // goals, anger and attachment of creatures
 #[cfg(test)]
 mod tag_tests;
 #[cfg(test)]
@@ -149,6 +154,23 @@ use species::Kind;
 use crate::player::Stack;
 use crate::server::Server;
 
+/// Attacker whose hit is being applied, taken out of the list: its random, lent for the reaction
+/// to a kill, and what that reaction reads of it.
+#[derive(Clone)]
+pub struct Killer {
+    pub rng: jrand::JRand,
+    pub kind: Kind,
+    pub id: i32,
+    pub at: [i32; 3],
+    pub silent: bool,
+}
+
+impl Killer {
+    pub fn of(m: &Mob) -> Killer {
+        Killer { rng: m.rng, kind: m.kind, id: m.id, at: m.block_pos(), silent: m.x.silent }
+    }
+}
+
 /// State of the mobs of the open world.
 pub struct Mobs {
     /// Mobs in order of addition (list of ticking entities), changed only through its small API.
@@ -157,17 +179,28 @@ pub struct Mobs {
     pub index: index::MobIndex,
     /// World random for mobs (spawns, finalisations, sounds).
     pub rng: jrand::JRand,
+    /// Functions enchantments asked for, run once the entities are back in their lists.
+    pub(crate) enchantment_calls: Vec<crate::ench_fx::FunctionCall>,
     /// Player: last attacker (mob, timestamp), last mob hit.
     pub player_hurt_by: Option<(Ent, i32)>,
-    /// Player: last player who hurt it (entity id, timestamp), credited with its death for 100
-    /// ticks; also its last attacker while no mob hit it since (`player_hurt_by` empty then).
+    /// Player: last player who hurt it, itself or through its tamed wolf (entity id, timestamp),
+    /// credited with its death for 100 ticks; also its last attacker while no mob hit it since (`player_hurt_by` empty then).
     pub player_hurt_by_player: Option<(i32, i32)>,
+    /// The player of `player_hurt_by_player` died since the hit, in whatever world, or hit through
+    /// its wolf: not (or no longer) its last attacker (nobody avenges it, `execute on attacker` finds nobody), still credited
+    /// with its death.
+    pub player_attacker_died: bool,
     pub player_hit: Option<(Ent, i32)>,
+    /// Player: last victim when it is another player (entity id, timestamp; `player_hit` empty
+    /// then): the owner's wolves turn on them.
+    pub player_hit_player: Option<(i32, i32)>,
     pub player_ticks: i32,
     /// Attack strength of the player.
     pub attack_ticker: i32,
-    /// Who swings the arm after the right click on a mob being handled (set by the reactions
-    /// that differ from the usual case, read once the click succeeded).
+    /// The swing running on the player's arm.
+    pub arm: Option<crate::arm_swing::ArmSwing>,
+    /// Who swings the arm after the right click being handled (set by the reactions that differ
+    /// from the usual case, read once the click succeeded).
     pub(crate) interaction_swing: brains::InteractSwing,
     /// Kind of item last seen in the main hand (attack strength reset).
     pub last_main_hand: Option<String>,
@@ -178,8 +211,8 @@ pub struct Mobs {
     /// Charged creeper exploding (identifier, head already dropped): only one victim
     /// drops its head (table `charged_creeper/root`).
     pub charged_skull: Option<(i32, bool)>,
-    /// F01: attacker whose hit is being applied (random lent for the reaction to a kill), species, identifier.
-    pub killer: Option<(jrand::JRand, Kind, i32, [i32; 3])>,
+    /// F01: attacker whose hit is being applied.
+    pub killer: Option<Killer>,
     /// F01: phantom spawner (next attempt).
     pub phantom_next: i32,
     pub rest_dead: bool,
@@ -191,7 +224,7 @@ pub struct Mobs {
     pub shoulder_loaded: bool,
     /// F03: seed (slime chunks), known speed of the player, sulfur cube archetypes.
     pub cubes: cubes::CubesWorld,
-    /// F04: mounted player, llama spits, trap lightning.
+    /// F04: mounted player, trap lightning.
     pub mounts: mounts::World,
     /// Special generators of the cats and of the zombie siege (Overworld).
     pub spawners: spawn::CustomSpawners,
@@ -243,6 +276,8 @@ pub struct Mobs {
     pub(crate) push_slots: Vec<usize>,
     /// Kept answers of "does the player hold this food?" for the current tick (tempted animals).
     pub(crate) held_food: std::cell::RefCell<goals::HeldFoodMemo>,
+    /// Structure starts read from disk (every dimension).
+    pub(crate) unloaded_starts: structure_spawn::UnloadedStarts,
 }
 
 impl Default for Mobs {
@@ -251,11 +286,15 @@ impl Default for Mobs {
             list: list::MobList::default(),
             index: index::MobIndex::default(),
             rng: jrand::JRand::from_time(0x5345_4153),
+            enchantment_calls: Vec::new(),
             player_hurt_by: None,
             player_hurt_by_player: None,
+            player_attacker_died: false,
             player_hit: None,
+            player_hit_player: None,
             player_ticks: 0,
             attack_ticker: 0,
+            arm: None,
             interaction_swing: brains::InteractSwing::Predicted,
             last_main_hand: None,
             player_vel: [0.0; 3],
@@ -292,6 +331,7 @@ impl Default for Mobs {
             push_contacts: Vec::new(),
             push_slots: Vec::new(),
             held_food: Default::default(),
+            unloaded_starts: Default::default(),
         }
     }
 }
@@ -403,6 +443,7 @@ impl Server {
             }
         }
         self.end_adopt(loaded); // F15: crystals, clouds, dragon balls, bullets
+        self.fangs_adopt(loaded);
     }
 
     /// Mobs to write into the entity chunks (with the dropped items of S2).
@@ -412,6 +453,7 @@ impl Server {
             if m.removed
                 || m.dead
                 || m.mount.vehicle.is_some_and(|v| self.mob_ref(v).is_some() || self.cart_ref(v).is_some())
+                || self.rides.carried(m.id)
                 || self.leaves_with_player(m)
             {
                 continue;
@@ -420,9 +462,11 @@ impl Server {
             by_chunk.entry(c).or_default().push(self.save_with_passengers(m));
         }
         self.end_into_chunks(by_chunk); // F15
+        self.fangs_into_chunks(by_chunk);
     }
 
-    /// Mob read (and its simulated passengers, recursively); the others stay as NBT.
+    /// Mob read (and the mobs it carries, recursively); its other passengers are made real by the
+    /// next `rides_settle`.
     pub(crate) fn adopt_with_passengers(&mut self, id: i32, e: &Nbt, vehicle: Option<&mut Mob>) -> Option<i32> {
         let kind = Kind::from_name(e.get("id").and_then(Nbt::as_str).unwrap_or(""))?;
         let id = self.end_adopt_id(kind, id); // F15: dragon parts
@@ -434,8 +478,13 @@ impl Server {
         let mut m = Mob::new(kind, id, uuid, [0.0; 3], 0.0, rng);
         let mut e = e.clone();
         let passengers = mounts::riding::take_passengers(&mut e);
+        if let Some(owned) = self.owner_identified(kind, &e) {
+            e = owned;
+        }
         m.load(&e);
+        persistent_anger::load_ticks_left(&mut m, &e, self.time);
         self.enderman_load_carried(&mut m, &e);
+        gear::bag_settle(&self.life.items, &mut m);
         // UUID already present (vehicle returned with the player): duplicate ignored.
         if m.uuid != 0 && self.mobs.index_of_uuid(m.uuid).is_some() {
             return None;
@@ -444,8 +493,13 @@ impl Server {
         self.load_portal_cooldown(m.id, &e);
         // Illager placed by structure generation: finalised only once (the marker is never
         // rewritten).
-        if e.get("rc_finalize_structure").is_some() {
-            let mut g = spawn::Group::default();
+        if let Some(mark) = e.get("rc_finalize_structure") {
+            // Values drawn with the terrain (`None`: mob of a puzzle piece, or an older save).
+            let structure_draws = match (mark.get("bonus"), mark.get("left")) {
+                (Some(&Nbt::Double(bonus)), Some(&Nbt::Byte(left))) => Some((bonus, left != 0)),
+                _ => None,
+            };
+            let mut g = spawn::Group { structure_draws, ..Default::default() };
             self.finalize_spawn(&mut m, spawn::Reason::Structure, &mut g);
             // Marker removed from the kept compound (never rewritten on save).
             if let Some(n) = &mut m.nbt {
@@ -455,21 +509,33 @@ impl Server {
         if kind.skeleton_like() {
             brains::reassess_weapon(self, &mut m);
         }
+        let facing = vehicle.as_deref().and_then(mounts::riding::rider_facing);
         if let Some(v) = vehicle {
+            end::shulker::asked_to_ride(&mut m);
             m.mount.vehicle = Some(v.id);
+            let first = v.mount.passengers.is_empty();
             v.mount.passengers.push(mob::Passenger::Mob(m.id));
+            recent::happy_ghast::on_passenger_added(self, v, first);
             if kind.non_controlling_rider() {
                 v.mount.passive_riders.push(m.id);
             }
         }
+        let peaceful = self.level.difficulty_id() == 0;
         for p in passengers {
-            if p.get("id").and_then(Nbt::as_str).and_then(Kind::from_name).is_some() {
+            if let Some(kind) = p.get("id").and_then(Nbt::as_str).and_then(Kind::from_name) {
+                if peaceful && kind.info().not_in_peaceful {
+                    continue; // never created, nor what it carries
+                }
                 self.next_entity += 1;
                 let pid = self.next_entity;
                 self.adopt_with_passengers(pid, &p, Some(&mut m));
             } else {
-                m.mount.foreign_passengers.push(p);
+                self.keep_passenger(&mut m, p);
             }
+        }
+        // Once its own passengers are on it: they turned as it was read.
+        if let Some([yaw, pitch]) = facing {
+            (m.yaw, m.pitch) = (yaw, pitch);
         }
         let mid = m.id;
         self.mobs.push(Box::new(m));
@@ -480,17 +546,7 @@ impl Server {
     pub(crate) fn save_with_passengers(&self, m: &Mob) -> Nbt {
         let mut e = self.mob_nbt(m);
         self.enderman_save_carried(m, &mut e);
-        let mut list: Vec<Nbt> = Vec::new();
-        for p in &m.mount.passengers {
-            if let mob::Passenger::Mob(pid) = p
-                && let Some(o) = self.mob_ref(*pid)
-                && !o.removed
-                && !o.dead
-            {
-                list.push(self.save_with_passengers(o));
-            }
-        }
-        list.extend(m.mount.foreign_passengers.iter().cloned());
+        let list = self.passengers_nbt(&m.mount.passengers, &m.mount.foreign_passengers);
         if list.is_empty() {
             crate::nbtio::remove(&mut e, "Passengers");
         } else {
@@ -517,6 +573,7 @@ impl Server {
             // A piercing weapon stabs instead (`player_action` 8), and an item short of its
             // minimum attack charge does not attack: the packet is then ignored.
             if self.player_ready()
+                && self.hit_in_reach(e)
                 && !self.melee_attack_refused()
                 && !self.fireball_attacked(e)
                 && !self.end_attacked(e)
@@ -532,12 +589,19 @@ impl Server {
             // Point touched (relative to the entity) and sneaking.
             let at = rc_proto_v777::entity::read_lp_vec3(r).unwrap_or_default();
             let secondary = { use rc_proto::Decode; bool::decode(r).unwrap_or(false) };
-            // G5-F06: minecart; decorations. G5-F05: interaction entity.
-            if self.player_ready()
-                && !self.cart_interact(e, hand)
-                && !self.deco_interact(e, hand, at, secondary)
-                && !self.interaction_used(e, hand)
+            if !self.player_ready() || !self.click_in_reach(e) {
+                return true;
+            }
+            // G5-F06: minecart; decorations. G5-F05: interaction entity. They swing only where a
+            // click that worked says so.
+            let in_hand = self.slots[self.hand_slot(hand)].clone();
+            self.mobs.interaction_swing = brains::InteractSwing::None;
+            if self.cart_interact(e, hand)
+                || self.deco_interact(e, hand, at, secondary)
+                || self.interaction_used(e, hand)
             {
+                self.swing_after_use(hand, in_hand.as_ref());
+            } else {
                 self.player_interact(e, hand);
             }
             true
@@ -547,88 +611,11 @@ impl Server {
             self.merchant_select(i);
             true
         } else if id == ids.punch {
-            self.mobs.attack_ticker = 0;
+            self.punch();
             true
-        } else if id == ids.use_item_on {
-            self.egg_use_item_on(r)
         } else {
             false
         }
-    }
-
-    /// Spawn egg of a simulated species placed on a block; otherwise left to normal handling.
-    fn egg_use_item_on(&mut self, r: &mut Reader<'_>) -> bool {
-        use rc_proto::{BlockPos, Decode};
-        // Demo over: the common handling refuses the use.
-        if self.demo_world && self.demo.ended {
-            return false;
-        }
-        let Ok(hand) = read_varint(r) else { return false };
-        let Ok(bp) = BlockPos::decode(r) else { return false };
-        let Ok(face) = read_varint(r) else { return false };
-        let (Ok(x), Ok(y), Ok(z)) = (f32::decode(r), f32::decode(r), f32::decode(r)) else { return false };
-        let _ = (bool::decode(r), bool::decode(r));
-        let Ok(seq) = read_varint(r) else { return false };
-        // A block out of the interaction reach, or a hit point off it, uses no item: left to the
-        // common handling, which acknowledges and refuses it (the game checks this first).
-        let off_block = [x, y, z].iter().any(|v| (f64::from(*v) - 0.5).abs() >= 1.000_000_1);
-        if off_block || !self.within_block_range([bp.x, bp.y, bp.z], 1.0) {
-            return false;
-        }
-        let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
-        let Some(item) = self.slots[slot].as_ref().map(|s| s.id.clone()) else { return false };
-        // F03: sulfur cube bucket emptied on the targeted face.
-        if item == "minecraft:sulfur_cube_bucket" && self.game_mode != 3 && self.player_ready() {
-            self.acknowledge(seq);
-            if self.sulfur_bucket_use(slot, [bp.x, bp.y, bp.z], face) {
-                self.broadcast_menus();
-            }
-            return true;
-        }
-        // F11: harvesting a full beehive (shears, bottle); sneaking with an item in hand,
-        // the block is not used.
-        if self.game_mode != 3
-            && !self.sneaking
-            && self.player_ready()
-            && self.hive_use_item_on(slot, [bp.x, bp.y, bp.z], &item)
-        {
-            self.acknowledge(seq);
-            return true;
-        }
-        // Adventure: crystal and egg only act on a block accepted by `can_place_on`.
-        let adventure_refused = self.game_mode == 2 && {
-            let held = self.slots[slot].clone();
-            !self.adventure_can_place_on(held.as_ref(), [bp.x, bp.y, bp.z])
-        };
-        if adventure_refused && (item == "minecraft:end_crystal" || item.ends_with("_spawn_egg")) {
-            self.acknowledge(seq);
-            return true;
-        }
-        // F15: End crystal placed on obsidian or bedrock.
-        if self.game_mode != 3 && self.player_ready() && item == "minecraft:end_crystal" {
-            self.acknowledge(seq);
-            self.end_use_item_on(slot, &item, [bp.x, bp.y, bp.z]);
-            return true;
-        }
-        if !item.ends_with("_spawn_egg") {
-            return false;
-        }
-        let Some(egg) = self.slots[slot].clone() else { return false };
-        if self.egg_entity_type(&egg).is_none() || self.game_mode == 3 || !self.player_ready() {
-            return false;
-        }
-        self.acknowledge(seq);
-        let pos = [bp.x, bp.y, bp.z];
-        if self.use_spawn_egg(&egg, pos, face) && self.game_mode != 1 {
-            if let Some(s) = &mut self.slots[slot] {
-                s.count -= 1;
-                if s.count <= 0 {
-                    self.slots[slot] = None;
-                }
-            }
-            self.broadcast_menus();
-        }
-        true
     }
 
     /// Resets the attack strength when the kind of item in hand changes (like the game, a pile that
@@ -644,9 +631,6 @@ impl Server {
 
 #[cfg(test)]
 mod hand_rules_tests {
-    use rc_proto::varint::write_varint;
-    use rc_proto::{BlockPos, Encode};
-
     use crate::blocks::probe::Probe;
     use crate::player::Stack;
     use crate::tests_g3f13::{finish, open};
@@ -661,20 +645,9 @@ mod hand_rules_tests {
     }
 
     /// The main hand's use on the top face of `pos`, hit at `at` (relative to the block), as the
-    /// client sends it; true when the mobs' handling took it.
-    fn use_on(p: &mut Probe, pos: [i32; 3], at: [f32; 3], seq: i32) -> bool {
-        let mut pk = Vec::new();
-        write_varint(&mut pk, p.s.peer.ids().use_item_on);
-        write_varint(&mut pk, 0);
-        BlockPos { x: pos[0], y: pos[1], z: pos[2] }.encode(&mut pk);
-        write_varint(&mut pk, 1);
-        for v in at {
-            v.encode(&mut pk);
-        }
-        false.encode(&mut pk);
-        false.encode(&mut pk);
-        write_varint(&mut pk, seq);
-        p.s.mobs_packet(&pk)
+    /// client sends it.
+    fn use_on(p: &mut Probe, pos: [i32; 3], at: [f32; 3], seq: i32) {
+        p.s.on_use_item_on(0, pos, 1, at, false, seq);
     }
 
     fn crystals(p: &Probe) -> usize {
@@ -682,8 +655,7 @@ mod hand_rules_tests {
     }
 
     /// An End crystal used on obsidian out of the interaction reach, or with a hit point off the
-    /// block, places nothing (the common handling refuses it); within reach it is placed. Before:
-    /// the crystal (like spawn eggs, the sulfur cube bucket and hive harvests) skipped the reach.
+    /// block, places nothing; within reach it is placed.
     #[test]
     fn an_end_crystal_out_of_reach_is_not_placed() {
         let (mut p, dir) = open("crystal-reach");
@@ -691,11 +663,11 @@ mod hand_rules_tests {
         p.s.slots[hand] = Some(stack("minecraft:end_crystal", 4));
         cmd(&mut p, "setblock 3 -61 0 minecraft:obsidian");
         cmd(&mut p, "setblock 20 -61 0 minecraft:obsidian");
-        assert!(!use_on(&mut p, [20, -61, 0], [0.5, 1.0, 0.5], 1), "use out of reach taken by the mobs' handling");
-        assert!(!use_on(&mut p, [3, -61, 0], [0.5, 2.5, 0.5], 2), "hit point off the block taken");
+        use_on(&mut p, [20, -61, 0], [0.5, 1.0, 0.5], 1);
+        use_on(&mut p, [3, -61, 0], [0.5, 2.5, 0.5], 2);
         assert_eq!(crystals(&p), 0, "crystal placed without a valid use");
         assert_eq!(p.s.slots[hand].as_ref().map(|s| s.count), Some(4));
-        assert!(use_on(&mut p, [3, -61, 0], [0.5, 1.0, 0.5], 3), "use within reach");
+        use_on(&mut p, [3, -61, 0], [0.5, 1.0, 0.5], 3);
         assert_eq!(crystals(&p), 1, "crystal within reach");
         assert_eq!(p.s.slots[hand].as_ref().map(|s| s.count), Some(3));
         finish(p, dir);

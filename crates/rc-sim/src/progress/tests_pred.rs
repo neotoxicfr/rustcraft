@@ -112,7 +112,7 @@ fn looking_at_needs_line_of_sight() {
     p.s.yaw = 0.0;
     p.s.pitch = 13.0;
     let pred = json!({"minecraft:type_specific/player": {"looking_at": {"type": "minecraft:pig"}}});
-    assert_eq!(p.s.adv_looking_at(), Some(E::Mob(pig)), "the ray must hit the pig");
+    assert_eq!(p.s.adv_looking_at(E::Player), Some(E::Mob(pig)), "the ray must hit the pig");
     assert!(ent(&p, pred.clone(), E::Player), "clear view");
     p.run("fill 0 -60 3 0 -58 3 minecraft:glass");
     assert!(!ent(&p, pred, E::Player), "behind the glass: no line of sight");
@@ -181,7 +181,7 @@ fn player_flags_swimming_and_fall_flying() {
 fn player_swimming_is_per_player() {
     let (mut p, dir) = open("swim2");
     p.run("fill 9 -60 9 13 -58 13 minecraft:water\n");
-    let mut b = p.s.new_player_ctx("B", 0xB, 8, 0, Some(0));
+    let mut b = p.s.new_player_ctx("B", 0xB, 8, 0, Some(0)).expect("player entered");
     // A (host): sprint, eyes and feet in water.
     p.s.pos = [11.5, -60.0, 11.5];
     p.s.life.vit.sprinting = true;
@@ -297,7 +297,7 @@ fn the_first_random_chance_changes_from_one_launch_to_the_next() {
     let launch = |n: usize| {
         let run = move || {
             (0..n).for_each(|_| _ = crate::rng::test_seed());
-            super::LocalRand.next_float()
+            super::LocalRand::default().next_float()
         };
         std::thread::spawn(run).join().expect("launch")
     };

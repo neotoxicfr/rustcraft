@@ -256,7 +256,7 @@ impl Server {
         if self.dim.name == crate::dims::OVERWORLD && !path.exists() {
             path = raids_path(&self.world);
         }
-        if let Ok(root) = crate::nbtio::read_dat(&path)
+        if let Some(root) = crate::saved_data::read(&path, rc_datafix::SavedData::Raids)
             && let Some(d) = root.get("data")
         {
             let r = &mut self.mobs.ill.raids;
@@ -770,6 +770,8 @@ impl Server {
             let mut ravagers = 0;
             for _ in 0..base + extra {
                 let mut m = self.new_mob(kind, [0.0; 3], 0.0);
+                // Placed without a yaw: it keeps the small one it was built with.
+                m.yaw = m.head_yaw;
                 if !leader_set && super::can_be_leader(kind) {
                     m.ill.patrol_leader = true;
                     m.ill.patrolling = true;
@@ -1297,7 +1299,7 @@ impl Server {
     pub(crate) fn break_door_tick(&mut self, m: &mut Mob, d: [i32; 3], time: &mut i32, last: &mut i32, min_diff: i32) {
         if m.rng.next_int_bound(20) == 0 {
             let _ = self.send(Event::LevelEvent { kind: 1019, pos: d, data: 0, global: false });
-            if m.swing_time <= 0 {
+            if m.arm.is_none() {
                 self.mob_swing(m);
             }
         }

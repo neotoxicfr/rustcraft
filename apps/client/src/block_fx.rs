@@ -5,6 +5,7 @@
 
 use rc_assets::texture::Image;
 
+use crate::pack_shaders::images::{BEAMS, END_SKY, PORTAL};
 use crate::render::upload::Uploader;
 use crate::render::upload::per_frame::FrameBuffer;
 use crate::small_layers::READ_BACK;
@@ -64,6 +65,15 @@ pub struct BlockFx {
     /// Camera layout and halos in improved transparency (made on demand).
     camera_layout: wgpu::BindGroupLayout,
     oit: Option<crate::oit::Set>,
+}
+
+/// Beacon beam, gateway beam, sky of the End, portal; white for a file that is missing.
+pub(crate) fn images(assets: &rc_assets::Assets) -> [Image; 4] {
+    [BEAMS[0], BEAMS[1], END_SKY, PORTAL].map(|name| {
+        let bytes = assets.read(&format!("assets/minecraft/textures/{name}.png"));
+        let white = || Image { width: 1, height: 1, rgba: vec![255; 4] };
+        bytes.and_then(|bytes| Image::decode_png(&bytes)).unwrap_or_else(white)
+    })
 }
 
 fn texture(device: &wgpu::Device, queue: &wgpu::Queue, img: &Image) -> wgpu::TextureView {
@@ -232,22 +242,36 @@ impl BlockFx {
         self.oit = Some(layouts.set(device, &spec));
     }
 
-    /// Improved transparency: cores and portals (opaque), with the solids.
-    pub fn draw_solid(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some(bind) = &self.bind else { return };
-        let (beams, _, portals) = self.counts;
-        pass.set_bind_group(1, bind, &[]);
-        if portals > 0
-            && let Some(buf) = self.portal_buffer.buffer()
-        {
+    /// Portals; group 0 (camera) already bound.
+    pub fn draw_portals(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let (Some(bind), Some(buf)) = (&self.bind, self.portal_buffer.buffer()) else { return };
+        let (.., portals) = self.counts;
+        if portals > 0 {
+            pass.set_bind_group(1, bind, &[]);
             pass.set_pipeline(&self.portal);
             pass.set_vertex_buffer(0, buf.slice(..));
             pass.draw(0..portals, 0..1);
         }
-        if let Some(buf) = self.beam_buffer.buffer().filter(|_| beams > 0) {
+    }
+
+    /// Cores of the beams (opaque), then their halos unless improved transparency has them (`cores_only`); group 0
+    /// (camera) already bound.
+    pub fn draw_beams(&self, pass: &mut wgpu::RenderPass<'_>, cores_only: bool) {
+        let (Some(bind), Some(buf)) = (&self.bind, self.beam_buffer.buffer()) else { return };
+        let (beams, halos, _) = self.counts;
+        let halos = if cores_only { 0 } else { halos };
+        if beams + halos == 0 {
+            return;
+        }
+        pass.set_bind_group(1, bind, &[]);
+        pass.set_vertex_buffer(0, buf.slice(..));
+        if beams > 0 {
             pass.set_pipeline(&self.beam);
-            pass.set_vertex_buffer(0, buf.slice(..));
             pass.draw(0..beams, 0..1);
+        }
+        if halos > 0 {
+            pass.set_pipeline(&self.halo);
+            pass.draw(beams..beams + halos, 0..1);
         }
     }
 
@@ -307,34 +331,6 @@ impl BlockFx {
             transit.slice(cores.len()..).copy_from_slice(halos);
         });
         self.portal_buffer.write(up, queue, bytemuck::cast_slice(&f.portals));
-    }
-
-    /// Cores and portals (opaque), then halos (group 0 = camera already bound).
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some(bind) = &self.bind else { return };
-        let (beams, halos, portals) = self.counts;
-        if beams + halos + portals == 0 {
-            return;
-        }
-        pass.set_bind_group(1, bind, &[]);
-        if portals > 0
-            && let Some(buf) = self.portal_buffer.buffer()
-        {
-            pass.set_pipeline(&self.portal);
-            pass.set_vertex_buffer(0, buf.slice(..));
-            pass.draw(0..portals, 0..1);
-        }
-        if let Some(buf) = self.beam_buffer.buffer().filter(|_| beams + halos > 0) {
-            pass.set_vertex_buffer(0, buf.slice(..));
-            if beams > 0 {
-                pass.set_pipeline(&self.beam);
-                pass.draw(0..beams, 0..1);
-            }
-            if halos > 0 {
-                pass.set_pipeline(&self.halo);
-                pass.draw(beams..beams + halos, 0..1);
-            }
-        }
     }
 }
 

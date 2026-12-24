@@ -1,6 +1,8 @@
 //! Compiled samplers and their evaluation (spec § 3.4–3.8), point path and volume
 //! path, as the game uses them (they are not always bit-for-bit equal).
 
+use std::sync::Arc;
+
 use crate::density::{Axis, Metric, RoundKind, Unary, round_to_integer, squeeze};
 use crate::math::{clamp, floor_div, floor_mod, jmax, jmin, lerp, lerp3, signum};
 use crate::noise::{NoiseStack, Simplex};
@@ -127,6 +129,11 @@ pub enum S {
         thresholds: Vec<f32>,
         functions: Vec<Sid>,
     },
+    /// Weight of the new terrain and offset of the old one ([`crate::blend`]), read from the
+    /// context; without old terrain there, 1 and 0. Only a generator that blends has these nodes.
+    BlendAlpha,
+    BlendOffset,
+    BlendDensity(Sid),
     Cache {
         id: u32,
         input: Sid,
@@ -262,6 +269,8 @@ pub struct Ctx {
     /// Bytes held by `pool` (sum of the capacities).
     pool_bytes: usize,
     opts: Opts,
+    /// Old terrain the chunk blends into; belongs to one chunk like the caches.
+    pub blend: Option<Arc<crate::blend::Blend>>,
     /// Test hook: every taken buffer is filled with NaN (see [`Ctx::poison_taken_buffers`]).
     poison: bool,
 }
@@ -313,6 +322,7 @@ impl Ctx {
     /// interpolation or a noise whose scale is not a power of 2. Once reset, the context can
     /// also serve another program (another dimension or seed).
     pub fn reset_for_reuse(&mut self) {
+        self.blend = None;
         let Some(mut cells) = self.cells.take() else { return };
         for c in &mut cells {
             c.volume = None;
@@ -600,7 +610,7 @@ fn reads_y_itself(s: &S) -> bool {
     match s {
         S::Noise { y, .. } | S::ShiftedXz { y, .. } | S::ShiftedXyz { y, .. } => *y != 0.0,
         S::GradClamp { axis, .. } | S::GradRepeat { axis, .. } | S::GradMirror { axis, .. } => *axis == Axis::Y,
-        S::Distance { .. } | S::Interpolated { .. } => true,
+        S::Distance { .. } | S::Interpolated { .. } | S::BlendDensity(_) => true,
         _ => false,
     }
 }
@@ -632,6 +642,8 @@ impl S {
     pub fn children(&self, mut f: impl FnMut(Sid)) {
         match self {
             S::Const(_)
+            | S::BlendAlpha
+            | S::BlendOffset
             | S::Noise { .. }
             | S::ShiftB { .. }
             | S::EndIslands { .. }
@@ -662,6 +674,7 @@ impl S {
                 f(*b);
             }
             S::ConstAdd(a, _)
+            | S::BlendDensity(a)
             | S::ConstSub(_, a)
             | S::ConstMul(a, _)
             | S::ConstDiv(_, a)
@@ -912,6 +925,8 @@ impl Program {
         let pow2 = |k: f64| k == 0.0 || (k.is_normal() && k.to_bits() & ((1 << 52) - 1) == 0);
         let mut flags = match s {
             S::Interpolated { .. } => 0,
+            // The value belongs to the chunk that blends, not to the position alone.
+            S::BlendAlpha | S::BlendOffset | S::BlendDensity(_) => 0,
             S::Noise { xz, y, .. } if !(pow2(xz) && pow2(y)) => 0,
             // At a point, a zero left side skips the right one and the comparisons go through the
             // Java min and max; over a volume, the sides are multiplied and compared: −0, +0 and NaN
@@ -1110,6 +1125,12 @@ impl Program {
             S::EndIslands { simplex } => {
                 count(|c| c.point_noises += 1);
                 (island_height(&self.simplex[*simplex as usize], x / 8, z / 8) - 8.0) / 128.0
+            }
+            S::BlendAlpha => ctx.blend.as_ref().map_or(1.0, |b| b.alpha(x, z)),
+            S::BlendOffset => ctx.blend.as_ref().map_or(0.0, |b| b.offset(x, z)),
+            S::BlendDensity(a) => {
+                let noise = self.value(*a, ctx, x, y, z);
+                ctx.blend.as_ref().map_or(noise, |b| b.density(x, y, z, noise))
             }
             S::Distance { p, metric: m } => metric(*m, (p[0] - x) as f32, (p[1] - y) as f32, (p[2] - z) as f32),
             S::GradClamp { axis, from, min, max, from_v, factor } => {
@@ -1518,6 +1539,33 @@ impl Program {
                         let val = (island_height(n, bx / 8, bz / 8) - 8.0) / 128.0;
                         let at = v.index(ix, 0, iz);
                         out[at..at + v.sy as usize].fill(val);
+                    }
+                }
+            }
+            S::BlendAlpha | S::BlendOffset => {
+                let Some(b) = ctx.blend.clone() else {
+                    out.fill(if matches!(self.node(s), S::BlendAlpha) { 1.0 } else { 0.0 });
+                    return;
+                };
+                let alpha = matches!(self.node(s), S::BlendAlpha);
+                for iz in 0..v.sz {
+                    for ix in 0..v.sx {
+                        let (bx, bz) = (v.bx(ix), v.bz(iz));
+                        let at = v.index(ix, 0, iz);
+                        out[at..at + v.sy as usize].fill(if alpha { b.alpha(bx, bz) } else { b.offset(bx, bz) });
+                    }
+                }
+            }
+            S::BlendDensity(a) => {
+                self.volume(*a, ctx, out, v);
+                let Some(b) = ctx.blend.clone() else { return };
+                let mut i = 0;
+                for iz in 0..v.sz {
+                    for ix in 0..v.sx {
+                        for iy in 0..v.sy {
+                            out[i] = b.density(v.bx(ix), v.by(iy), v.bz(iz), out[i]);
+                            i += 1;
+                        }
                     }
                 }
             }

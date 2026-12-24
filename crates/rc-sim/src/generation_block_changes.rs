@@ -7,7 +7,8 @@
 //! holds and kept until a save writes them, so that a chunk coming back (set aside, or read back from
 //! disk) catches up. Only the chunks the thread may still read are concerned: it reads a full chunk
 //! only as a neighbour of a chunk it makes full or of one it relights, so never once the 25 chunks
-//! within two of it are all full on the server.
+//! within two of it are all full on the server. The terrain of an older version is read from
+//! further: the new terrain blends into it (`old_chunks.rs`).
 //!
 //! A change can still reach the thread after a batch computed its light. Before the outputs that
 //! follow a newly applied message, the thread reports the last message they include (`Out::ChangesApplied`);
@@ -19,6 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use hashbrown::HashMap;
 
+use super::old_chunks::COUNTED;
 use super::{Out, Worker};
 
 /// A block change: world position, new state.
@@ -46,15 +48,17 @@ impl ChangesForGenerator {
     }
 
     /// The next message: the pending changes of the chunks the thread may still read
-    /// (`full_on_server`: chunk loaded full by the server), numbered; `None` when there is none.
+    /// (`full_on_server`: chunk loaded full by the server; `old_terrain`: its terrain is of an older
+    /// version), numbered; `None` when there is none.
     /// `RUSTCRAFT_OPT_SEND_ONLY_FRONTIER_BLOCK_CHANGES=0`: every change is sent (the thread then
     /// applies and keeps until the next save changes it will never read).
     pub(crate) fn next_message(
         &mut self,
         full_on_server: impl Fn((i32, i32)) -> bool,
+        old_terrain: impl Fn((i32, i32)) -> bool,
     ) -> Option<(u64, Vec<BlockChange>)> {
         let frontier_only = rc_data::opt_switch!("RUSTCRAFT_OPT_SEND_ONLY_FRONTIER_BLOCK_CHANGES");
-        self.next_message_with(frontier_only, full_on_server)
+        self.next_message_with(frontier_only, full_on_server, old_terrain)
     }
 
     /// [`Self::next_message`] with the frontier filter given.
@@ -62,6 +66,7 @@ impl ChangesForGenerator {
         &mut self,
         frontier_only: bool,
         full_on_server: impl Fn((i32, i32)) -> bool,
+        old_terrain: impl Fn((i32, i32)) -> bool,
     ) -> Option<(u64, Vec<BlockChange>)> {
         if self.pending.is_empty() {
             return None;
@@ -74,7 +79,10 @@ impl ChangesForGenerator {
         let mut may_read = |chunk: (i32, i32)| match last {
             Some((c, answer)) if c == chunk => answer,
             _ => {
-                let answer = *readable.entry(chunk).or_insert_with_key(|&c| generator_may_read(c, &full_on_server));
+                let answer = *readable.entry(chunk).or_insert_with_key(|&c| {
+                    let reach = if old_terrain(c) { COUNTED } else { 2 };
+                    generator_may_read(c, reach, &full_on_server)
+                });
                 last = Some((chunk, answer));
                 answer
             }
@@ -113,11 +121,11 @@ impl ChangesForGenerator {
     }
 }
 
-/// The generation thread may still read chunk `(x, z)`: one of the 25 chunks within two of it is
-/// not full on the server, so it may still be made full (which reads its 3 × 3) and relight its
-/// full neighbours (which reads theirs).
-fn generator_may_read((x, z): (i32, i32), full_on_server: impl Fn((i32, i32)) -> bool) -> bool {
-    (-2..=2).any(|dz| (-2..=2).any(|dx| !full_on_server((x + dx, z + dz))))
+/// The generation thread may still read chunk `(x, z)`: one of the chunks within `reach` of it is
+/// not full on the server. Within two, it may still be made full (which reads its 3 × 3) and relight
+/// its full neighbours (which reads theirs).
+fn generator_may_read((x, z): (i32, i32), reach: i32, full_on_server: impl Fn((i32, i32)) -> bool) -> bool {
+    (-reach..=reach).any(|dz| (-reach..=reach).any(|dx| !full_on_server((x + dx, z + dz))))
 }
 
 /// Thread side: the server's changes received.
@@ -182,6 +190,13 @@ impl Worker {
         }
     }
 
+    /// The same on the blocks of chunk `p` just read from disk and not put in the table.
+    pub(super) fn server_changes_not_on_disk(&self, p: (i32, i32), blocks: &mut [u32]) {
+        for change in self.server_changes.not_on_disk.get(&p).into_iter().flatten() {
+            set_block(blocks, change.index, change.state);
+        }
+    }
+
     /// Forgets the changes a save wrote, except for the chunks set aside: their copy, taken before
     /// the save, may lack them, and they come back from it, not from disk.
     pub(super) fn forget_saved_server_changes(&mut self) {
@@ -229,19 +244,38 @@ mod tests {
         let all: Vec<(i32, i32)> = (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))).collect();
         let mut changes = ChangesForGenerator::default();
         changes.record([5, 64, 5], 1);
-        assert!(changes.next_message_with(true, full_in(&all)).is_none(), "chunk surrounded by full chunks sent");
+        assert!(
+            changes.next_message_with(true, full_in(&all), |_| false).is_none(),
+            "chunk surrounded by full chunks sent"
+        );
         let mut missing_corner = all.clone();
         missing_corner.retain(|&p| p != (2, -2));
         changes.record([5, 64, 5], 2);
         changes.record([40, 64, 5], 3);
         changes.record([6, 70, 5], 4);
-        let (number, sent) = changes.next_message_with(true, full_in(&missing_corner)).expect("frontier chunk");
+        let (number, sent) =
+            changes.next_message_with(true, full_in(&missing_corner), |_| false).expect("frontier chunk");
         assert_eq!(number, 1);
         assert_eq!(sent, vec![([5, 64, 5], 2), ([40, 64, 5], 3), ([6, 70, 5], 4)]);
         assert_eq!(changes.last_sent(), 1);
         // Filter off: the change deep inside the loaded area is sent too.
         changes.record([5, 64, 5], 5);
-        assert_eq!(changes.next_message_with(false, full_in(&all)), Some((2, vec![([5, 64, 5], 5)])));
+        assert_eq!(changes.next_message_with(false, full_in(&all), |_| false), Some((2, vec![([5, 64, 5], 5)])));
+    }
+
+    /// A change in the terrain of an older version is sent as long as new terrain may blend into it.
+    /// Before, two chunks inside the explored part it stayed unknown until the next save.
+    #[test]
+    fn changes_in_old_terrain_are_sent_from_further() {
+        let square =
+            |reach: i32| (-reach..=reach).flat_map(|x| (-reach..=reach).map(move |z| (x, z))).collect::<Vec<_>>();
+        let sent = |full: &[(i32, i32)], old: bool| {
+            let mut changes = ChangesForGenerator::default();
+            changes.record([5, 64, 5], 1);
+            changes.next_message_with(true, full_in(full), |p| old && p == (0, 0)).is_some()
+        };
+        assert!(sent(&square(COUNTED - 1), true) && !sent(&square(COUNTED - 1), false));
+        assert!(!sent(&square(COUNTED), true), "out of reach");
     }
 
     /// Micro-bench (run by hand, `--ignored --nocapture`): cost per change of a tick's message, for a
@@ -263,7 +297,7 @@ mod tests {
                         changes.record(p, 1);
                     }
                     let is_full = |c: (i32, i32)| full == 0 && loaded.contains(&c);
-                    let _ = changes.next_message_with(frontier_only, is_full);
+                    let _ = changes.next_message_with(frontier_only, is_full, |_| false);
                     changes.thread_applied(changes.last_sent());
                 }
                 let ns = t.elapsed().as_nanos() as f64 / (rounds * changes_per_tick.len()) as f64;
@@ -278,9 +312,9 @@ mod tests {
     fn unseen_positions_follow_the_reports() {
         let mut changes = ChangesForGenerator::default();
         changes.record([5, 64, 5], 1);
-        let _ = changes.next_message(|_| false);
+        let _ = changes.next_message(|_| false, |_| false);
         changes.record([40, 64, 5], 2);
-        let _ = changes.next_message(|_| false);
+        let _ = changes.next_message(|_| false, |_| false);
         // [5, 64, 5] is in chunk (0, 0), [40, 64, 5] in chunk (2, 0).
         let mut out = Vec::new();
         changes.sent_not_applied_around((-1, 0), &mut out);

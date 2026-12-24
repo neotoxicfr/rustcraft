@@ -8,7 +8,9 @@ use rc_data::PropKey;
 use serde_json::Value;
 
 use super::{Dir, P, above, flag, rel};
+use super::transform_rules::allows_face;
 use crate::blocks::rules::*;
+use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::server::Server;
@@ -18,7 +20,7 @@ const WAX_ON_SOUND: &str = "minecraft:item.honeycomb.wax_on";
 const WAX_ON_EVENT: i32 = 3003;
 
 /// Sound of a block transformer (`sound`: an identifier, or an inline sound with `sound_id`).
-fn transform_sound(v: &Value) -> Option<&str> {
+pub(crate) fn transform_sound(v: &Value) -> Option<&str> {
     match v {
         Value::String(s) => Some(s),
         o => o["sound_id"].as_str(),
@@ -26,13 +28,23 @@ fn transform_sound(v: &Value) -> Option<&str> {
 }
 
 /// World event of a transformer's particles (`particle`): scraping, wax on, wax off; 0 for none.
-fn transform_particle_event(particle: Option<&str>) -> i32 {
+pub(crate) fn transform_particle_event(particle: Option<&str>) -> i32 {
     match particle {
         Some("scrape") => 3005,
         Some("wax_on") => WAX_ON_EVENT,
         Some("wax_off") => 3004,
         _ => 0,
     }
+}
+
+/// Generator feature to place in the live world: a feature or a placed feature the dimension's
+/// generator holds, by name, or a feature read for one command into its own copy of the
+/// decorator (`Decorator::with_feature`).
+#[derive(Clone, Copy)]
+pub(crate) enum LiveFeature<'a> {
+    Named(&'a str),
+    Placed(&'a str),
+    Read(&'a rc_worldgen::decor::Decorator, rc_worldgen::feature::FeatureId),
 }
 
 /// Trees of a sapling: simple trees (weight), 2×2 trees, "flowering" trees (weight).
@@ -96,6 +108,30 @@ fn bonemeal_feature(block: &str) -> Option<&'static str> {
     })
 }
 
+/// Type of a feature read from its file, without the game's namespace.
+fn feature_type(feature: &Value) -> &str {
+    let name = feature["type"].as_str().unwrap_or_default();
+    name.strip_prefix("minecraft:").unwrap_or(name)
+}
+
+/// The placed features that `feature` places or chooses among (empty for any feature but the
+/// selectors, the sequence and the overlay), in the order of its file; the default of a random
+/// selector comes last. A list given as a `#tag`, or as
+/// one feature without brackets, comes as that one entry.
+fn nested_placed_features(feature: &Value) -> Vec<&Value> {
+    let entries = || feature["features"].as_array().into_iter().flatten();
+    match feature_type(feature) {
+        "random_selector" => entries().map(|e| &e["feature"]).chain([&feature["default"]]).collect(),
+        "random_boolean_selector" => vec![&feature["feature_true"], &feature["feature_false"]],
+        "weighted_random_selector" => entries().map(|e| &e["data"]).collect(),
+        "simple_random_selector" | "sequence" | "overlay" => match &feature["features"] {
+            one @ (Value::String(_) | Value::Object(_)) => vec![one],
+            _ => entries().collect(),
+        },
+        _ => Vec::new(),
+    }
+}
+
 impl Server {
     /// State `name` with these properties (unknown ones ignored, absent ones default).
     pub(crate) fn state_with(&self, name: &str, props: &[(String, String)]) -> Option<u32> {
@@ -120,36 +156,27 @@ impl Server {
             "minecraft:bone_meal" => self.bone_meal_use(slot, clicked, face),
             "minecraft:honeycomb" => self.wax_use(slot, clicked, &stack),
             "minecraft:potion" => self.water_bottle_on_mud(slot, clicked, face), // G6-F01
-            // G5-F10: item uses on a block, followed by the common trigger
-            // `item_used_on_block` (stack from before the use) when the use succeeds.
-            "minecraft:compass" | "minecraft:brush" | "minecraft:debug_stick" | "minecraft:shears" => {
-                let ok = match stack.id.as_str() {
-                    "minecraft:brush" => self.brush_use_on(slot),
-                    "minecraft:debug_stick" => self.debug_stick_use(slot, clicked, true),
-                    // Compass off lodestone, shears off plant head: common use
-                    // (transformer carried by the stack, if any).
-                    id => {
-                        let own = if id == "minecraft:compass" {
-                            self.compass_use_on(slot, clicked)
-                        } else {
-                            self.shears_trim_head(slot, clicked, &stack)
-                        };
-                        own || self
-                            .transformer_of(&stack)
-                            .is_some_and(|t| self.transform_use(slot, &stack, &t, clicked, face))
-                    }
+            // G5-F10: item uses on a block.
+            "minecraft:brush" => {
+                self.mobs.interaction_swing = InteractSwing::None;
+                self.brush_use_on(slot)
+            }
+            "minecraft:debug_stick" => self.debug_stick_use(slot, clicked, true),
+            // Compass off lodestone, shears off plant head: common use (transformer carried by the
+            // stack, if any).
+            id @ ("minecraft:compass" | "minecraft:shears") => {
+                let own = if id == "minecraft:compass" {
+                    self.compass_use_on(slot, clicked)
+                } else {
+                    self.shears_trim_head(slot, clicked, &stack)
                 };
-                if ok {
-                    self.trig_location("minecraft:item_used_on_block", clicked, Some(&stack));
-                }
-                ok
+                own || self.transformer_of(&stack).is_some_and(|t| self.transform_use(slot, &stack, &t, clicked, face))
             }
             // Minecarts: placed on a rail (G5-F10), the item goes away except in creative.
             id if id.ends_with("minecart") => {
                 let placed = self.place_minecart(&stack, clicked).is_some();
                 if placed {
                     self.consume_held(slot);
-                    self.trig_location("minecraft:item_used_on_block", clicked, Some(&stack));
                 }
                 placed
             }
@@ -195,8 +222,12 @@ impl Server {
     /// received the bone meal).
     fn bone_meal_use(&mut self, slot: usize, p: P, face: Dir) -> bool {
         let p = if self.grow_with_bone_meal(p) {
+            self.mobs.interaction_swing = InteractSwing::ServerOnly;
             p
-        } else if self.view().sturdy(self.get(p), face) && self.grow_water_plant(rel(p, face), Some(face)) {
+        } else if self.view().sturdy(self.get(p), face)
+            && self.lid_bears(p, face)
+            && self.grow_water_plant(rel(p, face), Some(face))
+        {
             rel(p, face)
         } else {
             return false;
@@ -285,12 +316,7 @@ impl Server {
             }
             "minecraft:red_mushroom" | "minecraft:brown_mushroom" => {
                 let feature = bonemeal_feature(&name).unwrap_or_default();
-                let radius = self
-                    .life
-                    .pack
-                    .get("worldgen/feature", feature.trim_start_matches("minecraft:"))
-                    .and_then(|f| f["config"]["foliage_radius"].as_i64())
-                    .unwrap_or(2) as i32;
+                let Some(radius) = self.huge_mushroom_radius(feature) else { return false };
                 if !self.in_build_height(p[1] + 4 + radius) {
                     return false;
                 }
@@ -344,12 +370,7 @@ impl Server {
         let azalea = name == "minecraft:azalea" || name == "minecraft:flowering_azalea";
         if azalea {
             // Base height of the azalea tree trunk + 2, no fluid above.
-            let base = self
-                .life
-                .pack
-                .get("worldgen/feature", "azalea_tree")
-                .and_then(|f| f["config"]["trunk_placer"]["base_height"].as_i64())
-                .unwrap_or(0) as i32;
+            let base = self.trunk_base_height("azalea_tree");
             if !self.in_build_height(p[1] + base + 2) || !self.fluid_at(above(p)).is_empty() {
                 return false;
             }
@@ -365,7 +386,9 @@ impl Server {
                 return true;
             }
         }
-        if !azalea && !self.sapling_valid_target(p, s, name) {
+        // A propagule on the ground always takes the bone meal: neither the tree nor the height
+        // is looked at first.
+        if !azalea && name != "minecraft:mangrove_propagule" && !self.sapling_valid_target(p, s, name) {
             return false;
         }
         if self.bs.rng.next_float() < 0.45 {
@@ -403,7 +426,6 @@ impl Server {
         let shortest = match name.trim_start_matches("minecraft:") {
             "oak_sapling" => Some("oak"),
             "spruce_sapling" => Some("spruce"),
-            "mangrove_propagule" => Some("mangrove"),
             "birch_sapling" => Some("birch"),
             "jungle_sapling" => Some("jungle_tree_no_vine"),
             "acacia_sapling" => Some("acacia"),
@@ -411,11 +433,24 @@ impl Server {
             "poplar_sapling" => Some("red_poplar"),
             _ => None,
         };
-        let base = shortest
-            .and_then(|f| self.life.pack.get("worldgen/feature", f))
-            .and_then(|f| f["config"]["trunk_placer"]["base_height"].as_i64())
-            .unwrap_or(0) as i32;
-        self.in_build_height(p[1] + base)
+        self.in_build_height(p[1] + shortest.map_or(0, |tree| self.trunk_base_height(tree)))
+    }
+
+    /// Lowest trunk of the tree feature `tree`; 0 when a data pack made it something else.
+    fn trunk_base_height(&self, tree: &str) -> i32 {
+        let feature = self.life.pack.get("worldgen/feature", tree);
+        feature
+            .filter(|f| feature_type(f) == "tree")
+            .and_then(|f| f["trunk_placer"]["base_height"].as_i64())
+            .unwrap_or(0) as i32
+    }
+
+    /// Cap radius of the huge mushroom feature `id` (2 when its file gives none); `None` when a
+    /// data pack made it something else: the mushroom then takes no bone meal.
+    fn huge_mushroom_radius(&self, id: &str) -> Option<i32> {
+        let feature = self.life.pack.get("worldgen/feature", id.trim_start_matches("minecraft:"))?;
+        matches!(feature_type(&feature), "huge_brown_mushroom" | "huge_red_mushroom")
+            .then(|| feature["foliage_radius"].as_i64().unwrap_or(2) as i32)
     }
 
     /// Stage 0 → 1, otherwise the tree grows.
@@ -546,67 +581,43 @@ impl Server {
                 Value::Array(a) => a.clone(),
                 other => vec![other.clone()],
             };
-            for placed in list {
-                let Some(pid) = placed.as_str() else { continue };
-                let Some(pf) = self.life.pack.get("worldgen/placed_feature", pid.trim_start_matches("minecraft:"))
-                else {
-                    continue;
-                };
-                self.collect_features(&pf["feature"], &tag, &mut out, 0);
+            for placed in &list {
+                self.collect_placed_features(placed, &tag, &mut out, 0);
             }
         }
         out
     }
 
-    fn collect_features(&self, f: &Value, tag: &[String], out: &mut Vec<String>, depth: u32) {
+    /// The features of the placed feature `placed` (an identifier, a definition in place or a `#tag`) that
+    /// `tag` holds: its own, then those of the placed features a selector chooses among, in the
+    /// order of its file.
+    fn collect_placed_features(&self, placed: &Value, tag: &[String], out: &mut Vec<String>, depth: u32) {
         if depth > 8 {
             return;
         }
-        match f {
-            Value::String(id) => {
-                let id = if id.contains(':') { id.clone() } else { format!("minecraft:{id}") };
-                if tag.contains(&id) {
-                    out.push(id.clone());
-                }
-                if let Some(cf) = self.life.pack.get("worldgen/feature", id.trim_start_matches("minecraft:")) {
-                    self.nested_features(&cf["config"], tag, out, depth + 1);
-                }
+        // A list written as a tag: its members, in order. It is no nesting level of its own (tags
+        // of tags are already resolved).
+        if let Some(list) = placed.as_str().filter(|id| id.starts_with('#')) {
+            for member in self.life.pack.tag("worldgen/placed_feature", list).iter() {
+                self.collect_placed_features(&Value::String(member.clone()), tag, out, depth);
             }
-            Value::Object(_) => self.nested_features(&f["config"], tag, out, depth + 1),
-            _ => {}
+            return;
         }
-    }
-
-    /// Features referenced in a configuration (`feature` of nested placed features).
-    fn nested_features(&self, v: &Value, tag: &[String], out: &mut Vec<String>, depth: u32) {
-        match v {
-            Value::Object(m) => {
-                for (k, x) in m {
-                    if k == "feature" {
-                        match x {
-                            Value::String(pid) => {
-                                if let Some(pf) =
-                                    self.life.pack.get("worldgen/placed_feature", pid.trim_start_matches("minecraft:"))
-                                {
-                                    self.collect_features(&pf["feature"], tag, out, depth);
-                                }
-                            }
-                            Value::Object(o) if o.contains_key("feature") => {
-                                self.collect_features(&x["feature"], tag, out, depth);
-                            }
-                            _ => self.collect_features(x, tag, out, depth),
-                        }
-                    } else {
-                        self.nested_features(x, tag, out, depth);
-                    }
-                }
+        let read = |dir: &str, v: &Value| match v {
+            Value::String(id) => self.life.pack.get(dir, id),
+            v => Some(std::sync::Arc::new(v.clone())),
+        };
+        let Some(placed) = read("worldgen/placed_feature", placed) else { return };
+        // Only a feature named by its identifier can be in a tag.
+        if let Value::String(id) = &placed["feature"] {
+            let id = if id.contains(':') { id.clone() } else { format!("minecraft:{id}") };
+            if tag.contains(&id) {
+                out.push(id);
             }
-            Value::Array(a) => {
-                for x in a {
-                    self.nested_features(x, tag, out, depth);
-                }
-            }
-            _ => {}
+        }
+        let Some(feature) = read("worldgen/feature", &placed["feature"]) else { return };
+        for nested in nested_placed_features(&feature) {
+            self.collect_placed_features(nested, tag, out, depth + 1);
         }
     }
 
@@ -621,18 +632,22 @@ impl Server {
     /// feature's own flags (neighbour updates of the trees and of the "set and update" writes,
     /// silent ore writes, breaks), followed by its ticks and block entity data.
     pub(crate) fn place_world_feature(&mut self, id: &str, pos: P) -> bool {
-        self.place_world(id, pos, false)
+        self.place_world(LiveFeature::Named(id), pos)
     }
 
     /// Placed feature (placement rules included) at `pos`.
     pub(crate) fn place_world_placed(&mut self, id: &str, pos: P) -> bool {
-        self.place_world(id, pos, true)
+        self.place_world(LiveFeature::Placed(id), pos)
     }
 
-    fn place_world(&mut self, id: &str, pos: P, placed: bool) -> bool {
+    pub(crate) fn place_world(&mut self, what: LiveFeature<'_>, pos: P) -> bool {
         use rc_worldgen::decor_region::{DecoChunk, Region};
         let Some((wd, dg)) = self.place_data() else { return false };
-        let Some(deco) = dg.deco.clone() else { return false };
+        let deco = match what {
+            LiveFeature::Read(deco, _) => Some(deco),
+            _ => dg.deco.as_deref(),
+        };
+        let Some(deco) = deco else { return false };
         let (cx, cz) = (pos[0] >> 4, pos[2] >> 4);
         let mut chunks: Vec<DecoChunk> = Vec::with_capacity(9);
         for dz in -1..=1 {
@@ -648,18 +663,20 @@ impl Server {
             let refs: [&mut DecoChunk; 9] = std::array::from_fn(|_| it.next().expect("9 chunks"));
             let mut r = Region::new(refs, &wd.blocks, dg.sea_level, dg.seed);
             r.live_log = Some(Vec::new());
-            let mut ctx = rc_worldgen::decor::Ctx::new(&mut r, &deco);
+            let mut ctx = rc_worldgen::decor::Ctx::new(&mut r, deco);
             let mut rng = rc_worldgen::decor_rng::DecoRng::legacy(seed);
-            let ok = if placed {
-                match deco.reg.placed_id(id) {
-                    Some(pid) => rc_worldgen::placement::place(&mut ctx, pid, &mut rng, pos, None),
-                    None => false,
-                }
-            } else {
-                match deco.reg.feature_id(id) {
-                    Some(fid) => rc_worldgen::feature::place_feature(&mut ctx, fid, &mut rng, pos),
-                    None => false,
-                }
+            let fid = match what {
+                LiveFeature::Placed(_) => None,
+                LiveFeature::Named(id) => deco.reg.feature_id(id),
+                LiveFeature::Read(_, fid) => Some(fid),
+            };
+            let ok = match (what, fid) {
+                (LiveFeature::Placed(id), _) => deco
+                    .reg
+                    .placed_id(id)
+                    .is_some_and(|pid| rc_worldgen::placement::place(&mut ctx, pid, &mut rng, pos, None)),
+                (_, Some(fid)) => rc_worldgen::feature::place_feature(&mut ctx, fid, &mut rng, pos),
+                _ => false,
             };
             (ok, r.live_log.take().unwrap_or_default())
         };
@@ -674,7 +691,7 @@ impl Server {
     // --- Block transformers (axe, hoe, shovel). ---
 
     /// Transformer carried by the item (component, otherwise the item's default one).
-    fn transformer_of(&self, s: &Stack) -> Option<Value> {
+    pub(crate) fn transformer_of(&self, s: &Stack) -> Option<Value> {
         let id = crate::items::component(s, "minecraft:block_transformer")
             .and_then(|v| v.as_str().map(str::to_owned))
             .or_else(|| {
@@ -708,14 +725,14 @@ impl Server {
         {
             return false;
         }
-        let Some(list) = t.as_array() else { return false };
-        for data in list {
-            let banned =
-                data["disallowed_faces"].as_array().is_some_and(|a| a.iter().any(|f| f.as_str() == Some(face.name())));
-            if banned {
-                continue;
-            }
-            let Some(ns) = self.eval_state_provider(&data["block_state_provider"], p) else { continue };
+        let mut rng = self.mobs.rng;
+        let found = t.as_array().and_then(|list| {
+            list.iter().filter(|data| allows_face(data, face)).find_map(|data| {
+                Some((data, self.eval_state_provider(&data["block_state_provider"], p, &mut rng)?))
+            })
+        });
+        self.mobs.rng = rng;
+        if let Some((data, ns)) = found {
             let ns = if data["update_from_neighbors"].as_bool().unwrap_or(true) {
                 self.update_from_neighbour_shapes(ns, p)
             } else {
@@ -769,85 +786,6 @@ impl Server {
         false
     }
 
-    /// Neighbour of a double chest (left side: clockwise of the gaze, right: counter-clockwise).
-    fn connected_chest(&self, p: P, s: u32) -> P {
-        let v = self.view();
-        let facing = v.facing(s);
-        let d = if v.get(s, PropKey::Type) == Some("left") { facing.clockwise() } else { facing.counter_clockwise() };
-        rel(p, d)
-    }
-
-    /// State provider of the transformers: `rule_based` (rules then fallback), simple state
-    /// `{id, properties}` or `copy_properties` (properties of the old state copied).
-    fn eval_state_provider(&self, v: &Value, p: P) -> Option<u32> {
-        match v["type"].as_str() {
-            Some("minecraft:rule_based") => {
-                for r in v["rules"].as_array()? {
-                    if self.eval_block_predicate(&r["if_true"], p) {
-                        return self.eval_state_provider(&r["then"], p);
-                    }
-                }
-                let fb = &v["fallback"];
-                if fb.is_null() { None } else { self.eval_state_provider(fb, p) }
-            }
-            Some("minecraft:copy_properties") => {
-                let src = &v["source"];
-                let name = src["id"].as_str()?;
-                let mut props: Vec<(String, String)> = src["properties"]
-                    .as_object()
-                    .map(|m| m.iter().filter_map(|(k, x)| Some((k.clone(), x.as_str()?.to_owned()))).collect())
-                    .unwrap_or_default();
-                for (k, x) in self.props_of(self.get(p)) {
-                    match props.iter_mut().find(|(n, _)| *n == k) {
-                        Some(e) => e.1 = x,
-                        None => props.push((k, x)),
-                    }
-                }
-                self.state_with(name, &props)
-            }
-            Some("minecraft:simple_state_provider") => self.eval_state_provider(&v["state"], p),
-            _ => {
-                let name = v["id"].as_str().or_else(|| v["Name"].as_str())?;
-                let props: Vec<(String, String)> = v["properties"]
-                    .as_object()
-                    .or_else(|| v["Properties"].as_object())
-                    .map(|m| m.iter().filter_map(|(k, x)| Some((k.clone(), x.as_str()?.to_owned()))).collect())
-                    .unwrap_or_default();
-                self.state_with(name, &props)
-            }
-        }
-    }
-
-    /// Block predicates of the transformers (`all_of`, `any_of`, `not`, `matching_blocks`,
-    /// `matching_block_tag`, `offset` shift).
-    fn eval_block_predicate(&self, v: &Value, p: P) -> bool {
-        let off = v["offset"]
-            .as_array()
-            .map_or([0, 0, 0], |a| [0, 1, 2].map(|i| a.get(i).and_then(Value::as_i64).unwrap_or(0) as i32));
-        let q = [p[0] + off[0], p[1] + off[1], p[2] + off[2]];
-        match v["type"].as_str() {
-            Some("minecraft:all_of") => {
-                v["predicates"].as_array().is_some_and(|a| a.iter().all(|x| self.eval_block_predicate(x, p)))
-            }
-            Some("minecraft:any_of") => {
-                v["predicates"].as_array().is_some_and(|a| a.iter().any(|x| self.eval_block_predicate(x, p)))
-            }
-            Some("minecraft:not") => !self.eval_block_predicate(&v["predicate"], p),
-            Some("minecraft:true") => true,
-            Some("minecraft:matching_blocks") => {
-                let name = self.state_name(self.get(q)).to_owned();
-                match &v["blocks"] {
-                    Value::String(b) if b.starts_with('#') => self.btag(q, &b[1..]),
-                    Value::String(b) => *b == name,
-                    Value::Array(a) => a.iter().any(|x| x.as_str() == Some(name.as_str())),
-                    _ => false,
-                }
-            }
-            Some("minecraft:matching_block_tag") => v["tag"].as_str().is_some_and(|t| self.btag(q, t)),
-            _ => false,
-        }
-    }
-
     /// Interaction loot table with a block (tool = held item), drawn in its sequence.
     fn block_interact_drops(&mut self, table: &str, p: P, s: u32, tool: &Stack) -> Vec<Stack> {
         let name = self.state_name(s).to_owned();
@@ -863,9 +801,6 @@ impl Server {
 
     /// Item pushed out of the clicked face.
     fn pop_resource_from_face(&mut self, p: P, face: Dir, stack: Stack) {
-        if !self.rule("minecraft:block_drops", true) {
-            return;
-        }
         let st = face.step().map(f64::from);
         let half = 0.25 / 2.0; // half the width and height of an item
         let r = &mut self.life.rng;
@@ -876,7 +811,9 @@ impl Server {
         let vx = if st[0] == 0.0 { between(-0.1, 0.1) } else { st[0] * 0.1 };
         let vy = if st[1] == 0.0 { between(0.0, 0.1) } else { st[1] * 0.1 + 0.1 };
         let vz = if st[2] == 0.0 { between(-0.1, 0.1) } else { st[2] * 0.1 };
-        self.spawn_item([x, y, z], [vx, vy, vz], stack, 10);
+        if self.rule("minecraft:block_drops", true) {
+            self.spawn_item([x, y, z], [vx, vy, vz], stack, 10);
+        }
     }
 
     // --- Wax. ---
@@ -929,3 +866,8 @@ impl Server {
 #[cfg(test)]
 #[path = "w8b_tests.rs"]
 mod w8b_tests;
+
+// Bone meal: heights under the top of the world, flowers below the selectors of a biome.
+#[cfg(test)]
+#[path = "growth_height_tests.rs"]
+mod height_tests;

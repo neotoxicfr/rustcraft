@@ -11,6 +11,7 @@ use super::use_block::ItemOn;
 use super::{Dir, Kind, P, rel_n};
 use crate::blocks::rules::*;
 use crate::containers::{read_items, write_items};
+use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::server::Server;
@@ -258,6 +259,17 @@ impl Server {
         self.changed.push(q);
     }
 
+    /// The shelf at `p` answers this click (main hand, on its front, not sneaking with an item): it
+    /// swaps whole stacks.
+    pub(crate) fn shelf_takes_click(&self, hand: i32, p: P, face: Dir, at: [f32; 3]) -> bool {
+        let s = self.get(p);
+        hand == 0
+            && self.view().kind(s) == Kind::Shelf
+            && !(self.sneaking && self.either_hand_holds_something())
+            && self.be_get(p).is_some()
+            && hit_slot(p, face, at, self.view().facing(s), 1, 3).is_some()
+    }
+
     /// Use of an item on a shelf block (main hand).
     pub(crate) fn shelf_use_item(&mut self, p: P, s: u32, face: Dir, at: [f32; 3], slot: usize) -> ItemOn {
         if self.be_get(p).is_none() {
@@ -276,9 +288,8 @@ impl Server {
             let back = if creative && removed.is_none() { held.clone() } else { removed.clone() };
             self.slots[slot] = back.clone();
             let quiet = back.as_ref().is_some_and(|b| {
-                self.life.items.default_component(b, "minecraft:use_effects").is_some_and(|u| {
-                    u["interact_vibrations"].as_bool() == Some(false)
-                })
+                self.comp_json(b, "minecraft:use_effects")
+                    .is_some_and(|u| u["interact_vibrations"].as_bool() == Some(false))
             });
             let event = (!quiet).then_some("minecraft:item_interact_finish");
             self.shelf_changed(p, event);
@@ -294,9 +305,11 @@ impl Server {
                 self.block_sound(p, "minecraft:block.shelf.place_item", 1.0, 1.0);
             }
             self.broadcast_menus();
+            self.mobs.interaction_swing = InteractSwing::ServerOnly;
             return ItemOn::Done;
         }
         // Powered: the bar swapped with the whole chain.
+        self.mobs.interaction_swing = InteractSwing::None;
         let chain = self.shelf_chain(p);
         if chain.is_empty() {
             return ItemOn::Done;
@@ -326,6 +339,7 @@ impl Server {
         self.broadcast_menus();
         if any {
             self.block_sound(p, "minecraft:block.shelf.multi_swap", 1.0, 1.0);
+            self.mobs.interaction_swing = InteractSwing::ServerOnly;
         }
         ItemOn::Done
     }
@@ -376,10 +390,15 @@ impl Server {
         }
         let Some(hit) = hit_slot(p, face, at, self.view().facing(s), 2, 3) else { return false };
         if !self.bookshelf_slot_occupied(s, hit) {
+            self.mobs.interaction_swing = InteractSwing::None;
             return true;
         }
         let book = self.be_get(p).and_then(|b| read_items(b, 6).swap_remove(hit));
-        self.bookshelf_set(p, hit, None);
+        // State full but slot empty (contents changed by a command): nothing is taken out, the
+        // state stays as it is.
+        if book.is_some() {
+            self.bookshelf_set(p, hit, None);
+        }
         let enchanted = book.as_ref().is_some_and(|b| b.id == "minecraft:enchanted_book");
         let sound = if enchanted {
             "minecraft:block.chiseled_bookshelf.pickup.enchanted"

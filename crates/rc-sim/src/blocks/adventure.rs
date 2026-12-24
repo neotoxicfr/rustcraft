@@ -61,7 +61,7 @@ const DIRECTION_ORDER: [&str; 6] = ["down", "up", "north", "south", "west", "eas
 /// before true, the direction order for a direction property (`facing` and
 /// `vertical_direction` list theirs in another order), the listed order of the other values
 /// (already the order of their kind). `None`: not a value of the property.
-fn value_rank(values: &[String], value: &str) -> Option<i64> {
+pub fn value_rank(values: &[String], value: &str) -> Option<i64> {
     let is_bool = values.len() == 2 && values.iter().all(|v| v == "true" || v == "false");
     if is_bool {
         return match value {
@@ -97,15 +97,11 @@ fn property_matches(values: &[String], current: usize, wanted: &Nbt) -> bool {
     }
 }
 
-/// The predicates of a component's value: one predicate or a list of them (the former form,
-/// a compound holding a `predicates` list, read too).
+/// The predicates of a component's value: one predicate or a list of them.
 fn predicate_list(value: &Nbt) -> Vec<&Nbt> {
     match value {
         Nbt::List(l) => l.iter().collect(),
-        Nbt::Compound(_) => match value.get("predicates") {
-            Some(Nbt::List(l)) => l.iter().collect(),
-            _ => vec![value],
-        },
+        Nbt::Compound(_) => vec![value],
         _ => Vec::new(),
     }
 }

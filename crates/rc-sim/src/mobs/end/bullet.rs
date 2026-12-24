@@ -7,6 +7,7 @@ use rc_proto::nbt::Nbt;
 
 use super::super::mob::{Ent, Mob};
 use super::super::mth::{atan2, block_of, dist2};
+use super::super::recent::vibration::Src;
 use crate::blocks::rules::*;
 use crate::blocks::Dir;
 use crate::effects::Inst;
@@ -188,7 +189,7 @@ impl Server {
         }
         let live = target.is_some_and(|t| self.ent_alive(t) && !(t == Ent::Player && self.game_mode == 3));
         if !live {
-            if !p.no_gravity {
+            if !p.kept.no_gravity {
                 p.vel[1] -= PKind::ShulkerBullet.gravity();
             }
         } else {
@@ -201,6 +202,15 @@ impl Server {
         let mv = p.vel;
         p.pos = [p.pos[0] + mv[0], p.pos[1] + mv[1], p.pos[2] + mv[2]];
         self.proj_blocks_effects(p);
+        // A portal entered by this step takes it at once, before the hit.
+        if self.entity_inside_portal_now(p.id) {
+            p.bullet = Some(st);
+            self.proj_portal_tick(p);
+            if p.removed {
+                return;
+            }
+            st = p.bullet.take().unwrap_or_default();
+        }
         if !matches!(hit, Hit::Miss(_)) && !p.removed {
             // Put back in place during the impact: the momentum deflection reads the known velocity.
             p.bullet = Some(st);
@@ -245,33 +255,43 @@ impl Server {
     }
 
     /// 4 damage (mob projectile) then levitation 200 ticks.
-    pub(crate) fn shulker_bullet_hit(&mut self, p: &Proj, t: Ent, owner: Option<Ent>) {
+    pub(crate) fn shulker_bullet_hit(&mut self, p: &mut Proj, t: Ent, owner: Option<Ent>) {
         // Direct source = the bullet (the shulker hit teleports or duplicates).
         self.mobs.end.direct = Some("minecraft:shulker_bullet");
         let ok = self.proj_damage(t, "minecraft:mob_projectile", 4.0, owner, (-p.vel[0], -p.vel[2]));
         self.mobs.end.direct = None;
         if ok {
             // G5-F02d, G5-F04: thorns of the struck player or mob, before the levitation.
-            self.post_attack_by(t, owner, "minecraft:mob_projectile");
+            self.post_attack_by(t, owner, "minecraft:mob_projectile", Some(p));
         }
         // A part of the dragon is not living (no effect).
         if ok && self.target_kind(t) != Some(super::super::species::Kind::EnderDragon) {
-            self.give_ent_effect(t, Inst::new("minecraft:levitation", 200, 0), 1.0);
+            self.give_ent_effect(t, Inst::new("minecraft:levitation", 200, 0), 1.0, Some(self.effect_source(p)));
         }
     }
 
-    /// Bullet hit (player hit, arrow, explosion): sound, 15 particles, destroyed; true if
-    /// `id` was a living bullet.
+    /// Bullet hit (player hit, arrow, explosion): true if `id` was a living bullet, broken.
     pub(crate) fn bullet_destroy(&mut self, id: i32) -> bool {
-        let Some(p) = self.proj.list.iter_mut().find(|p| p.id == id && !p.removed && p.kind == PKind::ShulkerBullet)
-        else {
-            return false;
-        };
-        p.removed = true;
-        let pos = p.pos;
-        self.world_sound("minecraft:entity.shulker_bullet.hurt", 5, pos, 1.0, 1.0);
-        self.particles("minecraft:crit", pos, [0.2, 0.2, 0.2], 0.0, 15);
+        let living = |p: &Proj| p.id == id && !p.removed && p.kind == PKind::ShulkerBullet;
+        let Some(i) = self.proj.list.iter().position(living) else { return false };
+        self.with_projectile_out_of_slot(i, Server::bullet_break);
         true
+    }
+
+    /// Any damage breaks the bullet `p` (out of its slot): sound, 15 particles.
+    pub(crate) fn bullet_break(&mut self, p: &mut Proj) {
+        if !p.kept.silent {
+            self.world_sound("minecraft:entity.shulker_bullet.hurt", 5, p.pos, 1.0, 1.0);
+        }
+        self.particles("minecraft:crit", p.pos, [0.2, 0.2, 0.2], 0.0, 15);
+        self.bullet_gone(p);
+    }
+
+    /// The bullet `p` disappears, broken or after its impact: an event the sculk sensors hear.
+    pub(crate) fn bullet_gone(&mut self, p: &mut Proj) {
+        p.removed = true;
+        let src = Src::Projectile(self.proj_owner(p));
+        self.game_event_src("minecraft:entity_damage", p.pos, Some(src), None);
     }
 
     /// Player hit on a bullet; true if it was a bullet.

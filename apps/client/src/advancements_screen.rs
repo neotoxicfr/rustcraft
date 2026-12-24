@@ -9,11 +9,13 @@ use crate::advancements::{Advancements, Frame, Progress};
 use crate::gui::{Blend, Gui};
 use crate::hud::HotbarItems;
 use crate::kept_text::Kept;
-use crate::screens::{Cached, refresh};
+use crate::screens::{Cached, refresh_fake};
 use crate::widgets::{self, Event, Panel, Widget, chars, tr};
 
+mod narration;
+
 #[cfg(test)]
-mod equivalence_tests;
+pub(crate) mod equivalence_tests;
 
 const DONE: u32 = 1;
 /// Inside of the window.
@@ -50,16 +52,6 @@ impl AdvancementOpts {
 pub enum Action {
     /// Back to the parent screen (pause menu) or to the game.
     Back,
-}
-
-/// Requested cursor shape.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Cursor {
-    Default,
-    Hand,
-    Move,
-    MoveH,
-    MoveV,
 }
 
 /// Tooltip of a node, laid out for one language and one set of fonts.
@@ -288,7 +280,7 @@ pub struct AdvancementsScreen {
     tabs: Vec<Tab>,
     selected: Option<usize>,
     generation: u64,
-    panel: Panel,
+    pub(crate) panel: Panel,
     size: (i32, i32),
     /// Opened from the pause menu.
     pub parent: bool,
@@ -299,6 +291,9 @@ pub struct AdvancementsScreen {
     fade: f32,
     /// Drag: left button held, armed, last position.
     drag: Option<(bool, (f32, f32))>,
+    /// Another screen took its place: like in the game, it no longer follows the advancements once it
+    /// is back, and a click on a tab only tells the server.
+    covered: bool,
     /// Backgrounds written into the atlas slots.
     slots: Vec<BackgroundSlot>,
     /// Font identity of the interface whose atlas the slots were written in.
@@ -306,7 +301,6 @@ pub struct AdvancementsScreen {
     /// "Advancements" title of the screen.
     screen_title: Kept<Vec<StyledChar>>,
     opts: AdvancementOpts,
-    pub cursor: Cursor,
     pub clicks: u32,
 }
 
@@ -332,8 +326,8 @@ impl AdvancementsScreen {
             hovered: None,
             fade: 0.0,
             drag: None,
+            covered: false,
             slots: vec![BackgroundSlot::Empty; rc_assets::gui::ADV_BG_SLOTS],
-            cursor: Cursor::Default,
             clicks: 0,
         };
         adv.reset_seen = false;
@@ -452,6 +446,9 @@ impl AdvancementsScreen {
 
     /// Model tracking: rebuild after an update, tab imposed by the server.
     fn sync(&mut self, adv: &mut Advancements) {
+        if self.covered {
+            return;
+        }
         if self.generation != adv.generation {
             self.rebuild(adv);
         }
@@ -497,11 +494,20 @@ impl AdvancementsScreen {
     }
 
     fn select(&mut self, i: usize, adv: &mut Advancements) {
-        self.selected = Some(i);
-        self.hovered = None;
+        if !self.covered {
+            self.selected = Some(i);
+            self.hovered = None;
+        }
         let root = self.tabs[i].root.clone();
         self.outgoing.push(Some(root.clone()));
         adv.selected_tab = Some(root);
+    }
+
+    /// Another screen takes its place: "screen closed" sent, and sent again when it closes for good.
+    pub fn cover(&mut self) {
+        self.covered = true;
+        self.outgoing.push(None);
+        self.drag = None;
     }
 
     pub fn press(&mut self, gui: &Gui, adv: &mut Advancements, m: (f32, f32), button: u8) -> Option<Action> {
@@ -656,13 +662,12 @@ impl AdvancementsScreen {
         // Icon renders (tabs, nodes of the selected tab).
         if let Some(m) = gui.items.as_ref().map(|a| &a.models) {
             for t in &mut self.tabs {
-                refresh(&mut t.icon_cache, &t.icon, it, m, 0);
+                refresh_fake(&mut t.icon_cache, &t.icon, it, m);
             }
             if let Some(t) = self.selected.and_then(|i| self.tabs.get_mut(i)) {
-                // Every shown node, in the window or not: evaluating a clock or compass icon
-                // moves its needle, which must not stand still while the node is scrolled out.
+                // Every shown node, in the window or not: ready when it is scrolled in.
                 for n in t.nodes.iter_mut().filter(|n| n.shown(kept)) {
-                    refresh(&mut n.cache, &n.icon, it, m, 0);
+                    refresh_fake(&mut n.cache, &n.icon, it, m);
                 }
             }
         }
@@ -720,24 +725,23 @@ impl AdvancementsScreen {
                 node_tooltip(gui, q, &mut t.nodes[k], (ix, iy), scroll, g, w);
             }
         }
-        self.cursor = if self.drag.is_some_and(|d| d.0) {
-            match self.selected.and_then(|i| self.tabs.get(i)) {
-                Some(t) if t.max.0 - t.min.0 > IW && t.max.1 - t.min.1 > IH => Cursor::Move,
-                Some(t) if t.max.0 - t.min.0 > IW => Cursor::MoveH,
-                Some(t) if t.max.1 - t.min.1 > IH => Cursor::MoveV,
-                _ => Cursor::Move,
-            }
-        } else {
-            Cursor::Default
-        };
         if let Some(m) = mouse
-            && let Some(i) = self.tab_at(gui, m)
+            && let Some(i) = self.tab_at(gui, (m.0.floor(), m.1.floor()))
         {
             let TabPlace { pos: (x, y), size: (tw, th), .. } = tab_place(i);
             let tip = self.tabs[i].title_text(gui, kept);
             widgets::draw_tooltip(gui, q, std::slice::from_ref(tip), (g + x, hh + y, tw, th), Some(m));
-            if self.selected != Some(i) && self.cursor == Cursor::Default {
-                self.cursor = Cursor::Hand;
+            widgets::button_cursor(self.selected != Some(i), true);
+        }
+        // Dragging: the directions the content can go in, whatever is under the mouse.
+        if self.drag.is_some_and(|d| d.0)
+            && let Some(t) = self.selected.and_then(|i| self.tabs.get(i))
+        {
+            match (t.max.0 - t.min.0 > IW, t.max.1 - t.min.1 > IH) {
+                (true, true) => widgets::request_cursor(widgets::Cursor::ResizeAll),
+                (true, false) => widgets::request_cursor(widgets::Cursor::ResizeEw),
+                (false, true) => widgets::request_cursor(widgets::Cursor::ResizeNs),
+                (false, false) => {}
             }
         }
         let _ = h;
@@ -771,7 +775,7 @@ fn draw_tab_background(gui: &mut Gui, slot: usize, (ix, iy): (i32, i32), scroll:
     let f = |v: i32| v as f32;
     let (ox, oy) = (scroll.0 % 16, scroll.1 % 16);
     let sprite = background_sprite(slot);
-    if tiled {
+    if tiled && !gui.records_game_faces() {
         gui.sprite_tiled(sprite, f(ix), f(iy), f(ix + IW), f(iy + IH), 16.0, 16.0, f(-ox), f(-oy));
         return;
     }
@@ -1088,6 +1092,10 @@ fn split2(s: &str) -> [String; 2] {
     let (a, b) = s.split_once('/').unwrap_or((s, ""));
     [a.to_owned(), b.to_owned()]
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/advancements_screen.rs"]
+mod tests_ecarts_m30;
 
 #[cfg(test)]
 mod tests {

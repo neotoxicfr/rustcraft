@@ -12,6 +12,11 @@ use winit::keyboard::{KeyCode, ModifiersState};
 
 use crate::gui::Gui;
 
+mod narration;
+mod tabs;
+pub(crate) use narration::{Extra, Say, text_of};
+pub(crate) use tabs::{TABS, TabFocus};
+
 /// Interface click sound ("ui" category, volume 0.25, unpositioned).
 pub const CLICK_SOUND: &str = "minecraft:ui.button.click";
 
@@ -74,6 +79,23 @@ thread_local! {
     static TITLE_CHARS: std::cell::RefCell<Vec<StyledChar>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// Double clicks of a screen: less than 250 ms after the last click the screen took, of the same
+/// button. Neither the place of the clicks nor what they fell on counts; a click nothing took is not
+/// remembered.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct ClickTimer(Option<(Instant, u8)>);
+
+impl ClickTimer {
+    pub(crate) fn double(self, now: Instant, button: u8) -> bool {
+        self.0.is_some_and(|(t, b)| b == button && now.saturating_duration_since(t).as_millis() < 250)
+    }
+
+    /// The screen took the click of `button` made at `now`.
+    pub(crate) fn accept(&mut self, now: Instant, button: u8) {
+        self.0 = Some((now, button));
+    }
+}
+
 /// Text of a field, its colours, and the styled characters built from both.
 type StyledText = (Vec<char>, Option<Vec<u32>>, Vec<StyledChar>);
 
@@ -84,8 +106,11 @@ pub struct TextField {
     pub cursor: usize,
     /// Other end of the selection (= cursor if none).
     pub anchor: usize,
-    /// First visible character.
-    pub offset: usize,
+    /// First visible character, kept from one draw to the next ([`scroll_to`]).
+    offset: std::cell::Cell<usize>,
+    /// Places given to the caret and to the anchor since the last draw, in order: each one scrolls
+    /// the field, at the next draw, where the widths of the characters are known.
+    pending_scroll: std::cell::RefCell<Vec<usize>>,
     pub max_len: usize,
     pub hint: Vec<StyledChar>,
     pub editable: bool,
@@ -124,7 +149,8 @@ impl TextField {
             text: Vec::new(),
             cursor: 0,
             anchor: 0,
-            offset: 0,
+            offset: Default::default(),
+            pending_scroll: Default::default(),
             max_len: 32,
             hint,
             editable: true,
@@ -151,10 +177,10 @@ impl TextField {
         (d.0 + d.2.iter().take_while(|&&w| w <= room).count()).min(self.text.len())
     }
 
-    /// Click in the field (`dx` from the left edge of the frame): cursor placed, Shift extends the
-    /// selection, double click selects the word.
-    fn click(&mut self, dx: i32, inner: i32, shift: bool, double: bool) {
-        let k = self.index_at(dx, inner);
+    /// Click in the field (`dx` from the left edge of the frame, `w` wide): cursor placed, Shift
+    /// extends the selection, double click selects the word.
+    pub(crate) fn click(&mut self, dx: i32, w: i32, shift: bool, double: bool) {
+        let k = self.index_at(dx, inner_width(self, w));
         if double {
             let (a, b) = (word_pos(&self.text, k, -1), word_pos(&self.text, k, 1));
             self.move_to(a, false);
@@ -162,6 +188,35 @@ impl TextField {
         } else {
             self.move_to(k, shift);
         }
+    }
+
+    /// Mouse moved with the button held since a click in the field: the cursor follows it, even out
+    /// of the frame, the other end of the selection stays.
+    pub(crate) fn drag(&mut self, dx: i32, w: i32) {
+        self.move_to(self.index_at(dx, inner_width(self, w)), true);
+    }
+
+    /// Part displayed at the last draw, without a draw: first character, abscissa of the text from
+    /// the edge of the frame, cumulated widths.
+    #[cfg(test)]
+    pub(crate) fn drawn_as(&self, first: usize, dx: i32, widths: Vec<f32>) {
+        *self.drawn.borrow_mut() = (first, dx, widths);
+    }
+
+    /// The caret or the anchor is placed on `pos`: the next draw scrolls there.
+    fn scroll(&mut self, pos: usize) {
+        self.pending_scroll.get_mut().push(pos);
+    }
+
+    /// First visible character once the places given since the last draw are taken into account;
+    /// `all`: the styled characters of the whole text, `inner`: the useful width.
+    fn scrolled(&self, m: &dyn rc_text::Metrics, all: &[StyledChar], inner: i32) -> usize {
+        let mut start = self.offset.get().min(all.len());
+        for pos in self.pending_scroll.borrow_mut().drain(..) {
+            scroll_to(all.len(), |i| advance(m, &all[i]), &mut start, pos.min(all.len()), inner);
+        }
+        self.offset.set(start);
+        start
     }
 
     pub fn value(&self) -> String {
@@ -188,9 +243,39 @@ impl TextField {
     pub(crate) fn set_value(&mut self, s: &str) {
         let mut t: Vec<char> = s.chars().collect();
         crate::book::truncate_u16(&mut t, self.max_len);
-        self.cursor = t.len();
-        self.anchor = self.cursor;
-        self.text = t;
+        let n = t.len();
+        self.replace(t, n);
+    }
+
+    /// Text replaced as given, cursor at `cursor`, nothing selected.
+    pub(crate) fn replace(&mut self, text: Vec<char>, cursor: usize) {
+        self.text = text;
+        self.pending_scroll.get_mut().clear();
+        self.scroll(self.text.len());
+        self.move_to(self.text.len(), false);
+        if cursor < self.text.len() {
+            self.move_to(cursor, false);
+        }
+    }
+
+    /// The screen made its field again with the text of the old one: its end shown, cursor there.
+    pub(crate) fn made_again(&mut self) {
+        self.offset.set(0);
+        let text = std::mem::take(&mut self.text);
+        let end = text.len();
+        self.replace(text, end);
+    }
+
+    /// First character shown at the next draw in `inner` px, 6 px a character.
+    #[cfg(test)]
+    pub(crate) fn first_shown(&self, inner: i32) -> usize {
+        struct Six;
+        impl rc_text::Metrics for Six {
+            fn advance(&self, _: &str, _: char) -> (f32, f32) {
+                (6.0, 1.0)
+            }
+        }
+        self.scrolled(&Six, &chars(&self.value()), inner)
     }
 
     /// Input like the game: `§`, characters below space and DEL removed; length counted
@@ -206,7 +291,7 @@ impl TextField {
             self.text.insert(self.cursor, c);
             self.cursor += 1;
         }
-        self.anchor = self.cursor;
+        self.move_to(self.cursor, false);
     }
 
     /// Start of the word before / after `from` (Ctrl + arrows, Ctrl + delete).
@@ -214,11 +299,21 @@ impl TextField {
         word_pos(&self.text, from, dir)
     }
 
-    fn move_to(&mut self, to: usize, extend: bool) {
+    pub(crate) fn move_to(&mut self, to: usize, extend: bool) {
         self.cursor = to.min(self.text.len());
+        self.scroll(self.cursor);
         if !extend {
             self.anchor = self.cursor;
+            self.scroll(self.cursor);
         }
+    }
+
+    /// Everything selected from the end of the text: the anchor, placed last, scrolls the field back
+    /// to its start.
+    pub(crate) fn select_all(&mut self) {
+        self.move_to(self.text.len(), false);
+        self.anchor = 0;
+        self.scroll(0);
     }
 
     /// Key with focus; true if the text changed.
@@ -231,7 +326,9 @@ impl TextField {
         let mut used = true;
         match k {
             KeyCode::Backspace | KeyCode::Delete if self.editable => {
-                if !self.delete_selection() {
+                if self.delete_selection() {
+                    self.move_to(self.cursor, false);
+                } else {
                     let dir = if k == KeyCode::Backspace { -1 } else { 1 };
                     let to = if ctrl {
                         self.word(self.cursor, dir)
@@ -241,9 +338,11 @@ impl TextField {
                         (self.cursor + 1).min(n)
                     };
                     let (a, b) = (to.min(self.cursor), to.max(self.cursor));
-                    self.text.drain(a..b);
-                    self.cursor = a;
-                    self.anchor = a;
+                    if a != b {
+                        self.text.drain(a..b);
+                        self.scroll(a);
+                        self.move_to(a, false);
+                    }
                 }
             }
             KeyCode::Home => self.move_to(0, shift),
@@ -256,15 +355,13 @@ impl TextField {
                 let to = if ctrl { self.word(self.cursor, 1) } else { self.cursor + 1 };
                 self.move_to(to, shift);
             }
-            KeyCode::KeyA if shortcut => {
-                self.anchor = 0;
-                self.cursor = n;
-            }
+            KeyCode::KeyA if shortcut => self.select_all(),
             KeyCode::KeyC | KeyCode::KeyX if shortcut => {
                 let (a, b) = self.selection();
                 set_clipboard(self.text[a..b].iter().collect());
                 if k == KeyCode::KeyX && self.editable {
                     self.delete_selection();
+                    self.move_to(self.cursor, false);
                 }
             }
             KeyCode::KeyV if shortcut && self.editable => self.insert(&clipboard()),
@@ -295,6 +392,35 @@ pub(crate) fn word_pos(text: &[char], from: usize, dir: i32) -> usize {
         }
     }
     i
+}
+
+/// Horizontal scrolling of a field of `n` characters, `inner` pixels wide, when its caret or its
+/// anchor is placed on `pos`, like the game: a place on the first visible character `start` brings
+/// back a whole page (as many characters as there are, at the END of the text, that fit), one past
+/// the last visible character moves the view by as many characters as are missing (characters, not
+/// pixels: with a wide one the caret can stay out of view), one before the view starts it there.
+/// `width(i)`: advance of character `i`.
+pub(crate) fn scroll_to(n: usize, width: impl Fn(usize) -> f32, start: &mut usize, pos: usize, inner: i32) {
+    let fitting = |chars: &mut dyn Iterator<Item = usize>| {
+        let mut acc = 0.0f32;
+        chars
+            .take_while(|&i| {
+                acc += width(i);
+                acc <= inner as f32
+            })
+            .count()
+    };
+    *start = (*start).min(n);
+    let last = *start + fitting(&mut (*start..n));
+    if pos == *start {
+        *start = start.saturating_sub(fitting(&mut (0..n).rev()));
+    }
+    if pos > last {
+        *start += pos - last;
+    } else if pos <= *start {
+        *start = pos;
+    }
+    *start = (*start).min(n);
 }
 
 /// Advance of a styled character (bold included), like the measurement of text widths.
@@ -435,6 +561,58 @@ pub(crate) fn clipboard() -> String {
     }
 }
 
+/// Keys that make the keyboard the last input: Tab and the arrows.
+pub(crate) fn keyboard_input(k: KeyCode) -> bool {
+    use KeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Tab};
+    matches!(k, Tab | ArrowUp | ArrowDown | ArrowLeft | ArrowRight)
+}
+
+/// Scroll bar 6 wide of an area: left edge of the bar, top and height of the area, height of its
+/// content.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bar {
+    pub x: i32,
+    pub y: i32,
+    pub h: i32,
+    pub content: i32,
+}
+
+impl Bar {
+    fn max_scroll(&self) -> i32 {
+        (self.content - self.h).max(0)
+    }
+
+    /// Handle height: proportional, at least 32, at most the height − 8 (that bound wins).
+    pub fn handle(&self) -> i32 {
+        (((self.h * self.h) as f32 / self.content as f32) as i32).max(32).min(self.h - 8)
+    }
+
+    /// Mouse on the bar (both horizontal bounds included), when there is something to scroll.
+    pub fn over(&self, m: (f32, f32)) -> bool {
+        let (x, y) = (self.x as f32, self.y as f32);
+        self.max_scroll() > 0 && m.0 >= x && m.0 <= x + 6.0 && m.1 >= y && m.1 < y + self.h as f32
+    }
+
+    /// Shape of the mouse over the bar, `held` or not: its whole pixels count, as in the game.
+    pub fn cursor(&self, mouse: Option<(f32, f32)>, held: bool) {
+        bar_cursor(mouse.is_some_and(|m| self.over((m.0.floor(), m.1))), true, held);
+    }
+
+    /// Scroll once the mouse holding the bar went from `last` to `my`: above the area the top, below
+    /// it the end, otherwise the motion scaled by the ratio of the content to the free height.
+    pub fn dragged(&self, scroll: f64, last: f32, my: f32) -> f64 {
+        let max = f64::from(self.max_scroll());
+        if my < self.y as f32 {
+            0.0
+        } else if my > (self.y + self.h) as f32 {
+            max
+        } else {
+            let k = (max.max(1.0) / f64::from(self.h - self.handle())).max(1.0);
+            (scroll + f64::from(my - last) * k).clamp(0.0, max)
+        }
+    }
+}
+
 /// Read-only text in a frame (warnings): lines of 9 with a padding of 4, scrolled by the wheel
 /// (9 a notch), the vertical arrows with focus and its bar, drawn outside the frame on the right.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -465,9 +643,13 @@ impl TextArea {
         self.scroll = s.clamp(0.0, self.max_scroll(h));
     }
 
-    /// Handle height: proportional, at least 32, at most the height − 8 (that bound wins).
+    /// Its scroll bar, on the right of the frame.
+    fn bar(&self, (x, y, w, h): (i32, i32, i32, i32)) -> Bar {
+        Bar { x: x + w, y, h, content: self.content() }
+    }
+
     fn bar_height(&self, h: i32) -> i32 {
-        (((h * h) as f32 / self.content() as f32) as i32).max(32).min(h - 8)
+        self.bar((0, 0, 0, h)).handle()
     }
 
     /// Handle top (whole steps of the scroll).
@@ -476,25 +658,11 @@ impl TextArea {
         if max == 0 { y } else { (self.scroll as i32 * (h - self.bar_height(h)) / max + y).max(y) }
     }
 
-    /// Mouse on the bar (right of the frame, both horizontal bounds included).
-    fn over_bar(&self, (x, y, w, h): (i32, i32, i32, i32), m: (f32, f32)) -> bool {
-        let bx = (x + w) as f32;
-        m.0 >= bx && m.0 <= bx + 6.0 && m.1 >= y as f32 && m.1 < (y + h) as f32
-    }
-
-    /// Bar held: above the frame to the top, below it to the end, otherwise the motion scaled
-    /// by the ratio of the content to the free height. A motion without the bar held does nothing.
-    fn drag(&mut self, (_, y, _, h): (i32, i32, i32, i32), my: f32) {
+    /// A motion without the bar held does nothing.
+    fn drag(&mut self, r: (i32, i32, i32, i32), my: f32) {
         let Some(last) = self.grab else { return };
         self.grab = Some(my);
-        if my < y as f32 {
-            self.set_scroll(0.0, h);
-        } else if my > (y + h) as f32 {
-            self.set_scroll(self.max_scroll(h), h);
-        } else {
-            let k = (self.max_scroll(h).max(1.0) / f64::from(h - self.bar_height(h))).max(1.0);
-            self.set_scroll(self.scroll + f64::from(my - last) * k, h);
-        }
+        self.scroll = self.bar(r).dragged(self.scroll, last, my);
     }
 }
 
@@ -525,6 +693,15 @@ pub enum Kind {
         lines: Vec<Vec<StyledChar>>,
     },
     Field(Box<TextField>),
+    /// Something the screen draws itself (text, item, multi-line input of a server dialog) that takes
+    /// the focus and the clicks: [`Event::Press`] on a click, with a sound if `sound`, and on Enter or
+    /// Space, always silent. `outline`: white frame of 1 px with the focus; `extra`: pixels on the
+    /// right that answer the mouse too (scroll bar). The screen chooses the shape of the cursor.
+    Area {
+        sound: bool,
+        outline: bool,
+        extra: i32,
+    },
     /// Section title (bold underlined, focusable).
     Title,
     /// Simple text, not focusable: colour, centred.
@@ -542,8 +719,11 @@ pub struct Widget {
     pub w: i32,
     pub h: i32,
     pub msg: Vec<StyledChar>,
-    /// Tooltip lines (already cut at 170).
+    /// Tooltip lines (already cut at 170), and its text in one piece for the narrator.
     pub tooltip: Vec<Vec<StyledChar>>,
+    pub(crate) tip: String,
+    /// What the narrator reads besides the rule of its kind.
+    pub(crate) say: Option<Box<Say>>,
     pub active: bool,
     pub visible: bool,
     /// Drawn by the panel. False keeps a visible widget focusable and clickable without drawing
@@ -553,6 +733,8 @@ pub struct Widget {
     pub kind: Kind,
     /// In the scrolling list: `y` in content coordinates.
     pub in_list: bool,
+    /// Seconds the mouse or the focus stays on it before its tooltip shows.
+    pub tooltip_delay: f64,
 }
 
 impl Widget {
@@ -565,12 +747,15 @@ impl Widget {
             h,
             msg,
             tooltip: Vec::new(),
+            tip: String::new(),
+            say: None,
             active: true,
             visible: true,
             drawn: true,
             alpha: 1.0,
             kind,
             in_list: false,
+            tooltip_delay: 0.0,
         }
     }
 
@@ -610,7 +795,13 @@ impl Widget {
     }
 
     pub fn set_tooltip(&mut self, gui: &dyn rc_text::Metrics, text: &str) {
-        self.tooltip = if text.is_empty() { Vec::new() } else { rc_text::wrap(gui, &chars(text), 170.0) };
+        self.set_tooltip_chars(gui, &chars(text));
+    }
+
+    /// [`Self::set_tooltip`] with a styled text.
+    pub(crate) fn set_tooltip_chars(&mut self, gui: &dyn rc_text::Metrics, text: &[StyledChar]) {
+        self.tooltip = if text.is_empty() { Vec::new() } else { rc_text::wrap(gui, text, 170.0) };
+        self.tip = text.iter().map(|c| c.c).collect();
     }
 
     /// Lines of the tooltip displayed on hover or focus: the one given by the screen only.
@@ -656,15 +847,25 @@ pub struct List {
     pub inworld: bool,
     /// Entries drawn by the screen (`Panel::draw_with`): neither label nor selection here.
     pub custom_rows: bool,
+    /// The arrows outline an entry without choosing it (`Event::Highlight`).
+    pub arrows_only_highlight: bool,
     /// The list has focus (entry clicked or chosen with the arrows, no component focused):
     /// outline of the chosen entry white instead of grey.
     pub focused: bool,
     /// List background and separators drawn (false for the statistics lists).
     pub background: bool,
     pub separators: bool,
+    /// Pixels hidden at the top of the area (social interactions).
+    pub clip_top: i32,
     /// How far a row reaches above and below its components. `None`: scrolling pane without rows
     /// (dialogs), whose components all keep their tooltip on focus, in view or not, like the game.
     pub row_margin: Option<(i32, i32)>,
+    /// `Some(margin)`: a component that takes the focus scrolls the list only when the keyboard gave
+    /// it and it sticks out, to `margin` px beyond its edge (dialogs). `None`: always, 2 px.
+    pub keyboard_reveal: Option<i32>,
+    /// Rows of components for the narrator, top and height in the content (empty: found from the
+    /// components).
+    pub(crate) rows: Vec<(i32, i32)>,
 }
 
 impl List {
@@ -682,10 +883,14 @@ impl List {
             selected: None,
             inworld: true,
             custom_rows: false,
+            arrows_only_highlight: false,
             focused: false,
             background: true,
             separators: true,
+            clip_top: 0,
             row_margin: Some((0, 0)),
+            keyboard_reveal: None,
+            rows: Vec::new(),
         }
     }
 
@@ -693,6 +898,13 @@ impl List {
     pub fn entry_rect(&self, i: usize) -> Option<(i32, i32, i32, i32)> {
         let e = self.entries.get(i)?;
         Some((self.row_left(), self.screen_y(2 + e.top), self.row_width, e.h))
+    }
+
+    /// The mouse is on the titles written in the first `h` pixels of the list, above its entries.
+    pub(crate) fn over_titles(&self, m: (f32, f32), h: i32) -> bool {
+        let inside = |v: f32, from: i32, size: i32| (from as f32..(from + size) as f32).contains(&v);
+        let top = self.screen_y(2);
+        inside(m.1, self.y, self.h) && inside(m.1, top, h) && inside(m.0, self.row_left(), self.row_width)
     }
 
     /// Entry under the mouse (full rectangle of the row).
@@ -729,6 +941,14 @@ impl List {
         self.y - self.scroll.floor() as i32 + y
     }
 
+    /// Chooses an entry with the keyboard and brings it into view.
+    pub(crate) fn select(&mut self, i: usize) {
+        let Some(e) = self.entries.get(i) else { return };
+        let (top, bottom) = (2 + e.top, 2 + e.top + e.h);
+        self.selected = Some(i);
+        self.reveal(top, bottom);
+    }
+
     /// Brings `[top, bottom]` (content) into the visible area, margin 2.
     fn reveal(&mut self, top: i32, bottom: i32) {
         let (vt, vb) = (self.scroll as i32, self.scroll as i32 + self.h);
@@ -739,8 +959,19 @@ impl List {
         }
     }
 
+    /// The keyboard gave the focus to a component at `[top, bottom]` (content): scrolls it into
+    /// view if it sticks out, to `margin` px beyond it.
+    fn reveal_past(&mut self, top: i32, bottom: i32, margin: i32) {
+        let (above, below) = (self.screen_y(top) - self.y, self.screen_y(bottom) - (self.y + self.h));
+        if above < 0 {
+            self.set_scroll(self.scroll + f64::from(above - margin));
+        } else if below > 0 {
+            self.set_scroll(self.scroll + f64::from(below + margin));
+        }
+    }
+
     /// Entry under the mouse (useful area: entry shrunk by 2).
-    fn entry_at(&self, m: (f32, f32)) -> Option<usize> {
+    pub(crate) fn entry_at(&self, m: (f32, f32)) -> Option<usize> {
         if !self.contains(m) {
             return None;
         }
@@ -772,6 +1003,8 @@ pub enum Event {
     /// List entry chosen (click), and validated (double click or validation).
     Select(usize),
     Activate(usize),
+    /// List entry reached with the arrows, in a list where they do not choose it.
+    Highlight(usize),
 }
 
 /// Components of a screen, focus, list and tooltip.
@@ -781,6 +1014,8 @@ pub struct Panel {
     pub list: Option<List>,
     pub focus: Option<usize>,
     hover: Option<usize>,
+    /// Row of the list under the mouse at the last draw.
+    hover_row: Option<usize>,
     /// Slider held by the mouse.
     dragging: Option<usize>,
     bar_drag: bool,
@@ -791,10 +1026,11 @@ pub struct Panel {
     last_select: Option<(Instant, usize)>,
     /// Screen size at the last draw (starting edge of the arrows without focus).
     pub screen: (i32, i32),
-    /// Last left click (double click: under 250 ms, wherever it is on the screen).
-    last_click: Option<Instant>,
+    pub(crate) last_click: ClickTimer,
     /// Text field held by the mouse (the selection follows the drag).
     drag_field: Option<usize>,
+    /// Component asking for its tooltip, and since when (`Widget::tooltip_delay`).
+    tooltip_since: Option<(u32, f64)>,
 }
 
 impl Panel {
@@ -810,6 +1046,11 @@ impl Panel {
         self.widgets.iter_mut().find(|w| w.id == id)
     }
 
+    /// A text field has the focus and takes what is typed.
+    pub(crate) fn typing(&self) -> bool {
+        self.focus.and_then(|i| self.widgets.get(i)).is_some_and(|w| w.usable() && matches!(w.kind, Kind::Field(_)))
+    }
+
     /// Focus imposed by the screen (input field on opening).
     pub fn focus_widget(&mut self, id: u32) {
         let i = self.widgets.iter().position(|w| w.id == id);
@@ -822,6 +1063,16 @@ impl Panel {
         if keyboard {
             self.tab(false);
         }
+    }
+
+    /// The focus is taken off its component (screen left for another one).
+    pub(crate) fn clear_focus(&mut self) {
+        self.set_focus(None, false);
+    }
+
+    /// The component under the mouse became another one: its tooltip waits for its delay again.
+    pub(crate) fn restart_tooltip(&mut self) {
+        self.tooltip_since = None;
     }
 
     /// Screen rectangle of a component (list: scrolling applied).
@@ -842,7 +1093,11 @@ impl Panel {
         }
         let (x, y, ww, hh) = self.rect(w);
         // A text area also answers over its bar.
-        let ww = if matches!(w.kind, Kind::TextArea(_)) { ww + 6 } else { ww };
+        let ww = match w.kind {
+            Kind::TextArea(_) => ww + 6,
+            Kind::Area { extra, .. } => ww + extra,
+            _ => ww,
+        };
         let (x, y, ww, hh) = (x as f32, y as f32, ww as f32, hh as f32);
         m.0 >= x && m.0 < x + ww && m.1 >= y && m.1 < y + hh
     }
@@ -876,7 +1131,11 @@ impl Panel {
         if self.widgets[i].in_list {
             let (top, bottom) = (self.widgets[i].y, self.widgets[i].y + self.widgets[i].h);
             if let Some(l) = &mut self.list {
-                l.reveal(top, bottom);
+                match l.keyboard_reveal {
+                    None => l.reveal(top, bottom),
+                    Some(margin) if self.keyboard => l.reveal_past(top, bottom, margin),
+                    Some(_) => {}
+                }
             }
         }
     }
@@ -972,8 +1231,7 @@ impl Panel {
         {
             let (wx, ww) = (self.rect(&self.widgets[i]).0, self.widgets[i].w);
             if let Kind::Field(t) = &mut self.widgets[i].kind {
-                let k = t.index_at(m.0.floor() as i32 - wx, inner_width(t, ww));
-                t.move_to(k, true);
+                t.drag(m.0.floor() as i32 - wx, ww);
             }
         }
         for i in 0..self.widgets.len() {
@@ -1018,7 +1276,7 @@ impl Panel {
     }
 
     /// [`Self::press`] at the instant `now`, which decides a double click (the tests give it).
-    fn press_at(&mut self, m: (f32, f32), button: u8, shift: bool, now: Instant, out: &mut Vec<Event>) {
+    pub(crate) fn press_at(&mut self, m: (f32, f32), button: u8, shift: bool, now: Instant, out: &mut Vec<Event>) {
         self.keyboard = false;
         if button != 0 {
             return;
@@ -1053,8 +1311,8 @@ impl Panel {
             return;
         }
         self.set_focus(Some(i), true);
-        let double = self.last_click.is_some_and(|t| now.saturating_duration_since(t).as_millis() < 250);
-        self.last_click = Some(now);
+        let double = self.last_click.double(now, button);
+        self.last_click.accept(now, button);
         let (id, wx, ww) = (self.widgets[i].id, self.rect(&self.widgets[i]).0, self.widgets[i].w);
         let (wy, wh) = (self.rect(&self.widgets[i]).1, self.widgets[i].h);
         match &mut self.widgets[i].kind {
@@ -1078,15 +1336,19 @@ impl Panel {
             Kind::Field(t) => {
                 // Character under the mouse (real widths of the displayed glyphs), Shift extends the
                 // selection, double click selects the word; then the selection follows the drag.
-                t.click(m.0.floor() as i32 - wx, inner_width(t, ww), shift, double);
+                t.click(m.0.floor() as i32 - wx, ww, shift, double);
                 self.drag_field = Some(i);
             }
             // Focus without a sound; the bar is held only when there is something to scroll.
             Kind::TextArea(a) => {
                 let r = (wx, wy, ww, wh);
-                if a.max_scroll(wh) > 0.0 && a.over_bar(r, m) {
+                if a.bar(r).over(m) {
                     a.grab = Some(m.1);
                 }
+            }
+            Kind::Area { sound, .. } => {
+                self.clicks += u32::from(*sound);
+                out.push(Event::Press(id));
             }
             Kind::Title | Kind::Label { .. } => {}
         }
@@ -1134,8 +1396,7 @@ impl Panel {
     /// Only Tab and the arrows make the keyboard the last input: after any other key (a letter typed
     /// in a field, Enter, Shift), it is still what it was.
     pub(crate) fn note_key(&mut self, k: KeyCode) {
-        use KeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Tab};
-        self.keyboard |= matches!(k, Tab | ArrowUp | ArrowDown | ArrowLeft | ArrowRight);
+        self.keyboard |= keyboard_input(k);
     }
 
     /// Key pressed; returns false if it was not used (Escape, screen shortcuts).
@@ -1180,6 +1441,7 @@ impl Panel {
                             out.push(Event::Toggle(id, *checked));
                         }
                         Kind::Slider { adjusting, .. } => *adjusting = !*adjusting,
+                        Kind::Area { .. } => out.push(Event::Press(id)),
                         _ => {}
                     }
                 } else if let Some(e) = self.list.as_ref().and_then(|l| l.selected) {
@@ -1228,6 +1490,7 @@ impl Panel {
                     let n = l.entries.len();
                     let s = match l.selected {
                         Some(s) => (s as i32 + dir).clamp(0, n as i32 - 1) as usize,
+                        None if dir < 0 => n - 1,
                         None => 0,
                     };
                     l.selected = Some(s);
@@ -1235,7 +1498,7 @@ impl Panel {
                     let e = &l.entries[s];
                     let (top, bottom) = (2 + e.top, 2 + e.top + e.h);
                     l.reveal(top, bottom);
-                    out.push(Event::Select(s));
+                    out.push(if l.arrows_only_highlight { Event::Highlight(s) } else { Event::Select(s) });
                 } else {
                     self.arrow((0, dir));
                 }
@@ -1276,12 +1539,12 @@ impl Panel {
         time: f64,
         rows: &mut dyn FnMut(&mut Gui, &wgpu::Queue, &List),
     ) {
-        self.hover = mouse.and_then(|m| self.at(m));
+        self.hover_at(mouse);
         self.screen = (gui.width as i32, gui.height as i32);
         self.request_cursor(mouse);
         if let Some(l) = &self.list {
             draw_list_back(gui, q, l);
-            gui.set_clip(Some([l.x as f32, l.y as f32, (l.x + l.w) as f32, (l.y + l.h) as f32]));
+            gui.set_clip(Some([l.x as f32, (l.y + l.clip_top) as f32, (l.x + l.w) as f32, (l.y + l.h) as f32]));
             rows(gui, q, l);
             for i in 0..self.widgets.len() {
                 let w = &self.widgets[i];
@@ -1298,10 +1561,36 @@ impl Panel {
                 self.draw_widget(gui, q, i, time);
             }
         }
-        if let Some((i, by_mouse)) = self.tooltip_target(mouse) {
+        let target = self.tooltip_target(mouse);
+        if let (Some((i, by_mouse)), true) = (target, self.tooltip_due(target.map(|t| t.0), time)) {
             let w = &self.widgets[i];
             draw_tooltip(gui, q, w.shown_tooltip(), self.rect(w), mouse.filter(|_| by_mouse));
         }
+    }
+
+    /// What is under the mouse, found at each draw.
+    pub(crate) fn hover_at(&mut self, mouse: Option<(f32, f32)>) {
+        self.hover = mouse.and_then(|m| self.at(m));
+        self.hover_row = self
+            .list
+            .as_ref()
+            .zip(mouse)
+            .and_then(|(l, m)| l.entry_at(m).or_else(|| l.component_row_at(&self.widgets, m)));
+    }
+
+    /// The tooltip of component `i` (the one asking for it, if any) shows at `time` (seconds): asked
+    /// for as long as its delay.
+    fn tooltip_due(&mut self, i: Option<usize>, time: f64) -> bool {
+        let Some(w) = i.and_then(|i| self.widgets.get(i)) else {
+            self.tooltip_since = None;
+            return false;
+        };
+        let since = match self.tooltip_since {
+            Some((id, since)) if id == w.id => since,
+            _ => time,
+        };
+        self.tooltip_since = Some((w.id, since));
+        time - since >= w.tooltip_delay
     }
 
     /// Component whose tooltip is displayed, and whether the mouse places it: the focused one if the
@@ -1348,14 +1637,10 @@ impl Panel {
         let Some(i) = self.dragging.or(self.hover) else { return };
         let w = &self.widgets[i];
         let c = match &w.kind {
-            Kind::Label { .. } | Kind::Title => return,
+            Kind::Label { .. } | Kind::Title | Kind::Area { .. } => return,
             // Only its bar changes the cursor, when there is something to scroll.
             Kind::TextArea(a) => {
-                let r = self.rect(w);
-                if a.max_scroll(r.3) == 0.0 || !a.over_bar(r, m) {
-                    return;
-                }
-                if a.grab.is_some() { Cursor::ResizeNs } else { Cursor::Hand }
+                return a.bar(self.rect(w)).cursor(Some(m), a.grab.is_some());
             }
             _ if !w.active => Cursor::NotAllowed,
             Kind::Slider { .. } if self.dragging == Some(i) => Cursor::ResizeEw,
@@ -1478,6 +1763,15 @@ impl Panel {
                 }
                 gui.text(q, msg, cx as f32, (y + 4) as f32, tint, true, 0);
             }),
+            Kind::Area { outline, .. } => {
+                if *outline && focused {
+                    let (right, bottom) = (xf + wf, yf + hf);
+                    gui.fill(xf, yf, right, yf + 1.0, tint);
+                    gui.fill(xf, bottom - 1.0, right, bottom, tint);
+                    gui.fill(xf, yf + 1.0, xf + 1.0, bottom - 1.0, tint);
+                    gui.fill(right - 1.0, yf + 1.0, right, bottom - 1.0, tint);
+                }
+            }
             Kind::Label { color, centered } => {
                 let tx = if *centered { x + ww / 2 - gui.visual_width(&w.msg) / 2 } else { x };
                 gui.text(q, &w.msg, tx as f32, yf, *color, true, 0);
@@ -1569,13 +1863,16 @@ pub(crate) fn draw_field_blink(
     let color = if t.editable { t.text_color } else { t.uneditable_color };
     let mut drawn = t.drawn.borrow_mut();
     if t.text.is_empty() && !focused {
+        t.offset.set(0);
+        t.pending_scroll.borrow_mut().clear();
         (drawn.0, drawn.1) = (0, tx - x);
         drawn.2.clear();
         gui.text(q, &t.hint, tx as f32, ty as f32, hint_color(&t.hint, color), true, 0);
         return;
     }
-    // Visible part from the scrolling, brought back to keep the cursor visible. The styled
-    // characters are built again only when the text or its colours changed since the last draw.
+    // Visible part from the scrolling, which only a place given to the cursor or to the anchor
+    // changes. The styled characters are built again only when the text or its colours changed since
+    // the last draw.
     let mut styled = t.styled.borrow_mut();
     if styled.0 != t.text || styled.1 != t.colors {
         let (text, colors, all) = &mut *styled;
@@ -1590,10 +1887,7 @@ pub(crate) fn draw_field_blink(
     }
     let all = &styled.2;
     let width_of = |gui: &Gui, a: usize, b: usize| rc_text::width(gui, &all[a.min(all.len())..b.min(all.len())]);
-    let mut offset = t.offset.min(t.cursor);
-    while offset < t.cursor && width_of(gui, offset, t.cursor) > inner {
-        offset += 1;
-    }
+    let offset = t.scrolled(gui, all, inner);
     // End of the visible part: cumulated widths from `offset` in the same order as the
     // measurement of a text (width = rounded-up cumulation), a single pass; the next cumulation
     // (first character that overflows) is kept for the click.
@@ -1616,9 +1910,17 @@ pub(crate) fn draw_field_blink(
     let sh = t.shadow;
     gui.text_forward(q, shown, tx as f32, ty as f32, color, sh);
     // Cursor position like the game: one pixel after the text that precedes it (nothing if the
-    // visible part is empty), one less in insertion (cursor before the end, or full field).
+    // visible part is empty), one less in insertion (cursor before the end, or full field). Out of
+    // the visible part it is not drawn; the selection and the IME then take the start of the text or
+    // the whole width of the frame after it.
     let insert = t.cursor < all.len() || crate::book::u16_len(&t.text) >= t.max_len;
-    let cx = if end > offset { tx + cursor_w + 1 } else { tx } - insert as i32;
+    let on_screen = (offset..=end).contains(&t.cursor);
+    let cx = match on_screen {
+        true if end > offset => tx + cursor_w + 1 - insert as i32,
+        true => tx - insert as i32,
+        false if t.cursor > end => tx + w,
+        false => tx,
+    };
     if focused && t.editable {
         crate::ime::field_cursor(cx, ty, 10);
     }
@@ -1629,12 +1931,12 @@ pub(crate) fn draw_field_blink(
     }
     // Selection: inversion then addition of blue (blue text on white), from the cursor to one
     // pixel before the anchor, bounded by the right edge of the field.
-    if t.anchor != t.cursor {
+    if t.anchor.clamp(offset, end) != t.cursor {
         let hl_x = tx + anchor_w - 1;
         let (x0, x1) = (cx.min(x + w), hl_x.min(x + w));
         gui.text_highlight(x0.min(x1) as f32, (ty - 1) as f32, x0.max(x1) as f32, (ty + 10) as f32, t.invert_highlight);
     }
-    if focused && blink {
+    if focused && blink && on_screen {
         if insert {
             gui.fill(cx as f32, (ty - 1) as f32, (cx + 1) as f32, (ty + 10) as f32, color);
         } else {
@@ -1840,35 +2142,54 @@ pub fn centered(gui: &mut Gui, q: &wgpu::Queue, msg: &[StyledChar], cx: i32, y: 
 
 /// Mouse cursor shape requested by the interface during a frame (`allowCursorChanges`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[repr(u8)]
 pub enum Cursor {
     #[default]
-    Arrow = 0,
-    Hand = 1,
-    IBeam = 2,
-    NotAllowed = 3,
-    ResizeEw = 4,
-    ResizeNs = 5,
-    ResizeAll = 6,
+    Arrow,
+    Hand,
+    IBeam,
+    NotAllowed,
+    ResizeEw,
+    ResizeNs,
+    ResizeAll,
 }
 
-static CURSOR: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+thread_local! {
+    /// Shape wanted for the current frame, asked for and read on the drawing thread.
+    static CURSOR: std::cell::Cell<Cursor> = const { std::cell::Cell::new(Cursor::Arrow) };
+}
 
 /// Request of a cursor shape for the current frame (the last request wins).
 pub fn request_cursor(c: Cursor) {
-    CURSOR.store(c as u8, std::sync::atomic::Ordering::Relaxed);
+    CURSOR.set(c);
 }
 
 /// Shape requested since the last call (reset to the arrow).
 pub fn take_cursor() -> Cursor {
-    match CURSOR.swap(0, std::sync::atomic::Ordering::Relaxed) {
-        1 => Cursor::Hand,
-        2 => Cursor::IBeam,
-        3 => Cursor::NotAllowed,
-        4 => Cursor::ResizeEw,
-        5 => Cursor::ResizeNs,
-        6 => Cursor::ResizeAll,
-        _ => Cursor::Arrow,
+    CURSOR.take()
+}
+
+/// Shape over a button, or any other zone to click: nothing asked for when it is not `hovered`.
+pub fn button_cursor(hovered: bool, active: bool) {
+    if hovered {
+        request_cursor(if active { Cursor::Hand } else { Cursor::NotAllowed });
+    }
+}
+
+/// Shape over a text field.
+pub fn text_cursor(hovered: bool, editable: bool) {
+    if hovered {
+        request_cursor(if editable { Cursor::IBeam } else { Cursor::NotAllowed });
+    }
+}
+
+/// Shape over a scroll bar.
+pub fn bar_cursor(hovered: bool, can_scroll: bool, dragging: bool) {
+    if hovered {
+        request_cursor(match (can_scroll, dragging) {
+            (false, _) => Cursor::NotAllowed,
+            (true, true) => Cursor::ResizeNs,
+            (true, false) => Cursor::Hand,
+        });
     }
 }
 
@@ -2073,18 +2394,18 @@ mod tests {
         let mut ev = Vec::new();
         p.press((19.5, 15.0), 0, false, &mut ev);
         assert_eq!(field(&p), (2, 2));
-        p.last_click = None;
+        p.last_click = ClickTimer::default();
         p.press((14.0 + 20.0, 15.0), 0, true, &mut ev);
         assert_eq!(field(&p), (5, 2));
         p.release(&mut ev);
-        p.last_click = None;
+        p.last_click = ClickTimer::default();
         // Double click: the two presses 100 ms apart, instants given (never the real clock).
         let first = Instant::now();
         p.press_at((14.0 + 17.0, 15.0), 0, false, first, &mut ev);
         p.press_at((14.0 + 17.0, 15.0), 0, false, first + std::time::Duration::from_millis(100), &mut ev);
         assert_eq!(field(&p), (6, 3));
         p.release(&mut ev);
-        p.last_click = None;
+        p.last_click = ClickTimer::default();
         p.press((14.0, 15.0), 0, false, &mut ev);
         p.motion((14.0 + 31.0, 15.0), &mut ev);
         assert_eq!(field(&p), (7, 0));
@@ -2298,6 +2619,20 @@ mod tests {
         assert!(p.list.as_ref().unwrap().focused);
     }
 
+    /// List without a chosen entry: Up takes the last one, Down the first.
+    #[test]
+    fn arrows_enter_a_list_by_the_end_they_come_from() {
+        for (k, entry) in [(KeyCode::ArrowUp, 2), (KeyCode::ArrowDown, 0)] {
+            let mut p = Panel::new(Vec::new());
+            let mut l = List::new(0, 0, 200, 100, 100, 20);
+            l.entries = (0..3).map(|i| Entry { top: i * 20, h: 20, label: Vec::new() }).collect();
+            p.list = Some(l);
+            let mut ev = Vec::new();
+            p.key(k, ModifiersState::empty(), &mut ev);
+            assert_eq!(ev, vec![Event::Select(entry)]);
+        }
+    }
+
     /// Icon buttons: icon centred (20 × 20: 3 px from the edge, not 2); text and icon button
     /// (accessibility welcome): icon at 2 px from the right edge, text bounded before it; no
     /// tooltip without the one given by the screen.
@@ -2429,3 +2764,7 @@ mod tests {
         assert_eq!(p.clicks, 1);
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/widgets.rs"]
+mod tests_ecarts_m30;

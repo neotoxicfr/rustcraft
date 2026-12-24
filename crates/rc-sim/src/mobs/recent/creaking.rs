@@ -118,18 +118,28 @@ pub fn tear_down(s: &mut Server, m: &mut Mob) {
     m.removed = true;
 }
 
+/// The responsible for a hurt, noted as for any mob; the player who hurt it, if any, still in the
+/// game. The creaking takes the player who hit it for the one it deals with only while no player
+/// has activated it: the hit does not change its target.
+fn blame(s: &mut Server, m: &mut Mob, ty: &str, by: Option<Ent>) -> bool {
+    s.mob_blames(m, ty, by);
+    if by == Some(Ent::Player) && !m.rec.active {
+        s.bind_mob_to_installed_player(m);
+    }
+    s.credited_player(m).is_some()
+}
+
 /// Death attributed to the source, convulsion sound; then tears down.
 pub fn death_effects(s: &mut Server, m: &mut Mob, ty: &str, by: Option<Ent>) {
-    if by == Some(Ent::Player) {
-        m.last_hurt_by_player = 100;
-    }
+    blame(s, m, ty, by);
     s.mob_die(m, ty, by);
     s.make_sound(m, "minecraft:entity.creaking.twitch");
     m.rec.tearing_down = true;
     m.health = 0.0;
 }
 
-/// The overridden server-side damage computation: linked creaking, invulnerable; the heart suffers if a player hits.
+/// The overridden server-side damage computation: linked creaking, invulnerable; the heart
+/// suffers if a player is responsible.
 pub fn before_hurt(s: &mut Server, m: &mut Mob, ty: &str, by: Option<Ent>) -> Option<bool> {
     let home = m.rec.home?;
     if s.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
@@ -138,14 +148,12 @@ pub fn before_hurt(s: &mut Server, m: &mut Mob, ty: &str, by: Option<Ent>) -> Op
     if m.rec.invul_anim > 0 || m.dead || m.health <= 0.0 {
         return Some(false);
     }
-    // Living direct source or projectile, or responsible player.
-    let player = by == Some(Ent::Player);
+    // Living direct source or projectile, or responsible player: the author of the hit, the owner of
+    // the wolf that bites, or the player still remembered from an earlier hit.
+    let player = blame(s, m, ty, by);
     let direct_ok = by.is_some() || s.dmg_tag(ty, "minecraft:is_projectile");
     if !direct_ok && !player {
         return Some(false);
-    }
-    if player {
-        m.last_hurt_by_player = 100;
     }
     m.rec.invul_anim = 8;
     s.mob_event(m, 66);
@@ -272,7 +280,7 @@ fn installed_player_effect(s: &mut Server, m: &mut Mob, active: bool) -> PlayerE
     }
     let disguised = s.slots[5].as_ref().is_some_and(|h| s.item_tag(&h.id, "minecraft:gaze_disguise_equipment"));
     let eye = m.eye_y();
-    let heights = [eye, m.pos()[1] + 0.5, (eye + m.pos()[1]) / 2.0];
+    let heights = [eye, m.pos()[1] + 0.5 * m.scale, (eye + m.pos()[1]) / 2.0];
     if (!active || !disguised) && s.player_looks_at(m, 0.5, &heights) {
         if active {
             return PlayerEffect::Freezes;

@@ -199,6 +199,22 @@ impl EntityAtlas {
         changed
     }
 
+    /// Name and rectangle of the texture placed over this pixel.
+    pub(crate) fn at(&self, [x, y]: [f32; 2]) -> Option<(&str, [f32; 4])> {
+        let over = |[left, top, w, h]: [f32; 4]| (left..left + w).contains(&x) && (top..top + h).contains(&y);
+        self.rects.iter().find_map(|(name, rect)| Some((name.as_str(), rect.filter(|rect| over(*rect))?)))
+    }
+
+    /// Resources the textures come from.
+    pub(crate) fn assets(&self) -> Option<&Assets> {
+        self.assets.as_deref()
+    }
+
+    /// Sheet of the entity textures placed so far.
+    pub(crate) fn sheet(&self) -> Option<&wgpu::Texture> {
+        self.tex.as_ref()
+    }
+
     pub fn view(&self) -> Option<&wgpu::TextureView> {
         self.view.as_ref()
     }

@@ -230,7 +230,7 @@ fn explosion_pushes_every_entity() {
     assert!(e.vel[0] > 0.0 && !e.sync_velocity, "eye of ender: pushed, never hurt: {:?}", e.vel);
     let c = p.s.proj.clouds.iter().find(|c| c.id == cloud_id).expect("cloud");
     assert!(c.vel[0] < 0.0 && c.vel[2] < 0.0, "cloud not pushed: {:?}", c.vel);
-    assert_eq!(crate::nbtio::motion(c.to_nbt().get("Motion")), Some(c.vel), "cloud motion not saved");
+    assert_eq!(crate::nbtio::motion(c.to_nbt(0).get("Motion")), Some(c.vel), "cloud motion not saved");
     // A burst (no damage) pushes a shulker bullet and does not mark it hurt.
     let bullet_id = p.s.proj_new_id();
     p.s.proj.list.push(Proj::new(PKind::ShulkerBullet, bullet_id, [111.5, -58.5, 110.5], st("minecraft:air")));
@@ -403,6 +403,7 @@ fn still_stand_cancels_small_speeds() {
 #[test]
 fn bobber_velocity_tracked_and_sent_when_hurt() {
     let Some((mut p, _dir)) = probe("l10-bobber") else { return };
+    p.s.sent.insert((6, 6)); // the player holds the chunk: it is shown the bobber
     p.s.slots[36] = Some(st("minecraft:fishing_rod"));
     p.s.held = 0;
     assert!(p.s.fishing_rod_use(0), "rod cast");
@@ -493,18 +494,19 @@ fn shot_direction_just_above_threshold() {
     assert_eq!(a.vel, [2.0, 0.0, 0.0]);
 }
 
-/// A burst whose centre lies 5e-5 from a wind charge still redirects it along that offset, like
+/// A burst whose centre lies 5e-5 from the eyes of an arrow still pushes it along that offset, like
 /// the game (the local threshold of 1e-4 left it in place).
 #[test]
-fn burst_redirects_charge_close_to_centre() {
+fn burst_pushes_arrow_close_to_centre() {
     let Some((mut p, _dir)) = probe("l10-redirect") else { return };
     let center = [110.5, -58.0, 110.5];
-    let mut c = Proj::new(PKind::WindCharge, 900_103, [center[0] + 5.0e-5, center[1], center[2]], st("minecraft:wind_charge"));
+    let eye = f64::from(p.s.type_dims("minecraft:arrow").expect("arrow size")[2]);
+    let mut c = Proj::new(PKind::Arrow, 900_103, [center[0] + 5.0e-5, center[1] - eye, center[2]], st("minecraft:arrow"));
     c.vel = [0.0; 3];
     p.s.proj.list.push(c);
     p.s.explosion_projectiles(center, 1.2, None, 1.22, false);
-    let v = p.s.proj.list.iter().find(|q| q.id == 900_103).expect("charge").vel;
-    assert!(v[0] > 1.0 && v[1] == 0.0 && v[2] == 0.0, "charge not pushed along its offset: {v:?}");
+    let v = p.s.proj.list.iter().find(|q| q.id == 900_103).expect("arrow").vel;
+    assert!(v[0] > 1.0 && v[1].abs() < 1.0e-6 && v[2] == 0.0, "arrow not pushed along its offset: {v:?}");
 }
 
 /// The common item throw of a mob (villager, piglin): 0.3 in single precision under the eyes and

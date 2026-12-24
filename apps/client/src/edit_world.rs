@@ -85,7 +85,7 @@ impl EditWorld {
         }
     }
 
-    fn layout(&mut self, gui: &Gui) {
+    pub(crate) fn layout(&mut self, gui: &Gui) {
         let size = (gui.width as i32, gui.height as i32);
         if self.size == size {
             return;
@@ -101,10 +101,9 @@ impl EditWorld {
         let top = (h - 234) / 2;
         self.top = top;
         let mut f = TextField::new(Vec::new());
-        f.text = self.name.chars().collect();
-        f.cursor = f.text.len();
-        f.anchor = f.cursor;
-        let field = Widget::new(NAME, Kind::Field(Box::new(f)), x, top + 39, 200, 20, Vec::new());
+        f.replace(self.name.chars().collect(), usize::MAX);
+        let field = Widget::new(NAME, Kind::Field(Box::new(f)), x, top + 39, 200, 20, Vec::new())
+            .named(t(gui, "selectWorld.enterName"));
         let mut reset = Widget::button(RESET_ICON, x, top + 64, 200, &t(gui, "selectWorld.edit.resetIcon"));
         reset.active = self.dir.join("icon.png").is_file();
         let mut save = Widget::button(SAVE, x, top + 214, 98, &t(gui, "selectWorld.edit.save"));
@@ -228,42 +227,78 @@ struct OptimizeTexts {
 
 /// Status line of the optimisation: counting before any pass works, then "upgrading" or
 /// "finishing up" for the pass (entities, points of interest, chunks). A pass still counting
-/// keeps the previous status with its own name, as in the game.
+/// keeps the previous status with its own name, as in the game. A chunk whose conversion failed
+/// ends it all, whatever the pass.
 fn optimize_status(stage: u8, pass: u8) -> String {
     let kind = usize::from(pass).checked_sub(1).and_then(|i| rc_sim::storage::OPTIMIZE_PASSES.get(i));
     match (stage, kind) {
+        (3, _) => "optimizeWorld.stage.failed".to_owned(),
         (0, _) | (_, None) => "optimizeWorld.stage.counting".to_owned(),
         (1, Some((_, k))) => format!("optimizeWorld.stage.upgrading.{k}"),
         (_, Some((_, k))) => format!("optimizeWorld.stage.finished.{k}"),
     }
 }
 
+/// Colour of a dimension's part of the bar; those of data packs share one.
+fn dimension_color(name: &str) -> u32 {
+    match name {
+        "minecraft:overworld" => 0xff33_6622,
+        "minecraft:the_nether" => 0xff66_4433,
+        "minecraft:the_end" => 0xff77_8855,
+        _ => 0xffdd_dddd,
+    }
+}
+
 impl Optimizing {
-    pub fn new(dir: &Path, erase: bool) -> Optimizing {
-        let name = rc_sim::level::Level::read(dir).map(|l| l.name).unwrap_or_default();
-        let progress = Arc::new(rc_sim::storage::Optimize::default());
+    /// The world's `level.dat` brought up to date, then its chunks optimised in the background. An
+    /// error: nothing was touched, the world is not optimised.
+    pub fn new(dir: &Path, erase: bool) -> Result<Optimizing, rc_sim::Error> {
+        let data = crate::create_world::shared_data();
+        let rules = rc_sim::packs::OpenRules { links: Some(crate::servers::allowed_symlinks()), safe_mode: false };
+        let (name, progress) = rc_sim::storage::refresh_level(dir, data.as_deref(), rules)?;
+        let progress = Arc::new(progress);
         let p = progress.clone();
         let d = dir.to_owned();
         let thread = std::thread::Builder::new()
             .name("world-optimization".into())
             .spawn(move || rc_sim::storage::optimize(&d, erase, &p))
             .ok();
-        Optimizing { panel: Panel::default(), size: (-1, -1), title: name, progress, thread, texts: Default::default() }
+        let (panel, texts) = (Panel::default(), Default::default());
+        Ok(Optimizing { panel, size: (-1, -1), title: name, progress, thread, texts })
     }
 
     /// End of the work: back to the list. A worker that could not be started ends it at once,
     /// instead of showing a progress that never moves.
     pub(crate) fn tick(&mut self) -> Vec<Msg> {
         if self.thread.as_ref().is_none_or(std::thread::JoinHandle::is_finished) {
-            if let Some(t) = self.thread.take() {
-                let _ = t.join();
-            }
+            self.join();
             return vec![Msg::ToList];
         }
         Vec::new()
     }
 
-    fn layout(&mut self, gui: &Gui) {
+    fn join(&mut self) {
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+
+    /// Cancel: the list comes back once the worker has really stopped, as the world is free again
+    /// from there. The screen stays until then (a moment: the worker gives up its region files)
+    /// instead of freezing the window.
+    fn cancel(&mut self) -> Vec<Msg> {
+        self.progress.cancel.store(true, Ordering::Release);
+        if !rc_sim::storage::optimize_cancels_at_once() {
+            self.join();
+        }
+        self.tick()
+    }
+
+    pub(crate) fn shown_title(&self, lang: &rc_text::Lang) -> String {
+        tr(lang, "optimizeWorld.title", std::slice::from_ref(&self.title))
+    }
+
+    pub(crate) fn layout(&mut self, gui: &Gui) {
         let size = (gui.width as i32, gui.height as i32);
         if self.size == size {
             return;
@@ -277,11 +312,7 @@ impl Optimizing {
         self.layout(gui);
         let (ev, _) = feed(&mut self.panel, i);
         if ev.contains(&Event::Press(O_CANCEL)) {
-            self.progress.cancel.store(true, Ordering::Release);
-            if let Some(t) = self.thread.take() {
-                let _ = t.join();
-            }
-            return vec![Msg::ToList];
+            return self.cancel();
         }
         Vec::new()
     }
@@ -317,12 +348,11 @@ impl Optimizing {
                 let s = kept.get((v, lang), || chars(&tr(&gui.lang, key, &[v.to_string()])));
                 gui.text(q, s, x0 as f32, y as f32, GRAY, true, 0);
             }
-            // Bar: one color per dimension, each as long as its share of the pass's region files.
-            let colors = [0xff33_6622, 0xff66_4433, 0xff77_8855];
+            // Bar: one part per dimension, each as long as its share of the pass's region files.
             let mut x = 0;
-            for (k, c) in colors.iter().enumerate() {
+            for (k, name) in p.dims.iter().enumerate() {
                 let len = (p.dim_progress(k) * (x1 - x0) as f32).floor() as i32;
-                gui.fill(f(x0 + x), f(y0), f(x0 + x + len), f(y1), *c);
+                gui.fill(f(x0 + x), f(y0), f(x0 + x + len), f(y1), dimension_color(name));
                 x += len;
             }
             let done = conv + skip;
@@ -339,6 +369,23 @@ impl Optimizing {
         self.panel.draw(gui, q, mouse, time);
     }
 }
+
+/// Screen left by another way than its end or Cancel (window closed): the work is cancelled and
+/// waited for, like the game, rather than killed halfway through writing a region file.
+impl Drop for Optimizing {
+    fn drop(&mut self) {
+        self.progress.cancel.store(true, Ordering::Release);
+        self.join();
+    }
+}
+
+#[cfg(test)]
+#[path = "tests_ecarts_fl_m7.rs"]
+mod tests_ecarts_fl_m7;
+
+#[cfg(test)]
+#[path = "tests_ecarts_m24_optimize.rs"]
+mod tests_ecarts_m24_optimize;
 
 #[cfg(test)]
 mod tests {
@@ -419,5 +466,6 @@ mod tests {
         assert_eq!(optimize_status(2, 2), "optimizeWorld.stage.finished.poi");
         assert_eq!(optimize_status(1, 3), "optimizeWorld.stage.upgrading.chunks");
         assert_eq!(optimize_status(2, 3), "optimizeWorld.stage.finished.chunks");
+        assert_eq!(optimize_status(3, 3), "optimizeWorld.stage.failed");
     }
 }

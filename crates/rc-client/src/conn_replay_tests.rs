@@ -16,10 +16,18 @@ const REFERENCE_CAPTURE_LEN: usize = 53_361_964;
 /// the tail through a loopback socket: compressed frames, heavy packets decoded on the pool):
 /// events, their kinds, replies. The capture alone gave 39 374 events and 118 replies.
 const FROZEN: Digests = Digests {
-    events: 0xc5a9_23ba_bdbf_396e,
-    kinds: 0x4a24_44c5_d0c9_389f,
+    // Recorded again since an item particle keeps its whole stack: only the `Debug` text of that field
+    // changed (0xc5a9_23ba_bdbf_396e comes back with the item written as its number). Then since the
+    // return to the configuration is an event of its own: without that one event (the tail's), the
+    // events, the kinds and the count come back to 0xa2fa_c6c2_70e4_833d, 0x4a24_44c5_d0c9_389f and
+    // 39 413. Then a login carries the types in force: without that field of its `Debug` text, the
+    // events come back to 0xe6e8_d0b4_a7f6_c5b6. Last, since the action bar packet has
+    // an event of its own (0xe989_58d9_71a1_3691 and 0xc9d6_8428_d554_1509 come back with it emitted
+    // as the overlay of a system message).
+    events: 0x47c2_1018_dd48_c87f,
+    kinds: 0x7ab5_07cc_9d02_e5d2,
     replies: 0x2bc8_4ac0_9c65_9150,
-    event_count: 39_413,
+    event_count: 39_414,
     reply_count: 128,
 };
 

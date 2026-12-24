@@ -2,7 +2,10 @@
 
 Usage: python -I tools/extractor/datafix_oracle/oracle.py <DatafixOracle arguments...>
        ... oracle.py cases <folder>            converts every *.in.snbt under it to *.out.snbt, in one
-                                               start of Java (crates/rc-datafix/tests/oracle/README.md)
+                                               start of Java (crates/rc-datafix/tests/oracle/README.md);
+                                               whole worlds too (crates/rc-sim/tests/oracle/README.md)
+       ... oracle.py upgrade <world>...        moves the files of worlds the way the game does before it
+                                               opens an old one; in place: give it copies
        ... oracle.py world <world> <new folder> [generator]
                                                converts the chunks, entity chunks and points of interest
                                                of a world, one by one, into the region files of a new
@@ -139,7 +142,10 @@ def read_case(path: Path):
     except ValueError as e:
         raise SystemExit(f"{path}: {e}") from None
     kind, start, stop = parts["type"], parts["from"], parts["to"]
-    if isinstance(value, dict) and (held := value.get("DataVersion")) is not None:
+    if kind == "world":
+        if value["level.dat"]["Data"].get("DataVersion", nbt.Num("i", -1)) != nbt.Num("i", int(start)):
+            raise SystemExit(f"{path}: level.dat has not the version of the name")
+    elif isinstance(value, dict) and (held := value.get("DataVersion")) is not None:
         if held != nbt.Num("i", int(start)):
             raise SystemExit(f"{path}: DataVersion is {nbt.one_line(held)}, the name says {start}")
         if kind == "advancements":
@@ -152,7 +158,17 @@ def cases(folder: Path) -> None:
     inputs = sorted(folder.rglob("*.in.snbt"))
     if not inputs:
         raise SystemExit(f"no *.in.snbt under {folder}")
-    for path, (status, notes, value) in zip(inputs, converted(map(read_case, inputs)), strict=True):
+    read = [read_case(path) for path in inputs]
+    data = [(path, case) for path, case in zip(inputs, read) if case[0] != "world"]
+    whole = [(path, case[2]) for path, case in zip(inputs, read) if case[0] == "world"]
+    if data:
+        store(folder, [path for path, _ in data], converted(case for _, case in data))
+    if whole:
+        store(folder, [path for path, _ in whole], upgraded([files for _, files in whole]))
+
+
+def store(folder: Path, inputs, results) -> None:
+    for path, (status, notes, value) in zip(inputs, results, strict=True):
         try:
             text = "#failure" if status == "failure" else nbt.to_text(value)
         except ValueError as e:
@@ -162,41 +178,82 @@ def cases(folder: Path) -> None:
         print(f"{status}\t{path.relative_to(folder)}\t{notes}".rstrip())
 
 
+def chunk_jobs(source: Path, generator: str):
+    """(region file, place, job for `converted`) of every chunk of a world."""
+    for path in sorted(source.rglob("*.mca")):
+        region = path.relative_to(source)
+        kind = worlds.KINDS.get(region.parent.name)
+        if kind is None:
+            continue
+        dimension = worlds.dimension(region.parent)
+        for place, value in worlds.read_region(path):
+            held = value.get("DataVersion")
+            version = int(held.value) if isinstance(held, nbt.Num) else UNVERSIONED[kind]
+            if kind == "chunk":
+                context = {"dimension": dimension}
+                if dimension == "minecraft:overworld":
+                    context["generator"] = generator
+                value["__context"] = context
+            yield region, place, (kind, str(version), value)
+
+
+def current_version() -> nbt.Num:
+    with zipfile.ZipFile(classpath(game_dir(), game_version())[0]) as jar:
+        return nbt.Num("i", json.loads(jar.read("version.json"))["world_version"])
+
+
 def world(source: Path, target: Path, generator: str = "minecraft:noise") -> None:
     if target.exists():
         raise SystemExit(f"{target} exists already")
-    places = []
-
-    def jobs():
-        for path in sorted(source.rglob("*.mca")):
-            region = path.relative_to(source)
-            kind = worlds.KINDS.get(region.parent.name)
-            if kind is None:
-                continue
-            dimension = worlds.dimension(region.parent)
-            for place, value in worlds.read_region(path):
-                held = value.get("DataVersion")
-                version = int(held.value) if isinstance(held, nbt.Num) else UNVERSIONED[kind]
-                if kind == "chunk":
-                    context = {"dimension": dimension}
-                    if dimension == "minecraft:overworld":
-                        context["generator"] = generator
-                    value["__context"] = context
-                places.append((region, place))
-                yield kind, str(version), value
-
-    with zipfile.ZipFile(classpath(game_dir(), game_version())[0]) as jar:
-        current = nbt.Num("i", json.loads(jar.read("version.json"))["world_version"])
+    jobs = list(chunk_jobs(source, generator))
+    current = current_version()
     regions = {}
-    # A list first: `places` is only complete once every chunk has been read.
-    for (region, place), (status, notes, value) in zip(places, list(converted(jobs())), strict=True):
+    for (region, place, _), (status, notes, value) in zip(jobs, converted(job for *_, job in jobs), strict=True):
         if status != "ok":
             print(f"{status}\t{region.as_posix()} chunk {place[0]} {place[1]}\t{notes}".rstrip())
         if value is not None:
             regions.setdefault(region, {})[place] = value | {"DataVersion": current}
     for region, chunks in regions.items():
         worlds.write_region(target / region, chunks)
-    print(f"{sum(map(len, regions.values()))} of {len(places)} converted")
+    print(f"{sum(map(len, regions.values()))} of {len(jobs)} converted")
+
+
+def generator(files: dict) -> str:
+    """The kind of generator of the overworld of an upgraded world."""
+    settings = files.get("data/minecraft/world_gen_settings.dat", {}).get("data", {})
+    overworld = settings.get("dimensions", {}).get("minecraft:overworld", {})
+    return overworld.get("generator", {}).get("type", "minecraft:noise")
+
+
+def upgraded(cases):
+    """Each world, given by its files, as the game leaves it: files moved (one start of Java for all),
+    then every chunk converted, as when it is read; gives (status, notes, files) each."""
+    scratch = HERE.parents[2] / "target"
+    scratch.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="datafix-oracle-", dir=scratch) as tmp:
+        folders = [Path(tmp) / f"world-{i}" for i in range(len(cases))]
+        for folder, files in zip(folders, cases):
+            worlds.write_world(folder, files)
+        with open(Path(tmp) / "java.txt", "wb") as log:
+            code = run("upgrade", *folders, cwd=tmp, stdout=log, stderr=log)
+        if code:
+            raise SystemExit((Path(tmp) / "java.txt").read_text(encoding="utf-8", errors="replace"))
+        results = [worlds.read_world(folder) for folder in folders]
+        jobs = [(folder, *job) for folder, files in zip(folders, results) for job in chunk_jobs(folder, generator(files))]
+        notes = [[] for _ in folders]
+        current = current_version()
+        for (folder, region, (x, z), _), (status, note, value) in zip(
+            jobs, converted(job for *_, job in jobs), strict=True
+        ):
+            i = folders.index(folder)
+            if status != "ok":
+                notes[i].append(f"{region.as_posix()} chunk {x} {z}: {status} {note}")
+            chunks = results[i][region.as_posix()]
+            chunks[f"{x} {z}"] = "#failure" if value is None else value | {"DataVersion": current}
+        for files, note in zip(results, notes, strict=True):
+            # The date of the conversion.
+            files["level.dat"]["Data"]["LastPlayed"] = nbt.Num("l", 0)
+            yield "ok", " | ".join(note), files
 
 
 def main() -> None:

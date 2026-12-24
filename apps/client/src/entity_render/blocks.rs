@@ -9,16 +9,19 @@ use glam::{EulerRot, Mat4, Vec3};
 
 use rc_proto_v777::item::ItemStack;
 
+use super::objects::MovingBlock;
 use super::{
-    EntityRenderer, HeldEnv, Instance, PASS_CUTOUT_CULL, PASS_SOLID, PartChain, Pass, Pose, animate_head, default_skin,
+    EntityRenderer, Instance, PASS_CUTOUT_CULL, PASS_SOLID, PartChain, Pass, Pose, animate_head, default_skin,
     deg, items_in, table_cos, table_sin,
 };
-use crate::block_entities::{BlockEntities, BlockEntity, Data, Kind, Stack, dye_rgb, head_key};
+use crate::block_entities::{BlockEntities, BlockEntity, Data, Kind, dye_rgb, head_key};
 use crate::block_fx::{BeamVertex, PortalVertex};
 use crate::block_text::SignDraw;
 
 /// Neutral overlay (no damage, no white).
 const NEUTRAL: u32 = 10 << 16;
+/// "On shelf" display context.
+const ON_SHELF: usize = 8;
 /// Full light (block and sky 15).
 const FULL: u32 = 0xf0f0;
 
@@ -41,8 +44,12 @@ pub struct BlockFrame<'a> {
     pub top: i32,
     /// Block state of a position (gateway faces).
     pub state: &'a dyn Fn(i32, i32, i32) -> u32,
+    /// Feet of whoever the camera is on, as of the last tick: outline of glowing sign text.
+    pub viewer: [f64; 3],
     /// The player is looking through a spyglass: beams at their normal radius.
     pub scoping: bool,
+    /// The view itself is through that spyglass (first person).
+    pub scoped_view: bool,
     /// Biome colours of a block (grass, foliage, dry foliage, water; RGB), unblended:
     /// tint of moving blocks.
     pub biome_tints: &'a dyn Fn(i32, i32, i32) -> [u32; 4],
@@ -58,6 +65,7 @@ pub(super) struct CrumblingModel {
     base: u32,
     pos: [i32; 3],
     stage: u8,
+    light: u32,
     translucent: bool,
 }
 
@@ -83,13 +91,13 @@ fn crumbling_layers(kind: Kind) -> u8 {
 }
 
 /// Point `p` of a part through its drawn matrix (a hidden part's is zero), as the shader places it.
-fn part_point(m: &super::PartMat, p: Vec3) -> Vec3 {
+pub(super) fn part_point(m: &super::PartMat, p: Vec3) -> Vec3 {
     let c = |i: usize| Vec3::new(m.m[i][0], m.m[i][1], m.m[i][2]);
     c(0) * p.x + c(1) * p.y + c(2) * p.z + c(3)
 }
 
 /// Normal `n` of a part through its normal matrix.
-fn part_normal(m: &super::PartMat, n: Vec3) -> Vec3 {
+pub(super) fn part_normal(m: &super::PartMat, n: Vec3) -> Vec3 {
     let c = |i: usize| Vec3::new(m.n[i][0], m.n[i][1], m.n[i][2]);
     c(0) * n.x + c(1) * n.y + c(2) * n.z
 }
@@ -97,6 +105,20 @@ fn part_normal(m: &super::PartMat, n: Vec3) -> Vec3 {
 /// Instance passes whose layers blend.
 fn blending_pass(pass: usize) -> bool {
     matches!(pass, 1 | super::PASS_TRANSLUCENT_CULL | super::PASS_TRANSLUCENT_SOLID | super::PASS_ITEM_TRANSLUCENT)
+}
+
+/// Corners of the faces of a portal cube (down, up, north, south, west, east) between two heights, from the one the game
+/// starts with: the shaders of the packs can count them.
+pub(super) fn portal_corners(y0: f32, y1: f32) -> [[Vec3; 4]; 6] {
+    let v = Vec3::new;
+    [
+        [v(0.0, y0, 1.0), v(0.0, y0, 0.0), v(1.0, y0, 0.0), v(1.0, y0, 1.0)],
+        [v(0.0, y1, 0.0), v(0.0, y1, 1.0), v(1.0, y1, 1.0), v(1.0, y1, 0.0)],
+        [v(1.0, y1, 0.0), v(1.0, y0, 0.0), v(0.0, y0, 0.0), v(0.0, y1, 0.0)],
+        [v(0.0, y1, 1.0), v(0.0, y0, 1.0), v(1.0, y0, 1.0), v(1.0, y1, 1.0)],
+        [v(0.0, y1, 0.0), v(0.0, y0, 0.0), v(0.0, y0, 1.0), v(0.0, y1, 1.0)],
+        [v(1.0, y1, 1.0), v(1.0, y0, 1.0), v(1.0, y0, 0.0), v(1.0, y1, 0.0)],
+    ]
 }
 
 /// Beam widening (beacon, test instance): flat distance from the camera to the
@@ -259,7 +281,7 @@ pub(super) const CHEST_SPRITES: [[&str; 3]; 8] = [
 
 /// Sprites of the default skins, in the order of `default_skin` (the nine slim ones, then the nine
 /// wide ones, each in the order of `SKINS`).
-const DEFAULT_SKIN_SPRITES: [&str; 18] = [
+pub(super) const DEFAULT_SKIN_SPRITES: [&str; 18] = [
     "entity/player/slim/alex",
     "entity/player/slim/ari",
     "entity/player/slim/efe",
@@ -306,7 +328,7 @@ impl EntityRenderer {
         {
             self.blocks.crumbling_left -= 1;
             let translucent = blending_pass(pass);
-            self.blocks.crumbling.push(CrumblingModel { layer, base, pos, stage, translucent });
+            self.blocks.crumbling.push(CrumblingModel { layer, base, pos, stage, light, translucent });
         }
     }
 
@@ -411,6 +433,7 @@ impl EntityRenderer {
                         corners: q.pos.map(|p| part_point(m, Vec3::from(p) / 16.0)),
                         normal: part_normal(m, Vec3::from(q.normal)),
                         stage: model.stage,
+                        light: model.light,
                         translucent: model.translucent,
                     });
                 }
@@ -465,14 +488,14 @@ impl EntityRenderer {
                 _ => false,
             },
             Kind::Campfire => self.push_campfire(e, t, light, f),
-            Kind::Shelf => self.push_shelf(e, t, light, f),
+            Kind::Shelf => self.push_shelf(pos, e, t, light, f),
             Kind::Vault => self.push_vault(e, t, light, f),
             Kind::Brushable => self.push_brushable(pos, e, t, f),
             Kind::Beacon => self.push_beacon(pos, e, t, f),
             Kind::TestInstance => self.push_test_beam(pos, bes.test_beam(e), t, f),
             Kind::EndPortal => self.push_end_portal(t),
             Kind::EndGateway => self.push_gateway(pos, e, t, f),
-            Kind::Piston => self.push_piston(e, t, light, f.pt, || (f.biome_tints)(pos[0], pos[1], pos[2])),
+            Kind::Piston => self.push_piston(pos, e, t, f),
             // Tracked only for its client tick (harmful gas): no rendering of its own.
             Kind::PotentSulfur => false,
         }
@@ -600,8 +623,8 @@ impl EntityRenderer {
             }
         };
         let c = [f64::from(pos[0]) + 0.5, f64::from(pos[1]) + 0.5, f64::from(pos[2]) + 0.5];
-        let d2 = (0..3).map(|i| (c[i] - f.cam[i]).powi(2)).sum();
-        self.blocks.texts.push(SignDraw { pos, faces: [face(false), face(true)], light, hanging, d2 });
+        let near = f.scoped_view || (0..3).map(|i| (f.viewer[i] - c[i]).powi(2)).sum::<f64>() < 256.0;
+        self.blocks.texts.push(SignDraw { pos, faces: [face(false), face(true)], light, hanging, near });
         true
     }
 
@@ -637,10 +660,12 @@ impl EntityRenderer {
             0xff00_0000 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
         };
         self.push_named(flag, "entity/banner/banner_base", m, PASS_SOLID, white, light, wave);
-        self.push_named(flag, "entity/banner/base", m, 1, argb(e.sub), light, wave);
+        // The patterns blend among the solids, on which they lie: the cracks go over them.
+        let patterned = super::PASS_TRANSLUCENT_SOLID;
+        self.push_named(flag, "entity/banner/base", m, patterned, argb(e.sub), light, wave);
         if let Data::Banner(patterns) = &e.data {
             for (sprite, color) in patterns.iter().take(16) {
-                self.push_named(flag, sprite, m, 1, argb(*color), light, wave);
+                self.push_named(flag, sprite, m, patterned, argb(*color), light, wave);
             }
         }
         true
@@ -674,12 +699,12 @@ impl EntityRenderer {
         let pose = |p: &mut Pose<'_>| animate_head(p, kind, anim);
         let Some(&l) = self.layer_index.get(layer) else { return false };
         if kind == 6 {
-            // Profile: downloaded skin, otherwise the default skin of its UUID; without a profile: slim Steve.
+            // Profile: downloaded skin, otherwise the default skin of its id; without a profile: slim Steve.
             let (rect, pass) = match &e.data {
                 Data::Skull(Some(p)) => {
                     let custom = head_key(p).and_then(|k| self.custom_skins.get(&k)).map(|&i| self.arena[i][0].rect);
                     let rect = custom.or_else(|| {
-                        let i = usize::from(default_skin(p.uuid.unwrap_or(0)));
+                        let i = usize::from(default_skin(p.id()));
                         self.atlas.rect(DEFAULT_SKIN_SPRITES[i % 18])
                     });
                     (rect, 1)
@@ -954,53 +979,62 @@ impl EntityRenderer {
         true
     }
 
-    /// Item stack placed (campfire, shelf, vault, brushable block) in the given context.
-    fn push_block_item(&mut self, f: &BlockFrame<'_>, s: Stack, ctx: usize, m: Mat4, light: u32) -> bool {
+    /// Item stack placed (campfire, vault, brushable block) in the given context: nobody holds it.
+    fn push_block_item(&mut self, f: &BlockFrame<'_>, s: &ItemStack, ctx: usize, m: Mat4, light: u32) -> bool {
         let Some(models) = f.items else { return false };
-        let stack = ItemStack { item: s.item, count: s.count, added: Vec::new(), removed: Vec::new() };
-        self.push_stack(models, &stack, Some(ctx), None, m, light)
+        self.push_stack(models, s, Some(ctx), None, m, light)
     }
 
-    /// Box (bottom, top in y) of the model of a stack in the given context.
-    fn item_bounds(&mut self, f: &BlockFrame<'_>, s: Stack, ctx: usize) -> Option<(f32, f32)> {
-        let models = f.items?;
-        let stack = ItemStack { item: s.item, count: s.count, added: Vec::new(), removed: Vec::new() };
+    /// Box (bottom, top in y) of the model of a stack held by `owner` in the given context, special
+    /// models included (`None`: no geometry), and whether the model read its surroundings.
+    fn item_bounds(
+        &mut self,
+        models: &rc_assets::item::ItemModels,
+        stack: &ItemStack,
+        ctx: usize,
+        owner: (i32, [f64; 3], f32),
+    ) -> (Option<(f32, f32)>, bool) {
         let source = self.source.clone();
         let info = usize::try_from(stack.item).ok().and_then(|i| source.items.get(i));
-        let view = crate::stack::StackRef {
-            stack: &stack,
-            info,
-            ids: &self.ids,
-            data: &source,
-            hold: crate::stack::Hold::NONE,
-        };
-        let model = view.model()?;
+        let view =
+            crate::stack::StackRef { stack, info, ids: &self.ids, data: &source, hold: crate::stack::Hold::NONE };
+        let Some(model) = view.model() else { return (None, false) };
         let name = usize::try_from(stack.item)
             .ok()
             .and_then(|i| items_in(&source, self.item_idx())?.get(i))
             .map_or("", String::as_str);
-        let env = HeldEnv(rc_assets::model::DISPLAY_CONTEXTS[ctx]);
+        let name_of_ctx = rc_assets::model::DISPLAY_CONTEXTS[ctx];
         let (mut layers, mut key) =
             (std::mem::take(&mut self.blocks.bounds_layers), std::mem::take(&mut self.blocks.bounds_key));
         layers.clear();
         key.clear();
-        models.layers(name, &model, &view, &env, 0, &mut layers, &mut key);
-        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-        for l in &layers {
-            let b = models.baked(l.model).unwrap_or(&models.missing);
-            let d =
-                Mat4::from_cols_array_2d(&b.displays[ctx]).transpose() * Mat4::from_cols_array_2d(&l.local).transpose();
-            for q in b.quads() {
-                for p in q.pos {
-                    let v = d.transform_point3(Vec3::from(p));
-                    lo = lo.min(v.y);
-                    hi = hi.max(v.y);
-                }
-            }
-        }
+        let env = crate::stack::OwnerEnv::new(&self.world, name_of_ctx, owner.0, owner.1, owner.2);
+        let reads_surroundings = models.layers_watched(name, &model, &view, &env, env.seed(), &mut layers, &mut key);
+        let placed: Vec<Mat4> = layers.iter().map(|l| super::layer_placement(models, l, ctx)).collect();
+        let bounds = self.layers_box(models, &layers, &placed);
         self.blocks.bounds_layers = layers;
         self.blocks.bounds_key = key;
-        (lo <= hi).then_some((lo, hi))
+        (bounds.map(|(lo, hi)| (lo.y, hi.y)), reads_surroundings)
+    }
+
+    /// [`Self::item_bounds`] on a shelf, kept per stack content (`SHELF_BOUNDS_KEPT`).
+    fn shelf_bounds(
+        &mut self,
+        models: &rc_assets::item::ItemModels,
+        stack: &ItemStack,
+        owner: (i32, [f64; 3], f32),
+    ) -> Option<(f32, f32)> {
+        if !self.opt.shelf_bounds_kept {
+            return self.item_bounds(models, stack, ON_SHELF, owner).0;
+        }
+        if let Some(kept) = self.ground_layouts.shelf_bounds(models, stack) {
+            return kept;
+        }
+        let (bounds, reads_surroundings) = self.item_bounds(models, stack, ON_SHELF, owner);
+        if !reads_surroundings {
+            self.ground_layouts.keep_shelf_bounds(stack, bounds);
+        }
+        bounds
     }
 
     /// Campfire (§ 4.8): four slots rotated by a quarter turn, "fixed" context.
@@ -1015,7 +1049,7 @@ impl EntityRenderer {
         const DIRS: [u8; 4] = [3, 4, 2, 5];
         let mut drawn = false;
         for (i, s) in slots.iter().enumerate().take(4) {
-            let Some(s) = *s else { continue };
+            let Some(s) = s else { continue };
             let d = DIRS[(i + base) % 4];
             let m = t
                 * Mat4::from_translation(Vec3::new(0.5, 0.449_218_75, 0.5))
@@ -1029,15 +1063,21 @@ impl EntityRenderer {
     }
 
     /// Shelf (§ 4.8): three slots, "on shelf" context, placed on the bottom of their
-    /// model (or centred).
-    fn push_shelf(&mut self, e: &BlockEntity, t: Mat4, light: u32, f: &BlockFrame<'_>) -> bool {
+    /// model (or centred). The shelf holds them: the needles are read from the middle of its block,
+    /// turned to what it leans on.
+    fn push_shelf(&mut self, pos: [i32; 3], e: &BlockEntity, t: Mat4, light: u32, f: &BlockFrame<'_>) -> bool {
         let Data::Items(slots, bottom) = &e.data else { return false };
+        let Some(models) = f.items else { return false };
         let r = deg(-y_rot(e.props.facing));
+        let packed = rc_proto::BlockPos::new(pos[0], pos[1], pos[2]).pack() as u64;
+        let seed = (packed ^ (packed >> 32)) as i32;
+        let center = pos.map(|v| f64::from(v) + 0.5);
         let b = if *bottom { -0.25 } else { 0.0 };
         let mut drawn = false;
         for (i, s) in slots.iter().enumerate().take(3) {
-            let Some(s) = *s else { continue };
-            let Some((lo, hi)) = self.item_bounds(f, s, 8) else { continue };
+            let Some(s) = s else { continue };
+            let owner = (seed.wrapping_add(i as i32), center, y_rot(e.props.facing) + 180.0);
+            let (lo, hi) = self.shelf_bounds(models, s, owner).unwrap_or_default();
             let lift = if *bottom { -lo } else { -lo - (hi - lo) / 2.0 };
             let m = t
                 * Mat4::from_translation(Vec3::splat(0.5))
@@ -1045,23 +1085,26 @@ impl EntityRenderer {
                 * Mat4::from_translation(Vec3::new((i as f32 - 1.0) * 0.3125, b, -0.25))
                 * Mat4::from_scale(Vec3::splat(0.25))
                 * Mat4::from_translation(Vec3::new(0.0, lift, 0.0));
-            drawn |= self.push_block_item(f, s, 8, m, light);
+            drawn |= self.push_stack_owned(models, s, Some(ON_SHELF), Some(owner), m, light);
         }
         drawn
     }
 
     /// Vault (§ 4.8): displayed item that rotates, "ground" context.
     fn push_vault(&mut self, e: &BlockEntity, t: Mat4, light: u32, f: &BlockFrame<'_>) -> bool {
-        let Data::Vault(Some(s)) = e.data else { return false };
+        let Data::Vault(Some(s)) = &e.data else { return false };
         let spin = (e.anim.spin_o + (e.anim.spin - e.anim.spin_o) * f64::from(f.pt)) as f32;
         let m = t * Mat4::from_translation(Vec3::new(0.5, 0.4, 0.5)) * Mat4::from_rotation_y(deg(spin));
-        self.push_block_item(f, s, 1, m, light)
+        // Laid out like a dropped stack, held by nobody.
+        let Some(models) = f.items else { return false };
+        self.push_item_cluster(models, s, None, m, None, Mat4::IDENTITY, light)
     }
 
     /// Brushable block (§ 4.8): item that comes out of the struck side depending on progress,
     /// light of the neighbouring cell on that side.
     fn push_brushable(&mut self, pos: [i32; 3], e: &BlockEntity, t: Mat4, f: &BlockFrame<'_>) -> bool {
-        let Data::Brushable(Some(s), Some(dir)) = e.data else { return false };
+        let Data::Brushable(Some(s), Some(dir)) = &e.data else { return false };
+        let dir = *dir;
         if e.props.dusted == 0 {
             return false;
         }
@@ -1167,22 +1210,12 @@ impl EntityRenderer {
         true
     }
 
-    /// Faces of a portal cube (§ 4.10, 4.11) in the camera frame.
+    /// Faces of a portal cube (§ 4.10, 4.11) in the camera frame. Their corners start where the game's do.
     fn push_portal_faces(&mut self, base: Vec3, y0: f32, y1: f32, faces: u8, layers: u32) {
-        let v = |x: f32, y: f32, z: f32| PortalVertex { pos: [base.x + x, base.y + y, base.z + z], layers };
-        let quad = |q: [PortalVertex; 4], out: &mut Vec<PortalVertex>| out.extend([0, 1, 2, 0, 2, 3].map(|k| q[k]));
-        let out = &mut self.blocks.fx.portals;
-        let defs: [(u8, [PortalVertex; 4]); 6] = [
-            (0, [v(0.0, y0, 0.0), v(1.0, y0, 0.0), v(1.0, y0, 1.0), v(0.0, y0, 1.0)]),
-            (1, [v(0.0, y1, 0.0), v(0.0, y1, 1.0), v(1.0, y1, 1.0), v(1.0, y1, 0.0)]),
-            (2, [v(0.0, y0, 0.0), v(0.0, y1, 0.0), v(1.0, y1, 0.0), v(1.0, y0, 0.0)]),
-            (3, [v(0.0, y0, 1.0), v(1.0, y0, 1.0), v(1.0, y1, 1.0), v(0.0, y1, 1.0)]),
-            (4, [v(0.0, y0, 0.0), v(0.0, y0, 1.0), v(0.0, y1, 1.0), v(0.0, y1, 0.0)]),
-            (5, [v(1.0, y0, 0.0), v(1.0, y1, 0.0), v(1.0, y1, 1.0), v(1.0, y0, 1.0)]),
-        ];
-        for (d, q) in defs {
+        for (d, corners) in portal_corners(y0, y1).into_iter().enumerate() {
             if faces & (1 << d) != 0 {
-                quad(q, out);
+                let q = corners.map(|corner| PortalVertex { pos: (base + corner).to_array(), layers });
+                self.blocks.fx.portals.extend([0, 1, 2, 0, 2, 3].map(|k| q[k]));
             }
         }
     }
@@ -1225,42 +1258,37 @@ impl EntityRenderer {
 
     /// Moving piston block (§ 4.17), offset according to progress: head (short until
     /// mid-course), retracting base (short head past mid-course and extended base stationary), or
-    /// moved block. Nothing for air. Tints: those of the biome of the moving block
-    /// (`biome_colours`, read only if a drawn state takes them), for the head as for the base.
-    fn push_piston(
-        &mut self,
-        e: &BlockEntity,
-        t: Mat4,
-        light: u32,
-        pt: f32,
-        biome_colours: impl FnOnce() -> [u32; 4],
-    ) -> bool {
+    /// moved block. Nothing for air. Model, light and tint are those of the cell the block comes
+    /// from, except the extended base, drawn in its own.
+    fn push_piston(&mut self, pos: [i32; 3], e: &BlockEntity, t: Mat4, f: &BlockFrame<'_>) -> bool {
         let Data::Piston { state, facing, extending, source, .. } = e.data else { return false };
         if state == 0 || self.source.states.get(state as usize).is_some_and(|i| i.has(rc_data::flags::AIR)) {
             return false;
         }
-        let p = e.anim.open_o + (e.anim.open - e.anim.open_o) * pt.min(1.0);
+        let p = e.anim.open_o + (e.anim.open - e.anim.open_o) * f.pt.min(1.0);
         let k = if extending { p - 1.0 } else { 1.0 - p };
         let d = step(facing);
         let moved = t * Mat4::from_translation(Vec3::new(d[0] as f32, d[1] as f32, d[2] as f32) * k);
         let ps = &self.piston_states;
         // The game tests "progress ≤ 4", always true: the head is always drawn this way.
-        if let Some((f, sticky)) = ps.head_of(state) {
-            let head = ps.head(f, sticky, p <= 0.5);
-            let tint = self.world_tint(&[head], biome_colours);
-            return self.push_block_tinted(head, moved, light, NEUTRAL, tint);
-        }
-        if source
+        let (block, still_base) = if let Some((dir, sticky)) = ps.head_of(state) {
+            (ps.head(dir, sticky, p <= 0.5), None)
+        } else if source
             && !extending
-            && let Some((f, sticky, ext)) = ps.base(state)
+            && let Some((dir, sticky, extended)) = ps.base(state)
         {
-            let head = ps.head(f, sticky, p >= 0.5);
-            let tint = self.world_tint(&[head, ext], biome_colours);
-            let drawn = self.push_block_tinted(head, moved, light, NEUTRAL, tint);
-            return self.push_block_tinted(ext, t, light, NEUTRAL, tint) || drawn;
-        }
-        let tint = self.world_tint(&[state], biome_colours);
-        self.push_block_tinted(state, moved, light, NEUTRAL, tint)
+            (ps.head(dir, sticky, p >= 0.5), Some(extended))
+        } else {
+            (state, None)
+        };
+        let from: [i32; 3] = std::array::from_fn(|i| if extending { pos[i] - d[i] } else { pos[i] + d[i] });
+        // The base too takes the biome of the cell its head comes from.
+        let tints = || (f.biome_tints)(from[0], from[1], from[2]);
+        let moving = MovingBlock { state: block, pose: moved, cell: from, seed_cell: from };
+        let drawn = self.push_moving_block(&moving, f.light, tints);
+        let Some(state) = still_base else { return drawn };
+        let base = MovingBlock { state, pose: t, cell: pos, seed_cell: pos };
+        self.push_moving_block(&base, f.light, tints) || drawn
     }
 }
 

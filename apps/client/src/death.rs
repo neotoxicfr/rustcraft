@@ -9,6 +9,8 @@ use rc_text::{Arg, Component, StyledChar};
 
 use crate::gui::Gui;
 
+mod narration;
+
 /// Screen button: GUI position and size, label.
 struct Button {
     x: i32,
@@ -41,6 +43,7 @@ impl Button {
             (true, false) => "widget/button",
         };
         gui.sprite(sprite, self.x as f32, self.y as f32, self.w as f32, 20.0, 0xffff_ffff);
+        crate::widgets::button_cursor(hovered, self.active);
         // Label centered between 2 px margins, 9 px line centered vertically.
         let label = if self.active { &self.label } else { &self.inactive_label };
         let (left, right) = (self.x + 2, self.x + self.w - 2);

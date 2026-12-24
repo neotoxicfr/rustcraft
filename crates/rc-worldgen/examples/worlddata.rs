@@ -238,9 +238,9 @@ fn main() {
         println!("shared data already held: skipped (RUSTCRAFT_OPT_WORLDDATA_SHARE=0, every call reloads)");
         return;
     }
-    let keep = WorldData::shared(&jar, reports, &v).unwrap();
+    let keep = WorldData::shared(&jar, reports, &v, &Default::default()).unwrap();
     let s = time_reps(reps, || {
-        let again = WorldData::shared(&jar, reports, &v).unwrap();
+        let again = WorldData::shared(&jar, reports, &v, &Default::default()).unwrap();
         assert!(Arc::ptr_eq(&keep, &again));
     });
     println!("shared data already held                     : {:8.3} / {:8.3} ms", s.0, s.1);

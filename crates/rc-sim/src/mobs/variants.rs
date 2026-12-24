@@ -63,6 +63,8 @@ pub struct Extra {
     pub friends: i32,
     /// Active effects.
     pub effects: Vec<Effect>,
+    /// Absorption reserve, used up before the health (`AbsorptionAmount`).
+    pub absorption: f32,
     /// Variant and sound variant re-read (identifiers), resolved in the registry by the
     /// server (`resolve_variants`).
     pub variant_names: [Option<String>; 2],
@@ -75,6 +77,8 @@ pub struct Extra {
     pub silent: bool,
     pub name_visible: bool,
     pub glowing: bool,
+    /// Lying pose of a mob without a trader's state, read back with a place in a bed.
+    pub lying: bool,
     /// Wolf: wet, shaking off, shake progress (previous, current).
     pub wet: bool,
     pub shaking: bool,
@@ -98,12 +102,14 @@ impl Default for Extra {
             fly_speed: 0.1,
             friends: 0,
             effects: Vec::new(),
+            absorption: 0.0,
             variant_names: [None, None],
             forced_age: 0,
             forced_timer: 0,
             silent: false,
             name_visible: false,
             glowing: false,
+            lying: false,
             wet: false,
             shaking: false,
             shake: [0.0; 2],
@@ -134,6 +140,16 @@ pub fn load_extra(m: &mut Mob, e: &Nbt) {
     if m.kind.zombie_like() {
         let doors = int(e, "CanBreakDoors").is_some_and(|v| v != 0);
         super::brains::set_can_break_doors(m, doors);
+    }
+    // A mob that is no villager but has a place in a bed (one converted in its sleep): it lies down
+    // once read back.
+    if !super::villager::is_npc(m.kind) {
+        let bed = match e.get("sleeping_pos") {
+            Some(Nbt::IntArray(p)) if p.len() == 3 => Some([p[0], p[1], p[2]]),
+            _ => None,
+        };
+        m.x.lying = bed.is_some();
+        m.set(14, rc_proto_v777::entity::Meta::BlockPos(bed));
     }
     let x = &mut m.x;
     let geti = |k: &str, d: i32| int(e, k).map_or(d, |v| v as i32);
@@ -188,6 +204,7 @@ pub fn load_extra(m: &mut Mob, e: &Nbt) {
     if let Some(Nbt::List(l)) = e.get("active_effects") {
         x.effects = l.iter().filter_map(Effect::from_nbt).collect();
     }
+    x.absorption = nbtio::float(e, "AbsorptionAmount").unwrap_or(0.0);
     if variant_regs(m.kind).is_some() {
         // Identifier without namespace: `minecraft:` (identifier codec).
         let id = |k: &str| {
@@ -201,6 +218,7 @@ pub fn load_extra(m: &mut Mob, e: &Nbt) {
 pub fn save_extra(m: &Mob, e: &mut Nbt) {
     let set = |e: &mut Nbt, k: &str, v: Nbt| nbtio::set(e, k, v);
     let x = &m.x;
+    set(e, "AbsorptionAmount", Nbt::Float(x.absorption));
     // Written only if set (like the game).
     for (k, on) in [("CustomNameVisible", x.name_visible), ("Silent", x.silent), ("NoGravity", m.surf.no_gravity), ("Glowing", x.glowing)]
     {
@@ -208,6 +226,12 @@ pub fn save_extra(m: &Mob, e: &mut Nbt) {
             set(e, k, Nbt::Byte(1));
         } else {
             nbtio::remove(e, k);
+        }
+    }
+    if !super::villager::is_npc(m.kind) {
+        match m.sleeping_in() {
+            Some(bed) => set(e, "sleeping_pos", Nbt::IntArray(bed.to_vec())),
+            None => nbtio::remove(e, "sleeping_pos"),
         }
     }
     if m.kind.zombie_like() {
@@ -426,14 +450,37 @@ impl Server {
         }
     }
 
+    /// Identifier of the variant, or of the sound variant, of a mob whose species registers them.
+    pub(crate) fn registered_variant_name(&self, m: &Mob, sound: bool) -> Option<&str> {
+        let (reg, _, sound_reg) = variant_regs(m.kind)?;
+        let (registry, i) = if sound { (sound_reg, m.sound_variant) } else { (reg, m.variant) };
+        self.regs.entries(registry).get(usize::try_from(i).ok()?).map(String::as_str)
+    }
+
     /// Re-reading of the NBT of an already built mob (complete):
     /// `Mob::load` then the variants, which need the registries, and the wither's bar name, which
     /// needs the teams. Single re-read point
     /// on the server side (generators, summoning, `data`).
-    pub(crate) fn load_mob(&self, m: &mut Mob, e: &Nbt) {
+    pub(crate) fn load_mob(&mut self, m: &mut Mob, e: &Nbt) {
+        let owned = self.owner_identified(m.kind, e);
+        let e = owned.as_ref().unwrap_or(e);
         m.load(e);
+        super::persistent_anger::load_ticks_left(m, e, self.time);
         super::wither::boss::refresh_bar_name(self, m); // F16: boss bar
         self.resolve_variants(m);
+        super::gear::bag_settle(&self.life.items, m);
+    }
+
+    /// The data `e` of an animal whose owner is given by name, as before 1.8, with the identifier of
+    /// that owner. `None`: nothing to change.
+    pub(crate) fn owner_identified(&mut self, kind: Kind, e: &Nbt) -> Option<Nbt> {
+        let owned = matches!(kind, Kind::Wolf | Kind::Cat | Kind::Parrot | Kind::Nautilus | Kind::ZombieNautilus)
+            || super::mounts::handles(kind);
+        let name = e.get("Owner").and_then(Nbt::as_str).filter(|_| owned)?;
+        let owner = self.owner_of_name(name)?;
+        let mut e = e.clone();
+        nbtio::set(&mut e, "Owner", nbtio::uuid_nbt(owner));
+        Some(e)
     }
 
     /// Complete NBT of a mob: `Mob::save` plus the variant identifiers, which
@@ -607,12 +654,17 @@ impl Server {
             }
         }
         n.fall_distance = from.fall_distance;
+        // The time of the memory, not the player it names: the experience drops, nobody is credited.
         n.last_hurt_by_player = from.last_hurt_by_player;
         n.hurt_time = from.hurt_time;
+        // The head is not handed over: it keeps the small angle it was built with.
         n.body_yaw = from.body_yaw;
-        n.head_yaw = from.head_yaw;
         n.on_ground = from.on_ground;
+        // Converted in its sleep (a villager struck by lightning), it stands and walks, the bed
+        // stays occupied, and a hit, its death or the end of the bed wakes it (`npc_wake`).
+        n.set(14, rc_proto_v777::entity::Meta::BlockPos(self.npc_sleeping(from)));
         Self::copy_conversion_common(from, &mut n, keep_pickup);
+        self.copy_portal_cooldown(from.id, n.id);
         let team = self.team_name_of(from.uuid);
         self.conversion_join_team(team.as_deref(), from, &n);
         if n.kind.ageable() && from.kind.ageable() {
@@ -623,8 +675,7 @@ impl Server {
         self.convert_mounts(from, &mut n);
         // G4-F07a: the new form keeps the lead's holder (link sent at spawn).
         if let Some(l) = from.leash.as_deref().filter(|l| l.holder.is_some()) {
-            n.leash =
-                Some(Box::new(super::leash::Leash { holder: l.holder, anchor: l.anchor, angular: 0.0, home: None }));
+            n.leash = Some(super::leash::Leash::new(l.holder, l.anchor));
         }
         if from.kind.zombie_like() && n.kind.zombie_like() && from.can_break_doors {
             super::brains::set_can_break_doors(&mut n, true);
@@ -640,14 +691,18 @@ impl Server {
     /// What every conversion hands to the new mob, a single one or each cube of a split (the age
     /// aside, which the callers copy into their own fields): effects, baby, pickup, hand, AI,
     /// persistence, name, "on fire" flag, permanent and temporary invulnerability, silence,
-    /// gravity and the saved absorption, portal delay, tags and custom data. Not the delay after a
-    /// hit: the new mob starts with none, so the next hit lands in full.
+    /// gravity and the saved tags and custom data. Not the delay after a hit: the new mob starts
+    /// with none, so the next hit lands in full.
     pub(crate) fn copy_conversion_common(from: &Mob, n: &mut Mob, keep_pickup: bool) {
         // The flag of a burning mob, not its fire: the new mob shows flames until its first tick
         // (quirk of the game, reproduced).
         n.fire_flag = from.fire > 0 && !crate::inside_blocks::mob_fire_immune(from);
+        // The absorption reserve first, brought down to what the new mob can hold (nothing without
+        // an effect), then the effects given anew: the absorption effect fills it again.
+        super::effects::set_absorption(n, from.x.absorption);
         for e in &from.x.effects {
             super::effects::add(&mut n.x.effects, e.clone());
+            super::effects::effect_started(n, &e.id, e.amp);
         }
         super::effects::apply_mob_modifiers(n);
         if from.is_baby() {
@@ -659,15 +714,16 @@ impl Server {
         n.left_handed = from.left_handed;
         n.no_ai = from.no_ai;
         n.persistent |= from.persistent;
-        n.custom_name = from.custom_name.clone();        // Flags, invulnerability; absorption, portal delay, tags and custom
-        // data (kept in the compound read).
+        n.custom_name = from.custom_name.clone();
+        // Flags, invulnerability; tags and custom data (kept in the compound read). The portal delay
+        // runs apart from the mobs: the callers copy it (`copy_portal_cooldown`).
         n.x.name_visible = from.x.name_visible;
         n.x.silent = from.x.silent;
         n.surf.no_gravity = from.surf.no_gravity;
         n.invulnerable = from.invulnerable;
         n.temporary_invulnerability_ticks = from.temporary_invulnerability_ticks;
         if let Some(src) = &from.nbt {
-            for key in ["AbsorptionAmount", "PortalCooldown", "Tags", "data"] {
+            for key in ["Tags", "data"] {
                 if let Some(v) = src.get(key) {
                     let dst = n.nbt.get_or_insert_with(|| Nbt::Compound(Vec::new()));
                     nbtio::set(dst, key, v.clone());
@@ -695,70 +751,91 @@ impl Server {
         }
     }
 
-    /// The installed player, riding mount `old` that converts, now rides its new form `new`; false
-    /// when it was not riding `old`.
-    fn player_moves_to_converted_mount(&mut self, old: i32, new: i32) -> bool {
+    /// The installed player, riding mount `old` that converts at `at`, gets off it and onto its new
+    /// form `new` (both game events); false when it was not riding `old`.
+    fn player_moves_to_converted_mount(&mut self, old: i32, new: i32, at: [f64; 3]) -> bool {
         if self.mobs.mounts.riding.vehicle != Some(old) {
             return false;
         }
+        self.game_event_at("minecraft:entity_dismount", at, Some(Ent::Player));
         self.mobs.mounts.riding.vehicle = Some(new);
         self.player_stands_up_to_ride();
+        self.prog.ride_started = true;
+        self.game_event_at("minecraft:entity_mount", at, Some(Ent::Player));
         true
     }
 
-    /// Conversion: the first passenger mounts the new form (the others dismount), which
-    /// also takes the place of the old one on its vehicle (last).
+    /// Conversion: the first passenger gets off the old form and onto the new one; the old form
+    /// leaves its own vehicle, where the new one takes a seat without a game event; the other
+    /// passengers get off when the old form goes.
     fn convert_mounts(&mut self, from: &mut Mob, n: &mut Mob) {
-        let mut riders = std::mem::take(&mut from.mount.passengers).into_iter();
-        from.mount.passive_riders.clear();
-        let (old_id, new_id) = (from.id, n.id);
-        if let Some(root) = riders.next() {
-            match root {
-                // The first player rides the new form, in its own state.
-                Passenger::Player(id) => {
-                    let moved = self.on_player_by_id(id, |sv| sv.player_moves_to_converted_mount(old_id, new_id));
-                    if moved == Some(true) {
-                        n.mount.passengers.push(root);
-                    }
-                }
-                Passenger::Mob(pid) => {
-                    if let Some(p) = self.mobs.get_mut(pid) {
-                        p.mount.vehicle = Some(n.id);
-                        p.mount.boarding_cooldown = 0;
-                        if p.kind.non_controlling_rider() {
-                            n.mount.passive_riders.push(pid);
-                        }
-                        n.mount.passengers.push(root);
-                    }
+        match from.mount.passengers.first().copied() {
+            // A player moves in its own state.
+            Some(root @ Passenger::Player(id)) => {
+                from.mount.passengers.remove(0);
+                let (old, new, at) = (from.id, n.id, from.pos());
+                if self.on_player_by_id(id, |sv| sv.player_moves_to_converted_mount(old, new, at)) == Some(true) {
+                    n.mount.passengers.push(root);
                 }
             }
-        }
-        for r in riders {
-            match r {
-                Passenger::Player(id) => {
-                    let _ = self.on_player_by_id(id, |sv| {
-                        if sv.mobs.mounts.riding.vehicle == Some(old_id) {
-                            sv.mobs.mounts.riding.vehicle = None;
-                        }
-                    });
-                }
-                Passenger::Mob(pid) => {
-                    if let Some(p) = self.mobs.get_mut(pid) {
-                        p.mount.vehicle = None;
+            Some(Passenger::Mob(id)) => {
+                if let Some(i) = self.mob_index(id)
+                    && let Some(mut rider) = self.mobs.list.take(i)
+                {
+                    self.mob_dismount_from(&mut rider, from);
+                    rider.mount.boarding_cooldown = 0;
+                    if self.mob_start_riding(&mut rider, n, false) {
+                        self.mob_mount_event(id, n);
                     }
+                    self.mobs.list.put(i, rider);
+                } else {
+                    from.mount.passengers.remove(0);
                 }
             }
+            Some(Passenger::Other(id)) => {
+                self.other_leaves_mob(id, from);
+                self.rides_new_form(id, n);
+            }
+            None => {}
         }
-        if let Some(vid) = from.mount.vehicle.take()
-            && let Some(v) = self.mobs.get_mut(vid)
-        {
-            v.mount.passengers.retain(|e| *e != Passenger::Mob(from.id));
-            v.mount.passive_riders.retain(|&id| id != from.id);
+        if let Some(vid) = from.mount.vehicle {
+            if self.mob_leave_vehicle(from) {
+                self.converted_takes_seat(n, vid);
+            }
+            from.mount.vehicle = None;
+        }
+        if !from.mount.passengers.is_empty() {
+            // A vehicle that is gone sets nobody down beside it.
+            let removed = std::mem::replace(&mut from.removed, true);
+            let list = from.mount.passengers.clone();
+            self.passengers_get_off(from, list);
+            from.removed = removed;
+        }
+    }
+
+    /// The new form `n` of a mob that has just left vehicle `vid` (a mob, a minecart or a boat) gets
+    /// in behind the other passengers if there is room, without a game event.
+    fn converted_takes_seat(&mut self, n: &mut Mob, vid: i32) {
+        if let Some(v) = self.mobs.get_mut(vid) {
+            if !super::mounts::riding::mount_has_room(v) {
+                return;
+            }
+            let first = v.mount.passengers.is_empty();
             v.mount.passengers.push(Passenger::Mob(n.id));
             if n.kind.non_controlling_rider() {
                 v.mount.passive_riders.push(n.id);
             }
             n.mount.vehicle = Some(vid);
+            super::mounts::riding::mob_faces_like_mount(n, v);
+            self.ghast_feels(vid, |s, v| super::recent::happy_ghast::on_passenger_added(s, v, first));
+        } else if let Some((i, mut c)) = self.cart_take(vid) {
+            if self.vehicle_can_add_passenger(&c) {
+                c.passengers.push(Passenger::Mob(n.id));
+                n.mount.vehicle = Some(vid);
+            }
+            self.cart_put(i, c);
+        } else {
+            self.new_form_sits(n, vid);
         }
     }
 
@@ -788,7 +865,7 @@ impl Server {
             let (_, special) = self.local_difficulty(n.block_pos());
             zombie_attributes(&mut n, special, true);
         }
-        let _ = self.send(rc_client::Event::LevelEvent { kind: event, pos: n.block_pos(), data: 0, global: false });
+        self.mob_level_event(&n, event, n.block_pos(), 0);
         self.add_mob(n);
         m.removed = true;
     }
@@ -871,7 +948,7 @@ impl Server {
             });
         }
         self.give_mob_effect(&mut v, "minecraft:nausea", 200, 0);
-        let _ = self.send(rc_client::Event::LevelEvent { kind: 1027, pos: m.block_pos(), data: 0, global: false });
+        self.mob_level_event(m, 1027, m.block_pos(), 0);
         self.add_mob(v);
         m.removed = true;
     }
@@ -883,10 +960,10 @@ impl Server {
             return false;
         }
         let Some(Ent::Mob(kid)) = by else { return false };
-        let Some((mut rng, kkind, id, kpos)) = self.mobs.killer.take() else { return false };
+        let Some(mut k) = self.mobs.killer.take() else { return false };
         let diff = self.level.difficulty_id();
         let mut converted = false;
-        if id == kid && kkind.zombie_like() && (diff == 2 || diff == 3) && (diff == 3 || !rng.next_bool()) {
+        if k.id == kid && k.kind.zombie_like() && (diff == 2 || diff == 3) && (diff == 3 || !k.rng.next_bool()) {
             let mut z = self.converted(v, Kind::ZombieVillager, true, true);
             let mut g = Group::default();
             z.x.vdata_final = v.x.vdata_final;
@@ -894,13 +971,14 @@ impl Server {
             z.villager = v.villager;
             Self::copy_trade_data(v, &mut z);
             z.x.vdata_final = true;
-            let at = kpos;
-            let _ = self.send(rc_client::Event::LevelEvent { kind: 1026, pos: at, data: 0, global: false });
+            if !k.silent {
+                self.level_event(1026, k.at, 0);
+            }
             self.add_mob(z);
             v.removed = true;
             converted = true;
         }
-        self.mobs.killer = Some((rng, kkind, id, kpos));
+        self.mobs.killer = Some(k);
         converted
     }
 
@@ -959,6 +1037,8 @@ impl Server {
         }
         let b = m.block_pos();
         let mut n = self.new_mob(m.kind, [0.0; 3], 0.0);
+        // Placed without a yaw: it keeps the small one it was built with.
+        n.yaw = n.head_yaw;
         for _ in 0..50 {
             let mut off = || (7 + m.rng.next_int_bound(34)) * (m.rng.next_int_bound(3) - 1);
             let p = [b[0] + off(), b[1] + off(), b[2] + off()];

@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::items::{component, remove_component, set_component};
 use crate::mobs::structure_spawn::full_box_of;
 use crate::player::Stack;
-use crate::progress::pred::{box_holds, referenced_start_chunks};
+use crate::progress::pred::{box_holds, flag, referenced_start_chunks, whole};
 use crate::server::Server;
 
 /// The `custom_data` entry a loot table's function leaves on its stack.
@@ -42,9 +42,9 @@ impl ExplorationSettings {
         ExplorationSettings {
             destination,
             decoration: f["decoration"].as_str().unwrap_or("minecraft:mansion").to_owned(),
-            zoom: f["zoom"].as_i64().unwrap_or(2).clamp(0, 4) as u8,
-            search_radius: f["search_radius"].as_i64().unwrap_or(50) as i32,
-            skip_known_structures: f["skip_existing_chunks"].as_bool().unwrap_or(true),
+            zoom: whole(&f["zoom"]).unwrap_or(2).clamp(0, 4) as u8,
+            search_radius: whole(&f["search_radius"]).unwrap_or(50) as i32,
+            skip_known_structures: flag(&f["skip_existing_chunks"]).unwrap_or(true),
         }
     }
 
@@ -69,6 +69,11 @@ impl ExplorationSettings {
         data.retain(|(k, _)| k != MARKER);
         data.push((MARKER.to_owned(), marker));
         set_component(s, "minecraft:custom_data", Nbt::Compound(data));
+    }
+
+    /// `s` carries the settings of a map still to make.
+    pub(crate) fn marked(s: &Stack) -> bool {
+        component(s, "minecraft:custom_data").is_some_and(|c| c.get(MARKER).is_some())
     }
 
     /// The settings `mark` left on `s`, taken off it (the stack's other custom data stays).
@@ -163,15 +168,9 @@ impl Server {
     /// whole box holding `p` (12 blocks wider when the structure adapts the terrain).
     fn start_box_holds(&self, cx: i32, cz: i32, name: &str, p: [i32; 3]) -> bool {
         let grow = self.structure_adapts_terrain(name);
-        let holds = |root: &Nbt| {
-            let start = root.get("structures").and_then(|s| s.get("starts")).and_then(|s| s.get(name));
-            let Some(Nbt::List(children)) = start.and_then(|s| s.get("Children")) else { return false };
-            full_box_of(children, grow).is_some_and(|bb| box_holds(&bb, p))
-        };
-        match self.chunks.get(&(cx, cz)) {
-            Some(Some(chunk)) => holds(&chunk.root),
-            _ => self.dim.load_raw("region", &[(cx, cz)]).pop().and_then(|(_, root)| root).is_some_and(|r| holds(&r)),
-        }
+        let Some(starts) = self.structure_starts_of((cx, cz)) else { return false };
+        let Some(Nbt::List(children)) = starts.get(name).and_then(|s| s.get("Children")) else { return false };
+        full_box_of(children, grow).is_some_and(|bb| box_holds(&bb, p))
     }
 }
 

@@ -6,7 +6,7 @@
 
 use hashbrown::HashMap;
 
-use rc_audio::{Category, SoundHandle, SoundRequest};
+use rc_audio::{AudioEngine, Category, SoundHandle, SoundRequest};
 use rc_proto::nbt::Nbt;
 use rc_text::Component;
 
@@ -31,12 +31,94 @@ struct Tracker {
 #[derive(Default)]
 pub struct WorldFx {
     songs: Vec<Song>,
-    /// Jukebox playing (block position → sound).
-    jukebox: HashMap<[i32; 3], SoundHandle>,
+    /// Jukebox playing (block position → sound, `None` when it could not start).
+    jukebox: HashMap<[i32; 3], Option<SoundHandle>>,
     trackers: Vec<Tracker>,
     pub music: MusicToast,
     /// Tutorial (`tutorial.rs`).
     pub tutorial: crate::tutorial::Tutorial,
+}
+
+impl WorldFx {
+    /// Song of the jukebox at `p` over: sound cut, nearby parrots notified.
+    fn stop_jukebox(
+        &mut self,
+        p: [i32; 3],
+        audio: Option<&mut AudioEngine>,
+        ents: &mut crate::entities::Entities,
+        dims: &[[f32; 4]],
+    ) {
+        if let (Some(Some(h)), Some(a)) = (self.jukebox.remove(&p), audio) {
+            a.stop_handle(h);
+        }
+        crate::entity_render::jukebox_notify(ents, dims, p, false);
+    }
+
+    /// The jukebox this client had at `p` is another block now: its song is over.
+    pub(crate) fn jukebox_replaced(
+        &mut self,
+        p: [i32; 3],
+        audio: &mut crate::audio_slot::Audio,
+        ents: &mut crate::entities::Entities,
+        dims: &[[f32; 4]],
+    ) {
+        if self.jukebox.contains_key(&p) {
+            self.stop_jukebox(p, audio.get(), ents, dims);
+        }
+    }
+
+    /// Column (`cx`, `cz`) forgotten, or sent again whole: its songs are over and do not come back
+    /// with it.
+    pub(crate) fn forget_jukeboxes(
+        &mut self,
+        [cx, cz]: [i32; 2],
+        audio: &mut crate::audio_slot::Audio,
+        ents: &mut crate::entities::Entities,
+        dims: &[[f32; 4]],
+    ) {
+        while let Some(&p) = self.jukebox.keys().find(|p| (p[0] >> 4, p[2] >> 4) == (cx, cz)) {
+            self.stop_jukebox(p, audio.get(), ents, dims);
+        }
+    }
+
+    /// Column sent by the server, in place of `old` if the client still has it: its songs are over
+    /// in both cases. A respawn in the same world keeps the columns and the sounds, and the server
+    /// forgets no column of a dead player: it only sends them again.
+    pub(crate) fn column_received(
+        &mut self,
+        col: &mut rc_world::Column,
+        old: Option<&rc_world::Column>,
+        audio: &mut crate::audio_slot::Audio,
+        ents: &mut crate::entities::Entities,
+        dims: &[[f32; 4]],
+    ) {
+        if let Some(old) = old {
+            col.inherit_heightmaps(old);
+        }
+        self.forget_jukeboxes([col.x, col.z], audio, ents, dims);
+    }
+
+    /// Respawn packet: `current` (music, compass, thunderstorm), still the dimension left, becomes
+    /// `new`. Another dimension is another world: every sound of the old one stops, songs included.
+    pub(crate) fn respawn(
+        &mut self,
+        current: &mut String,
+        new: String,
+        sounds: &mut crate::world_sounds::WorldSounds,
+        audio: Option<&mut AudioEngine>,
+    ) {
+        let changed = *current != new;
+        sounds.respawn(audio, changed);
+        if changed {
+            self.leave_world();
+        }
+        *current = new;
+    }
+
+    /// World left: its sounds are already cut.
+    pub(crate) fn leave_world(&mut self) {
+        self.jukebox.clear();
+    }
 }
 
 /// Directions in the game's order: down, up, north, south, west, east.
@@ -568,10 +650,13 @@ impl crate::App {
         // Fluid read ABOVE the root of the column (same rule as the block animation).
         let mud = self.data.blocks.iter().position(|b| b.name == "minecraft:mud").map_or(u16::MAX, |i| i as u16);
         let top = self.world.min_y + self.world.height;
-        let nether = self.dimension.ends_with("the_nether");
+        let evaporates = self.env.water_evaporates();
+        let view =
+            crate::environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
+        let at = |q: [i32; 3]| self.env.water_evaporates_at(&view, q.map(|v| f64::from(v) + 0.5));
         let state = |q: [i32; 3]| self.fx_state(q);
         let Some((kind, _)) =
-            crate::block_anim::stalactite_fluid(&self.data, &state, &self.phys, top, mud, p, s, nether)
+            crate::block_anim::stalactite_fluid(&self.data, &state, &self.phys, top, mud, p, s, (evaporates, &at))
         else {
             return;
         };
@@ -641,28 +726,20 @@ impl crate::App {
     fn fx_jukebox_play(&mut self, p: [i32; 3], data: i32) {
         let Some(song) = usize::try_from(data).ok().and_then(|i| self.fx.songs.get(i)) else { return };
         let (sound, description) = (song.sound.clone(), song.description.clone());
-        self.fx_jukebox_stop(p);
-        if let Some(a) = self.audio.get() {
-            let c = p.map(|v| f64::from(v) + 0.5);
-            let req = SoundRequest::new(&sound, Category::Record).at(c).volume(4.0);
-            if let Some(h) = a.play_request(req) {
-                self.fx.jukebox.insert(p, h);
-            }
+        let mut audio = self.audio.get();
+        if let (Some(Some(h)), Some(a)) = (self.fx.jukebox.remove(&p), &mut audio) {
+            a.stop_handle(h);
         }
+        let c = p.map(|v| f64::from(v) + 0.5);
+        let song = audio.and_then(|a| a.play_request(SoundRequest::new(&sound, Category::Record).at(c).volume(4.0)));
+        self.fx.jukebox.insert(p, song);
         self.chat.now_playing(description);
         crate::entity_render::jukebox_notify(&mut self.entities, &self.data.entity_dims, p, true);
     }
 
     /// 1011: song stopped, nearby parrots notified.
     fn fx_jukebox_stop_notify(&mut self, p: [i32; 3]) {
-        self.fx_jukebox_stop(p);
-        crate::entity_render::jukebox_notify(&mut self.entities, &self.data.entity_dims, p, false);
-    }
-
-    fn fx_jukebox_stop(&mut self, p: [i32; 3]) {
-        if let (Some(h), Some(a)) = (self.fx.jukebox.remove(&p), self.audio.get()) {
-            a.stop_handle(h);
-        }
+        self.fx.stop_jukebox(p, self.audio.get(), &mut self.entities, &self.data.entity_dims);
     }
 
     /// `animate` 1 (critical hit) and 2 (magic hit): follower emitter of 3 ticks, whose
@@ -720,15 +797,6 @@ impl crate::App {
         list.retain_mut(|t| self.fx_track(t));
         list.append(&mut self.fx.trackers);
         self.fx.trackers = list;
-        // Music track: start detected → notification (§ musicToast).
-        // Called by the game tick, after the world sounds that joined the engine.
-        if let Some(a) = self.audio.peek() {
-            let music = self.world_sounds.music();
-            let h = music.current_handle();
-            let key = music.now_playing_key(a);
-            let audible = self.options.f("soundCategory_master") * self.options.f("soundCategory_music") > 0.0;
-            self.fx.music.observe(h, key, audible, self.options.f("notificationDisplayTime"));
-        }
     }
 }
 
@@ -737,6 +805,11 @@ impl crate::App {
 /// menu ("pause" and "pause and notification" settings).
 pub struct MusicToast {
     current: Option<SoundHandle>,
+    /// The notification of the current song has been shown: a song started at volume zero shows it
+    /// when the volume comes back, once.
+    announced: bool,
+    /// `musicToast` setting in force, as an index of its values; `None` before the first frame.
+    mode: Option<usize>,
     /// Translation key of the song (`music.game.sweden`).
     key: Option<String>,
     anim_start: f64,
@@ -761,6 +834,8 @@ impl Default for MusicToast {
     fn default() -> Self {
         MusicToast {
             current: None,
+            announced: false,
+            mode: None,
             key: None,
             anim_start: -1.0,
             became_visible: -1.0,
@@ -806,18 +881,60 @@ const NOTE_COLORS: [u32; 12] = {
 };
 
 impl MusicToast {
-    /// Current song seen on every tick: a new audible song restarts the notification;
-    /// no more song → hidden.
+    /// Follows the song and the settings on every frame, in a world or not (`now` in ms).
+    pub fn follow(
+        &mut self,
+        audio: Option<&rc_audio::AudioEngine>,
+        music: &rc_audio::ambience::Music,
+        options: &crate::options::Options,
+        now: f64,
+    ) {
+        if let Some(a) = audio {
+            let audible = options.f("soundCategory_master") * options.f("soundCategory_music") > 0.0;
+            let mult = options.f("notificationDisplayTime");
+            let h = music.current_handle();
+            if h != self.current || self.key.is_none() {
+                self.observe(h, music.now_playing_key(a), audible, mult);
+            } else {
+                self.announce(audible, mult);
+            }
+            let mode = ["never", "pause", "pause_and_toast"].iter().position(|m| *m == options.s("musicToast"));
+            self.choose(mode.unwrap_or(0), audible, mult);
+        }
+        self.update(now);
+    }
+
+    /// `musicToast` setting: any change forgets the notification in progress; choosing the one
+    /// with the notification shows it at once when the music is audible.
+    fn choose(&mut self, mode: usize, audible: bool, mult: f64) {
+        if self.mode.replace(mode).is_some_and(|before| before != mode) {
+            (self.anim_start, self.became_visible) = (-1.0, -1.0);
+            (self.updating, self.wanted, self.shown) = (false, false, false);
+            self.pending = mode == 2 && audible;
+            self.mult = mult;
+        }
+    }
+
+    /// Shows the notification of a song that can be heard and has not shown it yet.
+    fn announce(&mut self, audible: bool, mult: f64) {
+        if self.current.is_some() && audible && !self.announced {
+            self.announced = true;
+            self.pending = true;
+            self.mult = mult;
+        }
+    }
+
+    /// Current song: a new audible song restarts the notification, like the return of the sound
+    /// for a song that has not shown it yet; no more song → hidden.
     fn observe(&mut self, h: Option<SoundHandle>, key: Option<String>, audible: bool, mult: f64) {
         if h != self.current {
-            if h.is_some() && audible {
-                self.pending = true;
-                self.mult = mult;
-            } else if h.is_none() {
+            self.announced = false;
+            if h.is_none() {
                 self.wanted = false;
             }
             self.current = h;
         }
+        self.announce(audible, mult);
         let key = if h.is_some() { key } else { None };
         if key != self.key {
             self.title.forget();
@@ -841,7 +958,7 @@ impl MusicToast {
     }
 
     /// Update (on every frame, `now` in ms).
-    pub fn update(&mut self, now: f64) {
+    fn update(&mut self, now: f64) {
         if std::mem::take(&mut self.pending) {
             self.anim_start = -1.0;
             self.became_visible = -1.0;
@@ -956,6 +1073,14 @@ fn unsecure_due(seen: &mut bool, enforces_secure_chat: bool, solo: bool) -> bool
 }
 
 #[cfg(test)]
+#[path = "world_fx/jukebox_respawn_tests.rs"]
+mod jukebox_respawn_tests;
+
+#[cfg(test)]
+#[path = "world_fx/music_follow_tests.rs"]
+mod music_follow_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{MusicToast, SERVER_COUNT_MAX, asks_below, charge_volume, charges_on_face, unsecure_due};
 
@@ -985,6 +1110,74 @@ mod tests {
         assert_eq!(toast.title(&gui).cloned(), Some(fresh("music.game.mice_on_venus")), "another song");
         toast.observe(None, None, true, 1.0);
         assert!(toast.title(&gui).is_none(), "song over");
+    }
+
+    /// A column forgotten or sent again stops the songs of its jukeboxes, and theirs only; the
+    /// parrots around stop dancing. Same for a jukebox replaced by another block.
+    #[test]
+    fn forgotten_chunk_stops_its_jukebox() {
+        let mut ents = crate::entities::Entities {
+            type_names: vec!["minecraft:parrot".into()],
+            dims: vec![[0.5, 0.9, 0.54, 0.5]],
+            ..Default::default()
+        };
+        let add = rc_proto_v777::entity::AddEntity {
+            id: 7,
+            uuid: 7,
+            kind: 0,
+            pos: [4.5, 64.0, 3.5],
+            velocity: [0.0; 3],
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
+            data: 0,
+        };
+        ents.apply(rc_client::EntityEvent::Add(Box::new(add)));
+        let dims = ents.dims.clone();
+        let mut audio = crate::audio_slot::Audio::off();
+        let mut fx = super::WorldFx::default();
+        let (here, elsewhere) = ([3, 64, 3], [16, 64, 3]);
+        fx.jukebox.extend([(here, None), (elsewhere, None)]);
+        crate::entity_render::jukebox_notify(&mut ents, &dims, here, true);
+        assert_eq!(ents.map[&7].jukebox, Some((here, true)));
+        fx.forget_jukeboxes([0, 0], &mut audio, &mut ents, &dims);
+        assert_eq!(ents.map[&7].jukebox, Some((here, false)));
+        assert_eq!(fx.jukebox.keys().collect::<Vec<_>>(), [&elsewhere]);
+        fx.jukebox_replaced([17, 64, 3], &mut audio, &mut ents, &dims);
+        assert_eq!(fx.jukebox.len(), 1, "another block");
+        fx.jukebox_replaced(elsewhere, &mut audio, &mut ents, &dims);
+        assert!(fx.jukebox.is_empty());
+    }
+
+    /// A song started at volume zero shows its notification when the volume comes back, once; the
+    /// setting shows it at once when it is chosen with the music audible, and forgets it otherwise.
+    #[test]
+    fn music_toast_shows_when_the_song_becomes_audible() {
+        let shown = |t: &mut MusicToast, now: f64| {
+            let asked = t.pending;
+            t.update(now);
+            (asked, t.wanted)
+        };
+        let mut toast = MusicToast::default();
+        toast.choose(2, false, 1.0);
+        let song = Some(rc_audio::SoundHandle(1));
+        toast.observe(song, Some("music.game.sweden".into()), false, 1.0);
+        assert!(!shown(&mut toast, 0.0).0, "silent song");
+        toast.announce(true, 1.0);
+        assert_eq!(shown(&mut toast, 1000.0), (true, true), "volume back");
+        toast.announce(false, 1.0);
+        toast.announce(true, 1.0);
+        assert!(!shown(&mut toast, 2000.0).0, "once per song");
+        toast.choose(0, true, 1.0);
+        assert_eq!(shown(&mut toast, 2100.0), (false, false), "the setting forgets it");
+        toast.choose(2, true, 1.0);
+        assert_eq!(shown(&mut toast, 2200.0), (true, true), "chosen again: shown at once");
+        toast.choose(1, true, 1.0);
+        toast.choose(2, false, 1.0);
+        assert_eq!(shown(&mut toast, 2300.0), (false, false), "chosen without sound");
+        assert_eq!(toast.portion, 0.0, "off the screen");
+        toast.observe(Some(rc_audio::SoundHandle(2)), Some("music.game.minecraft".into()), true, 1.0);
+        assert_eq!(shown(&mut toast, 2400.0), (true, true), "next song");
     }
 
     /// A smash attack's loops over the server count turn like the game's (integer index compared as

@@ -3,7 +3,9 @@
 use crate::Error;
 use crate::decor::Ctx;
 use crate::decor_blocks::Dir;
-use crate::decor_pred::{HeightP, IntP, ParseCtx, Pred, get_i32, opt_bool, opt_i32, vec3};
+use crate::decor_pred::{
+    HeightP, IntP, ParseCtx, Pred, chance, get_i32, i32_in, opt_bool, opt_f64, opt_i32, vec3,
+};
 use crate::decor_region::Hm;
 use crate::decor_rng::DecoRng;
 use crate::feature::PlacedId;
@@ -39,42 +41,28 @@ impl Modifier {
     pub fn parse(j: &Json, c: &ParseCtx) -> Result<Modifier, Error> {
         let t = j.get("type").and_then(Json::as_str).ok_or_else(|| bad("modifier without type"))?;
         let t = t.strip_prefix("minecraft:").unwrap_or(t);
-        // Integer provider whose values all stay in `min..=max`: the game refuses the others at load.
-        let int_in = |k: &str, min: i32, max: i32| -> Result<IntP, Error> {
-            let p = IntP::parse(j.get(k).ok_or_else(|| bad(k.to_owned()))?)?;
-            if p.min_value() < min || p.max_value() > max {
-                return Err(bad(format!("{k} out of {min}..={max}")));
-            }
-            Ok(p)
-        };
-        let shift = |k: &str| if j.get(k).is_some() { int_in(k, -16, 16) } else { Ok(IntP::Const(0)) };
+        let int_in = |k: &str, min: i32, max: i32| IntP::field(j, k, min, max);
+        let shift = |k: &str| int_in(k, -16, 16);
         let hm = |k: &str| {
             Hm::from_name(j.get(k).and_then(Json::as_str).ok_or_else(|| bad(k.to_owned()))?)
                 .ok_or_else(|| bad("height map"))
         };
-        let f64_of = |k: &str, d: Option<f64>| -> Result<f64, Error> {
-            match j.get(k).and_then(Json::as_f64) {
-                Some(v) => Ok(v),
-                None => d.ok_or_else(|| bad(k.to_owned())),
-            }
-        };
+        let f64_of = |k: &str| j.get(k).and_then(Json::as_f64).ok_or_else(|| bad(k.to_owned()));
         Ok(match t {
             "count" => Modifier::Count(int_in("count", 0, 4096)?),
             "noise_based_count" => Modifier::NoiseBasedCount {
                 ratio: get_i32(j, "noise_to_count_ratio")?,
-                factor: f64_of("noise_factor", None)?,
-                offset: f64_of("noise_offset", Some(0.0))?,
+                factor: f64_of("noise_factor")?,
+                offset: opt_f64(j, "noise_offset", 0.0)?,
             },
             "noise_threshold_count" => Modifier::NoiseThresholdCount {
-                level: f64_of("noise_level", None)?,
+                level: f64_of("noise_level")?,
                 below: get_i32(j, "below_noise")?,
                 above: get_i32(j, "above_noise")?,
             },
             "count_on_every_layer" => Modifier::CountOnEveryLayer(int_in("count", 0, 256)?),
-            "rarity_filter" => Modifier::Rarity(get_i32(j, "chance")?),
-            "random_chance" => {
-                Modifier::RandomChance(j.get("chance").and_then(Json::as_f32).ok_or_else(|| bad("chance"))?)
-            }
+            "rarity_filter" => Modifier::Rarity(i32_in(j, "chance", 1, i32::MAX)?),
+            "random_chance" => Modifier::RandomChance(chance(j, "chance")?),
             "in_square" => Modifier::InSquare,
             "height_range" => Modifier::HeightRange(HeightP::parse(j.get("height").ok_or_else(|| bad("height"))?)?),
             "heightmap" => Modifier::Heightmap(hm("heightmap")?),
@@ -82,23 +70,27 @@ impl Modifier {
             "cuboid" => Modifier::Cuboid {
                 xz: int_in("xz_size", 1, 16)?,
                 y: int_in("y_size", 1, 16)?,
-                edges: opt_bool(j, "include_edges", true),
-                interior: opt_bool(j, "include_interior", true),
+                edges: opt_bool(j, "include_edges", true)?,
+                interior: opt_bool(j, "include_interior", true)?,
             },
             "environment_scan" => Modifier::EnvScan {
-                dir: Dir::from_name(j.get("direction_of_search").and_then(Json::as_str).unwrap_or(""))
+                dir: j
+                    .get("direction_of_search")
+                    .and_then(Json::as_str)
+                    .and_then(Dir::from_name)
+                    .filter(|d| matches!(d, Dir::Up | Dir::Down))
                     .ok_or_else(|| bad("direction_of_search"))?,
                 target: Pred::parse(j.get("target_condition").ok_or_else(|| bad("target_condition"))?, c)?,
                 allowed: match j.get("allowed_search_condition") {
                     Some(p) => Pred::parse(p, c)?,
                     None => Pred::True,
                 },
-                max: get_i32(j, "max_steps")?,
+                max: i32_in(j, "max_steps", 1, 32)?,
             },
             "surface_relative_threshold_filter" => Modifier::SurfaceRelative {
                 hm: hm("heightmap")?,
-                min: j.get("min_inclusive").and_then(Json::as_i32).map_or(i64::MIN / 4, i64::from),
-                max: j.get("max_inclusive").and_then(Json::as_i32).map_or(i64::MAX / 4, i64::from),
+                min: opt_i32(j, "min_inclusive", i32::MIN)?.into(),
+                max: opt_i32(j, "max_inclusive", i32::MAX)?.into(),
             },
             "surface_water_depth_filter" => Modifier::SurfaceWaterDepth(get_i32(j, "max_water_depth")?),
             "block_predicate_filter" => {
@@ -344,11 +336,6 @@ pub fn place(cx: &mut Ctx, id: PlacedId, rng: &mut DecoRng, origin: [i32; 3], to
     cx.give_stack(stack);
     cx.give_positions(produced);
     placed_any
-}
-
-/// Height of a default anchor (unused elsewhere).
-pub fn default_int(j: &Json, k: &str, d: i32) -> i32 {
-    opt_i32(j, k, d)
 }
 
 #[cfg(test)]

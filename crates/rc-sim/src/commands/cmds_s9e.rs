@@ -186,22 +186,26 @@ type Users = Arc<Mutex<crate::usercache::UserCache>>;
 /// offline identifier), recorded in the name cache, then by identifier.
 fn resolve(services: Services, cache: &Shared, users: &Users, ask: &Ask) -> Option<ProfileResult> {
     let by_id = |id: u128| cached(cache, |c| &mut c.by_id, &id, || (services.profile)(id));
-    let lock = || users.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     match ask {
         Ask::Id(id) => by_id(*id),
         Ask::Name(name) if !valid_player_name(name) => None,
-        Ask::Name(name) => cached(cache, |c| &mut c.by_name, name, || {
-            let lower = name.to_ascii_lowercase();
-            let known = lock().id_of(&lower);
-            let id = known.unwrap_or_else(|| {
-                // Network access with the name cache released.
-                let (id, found) = (services.id_by_name)(&lower).unwrap_or_else(|| (rc_client::offline_uuid(&lower), lower.clone()));
-                lock().add(id, &found);
-                id
-            });
-            by_id(id)
-        }),
+        Ask::Name(name) => cached(cache, |c| &mut c.by_name, name, || by_id(id_of_name(services, users, name))),
     }
+}
+
+/// The identifier of a name: from the name cache, otherwise from the profile service, that of a
+/// player without an account for a name it does not know or that no account can have.
+fn id_of_name(services: Services, users: &Users, name: &str) -> u128 {
+    let lock = || users.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let lower = name.to_lowercase();
+    let known = lock().id_of(&lower);
+    known.unwrap_or_else(|| {
+        // Network access with the name cache released.
+        let found = valid_player_name(&lower).then(|| (services.id_by_name)(&lower)).flatten();
+        let (id, found) = found.unwrap_or_else(|| (rc_client::offline_uuid(&lower), lower.clone()));
+        lock().add(id, &found);
+        id
+    })
 }
 
 /// Lookup handed to the workers: services to use, name cache, request, where to answer.
@@ -335,6 +339,39 @@ impl Server {
         Ok(result)
     }
 
+    /// Profile of a player or a mannequin told to `s`; false for another entity.
+    pub(crate) fn report_entity_profile(&mut self, s: &Src, e: E) -> bool {
+        let profile = match e {
+            E::Player | E::OtherPlayer(_) => {
+                let id = self.ent_uuid(e);
+                let props = self.profile_properties(id);
+                let r = ProfileResult {
+                    id,
+                    name: self.ent_score_name(e),
+                    properties: props,
+                    forced_name_change: false,
+                    banned_skin: false,
+                };
+                profile_nbt(&r)
+            }
+            E::Other(_) if self.ent_type(e) == "minecraft:mannequin" => {
+                // Stored profile as the game re-encodes it: a bare name becomes `{name}`,
+                // an unreadable or absent one the empty profile.
+                match self.ent_nbt(e).get("profile") {
+                    Some(Nbt::String(n)) if valid_player_name(n) => {
+                        Nbt::Compound(vec![("name".to_owned(), Nbt::String(n.clone()))])
+                    }
+                    Some(c @ Nbt::Compound(_)) => rc_text::canonical_profile(c).unwrap_or(Nbt::Compound(Vec::new())),
+                    _ => Nbt::Compound(Vec::new()),
+                }
+            }
+            _ => return false,
+        };
+        let who = self.ent_display(e);
+        self.report_profile(s, "commands.fetchprofile.entity.success", who, profile);
+        true
+    }
+
     // ---- posteffect -------------------------------------------------------------------------
 
     /// Screen effects imposed on the player (player file `post_effects`, in order).
@@ -432,36 +469,9 @@ impl Server {
             }
             _ => {
                 let e = self.arg_entity(s, &p.arg(seg, "entity").unwrap_or_default(), false)?;
-                let profile = match e {
-                    E::Player | E::OtherPlayer(_) => {
-                        let id = self.ent_uuid(e);
-                        let props = self.profile_properties(id);
-                        let r = ProfileResult {
-                            id,
-                            name: self.ent_score_name(e),
-                            properties: props,
-                            forced_name_change: false,
-                            banned_skin: false,
-                        };
-                        profile_nbt(&r)
-                    }
-                    E::Other(_) if self.ent_type(e) == "minecraft:mannequin" => {
-                        // Stored profile as the game re-encodes it: a bare name becomes `{name}`,
-                        // an unreadable or absent one the empty profile.
-                        match self.ent_nbt(e).get("profile") {
-                            Some(Nbt::String(n)) if valid_player_name(n) => {
-                                Nbt::Compound(vec![("name".to_owned(), Nbt::String(n.clone()))])
-                            }
-                            Some(c @ Nbt::Compound(_)) => {
-                                rc_text::canonical_profile(c).unwrap_or(Nbt::Compound(Vec::new()))
-                            }
-                            _ => Nbt::Compound(Vec::new()),
-                        }
-                    }
-                    _ => return Err(Fail(tr!("commands.fetchprofile.no_profile", self.ent_display(e)))),
-                };
-                let who = self.ent_display(e);
-                self.report_profile(s, "commands.fetchprofile.entity.success", who, profile);
+                if !self.report_entity_profile(s, e) {
+                    return Err(Fail(tr!("commands.fetchprofile.no_profile", self.ent_display(e))));
+                }
                 return Ok(1);
             }
         };
@@ -492,6 +502,21 @@ impl Server {
         let u = Arc::new(Mutex::new(crate::usercache::UserCache::load(path)));
         self.cmd.s9.profiles.users = Some(u.clone());
         u
+    }
+
+    /// The owner of an animal tamed before 1.8, which knew it by name. Like the game, the first animal
+    /// of an owner that is not in the name cache waits for the profile service. A text longer than a
+    /// name is an identifier.
+    pub(crate) fn owner_of_name(&mut self, name: &str) -> Option<u128> {
+        if name.is_empty() || name.encode_utf16().count() > 16 {
+            return name.contains('-').then(|| rc_client::status::parse_uuid(name)).flatten();
+        }
+        // The host may not be in the name cache yet.
+        if name.eq_ignore_ascii_case(&self.name) {
+            return Some(self.uuid);
+        }
+        let users = self.user_cache();
+        Some(id_of_name(self.cmd.s9.profiles.services, &users, name))
     }
 
     /// Joining player recorded in the name cache; the name it carried there if it differs (any

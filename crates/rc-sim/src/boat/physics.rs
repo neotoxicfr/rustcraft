@@ -89,8 +89,10 @@ impl Server {
     }
 
     /// The base tick of an entity, for a boat: fluids (currents, splash, lava), fire (one damage a
-    /// second out of lava: a boat is not fire immune), half the fall in lava, below the world.
+    /// second out of lava: a boat is not fire immune), half the fall in lava, below the world, then
+    /// its lead.
     fn boat_base_tick(&mut self, c: &mut Cart) {
+        c.boarding_cooldown -= i32::from(c.boarding_cooldown > 0);
         self.cart_fluids(c);
         if c.fire > 0 {
             if c.fire % 20 == 0 && !c.in_lava {
@@ -106,11 +108,12 @@ impl Server {
         }
         Self::boat_sync_fire_flag(c);
         c.first_tick = false;
+        self.boat_leash_tick(c);
     }
 
     /// The shared "on fire" flag (data 0): burning or kept burning for show (`HasVisualFire`), next
     /// to the glowing flag kept in the boat's fields.
-    fn boat_sync_fire_flag(c: &mut Cart) {
+    pub(crate) fn boat_sync_fire_flag(c: &mut Cart) {
         let flag = |key: &str| crate::nbtio::int(&c.nbt, key).is_some_and(|v| v != 0);
         let on_fire = c.fire > 0 || flag("HasVisualFire");
         let flags = i8::from(on_fire) | if flag("Glowing") { 0x40 } else { 0 };
@@ -219,20 +222,22 @@ impl Server {
 
     // ---------- Pushes and boarding ----------
 
-    /// The entities touching the boat's box (0.2 wider aside, 0.01 thinner): a mob boards it when
-    /// no player pilots it, a seat is free, the mob rides nothing, is narrower than the boat and
-    /// may be pushed onto boats; any other touched entity is pushed by the boat.
+    /// The entities touching the boat's box (0.2 wider aside, 0.01 thinner): a mob or a mannequin
+    /// boards it when no player pilots it, a seat is free, it rides nothing, is narrower than the boat
+    /// and may be pushed onto boats; any other touched entity is pushed by the boat.
     fn boat_push_and_board(&mut self, c: &mut Cart) {
         let area = boat_push_area(c);
         let boards = !player_pilots(c);
         let own = Some(c.uuid);
-        // Mobs touched, in list order (the boat's own passengers share its vehicle: no push).
+        // Whatever rides the same vehicle, or carries it, is left alone.
+        let root = self.root_of_entity(c.id);
+        // Mobs touched, in list order.
         let ids: smallvec::SmallVec<[i32; 8]> = self
             .mobs
             .list
             .iter()
-            .filter(|m| m.alive() && m.touches(&area) && !c.passengers.contains(&Passenger::Mob(m.id)))
-            .filter(|m| self.mob_pushable(m) && self.teams_allow_push(own, Some(m.uuid)))
+            .filter(|m| m.alive() && m.touches(&area) && self.root_of(m.id, m.mount.vehicle) != root)
+            .filter(|m| self.mob_pushable(m) && self.teams_allow_push_of_mob(c.uuid, m))
             .map(|m| m.id)
             .collect();
         for id in ids {
@@ -245,20 +250,23 @@ impl Server {
             }
             self.mobs.list.put(i, m);
         }
-        // The player is never boarded (players may not be pushed onto boats): pushed only, its
+        // The players are never boarded (players may not be pushed onto boats): pushed only, their
         // own share having no effect the server sends back.
-        let player_touched = self.game_mode != 3
-            && !self.life.vit.dead
-            && !c.passengers.contains(&self.player_passenger())
-            && self.player_aabb().intersects(&area)
-            && self.teams_allow_push(own, None);
-        if player_touched && self.pos[1] <= c.pos[1] {
-            boat_moves_aside(c, self.pos);
+        for p in self.pushable_players() {
+            let touched = p.root != root && p.bbox.intersects(&area) && self.teams_allow_pushing_player(own, p.name);
+            if touched && p.pos[1] <= c.pos[1] {
+                boat_moves_aside(c, p.pos);
+            }
         }
+        self.vehicle_meets_mannequins(c, &area, boards);
         // Other boats and minecarts touched.
         for i in 0..self.carts.list.len() {
             let Some(mut o) = self.carts.list[i].take() else { continue };
-            if !o.removed && o.bbox().intersects(&area) && self.teams_allow_push(own, Some(o.uuid)) {
+            if !o.removed
+                && o.bbox().intersects(&area)
+                && self.teams_allow_push(own, Some(o.uuid))
+                && self.root_of_entity(o.id) != root
+            {
                 boat_push_vehicle(c, &mut o);
             }
             self.carts.list[i] = Some(o);

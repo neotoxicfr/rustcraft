@@ -43,6 +43,9 @@ fn step(p: &mut Probe) {
     p.s.effects_tick();
     p.s.mobs_world_tick();
     p.s.projectiles_tick();
+    // The player's own tick: it slows the velocity that hits and pushes gave it, which the witch
+    // reads to aim ahead of it.
+    p.s.player_velocity_tick();
 }
 
 fn spawn(p: &mut Probe, k: Kind, pos: [f64; 3]) -> i32 {
@@ -256,8 +259,19 @@ pub(super) const SCENARIOS: [Scenario; 3] = [
 /// commit of these optimisations, once `open` set the time of the world: the first recording held
 /// the time of a copy since lost. The raid then followed fdf74758, which counts the raider being
 /// hit in the raid bar like the game: 351 ticks of its trace differ, by `bar_progress` alone
-/// (0x36de_1fe0_5c80_79a7 before).
-const TRACES_BEFORE: [u64; 3] = [0x9a9b_c327_269e_10ed, 0x3953_bc8c_74ae_bcde, 0x8f79_2c43_813f_2abc];
+/// (0x36de_1fe0_5c80_79a7 before). Both then followed the player's eyes in single precision, like
+/// the game (27b32dce; 0x3953_bc8c_74ae_bcde and 0x8f79_2c43_813f_2abc before, which come back with
+/// the former sizes put back). The last one then followed the vexes and the fangs of the evoker, like
+/// the game: a vex falls during its first tick and pushes nobody during its own, and each fang draws
+/// its own UUID, which shifts the draws of the potions thrown afterwards (0x1872_2fe4_8abd_54f1
+/// before, whose trace comes back line by line with these three undone), then the velocity the server
+/// simulates for the player (eb90ba22), which a witch aims with (0xa871_92be_0df8_4cc1 before; with
+/// an aim that ignores that velocity, both codes give the same trace). It was last recorded with
+/// the player's own tick in `step`, which slows that velocity (0xc15f_ba19_1cd4_44ea without it).
+/// The raid then followed ECART-M16, a mob appearing with its head and its body to the south whatever
+/// its yaw, like the game (0xb7a5_0bea_19eb_b48d before, which comes back with both turned at once;
+/// measured).
+const TRACES_BEFORE: [u64; 3] = [0x9a9b_c327_269e_10ed, 0xc1fd_84f3_3f9c_7f94, 0xd63f_4ec8_3e66_cd98];
 
 /// The village of an ongoing raid moves two sections east: with the new bell claimed before the
 /// raid's tick, the same raid goes on, its centre in the closest village section; claimed only

@@ -12,6 +12,8 @@ use crate::gui::Gui;
 use crate::tech_blocks::{Jigsaw, Structure, Tech, TestInstance};
 use crate::widgets::{Event, Kind as W, Panel, TextField, Widget};
 
+mod narration;
+
 /// What the screen asks of the application.
 #[derive(Debug, Clone, PartialEq)]
 pub enum OpAction {
@@ -69,6 +71,8 @@ enum Ed {
         /// Information area: scrolling (pixels) and focus.
         scroll: f64,
         info_focus: bool,
+        /// Ordinate of the mouse while it holds the scroll bar of the area.
+        held_bar: Option<f32>,
     },
 }
 
@@ -97,6 +101,12 @@ fn info_lines(gui: &Gui, info: &[StyledChar]) -> Vec<Vec<StyledChar>> {
         }
     }
     out
+}
+
+/// Scroll bar of the information area holding `lines` lines.
+fn info_bar(gui: &Gui, lines: usize) -> crate::widgets::Bar {
+    let content = lines as i32 * 9 + 2 * INFO_PAD;
+    crate::widgets::Bar { x: gui.width as i32 / 2 - 158 + INFO_W, y: INFO_Y, h: INFO_H, content }
 }
 
 /// Maximum scroll: content (lines × 9 + margins) minus the height of the area.
@@ -228,6 +238,100 @@ fn parse_integrity(s: &str) -> f32 {
     t.parse().unwrap_or(1.0)
 }
 
+/// Label of the button with several values `id`.
+fn label_of(ed: &Ed, gui: &Gui, id: u32) -> String {
+    match (ed, id) {
+        (Ed::Command { mode, .. }, MODE) => tr(
+            gui,
+            ["advMode.mode.sequence", "advMode.mode.auto", "advMode.mode.redstone"][(*mode).clamp(0, 2) as usize],
+        ),
+        (Ed::Command { conditional, .. }, COND) => {
+            tr(gui, if *conditional { "advMode.mode.conditional" } else { "advMode.mode.unconditional" })
+        }
+        (Ed::Command { auto, .. }, AUTO) => {
+            tr(gui, if *auto { "advMode.mode.autoexec.bat" } else { "advMode.mode.redstoneTriggered" })
+        }
+        (Ed::Command { track, .. }, TRACK) => (if *track { "O" } else { "X" }).to_owned(),
+        (Ed::Structure { s, .. }, MODE) => {
+            let k = ["save", "load", "corner", "data"][s.mode.clamp(0, 3) as usize];
+            tr(gui, &format!("structure_block.mode.{k}"))
+        }
+        (Ed::Structure { s, .. }, ENTITIES) => on_off(gui, !s.ignore_entities),
+        (Ed::Structure { s, .. }, STRICT) => on_off(gui, s.strict),
+        (Ed::Structure { s, .. }, AIR) => on_off(gui, s.show_air),
+        (Ed::Structure { s, .. }, BBOX) => on_off(gui, s.show_bounding_box),
+        (Ed::Structure { s, .. }, MIRROR) => {
+            tr(gui, ["mirror.none", "mirror.left_right", "mirror.front_back"][s.mirror.clamp(0, 2) as usize])
+        }
+        (Ed::Jigsaw { aligned, .. }, JOINT) => {
+            tr(gui, if *aligned { "jigsaw_block.joint.aligned" } else { "jigsaw_block.joint.rollable" })
+        }
+        (Ed::Jigsaw { levels, .. }, LEVELS) => {
+            crate::widgets::tr(&gui.lang, "jigsaw_block.levels", &[levels.to_string()])
+        }
+        (Ed::Jigsaw { keep, .. }, KEEP) => crate::widgets::tr(
+            &gui.lang,
+            "options.generic_value",
+            &[tr(gui, "jigsaw_block.keep_jigsaws"), on_off(gui, *keep)],
+        ),
+        (Ed::Test { mode }, MODE) => tr(
+            gui,
+            &format!("test_block.mode.{}", ["start", "log", "fail", "accept"][(*mode).clamp(0, 3) as usize]),
+        ),
+        (Ed::TestInstance { rotation, .. }, TROT) => {
+            ["0", "90", "180", "270"][(*rotation).clamp(0, 3) as usize].into()
+        }
+        (Ed::TestInstance { entities, .. }, TENT) => on_off(gui, *entities),
+        _ => String::new(),
+    }
+}
+
+/// Next (`d` = 1) or previous value of the button `id`; true when the block changes at once.
+/// `alt`: the alternate list of modes.
+fn step(ed: &mut Ed, id: u32, d: i32, alt: bool) -> bool {
+    let mut live = false;
+    match (ed, id) {
+        (Ed::Command { mode, .. }, MODE) => *mode = (*mode + d).rem_euclid(3),
+        (Ed::Command { conditional, .. }, COND) => *conditional = !*conditional,
+        (Ed::Command { auto, .. }, AUTO) => *auto = !*auto,
+        (Ed::Command { track, .. }, TRACK) => *track = !*track,
+        (Ed::Structure { s, .. }, MODE) => {
+            // "Data" mode only with Alt (the game's alternate list).
+            let list: &[i32] = if alt { &[0, 1, 2, 3] } else { &[0, 1, 2] };
+            let i = list.iter().position(|&m| m == s.mode).map_or(-1, |i| i as i32);
+            s.mode = list[(i + d).rem_euclid(list.len() as i32) as usize];
+            live = true;
+        }
+        (Ed::Structure { s, .. }, ENTITIES) => {
+            s.ignore_entities = !s.ignore_entities;
+            live = true;
+        }
+        (Ed::Structure { s, .. }, STRICT) => {
+            s.strict = !s.strict;
+            live = true;
+        }
+        (Ed::Structure { s, .. }, AIR) => {
+            s.show_air = !s.show_air;
+            live = true;
+        }
+        (Ed::Structure { s, .. }, BBOX) => {
+            s.show_bounding_box = !s.show_bounding_box;
+            live = true;
+        }
+        (Ed::Structure { s, .. }, MIRROR) => {
+            s.mirror = (s.mirror + d).rem_euclid(3);
+            live = true;
+        }
+        (Ed::Jigsaw { aligned, .. }, JOINT) => *aligned = !*aligned,
+        (Ed::Jigsaw { keep, .. }, KEEP) => *keep = !*keep,
+        (Ed::Test { mode }, MODE) => *mode = (*mode + d).rem_euclid(4),
+        (Ed::TestInstance { rotation, .. }, TROT) => *rotation = (*rotation + d).rem_euclid(4),
+        (Ed::TestInstance { entities, .. }, TENT) => *entities = !*entities,
+        _ => {}
+    }
+    live
+}
+
 impl OpScreen {
     fn new(pos: [i32; 3], ed: Ed, values: Vec<String>) -> OpScreen {
         let chat = matches!(ed, Ed::Command { .. }).then(|| {
@@ -314,10 +418,6 @@ impl OpScreen {
 
     fn set_value(&mut self, id: u32, s: &str) {
         if let Some(t) = self.text_field(id) {
-            t.text.clear();
-            t.cursor = 0;
-            t.anchor = 0;
-            t.offset = 0;
             t.set_value(s);
         }
         self.values.resize(10, String::new());
@@ -325,50 +425,7 @@ impl OpScreen {
     }
 
     fn label(&self, gui: &Gui, id: u32) -> String {
-        match (&self.ed, id) {
-            (Ed::Command { mode, .. }, MODE) => tr(
-                gui,
-                ["advMode.mode.sequence", "advMode.mode.auto", "advMode.mode.redstone"][(*mode).clamp(0, 2) as usize],
-            ),
-            (Ed::Command { conditional, .. }, COND) => {
-                tr(gui, if *conditional { "advMode.mode.conditional" } else { "advMode.mode.unconditional" })
-            }
-            (Ed::Command { auto, .. }, AUTO) => {
-                tr(gui, if *auto { "advMode.mode.autoexec.bat" } else { "advMode.mode.redstoneTriggered" })
-            }
-            (Ed::Command { track, .. }, TRACK) => (if *track { "O" } else { "X" }).to_owned(),
-            (Ed::Structure { s, .. }, MODE) => {
-                let k = ["save", "load", "corner", "data"][s.mode.clamp(0, 3) as usize];
-                tr(gui, &format!("structure_block.mode.{k}"))
-            }
-            (Ed::Structure { s, .. }, ENTITIES) => on_off(gui, !s.ignore_entities),
-            (Ed::Structure { s, .. }, STRICT) => on_off(gui, s.strict),
-            (Ed::Structure { s, .. }, AIR) => on_off(gui, s.show_air),
-            (Ed::Structure { s, .. }, BBOX) => on_off(gui, s.show_bounding_box),
-            (Ed::Structure { s, .. }, MIRROR) => {
-                tr(gui, ["mirror.none", "mirror.left_right", "mirror.front_back"][s.mirror.clamp(0, 2) as usize])
-            }
-            (Ed::Jigsaw { aligned, .. }, JOINT) => {
-                tr(gui, if *aligned { "jigsaw_block.joint.aligned" } else { "jigsaw_block.joint.rollable" })
-            }
-            (Ed::Jigsaw { levels, .. }, LEVELS) => {
-                crate::widgets::tr(&gui.lang, "jigsaw_block.levels", &[levels.to_string()])
-            }
-            (Ed::Jigsaw { keep, .. }, KEEP) => crate::widgets::tr(
-                &gui.lang,
-                "options.generic_value",
-                &[tr(gui, "jigsaw_block.keep_jigsaws"), on_off(gui, *keep)],
-            ),
-            (Ed::Test { mode }, MODE) => tr(
-                gui,
-                &format!("test_block.mode.{}", ["start", "log", "fail", "accept"][(*mode).clamp(0, 3) as usize]),
-            ),
-            (Ed::TestInstance { rotation, .. }, TROT) => {
-                ["0", "90", "180", "270"][(*rotation).clamp(0, 3) as usize].into()
-            }
-            (Ed::TestInstance { entities, .. }, TENT) => on_off(gui, *entities),
-            _ => String::new(),
-        }
+        label_of(&self.ed, gui, id)
     }
 
     fn relabel(&mut self, gui: &Gui, id: u32) {
@@ -471,12 +528,11 @@ impl OpScreen {
                 ws.push(field(2, c - 153, 55, 300, &v(2), 128));
                 ws.push(field(3, c - 153, 90, 300, &v(3), 128));
                 ws.push(field(4, c - 153, 125, 300, &v(4), 256));
-                let tip = |key: &str| rc_text::wrap(gui, &crate::widgets::chars(&tr(gui, key)), 170.0);
                 let mut sel = field(5, c - 153, 160, 98, &v(5), 3);
-                sel.tooltip = tip("jigsaw_block.selection_priority.tooltip");
+                sel.set_tooltip(gui, &tr(gui, "jigsaw_block.selection_priority.tooltip"));
                 ws.push(sel);
                 let mut place = field(6, c - 50, 160, 98, &v(6), 3);
-                place.tooltip = tip("jigsaw_block.placement_priority.tooltip");
+                place.set_tooltip(gui, &tr(gui, "jigsaw_block.placement_priority.tooltip"));
                 ws.push(place);
                 let mut joint = cycle(JOINT, c + 54, 160, 100);
                 joint.visible = *vertical;
@@ -623,53 +679,14 @@ impl OpScreen {
     }
 
     fn cycled(&mut self, id: u32, d: i32, alt: bool, out: &mut Vec<OpAction>) {
-        let mut live = false;
-        match (&mut self.ed, id) {
-            (Ed::Command { mode, .. }, MODE) => *mode = (*mode + d).rem_euclid(3),
-            (Ed::Command { conditional, .. }, COND) => *conditional = !*conditional,
-            (Ed::Command { auto, .. }, AUTO) => *auto = !*auto,
-            (Ed::Command { track, output, .. }, TRACK) => {
-                *track = !*track;
-                let shown = if *track { output.clone() } else { "-".into() };
-                self.set_value(2, &shown);
-                return;
-            }
-            (Ed::Structure { s, .. }, MODE) => {
-                // "Data" mode only with Alt (the game's alternate list).
-                let list: &[i32] = if alt { &[0, 1, 2, 3] } else { &[0, 1, 2] };
-                let i = list.iter().position(|&m| m == s.mode).map_or(-1, |i| i as i32);
-                s.mode = list[(i + d).rem_euclid(list.len() as i32) as usize];
-                live = true;
-            }
-            (Ed::Structure { s, .. }, ENTITIES) => {
-                s.ignore_entities = !s.ignore_entities;
-                live = true;
-            }
-            (Ed::Structure { s, .. }, STRICT) => {
-                s.strict = !s.strict;
-                live = true;
-            }
-            (Ed::Structure { s, .. }, AIR) => {
-                s.show_air = !s.show_air;
-                live = true;
-            }
-            (Ed::Structure { s, .. }, BBOX) => {
-                s.show_bounding_box = !s.show_bounding_box;
-                live = true;
-            }
-            (Ed::Structure { s, .. }, MIRROR) => {
-                s.mirror = (s.mirror + d).rem_euclid(3);
-                live = true;
-            }
-            (Ed::Jigsaw { aligned, .. }, JOINT) => *aligned = !*aligned,
-            (Ed::Jigsaw { keep, .. }, KEEP) => *keep = !*keep,
-            (Ed::Test { mode }, MODE) => *mode = (*mode + d).rem_euclid(4),
-            (Ed::TestInstance { rotation, .. }, TROT) => *rotation = (*rotation + d).rem_euclid(4),
-            (Ed::TestInstance { entities, .. }, TENT) => *entities = !*entities,
-            _ => {}
-        }
-        if live {
+        if step(&mut self.ed, id, d, alt) {
             self.structure_live(out);
+        }
+        if id == TRACK
+            && let Ed::Command { track, output, .. } = &self.ed
+        {
+            let shown = if *track { output.clone() } else { "-".into() };
+            self.set_value(2, &shown);
         }
     }
 
@@ -804,9 +821,10 @@ impl OpScreen {
         self.layout(gui);
         // Information area: a left click on it (bar included) gives it focus, without sound.
         let over = self.over_info(gui, m);
-        if let Ed::TestInstance { info_focus, .. } = &mut self.ed {
+        if let Ed::TestInstance { info_focus, info, held_bar, .. } = &mut self.ed {
             if b == 0 && over {
                 *info_focus = true;
+                *held_bar = info_bar(gui, info_lines(gui, info).len()).over(m).then_some(m.1);
                 self.panel.focus = None;
                 return (Vec::new(), false);
             }
@@ -817,6 +835,48 @@ impl OpScreen {
         let mut ev = Vec::new();
         self.panel.press(m, b, mods.shift_key(), &mut ev);
         self.handle(Some(gui), ev, mods.alt_key())
+    }
+
+    /// Mouse moved: a field held by the mouse extends its selection; the suggestions follow the
+    /// cursor of the command.
+    pub fn motion(&mut self, m: (f32, f32), mods: ModifiersState) -> Vec<OpAction> {
+        let before = self.command_cursor();
+        let mut ev = Vec::new();
+        self.panel.motion(m, &mut ev);
+        if self.command_cursor() != before {
+            self.push_chat();
+            self.pull_chat();
+        }
+        self.handle(None, ev, mods.alt_key()).0
+    }
+
+    /// The button comes up: end of the drag.
+    pub fn release(&mut self, mods: ModifiersState) -> Vec<OpAction> {
+        if let Ed::TestInstance { held_bar, .. } = &mut self.ed {
+            *held_bar = None;
+        }
+        let mut ev = Vec::new();
+        self.panel.release(&mut ev);
+        self.handle(None, ev, mods.alt_key()).0
+    }
+
+    /// The mouse moves: the scroll bar of the information area follows it while it is held.
+    pub fn drag_info(&mut self, gui: &Gui, m: (f32, f32)) {
+        if let Ed::TestInstance { info, scroll, held_bar, .. } = &mut self.ed
+            && let Some(last) = held_bar
+        {
+            let last = std::mem::replace(last, m.1);
+            *scroll = info_bar(gui, info_lines(gui, info).len()).dragged(*scroll, last, m.1);
+        }
+    }
+
+    /// Cursor of the command field, if this screen has suggestions.
+    fn command_cursor(&self) -> Option<usize> {
+        self.chat.as_ref()?;
+        match self.panel.get(1).map(|w| &w.kind) {
+            Some(W::Field(t)) => Some(t.cursor),
+            _ => None,
+        }
     }
 
     /// Mouse on the test instance's information area (frame and scroll bar).
@@ -963,9 +1023,10 @@ impl OpScreen {
             return;
         };
         if let Some(t) = self.text_field(1) {
-            t.text = text;
-            t.cursor = cursor.min(t.text.len());
-            t.anchor = t.cursor;
+            // An arrow in the suggestion list changes neither: the selection stays.
+            if t.text != text || t.cursor != cursor {
+                t.replace(text, cursor);
+            }
         }
         self.pull_chat();
     }
@@ -1052,7 +1113,7 @@ impl OpScreen {
                 let k = ["start", "log", "fail", "accept"][(*mode).clamp(0, 3) as usize];
                 text(gui, &format!("test_block.mode_info.{k}"), c - 153, 174);
             }
-            Ed::TestInstance { info, scroll, info_focus, .. } => {
+            Ed::TestInstance { info, scroll, info_focus, held_bar, .. } => {
                 let left = c - 158;
                 title(gui, "block.minecraft.test_instance_block", 10);
                 text(gui, "test_instance_block.test_id", left, 30);
@@ -1087,6 +1148,7 @@ impl OpScreen {
                     gui.sprite("widget/scroller_background", bx, y, INFO_BAR as f32, h, 0xffff_ffff);
                     gui.sprite("widget/scroller", bx, by as f32, INFO_BAR as f32, bar as f32, 0xffff_ffff);
                 }
+                info_bar(gui, lines.len()).cursor(mouse, held_bar.is_some());
             }
         }
         self.hide_empty_previous_output();
@@ -1291,6 +1353,7 @@ impl crate::App {
                         info: Vec::new(),
                         scroll: 0.0,
                         info_focus: false,
+                        held_bar: None,
                     },
                     values,
                 )
@@ -1485,8 +1548,8 @@ impl crate::App {
     }
 
     pub(crate) fn op_press(&mut self, op: &mut OpScreen, m: (f32, f32), b: u8) -> Vec<OpAction> {
-        if b == 0
-            && let Some(chat) = &mut op.chat
+        // The suggestion list takes any button.
+        if let Some(chat) = &mut op.chat
             && self.cmd.click(chat, m)
         {
             op.pull_text();
@@ -1597,6 +1660,38 @@ mod tests {
         let mut s = OpScreen::new([0, 0, 0], ed, vec![String::new()]);
         s.panel = Panel::new(vec![field(1, 0, 50, 300, "", 32500), field(2, 0, 135, 276, output, 32500)]);
         s
+    }
+
+    /// The scroll bar of the information area takes a hand, then the vertical arrows once held, and
+    /// scrolls the text until the release.
+    #[test]
+    fn information_scroll_bar_is_dragged() {
+        use crate::gui::tests_opt;
+        use crate::widgets::{Cursor, take_cursor};
+        let Some(e) = tests_opt::env() else { return };
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        gui.begin(1600, 900);
+        let info = crate::widgets::chars(&"line\n".repeat(20));
+        let ed =
+            Ed::TestInstance { rotation: 0, entities: false, info, scroll: 0.0, info_focus: false, held_bar: None };
+        let mut s = OpScreen::new([0, 0, 0], ed, vec![String::new(); 4]);
+        let x = (gui.width as i32 / 2 - 158 + INFO_W + 3) as f32;
+        let at = |dy: i32| (x, (INFO_Y + dy) as f32);
+        let shape = |s: &mut OpScreen, gui: &mut Gui| {
+            take_cursor();
+            s.draw(gui, &e.queue, Some(at(10)), 0.0);
+            take_cursor()
+        };
+        assert_eq!(shape(&mut s, &mut gui), Cursor::Hand);
+        s.press(&gui, at(10), 0, ModifiersState::empty());
+        assert_eq!(shape(&mut s, &mut gui), Cursor::ResizeNs);
+        s.drag_info(&gui, at(20));
+        let Ed::TestInstance { scroll, .. } = s.ed else { unreachable!() };
+        assert!(scroll > 10.0, "{scroll}");
+        s.release(ModifiersState::empty());
+        s.drag_info(&gui, at(60));
+        assert!(matches!(s.ed, Ed::TestInstance { scroll: now, .. } if now == scroll));
+        assert_eq!(shape(&mut s, &mut gui), Cursor::Hand);
     }
 
     /// New command block (tracking on, no output yet): the previous output field is not drawn,
@@ -1781,3 +1876,7 @@ mod tests {
         assert_eq!(parse_integrity("x"), 1.0);
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/op_screens.rs"]
+mod tests_ecarts_m30;

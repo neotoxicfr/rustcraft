@@ -151,16 +151,21 @@ Fields: `from: varint` (0 feet, 1 eyes), `x, y, z: f64`, `to_entity: bool`, then
 
 Field: `entity: varint`.
 
-- Entity unknown on the client side → ignored. Otherwise the camera follows this entity (position at the eyes,
-  the entity's rotation, interpolated). `entity` = local player → back to normal.
+- Entity unknown on the client side → ignored. Otherwise the camera follows this entity: position at the
+  eyes (at its scale) and its view, interpolated: yaw of the head of a living entity, attachment
+  direction of a frame or painting (seen from the middle of its box), own rotation otherwise.
+  `entity` = local player → back to normal.
 - The server sends it when a spectator enters an entity (click) and to leave it; it also
   teleports the player onto the entity every tick and takes them out when the client signals
   "sneaking" in `player_input` (or on the entity's death).
 - Rendering: image effect in first-person view: creeper → `creeper`, spider → `spider`,
   enderman → `invert` (`post_effect` shaders); other entity or third person → none; re-evaluated on every
-  F5 change. The followed entity is not drawn in first person; the local player is only drawn
-  if they are the camera. Aiming ray cast (aimed block/entity) from the camera. F3
-  (position, biome, light…) reads the camera entity.
+  F5 change. The followed entity is not drawn in first person unless it sleeps (the camera is then
+  over its bed, `hand-camera.md` § 3); the local player is only drawn if they are the camera.
+  Aiming ray cast from the camera entity's eyes (`targeting.md` § 1), which is never its own
+  target; block outline only through the eyes of a player, then on every block. Field of view,
+  bobbing, wounds and death are those of the camera entity (`hand-camera.md` § 4 and 5): no
+  effect of the local player remains. F3 (position, biome, light…) reads the camera entity.
 - Controls when the camera is not the player: movement keys are **not**
   applied to the player (no movement), the player's position sending is **suppressed**;
   `player_input` is still sent on every change (this is how "sneaking" makes them exit);
@@ -264,7 +269,9 @@ Follow-up for an accepted pack (on every client tick):
   all the other packs not yet active (even successful ones);
 - when no download is in progress any more: resource reload with the server
   packs on top of the stack; success → `0` for each loaded pack; failure → `6` for the packs
-  being activated, `7` for the inactive ones.
+  being activated (nothing for those being removed), `7` for the inactive ones. The player's packs
+  are then removed and the resources loaded once more with the packs already in use, which are told
+  `0` again; if that fails too, the session is left for the title screen.
 - `pop`: removes the pack (or all) and reloads; **no message** sent for a requested removal.
 
 Vanilla server: in configuration, it waits for a **terminal** response before continuing (without a
@@ -284,9 +291,10 @@ Fields: `host: string(32767)`, `port: varint`.
    `connect.failed.transfer`) toward `host:port`, **with the same server entry** (pack
    preferences, code of conduct) and handshake intention **3**. Return after failure: the original
    screen (server list) or the title screen.
-4. Data passed to the new connection: cookies (§8), players already seen (player-list
-   profiles) and "insecure chat warning already seen". Everything else starts from zero:
-   server brand, links, report details, chat state, world.
+4. Data passed to the new connection: cookies (§8) and players already seen (player-list
+   profiles). The "insecure chat warning already seen" mark is put in that data too but never read
+   back: the warning comes again after every transfer, only a reconfiguration keeps the mark.
+   Everything else starts from zero: server brand, links, report details, chat state, world.
 - Vanilla target server: refuses intention 3 if `accepts-transfers=false` (disconnect).
 - Singleplayer game: error (not applicable to Rustcraft).
 

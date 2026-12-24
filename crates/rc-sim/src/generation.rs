@@ -11,7 +11,6 @@
 //! class are disjoint, so the result only depends on the order of the classes.
 
 use hashbrown::{HashMap, HashSet};
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,8 +24,9 @@ use rc_world::LightLayer;
 
 /// Redone light of a full chunk: (position, sky, blocks).
 type Relit = ((i32, i32), Vec<LightLayer>, Vec<LightLayer>);
-use rc_worldgen::chunkgen::{DimGen, FlatSpec, GenSpec, SourceSpec, TerrainReferences, WorldData};
-use rc_worldgen::decor_region::DecoChunk;
+use rc_worldgen::chunkgen::{DimGen, FlatSpec, GenSpec, OldSurroundings, SourceSpec, TerrainReferences, WorldData};
+use rc_worldgen::decor_region::{DecoChunk, OldStep};
+use rc_worldgen::structure::DrawnStarts;
 use rc_worldgen::terrain::BiomeCache;
 
 use crate::chunk::{Chunk, Height};
@@ -53,7 +53,16 @@ pub(crate) use mushroom_light::MushroomLightCounts;
 mod returned_chunks;
 use returned_chunks::ReturnedChunks;
 
-/// Chunks targeted per batch (close to one another: the server sorts them by distance).
+#[path = "old_chunks.rs"]
+mod old_chunks;
+use old_chunks::OldChunks;
+pub(crate) use old_chunks::write_old_heights;
+
+#[path = "generation_requests.rs"]
+mod requests;
+use requests::{Rank, RequestPaths, Requests};
+
+/// Chunks targeted per batch (close to one another: taken by distance to the players).
 const BATCH: usize = 24;
 /// Proto-chunks kept in the table at most (≈ 400 KB each); the evicted ones whose write
 /// is not yet acknowledged stay apart (`Parked`).
@@ -185,8 +194,7 @@ pub fn read_spec(world: &Path, dimension: &str) -> Option<(GenSpec, i64)> {
 /// Generator settings, seed and type (the dimension's name when none is declared) of a
 /// dimension of the world's generation settings.
 fn read_dimension(world: &Path, dimension: &str) -> Option<(GenSpec, i64, String)> {
-    let root = nbtio::read_dat(&world.join("data").join("minecraft").join("world_gen_settings.dat")).ok()?;
-    let data = root.get("data")?;
+    let data = crate::saved_data::world_gen_settings(world).ok()?;
     let seed = data.get("seed")?.as_i64()?;
     let d = data.get("dimensions")?.get(dimension)?;
     let ty = d.get("type").and_then(Nbt::as_str).unwrap_or(dimension).to_owned();
@@ -195,20 +203,35 @@ fn read_dimension(world: &Path, dimension: &str) -> Option<(GenSpec, i64, String
 
 /// `generate_structures` setting of the world.
 pub fn structures_enabled(world: &Path) -> bool {
-    nbtio::read_dat(&world.join("data").join("minecraft").join("world_gen_settings.dat"))
-        .ok()
-        .and_then(|r| r.get("data")?.get("generate_structures")?.as_i64())
-        .is_some_and(|v| v != 0)
+    crate::saved_data::world_gen_settings(world).is_ok_and(|s| crate::saved_data::generates_structures(&s))
+}
+
+/// Settings written in place in the world's file, back to what a pack's file holds: a boolean is
+/// a byte there, and nothing else is.
+fn file_json(n: &Nbt) -> serde_json::Value {
+    match n {
+        Nbt::Byte(v) => (*v != 0).into(),
+        Nbt::List(l) => l.iter().map(file_json).collect(),
+        Nbt::Compound(c) => serde_json::Value::Object(c.iter().map(|(k, v)| (k.clone(), file_json(v))).collect()),
+        _ => rc_client::world_types::nbt_json(n),
+    }
 }
 
 /// Settings of a generator (`generator` compound).
 pub fn spec_from_nbt(g: &Nbt) -> Option<GenSpec> {
-    match g.get("type")?.as_str()? {
+    let json_text = |n: &Nbt| file_json(n).to_string();
+    match &*crate::commands::args::id(g.get("type")?.as_str()?) {
         "minecraft:noise" => {
-            let settings = g.get("settings")?.as_str()?.to_owned();
+            let settings = match g.get("settings")? {
+                Nbt::String(name) => name.clone(),
+                written_in_place => json_text(written_in_place),
+            };
             let bs = g.get("biome_source")?;
-            let source = match bs.get("type")?.as_str()? {
-                "minecraft:multi_noise" => SourceSpec::MultiNoise(bs.get("preset")?.as_str()?.to_owned()),
+            let source = match &*crate::commands::args::id(bs.get("type")?.as_str()?) {
+                "minecraft:multi_noise" => match (bs.get("biomes"), bs.get("preset")) {
+                    (Some(_), _) => SourceSpec::MultiNoiseList(rc_worldgen::json::parse(&json_text(bs)).ok()?),
+                    (None, preset) => SourceSpec::MultiNoise(preset?.as_str()?.to_owned()),
+                },
                 "minecraft:the_end" => SourceSpec::TheEnd,
                 "minecraft:fixed" => SourceSpec::Fixed(bs.get("biome")?.as_str()?.to_owned()),
                 "minecraft:checkerboard" => SourceSpec::Checkerboard {
@@ -248,6 +271,15 @@ pub fn spec_from_nbt(g: &Nbt) -> Option<GenSpec> {
     }
 }
 
+/// The type [`spec_from_nbt`] read these settings from.
+fn generator_type(spec: &GenSpec) -> &'static str {
+    match spec {
+        GenSpec::Noise { .. } => "minecraft:noise",
+        GenSpec::Flat(_) => "minecraft:flat",
+        GenSpec::Debug => "minecraft:debug",
+    }
+}
+
 /// `reports/` folder of the official data generator prepared with the version data
 /// (biome parameter lists).
 pub fn reports_dir(data: &VersionData) -> PathBuf {
@@ -255,9 +287,13 @@ pub fn reports_dir(data: &VersionData) -> PathBuf {
 }
 
 enum Msg {
-    Want(Vec<(i32, i32)>),
+    /// Chunks were added to the request list (`generation_requests.rs`).
+    Requested,
     /// Numbered block changes of the server, for the thread's copies (`generation_block_changes.rs`).
     Blocks(u64, Vec<BlockChange>),
+    /// `/reload` changed the structure templates or the block tags of the data packs: the
+    /// generator is built again under these ones and handed to the commands.
+    Packs(Arc<rc_worldgen::PackOverlay>, command_generators::ReleaseOnExit),
     /// Save: proto-chunks not yet written are returned (followed by an `Out::Batch`), then an
     /// end signal on the given channel.
     Flush(Sender<()>),
@@ -281,8 +317,17 @@ pub(crate) enum Out {
     /// Generation impossible (data missing): nothing more will be returned.
     Disabled(String),
     /// Chunk asked for but not made: its generation would read or write a chunk older than the
-    /// conversion covers (left as it is on the disk). It stays empty.
-    Refused((i32, i32)),
+    /// conversion covers, or one that cannot be read here though it may be sound (left as it is on
+    /// the disk). It stays empty; whether a later request may be granted: only the disk failed.
+    Refused((i32, i32), bool),
+    /// Saved chunk that could not be read, and why, for the host. Sent at each reading: the server
+    /// may never read it itself (made again, or farther than it loads).
+    FailedRead((i32, i32), String),
+    /// The full chunk that follows was finished by an older version, only its part below 0 is new:
+    /// it had its first animals then.
+    Populated((i32, i32)),
+    /// Heights read on the edges of old chunks, for those the server holds (`write_old_heights`).
+    OldHeights(Vec<old_chunks::OldHeights>),
     /// End of the numbered batch: all its outputs precede this message.
     Batch(u64),
 }
@@ -293,6 +338,14 @@ pub(crate) struct Gen {
     pub(crate) rx: Receiver<Out>,
     /// Chunks requested and not yet returned.
     pub(crate) pending: HashSet<(i32, i32)>,
+    /// Those of them not started yet, shared with the thread.
+    requests: Requests,
+    pub(crate) paths: RequestPaths,
+    /// The requests made now pass ahead of the others (`Server::request_ahead`).
+    requesting_awaited: bool,
+    /// Chunks whose request was withdrawn before it started: read from disk once already
+    /// (`Server::chunks_to_read`).
+    given_up: HashSet<(i32, i32)>,
     thread: Option<JoinHandle<()>>,
     /// World seed (decoration seed of the animals placed at generation).
     pub(crate) seed: i64,
@@ -316,6 +369,8 @@ pub(crate) struct Gen {
     thread_generator: ThreadGenerator,
     /// Block changes for the thread's copies of the full chunks.
     pub(crate) block_changes: ChangesForGenerator,
+    /// Chunks received that get no first animals (`Out::Populated`).
+    populated: HashSet<(i32, i32)>,
 }
 
 /// What the thread needs to generate a dimension.
@@ -327,9 +382,86 @@ pub(crate) struct Setup {
     pub biome_registry: Vec<String>,
     pub spec: GenSpec,
     pub seed: i64,
+    /// Type of the dimension.
+    pub dimension_type: String,
+    /// Generation files of the world's data packs.
+    pub packs: Arc<rc_worldgen::PackOverlay>,
+}
+
+impl Setup {
+    /// The noise settings forbid the animals placed with the terrain, or the generator is no noise
+    /// one (it never places any).
+    fn without_animals(&self) -> bool {
+        let GenSpec::Noise { settings, .. } = &self.spec else { return true };
+        let text = if settings.starts_with('{') {
+            Some(settings.as_bytes())
+        } else {
+            let (ns, path) = settings.split_once(':').unwrap_or(("minecraft", settings));
+            self.packs.files.get(&format!("data/{ns}/worldgen/noise_settings/{path}.json")).map(|b| &**b)
+        };
+        let Some(text) = text else { return settings.trim_start_matches("minecraft:") == "end" };
+        let read: serde_json::Value = serde_json::from_slice(text).unwrap_or_default();
+        let forbidden = &read["disable_mob_generation"];
+        forbidden.as_bool().or_else(|| forbidden.as_i64().map(|n| n != 0)).unwrap_or(false)
+    }
+}
+
+/// Refuses a world one of whose dimensions has no generator, like the game, which reads them all
+/// before it opens a world. Asked only of a world its data packs changed or that has more than the
+/// game's three dimensions: the others start as before. `started`: the dimension whose generator a
+/// thread is already building, and that thread (`None`: checked elsewhere).
+pub(crate) fn check_dimensions(
+    data: &Arc<VersionData>,
+    world: &Path,
+    wgs: &crate::dims::GenSettings,
+    pack: &crate::datapack::DataPack,
+    (started, thread): (&str, Option<&Gen>),
+) -> Result<(), crate::Error> {
+    let names = wgs.dimension_names();
+    if wgs.packs.is_empty() && pack.texts("dimension").is_empty() && names.len() == crate::server::DIMENSIONS.len() {
+        return Ok(());
+    }
+    let refused = |name: &str, why: String| crate::Error::Refused(format!("dimension {name}: {why}"));
+    let mut others = Vec::new();
+    for name in &names {
+        let height = wgs.height(data, pack, name);
+        match setup_for(data, world, wgs, name, height, Vec::new()) {
+            Some(setup) if name != started => others.push(setup),
+            Some(_) => {}
+            None if pack.get("dimension", name).is_some() => {
+                let (ns, path) = name.split_once(':').unwrap_or(("minecraft", name));
+                return Err(refused(name, format!("unreadable generator (data/{ns}/dimension/{path}.json)")));
+            }
+            None => {}
+        }
+    }
+    let failures: Vec<Option<String>> = std::thread::scope(|scope| {
+        let build = |setup: &Setup| build_generator(setup, &mut SetupClock::start()).err();
+        let builds: Vec<_> = others.iter().map(|setup| scope.spawn(move || build(setup))).collect();
+        builds.into_iter().map(|b| b.join().unwrap_or_else(|_| Some("generator stopped".into()))).collect()
+    });
+    if let Some(why) = thread.and_then(Gen::failure) {
+        return Err(refused(started, why));
+    }
+    match others.iter().zip(failures).find_map(|(setup, why)| Some((setup, why?))) {
+        Some((setup, why)) => Err(refused(&setup.dimension, why)),
+        None => Ok(()),
+    }
 }
 
 impl Gen {
+    /// Why the thread has no generator (`None`: it has one). Waits until it knows.
+    fn failure(&self) -> Option<String> {
+        if self.thread_generator.wait().is_some() {
+            return None;
+        }
+        // Sent before the wait ends.
+        Some(match self.rx.try_recv() {
+            Ok(Out::Disabled(why)) => why,
+            _ => "generator stopped".into(),
+        })
+    }
+
     pub(crate) fn start(s: Setup) -> Option<Gen> {
         Self::start_with(s, None)
     }
@@ -338,8 +470,7 @@ impl Gen {
     /// server's registries are loaded; it only needs it once its generator is ready).
     fn start_with(s: Setup, late_biomes: Option<Receiver<Vec<String>>>) -> Option<Gen> {
         let seed = s.seed;
-        let mob_gen =
-            matches!(&s.spec, GenSpec::Noise { settings, .. } if settings.trim_start_matches("minecraft:") != "end");
+        let mob_gen = !s.without_animals();
         let (tx, rx_in) = crossbeam_channel::unbounded::<Msg>();
         let (tx_out, rx) = crossbeam_channel::unbounded::<Out>();
         #[cfg(test)]
@@ -358,8 +489,10 @@ impl Gen {
         let published = thread_generator.clone();
         let block_changes = ChangesForGenerator::default();
         let block_changes_saved = block_changes.saved.clone();
+        let (requests, paths) = (Requests::default(), RequestPaths::from_switches());
+        let list = requests.clone();
         // Taken on the server's thread (the tests force their switches there).
-        let new_world = command_generators::take_new_world(&s.world, &s.dimension, &s.spec, s.seed);
+        let new_world = command_generators::take_new_world(&s.world, &s.dimension, &s.spec, s.seed, &s.packs);
         let thread = std::thread::Builder::new()
             .name("singleplayer-generation".into())
             .spawn(move || {
@@ -375,7 +508,7 @@ impl Gen {
                         w.lazy = lazy;
                         (w.written, w.saved) = acks;
                         w.server_changes.saved = block_changes_saved;
-                        w.run(rx_in)
+                        w.run(&rx_in, &list, paths)
                     }
                     Err(e) => {
                         let _ = tx_out.send(Out::Disabled(e));
@@ -387,6 +520,11 @@ impl Gen {
             tx: Some(tx),
             rx,
             pending: HashSet::new(),
+            requests,
+            paths,
+            populated: HashSet::new(),
+            requesting_awaited: false,
+            given_up: HashSet::new(),
             thread: Some(thread),
             seed,
             mob_gen,
@@ -406,11 +544,31 @@ impl Gen {
     /// setting. Waits while the thread is still building it: building another one meanwhile
     /// would cost as much, on the tick.
     pub(crate) fn thread_generator(&self, dimension: &str, structures: bool) -> Option<Arc<DimGen>> {
-        if self.dimension != dimension {
-            return None;
+        if self.dimension == dimension {
+            self.thread_generator.wait();
         }
-        let built = self.thread_generator.wait().as_ref()?;
+        self.thread_generator_if_built(dimension, structures)
+    }
+
+    /// [`Gen::thread_generator`] without waiting: `None` too while the thread is still building it.
+    pub(crate) fn thread_generator_if_built(&self, dimension: &str, structures: bool) -> Option<Arc<DimGen>> {
+        let built = self.thread_generator.get().filter(|_| self.dimension == dimension)?.as_ref()?;
         (built.structures == structures).then(|| built.dg.clone())
+    }
+
+    /// The generation thread's generator for `dimension` if it is already built, without waiting.
+    pub(crate) fn built_generator(&self, dimension: &str) -> Option<&DimGen> {
+        let built = self.thread_generator.get()?.as_ref()?;
+        (self.dimension == dimension).then_some(&*built.dg)
+    }
+
+    /// The chunks made from now on follow `packs` (`/reload`).
+    pub(crate) fn reload_packs(&mut self, packs: Arc<rc_worldgen::PackOverlay>) {
+        let generator = ThreadGenerator::default();
+        let message = Msg::Packs(packs, command_generators::ReleaseOnExit(generator.clone()));
+        if self.tx.as_ref().is_some_and(|tx| tx.send(message).is_ok()) {
+            self.thread_generator = generator;
+        }
     }
 
     /// Asks the thread for its proto-chunks not yet written (lazy write only); returns
@@ -422,26 +580,39 @@ impl Gen {
         Some(wait)
     }
 
-    /// Sends the pending block changes of the chunks the thread may still read (`full_on_server`).
-    pub(crate) fn send_block_changes(&mut self, full_on_server: impl Fn((i32, i32)) -> bool) {
-        let Some((number, changes)) = self.block_changes.next_message(full_on_server) else { return };
+    /// Sends the pending block changes of the chunks the thread may still read, `chunks` being those
+    /// of the server.
+    pub(crate) fn send_block_changes(&mut self, chunks: &HashMap<(i32, i32), Option<Box<Chunk>>>) {
+        let loaded = |p: (i32, i32)| chunks.get(&p).and_then(Option::as_ref);
+        let old_terrain = |p| loaded(p).is_some_and(|c| c.root.get("blending_data").is_some());
+        let Some((number, changes)) = self.block_changes.next_message(|p| loaded(p).is_some(), old_terrain) else {
+            return;
+        };
         if let Some(tx) = &self.tx {
             let _ = tx.send(Msg::Blocks(number, changes));
         }
     }
 
-    /// Request for full chunks (in priority order).
+    /// Request for full chunks (in priority order; see `generation_requests.rs` for what changes it
+    /// afterwards).
     pub(crate) fn want(&mut self, list: Vec<(i32, i32)>) {
+        self.want_ranked(list, if self.requesting_awaited { Rank::Awaited } else { Rank::View });
+    }
+
+    fn want_ranked(&mut self, list: Vec<(i32, i32)>, rank: Rank) {
         let list: Vec<(i32, i32)> = list.into_iter().filter(|p| self.pending.insert(*p)).collect();
         if list.is_empty() {
             return;
         }
+        self.requests.add(list, rank);
         if let Some(tx) = &self.tx {
-            let _ = tx.send(Msg::Want(list));
+            let _ = tx.send(Msg::Requested);
         }
     }
 
-    /// Stop: the current batch finishes, its outputs stay readable in `rx`.
+    /// Stop: the thread finishes every request left in the list (none after
+    /// `Server::abandon_generation`), hands over its unfinished chunks and ends; its outputs stay
+    /// readable in `rx`.
     pub(crate) fn stop(&mut self) {
         self.tx = None;
         if let Some(t) = self.thread.take() {
@@ -518,9 +689,14 @@ fn chunk_from_runs((x, z): (i32, i32), runs: &[(u32, u32)], min_y: i32, height: 
     DecoChunk::with_blocks(x, z, min_y, height, blocks)
 }
 
+/// The start list of a chunk, held.
+type HeldStarts = Arc<Vec<rc_worldgen::structure::Start>>;
+
 pub(crate) struct Worker {
     data: Arc<VersionData>,
     states: States,
+    /// What the generator was built from (without the biome registry).
+    setup: Setup,
     /// Shared with the server's commands (`RUSTCRAFT_OPT_SHARE_WORKER_GENERATOR`).
     dg: Arc<DimGen>,
     /// The generator was built with the structures enabled (world setting).
@@ -541,9 +717,11 @@ pub(crate) struct Worker {
     /// Structure starts read from a "structure_starts" proto-chunk on disk (map
     /// references included), carried over as is when this chunk is generated.
     saved_structures: HashMap<(i32, i32), Nbt>,
-    /// Chunks on disk older than the conversion covers: never generated over nor written, and
-    /// no chunk whose generation would read or write one is made (`refuse_next_to_too_old`).
-    too_old: HashSet<(i32, i32)>,
+    /// Chunks on disk older than the conversion covers, or that cannot be read here though they may
+    /// be sound (unknown compression, newer version, disk failure): never generated over nor
+    /// written, and no chunk whose generation would read or write one is made
+    /// (`refuse_next_to_too_old`). Whether a later read may give it: only the disk failed.
+    too_old: HashMap<(i32, i32), bool>,
     /// Cap of chunks kept in memory (`KEEP`; lowered by the tests).
     keep: usize,
     /// Name of the dimension (memory pickup).
@@ -584,6 +762,13 @@ pub(crate) struct Worker {
     incremental_eviction: bool,
     /// Positions put into the table or made full since the last eviction.
     changed_since_eviction: Vec<(i32, i32)>,
+    /// Start lists with a spider corridor whose spawner this thread placed, by starting chunk: held,
+    /// so that the start cache keeps them when it empties. A list computed again would place the
+    /// spawner a second time in the corridor's next chunk whenever its starting chunk is with the
+    /// server, not saved yet.
+    placed_corridors: HashMap<(i32, i32), HeldStarts>,
+    /// Chunks of an older version near those made here; `None` only while they are looked for.
+    old_chunks: Option<OldChunks>,
     /// Tests: pause between the relights and the new chunks of each batch, so that the server
     /// takes them in two polls.
     #[cfg(test)]
@@ -608,12 +793,20 @@ pub enum DecorOrder {
     Sequential,
 }
 
+/// Generation data of a world: the game's, changed by its data packs.
+pub(crate) fn world_data(
+    data: &VersionData,
+    packs: &Arc<rc_worldgen::PackOverlay>,
+) -> Result<Arc<WorldData>, String> {
+    let jar = crate::registries::client_jar(data).ok_or("game jar not found")?;
+    let reports = reports_dir(data);
+    WorldData::shared(&jar, reports.is_dir().then_some(reports.as_path()), data, packs)
+        .map_err(|e| format!("generation data: {e}"))
+}
+
 /// Generation data and generator of a dimension, as the world settings describe them.
 fn build_generator(s: &Setup, setup: &mut SetupClock) -> Result<(Arc<WorldData>, BuiltGenerator), String> {
-    let jar = crate::registries::client_jar(&s.data).ok_or("game jar not found")?;
-    let reports = reports_dir(&s.data);
-    let wd = WorldData::shared(&jar, reports.is_dir().then_some(reports.as_path()), &s.data)
-        .map_err(|e| format!("generation data: {e}"))?;
+    let wd = world_data(&s.data, &s.packs)?;
     setup.lap("game data");
     let mut dg = DimGen::with_height(&wd, &s.spec, &s.dimension, s.height.bottom_and_blocks(), s.seed)
         .map_err(|e| format!("generator: {e}"))?;
@@ -641,7 +834,7 @@ impl Worker {
     /// `publish`: where the generator is handed to the server's commands as soon as it is ready
     /// (before the biome registry is awaited: a command never waits on the registries).
     pub(crate) fn with_generator(
-        s: Setup,
+        mut s: Setup,
         out: Sender<Out>,
         new_world: Option<(Arc<WorldData>, Option<BuiltGenerator>)>,
         late_biomes: Option<Receiver<Vec<String>>>,
@@ -669,12 +862,12 @@ impl Worker {
             let _ = p.set(Some(built.clone()));
         }
         let BuiltGenerator { dg, structures } = built;
-        let has_sky = s.data.dimension_types.iter().find(|t| t.name == s.dimension).is_none_or(|t| t.has_skylight);
+        let has_sky = s.data.dimension_types.iter().find(|t| t.name == s.dimension_type).is_none_or(|t| t.has_skylight);
         // Unchanged reading of the bench ("generator ready"): the tables below come after it.
         eprintln!("singleplayer: generator {} ready in {:.0} ms", s.dimension, t.elapsed().as_secs_f64() * 1e3);
         let biome_registry = match late_biomes {
             Some(rx) => rx.recv().map_err(|_| "server closed before its registries were loaded")?,
-            None => s.biome_registry,
+            None => std::mem::take(&mut s.biome_registry),
         };
         let states = States::new(&s.data, biome_registry);
         setup.lap("block states, after ready");
@@ -684,12 +877,13 @@ impl Worker {
         if timed {
             eprintln!("{}", setup.line(&s.dimension));
         }
+        let old_chunks = Some(OldChunks::new(&dg.blocks));
         Ok(Worker {
             states,
             light,
-            dim: Dimension::new(&s.world, &s.dimension, s.height),
+            dim: Dimension::new(&s.world, &s.dimension, s.height).with_generator(Some(generator_type(&s.spec))),
             height: s.height,
-            data: s.data,
+            data: s.data.clone(),
             dg,
             structures,
             world_data: wd,
@@ -700,9 +894,10 @@ impl Worker {
             order: DecorOrder::Classes,
             missing: Default::default(),
             saved_structures: HashMap::new(),
-            too_old: HashSet::new(),
+            too_old: HashMap::new(),
             keep: KEEP,
-            dim_name: s.dimension,
+            dim_name: s.dimension.clone(),
+            setup: s,
             parked: HashMap::new(),
             made: ReturnedChunks::new(rc_data::opt_switch!("RUSTCRAFT_OPT_RETURNED_CHUNKS_BITMAP")),
             seq: 0,
@@ -718,6 +913,8 @@ impl Worker {
             without_copies: rc_data::opt_switch!("RUSTCRAFT_OPT_GENERATION_WITHOUT_COPIES"),
             incremental_eviction: rc_data::opt_switch!("RUSTCRAFT_OPT_INCREMENTAL_EVICTION"),
             changed_since_eviction: Vec::new(),
+            placed_corridors: HashMap::new(),
+            old_chunks,
             #[cfg(test)]
             pause_between_light_and_chunks: std::time::Duration::ZERO,
             #[cfg(test)]
@@ -736,12 +933,13 @@ impl Worker {
         }
     }
 
-    /// Message received: requests queued, server changes and flush done on the spot (between two
-    /// batches).
-    fn take(&mut self, m: Msg, queue: &mut VecDeque<(i32, i32)>) {
+    /// Message received: server changes and flush done on the spot (between two batches).
+    fn take(&mut self, m: Msg) {
         match m {
-            Msg::Want(l) => queue.extend(l),
+            // It only wakes the thread, which reads the list itself.
+            Msg::Requested => {}
             Msg::Blocks(number, changes) => self.apply_server_changes(number, changes),
+            Msg::Packs(packs, publish) => self.rebuild_under(packs, &publish.0),
             Msg::Flush(done) => {
                 self.flush();
                 let _ = done.send(());
@@ -749,40 +947,83 @@ impl Worker {
         }
     }
 
-    fn run(&mut self, rx: Receiver<Msg>) {
-        let mut queue: VecDeque<(i32, i32)> = VecDeque::new();
+    /// The generator built again under the reloaded data packs; the old one stays if they do not
+    /// make one.
+    fn rebuild_under(&mut self, packs: Arc<rc_worldgen::PackOverlay>, publish: &ThreadGenerator) {
+        let before = std::mem::replace(&mut self.setup.packs, packs);
+        match build_generator(&self.setup, &mut SetupClock::start()) {
+            Ok((world_data, built)) => {
+                let placed: Vec<_> =
+                    self.placed_corridors.keys().map(|&q| (q, self.dg.starts_nbt(q.0, q.1))).collect();
+                (self.world_data, self.dg, self.structures) = (world_data, built.dg, built.structures);
+                self.placed_corridors.clear();
+                // What was read under the former generator is read again.
+                self.old_chunks = Some(OldChunks::new(&self.dg.blocks));
+                for (q, starts) in placed {
+                    // The chunk keeps its starts, the spawners placed with them.
+                    self.dg.limit_starts(q, Some(&Nbt::Compound(vec![("starts".into(), starts)])), DrawnStarts::Nothing);
+                    self.placed_corridors.insert(q, self.dg.structure_starts(q.0, q.1));
+                }
+                // They hold the structure starts of the old generator.
+                for slot in self.map.values_mut() {
+                    slot.terrain_references = None;
+                }
+            }
+            Err(e) => {
+                eprintln!("singleplayer: generator {} not reloaded: {e}", self.dim_name);
+                self.setup.packs = before;
+            }
+        }
+        let _ = publish.set(Some(BuiltGenerator { dg: self.dg.clone(), structures: self.structures }));
+    }
+
+    fn run(&mut self, rx: &Receiver<Msg>, requests: &Requests, paths: RequestPaths) {
         // Full rings to compute at the first idle time after a batch.
         let mut rings_pending = rings_bg();
         let mut batches = 0usize;
         loop {
-            if queue.is_empty() && rings_pending && batches > 0 && rx.is_empty() {
-                rings_pending = false;
-                let t = std::time::Instant::now();
-                self.dg.warm_rings();
-                if rc_data::env_flag!("RUSTCRAFT_GENLOG") {
-                    eprintln!("singleplayer: stronghold rings computed in {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
-                }
-            }
-            // Blocking wait only without work.
-            if queue.is_empty() {
-                match rx.recv() {
-                    Ok(m) => self.take(m, &mut queue),
-                    // Closing (queue finished): remaining proto-chunks returned before the save.
-                    Err(_) => {
-                        self.flush();
-                        return;
+            // The batch first, the messages after it: the block changes its light must show were sent
+            // before its request, so they are among the messages applied here.
+            let batch = requests.next_batch(BATCH, paths);
+            let mut received = false;
+            let closed = loop {
+                match rx.try_recv() {
+                    Ok(m) => {
+                        self.take(m);
+                        received = true;
                     }
+                    Err(crossbeam_channel::TryRecvError::Empty) => break false,
+                    Err(crossbeam_channel::TryRecvError::Disconnected) => break true,
                 }
-            }
-            while let Ok(m) = rx.try_recv() {
-                self.take(m, &mut queue);
-            }
-            if queue.is_empty() {
+            };
+            if batch.is_empty() {
+                if received {
+                    // Chunks may have been requested since the list was read.
+                    continue;
+                }
+                if closed {
+                    // Closing (no request left): remaining proto-chunks returned before the save.
+                    self.flush();
+                    return;
+                }
                 // Idle: the server may forget the changes just applied (no batch reports them).
                 self.report_server_changes_seen();
+                if rings_pending && batches > 0 {
+                    rings_pending = false;
+                    let t = std::time::Instant::now();
+                    self.dg.warm_rings();
+                    if rc_data::env_flag!("RUSTCRAFT_GENLOG") {
+                        let ms = t.elapsed().as_secs_f64() * 1e3;
+                        eprintln!("singleplayer: stronghold rings computed in {ms:.1} ms");
+                    }
+                    continue;
+                }
+                // Blocking wait only without work; an error is the closing, seen at the next turn.
+                if let Ok(m) = rx.recv() {
+                    self.take(m);
+                }
                 continue;
             }
-            let batch: Vec<(i32, i32)> = queue.drain(..queue.len().min(BATCH)).collect();
             let t = std::time::Instant::now();
             let n = self.process(&batch);
             batches += 1;
@@ -828,21 +1069,23 @@ impl Worker {
             return false;
         }
         let near = |(x, z): (i32, i32)| (-1..=1).flat_map(move |dz| (-1..=1).map(move |dx| (x + dx, z + dz)));
-        let needs_too_old = |t: (i32, i32)| {
-            near(t).any(|p| {
-                self.too_old.contains(&p)
-                    || (self.stage(p).is_none_or(|s| s == Stage::Terrain) && near(p).any(|q| self.too_old.contains(&q)))
-            })
+        // Those the generation of `t` would touch: whether a later read may give them all.
+        let in_reach = |t: (i32, i32)| {
+            let touched = near(t).flat_map(|p| {
+                let to_decorate = self.stage(p).is_none_or(|s| s == Stage::Terrain);
+                std::iter::once(p).chain(near(p).filter(move |_| to_decorate))
+            });
+            touched.filter_map(|q| self.too_old.get(&q).copied()).reduce(|a, b| a && b)
         };
-        let (kept, refused): (Vec<_>, Vec<_>) = targets.iter().partition(|&&t| !needs_too_old(t));
-        if refused.is_empty() {
-            return false;
-        }
-        for p in refused {
-            let _ = self.out.send(Out::Refused(p));
-        }
-        *targets = kept;
-        true
+        let asked = targets.len();
+        targets.retain(|&t| match in_reach(t) {
+            None => true,
+            Some(later) => {
+                let _ = self.out.send(Out::Refused(t, later));
+                false
+            }
+        });
+        targets.len() < asked
     }
 
     fn conv(&self) -> Conv<'_> {
@@ -877,20 +1120,30 @@ impl Worker {
             decorate = self.to_decorate_around(&targets);
             terrain = around(&decorate);
         }
+        self.look_for_old_chunks(&terrain, &[]);
         clock.lap(Phase::Load);
         // (2) Terrain of the missing ones, in parallel.
         let missing: Vec<(i32, i32)> = terrain.into_iter().filter(|p| !self.map.contains_key(p)).collect();
         if !missing.is_empty() {
             self.dg.prepare_biomes(&mut self.biomes, &missing);
             clock.lap(Phase::Biomes);
-            let g = &self.dg;
-            let cache = &self.biomes;
             // Structure starts read from disk for these chunks: handed over, not copied.
             let saved: Vec<Option<Nbt>> = missing.iter().map(|p| self.saved_structures.remove(p)).collect();
+            let near = |p: &(i32, i32)| self.old_chunks.as_ref().filter(|old| old.near(*p));
+            let near_old: Vec<(i32, i32)> = missing.iter().copied().filter(|p| near(p).is_some()).collect();
+            let as_they_are = self.biomes_near_old(&near_old);
+            let g = &self.dg;
+            let cache = &self.biomes;
             let made: Vec<(DecoChunk, Option<TerrainReferences>)> = missing
                 .par_iter()
                 .zip(saved)
-                .map(|(&(x, z), saved)| g.terrain_with_structures(x, z, cache, saved))
+                .map(|(&(x, z), saved)| match near(&(x, z)) {
+                    None => g.terrain_with_structures(x, z, cache, saved),
+                    Some(old) => {
+                        let around = OldSurroundings { old: &|p| old.at(p), biomes: &as_they_are };
+                        g.terrain_near_old((x, z), around, saved)
+                    }
+                })
                 .collect();
             clock.lap(Phase::Terrain);
             self.changed_since_eviction.extend(&missing);
@@ -917,12 +1170,15 @@ impl Worker {
         let todo: Vec<(i32, i32)> =
             decorate.iter().copied().filter(|&p| self.stage(p) == Some(Stage::Terrain)).collect();
         clock.lap(Phase::Bookkeeping);
+        let live = self.hold_starts_over(&todo);
         self.read_back_far_corridors(&todo);
         self.decorate(&todo, &mut clock);
         self.record_far_corridors(&todo);
         // Before any full chunk of the batch: whoever receives a full chunk has received what the
         // batch placed for the starts of the chunks returned before it.
         self.send_pieces_placed_far_from_their_start(&todo);
+        self.placed_corridors
+            .extend(live.into_iter().filter(|(_, l)| rc_worldgen::structure_nbt::spider_spawner_placed(l)));
         clock.lap(Phase::Decoration);
         self.mark(&todo, crate::prep::Status::Features);
         clock.lap(Phase::Bookkeeping);
@@ -936,8 +1192,8 @@ impl Worker {
                 continue;
             }
             let mut c = std::mem::replace(&mut s.c, placeholder());
+            // The marks it leaves (fluids to flow, shapes only the server knows) go with the chunk.
             self.post_process_target(*p, &mut c, &mut clock);
-            c.post_process.clear();
             // Last write of its structure pieces before the chunk leaves as a full chunk.
             self.dg.refresh_placement_state(&mut c);
             if let Some(s) = self.map.get_mut(p) {
@@ -984,6 +1240,12 @@ impl Worker {
             }
         }
         drop(conv);
+        // Their marks left with them.
+        for p in &targets {
+            if let Some(s) = self.map.get_mut(p) {
+                s.c.post_process = Vec::new();
+            }
+        }
         // Their evicted neighbours count as if they had stayed: overlay, then disk.
         self.load(&around(&relit));
         let (map, light) = (&self.map, &self.light);
@@ -1145,6 +1407,20 @@ impl Worker {
         }
     }
 
+    /// The start lists whose structures cross the chunks of `list`, by starting chunk. Held from
+    /// the reading back of their recorded state to the recording of the new one: the start cache,
+    /// emptied meanwhile by another task, keeps them, and all of it is done on the same pieces.
+    fn hold_starts_over(&self, list: &[(i32, i32)]) -> HashMap<(i32, i32), HeldStarts> {
+        let mut out = HashMap::new();
+        for p in list {
+            let Some(structures) = self.map.get(p).and_then(|s| s.c.structures.as_ref()) else { continue };
+            for q in rc_worldgen::structure_nbt::referenced_start_chunks(structures) {
+                out.entry(q).or_insert_with(|| self.dg.structure_starts(q.0, q.1));
+            }
+        }
+        out
+    }
+
     /// Starting chunks, outside the decoration region of a chunk of `list`, of a spider corridor
     /// that crosses that chunk and whose spawner is placed, or not yet (`placed`).
     fn far_corridor_starts(&self, list: &[(i32, i32)], placed: bool) -> Vec<(i32, i32)> {
@@ -1184,7 +1460,7 @@ impl Worker {
         }
         for (q, root) in self.dim.load_raw("region", &on_disk) {
             let Some(mut root) = root else { continue };
-            if crate::chunk::upgrade(&mut root, &self.dim.name).is_ok()
+            if crate::chunk::upgrade(&mut root, &self.dim.name, self.dim.generator.as_deref()).is_ok()
                 && let Some(s) = root.get("structures")
             {
                 self.dg.restore_structures(q.0, q.1, s);
@@ -1209,7 +1485,7 @@ impl Worker {
                 s.dirty |= s.stage < Stage::Full && self.dg.refresh_placement_state(&mut s.c);
                 continue;
             }
-            if self.too_old.contains(&q) {
+            if self.too_old.contains_key(&q) {
                 continue;
             }
             if let Some(s) = self.saved_structures.get_mut(&q) {
@@ -1218,7 +1494,7 @@ impl Worker {
                 }
             } else {
                 // Something is on disk that is not ours to write over (empty status, unreadable).
-                if self.dim.load_raw("region", &[q]).iter().any(|(_, root)| root.is_some()) {
+                if self.dim.read_raw("region", &[q]).iter().any(|(_, root)| !matches!(root, Ok(None))) {
                     continue;
                 }
                 self.saved_structures.insert(q, self.dg.structures_nbt(q.0, q.1));
@@ -1247,7 +1523,9 @@ impl Worker {
     /// Sends the batch's new full chunks, marked full and returned in the table.
     fn send_new_chunks(&mut self, fulls: Vec<(Chunk, Vec<Nbt>)>) {
         for (c, mut ents) in fulls {
+            let mut populated = false;
             if let Some(s) = self.map.get_mut(&(c.x, c.z)) {
+                populated = s.c.retro.as_ref().is_some_and(|retro| retro.reached == OldStep::Finished);
                 s.stage = Stage::Full;
                 s.disk_full = false;
                 s.dirty = false;
@@ -1261,6 +1539,9 @@ impl Worker {
             }
             self.made.insert((c.x, c.z));
             self.changed_since_eviction.push((c.x, c.z));
+            if populated {
+                let _ = self.out.send(Out::Populated((c.x, c.z)));
+            }
             let _ = self.out.send(Out::Full(Box::new(c), ents));
         }
     }
@@ -1433,27 +1714,37 @@ impl Worker {
         self.restore(list);
         let terrain: Vec<(i32, i32)> = list.iter().copied().filter(|p| !self.map.contains_key(p)).collect();
         {
-            let loaded = self.dim.load_raw("region", &terrain);
+            let loaded = self.dim.read_raw("region", &terrain);
             let conv = self.conv();
-            let dimension = self.dim.name.as_str();
-            let read: Vec<DiskRead> = loaded.into_par_iter().map(|(p, nbt)| read_for_generation(&conv, dimension, p, nbt)).collect();
+            let dim = &self.dim;
+            let read: Vec<DiskRead> = loaded.into_par_iter().map(|(p, raw)| read_for_generation(&conv, dim, p, raw)).collect();
             drop(conv);
-            for DiskRead { pos: p, usable, saved_starts, converted, too_old } in read {
-                if too_old {
-                    self.too_old.insert(p);
+            let mut incomplete = Vec::new();
+            for DiskRead { pos: p, usable, saved_starts, converted, too_old, failed } in read {
+                if let Some(why) = failed {
+                    let _ = self.out.send(Out::FailedRead(p, why));
+                }
+                if let Some(later) = too_old {
+                    if later {
+                        // A file kept open on a drive that went away stays dead once the drive is back.
+                        self.dim.region_files.forget(&self.dim.region_path("region", p));
+                    }
+                    self.too_old.insert(p, later);
                     continue;
                 }
-                let Some((mut c, rank, bes)) = usable else {
+                // The disk gave it this time.
+                self.too_old.remove(&p);
+                let Some((c, rank, bes)) = usable else {
                     if let Some(s) = saved_starts {
                         self.saved_structures.insert(p, s);
                     }
                     continue;
                 };
                 // Old converted chunk (read under status `terrain`): band under y = 0
-                // regenerated, old blocks kept (rc-worldgen `retro_terrain`).
+                // regenerated below, old blocks kept (rc-worldgen `retro_terrain`).
                 let retro = rank < RANK_TERRAIN;
-                if retro && let Some(t) = self.dg.retro_terrain(&c) {
-                    c = t;
+                if retro {
+                    incomplete.push(p);
                 }
                 let stage = if rank >= RANK_FULL {
                     Stage::Full
@@ -1475,6 +1766,7 @@ impl Worker {
                 // The disk holds the server's last save, not the changes made since.
                 self.catch_up_server_changes(p);
             }
+            self.complete_old_chunks(&incomplete);
         }
     }
 
@@ -1694,8 +1986,17 @@ pub fn generate_now(
     let (spec, seed, ty) = read_dimension(world, dimension).ok_or("world_gen_settings.dat unreadable")?;
     let height = crate::dimension_height(&data, &ty);
     let (tx, rx) = crossbeam_channel::unbounded();
-    let setup =
-        Setup { data, world: world.to_owned(), dimension: dimension.to_owned(), height, biome_registry, spec, seed };
+    let setup = Setup {
+        data,
+        world: world.to_owned(),
+        dimension: dimension.to_owned(),
+        height,
+        biome_registry,
+        spec,
+        seed,
+        dimension_type: ty,
+        packs: Default::default(),
+    };
     let mut w = Worker::new(setup, tx)?;
     w.order = order;
     w.process(targets);
@@ -1721,7 +2022,12 @@ pub fn generate_now(
                 }
             }
             Out::Disabled(e) => return Err(e),
-            Out::Batch(_) | Out::ChangesApplied(_) | Out::Refused(_) => {}
+            Out::Batch(_)
+            | Out::ChangesApplied(_)
+            | Out::Refused(..)
+            | Out::FailedRead(..)
+            | Out::Populated(_)
+            | Out::OldHeights(_) => {}
         }
     }
     Ok((full, protos))
@@ -1741,20 +2047,12 @@ pub(crate) fn write_placed_pieces(c: &mut Chunk, pieces: &[rc_worldgen::structur
 pub(crate) fn start_before_registries(
     data: &Arc<VersionData>,
     world: &Path,
+    wgs: &crate::dims::GenSettings,
     dimension: &str,
     height: Height,
 ) -> Option<(Gen, Sender<Vec<String>>)> {
-    let (spec, seed) = read_spec(world, dimension)?;
     let (biomes, late_biomes) = crossbeam_channel::bounded(1);
-    let setup = Setup {
-        data: data.clone(),
-        world: world.to_owned(),
-        dimension: dimension.to_owned(),
-        height,
-        biome_registry: Vec::new(),
-        spec,
-        seed,
-    };
+    let setup = setup_for(data, world, wgs, dimension, height, Vec::new())?;
     Some((Gen::start_with(setup, Some(late_biomes))?, biomes))
 }
 
@@ -1763,19 +2061,36 @@ pub(crate) fn start_before_registries(
 pub(crate) fn start_for(
     data: &Arc<VersionData>,
     world: &Path,
+    wgs: &crate::dims::GenSettings,
     dimension: &str,
     height: Height,
     regs: &crate::registries::Registries,
 ) -> Option<Gen> {
-    let (spec, seed) = read_spec(world, dimension)?;
-    Gen::start(Setup {
+    let biomes = regs.entries("minecraft:worldgen/biome").to_vec();
+    Gen::start(setup_for(data, world, wgs, dimension, height, biomes)?)
+}
+
+/// What the generation thread of `dimension` needs, from the world's settings `wgs` (its data
+/// packs included).
+pub(crate) fn setup_for(
+    data: &Arc<VersionData>,
+    world: &Path,
+    wgs: &crate::dims::GenSettings,
+    dimension: &str,
+    height: Height,
+    biome_registry: Vec<String>,
+) -> Option<Setup> {
+    let (spec, seed) = wgs.spec(dimension)?;
+    Some(Setup {
         data: data.clone(),
         world: world.to_owned(),
         dimension: dimension.to_owned(),
         height,
-        biome_registry: regs.entries("minecraft:worldgen/biome").to_vec(),
+        biome_registry,
         spec,
         seed,
+        dimension_type: wgs.dimension_type(dimension).to_owned(),
+        packs: wgs.packs.clone(),
     })
 }
 
@@ -1810,6 +2125,8 @@ impl crate::server::Server {
         let mut disabled = None;
         let mut arrived: Vec<((i32, i32), Vec<Nbt>)> = Vec::new();
         let mut relit: Vec<Relit> = Vec::new();
+        // Chunks that fill a place left empty because the disk had failed.
+        let mut late: Vec<(i32, i32)> = Vec::new();
         // Changes the light taken below lacks: they reached the thread after it computed it.
         let mut missed_changes: Vec<[i32; 3]> = Vec::new();
         // The channel is read again only after that join: an output that arrives once the first
@@ -1821,6 +2138,9 @@ impl crate::server::Server {
                     g.block_changes.sent_not_applied_around(p, &mut missed_changes);
                     g.pending.remove(&p);
                     self.chunks.insert(p, Some(c));
+                    if self.unread.settled(p, self.tick) {
+                        late.push(p);
+                    }
                     arrived.push((p, ents));
                 }
                 Out::Relight(p, sky, block) => {
@@ -1836,9 +2156,28 @@ impl crate::server::Server {
                     }
                 }
                 Out::Disabled(e) => disabled = Some(e),
-                Out::Refused(p) => {
-                    eprintln!("singleplayer: chunk {p:?} not generated: next to a chunk older than the conversion covers");
+                Out::Refused(p, later) => {
                     g.pending.remove(&p);
+                    let told = later && self.unread.generation_refused(p, self.tick);
+                    if !later {
+                        self.unread.refused.remove(&p);
+                    }
+                    if !told {
+                        eprintln!("singleplayer: chunk {p:?} not generated: next to a chunk that cannot be read here");
+                    }
+                }
+                Out::FailedRead(p, why) => {
+                    self.dim.failed_reads.note_read(self.dim.region_path("region", p), p, why, true);
+                }
+                Out::Populated(p) => {
+                    g.populated.insert(p);
+                }
+                Out::OldHeights(list) => {
+                    for (p, heights) in list {
+                        if let Some(Some(c)) = self.chunks.get_mut(&p) {
+                            write_old_heights(c, &heights);
+                        }
+                    }
                 }
                 Out::Batch(s) => g.seen = g.seen.max(s),
             }
@@ -1858,6 +2197,7 @@ impl crate::server::Server {
             arrived.iter().for_each(|(p, _)| crate::mem_stats::full_arrived(*p));
         }
         self.gen_arrived(arrived, relit, missed_changes);
+        self.send_again(&late);
         if !protos.is_empty() || ack.is_some() {
             let dir = self.dim.region_dir();
             let jobs = protos
@@ -1874,10 +2214,7 @@ impl crate::server::Server {
         }
         if let Some(e) = disabled {
             eprintln!("singleplayer: generation impossible: {e}");
-            self.generator = None;
-            if crate::mem_stats::enabled() {
-                crate::mem_stats::forget_gen(&self.dim.name);
-            }
+            self.forget_generator();
         }
     }
 
@@ -1885,8 +2222,7 @@ impl crate::server::Server {
     /// read (`generation_block_changes.rs`).
     pub(crate) fn send_block_changes_to_generator(&mut self) {
         let Some(g) = &mut self.generator else { return };
-        let chunks = &self.chunks;
-        g.send_block_changes(|p| matches!(chunks.get(&p), Some(Some(_))));
+        g.send_block_changes(&self.chunks);
     }
 
     /// Changes that reached the generation thread after it computed the light just taken: relit
@@ -1913,14 +2249,11 @@ impl crate::server::Server {
         }
     }
 
-    /// The `light_update`s waiting for the next broadcast leave now, to a client that still tracks
-    /// their column, like the broadcast sends them.
+    /// The `light_update`s waiting for the next broadcast leave now, like the broadcast sends them.
     fn send_queued_light_now(&mut self) {
         let mut queued = std::mem::take(&mut self.pending_light_updates);
         for e in queued.drain(..) {
-            if matches!(&e, rc_client::Event::LightUpdate { x, z, .. } if self.sent.contains(&(*x, *z))) {
-                let _ = self.send(e);
-            }
+            self.send_light_update(e);
         }
         self.pending_light_updates = queued;
     }
@@ -1934,34 +2267,18 @@ impl crate::server::Server {
         relit: Vec<Relit>,
         missed: Vec<[i32; 3]>,
     ) {
+        let positions: Vec<(i32, i32)> = arrived.iter().map(|(p, _)| *p).collect();
         for (p, ents) in arrived {
             self.import_chunk_ticks(p);
             // "Spawns" step of a new chunk: biome animals.
-            self.spawn_original_mobs(p);
-            if ents.is_empty() {
-                continue;
+            if !self.generator.as_mut().is_some_and(|g| g.populated.remove(&p)) {
+                self.spawn_original_mobs(p);
             }
-            let list: Vec<(i32, Nbt)> = ents
-                .into_iter()
-                .map(|e| {
-                    self.next_entity += 1;
-                    (self.next_entity, e)
-                })
-                .collect();
-            // Decorations of the new chunk (elytra frame of the End ships...): the chunk has
-            // already been adopted empty on request, they are registered here (otherwise the upcoming
-            // adoption will take them).
+            // Elytra frame of the End ships... (the upcoming adoption makes it, if there is one).
             if self.deco.adopted.contains(&p) {
-                for (id, e) in &list {
-                    self.deco_register(*id, e);
-                }
+                ents.iter().for_each(|e| self.structure_frame_sound(e));
             }
-            self.entities.entry(p).or_default().extend(list);
-            // They exist nowhere on disk yet (they left the generator with the full chunk): the
-            // next save writes them, even if nothing else changes in that chunk.
-            self.life.drop_chunks.insert(p);
-            self.mobs.adopted.remove(&p);
-            self.adopt_mobs(&[p]);
+            self.adopt_entities_beside(p, ents);
         }
         let mut to_client = Vec::new();
         for (p, sky, block) in relit {
@@ -1969,19 +2286,15 @@ impl crate::server::Server {
             c.sky = sky;
             c.block = block;
             c.dirty = true;
-            if self.sent.contains(&p) {
-                to_client.push(p);
-            }
+            to_client.push(p);
         }
         // Before the new light leaves: the client never sees the light of blocks that are gone.
         self.relight_changes_the_generator_missed(missed);
+        self.light_unlit_chunks(&positions);
         for p in to_client {
-            let Some(Some(c)) = self.chunks.get(&p) else { continue };
-            let light = Box::new(crate::server::light_data(&c.sky, &c.block, self.light_opts.sections));
-            // Sent before the next broadcast: a packet of this column still waiting there is
-            // older and would bring stale sections back over this one.
-            self.drop_pending_light_update(p.0, p.1);
-            let _ = self.send(rc_client::Event::LightUpdate { x: p.0, z: p.1, light });
+            // To every player holding the chunk, border or not: this light corrects the one that
+            // left with the chunk, which no client can work out from the blocks.
+            self.send_whole_light(p);
         }
     }
 
@@ -2004,16 +2317,13 @@ impl crate::server::Server {
         }
     }
 
-    /// Closing: the current batch finishes, its outputs are taken before the final save.
+    /// Closing: the thread ends (`Gen::stop`), its outputs are taken before the final save.
     pub(crate) fn stop_gen(&mut self) {
         if let Some(g) = &mut self.generator {
             g.stop();
         }
         self.poll_gen();
-        self.generator = None;
-        if crate::mem_stats::enabled() {
-            crate::mem_stats::forget_gen(&self.dim.name);
-        }
+        self.forget_generator();
     }
 }
 
@@ -2026,24 +2336,51 @@ struct DiskRead {
     saved_starts: Option<Nbt>,
     /// Converted from an older data version: to be written back.
     converted: bool,
-    /// Older than the conversion covers: never generated over nor written.
-    too_old: bool,
+    /// Older than the conversion covers, newer than this program and not readable by it, or not
+    /// given though it may be sound: never generated over nor written. Whether a later read may
+    /// give it.
+    too_old: Option<bool>,
+    /// Why it could not be read, when that is told to the host: also when it is made again.
+    failed: Option<String>,
 }
 
-/// Reads disk chunk `pos` (`nbt`, absent: `None`) of `dimension`, converted first when older.
-fn read_for_generation(conv: &Conv<'_>, dimension: &str, pos: (i32, i32), nbt: Option<Nbt>) -> DiskRead {
-    let mut read = DiskRead { pos, usable: None, saved_starts: None, converted: false, too_old: false };
-    let Some(mut root) = nbt else { return read };
-    match crate::chunk::upgrade(&mut root, dimension) {
-        Ok(converted) => read.converted = converted,
+/// Reads disk chunk `pos` of `dim`, converted first when older.
+fn read_for_generation(conv: &Conv<'_>, dim: &Dimension, pos: (i32, i32), raw: crate::world::RawRead) -> DiskRead {
+    let mut read = DiskRead { pos, usable: None, saved_starts: None, converted: false, too_old: None, failed: None };
+    let mut root = match raw {
+        Ok(Some(root)) => root,
+        Ok(None) => return read,
+        Err(why) => {
+            read.too_old = why.may_be_sound().then(|| why.may_pass());
+            read.failed = (!why.counts_as_absent()).then(|| why.to_string());
+            return read;
+        }
+    };
+    match crate::chunk::upgrade(&mut root, &dim.name, dim.generator.as_deref()) {
+        Ok(converted) => {
+            read.converted = converted;
+            read.usable = conv.from_nbt(&root).filter(|(c, _, _)| (c.cx, c.cz) == pos);
+            if read.usable.is_none() && !crate::chunk::sections_are_readable(&mut root, dim.height) {
+                read.failed = Some("damaged section".into());
+            } else {
+                read.saved_starts = saved_starts_proto(&root);
+            }
+        }
+        Err(crate::chunk::Skip::Corrupt(why)) => read.failed = Some(why),
         Err(_) => {
-            read.too_old = true;
+            read.too_old = Some(false);
             return read;
         }
     }
-    read.saved_starts = saved_starts_proto(&root);
-    read.usable = conv.from_nbt(&root).filter(|(c, _, _)| (c.cx, c.cz) == pos);
+    // Not usable: made again, unless a newer version wrote it and there is more to it than an
+    // unfinished generation.
+    let kept = read.usable.is_none() && of_a_newer_version(&root) && !crate::generation_nbt::before_terrain(&root);
+    read.too_old = kept.then_some(false);
     read
+}
+
+fn of_a_newer_version(root: &Nbt) -> bool {
+    crate::nbtio::int(root, "DataVersion").is_some_and(|v| v > i64::from(crate::chunk::DATA_VERSION))
 }
 
 /// Structure starts recorded for a "structure_starts" proto-chunk (neither terrain nor converted
@@ -2073,6 +2410,10 @@ mod inflight_tests;
 mod old_chunks_tests;
 
 #[cfg(test)]
+#[path = "generation_unknown_chunks_tests.rs"]
+mod unknown_chunks_tests;
+
+#[cfg(test)]
 #[path = "generation_server_changes_tests.rs"]
 mod server_changes_tests;
 
@@ -2083,6 +2424,10 @@ mod far_pieces_tests; // a stronghold corridor placed after its starting chunk l
 #[cfg(test)]
 #[path = "generation_far_corridors_tests.rs"]
 mod far_corridors_tests; // a spider corridor crossed by a restart, far from its starting chunk
+
+#[cfg(test)]
+#[path = "generation_emptied_starts_tests.rs"]
+mod emptied_starts_tests; // the same corridor while the start cache empties
 
 #[cfg(test)]
 mod saved_starts_tests {

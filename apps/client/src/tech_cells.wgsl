@@ -1,7 +1,7 @@
 // Invisible blocks of a structure block's save area with "show air" on (continuation of
 // debug_lines.wgsl). One instance per marked cell: its absolute block and its kind. The 72 vertices
 // of an instance are the 12 edges of the cell's small cube, each widened by `segment_vertex` exactly
-// like a debug segment: same corners, colours, 2.5 px thickness and cut at the plane 0.1 block in
+// like a debug segment: same corners, colours, 2.5 px thickness and cut at the plane 0.05 block in
 // front of the eye as the segments the CPU used to build (tech_blocks/cells.rs).
 
 struct CellFrame {
@@ -24,7 +24,7 @@ const CELL_LINE_WIDTH: f32 = 2.5;
 fn clip_distance(p: vec3<f32>) -> f32 {
     let e = cells.clip_eye.xyz;
     let f = cells.clip_forward.xyz;
-    return (p.x - e.x) * f.x + (p.y - e.y) * f.y + (p.z - e.z) * f.z - 0.1;
+    return (p.x - e.x) * f.x + (p.y - e.y) * f.y + (p.z - e.z) * f.z - 0.05;
 }
 
 // Point of `p`-`q` on the cutting plane.

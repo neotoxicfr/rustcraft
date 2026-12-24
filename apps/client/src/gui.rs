@@ -8,6 +8,13 @@ use rc_assets::gui::{GuiAtlas, Scaling, Sprite};
 use rc_text::StyledChar;
 use wgpu::util::DeviceExt;
 
+use self::game_text::{BOLD_STROKES, LINES, OVER_SHADOW, WHITE_GLYPH, is_grey};
+use crate::pack_shaders::text::{Face, Texts};
+use crate::sprite_anim::SpriteAnim;
+
+pub mod aside;
+pub(crate) mod game_faces;
+mod game_text;
 #[cfg(test)]
 pub(crate) mod tests_opt;
 pub mod text_objects;
@@ -33,6 +40,19 @@ pub struct GuiAssets {
     pub items: Option<rc_assets::item::ItemModels>,
     /// Textures and layers of the special models (heads, banners…) of the icons.
     pub special: crate::item_special::SpecialAssets,
+    pub waypoint_styles: crate::waypoint_styles::WaypointStyles,
+    /// Animation of [`NETHER_PORTAL`].
+    pub portal: Option<SpriteAnim>,
+}
+
+/// The portal to the Nether over the whole screen: background of a loading, view from inside a portal. Drawn after
+/// [`Gui::animate_portal`].
+pub(crate) const NETHER_PORTAL: &str = "tex/block/nether_portal";
+
+impl GuiAssets {
+    pub fn portal(assets: &rc_assets::Assets) -> Option<SpriteAnim> {
+        SpriteAnim::load(assets, "assets/minecraft/textures/block/nether_portal.png")
+    }
 }
 
 /// Blend of a stratum (`hud.md`, header): translucent, inversion (crosshair), vignette.
@@ -288,6 +308,12 @@ const END_PORTAL: &str = "tex/entity/end_portal/end_portal";
 const PAGE: u32 = 256;
 const MAX_PAGES: u32 = 32;
 
+/// With the rank of a page, for the texts of the world: the glyph is of a [`Slot::grey`] one; second stroke of a bold
+/// glyph, underline or strikethrough, which the game puts a hair in front of the glyphs ([`BOLD_STROKES`], [`LINES`]).
+pub(crate) const GREY_PAGE: u32 = 1 << 16;
+pub(crate) const SECOND_STROKE: u32 = 1 << 17;
+pub(crate) const LINE: u32 = 1 << 18;
+
 /// Place of a glyph in the atlas pages.
 #[derive(Clone, Copy)]
 struct Slot {
@@ -296,6 +322,8 @@ struct Slot {
     y: u32,
     w: u32,
     h: u32,
+    /// Its image only says how much each pixel is covered.
+    grey: bool,
 }
 
 /// Metrics of a glyph (without its image): what is needed to place it once its place is known.
@@ -324,6 +352,15 @@ fn default_font(fonts: &[(String, Font)]) -> Option<usize> {
 
 fn font_ranks(fonts: &[(String, Font)]) -> HashMap<String, usize> {
     fonts.iter().enumerate().map(|(rank, (id, _))| (id.clone(), rank)).collect()
+}
+
+/// Corners of a glyph in its page, a hair inside: top left, bottom left, bottom right, top right.
+fn slot_uv(s: Slot) -> [[f32; 2]; 4] {
+    let u0 = (s.x as f32 + 0.01) / PAGE as f32;
+    let u1 = (s.x as f32 - 0.01 + s.w as f32) / PAGE as f32;
+    let v0 = (s.y as f32 + 0.01) / PAGE as f32;
+    let v1 = (s.y as f32 - 0.01 + s.h as f32) / PAGE as f32;
+    [[u0, v0], [u0, v1], [u1, v1], [u1, v0]]
 }
 
 impl Geo {
@@ -668,6 +705,8 @@ pub struct Gui {
     /// Shared, never copied: screens that need the table past a borrow of the interface take a
     /// cheap handle (`Arc::clone`); a language change replaces the whole table.
     pub lang: std::sync::Arc<rc_text::Lang>,
+    /// Sprites of the locator bar.
+    pub waypoint_styles: crate::waypoint_styles::WaypointStyles,
     white: Glyph,
     missing: Glyph,
     slots: HashMap<(usize, u32), Slot>,
@@ -689,7 +728,6 @@ pub struct Gui {
     corners: &'static [usize],
     /// Pipelines of the instances (created on demand) and what is needed to create them.
     inst_pipelines: Option<[wgpu::RenderPipeline; 7]>,
-    #[cfg_attr(not(test), allow(dead_code))]
     pipe_src: (wgpu::ShaderModule, wgpu::PipelineLayout, wgpu::TextureFormat),
     /// Static index buffer and number of quads covered.
     ib: Option<(wgpu::Buffer, u32)>,
@@ -745,10 +783,25 @@ pub struct Gui {
     /// Layer before which the interface's 3D models are interleaved (`special.rs`).
     model_layer: Option<usize>,
     model_vertex: u32,
+    /// Where they may show (left, top, right, bottom); `None`: everywhere.
+    model_box: Option<[f32; 4]>,
     /// First tooltip layer of the frame: the IME composition is interleaved before it.
     tooltip_layer: Option<usize>,
     /// First layer after the veil of an in-game screen: the subtitles are interleaved before it.
     veil_layer: Option<usize>,
+    /// What the shaders of the packs draw of the frame; `None`: nothing.
+    packs: Option<Box<game_faces::GameFaces>>,
+    /// The text laid out now is gathered here for the shaders of the packs, face by face, and not in the layers.
+    faces: Option<Vec<Face>>,
+    /// The text laid out now is of the world, for our own programs: they read nothing but the pages of glyphs.
+    outside: bool,
+    /// How far the text laid out now is from where it is said to be, in offsets of the shadow of each glyph.
+    copy: [f32; 2],
+    /// Texts of the world for the shaders of the packs; `None`: they are ours.
+    texts: Option<Box<Texts>>,
+    sheets_stamp: u32,
+    /// Animation of [`NETHER_PORTAL`]; `false`: its sprite was never written.
+    portal: Option<(SpriteAnim, bool)>,
 }
 
 impl Gui {
@@ -897,7 +950,7 @@ impl Gui {
         let inst_pipelines = opts.instance.then(|| Self::make_pipelines(device, &shader, &pl, format, true));
         let atlas_size = (img.width as f32, img.height as f32);
         let special = assets.special;
-        let items = assets.items.map(|m| crate::item_atlas::ItemAtlas::new(device, queue, m, special));
+        let items = assets.items.map(|m| crate::item_atlas::ItemAtlas::new(device, queue, format, m, special));
         let objects = text_objects::TextObjects::new(&assets.atlas);
         let (aw, ah) = atlas_size;
         let rect = |n: &str| {
@@ -923,6 +976,7 @@ impl Gui {
             ib: None,
             screen_sent: None,
             screen_rects,
+            portal: assets.portal.map(|portal| (portal, false)),
             pre,
             smooth,
             objects,
@@ -950,6 +1004,7 @@ impl Gui {
             fonts: assets.fonts,
             font_gen: next_font_generation(),
             lang: assets.lang,
+            waypoint_styles: assets.waypoint_styles,
             white: Glyph::white(),
             missing: Glyph::missing(),
             slots: HashMap::new(),
@@ -977,9 +1032,16 @@ impl Gui {
             overlay_layer: None,
             overlay_vertex: 0,
             model_layer: None,
+            model_box: None,
             model_vertex: 0,
             tooltip_layer: None,
             veil_layer: None,
+            packs: None,
+            faces: None,
+            outside: false,
+            copy: [0.0; 2],
+            texts: None,
+            sheets_stamp: 0,
         }
     }
 
@@ -1088,9 +1150,12 @@ impl Gui {
         self.pose = 1.0;
         self.blur = None;
         self.overlay_layer = None;
-        self.model_layer = None;
+        (self.model_layer, self.model_box) = (None, None);
         self.tooltip_layer = None;
         self.veil_layer = None;
+        if let Some(packs) = &mut self.packs {
+            packs.begin();
+        }
         self.objects.frame += 1;
         // Reordered lines not drawn for 64 frames: forgotten.
         if self.objects.frame.is_multiple_of(64) {
@@ -1125,7 +1190,7 @@ impl Gui {
     }
 
     /// Place of the camera overlays (drawn outside the interface): everything that follows goes
-    /// above them.
+    /// above them. Without it they are not drawn: a screen shown alone starts the frame again.
     pub fn overlays_here(&mut self) {
         self.overlay_layer = Some(self.layers.len());
         self.stratum(Blend::Normal);
@@ -1165,7 +1230,24 @@ impl Gui {
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(h) },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
+        // The heads of the texts have an image of their own there: `write_head`.
+        if let Some(packs) = self.packs.as_ref().filter(|_| !name.starts_with("dyn/text_head/")) {
+            packs.write(queue, &self.device, s, rgba);
+        }
         true
+    }
+
+    /// [`NETHER_PORTAL`] shows what the portals of the world show after `ticks` advances of the textures: the steps of its
+    /// file, their durations and their fades.
+    pub fn animate_portal(&mut self, queue: &wgpu::Queue, ticks: u32) {
+        let Some((mut portal, written)) = self.portal.take() else { return };
+        if portal.seek(ticks) || !written {
+            let width = self.atlas.sprites.get(NETHER_PORTAL).map(|s| s.width);
+            if let Some(image) = width.and_then(|width| portal.current(width)) {
+                self.write_sprite(queue, NETHER_PORTAL, (image.width, image.height), &image.rgba);
+            }
+        }
+        self.portal = Some((portal, true));
     }
 
     /// Number of vertices of the current layer (shapes, text), for `transform_since`.
@@ -1194,9 +1276,13 @@ impl Gui {
     /// Vignette of colour `c` (grey, or red tint near the world border).
     pub fn vignette_rgb(&mut self, c: [f32; 3]) {
         self.stratum(Blend::Vignette);
-        let (w, h) = (self.width, self.height);
-        let uv = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
-        self.quad(false, Self::rect_quad(0.0, 0.0, w, h), uv, [c[0], c[1], c[2], 1.0], [3, 0]);
+        if self.records_game_faces() {
+            self.game_vignette(c);
+        } else {
+            let (w, h) = (self.width, self.height);
+            let uv = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
+            self.quad(false, Self::rect_quad(0.0, 0.0, w, h), uv, [c[0], c[1], c[2], 1.0], [3, 0]);
+        }
         self.stratum(Blend::Normal);
     }
 
@@ -1313,6 +1399,9 @@ impl Gui {
                 }
             }
         }
+        if !text {
+            self.keep_apart(false);
+        }
         let (k, corners) = (self.pose, self.corners);
         let layer = self.layers.last_mut().expect("layer");
         let out = if text { &mut layer.2 } else { &mut layer.1 };
@@ -1326,6 +1415,9 @@ impl Gui {
 
     /// Vertical gradient: `top` at the top, `bottom` at the bottom (ARGB).
     pub fn fill_gradient(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, top: u32, bottom: u32) {
+        if self.records_game_faces() {
+            return self.game_gradient([x0, y0, x1, y1], top, bottom);
+        }
         let (t, b) = (argb(top), argb(bottom));
         self.quad_colors(false, Self::rect_quad(x0, y0, x1, y1), [[0.0; 2]; 4], [t, b, b, t], [2, 0]);
     }
@@ -1337,12 +1429,16 @@ impl Gui {
     /// Filled rectangle.
     #[allow(dead_code)]
     pub fn fill(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, color: u32) {
+        if self.records_game_faces() {
+            return self.game_fill([x0, y0, x1, y1], color);
+        }
         self.quad(false, Self::rect_quad(x0, y0, x1, y1), [[0.0; 2]; 4], argb(color), [2, 0]);
     }
 
     /// Arbitrary filled quadrilateral (vertices in order, no clipping); triangle: p[3] = p[2].
     /// Profiler pie chart (F3+1, `debug_charts.rs`).
     pub fn fill_quad(&mut self, p: [[f32; 2]; 4], color: u32) {
+        self.keep_apart(false);
         let (k, c, corners) = (self.pose, argb(color), self.corners);
         let layer = self.layers.last_mut().expect("layer");
         for &i in corners {
@@ -1353,8 +1449,13 @@ impl Gui {
     /// End portal background (loading screen to or from the End): sixteen layers of the
     /// portal texture over the End sky, in screen coordinates, frozen (zero game time).
     pub fn end_portal(&mut self, x0: f32, y0: f32, x1: f32, y1: f32) {
-        let uv = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
-        self.quad(false, Self::rect_quad(x0, y0, x1, y1), uv, [1.0; 4], [5, 0]);
+        if self.game_end_portal([x0, y0, x1, y1]) {
+            return;
+        }
+        // Fractions of the window, whose size in units is not whole at every scale.
+        let [w, h] = self.proj;
+        let p = Self::rect_quad(x0, y0, x1, y1);
+        self.quad(false, p, p.map(|[x, y]| [x / w, y / h]), [1.0; 4], [5, 0]);
     }
 
     fn sprite_uv(&self, s: &Sprite, u0: f32, v0: f32, u1: f32, v1: f32) -> [[f32; 2]; 4] {
@@ -1366,6 +1467,9 @@ impl Gui {
 
     /// Part `[u0, u1] × [v0, v1]` (fractions) of the sprite in the given rectangle.
     fn sprite_part(&mut self, s: &Sprite, r: [f32; 4], f: [f32; 4], color: [f32; 4]) {
+        if self.records_game_faces() {
+            return self.game_part(s, r, f, color);
+        }
         let uv = self.sprite_uv(s, f[0], f[1], f[2], f[3]);
         self.quad(false, Self::rect_quad(r[0], r[1], r[2], r[3]), uv, color, [0, 0]);
     }
@@ -1413,13 +1517,29 @@ impl Gui {
     #[allow(clippy::too_many_arguments)]
     pub fn sprite_region_pre(&mut self, id: Pre, sw: f32, sh: f32, u: f32, v: f32, x: f32, y: f32, w: f32, h: f32) {
         let Some(s) = self.pre(id) else { return };
-        self.sprite_part(&s, [x, y, x + w, y + h], [u / sw, v / sh, (u + w) / sw, (v + h) / sh], argb(0xffff_ffff));
+        self.region_of(s, [sw, sh], [u, v], [x, y, w, h], 0xffff_ffff);
+    }
+
+    /// Part of a sprite drawn at size `[sw, sh]`, from `(u, v)`, in `[x, y, w, h]`. Like the game, one that does not
+    /// simply stretch is drawn whole, and cut.
+    fn region_of(&mut self, s: Sprite, [sw, sh]: [f32; 2], [u, v]: [f32; 2], [x, y, w, h]: [f32; 4], color: u32) {
+        let r = [x, y, x + w, y + h];
+        if s.scaling == Scaling::Stretch {
+            return self.sprite_part(&s, r, [u / sw, v / sh, (u + w) / sw, (v + h) / sh], argb(color));
+        }
+        let old = self.clip;
+        self.clip = Some(old.map_or(r, |c| [c[0].max(r[0]), c[1].max(r[1]), c[2].min(r[2]), c[3].min(r[3])]));
+        self.sprite_of(Some(s), x - u, y - v, sw, sh, color);
+        self.clip = old;
     }
 
     /// Body of [`Gui::sprite`] for an already looked-up sprite.
     fn sprite_of(&mut self, s: Option<Sprite>, x: f32, y: f32, w: f32, h: f32, color: u32) {
         let Some(s) = s else { return };
         let c = argb(color);
+        if self.records_game_faces() {
+            return self.game_sprite(&s, [x, y, w, h], c);
+        }
         match s.scaling {
             Scaling::Stretch => self.sprite_part(&s, [x, y, x + w, y + h], [0.0, 0.0, 1.0, 1.0], c),
             Scaling::Tile { width, height } => {
@@ -1430,10 +1550,12 @@ impl Gui {
                 if w == sw && h == sh {
                     return self.sprite_part(&s, [x, y, x + w, y + h], [0.0, 0.0, 1.0, 1.0], c);
                 }
-                let l = (border[0] as f32).min(w / 2.0);
-                let t = (border[1] as f32).min(h / 2.0);
-                let r = (border[2] as f32).min(w / 2.0);
-                let b = (border[3] as f32).min(h / 2.0);
+                // Whole units: a border never goes past the middle.
+                let half = |size: f32| (size as i32 / 2) as f32;
+                let l = (border[0] as f32).min(half(w));
+                let t = (border[1] as f32).min(half(h));
+                let r = (border[2] as f32).min(half(w));
+                let b = (border[3] as f32).min(half(h));
                 let xs = [x, x + l, x + w - r, x + w];
                 let ys = [y, y + t, y + h - b, y + h];
                 let fu = [0.0, l / sw, 1.0 - r / sw, 1.0];
@@ -1467,6 +1589,11 @@ impl Gui {
         let Some(&s) = self.atlas.sprites.get(name) else { return };
         let old = self.clip;
         let r = [x0, y0, x1, y1];
+        if self.records_game_faces() {
+            // One face: past its edges, the game reads the image again.
+            let uv = [u / tw, v / th, (u + x1 - x0) / tw, (v + y1 - y0) / th];
+            return self.game_part(&s, r, uv, [1.0; 4]);
+        }
         let c = match old {
             Some(c) => [c[0].max(r[0]), c[1].max(r[1]), c[2].min(r[2]), c[3].min(r[3])],
             None => r,
@@ -1523,8 +1650,7 @@ impl Gui {
         color: u32,
     ) {
         let Some(&s) = self.atlas.sprites.get(name) else { return };
-        let [x, y, w, h] = r;
-        self.sprite_part(&s, [x, y, x + w, y + h], [u / sw, v / sh, (u + w) / sw, (v + h) / sh], argb(color));
+        self.region_of(s, [sw, sh], [u, v], r, color);
     }
 
     /// Fraction `uv` (`[u0, v0, u1, v1]`) of the loading logo stretched over `rect` (`[x0, y0, x1, y1]`),
@@ -1532,6 +1658,9 @@ impl Gui {
     pub fn sprite_smooth(&mut self, rect: [f32; 4], uv: [f32; 4], color: u32) {
         let s = if self.opts.sprite_ids { self.smooth } else { self.atlas.sprites.get(SMOOTH_SPRITE).copied() };
         let Some(s) = s else { return };
+        if self.records_game_faces() {
+            return self.game_part(&s, rect, uv, argb(color));
+        }
         let uv = self.sprite_uv(&s, uv[0], uv[1], uv[2], uv[3]);
         self.quad(false, Self::rect_quad(rect[0], rect[1], rect[2], rect[3]), uv, argb(color), [6, 0]);
     }
@@ -1544,6 +1673,7 @@ impl Gui {
         self.font_ranks = font_ranks(&self.fonts);
         self.font_gen = next_font_generation();
         self.glyph_gen += 1;
+        self.forget_pages();
     }
 
     /// What a text flattened and measured for this interface depends on besides its component.
@@ -1648,6 +1778,9 @@ impl Gui {
 
     /// Place of a glyph in the pages (sent on first use).
     fn slot(&mut self, queue: &wgpu::Queue, key: (usize, u32), g: &Glyph) -> Option<Slot> {
+        if self.text_to_packs() {
+            return self.page_slot(queue, key, g);
+        }
         if let Some(s) = self.slots.get(&key) {
             return Some(*s);
         }
@@ -1671,9 +1804,16 @@ impl Gui {
             p.1 += p.2 + 1;
             p.2 = 0;
         }
-        let slot = Slot { page: page as u32, x: p.0, y: p.1, w, h };
+        let slot = Slot { page: page as u32, x: p.0, y: p.1, w, h, grey: is_grey(bitmap) };
         p.0 += w + 1;
         p.2 = p.2.max(h);
+        self.send_glyph(queue, slot, bitmap);
+        self.slots.insert(key, slot);
+        Some(slot)
+    }
+
+    fn send_glyph(&mut self, queue: &wgpu::Queue, slot: Slot, bitmap: &Bitmap) {
+        let (w, h) = (slot.w, slot.h);
         if self.opts.glyphs_at_upload {
             // Sent with the frame's uploads: nothing draws the glyph before them.
             self.unsent_glyphs.push((slot, bitmap.clone()));
@@ -1685,8 +1825,6 @@ impl Gui {
                 wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
             );
         }
-        self.slots.insert(key, slot);
-        Some(slot)
     }
 
     /// Place of `slot` in the glyph pages, as the target of a texture write.
@@ -1727,20 +1865,31 @@ impl Gui {
         self.unsent_glyphs = unsent;
     }
 
-    /// Quad of a glyph placed in the pages.
+    /// Quad of a glyph placed in the pages. `depth`: only for the shaders of the packs.
     #[allow(clippy::too_many_arguments)]
-    fn glyph_quad_at(&mut self, s: Slot, g: Geo, x: f32, y: f32, italic: bool, bold_grow: bool, color: [f32; 4]) {
+    fn glyph_quad_at(
+        &mut self,
+        s: Slot,
+        g: Geo,
+        [x, y]: [f32; 2],
+        depth: f32,
+        italic: bool,
+        bold_grow: bool,
+        color: [f32; 4],
+    ) {
         let e = if bold_grow { 0.1 } else { 0.0 };
         let (l, r, t, b) = (x + g.left - e, x + g.right + e, y + g.top - e, y + g.bottom + e);
         let skew = |yy: f32| if italic { 1.0 - 0.25 * yy } else { 0.0 };
         let (st, sb) = (skew(g.top), skew(g.bottom));
         let p = [[l + st, t], [l + sb, b], [r + sb, b], [r + st, t]];
-        let u0 = (s.x as f32 + 0.01) / PAGE as f32;
-        let u1 = (s.x as f32 - 0.01 + s.w as f32) / PAGE as f32;
-        let v0 = (s.y as f32 + 0.01) / PAGE as f32;
-        let v1 = (s.y as f32 - 0.01 + s.h as f32) / PAGE as f32;
-        let uv = [[u0, v0], [u0, v1], [u1, v1], [u1, v0]];
-        self.quad(true, p, uv, color, [1, s.page]);
+        if self.text_to_packs() {
+            return self.glyph_face(s, p, depth, color);
+        }
+        let mut mode = s.page;
+        if self.outside {
+            mode |= if s.grey { GREY_PAGE } else { 0 } | if depth == BOLD_STROKES { SECOND_STROKE } else { 0 };
+        }
+        self.quad(true, p, slot_uv(s), color, [1, mode]);
     }
 
     /// Glyph drawn at random with the same rounded width (obfuscated text).
@@ -1895,13 +2044,17 @@ impl Gui {
         shadow: bool,
         background: u32,
     ) -> f32 {
-        if !self.opts.text_cache || color >> 24 == 0 || self.layers.is_empty() {
+        if self.text_to_packs() {
+            return self.text_among_faces(|gui| gui.text_layout(queue, chars, order, at, color, shadow, background));
+        }
+        if !self.opts.text_cache || color >> 24 == 0 || self.layers.is_empty() || self.copy != [0.0; 2] {
             return self.text_layout(queue, chars, order, at, color, shadow, background);
         }
         let flags = u8::from(shadow)
             | u8::from(self.filter_fishy.get()) << 1
             | u8::from(order.is_some()) << 2
-            | u8::from(self.lang.bidirectional) << 3;
+            | u8::from(self.lang.bidirectional) << 3
+            | u8::from(self.outside) << 4;
         let params = TextParams {
             xy: at.map(f32::to_bits),
             color,
@@ -1976,6 +2129,7 @@ impl Gui {
         let mut cx = x;
         let mut effects: Vec<Effect> = Vec::new();
         let start_layer_len = self.layers.last().map_or(0, |l| l.2.len());
+        let first_face = self.faces.as_ref().map_or(0, Vec::len);
         let mut prev_style: Option<&rc_text::CharStyle> = None;
         // Font and kind (object or glyph) of the current run of the same style (font table).
         let mut run: (Option<usize>, bool) = (None, false);
@@ -2006,8 +2160,8 @@ impl Gui {
                 geo = Geo::of(&g);
                 place = if g.bitmap.is_none() {
                     Place::NoImage
-                } else if let Some(s) = self.slots.get(&key) {
-                    Place::At(Some(*s))
+                } else if let Some(s) = self.known_slot(key) {
+                    Place::At(Some(s))
                 } else {
                     let g = g.into_owned();
                     Place::At(self.slot(queue, key, &g))
@@ -2046,17 +2200,25 @@ impl Gui {
             // Object in the text: 8 × 8 sprite tinted like a glyph, with its shadow, top at
             // 7 − 8 = 1 above the line (y − 1); advance 8, shadow and bold offsets 1.
             // Unknown atlas: ordinary missing glyph.
-            let sprite = match object.then(|| rc_text::object_font(&style.font)).flatten() {
+            let of_font = object.then(|| rc_text::object_font(&style.font)).flatten();
+            let hat = match of_font {
+                Some(rc_text::ObjectFont::Player { hat, .. }) => Some(hat),
+                _ => None,
+            };
+            let sprite = match of_font {
                 Some(o) => self.object_sprite(queue, &style.font, o),
                 None => None,
             };
             let (d, gb) = if sprite.is_some() { (1.0, 1.0) } else { (geo.offset, geo.offset) };
             let a = if sprite.is_some() { 8.0 } else { geo.advance } + if style.bold { gb } else { 0.0 };
+            let front = if shadow_color.is_some() { OVER_SHADOW } else { 0.0 };
+            // Where it is drawn: a copy of an outline is as far as the shadow of this very glyph would be.
+            let [gx, gy] = [cx + self.copy[0] * d, y + self.copy[1] * d];
             if let Some(s) = sprite {
                 if let Some(sh) = shadow_color {
-                    self.sprite_part(&s, object_rect(cx + d, y + d), [0.0, 0.0, 1.0, 1.0], argb(sh));
+                    self.object_quad(queue, (&s, hat), object_rect(gx + d, gy + d), 0.0, argb(sh));
                 }
-                self.sprite_part(&s, object_rect(cx, y), [0.0, 0.0, 1.0, 1.0], text_color);
+                self.object_quad(queue, (&s, hat), object_rect(gx, gy), front, text_color);
             } else {
                 let slot = match place {
                     Place::NoImage => None,
@@ -2067,14 +2229,14 @@ impl Gui {
                     let it = style.italic;
                     if let Some(sh) = shadow_color {
                         let sc = argb(sh);
-                        self.glyph_quad_at(s, geo, cx + d, y + d, it, style.bold, sc);
+                        self.glyph_quad_at(s, geo, [gx + d, gy + d], 0.0, it, style.bold, sc);
                         if style.bold {
-                            self.glyph_quad_at(s, geo, cx + gb + d, y + d, it, true, sc);
+                            self.glyph_quad_at(s, geo, [gx + gb + d, gy + d], BOLD_STROKES, it, true, sc);
                         }
                     }
-                    self.glyph_quad_at(s, geo, cx, y, it, style.bold, text_color);
+                    self.glyph_quad_at(s, geo, [gx, gy], front, it, style.bold, text_color);
                     if style.bold {
-                        self.glyph_quad_at(s, geo, cx + gb, y, it, true, text_color);
+                        self.glyph_quad_at(s, geo, [gx + gb, gy], front + BOLD_STROKES, it, true, text_color);
                     }
                 }
             }
@@ -2090,7 +2252,13 @@ impl Gui {
             cx += a;
         }
         // Background first (inserted before the glyphs of this line), effects after.
-        if background >> 24 != 0 {
+        if background >> 24 != 0 && self.text_to_packs() {
+            self.background(queue, [x - 1.0, y - 1.0, cx, y + 9.0], argb(background));
+            match &mut self.faces {
+                Some(faces) => faces[first_face..].rotate_right(1),
+                None => self.layers.last_mut().expect("layer").2[start_layer_len..].rotate_right(4),
+            }
+        } else if background >> 24 != 0 {
             let bg = argb(background);
             let q = Self::rect_quad(x - 1.0, y - 1.0, cx, y + 9.0);
             let (k, corners) = (self.pose, self.corners);
@@ -2106,11 +2274,33 @@ impl Gui {
         let white = self.white.clone();
         for (r, col, sh) in effects {
             if let Some((sc, d)) = sh {
-                self.effect(queue, &white, [r[0] + d, r[1] + d, r[2] + d, r[3] + d], sc);
+                self.effect(queue, &white, [r[0] + d, r[1] + d, r[2] + d, r[3] + d], LINES, sc);
             }
-            self.effect(queue, &white, r, col);
+            self.effect(queue, &white, r, if sh.is_some() { LINES + OVER_SHADOW } else { LINES }, col);
         }
         cx
+    }
+
+    /// Object of a text, under the glyphs; among them where the shapes go to the shaders of the packs, which do not
+    /// draw the text. `hat`, `depth`: see [`Gui::object_face`].
+    fn object_quad(
+        &mut self,
+        queue: &wgpu::Queue,
+        (s, hat): (&Sprite, Option<bool>),
+        r: [f32; 4],
+        depth: f32,
+        color: [f32; 4],
+    ) {
+        if self.text_to_packs() {
+            return self.object_face(s, hat, r, depth, color);
+        }
+        if self.outside {
+            let Some(slot) = self.object_slot(queue, s) else { return };
+            return self.quad(true, Self::rect_quad(r[0], r[1], r[2], r[3]), slot_uv(slot), color, [1, slot.page]);
+        }
+        let uv = self.sprite_uv(s, 0.0, 0.0, 1.0, 1.0);
+        let among = self.records_game_faces();
+        self.quad(among, Self::rect_quad(r[0], r[1], r[2], r[3]), uv, color, [0, 0]);
     }
 
     /// Text shaped outside the interface (name tags): triangles in font pixels,
@@ -2122,18 +2312,43 @@ impl Gui {
         color: u32,
         background: u32,
     ) -> Vec<Vertex> {
-        // Triangles of 6 vertices whatever the interface format (read by `nametag::glyphs`).
+        let (mut out, w) = self.quads_outside(|gui| gui.text(queue, chars, 0.0, 0.0, color, false, background));
+        // The game measures a text in whole pixels, rounded up.
+        for v in &mut out {
+            v.pos[0] -= w.ceil() / 2.0;
+        }
+        out
+    }
+
+    /// Quads of what `lay_out` lays out, for others than the interface: triangles of 6 vertices whatever its format
+    /// (read by `nametag::glyphs`); and what it says.
+    fn quads_outside(&mut self, lay_out: impl FnOnce(&mut Gui) -> f32) -> (Vec<Vertex>, f32) {
+        self.outside = true;
         let pose = std::mem::replace(&mut self.pose, 1.0);
         let corners = std::mem::replace(&mut self.corners, TRI);
         self.layers.push((Blend::Normal, Vec::new(), Vec::new()));
-        let w = self.text(queue, chars, 0.0, 0.0, color, false, background);
+        let end = lay_out(self);
         let (_, mut out, mut text) = self.layers.pop().expect("layer pushed above");
+        self.outside = false;
         self.pose = pose;
         self.corners = corners;
         out.append(&mut text);
-        for v in &mut out {
-            v.pos[0] -= w / 2.0;
-        }
+        (out, end)
+    }
+
+    /// Like `text_quads`, from `at`, without centring nor background. `copy`: how far it is from the text whose outline
+    /// it draws, in offsets of the shadow of each glyph.
+    pub fn text_quads_at(
+        &mut self,
+        queue: &wgpu::Queue,
+        chars: &[StyledChar],
+        [x, y]: [f32; 2],
+        color: u32,
+        copy: [f32; 2],
+    ) -> Vec<Vertex> {
+        self.copy = copy;
+        let (out, _) = self.quads_outside(|gui| gui.text(queue, chars, x, y, color, false, 0));
+        self.copy = [0.0; 2];
         out
     }
 
@@ -2146,15 +2361,7 @@ impl Gui {
         color: u32,
         shadow: bool,
     ) -> Vec<Vertex> {
-        let pose = std::mem::replace(&mut self.pose, 1.0);
-        let corners = std::mem::replace(&mut self.corners, TRI);
-        self.layers.push((Blend::Normal, Vec::new(), Vec::new()));
-        self.text(queue, chars, 0.0, 0.0, color, shadow, 0);
-        let (_, mut out, mut text) = self.layers.pop().expect("layer pushed above");
-        self.pose = pose;
-        self.corners = corners;
-        out.append(&mut text);
-        out
+        self.quads_outside(|gui| gui.text(queue, chars, 0.0, 0.0, color, shadow, 0)).0
     }
 
     /// [`Gui::text_quads_left`] without the drop shadow and with it, in that order. The
@@ -2173,6 +2380,15 @@ impl Gui {
         (main, all)
     }
 
+    /// Sheet of the interface sprites, and sheet of the glyphs (page array).
+    pub(crate) fn sprite_sheet(&self) -> &wgpu::Texture {
+        &self.sprites_tex
+    }
+
+    pub(crate) fn glyph_sheet(&self) -> &wgpu::Texture {
+        &self.glyph_tex
+    }
+
     /// View of the glyph atlas (page array).
     pub fn glyph_view(&self) -> wgpu::TextureView {
         self.glyph_tex.create_view(&wgpu::TextureViewDescriptor {
@@ -2181,10 +2397,14 @@ impl Gui {
         })
     }
 
-    fn effect(&mut self, queue: &wgpu::Queue, white: &Glyph, r: [f32; 4], color: [f32; 4]) {
-        let Some(s) = self.slot(queue, (usize::MAX - 1, 0), white) else { return };
+    fn effect(&mut self, queue: &wgpu::Queue, white: &Glyph, r: [f32; 4], depth: f32, color: [f32; 4]) {
+        let Some(s) = self.slot(queue, WHITE_GLYPH, white) else { return };
+        if self.text_to_packs() {
+            return self.line_face(s, r, depth, color);
+        }
         let (u, v) = ((s.x as f32 + 1.5) / PAGE as f32, (s.y as f32 + 1.5) / PAGE as f32);
-        self.quad(true, Self::rect_quad(r[0], r[1], r[2], r[3]), [[u, v]; 4], color, [1, s.page]);
+        let line = if self.outside { LINE } else { 0 };
+        self.quad(true, Self::rect_quad(r[0], r[1], r[2], r[3]), [[u, v]; 4], color, [1, s.page | line]);
     }
 
     fn item_bind_group(
@@ -2233,7 +2453,15 @@ impl Gui {
                 c[1] = y + 12.0 + (c[1] - y - 12.0) * sy;
             }
         }
+        self.item_quad(p, uv);
+    }
+
+    /// Icon of the item atlas, `uv`: place and size there.
+    fn item_quad(&mut self, p: [[f32; 2]; 4], uv: [f32; 4]) {
         let (u0, v0, u1, v1) = (uv[0], uv[1], uv[0] + uv[2], uv[1] + uv[3]);
+        if self.records_game_faces() {
+            return self.game_item(p, [u0, v0, u1, v1]);
+        }
         self.quad(false, p, [[u0, v0], [u0, v1], [u1, v1], [u1, v0]], [1.0; 4], [4, 0]);
     }
 
@@ -2246,9 +2474,7 @@ impl Gui {
     pub fn item_stretched(&mut self, key: u64, layers: &[rc_assets::item::Layer], x: f32, y: f32, sx: f32, sy: f32) {
         let Some(atlas) = &mut self.items else { return };
         let Some(uv) = atlas.cell_for(&self.device, key, layers) else { return };
-        let p = Self::rect_quad(x, y, x + 16.0 * sx, y + 16.0 * sy);
-        let (u0, v0, u1, v1) = (uv[0], uv[1], uv[0] + uv[2], uv[1] + uv[3]);
-        self.quad(false, p, [[u0, v0], [u0, v1], [u1, v1], [u1, v0]], [1.0; 4], [4, 0]);
+        self.item_quad(Self::rect_quad(x, y, x + 16.0 * sx, y + 16.0 * sy), uv);
     }
 
     /// Draws the pending item cells into the atlas (before the frame pass).
@@ -2258,9 +2484,10 @@ impl Gui {
         up: &mut crate::render::upload::Uploader,
         enc: &mut wgpu::CommandEncoder,
         timer: Option<&crate::gpu_time::GpuTimer>,
+        packs: Option<&crate::pack_shaders::pipelines::PackShaders>,
     ) {
         if let Some(a) = &mut self.items {
-            a.encode(&self.device, queue, up, enc, timer);
+            a.encode(&self.device, queue, up, enc, timer, packs);
         }
     }
 
@@ -2330,6 +2557,7 @@ impl Gui {
     /// `up`: shared staging buffer (direct write and upload of changes only).
     pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, up: &mut crate::render::upload::Uploader) {
         self.send_new_glyphs(queue, up);
+        self.gather_faces();
         if let Some(a) = &self.items
             && a.generation != self.item_bind.1
         {
@@ -2365,6 +2593,10 @@ impl Gui {
                 self.model_vertex = start;
                 fresh = true;
             }
+            if let Some(packs) = &mut self.packs {
+                let marks = [self.blur.map(|b| b.0), self.overlay_layer, self.model_layer];
+                fresh |= packs.reach(i, self.ranges.len(), marks);
+            }
             let n = shapes.len() + text.len();
             at += Self::units(fmt, n);
             bytes += Self::stored_bytes(fmt, n);
@@ -2376,6 +2608,9 @@ impl Gui {
                     fresh = false;
                 }
                 _ => {}
+            }
+            if let Some(packs) = &mut self.packs {
+                fresh |= packs.reach_text(i, self.ranges.len());
             }
         }
         self.frame_vertices = at;
@@ -2438,19 +2673,8 @@ impl Gui {
 
     /// Vertices from before the blur (`after` false) or after (true); without blur, everything is "before".
     /// `between` (camera overlays) is interleaved at the place marked by
-    /// [`Gui::overlays_here`] if it falls in the drawn part (otherwise at the end of the part
-    /// that goes to the end, without a marked place).
-    pub fn draw_blur_part(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        after: bool,
-        between: impl FnOnce(&mut wgpu::RenderPass<'_>),
-    ) {
-        self.draw_blur_part_models(pass, after, between, |_| {});
-    }
-
-    /// Like [`Gui::draw_blur_part`], with the interface's 3D models interleaved at the place
-    /// marked by [`Gui::models_here`].
+    /// [`Gui::overlays_here`], the interface's 3D models at the one marked by [`Gui::models_here`],
+    /// if they fall in the drawn part.
     pub fn draw_blur_part_models(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -2458,17 +2682,17 @@ impl Gui {
         between: impl FnOnce(&mut wgpu::RenderPass<'_>),
         models: impl FnOnce(&mut wgpu::RenderPass<'_>),
     ) {
+        let models = |pass: &mut wgpu::RenderPass<'_>| self.cut_models(pass, models);
         let s = self.blur_split;
         let part = if after { s..u32::MAX } else { 0..s };
-        let at = |layer: Option<usize>, vertex: u32| if layer.is_some() { vertex } else { u32::MAX };
         let mine = |split: u32| split >= part.start && (split < part.end || part.end == u32::MAX);
-        let o = at(self.overlay_layer, self.overlay_vertex);
-        let m = at(self.model_layer, self.model_vertex);
-        // Models: only at their place (never at the end of a part without a marked place).
+        let (o, m) = (self.overlay_vertex, self.model_vertex);
+        // Only at their places, never at the end of a part without a marked place.
+        let with_overlays = self.overlay_layer.is_some() && mine(o);
         let with_models = self.model_layer.is_some() && m >= part.start && m < part.end;
         if !self.opts.uniform {
             let mut calls: Vec<Between<'_>> = Vec::new();
-            if mine(o) {
+            if with_overlays {
                 calls.push((o, Box::new(between)));
             }
             if with_models {
@@ -2490,7 +2714,7 @@ impl Gui {
             }
         };
         let mut calls: [Option<BetweenRef<'_>>; 2] = [
-            mine(o).then_some((o, &mut call_o as &mut dyn FnMut(&mut wgpu::RenderPass<'_>))),
+            with_overlays.then_some((o, &mut call_o as &mut dyn FnMut(&mut wgpu::RenderPass<'_>))),
             with_models.then_some((m, &mut call_m as &mut dyn FnMut(&mut wgpu::RenderPass<'_>))),
         ];
         // Places present first, then sorted by vertex.

@@ -13,9 +13,6 @@ pub const ROLL: u8 = 2;
 pub const STUNG: u8 = 4;
 pub const NECTAR: u8 = 8;
 
-/// Flight speed (`flying_speed` 0.6).
-pub const FLYING_SPEED: f64 = 0.6f32 as f64;
-
 pub fn has_nectar(m: &Mob) -> bool {
     m.wild.flag(NECTAR)
 }
@@ -53,18 +50,15 @@ pub fn too_far(m: &Mob, p: [i32; 3]) -> bool {
 }
 
 /// Environment attribute "bees stay in the hive": night of the day timeline
-/// (12,542 → 23,460) in the normal world, rain or thunderstorm.
+/// (12,542 → 23,460), rain or thunderstorm where there is a weather.
 pub fn stay_in_hive(s: &Server) -> bool {
-    let night = s.dim.name == "minecraft:overworld" && {
-        let t = s.day_time().rem_euclid(24000);
-        (12542..23460).contains(&t)
-    };
-    night || s.life.weather.rain_level > 0.0 || s.life.weather.thunder_eff() > 0.0
+    let w = &s.life.weather;
+    s.day_is_within(12_542..23_460) || s.has_weather() && (w.rain_level > 0.0 || w.thunder_eff() > 0.0)
 }
 
-/// World rain (rain level above 0.2).
+/// World rain (rain level above 0.2, where there is a weather: the level is kept elsewhere).
 pub fn raining(s: &Server) -> bool {
-    s.life.weather.rain_level > 0.2
+    s.has_weather() && s.life.weather.rain_level > 0.2
 }
 
 /// Block entity of the retained hive if valid (neither too far, nor absent).
@@ -272,7 +266,7 @@ pub fn move_control(m: &mut Mob) {
         let speed = if m.on_ground {
             (m.move_ctl.speed_mod * m.movement_speed()) as f32
         } else {
-            (m.move_ctl.speed_mod * FLYING_SPEED) as f32
+            (m.move_ctl.speed_mod * crate::attrs::flying_speed(m)) as f32
         };
         m.speed = speed;
         m.zza = speed;
@@ -388,7 +382,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         return None;
     }
     let (id, dur) = flower_effect_for_bees(item)?;
-    s.consume_held(slot);
+    s.feed_from(slot);
     s.give_mob_effect(m, id, dur, 0);
     Some(true)
 }

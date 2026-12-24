@@ -164,7 +164,8 @@ pub struct DecoChunk {
     /// Chunk of an old converted world to regenerate below y = 0 (`below_zero_retrogen`): the
     /// decoration centred on it only writes into the −64..−1 band.
     pub retro: Option<Retro>,
-    /// Keys of the disk compound to keep as they are (`blending_data` of an old chunk).
+    /// Keys of the disk compound to keep as they are (`blending_data`, `UpgradeData` and
+    /// `InhabitedTime` of an old chunk).
     pub keep: Vec<(String, rc_proto::nbt::Nbt)>,
 }
 
@@ -173,6 +174,22 @@ pub struct DecoChunk {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Retro {
     pub missing_bedrock: Vec<u64>,
+    pub reached: OldStep,
+}
+
+/// How far the old version had taken the chunk (`target_status`). The regeneration is over as soon
+/// as the chunk gets back there: what follows is done as for any new chunk, over its whole height.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OldStep {
+    /// No terrain kept: only the biomes above 0 are, the whole terrain is made again.
+    NoTerrain,
+    /// Terrain without decoration: it receives one over its whole height, and its first animals.
+    Terrain,
+    /// Decorated, not finished: it receives its first animals.
+    Decorated,
+    /// Finished: nothing is added outside the band.
+    #[default]
+    Finished,
 }
 
 impl Retro {
@@ -224,6 +241,12 @@ impl DecoChunk {
             retro: None,
             keep: Vec::new(),
         }
+    }
+
+    /// The regeneration below y = 0 is over: what follows treats the chunk like any other.
+    pub fn end_retro(&mut self) {
+        self.retro = None;
+        self.keep.retain(|(k, _)| k != "below_zero_retrogen");
     }
 
     #[inline]
@@ -805,8 +828,9 @@ fn post_process(b: &Blocks, s: State) -> Option<i32> {
 }
 
 /// Shape update from the neighbours (order west, east, north, south, down, up) for the
-/// blocks that structure pieces mark: fences, bars and panes, torches, ladders.
-fn update_shape(b: &Blocks, s: State, p: [i32; 3], get: &dyn Fn([i32; 3]) -> State) -> State {
+/// blocks that structure pieces mark: fences, bars and panes, torches, ladders. `None`: another
+/// block, left to the server.
+fn update_shape(b: &Blocks, s: State, p: [i32; 3], get: &dyn Fn([i32; 3]) -> State) -> Option<State> {
     let name = b.block_name(b.block(s));
     let n = name.strip_prefix("minecraft:").unwrap_or(name);
     let in_tag = |st: State, t: &str| b.tag(t).is_some_and(|t| b.in_tag(st, t));
@@ -824,7 +848,7 @@ fn update_shape(b: &Blocks, s: State, p: [i32; 3], get: &dyn Fn([i32; 3]) -> Sta
             | "ladder"
     );
     if !attached && !n.ends_with("fence") && !n.ends_with("bars") && !n.ends_with("glass_pane") {
-        return s;
+        return None;
     }
     let exception = |st: State| {
         let nn = b.block_name(b.block(st));
@@ -865,7 +889,7 @@ fn update_shape(b: &Blocks, s: State, p: [i32; 3], get: &dyn Fn([i32; 3]) -> Sta
         match n {
             "torch" | "soul_torch" | "redstone_torch" | "copper_torch" if d == Dir::Down => {
                 if b.facts(ns).center & (1 << Dir::Up as u8) == 0 {
-                    return air;
+                    return Some(air);
                 }
             }
             "wall_torch" | "soul_wall_torch" | "redstone_wall_torch" | "copper_wall_torch" | "ladder" => {
@@ -873,20 +897,20 @@ fn update_shape(b: &Blocks, s: State, p: [i32; 3], get: &dyn Fn([i32; 3]) -> Sta
                     && d.opposite() == f
                     && !b.sturdy(ns, f)
                 {
-                    return air;
+                    return Some(air);
                 }
             }
             _ => {}
         }
     }
-    s
+    Some(s)
 }
 
 /// Post-processing at the pass to `full` (marked positions, in order): a full source
 /// of water becomes a bubble column above soul sand (rising) or magma
-/// (falling), and the column goes up as long as it finds sources. Fluid flow and
-/// mushroom survival: not reproduced (the game does them through fluid ticks / shape
-/// update).
+/// (falling), and the column goes up as long as it finds sources. The marks left in
+/// `c.post_process`, in the same order, are what this pass does not settle: every fluid (it flows
+/// on the server, once the neighbours are there) and the blocks of other families.
 pub fn post_process_full(c: &mut DecoChunk, b: &Blocks, outside: &dyn Fn([i32; 3]) -> State) {
     post_process_full_lit(c, b, outside, None);
 }
@@ -914,10 +938,15 @@ pub fn post_process_full_lit(
     // A change of what the final maps count (mushroom or torch turned into air): maps re-primed at
     // the end, as the game's writes into the full chunk keep them up to date.
     let mut maps_stale = false;
+    let mut left = Vec::new();
     for p in &marks {
         let (x, z) = (p[0] & 15, p[2] & 15);
         let mut y = p[1];
         let s = c.blocks[c.index(x, y, z)];
+        let fluid = fluid_tick_kind(b, s).is_some();
+        if fluid {
+            left.push(*p);
+        }
         if !b.is(s, b.k.water) && !b.is(s, b.k.lava) {
             // Shapes according to the neighbours (fences, bars, torches, ladders).
             let get = |q: [i32; 3]| -> State {
@@ -939,7 +968,12 @@ pub fn post_process_full_lit(
                 }
                 continue;
             }
-            let ns = update_shape(b, s, *p, &get);
+            let Some(ns) = update_shape(b, s, *p, &get) else {
+                if !fluid {
+                    left.push(*p);
+                }
+                continue;
+            };
             if ns != s {
                 let i = c.index(x, y, z);
                 c.blocks[i] = ns;
@@ -969,7 +1003,7 @@ pub fn post_process_full_lit(
     if maps_stale {
         c.prime_final_heightmaps(b);
     }
-    c.post_process = marks;
+    c.post_process = left;
 }
 
 #[inline]
@@ -1044,6 +1078,38 @@ mod tests {
         assert_eq!(c.heights[Hm::WorldSurface as usize][col], 61, "world surface back on the stone");
         assert_eq!(c.heights[Hm::MotionBlocking as usize][col], 61, "motion blocking unchanged");
         assert_eq!(c.heights[Hm::WorldSurfaceWg as usize][col], 71, "generation map left as is");
+    }
+
+    /// The pass leaves in the list, in their order and duplicates included, what the server takes up
+    /// once the neighbours are there: every fluid (the source it turns into a bubble column and a
+    /// waterlogged fence included) and the blocks of other families; the others are settled.
+    #[test]
+    fn post_processing_leaves_the_fluids_marked() {
+        let Some(w) = crate::structure::tests::world_data() else { return };
+        let b = &*w.blocks;
+        let state = |s: &str| b.state_from_str(s).unwrap_or_else(|| panic!("{s}"));
+        let mut c = DecoChunk::new(0, 0, -64, 384);
+        c.blocks.fill(b.default_state(b.k.air));
+        let blocks = [
+            ([5, 20, 9], "minecraft:water"),
+            ([5, 21, 9], "minecraft:lava"),
+            ([5, 29, 9], "minecraft:magma_block"),
+            ([5, 30, 9], "minecraft:water"),
+            ([5, 40, 9], "minecraft:torch"),
+            ([5, 41, 9], "minecraft:oak_fence"),
+            ([5, 42, 9], "minecraft:oak_fence[waterlogged=true]"),
+            ([5, 43, 9], "minecraft:poppy"),
+            ([5, 44, 9], "minecraft:brown_mushroom"),
+        ];
+        for (p, s) in blocks {
+            let i = c.index(p[0], p[1], p[2]);
+            c.blocks[i] = state(s);
+        }
+        let at = |y: i32| [5, y, 9];
+        c.post_process = [43, 20, 40, 30, 41, 20, 42, 21, 44].map(at).into();
+        post_process_full(&mut c, b, &|_| b.default_state(b.k.air));
+        assert_eq!(c.post_process, [43, 20, 30, 20, 42, 21, 44].map(at));
+        assert_eq!(b.block_name(b.block(c.blocks[c.index(5, 30, 9)])), "bubble_column");
     }
 
     /// The one-walk priming skips every slice above the highest one that holds anything but plain

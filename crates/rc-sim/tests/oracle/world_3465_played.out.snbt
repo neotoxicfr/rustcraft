@@ -1,0 +1,698 @@
+{
+    "data/minecraft/custom_boss_events.dat": {data: {}, DataVersion: 4772},
+    "data/minecraft/game_rules.dat": {
+        data: {
+            "minecraft:random_tick_speed": 0,
+            "minecraft:advance_time": 0b,
+            "minecraft:spawn_mobs": 0b,
+            "minecraft:fire_spread_radius_around_player": 0,
+            "minecraft:keep_inventory": 1b,
+            "minecraft:respawn_radius": 0,
+            "minecraft:advance_weather": 0b
+        },
+        DataVersion: 4772
+    },
+    "data/minecraft/maps/0.dat": {
+        DataVersion: 3465,
+        data: {
+            dimension: "minecraft:overworld",
+            xCenter: 64,
+            zCenter: 64,
+            scale: 0b,
+            trackingPosition: 1b,
+            unlimitedTracking: 0b,
+            locked: 0b,
+            colors: [B; 4, 5, 6],
+            banners: [{Pos: {X: 5, Y: -48, Z: 0}, Color: "white", Name: "\"Base\""}],
+            frames: [{Pos: {X: 6, Y: -47, Z: 14}, Rotation: 180, EntityId: 3}]
+        }
+    },
+    "data/minecraft/maps/last_id.dat": {DataVersion: 3465, data: {map: 0}},
+    "data/minecraft/random_sequences.dat": {
+        DataVersion: 3465,
+        data: {"minecraft:blocks/gravel": {source: [L; 81985529216486895, -81985529216486896]}}
+    },
+    "data/minecraft/scheduled_events.dat": {data: {events: []}, DataVersion: 4772},
+    "data/minecraft/scoreboard.dat": {
+        DataVersion: 3465,
+        data: {
+            Objectives: [
+                {
+                    Name: "grass",
+                    CriteriaName: "minecraft.mined:minecraft.grass",
+                    DisplayName: "\"Grass\"",
+                    RenderType: "integer"
+                }
+            ],
+            PlayerScores: [{Name: "Host", Objective: "grass", Score: 7, Locked: 0b}],
+            DisplaySlots: {slot_0: "grass", slot_1: "grass", slot_7: "grass"},
+            Teams: []
+        }
+    },
+    "data/minecraft/wandering_trader.dat": {data: {spawn_delay: 12000, spawn_chance: 50}, DataVersion: 4772},
+    "data/minecraft/weather.dat": {
+        data: {raining: 0b, thundering: 0b, thunder_time: 34000, clear_weather_time: 0, rain_time: 1200},
+        DataVersion: 4772
+    },
+    "data/minecraft/world_clocks.dat": {data: {"minecraft:overworld": {total_ticks: 54000L, paused: 0b}}, DataVersion: 4772},
+    "data/minecraft/world_gen_settings.dat": {
+        data: {
+            generate_structures: 0b,
+            bonus_chest: 0b,
+            seed: 1234L,
+            dimensions: {
+                "minecraft:overworld": {
+                    type: "minecraft:overworld",
+                    generator: {
+                        settings: {
+                            layers: [{block: "minecraft:stone", height: 16}],
+                            features: 0b,
+                            structure_overrides: [],
+                            lakes: 0b,
+                            biome: "minecraft:plains"
+                        },
+                        type: "minecraft:flat"
+                    }
+                },
+                "minecraft:the_nether": {
+                    type: "minecraft:the_nether",
+                    generator: {
+                        settings: "minecraft:nether",
+                        biome_source: {preset: "minecraft:nether", type: "minecraft:multi_noise"},
+                        type: "minecraft:noise"
+                    }
+                },
+                "minecraft:the_end": {
+                    type: "minecraft:the_end",
+                    generator: {
+                        settings: "minecraft:end",
+                        biome_source: {type: "minecraft:the_end"},
+                        type: "minecraft:noise"
+                    }
+                }
+            }
+        },
+        DataVersion: 4772
+    },
+    "dimensions/minecraft/overworld/data/minecraft/chunk_tickets.dat": {DataVersion: 3465, data: {Forced: [L; 0, 4294967297]}},
+    "dimensions/minecraft/overworld/data/minecraft/raids.dat": {DataVersion: 3465, data: {NextAvailableID: 3, Tick: 900, Raids: []}},
+    "dimensions/minecraft/overworld/data/minecraft/world_border.dat": {
+        data: {
+            center_z: 0.0d,
+            damage_per_block: 0.2d,
+            size: 59999968.0d,
+            warning_time: 15,
+            safe_zone: 5.0d,
+            warning_blocks: 5,
+            lerp_target: 59999968.0d,
+            lerp_time: 0L,
+            center_x: 0.0d
+        },
+        DataVersion: 4772
+    },
+    "dimensions/minecraft/overworld/entities/r.0.0.mca": {
+        "0 0": {
+            Position: [I; 0, 0],
+            DataVersion: 5023,
+            Entities: [
+                {
+                    Tame: 1b,
+                    Owner: [I; 1, 2, 3, 4],
+                    saddle: {count: 1, id: "minecraft:saddle"},
+                    Invulnerable: 0b,
+                    PortalCooldown: 0,
+                    Bred: 0b,
+                    EatingHaystack: 0b,
+                    Items: [
+                        {count: 5, Slot: 0b, id: "minecraft:apple"},
+                        {count: 2, Slot: 14b, id: "minecraft:short_grass"}
+                    ],
+                    id: "minecraft:donkey",
+                    UUID: [I; 9, 0, 0, 1],
+                    Age: 0,
+                    Motion: [0.0d, 0.0d, 0.0d],
+                    Health: 24.0f,
+                    equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+                    OnGround: 1b,
+                    Air: 300s,
+                    fall_distance: 0.0d,
+                    NoAI: 1b,
+                    Rotation: [0.0f, 0.0f],
+                    drop_chances: {saddle: 2.0f},
+                    Pos: [10.5d, -48.0d, 4.5d],
+                    ChestedHorse: 1b,
+                    Fire: 0s,
+                    Temper: 0,
+                    attributes: [{id: "minecraft:max_health", base: 24.0d}]
+                },
+                {
+                    Motion: [0.0d, 0.0d, 0.0d],
+                    Owner: [I; 1, 2, 3, 4],
+                    Health: 40.0f,
+                    Sitting: 1b,
+                    Invulnerable: 0b,
+                    OnGround: 1b,
+                    Air: 300s,
+                    fall_distance: 0.0d,
+                    PortalCooldown: 0,
+                    NoAI: 1b,
+                    Rotation: [0.0f, 0.0f],
+                    CustomName: "Rex",
+                    Pos: [4.5d, -48.0d, 5.5d],
+                    Fire: 0s,
+                    attributes: [{id: "minecraft:max_health", base: 40.0d}],
+                    id: "minecraft:wolf",
+                    UUID: [I; 9, 0, 0, 2],
+                    leash: [I; 3, -48, 7],
+                    Age: 0,
+                    CollarColor: 14b,
+                    AngerTime: 0
+                },
+                {
+                    NoGravity: 1b,
+                    Fuse: 20000s,
+                    Motion: [0.0d, 0.0d, 0.0d],
+                    Invulnerable: 0b,
+                    OnGround: 1b,
+                    Air: 300s,
+                    fall_distance: 0.0d,
+                    PortalCooldown: 0,
+                    Rotation: [0.0f, 0.0f],
+                    fuse: 20000s,
+                    Pos: [2.5d, -40.0d, 12.5d],
+                    block_state: {id: "minecraft:tnt"},
+                    Fire: 0s,
+                    id: "minecraft:tnt",
+                    UUID: [I; 9, 0, 0, 3]
+                },
+                {
+                    Motion: [0.0d, 0.0d, 0.0d],
+                    damage: 2.0d,
+                    PierceLevel: 0b,
+                    item: {
+                        count: 1,
+                        components: {"minecraft:potion_contents": {potion: "minecraft:poison"}},
+                        id: "minecraft:tipped_arrow"
+                    },
+                    shake: 0b,
+                    inGround: 1b,
+                    ShotFromCrossbow: 0b,
+                    pickup: 1b,
+                    Invulnerable: 0b,
+                    OnGround: 1b,
+                    Air: 300s,
+                    fall_distance: 0.0d,
+                    PortalCooldown: 0,
+                    Rotation: [0.0f, 0.0f],
+                    life: 20s,
+                    inBlockState: {id: "minecraft:stone"},
+                    SoundEvent: "minecraft:entity.arrow.hit",
+                    crit: 0b,
+                    Pos: [13.5d, -48.0d, 12.5d],
+                    Fire: 0s,
+                    id: "minecraft:arrow",
+                    UUID: [I; 9, 0, 0, 4]
+                },
+                {
+                    Motion: [0.0d, 0.0d, 0.0d],
+                    ItemDropChance: 1.0f,
+                    Item: {count: 1, components: {"minecraft:map_id": 0}, id: "minecraft:filled_map"},
+                    Facing: 2b,
+                    Pos: [6.5d, -46.5d, 14.96875d],
+                    block_pos: [I; 6, -47, 14],
+                    ItemRotation: 0b,
+                    id: "minecraft:item_frame",
+                    Invisible: 0b,
+                    UUID: [I; 9, 0, 0, 5],
+                    Rotation: [180.0f, 0.0f],
+                    Fixed: 0b
+                }
+            ]
+        }
+    },
+    "dimensions/minecraft/overworld/poi/r.0.0.mca": {
+        "0 0": {
+            Sections: {
+                -3: {
+                    Valid: 1b,
+                    Records: [
+                        {pos: [I; 13, -48, 0], free_tickets: 0, type: "minecraft:home"},
+                        {pos: [I; 6, -48, 0], free_tickets: 0, type: "minecraft:beehive"}
+                    ]
+                }
+            },
+            DataVersion: 5023
+        }
+    },
+    "dimensions/minecraft/overworld/region/r.0.0.mca": {
+        "0 0": {
+            Status: "minecraft:full",
+            zPos: 0,
+            block_entities: [
+                {
+                    CustomName: {text: "Loot"},
+                    keepPacked: 0b,
+                    x: 0,
+                    y: -48,
+                    z: 0,
+                    Items: [
+                        {
+                            count: 1,
+                            Slot: 0b,
+                            components: {"minecraft:damage": 5, "minecraft:unbreakable": {}},
+                            id: "minecraft:iron_axe"
+                        },
+                        {
+                            count: 9,
+                            Slot: 1b,
+                            components: {
+                                "minecraft:fireworks": {
+                                    explosions: [{shape: "large_ball", has_trail: 1b, colors: [I; 255]}],
+                                    flight_duration: 2b
+                                }
+                            },
+                            id: "minecraft:firework_rocket"
+                        }
+                    ],
+                    id: "minecraft:chest"
+                },
+                {
+                    back_text: {
+                        color: "black",
+                        messages: [{text: ""}, {text: ""}, {text: ""}, {text: ""}],
+                        has_glowing_text: 0b
+                    },
+                    keepPacked: 0b,
+                    allow_op_features: 1b,
+                    is_waxed: 0b,
+                    x: 2,
+                    y: -48,
+                    z: 0,
+                    id: "minecraft:sign",
+                    front_text: {
+                        color: "black",
+                        messages: [{text: "a"}, {text: "b"}, {text: ""}, {text: ""}],
+                        has_glowing_text: 0b
+                    }
+                },
+                {
+                    keepPacked: 0b,
+                    profile: {
+                        name: "Alex",
+                        properties: [{name: "textures", value: "dGVzdA=="}],
+                        id: [I; 5, 6, 7, 8]
+                    },
+                    x: 4,
+                    y: -48,
+                    z: 0,
+                    id: "minecraft:skull"
+                },
+                {
+                    keepPacked: 0b,
+                    patterns: [
+                        {pattern: "minecraft:stripe_center", color: "red"},
+                        {pattern: "minecraft:border", color: "white"}
+                    ],
+                    x: 5,
+                    y: -48,
+                    z: 0,
+                    id: "minecraft:banner"
+                },
+                {
+                    keepPacked: 0b,
+                    flower_pos: [I; 3, -48, 0],
+                    x: 6,
+                    y: -48,
+                    z: 0,
+                    id: "minecraft:beehive",
+                    bees: [
+                        {
+                            min_ticks_in_hive: 600,
+                            ticks_in_hive: 3,
+                            entity_data: {
+                                Health: 10.0f,
+                                HasStung: 0b,
+                                HasNectar: 0b,
+                                id: "minecraft:bee",
+                                Age: 0
+                            }
+                        }
+                    ]
+                },
+                {
+                    keepPacked: 0b,
+                    x: 8,
+                    y: -48,
+                    Levels: 0,
+                    z: 0,
+                    id: "minecraft:beacon",
+                    primary_effect: "minecraft:speed"
+                },
+                {
+                    keepPacked: 0b,
+                    sherds: {
+                        back: {id: "minecraft:brick"},
+                        right: {id: "minecraft:brick"},
+                        front: {id: "minecraft:brick"},
+                        left: {id: "minecraft:arms_up_pottery_sherd"}
+                    },
+                    x: 10,
+                    y: -48,
+                    z: 0,
+                    id: "minecraft:decorated_pot"
+                },
+                {
+                    LootTable: "minecraft:archaeology/desert_well",
+                    keepPacked: 0b,
+                    x: 12,
+                    y: -48,
+                    z: 0,
+                    id: "minecraft:brushable_block",
+                    LootTableSeed: 5L
+                }
+            ],
+            yPos: -4,
+            LastUpdate: 100000L,
+            structures: {starts: {}, References: {}},
+            InhabitedTime: 900L,
+            xPos: 0,
+            Heightmaps: {},
+            blending_data: {max_section: 20, min_section: -4},
+            sections: [
+                {
+                    biomes: {palette: ["minecraft:plains"]},
+                    Y: -4b,
+                    block_states: {palette: [{id: "minecraft:stone"}]}
+                },
+                {
+                    biomes: {palette: ["minecraft:plains"]},
+                    Y: -3b,
+                    block_states: {
+                        data: [L; 52081696955445761, 54043195528445952, 0, 0, 0, 0, 0, 40960, 0, 0, 0, 0, 0, 0, 0, -2459565876494606883, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -2459565876494606883, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -2459565876494606883, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                        palette: [
+                            {id: "minecraft:air"},
+                            {
+                                properties: {waterlogged: "false", facing: "north", type: "single"},
+                                id: "minecraft:chest"
+                            },
+                            {
+                                properties: {waterlogged: "false", rotation: "0"},
+                                id: "minecraft:oak_sign"
+                            },
+                            {id: "minecraft:short_grass"},
+                            {properties: {rotation: "4"}, id: "minecraft:player_head"},
+                            {properties: {rotation: "0"}, id: "minecraft:white_banner"},
+                            {
+                                properties: {facing: "north", honey_level: "3"},
+                                id: "minecraft:beehive"
+                            },
+                            {id: "minecraft:beacon"},
+                            {
+                                properties: {waterlogged: "false", facing: "north"},
+                                id: "minecraft:decorated_pot"
+                            },
+                            {properties: {dusted: "0"}, id: "minecraft:suspicious_sand"},
+                            {
+                                properties: {
+                                    east: "false",
+                                    waterlogged: "false",
+                                    south: "false",
+                                    north: "false",
+                                    west: "false"
+                                },
+                                id: "minecraft:oak_fence"
+                            },
+                            {
+                                properties: {part: "head", facing: "north", occupied: "false"},
+                                id: "minecraft:red_bed"
+                            },
+                            {
+                                properties: {part: "foot", facing: "north", occupied: "false"},
+                                id: "minecraft:red_bed"
+                            },
+                            {id: "minecraft:stone"}
+                        ]
+                    }
+                }
+            ],
+            block_ticks: [],
+            PostProcessing: [],
+            DataVersion: 5023,
+            fluid_ticks: []
+        }
+    },
+    "dimensions/minecraft/the_end/data/minecraft/ender_dragon_fight.dat": {
+        data: {
+            gateways: [I; 3, 1],
+            dragon_killed: 1b,
+            needs_state_scanning: 0b,
+            previously_killed: 1b,
+            exit_portal_location: {X: 0, Y: 63, Z: 0}
+        },
+        DataVersion: 4772
+    },
+    "dimensions/minecraft/the_end/data/minecraft/world_border.dat": {
+        data: {
+            center_z: 0.0d,
+            damage_per_block: 0.2d,
+            size: 59999968.0d,
+            warning_time: 15,
+            safe_zone: 5.0d,
+            warning_blocks: 5,
+            lerp_target: 59999968.0d,
+            lerp_time: 0L,
+            center_x: 0.0d
+        },
+        DataVersion: 4772
+    },
+    "dimensions/minecraft/the_nether/data/minecraft/world_border.dat": {
+        data: {
+            center_z: 0.0d,
+            damage_per_block: 0.2d,
+            size: 59999968.0d,
+            warning_time: 15,
+            safe_zone: 5.0d,
+            warning_blocks: 5,
+            lerp_target: 59999968.0d,
+            lerp_time: 0L,
+            center_x: 0.0d
+        },
+        DataVersion: 4772
+    },
+    "dimensions/minecraft/the_nether/region/r.0.0.mca": {
+        "0 0": {
+            Status: "minecraft:full",
+            zPos: 0,
+            block_entities: [],
+            yPos: 0,
+            LastUpdate: 100000L,
+            structures: {starts: {}, References: {}},
+            InhabitedTime: 900L,
+            xPos: 0,
+            Heightmaps: {},
+            sections: [
+                {
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    Y: 0b,
+                    block_states: {palette: [{id: "minecraft:netherrack"}]}
+                }
+            ],
+            block_ticks: [],
+            PostProcessing: [],
+            DataVersion: 5023,
+            fluid_ticks: []
+        }
+    },
+    "generated/a/structure/house.nbt": {
+        DataVersion: 3465,
+        size: [I; 1, 2, 1],
+        palette: [{Name: "minecraft:grass"}, {Name: "minecraft:chest"}],
+        blocks: [
+            {pos: [I; 0, 0, 0], state: 0},
+            {
+                pos: [I; 0, 1, 0],
+                state: 1,
+                nbt: {id: "minecraft:chest", Items: [{Slot: 0b, id: "minecraft:grass", Count: 1b}]}
+            }
+        ],
+        entities: []
+    },
+    level.dat: {
+        Data: {
+            difficulty_settings: {difficulty: "easy", hardcore: 0b, locked: 0b},
+            singleplayer_uuid: [I; 1, 2, 3, 4],
+            Time: 100000L,
+            GameType: 0,
+            ServerBrands: ["vanilla"],
+            version: 19133,
+            LastPlayed: 0L,
+            spawn: {pos: [I; 8, -48, 8], pitch: 0.0f, dimension: "minecraft:overworld", yaw: 45.0f},
+            Version: {Snapshot: 0b, Series: "main", Id: 5023, Name: "26.3"},
+            LevelName: "Old 1.20.1",
+            initialized: 1b,
+            WasModded: 0b,
+            allowCommands: 1b,
+            DataVersion: 5023,
+            DataPacks: {Enabled: ["vanilla"], Disabled: ["bundle"]}
+        }
+    },
+    "players/data/00000001-0000-0002-0000-000300000004.dat": {
+        DataVersion: 3465,
+        UUID: [I; 1, 2, 3, 4],
+        Pos: [8.5d, -48.0d, 8.5d],
+        Rotation: [0.0f, 0.0f],
+        Motion: [0.0d, 0.0d, 0.0d],
+        Dimension: "minecraft:overworld",
+        OnGround: 1b,
+        FallDistance: 0.0f,
+        Health: 17.0f,
+        foodLevel: 17,
+        foodSaturationLevel: 2.0f,
+        foodExhaustionLevel: 0.0f,
+        foodTickTimer: 0,
+        playerGameType: 0,
+        XpLevel: 30,
+        XpP: 0.5f,
+        XpTotal: 1395,
+        XpSeed: 77,
+        Score: 1395,
+        SelectedItemSlot: 1,
+        seenCredits: 0b,
+        SpawnX: 13,
+        SpawnY: -48,
+        SpawnZ: 1,
+        SpawnAngle: 90.0f,
+        SpawnForced: 0b,
+        SpawnDimension: "minecraft:overworld",
+        abilities: {
+            flying: 0b,
+            instabuild: 0b,
+            invulnerable: 0b,
+            mayBuild: 1b,
+            mayfly: 0b,
+            flySpeed: 0.05f,
+            walkSpeed: 0.1f
+        },
+        Attributes: [{Name: "minecraft:generic.movement_speed", Base: 0.1d}],
+        active_effects: [
+            {
+                id: "minecraft:haste",
+                amplifier: 1b,
+                duration: 6000,
+                ambient: 0b,
+                show_particles: 1b,
+                show_icon: 1b
+            }
+        ],
+        recipeBook: {recipes: ["minecraft:shield"], toBeDisplayed: [], isGuiOpen: 0b, isFilteringCraftable: 0b},
+        Inventory: [
+            {
+                Slot: 0b,
+                id: "minecraft:diamond_sword",
+                Count: 1b,
+                tag: {
+                    Damage: 12,
+                    RepairCost: 3,
+                    HideFlags: 1,
+                    Enchantments: [{id: "minecraft:sharpness", lvl: 5s}, {id: "minecraft:sweeping", lvl: 3s}],
+                    display: {Name: "{\"text\":\"Blade\",\"color\":\"aqua\"}", Lore: ["\"old\""]},
+                    mine: {kept: 1b}
+                }
+            },
+            {Slot: 1b, id: "minecraft:grass", Count: 12b},
+            {
+                Slot: 2b,
+                id: "minecraft:written_book",
+                Count: 1b,
+                tag: {
+                    title: "Log",
+                    author: "Host",
+                    generation: 1,
+                    resolved: 1b,
+                    pages: ["{\"text\":\"Day one\"}"]
+                }
+            },
+            {
+                Slot: 3b,
+                id: "minecraft:enchanted_book",
+                Count: 1b,
+                tag: {StoredEnchantments: [{id: "minecraft:mending", lvl: 1s}]}
+            },
+            {
+                Slot: 4b,
+                id: "minecraft:potion",
+                Count: 1b,
+                tag: {
+                    Potion: "minecraft:strength",
+                    custom_potion_effects: [{id: "minecraft:luck", amplifier: 0b, duration: 200}]
+                }
+            },
+            {
+                Slot: 5b,
+                id: "minecraft:compass",
+                Count: 1b,
+                tag: {
+                    LodestoneTracked: 0b,
+                    LodestoneDimension: "minecraft:overworld",
+                    LodestonePos: {X: 1, Y: 2, Z: 3}
+                }
+            },
+            {
+                Slot: 6b,
+                id: "minecraft:filled_map",
+                Count: 1b,
+                tag: {
+                    map: 0,
+                    Decorations: [{id: "+", type: 26b, x: 10.0d, z: 20.0d, rot: 180.0d}],
+                    display: {MapColor: 3830373, Name: "{\"translate\":\"filled_map.buried_treasure\"}"}
+                }
+            },
+            {
+                Slot: 7b,
+                id: "minecraft:crossbow",
+                Count: 1b,
+                tag: {Charged: 1b, ChargedProjectiles: [{id: "minecraft:arrow", Count: 1b}]}
+            },
+            {Slot: 8b, id: "minecraft:player_head", Count: 1b, tag: {SkullOwner: "Alex"}},
+            {
+                Slot: 100b,
+                id: "minecraft:leather_boots",
+                Count: 1b,
+                tag: {
+                    display: {color: 255},
+                    Trim: {pattern: "minecraft:coast", material: "minecraft:gold"}
+                }
+            },
+            {
+                Slot: -106b,
+                id: "minecraft:shield",
+                Count: 1b,
+                tag: {
+                    BlockEntityTag: {id: "minecraft:banner", Base: 14, Patterns: [{Pattern: "cs", Color: 0}]}
+                }
+            }
+        ],
+        EnderItems: [
+            {
+                Slot: 4b,
+                id: "minecraft:shulker_box",
+                Count: 1b,
+                tag: {
+                    BlockEntityTag: {
+                        id: "minecraft:shulker_box",
+                        Items: [
+                            {Slot: 0b, id: "minecraft:grass_path", Count: 1b},
+                            {
+                                Slot: 1b,
+                                id: "minecraft:bundle",
+                                Count: 1b,
+                                tag: {Items: [{id: "minecraft:scute", Count: 3b}]}
+                            }
+                        ]
+                    }
+                }
+            }
+        ]
+    },
+    "players/stats/00000001-0000-0002-0000-000300000004.json": "{\"stats\":{\"minecraft:mined\":{\"minecraft:grass\":7},\"minecraft:custom\":{\"minecraft:play_time\":100000}},\"DataVersion\":3465}"
+}

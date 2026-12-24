@@ -1,12 +1,16 @@
 //! Minecart movement, "old" behavior of game 26.3 (world without the
 //! `minecart_improvements` experiment): gravity, rail following (slopes, junctions, propulsion
 //! and stop rails), leaving the rail with collisions, slowdown, rotation and flipping,
-//! pushes between minecarts and boarding of mobs, fluids, lava.
+//! pushes between minecarts and boarding of mobs, fluids, lava. What also serves the improved
+//! behaviour (`super::improved`) reads `cart_improved`.
 
 use rc_data::PropKey;
 use rc_physics::collide;
 
+use super::improved::PastTrack;
 use super::{CKind, Cart};
+use crate::blocks::rules::BlockReader;
+use crate::inside_blocks::{Crossed, Move};
 use crate::mobs::mob::Passenger;
 use crate::mobs::mth::{atan2, wrap};
 use crate::mobs::recent::vibration::Src;
@@ -44,7 +48,6 @@ impl Shape {
         })
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn is_slope(self) -> bool {
         matches!(self, Shape::AscendingEast | Shape::AscendingWest | Shape::AscendingNorth | Shape::AscendingSouth)
     }
@@ -74,17 +77,58 @@ impl Shape {
 /// One entry per cell a vehicle touches, kept in place: 18 at most (a boat, 3 × 2 × 3).
 type PerCell<T> = smallvec::SmallVec<[T; 18]>;
 
-fn l2(v: [f64; 3]) -> f64 {
+pub(super) fn l2(v: [f64; 3]) -> f64 {
     v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
 }
 
-fn hdist(v: [f64; 3]) -> f64 {
+pub(super) fn hdist(v: [f64; 3]) -> f64 {
     (v[0] * v[0] + v[2] * v[2]).sqrt()
 }
 
 /// Equality within a tolerance (difference under 1e-5).
 fn equal(a: f64, b: f64) -> bool {
     (b - a).abs() < 1.0e-5
+}
+
+/// What the blocks and fluids reached at one step of the way do once the whole way is walked.
+#[derive(Default)]
+struct StepEffects {
+    freeze: bool,
+    /// Damage of each fire.
+    fires: PerCell<f32>,
+    /// Lava cells and lava cauldrons.
+    lava: i32,
+    /// Water puts the fire out.
+    water: bool,
+    /// Cauldrons and powder snow (`true`) that put it out at their expense.
+    quench: PerCell<([i32; 3], bool)>,
+}
+
+/// Cells whose blocks act on `c`, each with the part of the way that crosses it: those of its box
+/// where it stands (x, y, z order), or those crossed on `path`, again for each segment that does.
+fn crossed_cells(c: &Cart, path: &[Move]) -> PerCell<Crossed> {
+    let mut cells = PerCell::new();
+    if path.is_empty() {
+        let b = c.bbox().deflate(1.0e-5);
+        let lo = b.min.map(|v| v.floor() as i32);
+        let hi = b.max.map(|v| v.floor() as i32);
+        for x in lo[0]..=hi[0] {
+            for y in lo[1]..=hi[1] {
+                cells.extend((lo[2]..=hi[2]).map(|z| ([x, y, z], c.pos, c.pos, 0)));
+            }
+        }
+        return cells;
+    }
+    let mut seen = Vec::new();
+    path.iter().for_each(|m| m.cells(c.width() / 2.0, c.height(), &mut seen));
+    PerCell::from_vec(seen)
+}
+
+/// The segment of `c` between `from` and `to` reaches the bubble column cell `p`.
+fn column_reached(c: &Cart, from: [f64; 3], to: [f64; 3], p: [i32; 3]) -> bool {
+    let travel = std::array::from_fn(|i| to[i] - from[i]);
+    let there = super::bbox_of(c.kind, to).deflate(1.0e-5);
+    crate::blocks::bubble_column::column_entered_precisely(&there, travel, p)
 }
 
 impl Server {
@@ -97,9 +141,14 @@ impl Server {
         Shape::parse(self.view().get(st, PropKey::Shape)?)
     }
 
-    /// The position of the current block or of the rail below (old behavior): a rail just below counts.
+    /// The position of the current block or of the rail below: a rail just below counts (improved
+    /// behavior: only one the cart stands on).
     pub(crate) fn cart_rail_pos(&self, pos: [f64; 3]) -> [i32; 3] {
         let (x, mut y, z) = (pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32);
+        if self.minecart_improvements {
+            let under = (pos[1] - 0.1 - f64::from(1.0e-5f32)).floor() as i32;
+            return [x, if self.btag_id([x, under, z], crate::tag_bits::TagId::Rails) { under } else { y }, z];
+        }
         if self.btag_id([x, y - 1, z], crate::tag_bits::TagId::Rails) {
             y -= 1;
         }
@@ -139,12 +188,21 @@ impl Server {
 
     /// Redstone conductive block.
     fn cart_conductor(&self, p: [i32; 3]) -> bool {
-        self.view().conductor(self.st(p))
+        self.conducts(p)
     }
 
-    /// Maximum speed: 0.4, 0.2 in water; furnace × 0.5 (× 0.75 in water).
-    pub(crate) fn cart_max_speed(c: &Cart) -> f64 {
-        let base = if c.in_water { 0.2 } else { 0.4 };
+    /// Maximum speed whatever the kind: 0.4, 0.2 in water; improved behavior: the world's rule, in
+    /// blocks per second, halved in water.
+    pub(super) fn cart_base_max_speed(&self, c: &Cart) -> f64 {
+        if self.minecart_improvements {
+            return self.rule_int("minecraft:max_minecart_speed", 8) as f64 * if c.in_water { 0.5 } else { 1.0 } / 20.0;
+        }
+        if c.in_water { 0.2 } else { 0.4 }
+    }
+
+    /// Maximum speed: furnace × 0.5 (× 0.75 in water).
+    pub(super) fn cart_max_speed(&self, c: &Cart) -> f64 {
+        let base = self.cart_base_max_speed(c);
         match c.kind {
             CKind::Furnace if c.in_water => base * 0.75,
             CKind::Furnace => base * 0.5,
@@ -172,7 +230,11 @@ impl Server {
             self.cart_discard(c);
             return;
         }
-        self.cart_behavior_tick(c);
+        if self.minecart_improvements {
+            self.improved_cart_tick(c);
+        } else {
+            self.cart_behavior_tick(c);
+        }
         // Removed during the movement (fall of a TNT minecart, break): the end of the tick
         // continues as in the game (fluids, lava, kind: second explosion possible).
         self.cart_fluids(c);
@@ -309,7 +371,7 @@ impl Server {
         z = z0 + zd * progress;
         c.pos = [x, y, z];
         let scale = if c.is_vehicle() { 0.75 } else { 1.0 };
-        let max = Self::cart_max_speed(c);
+        let max = self.cart_max_speed(c);
         let d = [(scale * c.vel[0]).clamp(-max, max), 0.0, (scale * c.vel[2]).clamp(-max, max)];
         self.cart_move(c, d);
         if c.removed {
@@ -321,7 +383,7 @@ impl Server {
         } else if e1[1] != 0 && fx == e1[0] && fz == e1[2] {
             c.pos[1] += f64::from(e1[1]);
         }
-        c.vel = self.cart_natural_slowdown(c);
+        c.vel = self.cart_natural_slowdown(c, c.vel);
         let new = self.cart_track_pos(c.pos[0], c.pos[1], c.pos[2]);
         if let (Some(n), Some(o)) = (new, old) {
             let speed = (o[1] - n[1]) * 0.05;
@@ -366,8 +428,8 @@ impl Server {
     }
 
     /// Bounded speed, braked on the ground, movement, drag in the air.
-    fn cart_come_off_track(&mut self, c: &mut Cart) {
-        let max = Self::cart_max_speed(c);
+    pub(super) fn cart_come_off_track(&mut self, c: &mut Cart) {
+        let max = self.cart_max_speed(c);
         c.vel = [c.vel[0].clamp(-max, max), c.vel[1], c.vel[2].clamp(-max, max)];
         if c.on_ground {
             c.vel = c.vel.map(|v| v * 0.5);
@@ -380,9 +442,8 @@ impl Server {
         }
     }
 
-    /// Natural slowdown (of the kind).
-    fn cart_natural_slowdown(&mut self, c: &mut Cart) -> [f64; 3] {
-        let v = c.vel;
+    /// Natural slowdown (of the kind) of the speed `v`.
+    pub(super) fn cart_natural_slowdown(&mut self, c: &mut Cart, v: [f64; 3]) -> [f64; 3] {
         match c.kind {
             CKind::Chest | CKind::Hopper => {
                 let mut keep = 0.98f32;
@@ -404,9 +465,10 @@ impl Server {
         }
     }
 
-    /// 0.997 occupied, 0.96 otherwise; water × 0.95.
+    /// 0.997 occupied, 0.96 otherwise (improved behavior: 0.975); water × 0.95.
     pub(crate) fn base_slowdown(&self, c: &Cart, v: [f64; 3]) -> [f64; 3] {
-        let f = if c.is_vehicle() { 0.997 } else { 0.96 };
+        let empty = if self.minecart_improvements { 0.975 } else { 0.96 };
+        let f = if c.is_vehicle() { 0.997 } else { empty };
         let mut n = [v[0] * f, 0.0, v[2] * f];
         if c.in_water {
             let w = f64::from(0.95f32);
@@ -428,8 +490,13 @@ impl Server {
         (r * 14.0).floor() as i32 + i32::from(r > 0.0)
     }
 
-    /// The movement of an entity with the collisions of a minecart, then effects of the blocks passed through.
+    /// The movement of an entity with the collisions of a minecart, then effects of the blocks passed
+    /// through (improved behavior: contacts with the entities instead, the blocks wait for its tick).
     pub(crate) fn cart_move(&mut self, c: &mut Cart, delta: [f64; 3]) {
+        if self.cart_improved(c) {
+            self.improved_move(c, delta, false);
+            return;
+        }
         self.cart_move_without_effects(c, delta);
         self.cart_block_effects(c);
     }
@@ -454,6 +521,17 @@ impl Server {
         if c.removed {
             return;
         }
+        if self.cart_improved(c) {
+            self.improved_piston_move(c, d);
+            return;
+        }
+        self.cart_move_by_piston(c, d);
+        self.cart_block_effects(c);
+        self.cart_block_effects(c);
+    }
+
+    /// The movement a piston gives, under its cap.
+    pub(super) fn cart_move_by_piston(&mut self, c: &mut Cart, d: [f64; 3]) {
         let d = c.piston_deltas.limit(self.time, d);
         if d != [0.0; 3] {
             if l2(c.stuck) > 1.0e-7 {
@@ -462,19 +540,34 @@ impl Server {
             }
             self.cart_move_raw(c, d);
         }
-        self.cart_block_effects(c);
-        self.cart_block_effects(c);
     }
 
     fn cart_move_raw(&mut self, c: &mut Cart, delta: [f64; 3]) {
         let start = c.bbox();
-        // The movement meets the solid entities, except what rides the cart (a shulker carried in it).
-        let world = self.world_for_room(Self::room_for_object(c.id, c.pos));
-        let mv = collide::resolve(&world, &start, delta, c.on_ground, 0.0);
+        let from = c.pos;
+        // An improved minecart passes through the block under its rail and the one a slope leans on.
+        let improved = self.cart_improved(c);
+        // The movement meets the solid entities and all that one can push, except what rides the
+        // cart (a shulker carried in it). A cart at rest looks for nobody.
+        let mv = if delta == [0.0; 3] {
+            delta
+        } else if improved {
+            let (world, through) = (self.world_for_room(Self::room_for_vehicle(c)), self.cells_past_track(from));
+            collide::resolve(&PastTrack { world, through: &through }, &start, delta, c.on_ground, 0.0)
+        } else {
+            collide::resolve(&self.world_for_room(Self::room_for_vehicle(c)), &start, delta, c.on_ground, 0.0)
+        };
         let ml = l2(mv);
         if ml > 1.0e-7 || l2(delta) - ml < 1.0e-7 {
             for (p, v) in c.pos.iter_mut().zip(mv) {
                 *p += v;
+            }
+            if improved {
+                // A fast fall through water or a ladder is broken on the way.
+                if c.fall_distance != 0.0 && self.move_resets_fall(from, mv, |_| false) {
+                    c.fall_distance = 0.0;
+                }
+                c.improved.moves.record(from, c.pos, delta);
             }
         }
         let xc = !equal(delta[0], mv[0]);
@@ -485,7 +578,14 @@ impl Server {
         c.vertical_collision = delta[1] != mv[1];
         let below = c.vertical_collision && delta[1] < 0.0;
         c.on_ground = below;
-        c.support = if below { rc_physics::support_of(&self.world(), &c.bbox(), c.pos) } else { None };
+        c.support = match below {
+            true if improved => {
+                let through = self.cells_past_track(c.pos);
+                rc_physics::support_of(&PastTrack { world: self.world(), through: &through }, &c.bbox(), c.pos)
+            }
+            true => rc_physics::support_of(&self.world(), &c.bbox(), c.pos),
+            false => None,
+        };
         let effect = self.cart_on_pos(c, 0.2);
         let effect_st = self.st(effect);
         // The fall damage check (a boat has its own, without any landing effect).
@@ -544,7 +644,8 @@ impl Server {
                 };
             }
             if bounced {
-                self.game_event_src("minecraft:bounce", c.pos, Some(Src::Other), None);
+                self.bounced_off(c.pos, c.support, effect_st, true, Src::Other);
+                c.needs_sync = true;
             }
             c.vel = v;
         }
@@ -619,36 +720,27 @@ impl Server {
     /// honey plays its slide), then the TNT minecart explodes from 3 blocks and the
     /// passengers take the fall.
     fn cart_fall_on(&mut self, c: &mut Cart, p: [i32; 3]) {
-        let st = self.st(p);
-        let mut dist = c.fall_distance;
-        let mut mult = 1.0;
-        let mut ty = "minecraft:fall";
+        let rc_physics::FallRule::Damage(dist, mult, ty) = self.phys.fall_rule(self.st(p), c.fall_distance, false)
+        else {
+            return;
+        };
         match self.bname(p) {
-            "minecraft:powder_snow" => return,
-            "minecraft:pointed_dripstone"
-                if self.view().get(st, PropKey::VerticalDirection) == Some("up")
-                    && self.view().get(st, PropKey::Thickness) == Some("tip") =>
-            {
-                dist += 2.5;
-                mult = 2.0;
-                ty = "minecraft:stalagmite";
-            }
             "minecraft:farmland" => {
                 let _ = self.bs.rng.next_float();
             }
-            "minecraft:hay_block" => mult = 0.2,
             "minecraft:honey_block" => {
                 if !c.silent {
                     self.world_sound("minecraft:block.honey_block.slide", 6, c.pos, 1.0, 1.0);
                 }
                 self.cart_event(c, 54);
-                mult = 0.2;
             }
-            "minecraft:slime_block" => mult = 0.0,
-            "minecraft:shelf_mushroom" => dist *= 0.5,
-            _ if self.btag_id(p, crate::tag_bits::TagId::Beds) => dist *= 0.5,
             _ => {}
         }
+        self.cart_takes_fall(c, dist, mult, ty);
+    }
+
+    /// Fall taken by a minecart, its own or its vehicle's.
+    pub(crate) fn cart_takes_fall(&mut self, c: &mut Cart, dist: f64, mult: f64, ty: &str) {
         if c.kind == CKind::Tnt && dist >= 3.0 {
             let power = dist / 10.0;
             self.tnt_cart_explode_lit(c, power * power);
@@ -659,87 +751,120 @@ impl Server {
     }
 
     /// Effects of the blocks at the position (after each movement and once in the tick):
-    /// block stepped on the ground (lit redstone ore), then blocks touched in x, y, z order
-    /// (plates, tripwire, detector rail, cobweb and powder snow that entangle, cactus, the slide
+    /// block stepped on the ground (slime, redstone ore, sculk), then blocks touched in x, y, z
+    /// order (plates, tripwire, big dripleaf, detector rail, cobweb and powder snow that entangle, cactus, the slide
     /// down a honey block's side), then the deferred effects in the game's order: freezing, fire
-    /// (ignition then damage of each fire), lava cauldron, water and powder snow cauldrons that
-    /// extinguish; finally the fire state (rain, extinguishing sound, −1 off fire). A cart is
+    /// (ignition then damage of each fire), lava and lava cauldrons, water, its cauldrons and powder snow
+    /// that extinguish; finally the fire state (rain, extinguishing sound, −1 off fire). A cart is
     /// not living: it never breaks turtle eggs. A bubble column pushes it like any entity the
-    /// server moves. Not reproduced: stepped-on sculk sensor, big dripleaf (docs/gaps-client.md).
+    /// server moves.
     pub(crate) fn cart_block_effects(&mut self, c: &mut Cart) {
+        self.cart_block_effects_along(c, &[]);
+    }
+
+    /// The same for the blocks crossed on `path` (improved minecarts), each once, in the order of the
+    /// way, the deferred effects step by step; a portal on the way takes the cart. An empty path: the
+    /// blocks of the box where it stands.
+    pub(super) fn cart_block_effects_along(&mut self, c: &mut Cart, path: &[Move]) {
         if c.removed {
             return;
         }
         if c.on_ground {
             let p = self.cart_on_pos(c, 0.2);
             let s = self.st(p);
-            self.redstone_ore_touch(p, s);
+            self.cart_step_on(c, (p, s));
         }
         let was_on_fire = c.fire > 0;
         let before = c.fire;
-        let b = c.bbox().deflate(1.0e-5);
-        let lo = b.min.map(|v| v.floor() as i32);
-        let hi = b.max.map(|v| v.floor() as i32);
-        // Deferred effects: freezing, fire damage, lava cauldrons, extinguishing (block, state).
-        let mut freeze = false;
-        let mut fires: PerCell<f32> = PerCell::new();
-        let mut lava = 0;
-        let mut quench: PerCell<([i32; 3], bool)> = PerCell::new();
+        let cells = crossed_cells(c, path);
+        let (mut steps, mut last) = (smallvec::SmallVec::<[StepEffects; 1]>::new(), 0);
+        let mut now = StepEffects::default();
         self.carts.ticking = Some((c.pos, c.kind));
-        for x in lo[0]..=hi[0] {
-            for y in lo[1]..=hi[1] {
-                for z in lo[2]..=hi[2] {
-                    let p = [x, y, z];
-                    match self.bname(p) {
-                        n if n.ends_with("pressure_plate") => self.plate_entity_inside(p, crate::mobs::recent::vibration::Src::Other),
-                        "minecraft:tripwire" => {
-                            let (width, height) = c.kind.size();
-                            self.tripwire_entity_inside(p, false, c.pos, c.pos, width / 2.0, height, false);
-                        }
-                        "minecraft:bubble_column" if c.kind.is_boat() => self.boat_in_bubble_column(c, p),
-                        "minecraft:detector_rail" => self.detector_rail_inside(p),
-                        "minecraft:cobweb" => {
-                            c.fall_distance = 0.0;
-                            c.stuck = [0.25, f64::from(0.05f32), 0.25];
-                        }
-                        "minecraft:powder_snow" => {
-                            c.fall_distance = 0.0;
-                            c.stuck = [f64::from(0.9f32), 1.5, f64::from(0.9f32)];
-                            // Snowflakes when it moves (world's random draw).
-                            if (c.vel[0] != 0.0 || c.vel[2] != 0.0) && self.bs.rng.next_int_bound(2) != 0 {
-                                let k = 0.083_333_336f32;
-                                let sx = (self.bs.rng.next_float() * 2.0 - 1.0) * k;
-                                let sz = (self.bs.rng.next_float() * 2.0 - 1.0) * k;
-                                let at = [c.pos[0], f64::from(y + 1), c.pos[2]];
-                                self.particles_full("minecraft:snowflake", 0, at, [0.0; 3], [sx, 0.05, sz], 1, 1);
-                            }
-                            quench.push((p, true));
-                            freeze = true;
-                        }
-                        "minecraft:cactus" => {
-                            self.cart_hurt(c, "minecraft:cactus", 1.0, None);
-                        }
-                        "minecraft:honey_block" => self.cart_slides_down_honey(c, p),
-                        "minecraft:bubble_column" => {
-                            let drag_down = self.view().get_bool(self.st(p), rc_data::PropKey::Drag);
-                            self.cart_bubble_column(c, p, drag_down);
-                        }
-                        "minecraft:fire" => fires.push(1.0),
-                        "minecraft:soul_fire" => fires.push(2.0),
-                        "minecraft:lava_cauldron" => lava += 1,
-                        // A minecart takes the lava in its own tick; a boat as any entity does.
-                        "minecraft:lava" if c.kind.is_boat() && self.fluid_reaches(p, b.min[1]) => lava += 1,
-                        "minecraft:water_cauldron" | "minecraft:powder_snow_cauldron" => quench.push((p, false)),
-                        _ => {}
-                    }
+        let mut entered: PerCell<[i32; 3]> = PerCell::new();
+        for (p, from, to, step) in cells {
+            // Destroyed on the way (cactus): it touches nothing more.
+            if c.removed {
+                break;
+            }
+            let state = self.st(p);
+            if self.data.states.get(state as usize).is_some_and(|i| i.has(rc_data::flags::AIR)) {
+                continue;
+            }
+            let name = self.bname(p);
+            // On a way, a cell acts for the first segment that touches it. A tripwire and an End portal
+            // are only touched by their shape: each segment is tried (a second time changes nothing).
+            if !path.is_empty() && !matches!(name, "minecraft:tripwire" | "minecraft:end_portal") {
+                if entered.contains(&p) {
+                    continue;
                 }
+                entered.push(p);
+            }
+            if step != last {
+                last = step;
+                steps.push(std::mem::take(&mut now));
+            }
+            match name {
+                n if n.ends_with("pressure_plate") => self.plate_entity_inside(p, crate::mobs::recent::vibration::Src::Other),
+                "minecraft:tripwire" => {
+                    let (width, height) = c.kind.size();
+                    let straight = (0..3).filter(|&i| from[i] != to[i]).count() > 1;
+                    self.tripwire_entity_inside(p, false, from, to, width / 2.0, height, straight);
+                }
+                "minecraft:big_dripleaf" => self.dripleaf_entity_inside(p, c.on_ground, c.pos[1]),
+                "minecraft:bubble_column" if c.kind.is_boat() => self.boat_in_bubble_column(c, p),
+                "minecraft:detector_rail" => self.detector_rail_inside(p),
+                "minecraft:cobweb" => {
+                    c.fall_distance = 0.0;
+                    c.stuck = [0.25, f64::from(0.05f32), 0.25];
+                }
+                "minecraft:powder_snow" => {
+                    c.fall_distance = 0.0;
+                    c.stuck = [f64::from(0.9f32), 1.5, f64::from(0.9f32)];
+                    // Snowflakes when it moves (world's random draw).
+                    if (c.vel[0] != 0.0 || c.vel[2] != 0.0) && self.bs.rng.next_int_bound(2) != 0 {
+                        let k = 0.083_333_336f32;
+                        let sx = (self.bs.rng.next_float() * 2.0 - 1.0) * k;
+                        let sz = (self.bs.rng.next_float() * 2.0 - 1.0) * k;
+                        let at = [c.pos[0], f64::from(p[1] + 1), c.pos[2]];
+                        self.particles_full("minecraft:snowflake", 0, at, [0.0; 3], [sx, 0.05, sz], 1, 1);
+                    }
+                    now.quench.push((p, true));
+                    now.freeze = true;
+                }
+                "minecraft:cactus" => {
+                    self.cart_hurt(c, "minecraft:cactus", 1.0, None);
+                }
+                "minecraft:honey_block" => self.cart_slides_down_honey(c, p),
+                // Crossed by a short segment that ends out of it: no push, like the game.
+                "minecraft:bubble_column" if !path.is_empty() && !column_reached(c, from, to, p) => {}
+                "minecraft:bubble_column" => {
+                    let drag_down = self.view().get_bool(self.st(p), rc_data::PropKey::Drag);
+                    self.cart_bubble_column(c, p, drag_down);
+                }
+                "minecraft:fire" => now.fires.push(1.0),
+                "minecraft:soul_fire" => now.fires.push(2.0),
+                "minecraft:lava_cauldron" => now.lava += 1,
+                "minecraft:water_cauldron" | "minecraft:powder_snow_cauldron" => now.quench.push((p, false)),
+                // Where it stands, `carts_portal_tick` looks.
+                "minecraft:nether_portal" | "minecraft:end_portal" | "minecraft:end_gateway" if !path.is_empty() => {
+                    self.vehicle_portal_mark(c.id, p, from, to, c.kind.size());
+                }
+                _ => {}
+            }
+            match self.fluid_met(c, p, from, to) {
+                1 => now.water = true,
+                2 => now.lava += 1,
+                _ => {}
             }
         }
+        steps.push(now);
         self.carts.ticking = None;
         // Freezing can only stop through fire or lava: read only in that case.
-        let thaws = !fires.is_empty() || lava > 0;
+        let thaws = steps.iter().any(|s| !s.fires.is_empty() || s.lava > 0);
         let was_freezing = thaws && crate::nbtio::int(&c.nbt, "TicksFrozen").unwrap_or(0) > 0;
-        self.cart_inside_effects(c, freeze, &fires, lava, &quench);
+        for s in &steps {
+            self.cart_inside_effects(c, s);
+        }
         // End of effects: rain, extinguishing sound, 0 off fire (only the player keeps −20).
         if !c.removed {
             let top = [c.pos[0].floor() as i32, c.bbox().max[1].floor() as i32, c.pos[2].floor() as i32];
@@ -760,9 +885,18 @@ impl Server {
         }
     }
 
-    /// The fluid of block `p` rises above height `y`.
-    fn fluid_reaches(&self, p: [i32; 3], y: f64) -> bool {
-        !self.fluid_at(p).is_empty() && y < f64::from(p[1]) + self.fluid_height_at(p)
+    /// The fluid of block `p` (1 water, 2 lava) that the box of `c` meets from `from` to `to`, up to its
+    /// surface; 0 without any.
+    fn fluid_met(&self, c: &Cart, p: [i32; 3], from: [f64; 3], to: [f64; 3]) -> u8 {
+        let kind = self.fluid_at(p).kind;
+        if kind == 0 {
+            return 0;
+        }
+        let o = p.map(f64::from);
+        let fluid = rc_physics::Aabb { min: o, max: [o[0] + 1.0, o[1] + self.fluid_height_at(p), o[2] + 1.0] };
+        let travel = std::array::from_fn(|i| to[i] - from[i]);
+        let met = crate::mobs::nether::ghast::collided_along(&super::bbox_of(c.kind, from), travel, &[fluid]);
+        if met { kind } else { 0 }
     }
 
     /// Honey block at `p` touched by the minecart: falling along its side, the cart takes the
@@ -777,14 +911,15 @@ impl Server {
         self.object_honey_slide_effects(c.id, c.pos, c.silent);
     }
 
-    /// Deferred effects of the touched blocks, in the game's order (stop as soon as the minecart is
-    /// removed): freezing, ignition then damage of each fire, lava (ignition then damage of each
-    /// cauldron), cauldrons and powder snow emptied if the minecart burns, extinguishing.
-    fn cart_inside_effects(&mut self, c: &mut Cart, freeze: bool, fires: &[f32], lava: i32, quench: &[([i32; 3], bool)]) {
+    /// Deferred effects of the blocks touched in a step, in the game's order (stop as soon as the minecart
+    /// is removed): freezing, ignition then damage of each fire, lava (ignition then damage of each
+    /// cell), cauldrons and powder snow emptied if the minecart burns, extinguishing.
+    fn cart_inside_effects(&mut self, c: &mut Cart, step: &StepEffects) {
+        let StepEffects { freeze, fires, lava, water, quench } = step;
         if c.removed {
             return;
         }
-        if freeze {
+        if *freeze {
             let t = crate::nbtio::int(&c.nbt, "TicksFrozen").unwrap_or(0) as i32;
             self.cart_set_frozen(c, (t + 1).min(140));
         }
@@ -804,7 +939,7 @@ impl Server {
                 self.cart_hurt(c, "minecraft:in_fire", d, None);
             }
         }
-        if lava > 0 {
+        if *lava > 0 {
             if c.removed {
                 return;
             }
@@ -812,14 +947,14 @@ impl Server {
             if c.fire < 300 {
                 c.fire = 300;
             }
-            for _ in 0..lava {
+            for _ in 0..*lava {
                 if c.removed {
                     return;
                 }
                 self.cart_lava_hurt(c);
             }
         }
-        if !quench.is_empty() {
+        if *water || !quench.is_empty() {
             for &(p, snow) in quench {
                 if c.removed {
                     return;
@@ -857,6 +992,12 @@ impl Server {
         }
     }
 
+    /// Set on fire for `ticks`, a longer fire kept; the ignition thaws it.
+    pub(crate) fn cart_ignite(&mut self, c: &mut Cart, ticks: i32) {
+        c.fire = c.fire.max(ticks);
+        self.cart_set_frozen(c, 0);
+    }
+
     /// Freezing ticks (kept field and synchronized data 7).
     pub(super) fn cart_set_frozen(&mut self, c: &mut Cart, t: i32) {
         let old = crate::nbtio::int(&c.nbt, "TicksFrozen").unwrap_or(0) as i32;
@@ -871,7 +1012,8 @@ impl Server {
         c.set_meta(7, rc_proto_v777::entity::Meta::Int(t));
     }
 
-    /// Fluids: water (fall reset, splash, current), lava.
+    /// Fluids: water (fall reset, splash, current), lava. Water puts a fire out with the other blocks
+    /// touched (`cart_block_effects`).
     pub(crate) fn cart_fluids(&mut self, c: &mut Cart) {
         let eye = c.pos[1] + c.kind.eye_height();
         let mut flow = c.vel;
@@ -888,9 +1030,6 @@ impl Server {
         }
         c.in_water = in_water;
         c.in_lava = !c.first_tick && lava > 0.0;
-        if in_water {
-            c.fire = c.fire.min(0);
-        }
     }
 
     /// The splash in the water of a non-living entity (volume × 0.2); the server
@@ -919,8 +1058,9 @@ impl Server {
         self.game_event_src("minecraft:splash", c.pos, Some(Src::Other), None);
     }
 
-    /// A simple minecart that rolls boards the touched mobs
-    /// (except iron golems), pushes player and golems; otherwise it only pushes minecarts.
+    /// A simple minecart that rolls takes aboard, while empty, the first thing touched that rides
+    /// nothing: a mob (except iron golems), a mannequin, a boat; it pushes the players, the golems and
+    /// the rest. Otherwise it only pushes minecarts.
     fn cart_push_and_pickup(&mut self, c: &mut Cart) {
         let b = c.bbox();
         let hit = rc_physics::Aabb {
@@ -929,17 +1069,7 @@ impl Server {
         };
         let rolling = c.kind == CKind::Rideable && c.vel[0] * c.vel[0] + c.vel[2] * c.vel[2] >= 0.01;
         if rolling {
-            // Pushable mobs touched, in list order (buffer kept from one tick to the next).
-            let mut touched = std::mem::take(&mut self.carts.touched);
-            touched.clear();
-            touched.extend(
-                self.mobs
-                    .list
-                    .iter()
-                    .filter(|m| m.alive() && m.touches(&hit) && !c.passengers.contains(&Passenger::Mob(m.id)))
-                    .filter(|m| self.mob_pushable(m))
-                    .map(|m| m.id),
-            );
+            let touched = self.cart_touched_mobs(c, &hit);
             for &id in &touched {
                 let Some(i) = self.mob_index(id) else { continue };
                 let Some(mut m) = self.mobs.list.take(i) else { continue };
@@ -952,30 +1082,89 @@ impl Server {
                 self.mobs.list.put(i, m);
             }
             self.carts.touched = touched;
-            // The player is pushed (never boarded).
-            if self.cart_player_pushable(c) && self.player_aabb().intersects(&hit) {
-                self.cart_push_player(c);
-            }
+            self.cart_pushed_back_by_players(c, &hit);
+            self.vehicle_meets_mannequins(c, &hit, true);
         }
         // Other vehicles touched, rolling or not.
-        for i in 0..self.carts.list.len() {
-            let Some(mut o) = self.carts.list[i].take() else { continue };
-            if !o.removed && o.bbox().intersects(&hit) {
-                Self::cart_push_vehicle(c, &mut o, rolling);
-            }
-            self.carts.list[i] = Some(o);
-        }
+        self.cart_meets_vehicles(c, &hit, rolling, true);
     }
 
-    /// Minecart `c` touching vehicle `o`: another minecart is pushed by the minecart rule. A boat is
-    /// ignored unless `c` is a rolling simple minecart; the boat then pushes back by its own rule.
-    /// (The game would take an empty boat on board an empty rolling minecart: not simulated, the
-    /// push stands in for it, `docs/gaps-client.md`.)
-    fn cart_push_vehicle(c: &mut Cart, o: &mut Cart, rolling: bool) {
-        if !o.kind.is_boat() {
-            Self::cart_push_cart(o, c);
-        } else if rolling {
+    /// Pushable mobs `c` touches in `hit`, those of the same stack aside, in list order. The list is the
+    /// buffer kept from one tick to the next (`Carts::touched`): the caller puts it back there.
+    pub(super) fn cart_touched_mobs(&mut self, c: &Cart, hit: &rc_physics::Aabb) -> Vec<i32> {
+        let mut touched = std::mem::take(&mut self.carts.touched);
+        touched.clear();
+        let root = self.root_of_entity(c.id);
+        touched.extend(
+            self.mobs
+                .list
+                .iter()
+                .filter(|m| m.alive() && m.touches(hit) && self.root_of(m.id, m.mount.vehicle) != root)
+                .filter(|m| self.mob_pushable(m) && self.teams_allow_push(Some(c.uuid), Some(m.uuid)))
+                .map(|m| m.id),
+        );
+        touched
+    }
+
+    /// The players `c` touches in `hit` push it back (never boarded); true if there are some.
+    pub(super) fn cart_pushed_back_by_players(&self, c: &mut Cart, hit: &rc_physics::Aabb) -> bool {
+        let mut some = false;
+        let root = self.root_of_entity(c.id);
+        for p in self.pushable_players() {
+            let touched = p.root != root && !p.asleep && p.bbox.intersects(hit);
+            if touched && self.teams_allow_pushing_player(Some(c.uuid), p.name) {
+                Self::cart_pushed_back_by_player(c, p.pos);
+                some = true;
+            }
+        }
+        some
+    }
+
+    /// The other vehicles `c` touches in `hit`. One that deals with everything (`all`: simple, and
+    /// rolling in the former behaviour) meets those its team lets it push, boats included: one that
+    /// rides nothing gets on while `c` is empty, if this is when it takes who it touches (`boards`).
+    /// Any other one only pushes the minecarts it does not carry. True if it pushed some.
+    pub(super) fn cart_meets_vehicles(
+        &mut self,
+        c: &mut Cart,
+        hit: &rc_physics::Aabb,
+        all: bool,
+        boards: bool,
+    ) -> bool {
+        let mut some = false;
+        let improved = self.minecart_improvements;
+        for i in 0..self.carts.list.len() {
+            let Some(o) = self.carts.list[i].as_deref().filter(|o| !o.removed && o.bbox().intersects(hit)) else {
+                continue;
+            };
+            let (id, boat) = (o.id, o.kind.is_boat());
+            let met = if all { self.teams_allow_push(Some(c.uuid), Some(o.uuid)) } else { !boat && !c.carries(id) };
+            if !met {
+                continue;
+            }
+            if boat && !c.is_vehicle() && !self.rides.carried(id) {
+                if boards {
+                    self.other_boards_cart(c, id);
+                }
+                continue;
+            }
+            // A boat pushes nothing of its own stack.
+            let apart = if boat { self.root_of_entity(id) != self.root_of_entity(c.id) } else { !o.carries(c.id) };
+            if apart && let Some(o) = self.carts.list[i].as_mut() {
+                Self::cart_push_vehicle(c, o, improved);
+            }
+            some = true;
+        }
+        some
+    }
+
+    /// Minecart `c` touching vehicle `o`: another minecart is pushed by the minecart rule, a boat
+    /// pushes back by its own rule.
+    fn cart_push_vehicle(c: &mut Cart, o: &mut Cart, improved: bool) {
+        if o.kind.is_boat() {
             crate::boat::physics::boat_push_vehicle(o, c);
+        } else if let Some((xa, za)) = Self::cart_push_amount(o.pos, c.pos) {
+            Self::push_other_minecart(o, c, xa, za, improved);
         }
     }
 
@@ -994,13 +1183,6 @@ impl Server {
         Some((xa / dd * k, za / dd * k))
     }
 
-    /// `me.push(by)` when both are minecarts.
-    fn cart_push_cart(me: &mut Cart, by: &mut Cart) {
-        if let Some((xa, za)) = Self::cart_push_amount(me.pos, by.pos) {
-            Self::push_other_minecart(me, by, xa, za);
-        }
-    }
-
     /// `cart.push(e)` against an entity that is not a minecart: the minecart moves aside, the other
     /// receives the quarter (given back to the caller).
     pub(crate) fn cart_pushed_by(c: &mut Cart, other: [f64; 3]) -> Option<(f64, f64)> {
@@ -1009,8 +1191,8 @@ impl Server {
         Some((xa / 4.0, za / 4.0))
     }
 
-    /// The push of another minecart (old behavior: only if the other is in the axis).
-    fn push_other_minecart(me: &mut Cart, other: &mut Cart, xa: f64, za: f64) {
+    /// The push `me` gets from another minecart (old behavior: only if the other is in the axis).
+    fn push_other_minecart(me: &mut Cart, other: &mut Cart, xa: f64, za: f64, improved: bool) {
         use crate::mobs::mth::normalize;
         let o = normalize([other.pos[0] - me.pos[0], 0.0, other.pos[2] - me.pos[2]]);
         let dir = [o[0], o[2]];
@@ -1018,7 +1200,7 @@ impl Server {
         let f = normalize([f64::from(crate::mobs::mth::cos(r)), 0.0, f64::from(crate::mobs::mth::sin(r))]);
         let facing = [f[0], f[2]];
         let dot = (dir[0] * facing[0] + dir[1] * facing[1]).abs();
-        if dot < f64::from(0.8f32) {
+        if dot < f64::from(0.8f32) && !improved {
             return;
         }
         let m = me.vel;
@@ -1066,7 +1248,7 @@ impl Server {
     }
 
     /// `mob.push(cart)` (general rule): the mob recoils, the minecart advances if it is empty.
-    fn cart_push_mob(&mut self, c: &mut Cart, m: &mut crate::mobs::mob::Mob) {
+    pub(super) fn cart_push_mob(&mut self, c: &mut Cart, m: &mut crate::mobs::mob::Mob) {
         let Some((xa, za)) = Self::entity_push_amount(m.pos(), c.pos) else { return };
         if m.mount.passengers.is_empty() && self.mob_pushable(m) {
             m.vel[0] -= xa;
@@ -1078,19 +1260,12 @@ impl Server {
         }
     }
 
-    /// Can the player be pushed by the minecart (neither passenger nor spectator)?
-    fn cart_player_pushable(&self, c: &Cart) -> bool {
-        self.game_mode != 3
-            && !self.life.vit.dead
-            && !c.passengers.contains(&self.player_passenger())
-            && !self.player_riding_any()
-    }
-
-    /// `player.push(cart)` (general rule). The player's share is only applied to their velocity
-    /// on the server side, which the game does not send back to this player (neither "velocity modified" flag nor packet): with no
-    /// observable effect, it is not reproduced.
-    fn cart_push_player(&mut self, c: &mut Cart) {
-        let Some((xa, za)) = Self::entity_push_amount(self.pos, c.pos) else { return };
+    /// `player.push(cart)` (general rule) by a player at `player`. The player's share is only
+    /// applied to their velocity on the server side, which the game does not send back to this
+    /// player (neither "velocity modified" flag nor packet): with no observable effect, it is not
+    /// reproduced.
+    fn cart_pushed_back_by_player(c: &mut Cart, player: [f64; 3]) {
+        let Some((xa, za)) = Self::entity_push_amount(player, c.pos) else { return };
         if !c.is_vehicle() {
             Self::cart_push_vel(c, xa, za);
         }
@@ -1104,11 +1279,14 @@ impl Server {
         }
         let pb = self.player_aabb();
         let ppos = self.pos;
-        let mine = self.pcart.vehicle;
-        for c in self.carts.list.iter_mut().flatten() {
-            if c.removed || Some(c.id) == mine || !c.bbox().intersects(&pb) {
-                continue;
-            }
+        // Never the vehicle under it, even through the mob it rides.
+        let root = self.root_of(self.player_id, self.player_seat_or_vehicle());
+        for i in 0..self.carts.list.len() {
+            let touched = self.carts.list[i].as_ref().is_some_and(|c| {
+                let under = c.id == root || (c.kind.is_boat() && self.root_of_entity(c.id) == root);
+                !c.removed && !under && c.bbox().intersects(&pb) && self.teams_allow_push(None, Some(c.uuid))
+            });
+            let Some(c) = self.carts.list[i].as_mut().filter(|_| touched) else { continue };
             if c.kind.is_boat() {
                 // The boat's own push rule: only a player whose feet are not above its bottom.
                 if ppos[1] <= c.pos[1] {
@@ -1120,9 +1298,9 @@ impl Server {
         }
     }
 
-    /// Is the minecart itself a passenger? (never here).
-    fn cart_is_passenger(&self, _c: &Cart) -> bool {
-        false
+    /// Is the minecart itself a passenger?
+    fn cart_is_passenger(&self, c: &Cart) -> bool {
+        self.rides.carried(c.id)
     }
 
     /// Movement intention of the player: left/right and

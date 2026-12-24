@@ -5,11 +5,11 @@ pub(crate) mod snbt;
 use rc_proto::nbt::Nbt;
 use snbt::nbt;
 
-use crate::chain::{CHAIN, OLDEST_CONVERTIBLE, apply_with};
+use crate::chain::{CHAIN, apply_with};
 use crate::kind::Kind;
 use crate::map::{Layouts, Schema, can_hold};
 use crate::walk;
-use crate::{CURRENT_VERSION, Context, FileKind, Outcome, convert, data_version, data_version_or};
+use crate::{CURRENT_VERSION, Context, FileKind, Outcome, data_version, data_version_or};
 use crate::{requires_file_fixing, upgrade, upgrade_from, upgrade_to};
 
 /// The game asks to move files first for any world before its last file move (4899).
@@ -52,27 +52,22 @@ fn version_read_with_each_readers_default() {
     assert_eq!(data_version_or(&nbt("{DataVersion: 4950}"), -1), 4950);
 }
 
-/// Current and newer data are left alone, data older than the chain too (byte for byte), and
-/// converted data says the current version.
+/// Current and newer data are left alone (byte for byte), and converted data says the current version.
 #[test]
-fn only_data_the_chain_covers_is_converted() {
+fn only_older_data_is_converted() {
     let context = Context::default();
     let palette = r#"sections: [{Y: 0b, block_states: {palette: [{Name: "stone"}]}}]"#;
     for (version, expected) in [
         (CURRENT_VERSION, Outcome::Current),
         (6000, Outcome::Newer(6000)),
-        (OLDEST_CONVERTIBLE - 1, Outcome::TooOld(OLDEST_CONVERTIBLE - 1)),
-        (2000, Outcome::TooOld(2000)),
     ] {
         let original = nbt(&format!("{{DataVersion: {version}, {palette}}}"));
         let mut chunk = original.clone();
         assert_eq!(upgrade(FileKind::Chunk, &mut chunk, &context), expected);
         assert_eq!(chunk, original, "version {version}: data changed");
     }
-    let mut absent = nbt(&format!("{{{palette}}}"));
-    assert_eq!(upgrade(FileKind::Chunk, &mut absent, &context), Outcome::TooOld(-1));
-    let mut old = nbt(&format!("{{DataVersion: {OLDEST_CONVERTIBLE}, {palette}}}"));
-    assert_eq!(upgrade(FileKind::Chunk, &mut old, &context), Outcome::Upgraded(OLDEST_CONVERTIBLE));
+    let mut old = nbt(&format!("{{DataVersion: 2852, {palette}}}"));
+    assert_eq!(upgrade(FileKind::Chunk, &mut old, &context), Outcome::Upgraded(2852));
     assert_eq!(old.get("DataVersion"), Some(&Nbt::Int(CURRENT_VERSION)));
     let state = &old.get("sections").unwrap();
     // A block state is untyped inside: its identifier keeps the form it was written in.
@@ -92,7 +87,7 @@ fn conversion_stops_at_the_version_asked() {
     assert_eq!(to(4950, 5001), (Outcome::Upgraded(4950), profile(5001, "minecraft:post_effects")));
     assert_eq!(to(4950, 4950), (Outcome::Current, profile(4950, "minecraft:post_effect")));
     assert_eq!(to(4950, 4949), (Outcome::Newer(4950), profile(4950, "minecraft:post_effect")));
-    assert_eq!(to(2000, 4950), (Outcome::TooOld(2000), profile(2000, "minecraft:post_effect")));
+    assert_eq!(to(-1, 4950), (Outcome::Upgraded(-1), profile(4950, "minecraft:post_effect")));
 }
 
 /// Data that do not read at all are left as they are and count as converted, like in the game.
@@ -121,10 +116,10 @@ fn a_file_out_of_reach_only_changes_version() {
 fn the_oldest_versions_need_their_tables() {
     let context = Context::default();
     let expected = if crate::tables::tables().is_some() { Outcome::Upgraded(99) } else { Outcome::TooOld(99) };
-    assert_eq!(convert(FileKind::EntityChunk, &mut nbt("{}"), 99, 100, &context), expected);
-    assert_eq!(convert(FileKind::DebugProfile, &mut nbt("{}"), 99, 100, &context), Outcome::Upgraded(99));
+    assert_eq!(upgrade_to(FileKind::EntityChunk, &mut nbt("{}"), 99, 100, &context), expected);
+    assert_eq!(upgrade_to(FileKind::DebugProfile, &mut nbt("{}"), 99, 100, &context), Outcome::Upgraded(99));
     let mut options = nbt("{}");
-    assert_eq!(convert(FileKind::Options, &mut options, 99, 100, &context), Outcome::Upgraded(99));
+    assert_eq!(upgrade_to(FileKind::Options, &mut options, 99, 100, &context), Outcome::Upgraded(99));
     assert_eq!(options, nbt("{}"), "the options' version is their reader's to write");
 }
 

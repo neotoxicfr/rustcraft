@@ -59,6 +59,12 @@ impl App {
             surface: &surface,
             players: &lists.0,
             named: &lists.1,
+            living: &|uuid| {
+                let e = self.entities.map.values().find(|e| e.uuid == uuid && e.class != crate::entities::Kind::Other)?;
+                let s = e.size(&self.entities.dims);
+                let (eye, width, height) = (f64::from(s.eye), f64::from(s.w), f64::from(s.h));
+                Some(block_entities::LivingBody { pos: e.pos, eye, width, height })
+            },
             game_time: self.env.env.clocks.game_time,
             min_y: self.world.min_y,
         };
@@ -72,6 +78,7 @@ impl App {
             let water = particles::Options { state: geyser.water_blocks, ..opts };
             self.particles.spawn(particles::Kind::Geyser, &water, geyser.at, [0.0; 3]);
         }
+        self.launch_by_geysers();
         let sounds = std::mem::take(&mut self.block_entities.sounds);
         if let Some(a) = self.audio.get() {
             for (name, pos, volume, pitch) in sounds {
@@ -94,11 +101,19 @@ impl App {
             self.paused_tick();
             return;
         }
+        self.player.fast_lava = self.env.fast_lava();
+        // What this tick's clicks and mining aim at: taken before anything moves, where the last
+        // tick left the player and the entities.
+        let miss = crate::gaze::Aim { hit: crate::pick::Hit::Miss, feet: None };
+        let aimed = if self.positioned { self.aim() } else { miss };
         // Frozen world (`/tick freeze`): entities, textures, particles, weather and clocks stopped.
         let runs = self.exact.rate.begin_tick();
         self.chat.tick();
         if self.positioned {
             self.cooldowns.tick();
+        }
+        if let Some(r) = &self.renderer {
+            crate::commands::set_language(&r.gui.lang);
         }
         self.commands_tick();
         self.hud_extra.tick();
@@ -126,8 +141,7 @@ impl App {
         self.tick_audio();
         entity_render::set_game_time(self.env.env.clocks.game_time);
         // World thunderstorm: world with weather, thunder > 0.9.
-        let weather_ok = self.env.has_sky && !self.dimension.ends_with("the_end");
-        entity_render::set_thundering(weather_ok && self.env.env.weather.thunder() > 0.9);
+        entity_render::set_thundering(self.env.env.thundering());
         profiler::pop_push("entities");
         {
             let view =
@@ -150,6 +164,7 @@ impl App {
             // Projectiles, items, orbs, falling blocks, TNT: also simulated client-side between
             // two server resyncs (`projectile_sim.rs`, `entity_motion.rs`).
             let zones = entity_motion::shulker_peeks(&mut self.entities);
+            zones.iter().for_each(|lid| self.push_tracked_by_lid(lid));
             let pushable = self.positioned && self.env.game_mode != 3 && self.moves_freely();
             let colliders = entity_motion::colliders(&self.entities, None, None);
             let world = GridWorld {
@@ -206,6 +221,7 @@ impl App {
         // Mob effect swirls and sprint dust: in a frozen world, players and their mounts still tick.
         self.tick_mob_effect_particles(runs);
         self.sprint_particles(runs);
+        self.tick_crumbs(runs);
         // Block entities also stopped when the world is frozen.
         profiler::pop_push("blockEntities");
         if runs {
@@ -252,7 +268,7 @@ impl App {
         }
         self.bundle_sound();
         self.social_toast_tick();
-        self.tutorial_tick();
+        self.tutorial_tick(aimed.hit);
         // Animation of the blocks around the player (`block_anim.rs`), before the particles tick.
         profiler::pop_push("animateTick");
         if runs && self.positioned {
@@ -335,7 +351,7 @@ impl App {
             frozen: self.entities.me.as_ref().and_then(|e| e.meta_int(7)),
             in_portal: self.positioned
                 && self.env.game_mode != 3
-                && hud_more::in_portal(&self.data, |x, y, z| view.state(x, y, z), self.player.pos),
+                && hud_more::in_portal(&self.data, |x, y, z| view.state(x, y, z), &self.player.bounding_box()),
             // Keyboard-free test: RUSTCRAFT_JUMPTEST holds the mount jump charge.
             jump: (self.grabbed && self.binds.down(keys::JUMP))
                 || rc_data::env_flag!("RUSTCRAFT_JUMPTEST")
@@ -346,7 +362,7 @@ impl App {
             let _ = self.session.link.send_player_command_data(rc_client::link::action::START_RIDING_JUMP, power);
             self.riding.jump = Some(power);
         }
-        self.sun_angle = self.env.sun_angle();
+        (self.sun_angle, self.moon_phase) = (self.env.sun_angle(), self.env.moon_phase());
         let link = self.session.link.clone();
         if !self.positioned {
             self.tick_pistons();
@@ -373,7 +389,7 @@ impl App {
             }
         }
         // Clicks, mining, use and action keys (`interactions.md`), before the physics.
-        self.act_tick();
+        self.act_tick(aimed);
         let k = |i: usize| self.grabbed && self.binds.down(i);
         let input = Input {
             forward: k(keys::FORWARD),
@@ -427,8 +443,11 @@ impl App {
             let moved = std::array::from_fn(|i| self.player.pos[i] - self.prev_pos[i]);
             self.world_sounds.steps(a, &self.data, &self.phys, &world, &self.player, moved);
             self.world_sounds.tick_elytra(a, &self.player);
-            let landed = sig.landed_on.map(|(q, fall)| (world.state(q[0], q[1], q[2]).unwrap_or(0), fall));
-            self.world_sounds.landing_and_slides(a, &self.phys, landed, sig.honey_slides, self.player.pos);
+            if let Some((q, fall)) = sig.landed_on {
+                let landed = (world.state(q[0], q[1], q[2]).unwrap_or(0), fall);
+                self.world_sounds.landing(a, (&self.data, &self.phys), &world, &self.player, landed, input.shift);
+            }
+            self.world_sounds.slides(a, sig.honey_slides, self.player.pos);
         }
         // Block walked on without sneaking: its step effect runs on this client too.
         if let Some(under) = sig.stepped_on {

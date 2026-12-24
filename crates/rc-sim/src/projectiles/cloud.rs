@@ -8,9 +8,13 @@ use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::{AddEntity, Meta, Particle};
 
+use crate::common_fields::Kept;
+use crate::drops::Common;
 use crate::effects::Inst;
 use crate::mobs::mob::Ent;
+use crate::mobs::track::Observers;
 use crate::player::Stack;
+use crate::progress::pred::Who;
 use crate::server::Server;
 
 #[cfg(test)]
@@ -43,14 +47,25 @@ pub struct Cloud {
     pub victims: Vec<(i32, i32)>,
     pub waiting: bool,
     pub removed: bool,
-    pub seen: bool,
+    /// Clients holding it.
+    pub(crate) observers: Observers,
     /// Rank in the entity walk (`walk::next_rank`), stamped when it enters the list.
     pub rank: u64,
     sent_radius: f32,
     sent_waiting: bool,
+    /// Position and rotation its clients know: only a command changes them, and they go out with
+    /// the next change of its data.
+    sent_place: ([f64; 3], [f32; 2]),
     /// Velocity (explosion pushes; a cloud never moves), saved, and the last one sent.
     pub vel: [f64; 3],
     pub sent_vel: [f64; 3],
+    /// Common fields, kept as read: a cloud never falls, burns nor turns by itself.
+    pub rot: [f32; 2],
+    fall: f64,
+    fire: i32,
+    pub(crate) on_ground: bool,
+    common: Common,
+    pub(crate) kept: Kept,
 }
 
 impl Cloud {
@@ -77,16 +92,23 @@ impl Cloud {
             victims: Vec::new(),
             waiting: false,
             removed: false,
-            seen: false,
+            observers: Observers::default(),
             rank: 0,
             sent_radius: 3.0,
             sent_waiting: false,
+            sent_place: (pos, [0.0; 2]),
             vel: [0.0; 3],
             sent_vel: [0.0; 3],
+            rot: [0.0; 2],
+            fall: 0.0,
+            fire: 0,
+            on_ground: false,
+            common: Common::default(),
+            kept: Kept::default(),
         }
     }
 
-    fn set_radius(&mut self, r: f32) {
+    pub(crate) fn set_radius(&mut self, r: f32) {
         self.radius = r.clamp(0.0, 32.0);
     }
 
@@ -110,11 +132,22 @@ impl Cloud {
         (c as u32) | 0xFF00_0000
     }
 
-    pub fn to_nbt(&self) -> Nbt {
-        let mut f: Vec<(String, Nbt)> = vec![
-            ("id".into(), Nbt::String("minecraft:area_effect_cloud".into())),
-            ("Pos".into(), Nbt::List(self.pos.iter().map(|&v| Nbt::Double(v)).collect())),
-            ("Motion".into(), Nbt::List(self.vel.iter().map(|&v| Nbt::Double(v)).collect())),
+    /// The cloud's compound (`cooldown`: its portal delay, kept by the server).
+    pub fn to_nbt(&self, cooldown: i32) -> Nbt {
+        let mut f: Vec<(String, Nbt)> = vec![("id".into(), Nbt::String("minecraft:area_effect_cloud".into()))];
+        let part = crate::drops::Part {
+            pos: self.pos,
+            vel: self.vel,
+            rot: self.rot,
+            fall: self.fall,
+            fire: self.fire,
+            on_ground: self.on_ground,
+            common: self.common,
+            cooldown,
+            uuid: self.uuid,
+        };
+        crate::drops::write_common(&mut f, part, &self.kept);
+        f.extend([
             ("Age".into(), Nbt::Int(self.age)),
             ("Duration".into(), Nbt::Int(self.duration)),
             ("WaitTime".into(), Nbt::Int(self.wait_time)),
@@ -123,8 +156,7 @@ impl Cloud {
             ("RadiusOnUse".into(), Nbt::Float(self.radius_on_use)),
             ("RadiusPerTick".into(), Nbt::Float(self.radius_per_tick)),
             ("Radius".into(), Nbt::Float(self.radius)),
-            ("UUID".into(), super::save::uuid_nbt(self.uuid)),
-        ];
+        ]);
         if let Some(o) = self.owner {
             f.push(("Owner".into(), super::save::uuid_nbt(o)));
         }
@@ -146,16 +178,14 @@ impl Cloud {
     }
 
     pub fn from_nbt(id: i32, e: &Nbt) -> Cloud {
-        let pos = crate::nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-        let mut c = Cloud::new(id, pos);
+        let mut c = Cloud::new(id, crate::nbtio::entity_pos(e));
         c.vel = crate::nbtio::motion(e.get("Motion")).unwrap_or_default();
         c.sent_vel = c.vel;
+        c.rot = crate::nbtio::entity_rot(e);
+        (c.fire, c.on_ground, c.fall, c.common) = crate::drops::read_common(e);
+        c.kept = Kept::read(e);
         let i = |k: &str, d: i32| crate::nbtio::int(e, k).map_or(d, |v| v as i32);
-        let f = |k: &str, d: f32| match e.get(k) {
-            Some(Nbt::Float(v)) => *v,
-            Some(Nbt::Double(v)) => *v as f32,
-            _ => d,
-        };
+        let f = |k: &str, d: f32| crate::nbtio::float(e, k).unwrap_or(d);
         c.age = i("Age", 0);
         c.duration = i("Duration", -1);
         c.wait_time = i("WaitTime", 20);
@@ -180,45 +210,94 @@ impl Cloud {
                 Nbt::String(s) => s.clone(),
                 _ => p.get("type").and_then(Nbt::as_str)?.to_owned(),
             };
-            let power = match p.get("power") {
-                Some(Nbt::Float(v)) => *v,
-                Some(Nbt::Double(v)) => *v as f32,
-                _ => 1.0,
-            };
-            Some((ty, power))
+            Some((ty, crate::nbtio::float(p, "power").unwrap_or(1.0)))
         });
         c
     }
 }
 
 impl Server {
+    /// A cloud read from its compound (`/summon`, a chunk), added to the world.
+    pub(crate) fn cloud_load(&mut self, n: &Nbt) -> i32 {
+        let id = self.proj_new_id();
+        self.load_portal_cooldown(id, n);
+        let c = Cloud::from_nbt(id, n);
+        self.cloud_add(c);
+        id
+    }
+
+    /// The cloud of slot `i` read back from the compound of a `/data` change: its victims and what
+    /// its clients know stay, the values that changed are sent.
+    pub(crate) fn cloud_modified(&mut self, i: usize, n: &Nbt) {
+        let was = &self.proj.clouds[i];
+        let id = was.id;
+        self.load_portal_cooldown(id, n);
+        let was = &self.proj.clouds[i];
+        let c = Cloud {
+            uuid: was.uuid,
+            victims: was.victims.clone(),
+            waiting: was.waiting,
+            observers: was.observers,
+            rank: was.rank,
+            sent_waiting: was.sent_waiting,
+            sent_vel: was.sent_vel,
+            ..Cloud::from_nbt(id, n)
+        };
+        let mut values = c.kept.data_changes(&was.kept);
+        if c.kept.shared_flags(0) != was.kept.shared_flags(0) {
+            values.insert(0, (0, Meta::Byte(c.kept.shared_flags(0))));
+        }
+        if c.radius != was.sent_radius {
+            values.push((8, Meta::Float(c.radius)));
+        }
+        let particle = self.cloud_particle(&c);
+        if particle != self.cloud_particle(was) {
+            values.push((10, Meta::Particle(particle)));
+        }
+        let (place, on_ground, moved) = ((c.pos, c.rot), c.on_ground, (c.pos, c.rot) != was.sent_place);
+        self.proj.clouds[i] = Cloud { sent_place: place, ..c };
+        self.to_audience(crate::lan::Audience::of(self.proj.clouds[i].observers), || {
+            if moved {
+                self.announce_still_move(id, place.0, [0.0; 3], place.1, on_ground);
+            }
+            if !values.is_empty() {
+                let _ = self.send(Event::Entity(EntityEvent::Data { id, values }));
+            }
+        });
+    }
+
     pub(crate) fn cloud_add(&mut self, mut c: Cloud) {
         c.rank = crate::walk::next_rank();
-        self.cloud_pair(&mut c);
+        (c.sent_radius, c.sent_waiting, c.sent_vel) = (c.radius, c.waiting, c.vel);
+        c.sent_place = (c.pos, c.rot);
+        self.cloud_show(&mut c);
         self.proj.clouds.push(c);
     }
 
-    fn cloud_pair(&self, c: &mut Cloud) {
+    /// The clients that now see cloud `c` are given it, those that no longer do lose it.
+    pub(crate) fn cloud_show(&self, c: &mut Cloud) {
+        let at = (!c.removed).then(|| self.shown_with_riders(c.id, c.pos, 10));
+        c.observers = self.update_shown(c.observers, c.id, at, |s| s.cloud_pair(c));
+    }
+
+    fn cloud_pair(&self, c: &Cloud) {
         let add = AddEntity {
             id: c.id,
             uuid: c.uuid,
             kind: self.entity_kind_id("minecraft:area_effect_cloud"),
             pos: c.pos,
             velocity: crate::mobs::track::lp_quantize(c.vel),
-            pitch: 0.0,
-            yaw: 0.0,
+            pitch: c.rot[1],
+            yaw: c.rot[0],
             head_yaw: 0.0,
             data: 0,
         };
         let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
         let particle = self.cloud_particle(c);
         // Particle alone (serializer 16), not a list.
-        let values = vec![(8, Meta::Float(c.radius)), (9, Meta::Bool(c.waiting)), (10, Meta::Particle(particle))];
+        let mut values = c.kept.announced_data(c.kept.shared_flags(0));
+        values.extend([(8, Meta::Float(c.radius)), (9, Meta::Bool(c.waiting)), (10, Meta::Particle(particle))]);
         let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
-        c.seen = true;
-        c.sent_radius = c.radius;
-        c.sent_waiting = c.waiting;
-        c.sent_vel = c.vel;
     }
 
     fn cloud_particle(&self, c: &Cloud) -> Particle {
@@ -230,8 +309,26 @@ impl Server {
             .unwrap_or(0) as i32;
         match &c.custom_particle {
             // F15: dragon's breath (power).
-            Some((_, power)) => Particle { kind, color: 0, state: 0, item: -1, scale: *power, color2: 0, vib: None, trail: None },
-            None => Particle { kind, color: c.color(), state: 0, item: -1, scale: 1.0, color2: 0, vib: None, trail: None },
+            Some((_, power)) => Particle {
+                kind,
+                color: 0,
+                state: 0,
+                item: None,
+                scale: *power,
+                color2: 0,
+                vib: None,
+                trail: None,
+            },
+            None => Particle {
+                kind,
+                color: c.color(),
+                state: 0,
+                item: None,
+                scale: 1.0,
+                color2: 0,
+                vib: None,
+                trail: None,
+            },
         }
     }
 
@@ -277,9 +374,7 @@ impl Server {
         if self.meet(&mut c.rank, ticking, crate::walk::Fam::Cloud) != crate::walk::Meet::Tick {
             return;
         }
-        if !c.seen {
-            self.cloud_pair(c);
-        }
+        c.common.count_down();
         c.age += 1;
         self.cloud_tick(c);
         if c.removed {
@@ -295,7 +390,13 @@ impl Server {
             values.push((9, Meta::Bool(c.waiting)));
         }
         if !values.is_empty() {
-            let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
+            let moved = std::mem::replace(&mut c.sent_place, (c.pos, c.rot)) != (c.pos, c.rot);
+            self.to_audience(crate::lan::Audience::of(c.observers), || {
+                if moved {
+                    self.announce_still_move(c.id, c.pos, [0.0; 3], c.rot, c.on_ground);
+                }
+                let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
+            });
         }
     }
 
@@ -304,9 +405,11 @@ impl Server {
         if !self.proj.clouds.iter().any(|c| c.removed) {
             return;
         }
-        let gone: Vec<i32> = self.proj.clouds.iter().filter(|c| c.removed).map(|c| c.id).collect();
-        self.proj.clouds.retain(|c| !c.removed);
-        let _ = self.send(Event::Entity(EntityEvent::Remove(gone)));
+        let gone: Vec<Cloud> = self.proj.clouds.extract_if(.., |c| c.removed).collect();
+        for c in &gone {
+            self.entity_scores_removed(c.uuid);
+        }
+        self.tell_gone(&gone.iter().map(|c| (c.id, c.observers)).collect::<Vec<_>>());
     }
 
     fn cloud_tick(&mut self, c: &mut Cloud) {
@@ -370,13 +473,13 @@ impl Server {
             }
             c.victims.push((nid, t + c.reapplication));
             match victim {
-                CloudVictim::Living(e) => self.cloud_effects_on(e, &effects, by, c.pos),
+                CloudVictim::Living(e) => self.cloud_effects_on(e, &effects, by, c),
                 CloudVictim::OtherPlayer(id) => {
                     // On their side, the owner the author.
                     let author = self.author_of(c.owner);
                     let hit = self.on_other_player(id, author, |sv| {
                         let by = sv.cloud_owner(c);
-                        sv.cloud_effects_on(Ent::Player, &effects, by, c.pos);
+                        sv.cloud_effects_on(Ent::Player, &effects, by, c);
                     });
                     if let Some((_, report)) = hit {
                         self.credit_author(&report);
@@ -407,15 +510,15 @@ impl Server {
         if u == self.uuid { Some(Ent::Player) } else { self.mobs.get_uuid(u).map(|m| Ent::Mob(m.id)) }
     }
 
-    /// The cloud's effects on one living entity (`by`: its owner, `origin`: the cloud).
-    fn cloud_effects_on(&mut self, e: Ent, effects: &[Inst], by: Option<Ent>, origin: [f64; 3]) {
+    /// The effects of cloud `c` on one living entity (`by`: its owner).
+    fn cloud_effects_on(&mut self, e: Ent, effects: &[Inst], by: Option<Ent>, c: &Cloud) {
         for eff in effects {
             if crate::lootfn::instantaneous(&eff.id) {
                 // Indirect magic (source: the cloud, author: its owner): knockback from
                 // the cloud for any victim; difficulty and named author for the player.
-                self.instant_on(e, &eff.id, eff.amp, 0.5, Some(by), Some(origin));
+                self.instant_on(e, &eff.id, eff.amp, 0.5, Some(by), Some(c.pos));
             } else {
-                self.give_ent_effect(e, eff.clone(), 1.0);
+                self.give_ent_effect(e, eff.clone(), 1.0, Some(Who::Cloud(c)));
             }
         }
     }

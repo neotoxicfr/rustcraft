@@ -34,8 +34,8 @@ the order down, up, north, south, west, east.
   directions through which neighbors reached it) and the cumulative set of the directions
   followed from the camera.
 - For a node, each direction d in order:
-  1. the neighbor in direction d must exist (column received, height inside the world, section
-     within the view distance);
+  1. the neighbor in direction d must exist (height inside the world, section within the view
+     distance), its column received or not;
   2. we never go back towards the camera: d is refused if the opposite of d is in the node's
      cumulative set;
   3. if the node has arrival directions, one of them (taken from the node's side, so its
@@ -50,7 +50,9 @@ the order down, up, north, south, west, east.
      by the walk, otherwise d is refused;
   5. if the neighbor already has a node, we only add d to it as an arrival direction; otherwise
      we create its node (arrival direction d, cumulative set = that of the node plus d) and
-     queue it.
+     queue it. A section whose column is not received counts as reached for the lines of rule 4,
+     and that is all: it is neither drawn nor walked through. A hole in the received columns thus
+     does not hide the terrain far behind it.
 - The sections reached and not empty are drawn if their box is in the field of view.
 - Rule 4 is an approximation of the game: it can discard a few distant sections that are
   actually visible (bench: 252 pixels out of 1.44 M, at the bottom of the ocean seen through water).
@@ -84,21 +86,25 @@ the order down, up, north, south, west, east.
   - not depth-tested, so the section never hid them: glowing outlines, see-through labels and text
     displays, "always in front" debug traces;
   - fog-piercing, the section used to hide them and the game shows them through its fog: no fog
-    in their shader (world border wall, filled faces of the debug overlays), or a blend that adds
-    to the pixel (lightning, energy swirl of a charged creeper or of the wither's armour, death
-    rays of the dragon: fog colour added to fog colour is twice as bright) or multiplies it
-    (mining cracks). While one of them reaches as far as a hidden section can stand (the nearer
+    in their shader (world border wall, filled faces and points of the debug overlays), or a blend that adds
+    to the pixel (energy swirl of a charged creeper or of the wither's armour: fog colour added to
+    fog colour is twice as bright; lightning and death rays of the dragon, which the fog erases, are counted
+    too, by caution) or multiplies it (mining cracks). While one of them reaches as far as a hidden section can stand (the nearer
     end of the two fogs, rounded up like the reach), every section is drawn, under every switch.
     Measured from the eye: the energy swirl (twice the entity's box around its feet) and the
     cracks (their vertices, at most 32 blocks away); taken as infinitely far: the wall, the debug
-    faces, lightning and the dragon's rays. A crack under the crosshair or a wither fought at
-    close range in the Nether does not stop the cull.
+    faces and points, lightning, the dragon's rays and whatever the shaders of a pack draw in the world
+    (`resource-packs.md` § 6.3). A crack under the crosshair or a wither fought at close range in
+    the Nether does not stop the cull.
 - Improved transparency: a fog-coloured translucent fragment that a hidden section used to cover
   (it belongs to a farther section that is not hidden whole) enters the depth bounds and the
   wavelet transmittance of its pixel, which then weighs the nearer translucent fragments by a
   slightly different approximation. Every section is drawn under that option;
   `RUSTCRAFT_OPT_FOG_CULL_UNDER_IMPROVED_TRANSPARENCY=1` (off) lets the paths that are on cull
   there too, to be settled by screenshots.
+- Depth: the game writes that of the sections its fog hides, a section left out writes none. While
+  an effect of a resource pack reads the depth of the world (`resource-packs.md` § 6.1), every
+  section is drawn and the walk is not cut, under every switch.
 - Under a drawn sky the section stands as a fog-coloured patch in front of sky that is not
   fog-coloured, so two more paths stay off until a screenshot comparison settles them:
   `RUSTCRAFT_OPT_FOG_CULL_BELOW_SKY_RIM=1` leaves out the sections that stay under the slope where

@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
-use super::cloud::Cloud;
 use super::{PKind, Pickup, Proj};
 use crate::nbtio::{f64s, int, set};
 use crate::player::Stack;
@@ -35,25 +34,7 @@ fn flag(e: &Nbt, k: &str) -> bool {
 impl Server {
     /// NBT of a projectile (+ own fields).
     pub(crate) fn proj_to_nbt(&self, p: &Proj) -> Nbt {
-        let mut f: Vec<(String, Nbt)> = vec![
-            ("id".into(), Nbt::String(p.kind.name().into())),
-            ("Pos".into(), dbl(p.pos)),
-            ("Motion".into(), dbl(p.vel)),
-            ("Rotation".into(), Nbt::List(vec![Nbt::Float(p.yaw), Nbt::Float(p.pitch)])),
-            ("fall_distance".into(), Nbt::Double(0.0)),
-            ("Fire".into(), Nbt::Short(p.fire.clamp(-32768, 32767) as i16)),
-            ("Air".into(), Nbt::Short(300)),
-            ("OnGround".into(), byte(p.on_ground)),
-            ("Invulnerable".into(), byte(false)),
-            ("PortalCooldown".into(), Nbt::Int(self.portal_cooldown(p.id))),
-            ("UUID".into(), uuid_nbt(p.uuid)),
-        ];
-        if p.no_gravity {
-            f.push(("NoGravity".into(), byte(true)));
-        }
-        if p.silent {
-            f.push(("Silent".into(), byte(true)));
-        }
+        let mut f = self.proj_common_nbt(p, p.kind.name());
         if let Some(o) = p.owner {
             f.push(("Owner".into(), uuid_nbt(o)));
         }
@@ -101,6 +82,7 @@ impl Server {
                     b.save(&mut f);
                 }
             }
+            PKind::LlamaSpit => {}
             // F16: wither skull (no item, `dangerous` flag).
             PKind::WitherSkull => {
                 f.push(("acceleration_power".into(), Nbt::Double(p.accel)));
@@ -121,11 +103,98 @@ impl Server {
         Nbt::Compound(f)
     }
 
+    /// The fields every entity writes, for projectile `p` (a fishing bobber too) of type `ty`.
+    pub(crate) fn proj_common_nbt(&self, p: &Proj, ty: &str) -> Vec<(String, Nbt)> {
+        let mut f: Vec<(String, Nbt)> = vec![("id".into(), Nbt::String(ty.into()))];
+        let part = crate::drops::Part {
+            pos: p.pos,
+            vel: p.vel,
+            rot: [p.yaw, p.pitch],
+            fall: 0.0,
+            fire: p.fire.clamp(-32768, 32767),
+            on_ground: p.on_ground,
+            common: p.common,
+            cooldown: self.portal_cooldown(p.id),
+            uuid: p.uuid,
+        };
+        crate::drops::write_common(&mut f, part, &p.kept);
+        f
+    }
+
+    /// The projectile of slot `i` read back from the compound of a `/data` change: what the
+    /// compound carries is read again, the identifier, the UUID and the flight in progress stay;
+    /// the values that changed go out with its next tracking.
+    pub(crate) fn proj_modified(&mut self, i: usize, n: &Nbt) {
+        let was = self.proj.list[i].clone();
+        let before = was.own_tick.is_on().then(|| self.proj_to_nbt(&was));
+        let Some(mut p) = self.proj_reread(&was, n) else { return };
+        if let Some(before) = before {
+            p.own_tick.note(|c| c.rewritten(&before, n));
+        }
+        self.proj.list[i] = p;
+    }
+
+    /// Projectile `was` with what the compound `n` carries read again.
+    pub(super) fn proj_reread(&mut self, was: &Proj, n: &Nbt) -> Option<Proj> {
+        let mut compound = n.clone();
+        // `/data` works on the compound without its type.
+        set(&mut compound, "id", Nbt::String(was.kind.name().into()));
+        set(&mut compound, "UUID", uuid_nbt(was.uuid));
+        if f64s::<3>(n.get("Pos")).is_none() {
+            set(&mut compound, "Pos", dbl([0.0; 3]));
+        }
+        let read = self.proj_read(was.id, &compound)?;
+        let mut p = Proj {
+            id: was.id,
+            uuid: was.uuid,
+            removed: was.removed,
+            tick_count: was.tick_count,
+            rng: was.rng,
+            in_water: was.in_water,
+            first_tick: was.first_tick,
+            rank: was.rank,
+            horizontal_collision: was.horizontal_collision,
+            piston_deltas: was.piston_deltas,
+            sync_velocity: was.sync_velocity,
+            in_ground_time: was.in_ground_time,
+            pierced: was.pierced.clone(),
+            pierce_killed: was.pierce_killed.clone(),
+            no_physics: was.no_physics,
+            return_ticks: was.return_ticks,
+            last_deflected_by: was.last_deflected_by,
+            attached: was.attached,
+            eye_target: was.eye_target,
+            eye_survive: was.eye_survive,
+            ticket_timer: was.ticket_timer,
+            meta: was.meta.clone(),
+            kept: was.kept.clone(),
+            track: was.track.clone(),
+            own_tick: was.own_tick.clone(),
+            needs_sync: true,
+            ..read
+        };
+        let (values, kept) = (read.meta, read.kept);
+        for (index, value, _) in values {
+            p.set_meta(index, value);
+        }
+        p.set_kept(kept);
+        p.sync_arrow_flags();
+        Some(p)
+    }
+
     /// Projectile re-read (new network identifier).
     pub(crate) fn proj_from_nbt(&mut self, e: &Nbt) -> Option<Proj> {
-        let kind = PKind::from_name(e.get("id").and_then(Nbt::as_str)?)?;
-        let pos = f64s::<3>(e.get("Pos"))?;
+        PKind::from_name(e.get("id").and_then(Nbt::as_str)?)?;
+        f64s::<3>(e.get("Pos"))?;
         let id = self.proj_new_id();
+        self.proj_read(id, e)
+    }
+
+    /// Projectile `id` read from its compound.
+    fn proj_read(&mut self, id: i32, e: &Nbt) -> Option<Proj> {
+        let kind = PKind::from_name(e.get("id").and_then(Nbt::as_str)?)?;
+        f64s::<3>(e.get("Pos"))?;
+        let pos = crate::nbtio::entity_pos(e);
         self.load_portal_cooldown(id, e);
         let item_key = match kind {
             k if k.arrow_like() => "item",
@@ -139,23 +208,15 @@ impl Server {
         });
         let mut p = Proj::new(kind, id, pos, item);
         p.vel = crate::nbtio::motion(e.get("Motion")).unwrap_or_default();
-        if let Some(Nbt::List(r)) = e.get("Rotation")
-            && let [Nbt::Float(y), Nbt::Float(x)] = r.as_slice()
-        {
-            p.yaw = *y;
-            p.pitch = *x;
-        }
+        [p.yaw, p.pitch] = crate::nbtio::entity_rot(e);
         if let Some(u) = uuid_of(e.get("UUID")) {
             p.uuid = u;
         }
-        p.fire = int(e, "Fire").unwrap_or(0) as i32;
-        p.on_ground = flag(e, "OnGround");
-        p.no_gravity = flag(e, "NoGravity");
-        p.silent = flag(e, "Silent");
+        (p.fire, p.on_ground, _, p.common) = crate::drops::read_common(e);
+        p.set_kept(crate::common_fields::Kept::read(e));
         p.owner = uuid_of(e.get("Owner"));
         p.left_owner = flag(e, "LeftOwner");
         p.has_been_shot = flag(e, "HasBeenShot");
-        p.first_tick = false;
         if kind.arrow_like() {
             p.life = int(e, "life").unwrap_or(0) as i32;
             p.last_state = e.get("inBlockState").and_then(|s| self.states.state_of(&self.data, s));
@@ -183,12 +244,7 @@ impl Server {
             p.spectral_duration = int(e, "Duration").unwrap_or(200) as i32;
             p.dealt_damage = flag(e, "DealtDamage");
             if kind == PKind::Arrow {
-                let c = if crate::items::component(&p.item, "minecraft:potion_contents").is_some() {
-                    super::hits::potion_color(&p.item)
-                } else {
-                    -1
-                };
-                p.set_meta(11, Meta::Int(c));
+                p.set_meta(11, Meta::Int(super::hits::arrow_color(&p.item)));
             }
             if kind == PKind::Trident {
                 let ctx = super::ench::Ctx { this: Some("minecraft:trident"), ..Default::default() };
@@ -251,13 +307,14 @@ impl Server {
             self.life.drop_chunks.insert(*c);
             for (_, e) in mine {
                 if e.get("id").and_then(Nbt::as_str) == Some("minecraft:area_effect_cloud") {
-                    let id = self.proj_new_id();
-                    let cl = Cloud::from_nbt(id, &e);
-                    self.cloud_add(cl);
+                    let id = self.cloud_load(&e);
+                    self.passengers_to_read(id, crate::nbtio::list(e.get("Passengers")));
                 } else if let Some(p) = self.proj_from_nbt(&e)
                     && !self.pearl_already_here(&p)
                 {
+                    let id = p.id;
                     self.proj_add(p);
+                    self.passengers_to_read(id, crate::nbtio::list(e.get("Passengers")));
                 }
             }
         }
@@ -267,15 +324,15 @@ impl Server {
     /// guest, excluded: they go into that player's file, and leave the world with them).
     pub(crate) fn projectiles_into_chunks(&self, by_chunk: &mut BTreeMap<(i32, i32), Vec<Nbt>>) {
         for p in self.proj.list.iter().filter(|p| !p.removed) {
-            if self.player_pearl(p) {
+            if self.player_pearl(p) || self.rides.carried(p.id) {
                 continue;
             }
             let c = ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4);
-            by_chunk.entry(c).or_default().push(self.proj_to_nbt(p));
+            by_chunk.entry(c).or_default().push(self.with_passengers(p.id, self.proj_to_nbt(p)));
         }
-        for cl in self.proj.clouds.iter().filter(|c| !c.removed) {
+        for cl in self.proj.clouds.iter().filter(|c| !c.removed && !self.rides.carried(c.id)) {
             let c = ((cl.pos[0].floor() as i32) >> 4, (cl.pos[2].floor() as i32) >> 4);
-            by_chunk.entry(c).or_default().push(cl.to_nbt());
+            by_chunk.entry(c).or_default().push(self.with_passengers(cl.id, cl.to_nbt(self.portal_cooldown(cl.id))));
         }
     }
 
@@ -360,6 +417,7 @@ impl Server {
         // L9-TICK: its ticket is placed with it, applied before its first tick.
         let c = ((q.pos[0].floor() as i32) >> 4, (q.pos[2].floor() as i32) >> 4);
         self.proj.pearl_ticket(c, true);
+        self.generation_follows_tickets();
     }
 }
 

@@ -1,7 +1,8 @@
 //! One frame of the renderer: camera uniforms, the uploads of every layer, the passes in order (world,
-//! improved transparency, glowing outlines, screen effects, hand and interface, menu blur), submission
-//! and presentation.
+//! improved transparency, silhouettes of the glowing entities, hand, their outlines, screen effects,
+//! interface, menu blur), submission and presentation.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -18,7 +19,19 @@ use super::{
     CAM_GUI, CAM_HAND, CAM_TOTEM, CAM_WORLD, CameraUniform, DEPTH_CLEAR, DrawArgs, DrawIndexedArgs, DrawKey, FrameEnv,
     Renderer, VisSnapshot, WalkKey, WalkResult, lists, perspective,
 };
+use crate::entity_render::{Half, items_3d_lights, world_lights};
 use crate::gpu_time::Role;
+use crate::options::Options;
+use crate::pack_shaders::copies::FullScreen;
+use crate::pack_shaders::draws::{Draws, Layer, Phase};
+use crate::pack_shaders::entities::View;
+use crate::pack_shaders::gui::PackImages;
+use crate::pack_shaders::oit::StageImages;
+use crate::pack_shaders::pipelines::{self, Family, PackShaders};
+use crate::pack_shaders::post_chain::{DepthsRead, Drawn, GameImages, Moments};
+use crate::pack_shaders::terrain::Expander;
+use crate::pack_shaders::uniforms::{Block, FrameValues, time_for_effects};
+use crate::pack_shaders::{PackShaderSources, atlas, fx};
 use crate::perf_log::ListStage;
 use crate::present_watch::Stage;
 use crate::sky::SkyOrder;
@@ -31,6 +44,7 @@ impl Renderer {
             t.collect();
         }
         self.collect_world_icon();
+        self.screenshots.collect(&self.device);
         let frame = match self.surface.image_for_this_frame() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => {
                 if std::mem::take(&mut self.warned_surface) {
@@ -88,12 +102,15 @@ impl Renderer {
             let hand =
                 CameraUniform { view_proj: (perspective(self.view.hud_fov) * view_m).to_cols_array_2d(), ..uniform };
             self.cameras.set(CAM_HAND, bytemuck::bytes_of(&hand));
-            // Totem: same projection, without the view rotation (pose in the view frame), without fog.
+        }
+        // Totem and 3D crosshair: same projection, without the view rotation (pose in the view frame), without fog.
+        if self.view.hand || self.debug_lines.shows_crosshair() {
             let totem = uniform.overlay(perspective(self.view.hud_fov).to_cols_array_2d(), [0.0; 4]);
             self.cameras.set(CAM_TOTEM, bytemuck::bytes_of(&totem));
         }
         // Interface models: x to the right and y upwards in interface units (y = −row),
         // z towards the screen, (reversed) depth in [0.5, 1] (always in front of the hand), without fog.
+        let mut screen_projection = None;
         if self.gui.has_models() {
             // Same projected size as the 2D interface (unrounded, like the game).
             let (w, h) = (self.gui.proj[0].max(1.0), self.gui.proj[1].max(1.0));
@@ -103,6 +120,7 @@ impl Renderer {
                 glam::Vec4::new(0.0, 0.0, 0.001, 0.0),
                 glam::Vec4::new(-1.0, 1.0, 0.75, 1.0),
             );
+            screen_projection = Some(vp);
             let g = uniform.overlay(vp.to_cols_array_2d(), [0.0, 0.0, 1000.0, 0.0]);
             self.cameras.set(CAM_GUI, bytemuck::bytes_of(&g));
         }
@@ -111,19 +129,29 @@ impl Renderer {
         self.sky.prepare(&self.device, &self.queue, &mut self.up, sky_vp, &env.bodies, env.dome, eye);
         if let Some(p) = self.panorama.as_mut().filter(|_| self.show_panorama) {
             p.prepare(&self.queue, &mut self.up, (self.config.width, self.config.height));
+            self.gui.game_panorama_veil();
         }
         // Improved transparency: texts stored (solids or stages) as soon as the frame is uploaded.
-        let oit_on = self.improved_transparency && self.oit_ok;
+        let oit_on = self.improves_transparency();
         self.tags.oit = oit_on;
         self.text_displays.oit = oit_on;
         self.gui.upload(&self.device, &self.queue, &mut self.up);
+        let [entities_by_packs, items_by_packs] =
+            [Family::Entities, Family::Items].map(|family| self.drawn_by_packs(family));
         if let Some(e) = &mut self.entities {
+            e.hand_over(entities_by_packs, items_by_packs);
             e.upload(&self.device, &self.queue, &mut self.up);
         }
+        if let Some(icons) = &mut self.gui.items {
+            let with_entities = self.entities.is_some();
+            icons.hand_over([entities_by_packs && with_entities, items_by_packs && with_entities]);
+        }
         let gui = &self.gui;
-        self.tags.upload(&self.device, &self.queue, &mut self.up, gui.glyph_gen, || gui.glyph_view());
+        let through = crate::glyph_pool::through_walls(self.tags.seen(), self.text_displays.seen(), local);
+        self.tags.upload(&through, &self.device, &self.queue, &mut self.up, gui.glyph_gen, || gui.glyph_view());
         self.block_text.upload(&self.device, &self.queue, &mut self.up, gui.glyph_gen, || gui.glyph_view());
-        self.text_displays.upload(&self.device, &self.queue, &mut self.up, gui.glyph_gen, || gui.glyph_view());
+        let (device, queue) = (&self.device, &self.queue);
+        self.text_displays.upload(&through, device, queue, &mut self.up, gui.glyph_gen, || gui.glyph_view());
         if let Some(e) = &self.entities {
             self.block_fx.upload(&self.queue, &mut self.up, &e.blocks.fx);
         }
@@ -134,6 +162,119 @@ impl Renderer {
         self.debug_lines.upload(&self.device, &self.queue, &mut self.up, size, &self.gui);
         self.particles.upload(&self.device, &self.queue, &mut self.up);
         self.weather.upload(&self.device, &self.queue, &mut self.up);
+        // What the shaders and the effects of the packs read.
+        let nether = self.shade == rc_mesh::wire::SHADE_NETHER;
+        let directions = |lights: [[f32; 4]; 2]| lights.map(|[x, y, z, _]| [x, y, z]);
+        let fog = &env.fog;
+        let ([r, g, b, a], [sky_end, cloud_end]) = (fog.color, [fog.sky_end, fog.cloud_end]);
+        let (game_time, partial_tick) = time_for_effects(self.post_time, self.show_panorama);
+        let values = FrameValues {
+            camera: eye,
+            glint_strength: self.entities.as_ref().map_or(0.0, |e| e.glint.1),
+            game_time,
+            partial_tick,
+            size,
+            menu_blur: self.post_blur,
+            rgss: self.rgss,
+            lights: directions(world_lights(nether)),
+            fog: Some([
+                r, g, b, a, fog.env_start, fog.env_end, fog.render_start, fog.render_end, sky_end, cloud_end,
+            ]),
+        };
+        // Screen effects of the frame, outlines of the glowing entities and menu blur: what the packs have to say about
+        // them, and the depths their programs read.
+        let mut effects = std::mem::take(&mut self.post_effects);
+        let glow = self.shows_glow();
+        let blur_radius = self.gui.blur_radius();
+        let moments = Moments { outline: glow, menu: blur_radius.is_some(), transparency: oit_on.then_some(proj) };
+        let depths_read = match self.pack_effects.as_mut().filter(|_| self.can_capture) {
+            Some(packs) => {
+                let (device, queue, format) = (&self.device, &self.queue, self.config.format);
+                packs.prepare(device, queue, &mut self.up, format, &values, &mut effects, moments)
+            }
+            None => DepthsRead::default(),
+        };
+        // Improved transparency: targets and pipelines prepared as needed, targets freed otherwise;
+        // first the depth targets, with the usage the option and the effects of the packs need.
+        self.keep_depth_usage(oit_on || depths_read.world, depths_read.hand);
+        if oit_on {
+            self.prepare_oit(proj);
+        } else if let Some(o) = &mut self.oit {
+            o.release();
+        }
+        if let Some(packs) = &mut self.pack_shaders {
+            let stages = self.oit.as_ref().filter(|_| oit_on);
+            packs.begin(
+                &values,
+                stages.map(|oit| StageImages {
+                    bounds: oit.culled().clone(),
+                    coefficients: oit.coefficients().clone(),
+                }),
+            );
+            // The families drawn this way are recorded here, those of the world first: they are one batch.
+            packs.draws.set(Block::Projection(proj));
+            packs.record_sky(sky_view, env);
+            packs.record_light();
+            let seen = fx::View { rotation: sky_view, eye: local, fog: &env.fog };
+            packs.record_terrain(&seen, &self.lightmap);
+            packs.record_clouds((&self.device, &self.queue), &seen, &self.sky);
+            packs.record_border(&seen, &self.weather.wall);
+            packs.record_cracks(&seen, &self.cracks);
+            packs.record_leashes(&seen, &self.leash.verts, &self.lightmap);
+            packs.record_lines(&seen, &self.outline, &self.debug_lines, size.0);
+            packs.record_debug(&seen, &self.debug_lines);
+            packs.record_particles(&seen, &self.particles, &self.lightmap);
+            packs.record_weather(&seen, &self.weather, &self.lightmap);
+            if let Some(e) = &self.entities {
+                packs.record_lightning(&seen, e);
+                packs.record_portals(&seen, &e.blocks.fx);
+                packs.record_beams(&seen, &e.blocks.fx);
+            }
+            packs.record_crosshair(perspective(self.view.hud_fov), &self.debug_lines);
+            let world = View {
+                projection: proj,
+                rotation: sky_view,
+                eye: local,
+                fog: Some(&env.fog),
+                lights: directions(world_lights(self.shade == rc_mesh::wire::SHADE_NETHER)),
+                flat: false,
+                target: None,
+                scissor: None,
+            };
+            let hand = View { projection: perspective(self.view.hud_fov), ..world };
+            let light = packs.light_view(&self.lightmap);
+            let gui = &self.gui;
+            let texts = |packs: &mut _, hand, view: &View<'_>| gui.record_world_texts(packs, hand, view, &light);
+            if let Some(e) = self.entities.as_mut().filter(|_| entities_by_packs || items_by_packs) {
+                let still = View { rotation: glam::Mat4::IDENTITY, eye: glam::Vec3::ZERO, fog: None, ..hand };
+                let totem = View { lights: directions(items_3d_lights()), ..still };
+                let of_screens = directions(crate::special::entity_in_ui_lights());
+                let target = self.gui.size_of_models(&self.device);
+                let screen = View { lights: of_screens, flat: true, target, ..still };
+                let screens = screen_projection.map(|projection| View { projection, ..screen });
+                let views = [Some(world), self.view.hand.then_some(hand), self.view.hand.then_some(totem), screens];
+                let gpu = (&self.device, &self.queue);
+                e.record_for_packs(gpu, packs, &self.lightmap, views, |packs, part, view| {
+                    if part <= 1 {
+                        texts(packs, part == 1, view);
+                    }
+                });
+                if let Some(icons) = &mut self.gui.items {
+                    e.record_icons(gpu, packs, icons);
+                }
+            } else {
+                texts(packs, false, &world);
+                if self.view.hand {
+                    packs.draws.new_batch();
+                    texts(packs, true, &hand);
+                }
+            }
+            if let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama) {
+                p.record(packs, size);
+            }
+            self.gui.record_game_faces(packs, &values);
+            packs.draws.upload(&self.queue, &mut self.up);
+        }
         // Appearance fade: visibilities of the recent columns (0 → 1 over `fade_secs`), or
         // only births and ends of fade on the GPU (`RUSTCRAFT_OPT_FADEGPU`).
         match self.fade_ring.frame(frame_now, self.fade_secs) {
@@ -157,37 +298,35 @@ impl Renderer {
             self.meshing_view_rev += 1;
         }
         self.meshing_view = Some(meshing_view);
-        // Improved transparency: targets and pipelines prepared as needed, targets freed otherwise;
-        // first the depth target, with the usage the option needs.
-        self.keep_depth_usage(oit_on);
-        if oit_on {
-            self.prepare_oit(proj);
-        } else if let Some(o) = &mut self.oit {
-            o.release();
-        }
         // Work targets of the menu blur and of the image effects: freed once idle for a few seconds.
         self.blur.release_idle_targets(frame_now);
         self.post_fx.release_idle_targets(frame_now);
         // Storage of the next frame's objects (solids or stages).
+        let lightning_by_packs = self.drawn_by_packs(Family::Lightning);
         if let Some(e) = &mut self.entities {
             e.oit = oit_on;
+            e.lightning_by_packs = lightning_by_packs;
         }
 
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         if let Some(t) = &mut self.timer {
             t.begin(&mut enc);
         }
+        if let Some(packs) = &mut self.pack_shaders {
+            packs.encode_light(&mut enc, &self.lightmap, self.lightmap_colors.as_ref());
+        }
         // Last pass of the frame: that of the interface after the blur if there is one.
-        let blur_radius = self.gui.blur_radius();
         let last_pass = blur_radius.is_none();
-        self.gui.encode_items(&self.queue, &mut self.up, &mut enc, self.timer.as_ref());
-        // Screen effects of the frame, and the pass that draws the hand and the interface.
-        let mut effects = std::mem::take(&mut self.post_effects);
+        let packs = self.pack_shaders.as_ref();
+        self.gui.encode_items(&self.queue, &mut self.up, &mut enc, self.timer.as_ref(), packs);
+        self.gui.encode_asides(&mut enc, self.pack_draws_lists(), |pass| self.draw_models_of_screens(pass));
+        // The pass that draws the hand and the interface.
         let post = !effects.is_empty() && self.can_capture;
-        let glow = self.entities.as_ref().is_some_and(|e| e.has_glow());
         // A world icon is copied between the hand and the interface: their own passes then.
-        let world_icon = self.world_icon_request.take();
-        let hand_pass = if world_icon.is_some() {
+        let mut world_icon = self.world_icon_request.take();
+        let world_icon_copied = world_icon.is_some();
+        // The shaders of the packs read the depth they draw at: the whole range for the world, then for the hand.
+        let hand_pass = if world_icon_copied || self.pack_shaders.as_ref().is_some_and(PackShaders::draw_on_the_frame) {
             HandPass::Own
         } else {
             HandPass::of_frame(PassMerges::from_switches(), oit_on, glow, post)
@@ -217,7 +356,7 @@ impl Renderer {
                     view: &self.depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(DEPTH_CLEAR),
-                        store: self.depth_paths.world_pass_store(oit_on),
+                        store: self.depth_paths.store(oit_on || depths_read.world),
                     }),
                     stencil_ops: None,
                 }),
@@ -235,7 +374,8 @@ impl Renderer {
                 world_viewport.set(&mut pass);
             }
             let sky = WorldSky { parts: SkyParts::of_frame(env), world_viewport };
-            let sky_after_opaque = self.sky.order() == SkyOrder::AfterOpaque;
+            // The shaders of the packs draw the sky without testing the depth, like the game: before everything.
+            let sky_after_opaque = self.sky.order() == SkyOrder::AfterOpaque && !self.drawn_by_packs(Family::Sky);
             if !sky_after_opaque {
                 self.draw_sky(&mut pass, sky);
             }
@@ -255,6 +395,7 @@ impl Renderer {
             let frame_draws = fog_cull::FrameDraws {
                 farthest_fog_piercing_draw: self.farthest_fog_piercing_draw(local),
                 improved_transparency: oit_on,
+                depth_read: depths_read.world,
             };
             let fog_reach =
                 if self.fog_cull_suspended { None } else { fog_cull::FogReach::of_frame(env, frame_draws, fog_paths) };
@@ -288,6 +429,7 @@ impl Renderer {
                 self.graph_args = Some(inputs);
                 self.walk_launches += 1;
                 let launch = self.walk_launches;
+                self.visible_set_age.launched(key);
                 let job = move || walk_task(graph, &snapshot, &inputs, launch);
                 if self.reached.is_empty() || widen_now {
                     self.apply_walk(job());
@@ -299,6 +441,9 @@ impl Renderer {
                 }
             }
             crate::perf_log::list_stage(ListStage::WalkLaunch, t_walk.elapsed());
+            if crate::perf_log::on() {
+                crate::display_delay::report_visible_set(self.visible_set_age.drawn(&key, frame_now));
+            }
             // Sections reached as a set, for the entity visibility test.
             let t_set = Instant::now();
             if self.reached_set.0 != self.reached_gen {
@@ -341,6 +486,11 @@ impl Renderer {
                 (self.drawn_cache, self.draw_key) = (d, Some(draw_key));
             }
             drawn = self.drawn_cache;
+            if let Some(terrain) = self.pack_shaders.as_mut().and_then(|packs| packs.terrain.as_mut()) {
+                let (ring, seconds) = (&self.fade_ring, self.fade_secs);
+                let gone_by = |column| ring.visibility(column, seconds).unwrap_or(0.0);
+                terrain.send_sections((&self.queue, &mut self.up), lists_changed, ring.fades(), gone_by);
+            }
             self.count_terrain_draws();
             // Sky after the opaque terrain: drawn by the loop with the features, at the head of the
             // translucent layer, or here when the loop did not reach that layer.
@@ -356,24 +506,27 @@ impl Renderer {
                 }
                 // Translucent particles after the translucent terrain.
                 pass.set_bind_group(0, &self.bind, &[]);
-                self.particles.draw_translucent(&mut pass);
-                self.cracks.draw(&mut pass, true);
-                self.outline.draw(&mut pass, true);
-                // Debug: "always in front" traces (cube of the current section).
-                self.debug_lines.draw(&mut pass, crate::debug_render::Layer::Front);
-                // "See-through" labels after the translucent (and the outlines).
-                self.tags.draw_see_through(&mut pass);
-                self.text_displays.draw_see_through(&mut pass);
-                // Clouds after the translucent terrain, then the interface.
-                self.sky.draw_clouds(&mut pass);
+                if !self.pack_draws(Family::Particles, Layer::Translucent, &mut pass) {
+                    self.particles.draw_translucent(&mut pass);
+                }
+                if !self.pack_draws(Family::Lines, Layer::Translucent, &mut pass) {
+                    self.outline.draw(&mut pass, true);
+                }
+                // Clouds after the translucent terrain.
+                if !self.pack_draws(Family::Clouds, Layer::Translucent, &mut pass) {
+                    self.sky.draw_clouds(&mut pass);
+                }
                 // Weather after the clouds (`sky.md` § 1).
                 pass.set_bind_group(0, &self.bind, &[]);
-                self.weather.draw(&mut pass);
-                self.weather.wall.draw(&mut pass);
-                // Panorama of the out-of-world screens: covers everything, under the interface.
-                if let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama) {
-                    p.draw(&mut pass);
+                if !self.pack_draws(Family::Weather, Layer::Translucent, &mut pass) {
+                    self.weather.draw(&mut pass);
                 }
+                if !self.pack_draws(Family::WorldBorder, Layer::Translucent, &mut pass) {
+                    self.weather.wall.draw(&mut pass);
+                }
+                self.draw_over_the_world(&mut pass, depths_read.world);
+                // Panorama of the out-of-world screens: covers everything, under the interface.
+                self.draw_panorama(&mut pass);
             }
             // Pipeline statistics of the world alone: closed before the hand.
             if let Some(t) = &self.timer {
@@ -387,9 +540,10 @@ impl Renderer {
         }
         if oit_on {
             self.draw_oit(&mut enc, &view);
-            // After the composition: see-through labels, then "always in front" traces. None of
-            // them tests or writes the depth, so a pass that also holds the hand clears it (the hand
-            // is in front of everything) instead of loading it.
+            // After the composition: see-through labels, then "always in front" traces. None of them
+            // tests the depth, and they only write it for an effect that reads it: the hand then has a pass
+            // of its own. One that also holds the hand clears it (the hand is in front of everything)
+            // instead of loading it.
             let holds_hand = hand_pass == HandPass::InAfterTransparencyPass;
             let (label, role) = match (holds_hand, last_pass) {
                 (true, true) => ("after transparency, hand and interface", Role::Last),
@@ -397,22 +551,20 @@ impl Renderer {
                 (false, _) => ("after transparency", Role::Inner),
             };
             let load = if holds_hand { wgpu::LoadOp::Clear(DEPTH_CLEAR) } else { wgpu::LoadOp::Load };
-            let depth = wgpu::Operations { load, store: self.depth_paths.after_transparency_store() };
+            let depth = wgpu::Operations { load, store: self.depth_paths.store(depths_read.world) };
             let mut pass = self.begin_frame_pass(&mut enc, &view, label, depth, role);
             pass.set_bind_group(0, &self.bind, &[]);
-            self.draw_after_oit(&mut pass);
-            if let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama) {
-                p.draw(&mut pass);
-            }
+            self.draw_over_the_world(&mut pass, depths_read.world);
+            self.draw_panorama(&mut pass);
             if holds_hand {
                 self.encode_hand_and_interface(&mut pass, post);
             }
         }
-        // Outline of the glowing entities: coloured silhouettes, edge and blur, then blend over
-        // the world image (visible through blocks), before the hand and the interface.
-        if let Some(e) = self.entities.as_ref().filter(|e| e.has_glow()) {
+        // Outline of the glowing entities (visible through blocks): coloured silhouettes, edge and blur, or what the packs
+        // put in their place. Laid over the image after the hand (`encode_outline`).
+        if let Some(e) = self.entities.as_ref().filter(|_| glow) {
             self.entity_outline.ensure(&self.device, (self.config.width, self.config.height));
-            if let Some(target) = self.entity_outline.silhouettes() {
+            if let Some((target, outline)) = self.entity_outline.targets() {
                 {
                     let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: Some("glowing entity silhouettes"),
@@ -429,26 +581,55 @@ impl Renderer {
                         ..Default::default()
                     });
                     pass.set_bind_group(0, &self.bind, &[]);
-                    e.draw_glow(&mut pass);
+                    if !self.pack_draws(Family::Entities, Layer::Silhouettes, &mut pass) {
+                        e.draw_glow(&mut pass);
+                    }
                 }
-                self.entity_outline.process(&mut enc, self.timer.as_ref());
-                self.entity_outline.composite(&mut enc, &view, self.timer.as_ref());
+                let images = GameImages { depth: Some(&self.depth), hand_depth: None, outline: Some((target, outline)) };
+                let (device, queue, up, timer) = (&self.device, &self.queue, &mut self.up, self.timer.as_ref());
+                let drawn = self.pack_effects.as_mut().map_or(Drawn::Ours, |packs| {
+                    packs.outline(device, queue, up, &mut enc, (&frame.texture, &view), &values, images, timer)
+                });
+                if drawn == Drawn::Ours {
+                    self.entity_outline.process(&mut enc, timer);
+                }
+                self.entity_outline.show(drawn == Drawn::Nobody);
             }
         }
-        // Screen effects (`miscellaneous.md` § 6.2): after the world and the hand, before the
-        // screen overlays and the interface; the hand then has its own pass.
+        // Screen effects (`miscellaneous.md` § 6.2): after the world, the hand and everything drawn over it
+        // (fire, water, totem, 3D crosshair), then the glowing outlines, before the interface; the hand then has its own
+        // pass, and its own depth if an effect reads the one of the frame. The world icon is taken before the outlines.
         let cleared_depth = wgpu::Operations { load: wgpu::LoadOp::Clear(DEPTH_CLEAR), store: wgpu::StoreOp::Discard };
         if post {
-            if self.view.hand
-                && let Some(e) = &self.entities
+            let kept_depth = wgpu::Operations { load: wgpu::LoadOp::Clear(DEPTH_CLEAR), store: wgpu::StoreOp::Store };
             {
-                let mut pass = self.begin_frame_pass(&mut enc, &view, "main", cleared_depth, Role::Inner);
-                pass.set_bind_group(0, &self.hand_bind, &[]);
-                e.draw_hand(&mut pass);
-                // Names of the held map's decorations, same camera.
-                self.text_displays.draw_hand(&mut pass);
+                let (target, depth) = match &self.hand_depth {
+                    Some(apart) => (apart, kept_depth),
+                    None => (&self.depth, cleared_depth),
+                };
+                let mut pass = self.begin_pass_with_depth(&mut enc, &view, target, "main", depth, Role::Inner);
+                self.encode_hand_and_screen_effects(&mut pass);
             }
+            if let Some(file) = world_icon.take() {
+                self.encode_world_icon_copy(&mut enc, &frame.texture, file);
+            }
+            if glow {
+                // The outlines have no use for the depth: left as it is.
+                let depth = wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store };
+                let mut pass = self.begin_frame_pass(&mut enc, &view, "entity outline", depth, Role::Inner);
+                self.encode_outline(&mut pass);
+            }
+            let hand_depth = self.hand_depth.as_ref();
+            // The depth of the hand over the world's: a program of the packs writes it there, or ours reads both.
+            let laid = self.pack_effects.as_ref().zip(hand_depth).is_some_and(|(packs, hand)| {
+                packs.copies.lay_hand_depth(&self.device, &mut enc, hand, &self.depth)
+            });
+            let images =
+                GameImages { depth: Some(&self.depth), hand_depth: hand_depth.filter(|_| !laid), outline: None };
             let blur = &mut self.blur;
+            let totem = self.entities.as_ref().is_some_and(|e| e.totem_drawn());
+            let lights = if totem { directions(items_3d_lights()) } else { values.lights };
+            let values = FrameValues { lights, fog: None, ..values };
             self.post_fx.run(
                 &self.device,
                 &self.queue,
@@ -459,13 +640,18 @@ impl Renderer {
                 &effects,
                 blur,
                 self.post_blur,
+                self.pack_effects.as_mut().map(|packs| (packs, &values, images)),
                 self.timer.as_ref(),
             );
         }
-        // Consumed: the emptied list goes back for the next frame.
+        // Consumed: kept for F3 (nothing was applied without `post`), the list of the frame before
+        // goes back emptied for the next one.
+        if !post {
+            effects.clear();
+        }
+        std::mem::swap(&mut effects, &mut self.applied_effects);
         effects.clear();
         self.post_effects = effects;
-        let world_icon_copied = world_icon.is_some();
         if hand_pass == HandPass::Own {
             // First-person hand (`hand-camera.md` § 1.2): depth cleared (the hand is
             // always in front of the world), own projection; then the interface.
@@ -475,19 +661,25 @@ impl Renderer {
                     let mut pass = self.begin_frame_pass(&mut enc, &view, "hand and interface", cleared_depth, role);
                     self.encode_hand_and_interface(&mut pass, post);
                 }
-                Some(file) => self.encode_hand_icon_and_interface(&mut enc, &view, &frame.texture, file, post, role),
+                Some(file) => self.encode_hand_icon_and_interface(&mut enc, &view, &frame.texture, file, role),
             }
         }
         // Menu background: blur of everything that precedes, then the rest of the interface (depth cleared).
         if let Some(radius) = blur_radius {
             // No image copy possible: interface without blur.
             if self.can_capture {
-                let timer = self.timer.as_ref();
-                self.blur.run(&self.device, &self.queue, &mut self.up, &mut enc, &frame.texture, &view, radius, timer);
+                let (device, queue, up, timer) = (&self.device, &self.queue, &mut self.up, self.timer.as_ref());
+                let values = FrameValues { lights: directions(items_3d_lights()), fog: None, ..values };
+                let drawn = self.pack_effects.as_mut().map_or(Drawn::Ours, |packs| {
+                    packs.menu_blur(device, queue, up, &mut enc, (&frame.texture, &view), &values, timer)
+                });
+                if drawn == Drawn::Ours {
+                    self.blur.run(device, queue, up, &mut enc, &frame.texture, &view, radius, timer);
+                }
             }
             let mut pass =
                 self.begin_frame_pass(&mut enc, &view, "interface after the blur", cleared_depth, Role::Last);
-            self.gui.draw_blur_part(&mut pass, true, |_| {});
+            self.gui.draw_among_faces(&mut pass, true, self.pack_draws_lists(), |_| {}, |_| {});
         }
         self.drawn = drawn;
         // End of the measurement; the capture copy that follows is not part of it (intended).
@@ -513,8 +705,8 @@ impl Renderer {
             // Watched as a GPU wait: the poll also frees the finished work's resources, a spike suspect.
             let _ = crate::present_watch::during(Stage::GpuWait, || self.device.poll(wgpu::PollType::Poll));
         }
-        if let Some(pending) = readback {
-            self.capture_readback(pending);
+        for (to, copy) in readback {
+            self.deliver_capture(to, copy);
         }
         self.window.pre_present_notify();
         let acquire_next = rc_data::opt_switch!("RUSTCRAFT_OPT_ACQUIRE_BEFORE_INPUT");
@@ -522,11 +714,174 @@ impl Renderer {
         true
     }
 
+    /// Puts the shaders of the packs on the card, if they replace something that is drawn their way, with the images they
+    /// read. Gives the programs of the packs that it does not draw with.
+    pub fn load_pack_shaders(
+        &mut self,
+        shaders: Option<&PackShaderSources>,
+        images: Option<PackImages>,
+        assets: &rc_assets::Assets,
+        tables: &Arc<rc_mesh::blocks::Tables>,
+    ) -> BTreeSet<String> {
+        let made = shaders.map(|s| PackShaders::new(&self.device, s, self.config.format, pipelines::DRAWN));
+        let (mut packs, mut left_out) = made.unwrap_or_default();
+        let PackImages { atlases, settings, alone } = images.unwrap_or_default();
+        if let (Some(packs), Some(shaders)) = (&mut packs, shaders) {
+            let card = (&self.device, &self.queue);
+            left_out.extend(packs.load_atlases(card, &shaders.replaced, atlases, settings));
+            packs.load_images(card, assets);
+            packs.load_terrain(&self.device, tables);
+        }
+        self.pack_shaders = packs.filter(|packs| !packs.families.is_empty());
+        self.packs_draw_stages = self.pack_shaders.as_ref().is_some_and(PackShaders::draw_stages);
+        let drawn = |family| self.pack_shaders.as_ref().is_some_and(|packs| packs.families.contains_key(&family));
+        let given = [Family::Interface, Family::InterfaceText, Family::Portals, Family::WorldText].map(drawn);
+        let atlases = self.pack_shaders.as_ref().and_then(|packs| packs.atlases.as_ref());
+        self.gui.give_to_packs(&self.queue, &alone, atlases, given);
+        left_out
+    }
+
+    fn atlas_settings(&self, options: &Options) -> rc_pack_shaders::AtlasSettings {
+        atlas::settings(options, self.device.limits().max_texture_dimension_2d)
+    }
+
+    /// One more tick for the animated images of the atlases that the shaders of the packs read, if there are any.
+    pub fn animate_pack_atlases(&mut self) {
+        if let Some(packs) = &mut self.pack_shaders {
+            packs.tick(&self.device, &self.queue);
+        }
+    }
+
+    /// Makes these atlases again if the player changed what they are made with. `true`: the terrain was written out for
+    /// the ones before, it has to be meshed again.
+    pub fn follow_atlas_options(&mut self, assets: &rc_assets::Assets, options: &Options) -> bool {
+        if self.pack_shaders.is_none() {
+            return false;
+        }
+        let settings = self.atlas_settings(options);
+        let Some(PackShaders { atlases: Some(atlases), terrain, .. }) = &mut self.pack_shaders else { return false };
+        match atlases.follow((&self.device, &self.queue), assets, settings) {
+            Ok(true) => {
+                self.gui.follow_atlases(atlases);
+                terrain.as_mut().is_some_and(|terrain| terrain.follow(atlases))
+            }
+            Ok(false) => false,
+            Err(why) => {
+                eprintln!("atlases for the shaders of packs: left as they are: {why}");
+                false
+            }
+        }
+    }
+
+    /// What writes the meshes out for the shaders of the packs, if they draw the terrain.
+    pub fn expander(&self) -> Option<Arc<Expander>> {
+        Some(self.pack_shaders.as_ref()?.terrain.as_ref()?.expander.clone())
+    }
+
+    /// Light levels of a tick, 16 × 16 RGBA8 (row = sky level), and what they were computed from.
+    pub fn set_lightmap(&mut self, input: rc_env::LightmapInput, rgba: &[u8]) {
+        if self.pack_shaders.as_mut().is_some_and(|packs| packs.takes_light(input)) {
+            return;
+        }
+        self.queue.write_texture(
+            self.lightmap.as_image_copy(),
+            rgba,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(64), rows_per_image: Some(16) },
+            self.lightmap.size(),
+        );
+        if let Some(colors) = &self.lightmap_colors {
+            self.queue.write_buffer(colors, 0, rgba);
+        }
+    }
+
+    fn improves_transparency(&self) -> bool {
+        self.improved_transparency && self.oit_ok
+    }
+
+    /// Draws this part of `family` with the shaders of the packs; `false`, and nothing done, if our own draw it. Leaves
+    /// the camera of the world in group 0. [`Layer::Blended`] comes with [`Layer::Solid`].
+    pub(super) fn pack_draws(&self, family: Family, layer: Layer, pass: &mut wgpu::RenderPass<'_>) -> bool {
+        let drawn = self.drawn_by_packs(family);
+        if let Some(packs) = self.pack_shaders.as_ref().filter(|_| drawn) {
+            packs.draws.replay(family, layer, pass);
+            if layer == Layer::Solid {
+                packs.draws.replay(family, Layer::Blended, pass);
+            }
+            pass.set_bind_group(0, &self.bind, &[]);
+        }
+        drawn
+    }
+
+    /// The texts of the debug displays that nothing hides. The game has emptied the depth before them: they are put in
+    /// front of all that it holds.
+    pub(super) fn packs_draw_front_texts(&self, pass: &mut wgpu::RenderPass<'_>) -> bool {
+        if !self.drawn_by_packs(Family::WorldText) {
+            return false;
+        }
+        let whole = PassViewport::full((self.config.width, self.config.height));
+        whole.with_depth(1.0, 1.0).set(pass);
+        self.pack_draws(Family::WorldText, Layer::OnTop, pass);
+        whole.set(pass);
+        true
+    }
+
+    /// Starts the texts of the world of a frame, before anything lays one out: the shaders of the packs or our own draw
+    /// them all.
+    pub fn begin_world_texts(&mut self) {
+        self.gui.begin_world_texts(self.drawn_by_packs(Family::WorldText));
+    }
+
+    fn pack_draws_lists(&self) -> Option<&Draws> {
+        self.pack_shaders.as_ref().map(|packs| &packs.draws)
+    }
+
+    /// Same for the traces always in front. The programs of the packs test the depth, as in the game, which has emptied
+    /// it by then: here they are put in front of everything, and one trace over another by their order.
+    pub(super) fn packs_draw_front_lines(&self, pass: &mut wgpu::RenderPass<'_>) -> bool {
+        if !self.drawn_by_packs(Family::Lines) {
+            return false;
+        }
+        // The hand has its own pass then: this one has the whole range of depths.
+        let whole = PassViewport::full((self.config.width, self.config.height));
+        whole.with_depth(1.0, 1.0).set(pass);
+        self.pack_draws(Family::Lines, Layer::Front, pass);
+        whole.set(pass);
+        true
+    }
+
+    fn drawn_by_packs(&self, family: Family) -> bool {
+        self.pack_shaders.as_ref().is_some_and(|packs| packs.family(family).is_some())
+    }
+
+    fn draw_panorama(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama) else { return };
+        if !self.pack_draws(Family::Panorama, Layer::Front, pass) {
+            p.draw_cube(pass);
+        }
+        // Otherwise it is the first thing of the interface.
+        if !self.gui.records_game_faces() {
+            p.draw_veil(pass);
+        }
+    }
+
     /// Pass over the frame image as drawn so far and the depth target (`depth`), timed as `label`.
     fn begin_frame_pass<'e>(
         &self,
         enc: &'e mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
+        label: &'static str,
+        depth: wgpu::Operations<f32>,
+        role: Role,
+    ) -> wgpu::RenderPass<'e> {
+        self.begin_pass_with_depth(enc, view, &self.depth, label, depth, role)
+    }
+
+    /// The same with another depth target.
+    fn begin_pass_with_depth<'e>(
+        &self,
+        enc: &'e mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        depth_target: &wgpu::TextureView,
         label: &'static str,
         depth: wgpu::Operations<f32>,
         role: Role,
@@ -540,7 +895,7 @@ impl Renderer {
                 ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &self.depth,
+                view: depth_target,
                 depth_ops: Some(depth),
                 stencil_ops: None,
             }),
@@ -551,15 +906,38 @@ impl Renderer {
 
     /// First-person hand (`hand-camera.md` § 1.2) with its own projection, unless the screen effects
     /// (`post`) drew it before them; screen effects and camera overlays, totem animation, 3D
-    /// crosshair, then the interface. The depth holds nothing of the world in front of them:
+    /// crosshair, glowing outlines, then the interface. The depth holds nothing of the world in front of them:
     /// cleared, or the world kept in its own share behind theirs ([`HandPass::InWorldPass`]).
     fn encode_hand_and_interface(&self, pass: &mut wgpu::RenderPass<'_>, post: bool) {
-        self.encode_hand_and_screen_effects(pass, post);
+        if !post {
+            self.encode_hand_and_screen_effects(pass);
+            self.encode_outline(pass);
+        }
         self.encode_interface(pass);
     }
 
+    /// Glowing entities in the world shown. The panorama covers the world, and out of a world the entities of the last
+    /// one are still there.
+    fn shows_glow(&self) -> bool {
+        !self.show_panorama && self.entities.as_ref().is_some_and(|e| e.has_glow())
+    }
+
+    /// Outlines of the glowing entities laid over the frame, by our program or by the one of the packs.
+    fn encode_outline(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if !self.shows_glow() {
+            return;
+        }
+        let of_a_pack = self.pack_effects.as_ref().zip(self.entity_outline.shown()).is_some_and(|(packs, image)| {
+            packs.copies.draw(FullScreen::Outline, &self.device, pass, image)
+        });
+        if !of_a_pack {
+            self.entity_outline.composite(pass);
+        }
+    }
+
     /// The frame of a world icon: [`Self::encode_hand_and_interface`] cut in two passes around the
-    /// copy of the image, which the game takes after the world and the hand, before the interface.
+    /// copy of the image, which the game takes after the world and the hand, before the glowing outlines
+    /// and the interface.
     /// The depth the hand leaves is kept for the interface (its models test it as in one pass).
     fn encode_hand_icon_and_interface(
         &mut self,
@@ -567,31 +945,36 @@ impl Renderer {
         view: &wgpu::TextureView,
         frame_texture: &wgpu::Texture,
         file: std::path::PathBuf,
-        post: bool,
         role: Role,
     ) {
         let kept_depth = wgpu::Operations { load: wgpu::LoadOp::Clear(DEPTH_CLEAR), store: wgpu::StoreOp::Store };
         {
             let mut pass = self.begin_frame_pass(enc, view, "hand", kept_depth, Role::Inner);
-            self.encode_hand_and_screen_effects(&mut pass, post);
+            self.encode_hand_and_screen_effects(&mut pass);
         }
         self.encode_world_icon_copy(enc, frame_texture, file);
         let loaded_depth = wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard };
         let mut pass = self.begin_frame_pass(enc, view, "interface", loaded_depth, role);
+        self.encode_outline(&mut pass);
         self.encode_interface(&mut pass);
     }
 
     /// The part of [`Self::encode_hand_and_interface`] the world image holds: hand, screen effects,
-    /// totem animation, 3D crosshair.
-    fn encode_hand_and_screen_effects(&self, pass: &mut wgpu::RenderPass<'_>, post: bool) {
+    /// totem animation, 3D crosshair. Nothing under the panorama, which is already drawn and covers them all: out of a
+    /// world, those of the last one are still there.
+    fn encode_hand_and_screen_effects(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.show_panorama {
+            return;
+        }
         if self.view.hand
-            && !post
             && let Some(e) = &self.entities
         {
             pass.set_bind_group(0, &self.hand_bind, &[]);
-            e.draw_hand(pass);
+            self.draw_entities(e, (1, Half::Both), &self.hand_bind, pass);
             // Names of the held map's decorations, same camera.
-            self.text_displays.draw_hand(pass);
+            if !self.pack_draws(Family::WorldText, Layer::Hand(Phase::Translucent), pass) {
+                self.text_displays.draw_hand(pass);
+            }
         }
         // Screen effects over the hand (the camera overlays, between vignette and crosshair, come
         // with the interface, under the menu blur like the rest of the HUD).
@@ -603,13 +986,15 @@ impl Renderer {
             && let Some(e) = &self.entities
         {
             pass.set_bind_group(0, &self.totem_bind, &[]);
-            e.draw_totem(pass);
+            self.draw_entities(e, (2, Half::Both), &self.totem_bind, pass);
         }
-        // 3D crosshair (F3): hand camera (hand field, without sway or
-        // shake: it stays centred and only turns with the camera), above the hand,
+        // 3D crosshair (F3): camera of the totem, whether the hand is shown or not (hand field, without fog, sway or
+        // shake: it stays centred and only turns with the camera), hidden by the hand in front of it,
         // under the interface.
-        if self.debug_lines.has(crate::debug_render::Layer::Crosshair) {
-            pass.set_bind_group(0, if self.view.hand { &self.hand_bind } else { &self.bind }, &[]);
+        if self.debug_lines.has(crate::debug_render::Layer::Crosshair)
+            && !self.pack_draws(Family::Lines, Layer::Crosshair, pass)
+        {
+            pass.set_bind_group(0, &self.totem_bind, &[]);
             self.debug_lines.draw(pass, crate::debug_render::Layer::Crosshair);
         }
     }
@@ -617,28 +1002,34 @@ impl Renderer {
     /// The interface of [`Self::encode_hand_and_interface`]: camera overlays, then the screens and
     /// the HUD with their models.
     fn encode_interface(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let overlays = self.overlays.as_ref();
-        let (entities, gui_bind) = (self.entities.as_ref(), &self.gui_bind);
-        self.gui.draw_blur_part_models(
+        // Like the hand, not over the panorama.
+        let overlays = self.overlays.as_ref().filter(|_| !self.show_panorama);
+        self.gui.draw_among_faces(
             pass,
             false,
+            self.pack_draws_lists(),
             |p| {
                 if let Some(o) = overlays {
                     o.draw_gui(p);
                 }
             },
-            |p| {
-                if let Some(e) = entities {
-                    p.set_bind_group(0, gui_bind, &[]);
-                    e.draw_gui(p);
-                }
-            },
+            |p| self.draw_models_of_screens(p),
         );
+    }
+
+    fn draw_models_of_screens(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(e) = &self.entities {
+            pass.set_bind_group(0, &self.gui_bind, &[]);
+            self.draw_entities(e, (3, Half::Both), &self.gui_bind, pass);
+        }
     }
 
     /// Sky of the frame at its place in the world pass ([`encode_sky`], [`encode_sky_behind_terrain`]);
     /// group 0 holds the world camera before and after.
     pub(super) fn draw_sky(&self, pass: &mut wgpu::RenderPass<'_>, sky: WorldSky) {
+        if self.pack_draws(Family::Sky, Layer::Solid, pass) {
+            return;
+        }
         match self.sky.order() {
             SkyOrder::BeforeTerrain => encode_sky(pass, &self.sky_pipeline, &self.sky, &self.bind, sky.parts),
             SkyOrder::AfterOpaque => encode_sky_behind_terrain(pass, &self.sky_pipeline, &self.sky, &self.bind, sky),
@@ -646,10 +1037,11 @@ impl Renderer {
     }
 
     /// Distance from `eye` (frame of the world camera), in blocks, of the farthest fog-piercing
-    /// draw the frame uploaded (`fog_cull`): 0 without one. The world border wall and the filled
-    /// debug faces are not measured: infinite as soon as one is drawn.
+    /// draw the frame uploaded (`fog_cull`): 0 without one. The world border wall, the debug
+    /// faces and points and what the packs draw are not measured: infinite as soon as one is drawn.
     fn farthest_fog_piercing_draw(&self, eye: glam::Vec3) -> f64 {
-        if !self.weather.wall.order.is_empty() || self.debug_lines.draws_filled_faces() {
+        let of_packs = self.pack_shaders.as_ref().is_some_and(PackShaders::draw_the_world);
+        if of_packs || !self.weather.wall.order.is_empty() || self.debug_lines.draws_without_fog() {
             return f64::INFINITY;
         }
         let additive_entities = self.entities.as_ref().map_or(0.0, |entities| entities.farthest_additive_draw());
@@ -684,6 +1076,19 @@ impl Renderer {
         };
         let vis_ms = &mut self.vis_ms;
         let ordered = || *vis_ms = t_vis.elapsed().as_secs_f64() * 1e3;
+        if let Some(terrain) = self.pack_shaders.as_mut().and_then(|packs| packs.terrain.as_mut()) {
+            terrain.begin_lists();
+            let mut faces = 0;
+            let paths = lists::ListPaths::from_switches();
+            let columns = lists::each_section_in_field(&input, &mut self.lists, paths, ordered, |column, key, section| {
+                let Some(place) = column.in_pack else { return };
+                let starts = column.fluid_starts.each_ref().map(Vec::as_slice);
+                faces += u64::from(terrain.list(key, place, starts, section, min_y));
+            });
+            terrain.end_lists((&self.queue, &mut self.up));
+            crate::perf_log::list_stage(ListStage::Lists, t_lists.elapsed());
+            return (columns, faces);
+        }
         // On this thread: only the slices of the parallel path go to the list pool, this thread
         // taking slices too.
         let drawn = lists::build(&input, &mut self.lists, lists::ListPaths::from_switches(), ordered);
@@ -849,6 +1254,7 @@ impl Renderer {
             return;
         }
         self.applied_walk_launch = walk.launch;
+        self.visible_set_age.applied();
         self.graph = Some(walk.graph);
         self.reached = walk.reached;
         self.mark_reached_sections_compiled(walk.sections);
@@ -927,9 +1333,9 @@ enum HandPass {
 }
 
 impl HandPass {
-    /// The glowing outlines and the screen effects come between the world and the hand: their own
-    /// pass then; improved transparency reads the world's depth as it is, so its frames merge with
-    /// the pass after the transparency only.
+    /// The silhouettes of the glowing entities are drawn between the world and the hand, the screen
+    /// effects between the hand and the interface: their own pass then; improved transparency reads
+    /// the world's depth as it is, so its frames merge with the pass after the transparency only.
     fn of_frame(merges: PassMerges, improved_transparency: bool, glow: bool, screen_effects: bool) -> HandPass {
         if glow || screen_effects {
             return HandPass::Own;
@@ -1074,6 +1480,10 @@ mod sky_order_tests;
 #[path = "hand_pass_test.rs"]
 mod hand_pass_tests;
 
+#[cfg(all(test, windows))]
+#[path = "tests_ecarts_sh12_frame.rs"]
+mod tests_ecarts_sh12_frame;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1138,7 +1548,7 @@ mod tests {
         assert!(SkyOrder::from_switch() == SkyOrder::AfterOpaque || sky_set);
         let depth = super::super::surface::DepthPaths::from_switches();
         assert!(depth.discard_unread || rc_data::env_flag!("RUSTCRAFT_OPT_DEPTH_DISCARD"));
-        assert!(depth.sampled_only_for_transparency || rc_data::env_flag!("RUSTCRAFT_OPT_DEPTH_NO_SAMPLING"));
+        assert!(depth.sampled_only_when_read || rc_data::env_flag!("RUSTCRAFT_OPT_DEPTH_NO_SAMPLING"));
     }
 
     /// A shader that writes its own depth escapes the viewport's depth range: the hand drawn in the

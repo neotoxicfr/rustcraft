@@ -9,11 +9,11 @@ use std::time::{Duration, Instant};
 use rc_client::misc::{Misc as Packet, MinecartStep};
 use rc_mesh::wire::Sections;
 use rc_proto_v777::entity::Meta;
-use rc_text::StyledChar;
+use rc_text::Component;
 
 use crate::App;
 use crate::entities::{Entities, Entity, Kind, rot_lerp};
-use crate::kept_text::Kept;
+use crate::pack_shaders::post_chain::PackEffects;
 use crate::post_fx::Effect;
 use crate::servers::{IconUpdate, ServerList};
 
@@ -38,15 +38,19 @@ pub struct Transient {
     landed_at: u64,
 }
 
-/// Experimental minecart: queue of steps and batch in progress (§ 5.6).
-#[derive(Default)]
-struct Cart {
+/// Way of a minecart of a world with the improved minecarts experiment: queue of steps and batch in
+/// progress (§ 5.6), kept in its entity.
+#[derive(Clone, Default)]
+pub(crate) struct Cart {
     queue: Vec<MinecartStep>,
     current: Vec<MinecartStep>,
     start: Option<MinecartStep>,
     remaining: i32,
     /// Sum of the batch's weights, in double precision like the game's.
     total: f64,
+    /// Degrees it has turned while moving, and how many of them its rider's view has followed.
+    turned: f32,
+    followed: f32,
 }
 
 /// Starting point of a batch before the first one is set (the game's zero step).
@@ -66,10 +70,6 @@ pub struct Misc {
     camera_seen: Option<(Option<i32>, bool)>,
     /// Received acceleration power of propelled projectiles.
     pub power: HashMap<i32, f64>,
-    carts: HashMap<i32, Cart>,
-    /// "Low disk space" notification: last (re)launch.
-    disk_toast: Option<Instant>,
-    disk_toast_text: Kept<ToastText>,
     pub subtitles: crate::subtitles::Subtitles,
     /// Server list entry of the current connection: (name, address).
     pub server: Option<(String, String)>,
@@ -79,24 +79,11 @@ pub struct Misc {
     pub unsecure_seen: bool,
 }
 
-/// Lines of the "low disk space" notification, wrapped at 200.
-struct ToastText {
-    titles: Vec<Vec<StyledChar>>,
-    lines: Vec<Vec<StyledChar>>,
-    widest: i32,
-}
-
-impl ToastText {
-    fn new(gui: &crate::gui::Gui) -> ToastText {
-        let wrapped = |key: &str| {
-            let c = rc_text::Component::translate(key, vec![]);
-            rc_text::wrap(gui, &rc_text::styled_chars(&rc_text::flatten(&c, &gui.lang)), 200.0)
-        };
-        let titles = wrapped("chunk.toast.lowDiskSpace");
-        let lines = wrapped("chunk.toast.lowDiskSpace.description");
-        let widest = titles.iter().chain(&lines).map(|l| rc_text::width(gui, l)).max().unwrap_or(0);
-        ToastText { titles, lines, widest }
-    }
+/// "Low disk space" notification (§ 5.7), 10 s; another alert while it shows starts its time again.
+pub(crate) fn low_disk_toast(toasts: &mut crate::toasts::Toasts, gui: &crate::gui::Gui) {
+    let text = |key: &str| Component::translate(key, vec![]);
+    let message = text("chunk.toast.lowDiskSpace.description");
+    toasts.system_keyed(gui, Some(("low_disk_space", 0)), &text("chunk.toast.lowDiskSpace"), Some(&message), 10_000.0);
 }
 
 /// Icons received in game, on their way to `servers.dat`: the last one of each server list entry
@@ -192,6 +179,9 @@ fn lerp3(t: f64, a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| a[i] + t * (b[i] - a[i]))
 }
 
+/// Screen effect applied before the others on every frame, if a resource pack brings it.
+const EVERY_FRAME: &str = "minecraft:end_of_frame";
+
 /// Flight duration of a pickup: 3 ticks; `RUSTCRAFT_PICKUPTICKS=<n>` lengthens it (check
 /// on screen of the path, too brief for a capture).
 fn pickup_life() -> u32 {
@@ -203,7 +193,7 @@ fn pickup_life() -> u32 {
 
 /// Middle of the body: (x, (y + eye y) / 2, z).
 fn mid_body(e: &Entity, table: &[[f32; 4]]) -> [f64; 3] {
-    let eye = f64::from(e.dims(table)[1]);
+    let eye = f64::from(e.size(table).eye);
     [e.pos[0], e.pos[1] + eye / 2.0, e.pos[2]]
 }
 
@@ -214,7 +204,6 @@ impl Misc {
         self.pickups.clear();
         self.transient.clear();
         self.power.clear();
-        self.carts.clear();
         self.camera_seen = None;
         self.entity_effect = None;
     }
@@ -226,17 +215,26 @@ impl Misc {
         }
     }
 
-    /// Screen effects (§ 6.2) written over `out`: server list, then active entity effect. `camera`:
-    /// observed entity (other than the player), `kind`: its kind, `detached`: 3rd-person view.
-    pub fn effects(&mut self, camera: Option<i32>, kind: Option<&str>, detached: bool, out: &mut Vec<Effect>) {
+    /// Screen effects (§ 6.2) written over `out`: the one resource packs may add to every frame, the server's
+    /// list, then the active entity effect. `camera`: observed entity (other than the player), `kind`: its kind,
+    /// `detached`: 3rd-person view, `packs`: the effects the packs decide of.
+    pub fn effects(
+        &mut self,
+        camera: Option<i32>,
+        kind: Option<&str>,
+        detached: bool,
+        packs: Option<&PackEffects>,
+        out: &mut Vec<Effect>,
+    ) {
         if self.camera_seen != Some((camera, detached)) {
             self.camera_seen = Some((camera, detached));
             self.entity_effect = if detached { None } else { kind.and_then(Effect::for_camera) };
             self.effect_on = true;
         }
         out.clear();
-        out.extend(self.server_effects.iter().filter_map(|id| Effect::from_id(id)));
-        out.extend(self.entity_effect.filter(|_| self.effect_on));
+        let entity = self.entity_effect.filter(|_| self.effect_on).map(|effect| effect.id(None));
+        let ids = [EVERY_FRAME].into_iter().chain(self.server_effects.iter().map(String::as_str)).chain(entity);
+        out.extend(ids.filter_map(|id| Effect::with_packs(id, packs)));
     }
 
     /// Flying copies of the frame, moved to their interpolated position.
@@ -261,31 +259,6 @@ impl Misc {
                 || version < t.landed_at
                 || !section.is_ok_and(|s| remeshed.contains(s))
         });
-    }
-
-    /// "Low disk space" notification (§ 5.7), without a notification manager: top
-    /// right, no sliding.
-    pub fn draw_toast(&mut self, gui: &mut crate::gui::Gui, queue: &wgpu::Queue, duration: f64) {
-        let Some(at) = self.disk_toast else { return };
-        if at.elapsed() > Duration::from_secs_f64(10.0 * duration) {
-            self.disk_toast = None;
-            return;
-        }
-        gui.next_layer();
-        let ToastText { titles, lines, widest } = self.disk_toast_text.get(gui, true, ToastText::new);
-        let w = ((*widest).max(160) + 30) as f32;
-        let h = (20 + 12 * (titles.len().max(1) as i32 - 1) + 12 * lines.len().max(1) as i32) as f32;
-        let x = gui.width.floor() - w;
-        gui.sprite("toast/system", x, 0.0, w, h, 0xffff_ffff);
-        let mut y = if lines.is_empty() { 12.0 } else { 7.0 };
-        for t in titles {
-            gui.text(queue, t, x + 18.0, y, 0xffff_ff00, false, 0);
-            y += 12.0;
-        }
-        for l in lines {
-            gui.text(queue, l, x + 18.0, y, 0xffff_ffff, false, 0);
-            y += 12.0;
-        }
     }
 }
 
@@ -319,13 +292,15 @@ impl App {
                 self.misc.transient.push(Transient { pos: p, state, born: Instant::now(), landed_at });
             }
             Packet::MinecartSteps { id, steps } => {
-                if self.exact.features.iter().any(|f| f == "minecraft:minecart_improvements")
-                    && self.entities.map.get(&id).is_some_and(|e| e.kind.ends_with("minecart"))
-                {
-                    self.misc.carts.entry(id).or_default().queue.extend(steps);
+                if let Some(way) = self.entities.map.get_mut(&id).and_then(|e| e.way.as_mut()) {
+                    way.receive(steps);
                 }
             }
-            Packet::LowDiskSpace => self.misc.disk_toast = Some(Instant::now()),
+            Packet::LowDiskSpace => {
+                if let Some(r) = &self.renderer {
+                    low_disk_toast(&mut self.toasts, &r.gui);
+                }
+            }
             Packet::ServerData { motd: _, icon } => {
                 // MOTD kept by the in-memory entry only (nothing in game); valid icon written
                 // to `servers.dat` in a background task.
@@ -406,33 +381,51 @@ impl App {
         }
         // Propelled projectiles: received power kept for their tick (`projectile_sim.rs`).
         d.power.retain(|id, _| ents.map.contains_key(id));
-        // Experimental minecarts: batch of 3 ticks shared according to the weights.
-        d.carts.retain(|id, _| ents.map.contains_key(id));
-        for (id, cart) in &mut d.carts {
-            let Some(e) = ents.map.get_mut(id) else { continue };
-            cart.remaining -= 1;
-            if cart.remaining <= 0 {
-                cart.start =
-                    Some(MinecartStep { pos: e.pos, vel: e.velocity, yaw: e.yaw, pitch: e.pitch, weight: 0.0 });
-                cart.current.clear();
-                if !cart.queue.is_empty() {
-                    cart.current = std::mem::take(&mut cart.queue);
-                    cart.total = cart.current.iter().map(|s| f64::from(s.weight)).sum();
-                    cart.remaining = if cart.total == 0.0 { 0 } else { 3 };
-                }
-            }
-            if let Some(s) = cart.at(1.0) {
-                (e.pos, e.velocity, e.yaw, e.pitch) = (s.pos, s.vel, s.yaw, s.pitch);
-            }
-        }
     }
 }
 
 impl Cart {
+    /// Steps received: they wait for the batch in progress to end.
+    pub(crate) fn receive(&mut self, steps: Vec<MinecartStep>) {
+        self.queue.extend(steps);
+    }
+
+    /// One tick of the cart, which stands as `here`: a batch of steps lasts 3 ticks, shared according
+    /// to their weights. Where it goes, if it follows one.
+    pub(crate) fn tick(&mut self, here: MinecartStep) -> Option<MinecartStep> {
+        self.remaining -= 1;
+        if self.remaining <= 0 {
+            self.start = Some(here);
+            self.current.clear();
+            if !self.queue.is_empty() {
+                std::mem::swap(&mut self.current, &mut self.queue);
+                self.total = self.current.iter().map(|s| f64::from(s.weight)).sum();
+                self.remaining = if self.total == 0.0 { 0 } else { 3 };
+            }
+        }
+        self.at(1.0)
+    }
+
+    /// It turned by `degrees` during a tick in which it moved.
+    pub(crate) fn turns(&mut self, degrees: f32) {
+        self.turned = (self.turned + degrees) % 360.0;
+    }
+
+    /// The local player clicks to board it: the turns made so far are not its own.
+    pub(crate) fn boarded(&mut self) {
+        self.followed = self.turned;
+    }
+
+    /// Degrees the view of its rider turns by in a tick to follow it: half of what is left.
+    pub(crate) fn turn_rider(&mut self) -> f32 {
+        let followed = rot_lerp(0.5, self.followed, self.turned);
+        followed - std::mem::replace(&mut self.followed, followed)
+    }
+
     /// State interpolated by steps at fraction `pt`, like the game: the step where the weights
     /// reach the share of the batch due (the last one if none does), interpolated from the step
     /// just before it in the list, whatever its weight (the batch's start for the first one).
-    fn at(&self, pt: f32) -> Option<MinecartStep> {
+    pub(crate) fn at(&self, pt: f32) -> Option<MinecartStep> {
         let last = self.current.len().checked_sub(1)?;
         let alpha = (3.0 - self.remaining as f32 + pt) / 3.0;
         let goal = f64::from(alpha) * self.total;
@@ -469,7 +462,7 @@ fn lerp_step(f: f32, a: &MinecartStep, b: &MinecartStep) -> MinecartStep {
 /// uses (15 if it is burning, and the kinds that light themselves).
 fn eye_light(e: &Entity, pt: f32, table: &[[f32; 4]], light: &dyn Fn(i32, i32, i32) -> (u8, u8)) -> (u8, u8) {
     let p = e.render_pos(pt);
-    let y = p[1] + f64::from(e.dims(table)[1]);
+    let y = p[1] + f64::from(e.size(table).eye);
     let (b, s) = light(p[0].floor() as i32, y.floor() as i32, p[2].floor() as i32);
     (crate::entity_render::block_light(e, b), s)
 }
@@ -513,7 +506,12 @@ pub fn leash_vertices(
             continue;
         }
         let lights = [eye_light(e, ctx.pt, ctx.table, light), eye_light(h, ctx.pt, ctx.table, light)];
-        for rope in crate::leash::ropes(e, h, holder, ctx) {
+        // Drawn with the leashed entity, along the way of the improved minecart it rides.
+        let [x, y, z] = ents.way_offset(e, ctx.pt).unwrap_or_default();
+        for mut rope in crate::leash::ropes(e, h, holder, ctx) {
+            for end in [&mut rope.start, &mut rope.end] {
+                *end = [end[0] + x, end[1] + y, end[2] + z];
+            }
             crate::leash::geometry(&rope, lights, origin, out);
         }
     }
@@ -623,14 +621,14 @@ mod tests {
         let server = ["minecraft:spider", "unknown:effect", "invert"].map(str::to_owned).to_vec();
         let mut d = Misc { server_effects: server, ..Misc::default() };
         let mut out = Vec::new();
-        d.effects(Some(3), Some("creeper"), false, &mut out);
+        d.effects(Some(3), Some("creeper"), false, None, &mut out);
         let want = [Effect::Spider, Effect::Invert, Effect::Creeper];
         assert_eq!(out, want);
         let storage = out.as_ptr();
-        d.effects(Some(3), Some("creeper"), false, &mut out);
+        d.effects(Some(3), Some("creeper"), false, None, &mut out);
         assert_eq!((out.as_slice(), out.as_ptr()), (&want[..], storage));
         d.toggle_effect();
-        d.effects(Some(3), Some("creeper"), false, &mut out);
+        d.effects(Some(3), Some("creeper"), false, None, &mut out);
         assert_eq!(out, want[..2]);
     }
 
@@ -664,6 +662,7 @@ mod tests {
             start: Some(s(0.0, 0.0)),
             remaining: 3,
             total: 3.0,
+            ..Cart::default()
         };
         // α = 1/3: end of the first step; α = 2/3: middle of the second.
         assert!((cart.at(1.0).unwrap().pos[0] - 1.0).abs() < 1e-6);
@@ -681,6 +680,7 @@ mod tests {
             start: Some(s(0.0, 0.0)),
             remaining: 3,
             total: 3.0,
+            ..Cart::default()
         };
         // α = 2/3: halfway through the third step, from the second (x = 5) to x = 3.
         assert_eq!(cart.at(2.0).unwrap().pos[0], 4.0);

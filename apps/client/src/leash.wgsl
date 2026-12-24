@@ -1,5 +1,5 @@
 // Leash ropes (docs/specs/miscellaneous.md § 1.7): untextured, vertex color ×
-// lightmap (sampled at the vertex, interpolated between steps), terrain fog, opaque,
+// lightmap (each triangle has those of its first vertex), terrain fog, opaque,
 // no back-face culling.
 
 struct Camera {
@@ -21,7 +21,7 @@ struct Camera {
 
 struct Out {
     @builtin(position) pos: vec4<f32>,
-    @location(0) color: vec3<f32>,
+    @location(0) @interpolate(flat, first) color: vec3<f32>,
     @location(1) fogd: vec2<f32>,
 };
 

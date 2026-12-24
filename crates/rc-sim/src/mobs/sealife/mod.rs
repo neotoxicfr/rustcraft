@@ -816,9 +816,8 @@ impl Server {
         let sprint = self.life.vit.sprinting;
         let riding = self.player_riding_any();
         let feet = super::mth::block_of(self.pos);
-        let eye = super::mth::block_of([self.pos[0], self.player_eye_y(), self.pos[2]]);
-        let in_water = self.player_in_water();
-        let under = self.mob_fluid(eye) == Fluid::Water;
+        let (water, _, under) = self.player_fluids();
+        let in_water = water > 0.0;
         let feet_water = self.mob_fluid(feet) == Fluid::Water;
         let no_swim = self.flying || self.game_mode == 3;
         let w = &mut self.mobs.sea;

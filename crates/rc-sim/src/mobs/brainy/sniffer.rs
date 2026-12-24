@@ -110,6 +110,7 @@ pub fn can_sniff(m: &Mob, b: &Brain) -> bool {
         && !m.is_in_love()
         && m.on_ground
         && m.mount.vehicle.is_none()
+        && !super::super::leash::is_leashed(m)
 }
 
 /// Head block: 2.25 blocks ahead (full gaze), 0.2 above the feet.

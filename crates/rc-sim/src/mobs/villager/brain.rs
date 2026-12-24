@@ -47,13 +47,13 @@ pub struct GPos {
     pub pos: [i32; 3],
 }
 
-/// Activities (ordering between activities of the same priority: core first; the game
-/// follows the order of an identity hash table, non-reproducible).
+/// Activities, in the order their behaviors of the same priority run: the game keeps them in a hash
+/// table by name, where only a baby's play comes before the core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Act {
+    Play,
     Core,
     Work,
-    Play,
     Meet,
     Rest,
     Idle,
@@ -688,7 +688,8 @@ impl Server {
                 out.push((dist2(m.pos(), o.pos()), out.len() as u32, entry));
             }
         }
-        if self.ent_alive(Ent::Player) && inside(self.pos, 0.6, 1.8) {
+        let (w, h, _) = self.player_dims();
+        if self.ent_alive(Ent::Player) && inside(self.pos, w, h) {
             out.push((dist2(m.pos(), self.pos), out.len() as u32, Sensed { ent: Ent::Player, kind: None, seen: None }));
         }
     }

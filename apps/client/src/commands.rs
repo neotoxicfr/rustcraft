@@ -9,6 +9,7 @@ use rc_text::{Arg, Component};
 
 use crate::chat::Chat;
 use crate::gui::Gui;
+use crate::pack_shaders::PackShaderSources;
 
 /// Input field key (independent of winit, for scripted tests).
 #[derive(Debug, Clone, PartialEq)]
@@ -77,9 +78,19 @@ struct List {
     offset: usize,
     current: usize,
     tab_cycles: bool,
+    /// Entry the narrator said last.
+    told: Option<usize>,
     last_mouse: (f32, f32),
     /// Rectangle (x, y, width, height) at the last draw.
     rect: (f32, f32, f32, f32),
+}
+
+impl List {
+    /// The mouse is on the list, its right and lower edges included.
+    fn contains(&self, m: (f32, f32)) -> bool {
+        let (x, y, w, h) = self.rect;
+        m.0 >= x && m.0 < x + w + 1.0 && m.1 >= y && m.1 < y + h + 1.0
+    }
 }
 
 struct Waiting {
@@ -116,6 +127,8 @@ pub struct CommandUi {
     pub field: Option<FieldAnchor>,
     /// Player list state the names of `data.players` were taken from.
     players_revision: Option<crate::players::Revision>,
+    /// Suggestion chosen since the narrator last looked, to say at once.
+    pub(crate) chosen: Option<Component>,
 }
 
 /// Screen field that carries the input (field text = input without the leading "/"): list and
@@ -196,7 +209,7 @@ impl crate::App {
                             self.confirm_press(i);
                         }
                     } else if self.chat.is_open() {
-                        self.chat_click_at(m, step == "sclick");
+                        self.chat_click_at(m, true, step == "sclick");
                     }
                 }
                 None
@@ -275,7 +288,7 @@ impl crate::App {
                 point = Some(at);
             }
             crate::pick::Hit::Entity { id, .. } => {
-                entity = self.entities.map.get(&id).map(|e| uuid_text(e.uuid));
+                entity = self.entities.aimed_uuid(id).map(uuid_text);
             }
             crate::pick::Hit::Miss => {}
         }
@@ -302,6 +315,25 @@ fn source(data: &Data) -> Source {
     Source { restricted: true, selectors: data.selectors() }
 }
 
+thread_local! {
+    /// The interface's language, for the messages that quote another command error: the reader of
+    /// a text component builds them as plain strings, already translated.
+    static LANGUAGE: std::cell::RefCell<std::sync::Arc<rc_text::Lang>> = std::cell::RefCell::default();
+}
+
+/// Called each tick with the interface's table, which a language or a resource pack replaces.
+pub fn set_language(lang: &std::sync::Arc<rc_text::Lang>) {
+    LANGUAGE.with_borrow_mut(|held| {
+        if !std::sync::Arc::ptr_eq(held, lang) {
+            held.clone_from(lang);
+        }
+    });
+}
+
+fn error_text(key: &str, args: &[String]) -> String {
+    LANGUAGE.with_borrow(|lang| rc_text::translate_plain(lang, key, args))
+}
+
 /// Error message (with `… <--[HERE]` context if the position is known).
 pub fn error_component(e: &CmdError, input: &[char]) -> Component {
     let msg = Component::translate(e.key, e.args.iter().map(|a| Arg::Text(a.clone())).collect());
@@ -325,7 +357,19 @@ fn last_word(s: &[char]) -> usize {
     r
 }
 
+/// Screen effects of the game's own shaders, offered by `/posteffect`.
+const POST_EFFECTS: [&str; 5] = ["blur", "creeper", "entity_outline", "invert", "spider"];
+
 impl CommandUi {
+    /// Screen effects of the resources in use: the game's, or all those left and added by the packs `shaders`
+    /// comes from, unless they cannot be drawn with.
+    pub fn set_post_effects(&mut self, shaders: Option<&PackShaderSources>) {
+        self.data.post_effects = match shaders.filter(|shaders| shaders.unjudged.is_none()) {
+            Some(shaders) => shaders.replaced.sources.chains.keys().cloned().collect(),
+            None => POST_EFFECTS.map(|name| format!("minecraft:{name}")).to_vec(),
+        };
+    }
+
     /// Built-in registries and blocks known from startup (read in the version data and shared
     /// with the integrated server's command data, `RUSTCRAFT_OPT_CMDDATASHARE`).
     pub fn with_data(d: &std::sync::Arc<rc_data::VersionData>) -> Self {
@@ -338,6 +382,8 @@ impl CommandUi {
             .filter(|e| !matches!(e.as_str(), "minecraft:player" | "minecraft:fishing_bobber"))
             .map(|e| (e.clone(), format!("entity.{}", e.replacen(':', ".", 1))))
             .collect();
+        data.error_text = Some(error_text);
+        data.post_effects = POST_EFFECTS.map(|name| format!("minecraft:{name}")).to_vec();
         CommandUi {
             data,
             auto_suggest: true,
@@ -578,12 +624,12 @@ impl CommandUi {
         self.usage_at = start;
         self.list = None;
         if self.allow && self.auto_suggest {
-            self.show(chat);
+            self.show(chat, false);
         }
     }
 
-    /// Opens the list if suggestions are ready.
-    fn show(&mut self, chat: &mut Chat) {
+    /// Opens the list if suggestions are ready. `asked`: by the player, who hears the first one.
+    fn show(&mut self, chat: &mut Chat, asked: bool) {
         let Some(s) = &self.ready else { return };
         if s.is_empty() {
             return;
@@ -606,6 +652,7 @@ impl CommandUi {
             offset: 0,
             current: 0,
             tab_cycles: false,
+            told: (!asked).then_some(0),
             last_mouse: (f32::NAN, f32::NAN),
             rect: (0.0, 0.0, 0.0, 0.0),
         });
@@ -620,6 +667,40 @@ impl CommandUi {
         let applied = l.items[l.current].apply(&l.original);
         let value: String = chat.input.as_ref().map(|i| i.text.iter().collect()).unwrap_or_default();
         chat.ghost = applied.strip_prefix(value.as_str()).map(str::to_owned);
+        if l.told != Some(l.current) {
+            self.chosen = self.told_suggestion();
+        }
+    }
+
+    /// Tooltip of the suggestion chosen in the open list.
+    fn chosen_tip(&self) -> Option<Component> {
+        let l = self.list.as_ref()?;
+        match l.items[l.current].tooltip.as_ref()? {
+            Tooltip::Key(k) => Some(Component::translate(k.clone(), Vec::new())),
+            Tooltip::Server(i) => self.tips.get(*i).cloned().flatten(),
+        }
+    }
+
+    /// What the narrator says of the suggestion chosen in the open list.
+    pub(crate) fn told_suggestion(&mut self) -> Option<Component> {
+        let tip = self.chosen_tip();
+        let l = self.list.as_mut()?;
+        l.told = Some(l.current);
+        let text = l.items[l.current].text.clone();
+        let mut args = vec![(l.current + 1).to_string(), l.items.len().to_string(), text];
+        let mut args: Vec<Arg> = args.drain(..).map(Arg::Text).collect();
+        let key = if tip.is_some() { "narration.suggestion.tooltip" } else { "narration.suggestion" };
+        args.extend(tip.map(Arg::Component));
+        Some(Component::translate(key, args))
+    }
+
+    /// How to use the list of a command block (that of the chat is not read).
+    pub(crate) fn list_usage(&self) -> &'static str {
+        if self.list.as_ref().is_some_and(|l| l.tab_cycles) {
+            "narration.suggestion.usage.cycle.hidable"
+        } else {
+            "narration.suggestion.usage.fill.hidable"
+        }
     }
 
     fn cycle(&mut self, chat: &mut Chat, d: i64) {
@@ -691,7 +772,7 @@ impl CommandUi {
             }
         } else if let Key::Tab { .. } = key {
             // No "hideable" mode in the chat: Tab opens the list.
-            self.show(chat);
+            self.show(chat, true);
             return Outcome::None;
         }
         match key {
@@ -795,11 +876,10 @@ impl CommandUi {
     /// Click in the list: selects and applies the line.
     pub fn click(&mut self, chat: &mut Chat, m: (f32, f32)) -> bool {
         let Some(l) = &self.list else { return false };
-        let (x, y, w, h) = l.rect;
-        if !(m.0 >= x && m.0 < x + w && m.1 >= y && m.1 < y + h) {
+        if !l.contains(m) {
             return false;
         }
-        let line = ((m.1 - y) / 12.0).floor() as usize + l.offset;
+        let line = ((m.1 - l.rect.1) / 12.0).floor() as usize + l.offset;
         if line < l.items.len() {
             self.select(chat, line as i64);
             self.use_suggestion(chat);
@@ -811,8 +891,7 @@ impl CommandUi {
     pub fn wheel(&mut self, m: (f32, f32), d: f64) -> bool {
         let lines = self.lines();
         let Some(l) = &mut self.list else { return false };
-        let (x, y, w, h) = l.rect;
-        if !(m.0 >= x && m.0 < x + w && m.1 >= y && m.1 < y + h) {
+        if !l.contains(m) {
             return false;
         }
         let max = l.items.len().saturating_sub(lines) as i64;
@@ -907,18 +986,13 @@ impl CommandUi {
             let Some(l) = &self.list else { return };
             if hovered
                 && let Some(m) = mouse
-                && let Some(tip) = &l.items[l.current].tooltip
+                && let Some(c) = self.chosen_tip()
             {
-                let c = match tip {
-                    Tooltip::Key(k) => Some(Component::translate(k.clone(), Vec::new())),
-                    Tooltip::Server(i) => self.tips.get(*i).cloned().flatten(),
-                };
-                if let Some(c) = c {
-                    gui.next_layer();
-                    let chars = rc_text::styled_chars(&rc_text::flatten(&c, &gui.lang));
-                    crate::widgets::draw_tooltip(gui, q, &[chars], (m.0 as i32, m.1 as i32, 0, 0), Some(m));
-                }
+                gui.next_layer();
+                let chars = rc_text::styled_chars(&rc_text::flatten(&c, &gui.lang));
+                crate::widgets::draw_tooltip(gui, q, &[chars], (m.0 as i32, m.1 as i32, 0, 0), Some(m));
             }
+            crate::widgets::button_cursor(mouse.is_some_and(|m| l.contains(m)), true);
             return;
         }
         if self.usage.is_empty() {
@@ -1010,4 +1084,34 @@ fn empty_enter_is_not_escape() {
     assert_eq!(ui.key(&mut chat, Key::Escape), Outcome::Close);
     chat.open("hello");
     assert_eq!(ui.key(&mut chat, Key::Enter), Outcome::Send { command: false, text: "hello".into() });
+}
+
+/// `/posteffect <players> add ` offers the screen effects of the game's shaders: the server knows
+/// none, only the client can name them.
+#[test]
+fn screen_effects_are_offered() {
+    let data = std::sync::Arc::new(rc_data::VersionData::default());
+    let ui = CommandUi::with_data(&data);
+    let offered = |typed: &str| -> Vec<String> {
+        let typed: Vec<char> = typed.chars().collect();
+        let mut b = rc_commands::suggest::Builder::new(&typed, 0);
+        assert!(!rc_commands::args::custom_suggestions("minecraft:post_effects", &mut b, &ui.data), "asked of the server");
+        b.build().list.into_iter().map(|s| s.text).collect()
+    };
+    assert_eq!(offered("cr"), ["minecraft:creeper"]);
+    assert_eq!(offered("").len(), 5);
+}
+
+/// An error quoted inside another one (a selector, a data path or free data written as text) is
+/// told in the interface's language while typing, not as its raw key.
+#[test]
+fn quoted_errors_are_translated() {
+    let texts = r#"{"argument.entity.options.unknown":"Option « %s » inconnue","argument.nbt.expected.compound":"x"}"#;
+    set_language(&std::sync::Arc::new(rc_text::Lang::load(texts.as_bytes(), None, None)));
+    let ui = CommandUi::with_data(&std::sync::Arc::new(rc_data::VersionData::default()));
+    let text = |v: &str| rc_proto::nbt::Nbt::String(v.to_owned());
+    let bad = [("type".to_owned(), text("selector")), ("selector".to_owned(), text("@e[bad]"))];
+    let bad = rc_proto::nbt::Nbt::Compound(bad.to_vec());
+    let told = rc_commands::text_schema::read(&bad, Some(&ui.data)).error.expect("refused");
+    assert!(told.contains("Invalid selector component: @e[bad]: Option « bad » inconnue at position 3"), "{told}");
 }

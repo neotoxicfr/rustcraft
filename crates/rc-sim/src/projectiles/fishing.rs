@@ -29,6 +29,12 @@ pub enum HookState {
     Bobbing,
 }
 
+/// Whether bobber `h` burns on screen.
+fn hook_fire(h: &Hook) -> Event {
+    let values = vec![(0, Meta::Byte(h.p.kept.shared_flags(h.p.fire)))];
+    Event::Entity(EntityEvent::Data { id: h.p.id, values })
+}
+
 /// Player's bobber. The movement reuses a projectile (box 0.25, random, tracking).
 #[derive(Debug, Clone)]
 pub struct Hook {
@@ -47,6 +53,10 @@ pub struct Hook {
     pub lure: i32,
     /// Synchronised random (seed: low bits of the UUID ^ game time).
     sync: JRand,
+    /// Told to the clients as burning.
+    shown_burning: bool,
+    /// Entity id of its owner, told with it.
+    owner_id: i32,
 }
 
 impl Server {
@@ -69,11 +79,19 @@ impl Server {
         self.proj.hooks[slot].as_mut()
     }
 
-    /// The current player's bobber leaves this world without a word to the clients (they forget
-    /// it with the world); its slot stays, emptied, until the end of the walk.
+    /// The current player leaves its bobber behind: gone, for every client of this world; its slot
+    /// stays, emptied, until the end of the walk.
     pub(crate) fn drop_own_hook(&mut self) {
-        if let Some(slot) = self.own_hook_slot() {
-            self.proj.hooks[slot] = None;
+        if let Some(h) = self.own_hook_slot().and_then(|slot| self.proj.hooks[slot].take()) {
+            self.hook_gone(&h);
+        }
+    }
+
+    /// `kill` of the bobber `id`, whoever cast it; its slot stays, emptied, until the end of the walk.
+    pub(crate) fn hook_kill(&mut self, id: i32) {
+        let mut slots = self.proj.hooks.iter_mut();
+        if let Some(h) = slots.find(|h| h.as_ref().is_some_and(|h| h.p.id == id)).and_then(Option::take) {
+            self.hook_gone(&h);
         }
     }
 
@@ -160,14 +178,23 @@ impl Server {
             luck: luck.max(0),
             lure: lure.max(0),
             sync: JRand::new(0),
+            shown_burning: false,
+            owner_id: self.player_id,
         };
-        self.hook_pair(&mut h);
+        h.p.track.last_vel = h.p.vel;
+        self.hook_show(&mut h);
         h.p.rank = crate::walk::next_rank();
         self.proj.hooks.push(Some(h));
     }
 
-    fn hook_pair(&self, h: &mut Hook) {
-        let p = &mut h.p;
+    /// The clients that now see bobber `h` are given it, those that no longer do lose it.
+    pub(crate) fn hook_show(&self, h: &mut Hook) {
+        let at = self.shown_from(h.p.pos, 4);
+        h.p.track.observers = self.update_shown(h.p.track.observers, h.p.id, Some(at), |s| s.hook_pair(h));
+    }
+
+    fn hook_pair(&self, h: &Hook) {
+        let p = &h.p;
         let add = AddEntity {
             id: p.id,
             uuid: p.uuid,
@@ -177,30 +204,42 @@ impl Server {
             pitch: p.pitch,
             yaw: p.yaw,
             head_yaw: 0.0,
-            data: self.player_id,
+            data: h.owner_id,
         };
         let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
-        p.track.seen = true;
-        p.track.last_vel = p.vel;
+        if h.hooked.is_some() || h.biting {
+            let _ = self.send(self.hook_meta(h));
+        }
+        let values = p.kept.announced_data(p.kept.shared_flags(p.fire));
+        if !values.is_empty() {
+            let _ = self.send(Event::Entity(EntityEvent::Data { id: p.id, values }));
+        }
     }
 
-    fn hook_meta(&self, h: &Hook) {
+    fn hook_meta(&self, h: &Hook) -> Event {
         let hooked = match h.hooked {
             Some(Target::Living(e)) => self.ent_net_id(e) + 1,
             Some(
-                Target::Item(id) | Target::Crystal(id) | Target::Proj(id) | Target::Cart(id) | Target::OtherPlayer(id),
+                Target::Item(id)
+                | Target::Crystal(id)
+                | Target::Proj(id)
+                | Target::Cart(id)
+                | Target::Deco(id)
+                | Target::Sim(id)
+                | Target::OtherPlayer(id),
             ) => id + 1,
             // F15: dragon part (identifiers reserved after its own).
             Some(Target::Part(d, i)) => d + 1 + i32::from(i) + 1,
             None => 0,
         };
         let values = vec![(8, Meta::Int(hooked)), (9, Meta::Bool(h.biting))];
-        let _ = self.send(Event::Entity(EntityEvent::Data { id: h.p.id, values }));
+        Event::Entity(EntityEvent::Data { id: h.p.id, values })
     }
 
     /// The clients are told the bobber `h` (already out of its slot) is gone.
-    fn hook_gone(&self, h: &Hook) {
-        let _ = self.send(Event::Entity(EntityEvent::Remove(vec![h.p.id])));
+    fn hook_gone(&mut self, h: &Hook) {
+        self.entity_scores_removed(h.p.uuid);
+        self.tell_gone(&[(h.p.id, h.p.track.observers)]);
     }
 
     /// Tick of the bobber of slot `i`, its owner installed as the current player.
@@ -219,6 +258,7 @@ impl Server {
     fn bobber_tick(&mut self, h: &mut Hook) -> bool {
         // Network tracking before the tick (official server order).
         self.hook_track(h);
+        h.p.common.count_down();
         h.p.tick_count += 1;
         h.p.old_pos = h.p.pos;
         let seed = (h.p.uuid as u64 as i64) ^ self.time;
@@ -227,6 +267,7 @@ impl Server {
         self.proj_mark_shot(&mut h.p);
         self.check_left_owner(&mut h.p);
         self.proj_base_tick(&mut h.p, true);
+        self.hook_shows_fire(h);
         if h.p.removed || !self.hook_keep(h) {
             return false;
         }
@@ -256,7 +297,10 @@ impl Server {
                 } else {
                     let hit = self.hit_on_move(&h.p, true);
                     match hit {
+                        // The breeze sends it back instead of being hooked.
+                        Hit::Entity(e) if self.proj_deflected_by_entity(&mut h.p, e) => {}
                         Hit::Entity(e) => {
+                            self.proj_redirect(&h.p, e.ent);
                             h.hooked = Some(e.ent);
                             self.proj_land(&h.p, hit);
                         }
@@ -321,6 +365,8 @@ impl Server {
             }
             let d = h.p.vel;
             self.proj_move_collide(&mut h.p, d);
+            let from = h.p.old_pos;
+            self.proj_crossed_blocks(&mut h.p, from, false);
             let v = h.p.vel;
             let xr = (atan2(v[1], (v[0] * v[0] + v[2] * v[2]).sqrt()) * DEG) as f32;
             let yr = (atan2(v[0], v[2]) * DEG) as f32;
@@ -332,9 +378,17 @@ impl Server {
             h.p.vel = h.p.vel.map(|c| c * 0.92);
         }
         if before != (h.hooked, h.biting) {
-            self.hook_meta(h);
+            self.tell_holders(h.p.track.observers, self.hook_meta(h));
         }
         true
+    }
+
+    /// A bobber lit by fire or lava burns on screen, until its counter runs out.
+    fn hook_shows_fire(&self, h: &mut Hook) {
+        let burns = h.p.fire > 0;
+        if std::mem::replace(&mut h.shown_burning, burns) != burns {
+            self.tell_holders(h.p.track.observers, hook_fire(h));
+        }
     }
 
     /// Network tracking of the bobber (interval 5): its velocity when it changed from the last
@@ -346,7 +400,7 @@ impl Server {
             if crate::mobs::track::velocity_changed(p.track.last_vel, p.vel) {
                 p.track.last_vel = p.vel;
                 let velocity = crate::mobs::track::lp_quantize(p.vel);
-                let _ = self.send(Event::Entity(EntityEvent::Motion { id: p.id, velocity }));
+                self.tell_holders(p.track.observers, Event::Entity(EntityEvent::Motion { id: p.id, velocity }));
             }
             let s = rc_proto_v777::entity::PositionSync {
                 id: p.id,
@@ -355,13 +409,13 @@ impl Server {
                 pitch: p.pitch,
                 on_ground: p.on_ground,
             };
-            let _ = self.send(Event::Entity(EntityEvent::Sync(s)));
+            self.tell_holders(p.track.observers, Event::Entity(EntityEvent::Sync(s)));
             p.needs_sync = false;
         }
         p.track.tick += 1;
         if std::mem::take(&mut p.sync_velocity) {
             let velocity = crate::mobs::track::lp_quantize(p.vel);
-            let _ = self.send(Event::Entity(EntityEvent::Motion { id: p.id, velocity }));
+            self.tell_holders(p.track.observers, Event::Entity(EntityEvent::Motion { id: p.id, velocity }));
         }
     }
 
@@ -417,8 +471,24 @@ impl Server {
                 let b = crate::mobs::guest_box(c);
                 here.then(|| [c.pos[0], c.pos[1] + (b.max[1] - b.min[1]) * 0.8, c.pos[2]])
             }
-            // The hook does not yet target crystals or projectiles (`proj_targets`).
-            Target::Crystal(_) | Target::Proj(_) => None,
+            Target::Crystal(id) => {
+                let c = self.mobs.end.crystals.iter().find(|c| c.id == id && !c.removed)?;
+                let b = c.bbox();
+                Some([c.pos[0], c.pos[1] + (b.max[1] - b.min[1]) * 0.8, c.pos[2]])
+            }
+            Target::Proj(id) => {
+                let q = self.proj.list.iter().find(|q| q.id == id && !q.removed)?;
+                Some([q.pos[0], q.pos[1] + q.kind.size().1 * 0.8, q.pos[2]])
+            }
+            Target::Deco(id) => {
+                let (at, height) = self.deco_place(id)?;
+                Some([at[0], at[1] + height * 0.8, at[2]])
+            }
+            Target::Sim(id) => {
+                let e = self.bs.entities.list.iter().find(|e| e.id == id && !e.removed)?;
+                let b = Self::entity_box(e);
+                Some([e.pos[0], e.pos[1] + (b.max[1] - b.min[1]) * 0.8, e.pos[2]])
+            }
         }
     }
 
@@ -626,8 +696,24 @@ impl Server {
                 [(self.pos[0] - h.p.pos[0]) * 0.1, (self.pos[1] - h.p.pos[1]) * 0.1, (self.pos[2] - h.p.pos[2]) * 0.1];
             match t {
                 Target::Living(e) => self.push_ent(e, d),
-                // F15: pushing a part does not move the dragon.
-                Target::Part(..) | Target::Crystal(_) | Target::Proj(_) => {}
+                // F15: pushing a part does not move the dragon, nor a crystal.
+                Target::Part(..) | Target::Crystal(_) => {}
+                Target::Proj(id) => {
+                    if let Some(q) = self.proj.list.iter_mut().find(|q| q.id == id && !q.removed) {
+                        q.vel = [q.vel[0] + d[0], q.vel[1] + d[1], q.vel[2] + d[2]];
+                    }
+                }
+                // Only what moves by itself is pulled: something hung or laid stays there, unbroken.
+                Target::Deco(id) => {
+                    if self.deco_piston_body(id).is_some() {
+                        self.deco_push(id, d);
+                    }
+                }
+                Target::Sim(id) => {
+                    if let Some(e) = self.bs.entities.list.iter_mut().find(|e| e.id == id && !e.removed) {
+                        e.vel = [e.vel[0] + d[0], e.vel[1] + d[1], e.vel[2] + d[2]];
+                    }
+                }
                 Target::Cart(id) => {
                     if let Some(c) = self.cart_mut(id) {
                         c.vel = [c.vel[0] + d[0], c.vel[1] + d[1], c.vel[2] + d[2]];
@@ -645,14 +731,17 @@ impl Server {
                     }
                 }
             }
-            let _ = self.send(Event::Entity(EntityEvent::Event { id: h.p.id, event: 31 }));
+            self.tell_holders(h.p.track.observers, Event::Entity(EntityEvent::Event { id: h.p.id, event: 31 }));
             use crate::commands::ents::E;
             let hooked = match t {
                 Target::Living(Ent::Player) => Some(E::Player),
                 Target::Living(Ent::Mob(id)) => Some(E::Mob(id)),
                 // A guest is seen as the player it is (`minecraft:player`).
                 Target::OtherPlayer(id) => Some(E::OtherPlayer(id)),
-                Target::Item(_) | Target::Part(..) | Target::Crystal(_) | Target::Proj(_) | Target::Cart(_) => None,
+                Target::Crystal(id) | Target::Proj(id) | Target::Cart(id) | Target::Deco(id) | Target::Sim(id) => {
+                    Some(E::Other(id))
+                }
+                Target::Item(_) | Target::Part(..) => None,
             };
             self.s8_rod_hooked(rod, hooked, &[]); // S9
             dmg = if matches!(t, Target::Item(_)) { 3 } else { 5 };

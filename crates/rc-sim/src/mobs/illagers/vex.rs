@@ -1,10 +1,10 @@
-//! Vex: flight through blocks (no physics during its tick, no gravity), own movement
-//! control (acceleration toward the target, yaw turned toward the target or the movement),
+//! Vex: flight through blocks (no physics during its tick, no gravity after the first one), own
+//! movement control (acceleration toward the target, yaw turned toward the target or the movement),
 //! wandering around its linked origin, limited life (1 starvation damage every 20 ticks once
 //! elapsed), target copied from its summoner.
 
 use super::super::mob::{Mob, MoveOp};
-use super::super::mth::{DEG, atan2, cos, sin};
+use super::super::mth::atan2;
 use crate::server::Server;
 
 /// The movement control's position setpoint.
@@ -58,36 +58,6 @@ impl Server {
         m.body_yaw = m.yaw;
     }
 
-    /// The vex's `travel`: air (friction 0.91, vertical 0.98, no gravity) or fluid,
-    /// movement without collision.
-    pub(crate) fn vex_travel(&mut self, m: &mut Mob) {
-        let input = [f64::from(m.xxa), f64::from(m.yya), f64::from(m.zza)];
-        // Air as fluid: 0.02 (the vex is never on the ground).
-        let speed = 0.02f32;
-        let len = input[0] * input[0] + input[1] * input[1] + input[2] * input[2];
-        if len >= 1.0e-7 {
-            let v = if len > 1.0 { input.map(|x| x / len.sqrt()) } else { input };
-            let v = v.map(|x| x * f64::from(speed));
-            let (s, c) = (f64::from(sin(m.yaw * DEG)), f64::from(cos(m.yaw * DEG)));
-            m.vel[0] += v[0] * c - v[2] * s;
-            m.vel[1] += v[1];
-            m.vel[2] += v[2] * c + v[0] * s;
-        }
-        // Without physics: position advanced without collision, collision flags cleared.
-        let v = m.vel;
-        m.add_pos(v);
-        m.horizontal_collision = false;
-        m.vertical_collision = false;
-        if m.in_water {
-            m.vel = [m.vel[0] * f64::from(0.8f32), m.vel[1] * f64::from(0.8f32), m.vel[2] * f64::from(0.8f32)];
-        } else if m.lava_height > 0.0 {
-            m.vel = m.vel.map(|x| x * 0.5);
-        } else {
-            let (h, vt) = (f64::from(0.91f32), f64::from(0.98f32));
-            m.vel = [m.vel[0] * h, m.vel[1] * vt, m.vel[2] * h];
-        }
-    }
-
     /// Tick of the vex's random movement goal: three tries at ±7 / ±5 / ±7 from the origin (or the position).
     pub(crate) fn vex_random_move(&self, m: &mut Mob) {
         let o = m.ill.bound.unwrap_or_else(|| m.block_pos());
@@ -108,8 +78,9 @@ impl Server {
         }
     }
 
-    /// End of the tick: no gravity, limited life.
+    /// End of the tick: physics back, no gravity, limited life.
     pub(crate) fn vex_post_tick(&mut self, m: &mut Mob) {
+        m.ill.in_own_tick = false;
         // Like the game, gravity is turned off after every tick (synced, then saved).
         m.surf.no_gravity = true;
         if let Some(l) = m.ill.life.as_mut() {

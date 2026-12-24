@@ -35,9 +35,47 @@ enum KeptLayout {
 #[derive(Default)]
 pub(super) struct GroundLayouts {
     by_stack: HashMap<ItemStack, (KeptLayout, u32)>,
+    /// Bottom and top of the model of a stack on a shelf, under the same rules.
+    on_shelf: HashMap<ItemStack, (Option<(f32, f32)>, u32)>,
     /// Generation of the item models the layouts come from (a resource reload drops them).
     generation: u64,
     frame: u32,
+}
+
+impl GroundLayouts {
+    /// Drops everything when the item models were reloaded.
+    fn follow(&mut self, models: &rc_assets::item::ItemModels) {
+        if self.generation != models.generation() {
+            self.by_stack.clear();
+            self.on_shelf.clear();
+            self.generation = models.generation();
+        }
+    }
+
+    /// Kept box of `stack` on a shelf (inner `None`: no geometry).
+    pub(super) fn shelf_bounds(
+        &mut self,
+        models: &rc_assets::item::ItemModels,
+        stack: &ItemStack,
+    ) -> Option<Option<(f32, f32)>> {
+        self.follow(models);
+        let (bounds, seen) = self.on_shelf.get_mut(stack)?;
+        *seen = self.frame;
+        Some(*bounds)
+    }
+
+    /// Keeps the box of a stack whose model reads nothing from its surroundings.
+    pub(super) fn keep_shelf_bounds(&mut self, stack: &ItemStack, bounds: Option<(f32, f32)>) {
+        if self.on_shelf.len() < MAX_KEPT_LAYOUTS && component_bytes(stack) <= MAX_KEPT_COMPONENT_BYTES {
+            self.on_shelf.insert(stack.clone(), (bounds, self.frame));
+        }
+    }
+
+    /// Stacks whose box on a shelf is kept (proofs only).
+    #[cfg(test)]
+    pub(super) fn on_shelf_count(&self) -> usize {
+        self.on_shelf.len()
+    }
 }
 
 /// Bound of the kept layouts: stacks that each carry their own components (named, enchanted)
@@ -66,9 +104,10 @@ impl EntityRenderer {
     pub(super) fn begin_ground_layouts_frame(&mut self) {
         let kept = &mut self.ground_layouts;
         kept.frame = kept.frame.wrapping_add(1);
-        if kept.frame.is_multiple_of(LAYOUT_KEPT_FRAMES) && !kept.by_stack.is_empty() {
+        if kept.frame.is_multiple_of(LAYOUT_KEPT_FRAMES) {
             let now = kept.frame;
             kept.by_stack.retain(|_, (_, seen)| now.wrapping_sub(*seen) < LAYOUT_KEPT_FRAMES);
+            kept.on_shelf.retain(|_, (_, seen)| now.wrapping_sub(*seen) < LAYOUT_KEPT_FRAMES);
         }
     }
 }
@@ -78,13 +117,13 @@ impl EntityRenderer {
     /// matrix `pre`, rise `lift` (bobbing) plus lift of the bottom of the model's box (+1/16),
     /// neither for `None`, then `post`; copies depending on the quantity, offset by the game's
     /// 48-bit random (seed = item + damage). `owner`: id, position and visual rotation of the
-    /// carrier (needles).
+    /// carrier (needles, at rest without one).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn push_item_cluster(
         &mut self,
         models: &rc_assets::item::ItemModels,
         stack: &ItemStack,
-        owner: (i32, [f64; 3], f32),
+        owner: Option<(i32, [f64; 3], f32)>,
         pre: Mat4,
         lift: Option<f32>,
         post: Mat4,
@@ -108,17 +147,14 @@ impl EntityRenderer {
         &mut self,
         models: &rc_assets::item::ItemModels,
         stack: &ItemStack,
-        owner: (i32, [f64; 3], f32),
+        owner: Option<(i32, [f64; 3], f32)>,
         pre: Mat4,
         lift: Option<f32>,
         post: Mat4,
         packed: u32,
     ) -> Option<bool> {
         let kept = &mut self.ground_layouts;
-        if kept.generation != models.generation() {
-            kept.by_stack.clear();
-            kept.generation = models.generation();
-        }
+        kept.follow(models);
         let (frame, full) = (kept.frame, kept.by_stack.len() >= MAX_KEPT_LAYOUTS);
         let layout = match kept.by_stack.get_mut(stack) {
             Some((entry, seen)) => {
@@ -154,7 +190,7 @@ impl EntityRenderer {
         &mut self,
         models: &rc_assets::item::ItemModels,
         stack: &ItemStack,
-        owner: (i32, [f64; 3], f32),
+        owner: Option<(i32, [f64; 3], f32)>,
         watched: bool,
     ) -> (Option<GroundLayout>, bool) {
         let info = usize::try_from(stack.item).ok().and_then(|i| self.source.items.get(i));
@@ -163,53 +199,62 @@ impl EntityRenderer {
         let Some(model) = view.model() else { return (None, false) };
         let name =
             usize::try_from(stack.item).ok().and_then(|i| self.item_names()?.get(i)).cloned().unwrap_or_default();
-        let env = crate::stack::OwnerEnv::new(&self.world, "ground", owner.0, owner.1, owner.2);
         let (mut layers, mut key) = (Vec::new(), Vec::new());
-        let reads_surroundings = if watched {
-            models.layers_watched(&name, &model, &view, &env, env.seed(), &mut layers, &mut key)
-        } else {
-            models.layers(&name, &model, &view, &env, env.seed(), &mut layers, &mut key);
+        let mut read = |env: &dyn rc_assets::item::EvalEnv, seed: i32| {
+            if watched {
+                return models.layers_watched(&name, &model, &view, env, seed, &mut layers, &mut key);
+            }
+            models.layers(&name, &model, &view, env, seed, &mut layers, &mut key);
             true
+        };
+        let reads_surroundings = match owner {
+            Some((id, pos, yaw)) => {
+                let env = crate::stack::OwnerEnv::new(&self.world, "ground", id, pos, yaw);
+                read(&env, env.seed())
+            }
+            None => read(&crate::stack::NoHolder(&self.world, "ground"), 0),
         };
         if layers.is_empty() {
             return (None, reads_surroundings);
         }
         // Box of the model after `ground` display and local transformations.
-        let grounds: Vec<Mat4> = layers
-            .iter()
-            .map(|l| {
-                let b = models.baked(l.model).unwrap_or(&models.missing);
-                Mat4::from_cols_array_2d(&b.displays[1]).transpose() * Mat4::from_cols_array_2d(&l.local).transpose()
-            })
-            .collect();
+        let grounds: Vec<Mat4> = layers.iter().map(|l| super::layer_placement(models, l, 1)).collect();
+        let Some((lo, hi)) = self.layers_box(models, &layers, &grounds) else { return (None, reads_surroundings) };
+        let damage = rc_assets::item::StackView::damage(&view);
+        let copies = copy_offsets(stack, damage, hi.z - lo.z);
+        (Some(GroundLayout { layers, grounds, rise: -lo.y + 0.0625, copies }), reads_surroundings)
+    }
+
+    /// Box (lowest and highest corners) of the geometry of `layers` under their matrices `placed`;
+    /// `None`: no geometry.
+    pub(super) fn layers_box(
+        &self,
+        models: &rc_assets::item::ItemModels,
+        layers: &[rc_assets::item::Layer],
+        placed: &[Mat4],
+    ) -> Option<(Vec3, Vec3)> {
         let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-        for (l, m) in layers.iter().zip(&grounds) {
+        let mut include = |m: &Mat4, corners: [[f32; 3]; 4]| {
+            for p in corners {
+                let v = m.transform_point3(Vec3::from(p));
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+        };
+        for (l, m) in layers.iter().zip(placed) {
             for q in models.baked(l.model).unwrap_or(&models.missing).quads() {
-                for p in q.pos {
-                    let v = m.transform_point3(Vec3::from(p));
-                    lo = lo.min(v);
-                    hi = hi.max(v);
-                }
+                include(m, q.pos);
             }
             // Special model: its geometry (the base model is empty) gives the box.
             if l.special != 0 {
                 let mut sq = Vec::new();
                 self.special.quads(l.special, &l.tints, &mut sq);
                 for q in &sq {
-                    for p in q.pos {
-                        let v = m.transform_point3(Vec3::from(p));
-                        lo = lo.min(v);
-                        hi = hi.max(v);
-                    }
+                    include(m, q.pos);
                 }
             }
         }
-        if lo.x > hi.x {
-            return (None, reads_surroundings);
-        }
-        let damage = rc_assets::item::StackView::damage(&view);
-        let copies = copy_offsets(stack, damage, hi.z - lo.z);
-        (Some(GroundLayout { layers, grounds, rise: -lo.y + 0.0625, copies }), reads_surroundings)
+        (lo.x <= hi.x).then_some((lo, hi))
     }
 
     /// Drops the kept layouts (proofs that change the switches of a renderer).

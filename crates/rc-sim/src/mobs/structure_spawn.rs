@@ -3,8 +3,9 @@
 //! pillagers across the enlarged box; witch hut: witch and cat in the room);
 //! the Nether fortress has its own fixed list when the block below is Nether bricks.
 //! Structures are read from the `structures` compound kept by each loaded chunk
-//! (references to the starting chunks, `BB` boxes of the pieces). A starting chunk that is not
-//! loaded is ignored (the game would load it up to the "starts" step).
+//! (references to the starting chunks, `BB` boxes of the pieces). The starts of a chunk that is not
+//! loaded are read once from disk or, when the chunk is not there, asked of the generator (the game
+//! loads or generates it up to the "starts" step).
 
 use std::sync::Arc;
 
@@ -50,7 +51,75 @@ fn fortress_enemies() -> Vec<Value> {
     .collect()
 }
 
+/// Ticks before looking again for the starts of a chunk found neither on disk nor with the
+/// generator (still being built, or none).
+const LOOK_AGAIN: u64 = 200;
+
+/// Structure starts of chunks that are not loaded (disk or generator), by dimension then chunk. A
+/// chunk that gets loaded is read from memory from then on, and nothing else changes its starts.
+#[derive(Default)]
+pub struct UnloadedStarts {
+    by_dimension: std::cell::RefCell<hashbrown::HashMap<String, KnownChunks>>,
+    #[cfg(test)]
+    pub(crate) reads: std::cell::Cell<usize>,
+}
+
+/// What was found for the chunks of a dimension.
+type KnownChunks = hashbrown::HashMap<(i32, i32), Unloaded>;
+
+/// The `starts` compound of a chunk, or the tick to look for it again.
+#[derive(Clone)]
+enum Unloaded {
+    Starts(Arc<Nbt>),
+    AbsentUntil(u64),
+}
+
+/// The `starts` compound of a chunk, loaded or not.
+pub(crate) enum ChunkStarts<'a> {
+    Loaded(&'a Nbt),
+    Unloaded(Arc<Nbt>),
+}
+
+impl std::ops::Deref for ChunkStarts<'_> {
+    type Target = Nbt;
+
+    fn deref(&self) -> &Nbt {
+        match self {
+            ChunkStarts::Loaded(starts) => starts,
+            ChunkStarts::Unloaded(starts) => starts,
+        }
+    }
+}
+
 impl Server {
+    /// The structure starts of chunk `chunk`, loaded or not. A chunk absent from the disk is one the
+    /// generator still holds unfinished, or has not begun: its starts are the generator's.
+    pub(crate) fn structure_starts_of(&self, chunk: (i32, i32)) -> Option<ChunkStarts<'_>> {
+        if let Some(Some(c)) = self.chunks.get(&chunk) {
+            return c.root.get("structures")?.get("starts").map(ChunkStarts::Loaded);
+        }
+        let cache = &self.mobs.unloaded_starts;
+        let known = cache.by_dimension.borrow().get(self.dim.name.as_str()).and_then(|d| d.get(&chunk)).cloned();
+        match known {
+            Some(Unloaded::Starts(starts)) => return Some(ChunkStarts::Unloaded(starts)),
+            Some(Unloaded::AbsentUntil(tick)) if self.tick < tick => return None,
+            _ => {}
+        }
+        #[cfg(test)]
+        cache.reads.set(cache.reads.get() + 1);
+        let starts = match self.dim.stored_starts(chunk) {
+            Some(root) => root.get("structures").and_then(|s| s.get("starts")).cloned(),
+            None => {
+                let generator = self.generator.as_ref().and_then(|g| g.built_generator(&self.dim.name));
+                generator.map(|g| g.starts_nbt(chunk.0, chunk.1))
+            }
+        };
+        let starts = starts.map(Arc::new);
+        let entry = starts.clone().map_or(Unloaded::AbsentUntil(self.tick + LOOK_AGAIN), Unloaded::Starts);
+        cache.by_dimension.borrow_mut().entry_ref(self.dim.name.as_str()).or_default().insert(chunk, entry);
+        starts.map(ChunkStarts::Unloaded)
+    }
+
     /// Valid starts of a structure referenced by the chunk of `p`, in the order of the
     /// references: `f(name, pieces)` up to the first `Some`. The pieces stay in the NBT of the
     /// starting chunk (read as needed): a spawn attempt no longer copies the boxes of
@@ -63,11 +132,8 @@ impl Server {
         for (name, keys) in refs {
             let Nbt::LongArray(keys) = keys else { continue };
             for &k in keys {
-                let Some(Some(sc)) = self.chunks.get(&unpack_chunk(k)) else { continue };
-                let Some(start) = sc.root.get("structures").and_then(|s| s.get("starts")).and_then(|s| s.get(name))
-                else {
-                    continue;
-                };
+                let Some(starts) = self.structure_starts_of(unpack_chunk(k)) else { continue };
+                let Some(start) = starts.get(name) else { continue };
                 if start.get("id").and_then(Nbt::as_str) == Some("INVALID") {
                     continue;
                 }
@@ -182,11 +248,11 @@ impl Server {
     }
 
     /// Boxes of the start `name` kept by chunk `chunk`; `None` when the start is not usable
-    /// (chunk not loaded, start missing or `INVALID`, no readable piece box), like the checks
-    /// of `structure_starts_find`.
+    /// (start missing or `INVALID`, no readable piece box), like the checks of
+    /// `structure_starts_find`.
     fn decode_start(&self, chunk: (i32, i32), name: &str) -> Option<StartBoxes> {
-        let Some(Some(sc)) = self.chunks.get(&chunk) else { return None };
-        let start = sc.root.get("structures")?.get("starts")?.get(name)?;
+        let starts = self.structure_starts_of(chunk)?;
+        let start = starts.get(name)?;
         if start.get("id").and_then(Nbt::as_str) == Some("INVALID") {
             return None;
         }

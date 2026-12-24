@@ -31,6 +31,7 @@ pub mod functions;
 pub mod hash_order;
 pub mod itempred;
 pub mod kept_entity_index;
+pub(crate) mod loose_ents;
 pub mod other_players;
 pub mod parse_cache;
 pub mod paths;
@@ -91,11 +92,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use rc_client::{ChatTag, Event};
 use rc_commands::tree::{NodeId, Tree};
 use rc_proto::nbt::Nbt;
-use rc_proto::varint::read_varint;
+use rc_proto::varint::{read_varint, write_varint};
 use rc_proto::{Reader, read_str};
 use rc_proto_v777::commands::{Commands, Kind};
 use rc_text::Component;
 
+use crate::lan::player_message::PlayerMessage;
 use crate::server::Server;
 pub use src::{Fail, Origin, Src};
 use text::{GRAY, RED, colored, lit};
@@ -155,11 +157,14 @@ pub struct Cmds {
     pub data: rc_commands::Data,
     /// Jar tags only (before those of the world's packs, rebuilt at each reload).
     pub jar_tags: exec::TagSets,
-    /// Built-in packs (base and experimental functions), read from the jar at opening.
-    pub builtin_packs: Vec<crate::packs::Pack>,
+    /// Data packs known to the server and those chosen.
+    pub packs: crate::packs::Known,
+    pub pack_rules: crate::packs::OpenRules,
     /// Player level (singleplayer: 4 if cheats, otherwise 0).
     pub op: u8,
     pub scores: scores::Board,
+    /// `nbt` contents resolved since the start of the text being resolved.
+    pub(crate) nbt_texts: u32,
     /// Command storage (`command_storage_*.dat`): identifier → compound.
     pub storage: BTreeMap<String, Nbt>,
     /// Namespaces of the storage to save (the game keeps one file and one dirty mark per namespace).
@@ -180,6 +185,8 @@ pub struct Cmds {
     pub server_regs: BTreeMap<String, Vec<String>>,
     /// Most recent suggestions request (processed at the next tick).
     pub pending_suggest: Option<(i32, String)>,
+    /// The request being answered failed in the game's code: no answer leaves.
+    pub suggestions_failed: bool,
     /// Scheduled functions (`schedule`).
     pub scheduled: schedule::ScheduledFunctions,
     /// Optimised command paths, read from their switches when the world opens.
@@ -217,8 +224,10 @@ pub struct Cmds {
     /// Generator for `locate` (built on demand) and structure data from the jar.
     pub locgen: Option<(String, std::sync::Arc<rc_worldgen::chunkgen::DimGen>)>,
     pub locate: cmds_locate::LocateData,
-    /// Custom boss bars.
+    /// Custom boss bars, in the order the game walks them ([`cmds_more::file_bar`]).
     pub bars: Vec<cmds_more::Bar>,
+    /// Slots of the table that order comes from.
+    pub bar_slots: usize,
     pub bars_dirty: bool,
     /// G6-F14: templates known to the server (world, game, structure block captures).
     pub templates: crate::tech_blocks::Templates,
@@ -241,8 +250,10 @@ pub struct Marker {
 pub struct Border {
     pub center: [f64; 2],
     pub size: f64,
-    pub damage: f32,
-    pub buffer: f32,
+    /// Damage per block outside and safe zone, doubles like the game's: a real typed in a command
+    /// has single precision, so 0.2 typed is not the 0.2 of a new world.
+    pub damage: f64,
+    pub buffer: f64,
     pub warn_time: i32,
     pub warn_blocks: i32,
     /// Transition in progress: start size, end size, duration, ticks remaining.
@@ -283,16 +294,17 @@ fn border_file(dim_dir: &std::path::Path) -> std::path::PathBuf {
 
 impl Border {
     pub(crate) fn read(dim_dir: &std::path::Path) -> Border {
-        let b = crate::nbtio::read_dat(&border_file(dim_dir)).ok().and_then(|v| v.get("data").cloned());
-        let f = |k: &str, d: f64| b.as_ref().and_then(|b| b.get(k)).and_then(crate::mobs::mob::f64_of).unwrap_or(d);
+        let root = crate::saved_data::read(&border_file(dim_dir), rc_datafix::SavedData::WorldBorder);
+        let b = root.as_ref().and_then(|r| r.get("data"));
+        let f = |k: &str, d: f64| b.and_then(|b| b.get(k)).and_then(crate::mobs::mob::f64_of).unwrap_or(d);
         let size = f("size", 59_999_968.0);
         let lerp_time = f("lerp_time", 0.0) as i64;
         Border {
             lerp: (lerp_time > 0).then(|| (size, f("lerp_target", size), lerp_time, lerp_time)),
             center: [f("center_x", 0.0), f("center_z", 0.0)],
             size,
-            damage: f("damage_per_block", 0.2) as f32,
-            buffer: f("safe_zone", 5.0) as f32,
+            damage: f("damage_per_block", 0.2),
+            buffer: f("safe_zone", 5.0),
             warn_time: f("warning_time", 300.0) as i32,
             warn_blocks: f("warning_blocks", 5.0) as i32,
         }
@@ -350,15 +362,16 @@ impl Border {
             ("size".into(), Nbt::Double(self.size)),
             ("lerp_target".into(), Nbt::Double(self.lerp.map_or(self.size, |l| l.1))),
             ("lerp_time".into(), Nbt::Long(self.lerp.map_or(0, |l| l.3))),
-            ("damage_per_block".into(), Nbt::Double(f64::from(self.damage))),
-            ("safe_zone".into(), Nbt::Double(f64::from(self.buffer))),
+            ("damage_per_block".into(), Nbt::Double(self.damage)),
+            ("safe_zone".into(), Nbt::Double(self.buffer)),
             ("warning_time".into(), Nbt::Int(self.warn_time)),
             ("warning_blocks".into(), Nbt::Int(self.warn_blocks)),
         ])
     }
 }
 
-/// Time markers of the jar timelines (`data/*/timeline/*.json`).
+/// Time markers of the timelines on the pack stack (`data/*/timeline/*.json`), valid since the
+/// opening (`pack_types`).
 fn load_markers(jar: &crate::registries::Jar) -> Vec<Marker> {
     let mut out = Vec::new();
     for (k, bytes) in &jar.files {
@@ -368,7 +381,7 @@ fn load_markers(jar: &crate::registries::Jar) -> Vec<Marker> {
             continue;
         }
         let Ok(v) = serde_json::from_slice::<serde_json::Value>(bytes) else { continue };
-        let clock = v.get("clock").and_then(serde_json::Value::as_str).unwrap_or("").to_owned();
+        let clock = args::id(v.get("clock").and_then(serde_json::Value::as_str).unwrap_or(""));
         let period = v.get("period_ticks").and_then(serde_json::Value::as_u64).map(|p| p as u32);
         let Some(m) = v.get("time_markers").and_then(serde_json::Value::as_object) else { continue };
         for (id, mv) in m {
@@ -385,12 +398,39 @@ fn load_markers(jar: &crate::registries::Jar) -> Vec<Marker> {
     out
 }
 
+#[cfg(test)]
 pub(crate) fn load_levels(path: &std::path::Path) -> Vec<Level> {
-    load_levels_with(path, packet_kept_as_bytes())
+    load_levels_with(path, packet_kept_as_bytes(), true)
 }
 
-/// [`load_levels`] with the way the packets are kept chosen by the caller.
-pub(crate) fn load_levels_with(path: &std::path::Path, keep_bytes_only: bool) -> Vec<Level> {
+/// Takes the speed rule of the improved minecarts out of `/gamerule` in `tree`, read from `body`, and
+/// returns the packet that says so: only the list of rules changes, the nodes stay out of reach.
+fn without_cart_speed(tree: &mut Commands, body: &[u8]) -> Option<Vec<u8>> {
+    let list = |ids: &[u32]| {
+        let mut w = Vec::new();
+        write_varint(&mut w, ids.len() as i32);
+        ids.iter().for_each(|&i| write_varint(&mut w, i as i32));
+        w
+    };
+    let speed: Vec<u32> = (0u32..)
+        .zip(&tree.nodes)
+        .filter(|(_, n)| n.name.trim_start_matches("minecraft:") == "max_minecart_speed")
+        .map(|(i, _)| i)
+        .collect();
+    let rules = &mut tree.nodes.iter_mut().find(|n| n.children.iter().any(|c| speed.contains(c)))?.children;
+    let old = list(rules);
+    rules.retain(|c| !speed.contains(c));
+    let at = body.windows(old.len()).position(|w| w == old);
+    if at.is_none() {
+        eprintln!("singleplayer: the clients keep the speed rule of the improved minecarts in /gamerule");
+    }
+    let at = at?;
+    Some([&body[..at], &list(rules), &body[at + old.len()..]].concat())
+}
+
+/// Command tree of each level, read from the file at `path`: the way the packets are kept, and whether the
+/// world has the speed rule of the improved minecarts, chosen by the caller.
+pub(crate) fn load_levels_with(path: &std::path::Path, keep_bytes_only: bool, cart_speed: bool) -> Vec<Level> {
     let Ok(bytes) = std::fs::read(path) else {
         eprintln!("singleplayer: command tree missing ({}): redo the data preparation", path.display());
         return Vec::new();
@@ -403,7 +443,10 @@ pub(crate) fn load_levels_with(path: &std::path::Path, keep_bytes_only: bool) ->
         let Some(body) = bytes.get(i..i + n) else { break };
         i += n;
         match rc_proto_v777::commands::read_commands(&mut Reader::new(body)) {
-            Ok(c) => out.push(Level::new(c, body, keep_bytes_only)),
+            Ok(mut c) => {
+                let cut = if cart_speed { None } else { without_cart_speed(&mut c, body) };
+                out.push(Level::new(c, cut.as_deref().unwrap_or(body), keep_bytes_only));
+            }
             Err(e) => {
                 eprintln!("singleplayer: command tree unreadable: {e}");
                 return Vec::new();
@@ -433,7 +476,7 @@ pub(crate) fn registry_tags(data: &rc_data::VersionData, regs: &crate::registrie
 /// with that registry's name. These four are world generation data, frozen when the world opens.
 const IDS_FROZEN_AT_OPENING: [(&str, &str); 4] = [
     ("worldgen/structure", "minecraft:worldgen/structure"),
-    ("worldgen/configured_feature", "minecraft:worldgen/configured_feature"),
+    ("worldgen/feature", "minecraft:worldgen/feature"),
     ("worldgen/template_pool", "minecraft:worldgen/template_pool"),
     ("worldgen/structure_set", "minecraft:worldgen/structure_set"),
 ];
@@ -510,6 +553,7 @@ impl Cmds {
         dim_dir: &std::path::Path,
         player: &str,
         allow_commands: bool,
+        cart_speed: bool,
     ) -> Cmds {
         let mut d = rc_commands::Data::from_shared_version(data);
         for (name, entries) in &regs.synced {
@@ -524,6 +568,8 @@ impl Cmds {
             d.set_tags_from(tags_reg, map);
         }
         d.particle_check = Some(cmds_basic::check_particle);
+        d.feature_check = Some(cmds_s9d::feature_check(data, &jar.generation));
+        d.error_text = Some(cmds_ents::error_text);
         d.dimensions = crate::server::DIMENSIONS.iter().map(|s| (*s).to_owned()).collect();
         d.summonable = data
             .registry("minecraft:entity_type")
@@ -537,17 +583,20 @@ impl Cmds {
             .unwrap_or_default();
         let op = if allow_commands { 4 } else { 0 };
         d.op_level = i32::from(op);
-        let levels = load_levels(&rc_data::commands_path(&data.version));
+        let levels = load_levels_with(&rc_data::commands_path(&data.version), packet_kept_as_bytes(), cart_speed);
         exec::apply_pack_tags(jar, &mut d, &jar_tags);
         let paths = paths::CommandPaths::from_switches();
+        let (bars, bar_slots) = cmds_more::load_bars(world);
         let (functions, function_tags) = exec::load_functions(jar, &levels, &d, &paths);
         let mut c = Cmds {
             levels,
             data: d,
             jar_tags,
-            builtin_packs: Vec::new(),
+            packs: crate::packs::Known::default(),
+            pack_rules: Default::default(),
             op,
             scores: scores::Board::read(world),
+            nbt_texts: 0,
             storage: cmds_data::read_storage(world),
             storage_dirty: BTreeSet::new(),
             forced: cmds_world::read_forced(dim_dir),
@@ -558,6 +607,7 @@ impl Cmds {
             post_reload: true,
             server_regs,
             pending_suggest: None,
+            suggestions_failed: false,
             scheduled: schedule::ScheduledFunctions::new(paths.schedule_queue),
             paths,
             parse_cache: parse_cache::ParseCache::default(),
@@ -575,7 +625,8 @@ impl Cmds {
             other_borders: Vec::new(), // read once the world's dimensions are known
             locgen: None,
             locate: cmds_locate::LocateData::read(jar),
-            bars: cmds_more::read_bars(world),
+            bars,
+            bar_slots,
             bars_dirty: false,
             templates: Default::default(),
             tests: crate::gametest::GameTests::read(jar, regs),
@@ -684,7 +735,7 @@ fn parse_text(lvl: &Level, data: &rc_commands::Data, text: &str, op: u8, no_allo
 
 /// Parse error text as the game writes it in its logs and macro messages: message, then "at
 /// position N: …<--[HERE]".
-fn log_text(e: &rc_commands::CmdError, input: &[char]) -> String {
+pub(crate) fn log_text(e: &rc_commands::CmdError, input: &[char]) -> String {
     let msg = cmds_ents::plain(&tr(e.key, e.args.iter().map(|a| text::A::S(a.clone())).collect()));
     let Some(c) = e.cursor else { return msg };
     let c = c.min(input.len());
@@ -842,9 +893,15 @@ impl Server {
             return;
         }
         let name = self.player_display_name();
-        let c = tr("chat.type.text", vec![name.into(), lit(text).into()]);
-        let tag = self.chat_tag_from(Some(self.uuid));
-        self.chat_out(Event::Chat { component: Box::new(c), tag });
+        self.send_message(&PlayerMessage {
+            kind: "minecraft:chat",
+            sender: Some(self.uuid),
+            line: tr("chat.type.text", vec![name.clone().into(), lit(text).into()]),
+            name,
+            target: None,
+            typed: text,
+            content: lit(text),
+        });
     }
 
     /// Command typed by the player: its message arguments are that player's messages.
@@ -1043,8 +1100,8 @@ impl Server {
         if src.silent {
             return;
         }
-        if src.entity == Some(ents::E::Player) {
-            self.system(msg);
+        if let Some(player @ (ents::E::Player | ents::E::OtherPlayer(_))) = src.entity {
+            let _ = self.on_player(player, |sv| sv.system(msg));
             return;
         }
         if cmds_ents::trace_message(&msg) {
@@ -1137,11 +1194,12 @@ impl Server {
         }
     }
 
-    /// Forced chunks of the active world, written to its own folder when they changed (each
-    /// parked world writes its own from `save_parked`).
+    /// Forced chunks and portal tickets of the active world, written to its own folder when they
+    /// changed (each parked world writes its own from `save_parked`).
     pub(crate) fn forced_save_jobs(&mut self, jobs: &mut Vec<crate::save::Job>) {
-        if std::mem::take(&mut self.cmd.forced_dirty) {
-            jobs.push(cmds_world::forced_job(&self.dim.dir, &self.cmd.forced));
+        let portal = self.portal_tickets.take_unsaved();
+        if std::mem::take(&mut self.cmd.forced_dirty) || portal {
+            jobs.push(cmds_world::tickets_job(&self.dim.dir, &self.cmd.forced, &self.portal_tickets));
         }
     }
 

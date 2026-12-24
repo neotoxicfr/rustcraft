@@ -15,6 +15,7 @@ use rc_worldgen::template::{BBox, Mirror, Rot};
 use super::src::{Fail, Src};
 use super::{Parsed, R, Seg, args};
 use crate::blocks::flag;
+use crate::blocks::growth::LiveFeature;
 use crate::server::Server;
 use crate::tr;
 
@@ -33,6 +34,16 @@ fn deco_par() -> bool {
     crate::generation::opt_switch(&C, "RUSTCRAFT_OPT_DECO_PAR", false)
 }
 
+/// Feature of a `/place feature`.
+enum FeatureArgument {
+    /// Held by the dimension's generator.
+    Known(String),
+    /// Read for this command (its id unless it was written inline).
+    Read(Option<String>, Box<rc_worldgen::decor::Decorator>, rc_worldgen::feature::FeatureId),
+    /// The generator decorates nothing (world of every block state).
+    NoDecoration,
+}
+
 /// Generation data kept for `place` (loaded on first request).
 pub struct PlaceData {
     pub dim: String,
@@ -49,6 +60,28 @@ impl std::fmt::Debug for PlaceData {
     }
 }
 
+/// The feature `text` defines, read as the game reads the values of a command.
+fn inline_feature(text: &str) -> Result<rc_worldgen::json::Json, String> {
+    rc_worldgen::json::from_command(&super::snbt::parse(text).map_err(|_| text.to_owned())?)
+}
+
+/// Check of the features written inline, done while a command is read. The generation data are
+/// asked for at the first one (shared with the generators) and kept: a pack may hold many. `packs`:
+/// what the packs of the world change of them.
+pub(super) fn feature_check(
+    data: &Arc<rc_data::VersionData>,
+    packs: &Arc<rc_worldgen::PackOverlay>,
+) -> rc_commands::data::FeatureCheck {
+    let (data, packs) = (Arc::clone(data), Arc::clone(packs));
+    let world_data: std::sync::OnceLock<Option<Arc<WorldData>>> = std::sync::OnceLock::new();
+    rc_commands::data::FeatureCheck(Arc::new(move |text| {
+        let definition = inline_feature(text)?;
+        let known = world_data.get_or_init(|| crate::generation::world_data(&data, &packs).ok());
+        let Some(wd) = known else { return Ok(()) };
+        rc_worldgen::decor::check_feature(&wd.decor, &wd.blocks, &definition).map_err(|e| e.to_string())
+    }))
+}
+
 impl Server {
     /// Generation data and generator of the open dimension for `/place` and the live features
     /// (with the structures of the world).
@@ -62,10 +95,8 @@ impl Server {
         {
             return Some((p.wd.clone(), p.dg.clone()));
         }
-        let (spec, seed) = crate::generation::read_spec(&self.world, &self.dim.name)?;
-        let jar = crate::registries::client_jar(&self.data)?;
-        let reports = crate::generation::reports_dir(&self.data);
-        let wd = WorldData::shared(&jar, reports.is_dir().then_some(reports.as_path()), &self.data).ok()?;
+        let (spec, seed) = self.wgs.spec(&self.dim.name)?;
+        let wd = crate::generation::world_data(&self.data, &self.wgs.packs).ok()?;
         let height = self.dim.height.bottom_and_blocks();
         let dg = Arc::new(DimGen::with_height(&wd, &spec, &self.dim.name, height, seed).ok()?);
         self.prog.place =
@@ -83,7 +114,7 @@ impl Server {
         if let Some(g) = self.prog.place.as_ref().and_then(|p| p.structured.clone()) {
             return Some((wd, g));
         }
-        let (spec, seed) = crate::generation::read_spec(&self.world, &self.dim.name)?;
+        let (spec, seed) = self.wgs.spec(&self.dim.name)?;
         let height = self.dim.height.bottom_and_blocks();
         let mut dg = DimGen::with_height(&wd, &spec, &self.dim.name, height, seed).ok()?;
         dg.enable_structures(&wd).ok()?;
@@ -218,7 +249,7 @@ impl Server {
         self.chunk_present((x >> 4, z >> 4))
     }
 
-    fn chunk_present(&self, c: (i32, i32)) -> bool {
+    pub(crate) fn chunk_present(&self, c: (i32, i32)) -> bool {
         matches!(self.chunks.get(&c), Some(Some(_)))
     }
 
@@ -378,36 +409,75 @@ impl Server {
     }
 
     pub(crate) fn place_feature_cmd(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
-        let id = args::id(&p.arg(seg, "feature").unwrap_or_default());
-        let pos = match p.arg(seg, "pos") {
-            Some(t) => args::block_pos(self, s, &t),
-            None => crate::mobs::mth::block_of(s.pos),
-        };
+        let text = p.arg(seg, "feature").unwrap_or_default();
+        let feature = self.feature_argument(text.trim())?;
+        let pos = self.place_position(s, p.arg(seg, "pos"))?;
         // The 3×3 chunks around the position must be loaded (the feature may write into them).
         let loaded = (-1..=1).all(|dz| (-1..=1).all(|dx| self.chunk_loaded_xz(pos[0] + dx * 16, pos[2] + dz * 16)));
         if !loaded {
             return Err(Fail(tr!("argument.pos.unloaded")));
         }
-        let Some(deco) = self.place_data().and_then(|(_, dg)| dg.deco.clone()) else {
-            return Err(Fail(tr!("commands.place.feature.failed")));
-        };
-        if deco.reg.feature_id(&id).is_none() {
-            return Err(Fail(tr!("argument.resource.not_found", id, "minecraft:worldgen/configured_feature")));
-        }
         // Same placement as the bone meal features (world's random source, journal replayed).
-        if !self.place_world_feature(&id, pos) {
+        let placed = match &feature {
+            FeatureArgument::Known(id) => self.place_world(LiveFeature::Named(id), pos),
+            FeatureArgument::Read(_, deco, feature) => self.place_world(LiveFeature::Read(deco, *feature), pos),
+            FeatureArgument::NoDecoration => false,
+        };
+        if !placed {
             return Err(Fail(tr!("commands.place.feature.failed")));
         }
-        self.ok(s, tr!("commands.place.feature.success", id, pos[0], pos[1], pos[2]));
+        self.ok(
+            s,
+            match feature {
+                FeatureArgument::Known(id) | FeatureArgument::Read(Some(id), ..) => {
+                    tr!("commands.place.feature.success", id, pos[0], pos[1], pos[2])
+                }
+                _ => tr!("commands.place.feature.success.inline", pos[0], pos[1], pos[2]),
+            },
+        );
         Ok(1)
+    }
+
+    /// The feature `/place feature` names or defines inline. One the dimension's generator does
+    /// not hold (nothing there uses it) is read from the data for this command.
+    fn feature_argument(&mut self, text: &str) -> Result<FeatureArgument, Fail> {
+        use rc_worldgen::json::Json;
+        let invalid = |detail: String| Fail(tr!("argument.resource_or_id.failed_to_parse", detail));
+        let Some((wd, deco)) = self.place_data().and_then(|(wd, dg)| Some((wd, dg.deco.clone()?))) else {
+            return Ok(FeatureArgument::NoDecoration);
+        };
+        let named = text.starts_with(|c: char| matches!(c, '0'..='9' | 'a'..='z' | '_' | ':' | '/' | '.' | '-'));
+        let (id, definition) = if named {
+            let id = args::id(text);
+            if deco.reg.feature_id(&id).is_some() {
+                return Ok(FeatureArgument::Known(id));
+            }
+            if wd.decor.raw("feature", &id).is_none() {
+                return Err(Fail(tr!("argument.resource_or_id.no_such_element", id, "minecraft:worldgen/feature")));
+            }
+            (Some(id.clone()), Json::Str(id))
+        } else {
+            (None, inline_feature(text).map_err(invalid)?)
+        };
+        match deco.with_feature(&wd.decor, &wd.blocks, &definition) {
+            Ok((deco, feature)) => Ok(FeatureArgument::Read(id, Box::new(deco), feature)),
+            Err(e) => Err(invalid(e.to_string())),
+        }
+    }
+
+    /// Position of a `/place`: one that is written must be loaded, then inside the world; without
+    /// one, the command's own, unchecked.
+    fn place_position(&self, s: &Src, written: Option<String>) -> Result<[i32; 3], Fail> {
+        match written {
+            Some(t) => self.loaded_pos(s, &t),
+            None => Ok(crate::mobs::mth::block_of(s.pos)),
+        }
     }
 
     pub(crate) fn place_template(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
         let id = args::id(&p.arg(seg, "template").unwrap_or_default());
-        let pos = match p.arg(seg, "pos") {
-            Some(t) => args::block_pos(self, s, &t),
-            None => crate::mobs::mth::block_of(s.pos),
-        };
+        // Before the template is looked up, like the game.
+        let pos = self.place_position(s, p.arg(seg, "pos"))?;
         let rot = match p.arg(seg, "rotation").as_deref() {
             Some("clockwise_90") => Rot::Cw90,
             Some("180") => Rot::Cw180,
@@ -469,14 +539,11 @@ impl Server {
     /// (placement rules and biome ignored), every chunk of its box loaded, then placed.
     pub(crate) fn place_structure_cmd(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
         let id = args::id(&p.arg(seg, "structure").unwrap_or_default());
-        let pos = match p.arg(seg, "pos") {
-            Some(t) => args::block_pos(self, s, &t),
-            None => crate::mobs::mth::block_of(s.pos),
-        };
         let Some((wd, dg)) = self.structured_gen() else { return Err(Fail(tr!("commands.place.structure.failed"))) };
         if !dg.structures.as_ref().is_some_and(|sg| sg.defs.iter().any(|d| d.id == id)) {
             return Err(Fail(tr!("commands.place.structure.invalid", id)));
         }
+        let pos = self.place_position(s, p.arg(seg, "pos"))?;
         let Some(st) = dg.structure_start_anywhere(&id, pos[0] >> 4, pos[2] >> 4) else {
             return Err(Fail(tr!("commands.place.structure.failed")));
         };
@@ -499,10 +566,13 @@ impl Server {
         let pool = args::id(&p.arg(seg, "pool").unwrap_or_default());
         let target = args::id(&p.arg(seg, "target").unwrap_or_default());
         let depth: i32 = p.arg(seg, "max_depth").and_then(|v| v.parse().ok()).unwrap_or(1);
-        let pos = match p.arg(seg, "position") {
-            Some(t) => args::block_pos(self, s, &t),
-            None => crate::mobs::mth::block_of(s.pos),
-        };
+        let known = self
+            .structured_gen()
+            .is_some_and(|(_, dg)| dg.structures.as_ref().is_some_and(|sg| sg.pools.get(&pool).is_some()));
+        if !known {
+            return Err(Fail(tr!("commands.place.jigsaw.invalid", pool)));
+        }
+        let pos = self.place_position(s, p.arg(seg, "position"))?;
         if !self.chunk_loaded_xz(pos[0], pos[2]) {
             return Err(Fail(tr!("argument.pos.unloaded")));
         }
