@@ -210,8 +210,6 @@ struct Scene {
     actions: Vec<Vec<String>>,
     /// Number of its last use of an item or of a block.
     sequence: i32,
-    /// On the ground, as it last said.
-    ground: bool,
     /// After `watch player`: the player is recorded, with the texts it was shown during the tick.
     watched: bool,
     said: Vec<String>,
@@ -276,7 +274,6 @@ impl Scene {
             out: String::new(),
             actions: Vec::new(),
             sequence: 0,
-            ground: false,
             watched: false,
             said: Vec::new(),
         };
@@ -404,7 +401,6 @@ impl Scene {
         }
         if let Some((id, pos, _)) = self.s.teleport {
             link.send_accept_teleport(id, pos, self.s.yaw, self.s.pitch).expect("client");
-            self.ground = false;
         }
     }
 
@@ -412,10 +408,9 @@ impl Scene {
         let link = &self.session.link;
         let sent = match packet(words).expect("read once already") {
             Packet::Move(to, ground) => {
-                self.ground = ground;
                 link.send_move(Move::Pos { pos: to }, ground, false)
             }
-            Packet::Look(yaw, pitch) => link.send_move(Move::Rot { yaw, pitch }, self.ground, false),
+            Packet::Look(yaw, pitch) => link.send_move(Move::Rot { yaw, pitch }, self.s.on_ground, false),
             Packet::Use(hand) => {
                 self.sequence += 1;
                 link.send_use_item(hand, self.sequence, self.s.yaw, self.s.pitch)

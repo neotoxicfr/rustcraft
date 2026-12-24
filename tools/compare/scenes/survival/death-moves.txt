@@ -1,0 +1,29 @@
+# Killed in the air, the player stays there for the server whatever its client goes on sending, until it respawns.
+region 4 -61 4 12 -40 12
+gamerule keep_inventory true
+item replace entity AgentS6 hotbar.0 with minecraft:bread 3
+tp AgentS6 8.5 -50 8.5
+tick 2
+client move 8.5 -50.5 8.5 air
+tick 1
+damage AgentS6 100
+tick 1
+client move 8.5 -51.5 8.5 air
+tick 1
+client look 90 30
+tick 1
+client sprint on
+client sneak on
+client use main
+tick 1
+client move 9.5 -60 8.5 ground
+client look -45 10
+tick 3
+client respawn
+tick 3
+tp AgentS6 8.5 -60 8.5
+tick 2
+client look 90 30
+tick 1
+client move 9 -60 9 ground
+tick 3
