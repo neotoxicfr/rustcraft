@@ -32,6 +32,7 @@ use crate::pack_shaders::tests::{installed, witness_pack};
 use crate::particles::{Kind, Options, ParticleCull, Particles, TickWorld};
 use crate::render::FrameVisibility;
 use crate::render::surface::real_surface_tests::{APIS, HiddenWindows, with_hidden_windows};
+use crate::render::translucent_sort::{eye_in_column, translucent_order};
 use crate::render::{RendererAssets, gpu_formats};
 use crate::resources::Loaded;
 use crate::sky::{CloudFrame, SkyFrame};
@@ -88,6 +89,7 @@ struct View {
     end: bool,
     late_outline: bool,
     improved_transparency: bool,
+    high_contrast: bool,
     daylight: f32,
 }
 
@@ -97,14 +99,16 @@ const DAY: View = View {
     end: false,
     late_outline: false,
     improved_transparency: false,
+    high_contrast: false,
     daylight: 1.0,
 };
 
-const VIEWS: [View; 4] = [
+const VIEWS: [View; 5] = [
     DAY,
     View { name: "thick fog", fog: [1.0, 14.0], late_outline: true, daylight: 0.7, ..DAY },
     View { name: "End", end: true, daylight: 0.8, ..DAY },
     View { name: "improved transparency", improved_transparency: true, daylight: 0.9, ..DAY },
+    View { name: "improved, high contrast", improved_transparency: true, high_contrast: true, ..DAY },
 ];
 
 impl View {
@@ -257,11 +261,7 @@ struct Stage {
 }
 
 impl Stage {
-    fn new(
-        window: Arc<winit::window::Window>,
-        gpu: crate::gpu_backend::GpuContext,
-        folder: &Path,
-    ) -> (Stage, OfAPack) {
+    fn new(window: Arc<winit::window::Window>, gpu: crate::gpu_backend::GpuContext, folder: &Path) -> (Stage, OfAPack) {
         let data = Arc::new(rc_data::load_or_prepare("26.3", |_| {}).expect("26.3 data"));
         let lang = crate::resources::LanguageToLoad { code: "en_us", in_use: None };
         let packs = [folder.to_owned()];
@@ -489,6 +489,7 @@ impl Stage {
 
         let block = [Aabb { min: [0.0; 3], max: [1.0; 3] }];
         let corner = at(-2.2, -1.4, 9.5).to_array();
+        r.outline.high_contrast = view.high_contrast;
         r.outline.set(shows("outline").then_some((0, &block[..], corner, view.late_outline)));
 
         let debug = &mut r.debug_lines;
@@ -572,8 +573,7 @@ impl Stage {
         let weather = &mut r.weather;
         weather.insts.clear();
         let mut counts = [0; 2];
-        for (kind, thing, x, p) in
-            [(0, "rain", -1.2, [3.4, 117.0, 0.0, 0.0]), (1, "snow", 1.4, [0.3, 0.5, 0.7, -0.4])]
+        for (kind, thing, x, p) in [(0, "rain", -1.2, [3.4, 117.0, 0.0, 0.0]), (1, "snow", 1.4, [0.3, 0.5, 0.7, -0.4])]
         {
             for z in [3.0, 4.5, 6.0].into_iter().filter(|_| shows(thing)) {
                 let [middle, half] = [at(x, 0.0, z), right * 0.5];
@@ -662,10 +662,42 @@ fn glass_goes_over_its_cracks(stage: &mut Stage, api: &str) {
     assert_eq!(wrong, 0, "{api}");
 }
 
+/// The eyes go to the other side of the glass and of the water: their faces are drawn in another order at once, from the
+/// farthest to the nearest.
+fn faces_follow_the_eyes(stage: &mut Stage, api: &str) {
+    stage.build(Pane::GlassAndWater);
+    stage.show(&DAY, &|_| false);
+    let env = DAY.env(&|_| false);
+    let orders = [EYE, [3.5, 20.6, 20.5]].map(|eye| {
+        let started = Instant::now();
+        while !stage.r.render(eye, YAW, PITCH, 0, SECTIONS * 16, &env) {
+            assert!(started.elapsed() < Duration::from_secs(120), "two minutes without an image of the surface");
+        }
+        let r = &stage.r;
+        let terrain = r.pack_shaders.as_ref().and_then(|packs| packs.terrain.as_ref()).expect("terrain of the pack");
+        let mut orders = std::collections::BTreeMap::new();
+        for (key, column) in r.columns.iter().filter(|(_, column)| !column.trans_centers.is_empty()) {
+            let found = terrain.order_on_card(&r.device, &r.queue, column.in_pack.expect("a place"));
+            let from = Some(eye_in_column(eye, *key, 0));
+            let expected = translucent_order(&column.trans_centers, &column.trans_starts, from, 0);
+            assert_eq!(found, expected, "{api}, column {key:?} from {eye:?}");
+            orders.insert(*key, found);
+        }
+        orders
+    });
+    // The pane is in two columns. The flat pool in another one has no order.
+    assert_eq!(orders[0].len(), 2, "{api}");
+    assert!(orders[0].iter().all(|(key, order)| orders[1][key] != *order), "{api}: nothing moved");
+}
+
 /// Pixels whose colours differ by more than `step`.
 fn unlike(a: &[u8], b: &[u8], step: u8) -> usize {
-    let unlike = |(a, b): (&[u8; 4], &[u8; 4])| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > step);
-    a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0).filter(|pair| unlike(*pair)).count()
+    unlike_pixels(a, b, step).filter(|unlike| *unlike).count()
+}
+
+fn unlike_pixels(a: &[u8], b: &[u8], step: u8) -> impl Iterator<Item = bool> {
+    let pairs = a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0);
+    pairs.map(move |(a, b)| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > step))
 }
 
 /// Every thing is seen in every view, those hidden by thick fog excepted, and the pack draws the frames we draw. The
@@ -700,6 +732,9 @@ fn compare(event_loop: &mut EventLoop<()>, windows: &mut HiddenWindows, folder: 
             // The terrain appears on the second frame of a renderer.
             stage.frame(&view.env(all));
             let expected = stage.frame(&view.env(all));
+            let nothing: &dyn Fn(&str) -> bool = &|_| false;
+            stage.show(view, nothing);
+            let expected_blocks = stage.frame(&view.env(nothing));
             for left_out in THINGS {
                 let shows = |thing: &str| thing != left_out;
                 stage.show(view, &shows);
@@ -731,6 +766,8 @@ fn compare(event_loop: &mut EventLoop<()>, windows: &mut HiddenWindows, folder: 
             LIKE_OURS.set(true);
             let found = stage.frame(&view.env(all));
             LIKE_OURS.set(false);
+            stage.show(view, nothing);
+            let blocks = stage.frame(&view.env(nothing));
 
             if view.improved_transparency {
                 let copies = &stage.r.oit.as_ref().expect("improved transparency").copies_of_packs;
@@ -752,11 +789,16 @@ fn compare(event_loop: &mut EventLoop<()>, windows: &mut HiddenWindows, folder: 
             let left = packs.as_ref().and_then(|(packs, _)| packs.terrain.as_ref()).expect("terrain").bytes();
             assert_eq!(left, [0; 2], "{api}");
             // Up to 3 levels apart on the banner, whose patterns are blended one over the other, and up to 16 on the edges
-            // of the texels of the blocks: ours are drawn from images enlarged to the size of the largest ones.
+            // of the texels of the blocks: ours are drawn from images enlarged to the size of the largest ones. These are
+            // where the blocks alone are not alike either.
             let (far, near) = (unlike(&found, &expected, 16), unlike(&found, &expected, 3));
-            eprintln!("{api}, {}: {near} pixels not alike, {far} far apart, {of_packs} sections drawn", view.name);
-            if far > 5 || near > 2000 {
-                wrong.push(format!("{}: {near} pixels not alike, {far} far apart", view.name));
+            let of_blocks = unlike_pixels(&blocks, &expected_blocks, 1);
+            let others =
+                unlike_pixels(&found, &expected, 3).zip(of_blocks).filter(|pixel| *pixel == (true, false)).count();
+            let case = format!("{}: {near} pixels not alike, {others} not by the blocks, {far} far apart", view.name);
+            eprintln!("{api}, {case}, {of_packs} sections drawn");
+            if far > 5 || near > 2000 || others > 40 {
+                wrong.push(case);
             }
             if of_packs != reached || (view.name == "thick fog" && drawn == reached) {
                 wrong.push(format!("{}: {of_packs} then {drawn} sections drawn of {reached}", view.name));
@@ -768,5 +810,6 @@ fn compare(event_loop: &mut EventLoop<()>, windows: &mut HiddenWindows, folder: 
         stage.draw_with(packs.take());
         stage.r.set_lightmap(light, &rc_env::lightmap(&light));
         glass_goes_over_its_cracks(&mut stage, &format!("{api}, pack"));
+        faces_follow_the_eyes(&mut stage, api);
     }
 }

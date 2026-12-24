@@ -18,6 +18,7 @@ pub(super) fn in_stages(pipeline: &str) -> Option<&str> {
         "item_translucent_glint_special" => "item_glint_special",
         "beacon_beam_translucent" => "beacon_beam",
         "translucent_particle" => "particle",
+        // The game has stages for the second one too, but only draws with it what goes with the solids.
         "lines_translucent_no_depth_write" | "lines_depth_bias" => "lines_translucent",
         "breeze_wind"
         | "clouds"

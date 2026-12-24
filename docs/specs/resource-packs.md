@@ -420,8 +420,9 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
   while the option is on.
   - Not gathered, and drawn by its usual pipeline with the solids: the cracks of the opaque blocks and of the models, the texts without
     a background nor transparency, the patterns of the banners, the separate glints, the cracks of a wolf's armour,
-    the opaque particles, the leashes, the portals, the cores of the beams, the wide black line under the outline in high
-    contrast (the coloured one is gathered). The hand, the screens and the icons never go through the stages.
+    the opaque particles, the leashes, the portals, the cores of the beams, both lines of the outline in high contrast:
+    the wide black one, then the coloured one over it, as nothing shows through them. The hand, the screens and the icons
+    never go through the stages.
   - The inside of the boats hides the water by a depth of its own, drawn by `oit_water_mask`.
 - **Vertices** (`vertices.rs`): the elements of the pipeline, in its order. Colour: 4 unsigned bytes; normal: 3 signed bytes,
   limited to ±1, times 127, cut towards zero, the fourth byte is 0; light and overlay: 2 signed shorts each. A quad gives the

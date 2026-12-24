@@ -23,6 +23,8 @@ use winit::window::Window;
 
 use rc_assets::BlockModels;
 
+use crate::pack_shaders::terrain::{Place, Terrain};
+
 mod capture;
 mod column_upload;
 mod compiled_sections;
@@ -54,7 +56,6 @@ pub(crate) use translucent_sort::{order_free, quad_center, sort_all};
 use column_upload::ColumnGpu;
 use pipelines::{TerrainPipelines, baked_faces_buffer, block_texture_array, terrain_pipelines, uniform_layout};
 use regions::{RegionGpu, identity_buffer};
-use crate::pack_shaders::terrain::{Place, Terrain};
 use surface::{SurfaceSetup, configure_surface, depth_view};
 use translucent_sort::{SweepPaths, TranslucentSweep};
 use upload::Uploader;

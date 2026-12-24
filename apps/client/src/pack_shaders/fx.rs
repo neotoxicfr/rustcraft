@@ -186,17 +186,14 @@ impl PackShaders {
             ends.flat_map(|[a, b]| line(a, b, [(b - a).normalize_or_zero(); 2], color, width)).collect()
         };
         let gathered = pencils.draws.in_stages();
-        let [under, layer] = if outline.is_late() && !gathered {
-            [Layer::Translucent; 2]
-        } else {
-            [Layer::Solid, Layer::Blended]
-        }
-        .map(|layer| (Family::Lines, layer));
         if outline.high_contrast {
-            pencils.draw(under, "secondary_block_outline", &[], Vertices::World(&edges([0, 0, 0, 255], 7.0)));
+            // Nothing shows through these two: they are solids, with improved transparency too.
+            let solid = (Family::Lines, Layer::Solid);
+            pencils.draw(solid, "secondary_block_outline", &[], Vertices::World(&edges([0, 0, 0, 255], 7.0)));
             let edges = edges([0x57, 0xff, 0xe1, 255], line_width(window));
-            pencils.draw(layer, "lines_depth_bias", &[], Vertices::World(&edges));
+            pencils.draw(solid, "lines_depth_bias", &[], Vertices::World(&edges));
         } else {
+            let layer = (Family::Lines, if outline.is_late() { Layer::Translucent } else { Layer::Blended });
             let edges = edges([0, 0, 0, 102], line_width(window));
             let pipeline = if gathered { "lines_translucent_no_depth_write" } else { "lines_translucent" };
             pencils.draw(layer, pipeline, &[], Vertices::World(&edges));

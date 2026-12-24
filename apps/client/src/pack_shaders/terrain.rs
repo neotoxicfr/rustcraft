@@ -255,7 +255,8 @@ impl Pages {
             return None;
         }
         let buffer = |label, bytes, usage| {
-            let usage = usage | wgpu::BufferUsages::COPY_DST;
+            let read_by_tests = if cfg!(test) { wgpu::BufferUsages::COPY_SRC } else { wgpu::BufferUsages::empty() };
+            let usage = usage | wgpu::BufferUsages::COPY_DST | read_by_tests;
             let size = u64::from(room) * bytes;
             device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
         };
@@ -355,6 +356,26 @@ struct Batch {
     page: usize,
     first: u32,
     count: u32,
+}
+
+/// Where a column that has just been meshed goes.
+pub(crate) enum Sending {
+    /// To our own buffers.
+    Ours,
+    ToPacks(Expanded),
+    /// Nowhere, it has to be meshed again: it was for shaders that no longer draw, or for an atlas made again since.
+    Again,
+}
+
+impl Sending {
+    /// `now`: what writes the meshes out at this moment. `expanded`: what was written out with the mesh.
+    pub fn of(now: Option<&Expander>, expanded: Option<Expanded>) -> Sending {
+        match (now, expanded) {
+            (None, None) => Sending::Ours,
+            (Some(now), Some(expanded)) if now.knows(&expanded) => Sending::ToPacks(expanded),
+            _ => Sending::Again,
+        }
+    }
 }
 
 /// The terrain on the card, and what a frame draws of it.
@@ -476,14 +497,7 @@ impl Terrain {
 
     /// Adds a section, from the nearest to the farthest; those of a column follow one another. `starts`: see
     /// [`Expanded::starts`]. Gives its faces.
-    pub fn list(
-        &mut self,
-        column: (i32, i32),
-        place: Place,
-        starts: [&[u32]; 3],
-        section: usize,
-        min_y: i32,
-    ) -> u32 {
+    pub fn list(&mut self, column: (i32, i32), place: Place, starts: [&[u32]; 3], section: usize, min_y: i32) -> u32 {
         let faces = |layer: usize| starts[layer].get(section..section + 2).map_or(0..0, |s: &[u32]| s[0]..s[1]);
         let rank = self.sections.len() as u32;
         let solid = starts[0].last().copied().unwrap_or(0);
@@ -631,7 +645,8 @@ impl PackShaders {
         let Pencils { pipelines, draws, .. } = pencils;
         draws.set(Block::Fog(Some(view.fog)));
         draws.set(Block::Terrain { model_view: view.rotation, atlas });
-        let smooth = Sampling { smooth_when_small: true, smooth_when_large: true, mipmaps: true, repeat: false, anisotropy };
+        let smooth =
+            Sampling { smooth_when_small: true, smooth_when_large: true, mipmaps: true, repeat: false, anisotropy };
         let textures = [
             Texture { name: "Sampler0", view: image, sampling: smooth },
             Texture { name: "Sampler2", view: &levels, sampling: LEVELS },

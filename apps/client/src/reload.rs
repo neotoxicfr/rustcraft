@@ -206,7 +206,6 @@ impl Packs {
         }
     }
 
-
     /// A reload is in progress or requested (not yet applied).
     pub fn reloading_pending(&self) -> bool {
         self.again || self.reload.as_ref().is_some_and(|r| r.done.is_none())

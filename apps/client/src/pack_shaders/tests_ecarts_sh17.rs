@@ -12,6 +12,7 @@ use rc_mesh::wire::{MeshJob, MeshOptions};
 use rc_testdata::{VERSION, need};
 use rc_world::{Column, Container, LIGHT_BYTES, Section as Blocks, block_index};
 
+use super::super::draws::Layer;
 use super::super::oit::{StageImages, in_stages, prefix};
 use super::super::tests::{installed, witness_pack};
 use super::super::tests_ecarts_sh09::accepted_pack;
@@ -275,7 +276,7 @@ fn every_stage_stands_in_for_what_blends() {
         let Some(kind) = in_stages(name) else { continue };
         kinds.insert(kind);
         let blends = pipeline.targets.iter().flatten().any(|target| target.blend.is_some());
-        // Only these lines hide what is behind them without the option, and blend with it.
+        // The stages of these lines are never drawn: only opaque ones use them, which go with the solids.
         assert_eq!(blends, *name != "lines_depth_bias", "{name}");
         assert!(!name.starts_with("oit_"), "{name}");
         for stage in Stage::ALL {
@@ -349,6 +350,113 @@ fn the_water_goes_to_the_stages_and_back() {
     }
 }
 
+/// What goes through the stages is what shows what is behind it: the usual outline does, the two lines of the one in high
+/// contrast do not, and stay with the solids, the coloured one over the black one.
+#[test]
+fn an_outline_in_high_contrast_is_not_gathered() {
+    let Some(install) = installed() else { return };
+    let folder = witness_pack(&install, "outline-in-the-stages");
+    let shaders = accepted_pack(&install, &folder);
+    for (backend, device, queue) in cards() {
+        if !device.features().contains(wgpu::Features::FLOAT32_BLENDABLE) {
+            continue;
+        }
+        let mut packs = loaded((&device, &queue), &shaders, &folder, &[Family::Lines]).expect("lines");
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let camera = crate::glyph_pool::tests::Target::new(&device, &queue, Mat4::IDENTITY, Vec3::ZERO).cam_layout;
+        let mut outline = crate::outline::Outline::new(&device, &camera, format);
+        let debug = crate::debug_render::DebugLines::new(&device, &camera, format);
+        let block = [rc_data::Aabb { min: [0.0; 3], max: [1.0; 3] }];
+        let read = || {
+            let image = device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            image.create_view(&Default::default())
+        };
+        let stages = StageImages { bounds: read(), coefficients: [read(), read()] };
+        let fog = rc_env::Fog {
+            color: [0.0; 4],
+            env_start: 1.0,
+            env_end: 2.0,
+            render_start: 1.0,
+            render_end: 2.0,
+            sky_end: 1.0,
+            cloud_end: 1.0,
+        };
+        let seen = [Layer::Solid, Layer::Blended, Layer::Translucent].into_iter().chain(Stage::ALL.map(Layer::Stage));
+        for (improved, high_contrast, translucent) in (0..8).map(|case| (case & 1 != 0, case & 2 != 0, case & 4 != 0)) {
+            let case =
+                format!("{backend:?}: improved {improved}, high contrast {high_contrast}, translucent {translucent}");
+            outline.high_contrast = high_contrast;
+            outline.set(Some((0, &block, [-0.5, -0.5, -4.0], translucent)));
+            packs.begin(&FrameValues { size: (16, 16), ..Default::default() }, improved.then(|| stages.clone()));
+            packs.draws.set(Block::Projection(Mat4::IDENTITY));
+            packs.record_lines(&View { rotation: Mat4::IDENTITY, eye: Vec3::ZERO, fog: &fog }, &outline, &debug, 16);
+
+            let pipelines = &packs.families[&Family::Lines];
+            let named = |name: &str| pipelines.get(name).expect("a pipeline of the lines");
+            let expected: Vec<_> = if high_contrast {
+                ["secondary_block_outline", "lines_depth_bias"].map(|name| (Layer::Solid, named(name))).into()
+            } else if improved {
+                let instead = named("lines_translucent_no_depth_write").stages.get().expect("its stages");
+                Stage::ALL.map(Layer::Stage).into_iter().zip(instead).collect()
+            } else {
+                vec![(if translucent { Layer::Translucent } else { Layer::Blended }, named("lines_translucent"))]
+            };
+            let found: Vec<_> = seen
+                .clone()
+                .flat_map(|layer| packs.draws.pipelines_of(Family::Lines, layer).into_iter().map(move |p| (layer, p)))
+                .collect();
+            assert_eq!(found.len(), expected.len(), "{case}");
+            for (rank, (found, expected)) in found.iter().zip(&expected).enumerate() {
+                assert!(found.0 == expected.0 && Arc::ptr_eq(found.1, expected.1), "{case}: draw {rank}");
+            }
+        }
+    }
+}
+
+/// A mesh goes where it was made for; made for what is no longer there, it is made again.
+#[test]
+fn a_mesh_for_other_shaders_is_made_again() {
+    let Some(world) = World::new() else { return };
+    let by = |stamp: u32| Expander { stamp, ..empty_expander(&world) };
+    let written = |stamp: u32| {
+        let mesh = world.mesh(&[], MeshOptions::default());
+        Some(by(stamp).expand(&mesh, &rc_mesh::wire::SHADE_DEFAULT))
+    };
+    assert!(matches!(Sending::of(None, None), Sending::Ours));
+    assert!(matches!(Sending::of(Some(&by(1)), written(1)), Sending::ToPacks(column) if column.stamp == 1));
+    // The atlas was made again, the pack was removed, a pack was added.
+    assert!(matches!(Sending::of(Some(&by(2)), written(1)), Sending::Again));
+    assert!(matches!(Sending::of(None, written(1)), Sending::Again));
+    assert!(matches!(Sending::of(Some(&by(1)), None), Sending::Again));
+}
+
+impl Terrain {
+    /// Order in which the card draws the translucent faces of a column, by their ranks in it.
+    pub(crate) fn order_on_card(&self, device: &wgpu::Device, queue: &wgpu::Queue, place: Place) -> Vec<u32> {
+        let (rank, first) = split(place.translucent.0);
+        let buffer = self.pages[1].page(rank).and_then(|page| page.order.as_ref()).expect("an order");
+        let bytes = crate::render::upload::tests::read(device, queue, buffer);
+        let start = first as usize * FACE_INDEX_BYTES as usize;
+        let bytes = &bytes[start..start + place.translucent.1 as usize * FACE_INDEX_BYTES as usize];
+        let indices: &[[u32; INDICES as usize]] = bytemuck::cast_slice(bytes);
+        let face = |indices: &[u32; INDICES as usize]| {
+            let first = indices[0];
+            assert_eq!(*indices, [0, 1, 2, 2, 3, 0].map(|corner| first + corner));
+            first / CORNERS as u32
+        };
+        indices.iter().map(face).collect()
+    }
+}
+
 fn empty_expander(world: &World) -> Expander {
     Expander { tables: world.tables.clone(), offsets: Vec::new(), places: Vec::new(), stamp: 0 }
 }
@@ -374,7 +482,8 @@ fn buffers_go_away_with_the_columns() {
         // Beside another one, then in the place left free.
         assert_eq!(pages.take(&device, 10).map(split), Some((0, faces)), "{backend:?}");
         assert_eq!(pages.take(&device, faces).map(split), Some((2, faces)), "{backend:?}: the third holds more");
-        for place in [(places[0], faces), (split_back(0, faces), 10), (places[2], faces), (split_back(2, faces), faces)] {
+        for place in [(places[0], faces), (split_back(0, faces), 10), (places[2], faces), (split_back(2, faces), faces)]
+        {
             pages.give_back(place);
         }
         assert_eq!(pages.bytes(), [0; 2], "{backend:?}");
@@ -426,15 +535,15 @@ fn a_section_is_a_draw_with_its_place() {
         ];
         assert_eq!(terrain.commands, expected, "{backend:?}");
         let batch = |page: usize, first: u32, count: u32| Batch { page, first, count };
-        let batches = [vec![batch(0, 0, 1), batch(1, 1, 2)], vec![batch(1, 3, 1)], vec![batch(1, 4, 1), batch(0, 5, 2)]];
+        let batches =
+            [vec![batch(0, 0, 1), batch(1, 1, 2)], vec![batch(1, 3, 1)], vec![batch(1, 4, 1), batch(0, 5, 2)]];
         assert_eq!(terrain.batches, batches, "{backend:?}");
 
         // The fade of a column goes to all its sections.
         let shown = |(x, _): (i32, i32)| if x == 2 { 0.25 } else { 1.0 };
         terrain.send_sections((&queue, &mut up), true, true, shown);
         let section = |origin: [i32; 3], visibility: f32| Section { origin, visibility };
-        let expected =
-            [section([32, -48, -16], 0.25), section([32, -64, -16], 0.25), section([48, -48, -64], 1.0)];
+        let expected = [section([32, -48, -16], 0.25), section([32, -64, -16], 0.25), section([48, -48, -64], 1.0)];
         assert_eq!(terrain.sections, expected, "{backend:?}");
         // Once more after the last fade, then no more.
         terrain.send_sections((&queue, &mut up), false, false, |_| 1.0);
