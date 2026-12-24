@@ -50,6 +50,36 @@ fn sounds(p: &Probe, events: &[Event], name: &str) -> usize {
     events.iter().filter(|e| matches!(e, Event::Sound(s) if s.sound == SoundRef::Id(id))).count()
 }
 
+/// An enlarged map has its new number as soon as it is taken, wherever the click leaves it: under
+/// the cursor, then thrown. Before: the old map until the next tick, and for good once put in a
+/// chest or thrown.
+#[test]
+fn an_enlarged_map_is_finished_by_the_click_that_takes_it() {
+    let (mut p, _dir) = new_world("cp11-maps");
+    run(&mut p, "setblock 0 -60 2 cartography_table");
+    let old = p.s.map_create(0.0, 0.0, 0, true, false);
+    let click = |p: &mut Probe, slot: i16, button: i8, how: i32| {
+        let (window, state) = p.s.life.menu.as_ref().map(|m| (m.window, m.state)).expect("table");
+        p.s.on_click(window, state, slot, button, how, Vec::new(), None);
+    };
+    for thrown in [false, true] {
+        assert!(p.s.use_block(AT), "table opened");
+        p.s.slots[36] = Some(stack("filled_map", 1, &[("map_id", Nbt::Int(old))]));
+        p.s.slots[37] = Some(stack("paper", 1, &[]));
+        // The first two slots of the hotbar, then the result.
+        click(&mut p, 30, 0, mode::QUICK_MOVE);
+        click(&mut p, 31, 0, mode::QUICK_MOVE);
+        click(&mut p, 2, 0, if thrown { mode::THROW } else { mode::PICKUP });
+        let taken = if thrown { ground(&mut p).pop() } else { p.s.life.cursor(true).and_then(Option::take) };
+        let taken = taken.expect("map taken");
+        let new = component(&taken, "minecraft:map_id").and_then(Nbt::as_i64).expect("number") as i32;
+        assert_ne!(new, old, "thrown {thrown}: still the old map");
+        assert_eq!(p.s.maps.maps.get(&new).map(|m| m.scale), Some(1), "thrown {thrown}: enlarged");
+        assert_eq!(component(&taken, "minecraft:map_post_processing"), None);
+        p.s.close_menu(false);
+    }
+}
+
 /// An item and a projectile thrown into the water splash once: the sound, and the event a sculk sensor
 /// hears. One which appears in it does not. Before: silent.
 #[test]

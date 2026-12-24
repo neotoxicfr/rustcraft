@@ -29,7 +29,7 @@ pub(crate) fn s2log() -> bool {
 
 /// An item a menu lets fall in front of the player.
 pub struct MenuDrop {
-    stack: Stack,
+    pub(crate) stack: Stack,
     /// Thrown on purpose: counted in the statistics.
     thrown: bool,
     /// The player's client throws it too, and swings its own arm.
@@ -94,6 +94,12 @@ pub struct Life {
 }
 
 impl Life {
+    /// What the cursor holds in the open menu, or in the player's own.
+    pub(crate) fn cursor(&mut self, open: bool) -> Option<&mut Option<Stack>> {
+        let menu = if open { self.menu.as_mut()? } else { &mut self.inv_menu };
+        Some(&mut menu.carried)
+    }
+
     pub(crate) fn new(
         jar: &crate::registries::Jar,
         data: &std::sync::Arc<rc_data::VersionData>,
@@ -562,14 +568,18 @@ impl Server {
         }
         // Armour and off hand of the inventory before the click (equipment sound and event).
         let worn_before = (!open).then(|| EQUIP_SLOTS.map(|k| self.slots[k].clone()));
-        self.with_menu(open, |m, inv, env| {
+        let resync = self.with_menu(open, |m, inv, env| {
             let resync = state != m.state;
             m.click(env, inv, slot, button, mode);
+            resync
+        });
+        self.finish_taken_maps(open);
+        self.with_menu(open, |m, inv, env| {
             for (s, h) in changed {
                 m.set_remote(s, h);
             }
             m.set_remote_carried(carried);
-            if resync {
+            if resync == Some(true) {
                 m.send_all(inv);
             } else {
                 m.broadcast(env, inv);

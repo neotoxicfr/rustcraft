@@ -645,7 +645,6 @@ impl Server {
         if self.life.vit.dead || !self.player_ready() {
             return;
         }
-        self.map_post_process();
         // Game inventory: hotbar (0-8), main storage (9-35), armour, off hand, body, saddle.
         let order: Vec<usize> = (36..45).chain(9..36).chain([8, 7, 6, 5, 45, 46, 47]).collect();
         let main = 36 + self.held as usize;
@@ -991,15 +990,25 @@ impl Server {
         }
     }
 
-    /// Post-processing pending: enlarging, locking.
-    fn map_post_process(&mut self) {
+    /// A map just taken from a table or a grid becomes the enlarged or locked one at once, wherever
+    /// the click left it: under the cursor, in the inventory, or thrown.
+    pub(crate) fn finish_taken_maps(&mut self, open: bool) {
+        let mut dropped = std::mem::take(&mut self.life.pending.dropped);
+        for d in &mut dropped {
+            self.map_post_process_stack(&mut d.stack);
+        }
+        self.life.pending.dropped = dropped;
         for slot in 0..self.slots.len() {
-            let Some(mut s) = self.slots[slot].clone() else { continue };
-            if !self.map_post_process_stack(&mut s) {
-                continue;
+            if let Some(mut s) = self.slots[slot].take() {
+                self.map_post_process_stack(&mut s);
+                self.slots[slot] = Some(s);
             }
-            self.slots[slot] = Some(s);
-            self.broadcast_menus();
+        }
+        if let Some(mut s) = self.life.cursor(open).and_then(Option::take) {
+            self.map_post_process_stack(&mut s);
+            if let Some(cursor) = self.life.cursor(open) {
+                *cursor = Some(s);
+            }
         }
     }
 
