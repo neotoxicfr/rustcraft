@@ -544,6 +544,30 @@ fn the_locator_bar_follows_the_ticks_of_a_player() {
     assert_eq!(heights, [up, up - 1, up]);
 }
 
+/// A chunk of the view leaves for a guest once the eight around it are there, the others without
+/// waiting for it. Fails on the code before (sent beside a chunk still being generated).
+#[test]
+fn a_chunk_waits_for_those_around_it() {
+    let mut t = open("cp06-chunk-edge");
+    publish(&mut t, false);
+    let g = join(&mut t, "Guest", 2);
+    let square: Vec<_> = (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))).collect();
+    t.s.load_now(&square);
+    t.s.generator.as_mut().expect("the generator of the world").pending.insert((3, 3));
+    let sent = |t: &mut T| {
+        for _ in 0..3 {
+            let all = super::ChunkFlow { desired: 64.0, quota: 64.0, unacked: 0, max_unacked: 10 };
+            t.s.lan.as_mut().expect("open").guests[0].chunks = all;
+            t.s.as_guest(0, |s| s.send_chunks());
+        }
+        let _ = guest_packets(&g);
+        t.s.as_guest(0, |s| [(1, 1), (2, 1), (2, 2)].map(|p| s.sent.contains(&p)))
+    };
+    assert_eq!(sent(&mut t), [true, true, false]);
+    t.s.generator.as_mut().expect("the generator of the world").pending.remove(&(3, 3));
+    assert_eq!(sent(&mut t), [true, true, true]);
+}
+
 // ---- footsteps ----
 
 /// Position of the installed player carried by `way` in steps of a fifth of a block.

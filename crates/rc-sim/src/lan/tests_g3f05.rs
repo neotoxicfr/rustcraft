@@ -58,7 +58,9 @@ pub(super) fn open(tag: &str) -> T {
     s.teleport = None;
     s.game_mode = 0;
     s.on_ground = true;
-    s.load_now(&[(-1, -1), (-1, 0), (0, -1), (0, 0)]);
+    // Those around the four of the middle too: a guest gets a chunk once its neighbours are there.
+    let square: Vec<_> = (-2..=1).flat_map(|x| (-2..=1).map(move |z| (x, z))).collect();
+    s.load_now(&square);
     let stone = s.default_state("minecraft:stone");
     let air = s.default_state("minecraft:air");
     for x in -6..=6 {

@@ -1855,10 +1855,10 @@ impl Server {
     }
 
     /// Pairing of a player at an observer: add, then in index order every synced value that
-    /// differs from the entity defaults (`PlayerEntityData`: health, flags, pose, effect
-    /// particles, stuck arrows, air, freezing, skin parts…), its synced attributes (scale, step
-    /// height…), worn equipment. The observer was not there when those went out: each one only
-    /// goes out again when it changes.
+    /// differed from the entity defaults at the last packet (`PlayerEntityData`: health, flags, pose,
+    /// effect particles, stuck arrows, air, freezing, skin parts…), its synced attributes (scale,
+    /// step height…; none before its first tick), worn equipment. The observer was not there when
+    /// those went out: each one only goes out again when it changes.
     fn pair_player(&self, t: &Shown<'_>, tracker: &PlayerTracker) -> Vec<Event> {
         let (pos, yaw, pitch, head_yaw, velocity) = tracker.last_told();
         let add = Event::Entity(EntityEvent::Add(Box::new(rc_proto_v777::entity::AddEntity {
@@ -2052,7 +2052,8 @@ impl Server {
     /// Sending of the pending chunks of the current guest `i`, like a network connection of the
     /// game: a batch (start, nearest chunks, end with their count) capped by the rate
     /// the client acknowledges, the nearest among those that are there; a chunk being generated
-    /// stays pending and holds back none of the others.
+    /// stays pending and holds back none of the others. One leaves once the eight around it are there
+    /// too: those of a newly generated edge follow a tick later, with the light of their neighbours.
     pub(crate) fn lan_send_chunks(&mut self, i: usize) {
         let Some(n) = self.lan.as_mut().and_then(|l| l.guests.get_mut(i)).map(|g| g.chunks.batch()) else { return };
         if n == 0 || self.queue.is_empty() {
@@ -2064,14 +2065,27 @@ impl Server {
         // A spectator may load nothing (`spectators_generate_chunks` false): like the host's, its
         // client only gets the chunks already there.
         let loads = self.loads_chunks();
+        let around = |sv: &Server, p| {
+            crate::blocks::ticks::chunk_and_neighbours(p).filter(|&a| sv.in_loaded_square((cx, cz), a)).collect()
+        };
         if loads {
-            self.ensure_loaded(&q[..n.min(q.len())]);
+            let mut wanted = q[..n.min(q.len())].to_vec();
+            for i in 0..wanted.len() {
+                let near: SmallVec<[(i32, i32); 9]> = around(self, wanted[i]);
+                for a in near {
+                    if !self.chunks.contains_key(&a) && !wanted.contains(&a) {
+                        wanted.push(a);
+                    }
+                }
+            }
+            self.ensure_loaded(&wanted);
         }
         self.wake_chunks();
         let mut chunks = Vec::new();
         let mut shown = Vec::new();
         for p in q {
-            if chunks.len() == n || !self.chunks.contains_key(&p) || self.waits_to_be_sent(p, loads) {
+            let missing = |a: &(i32, i32)| !self.chunks.contains_key(a) || self.waits_to_be_sent(*a, loads);
+            if chunks.len() == n || missing(&p) || loads && around(self, p).iter().any(missing) {
                 self.queue.push(p);
                 continue;
             }
