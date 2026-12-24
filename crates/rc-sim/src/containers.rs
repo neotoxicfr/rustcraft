@@ -87,7 +87,7 @@ impl Furnace {
         let mut used = BTreeMap::new();
         if let Some(Nbt::Compound(f)) = be.get("RecipesUsed") {
             for (k, v) in f {
-                used.insert(k.clone(), v.as_i64().unwrap_or(0) as i32);
+                used.insert(crate::resource_id::full_id(k).into_owned(), v.as_i64().unwrap_or(0) as i32);
             }
         }
         Furnace {
@@ -970,28 +970,30 @@ impl Server {
         let Some(f) = self.life.furnaces.get_mut(&p) else { return };
         let used = std::mem::take(&mut f.used);
         f.dirty = true;
-        let mut total = 0;
-        let mut ids = Vec::new();
-        for (id, n) in used {
-            let Some(i) = self.life.recipes.index(&id) else { continue };
-            ids.push(id);
-            if let crate::recipes::Body::Cook(c) = &self.life.recipes.list[i].body {
-                let x = n as f32 * c.xp;
-                let mut reward = x.floor() as i32;
-                let frac = x - x.floor();
-                if frac != 0.0 && self.life.rng.next_float() < frac {
-                    reward += 1;
-                }
-                total += reward;
-            }
-        }
+        let ids = self.pop_cooking_xp(&used, self.pos);
         self.award_recipes(&ids);
         for id in &ids {
             self.trig_recipe_crafted("minecraft:recipe_crafted", id, &held);
         }
-        if total > 0 {
-            self.spawn_orbs(self.pos, total);
+    }
+
+    /// Experience of the recipes cooked in a furnace, thrown at `at`: each recipe on its own rounds its
+    /// total, the fraction being the chance of one more point, then makes its orbs. Gives those known.
+    fn pop_cooking_xp(&mut self, used: &BTreeMap<String, i32>, at: [f64; 3]) -> Vec<String> {
+        let mut ids = Vec::new();
+        for (id, n) in used {
+            let Some(i) = self.life.recipes.index(id) else { continue };
+            ids.push(id.clone());
+            let crate::recipes::Body::Cook(c) = &self.life.recipes.list[i].body else { continue };
+            let x = *n as f32 * c.xp;
+            let mut reward = x.floor() as i32;
+            let frac = x - x.floor();
+            if frac != 0.0 && self.life.rng.next_float() < frac {
+                reward += 1;
+            }
+            self.spawn_orbs(at, reward);
         }
+        ids
     }
 
     /// Furnaces rewritten into their block entity (before saving): the modified ones, and every
@@ -1066,22 +1068,7 @@ impl Server {
             }
             let at = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
             self.drop_slots(at, f.items.into());
-            // Experience of the remaining cooked recipes.
-            let mut total = 0.0f32;
-            for (id, n) in &f.used {
-                if let Some(i) = self.life.recipes.index(id)
-                    && let crate::recipes::Body::Cook(c) = &self.life.recipes.list[i].body
-                {
-                    total += *n as f32 * c.xp;
-                }
-            }
-            let mut reward = total.floor() as i32;
-            if total.fract() != 0.0 && self.life.rng.next_float() < total.fract() {
-                reward += 1;
-            }
-            if reward > 0 {
-                self.spawn_orbs([at[0] + 0.5, at[1] + 0.5, at[2] + 0.5], reward);
-            }
+            self.pop_cooking_xp(&f.used, at.map(|c| c + 0.5));
             return;
         }
         let Some(be) = self.block_entity(p) else { return };

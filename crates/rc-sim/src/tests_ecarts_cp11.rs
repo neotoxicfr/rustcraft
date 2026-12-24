@@ -350,6 +350,46 @@ fn a_station_not_woken_yet_scatters_its_contents() {
     }
 }
 
+/// A furnace gives the experience of each recipe it cooked apart: 10 steaks and 10 pork chops are worth
+/// 3.5 each, so 3 or 4 points twice, in orbs of 3 and 1. Before: always 7 once broken, nothing drawn, and
+/// one orb of 7; a recipe written without its namespace gave nothing.
+#[test]
+fn a_furnace_draws_the_experience_of_each_recipe_apart() {
+    let (mut p, _dir) = new_world("cp11-cooked");
+    let items = "Items:[{Slot:2b,id:\"minecraft:dirt\",count:1}]";
+    for (way, chop) in [
+        ("broken", "\"minecraft:cooked_porkchop\""),
+        ("asleep", "\"minecraft:cooked_porkchop\""),
+        ("taken", "\"minecraft:cooked_porkchop\""),
+        ("taken", "cooked_porkchop"),
+    ] {
+        let furnace = format!("furnace{{{items},RecipesUsed:{{\"minecraft:cooked_beef\":10,{chop}:10}}}}");
+        let mut totals = std::collections::BTreeSet::new();
+        for seed in 1..=20 {
+            run(&mut p, &format!("setblock 0 -60 2 {furnace}"));
+            // Far apart: the first draws of neighbouring seeds are alike.
+            seeded(&mut p, seed * 100_000_007);
+            if way == "taken" {
+                assert!(p.s.use_block(AT));
+                let (window, state) = (p.s.current_window(), p.s.life.menu.as_ref().expect("menu").state);
+                p.s.on_click(window, state, 2, 0, mode::QUICK_MOVE, Vec::new(), None);
+                p.s.close_menu(false);
+                p.s.life.furnaces.remove(&AT);
+                run(&mut p, "setblock 0 -60 2 air");
+            } else {
+                if way == "asleep" {
+                    p.s.life.furnaces.remove(&AT);
+                }
+                assert!(p.s.player_destroy_block(AT));
+            }
+            ground(&mut p);
+            assert!(p.s.life.orbs.iter().all(|o| matches!(o.value, 1 | 3)), "{way} {chop}, seed {seed}");
+            totals.insert(experience(&mut p));
+        }
+        assert_eq!(totals.into_iter().collect::<Vec<_>>(), [6, 7, 8], "{way} {chop}");
+    }
+}
+
 /// The state an item gives its block (honey of a hive) is not kept again in the block's data. Before:
 /// written under `components`, for good.
 #[test]
