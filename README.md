@@ -29,13 +29,13 @@ numbers below come from that list.
 
 | Area | Where it stands |
 |---|---|
-| Client and singleplayer | **playable** on Windows and Linux; seven releases, the latest is [v0.0.7](https://github.com/neotoxicfr/rustcraft/releases/latest) |
-| Fidelity to the official game | **132 of 157** audit missions fixed and merged; 25 left, holding about 170 medium differences (noticeable but rare), plus minor details listed for later |
+| Client and singleplayer | **playable** on Windows and Linux; eight releases, the latest is [v0.0.8](https://github.com/neotoxicfr/rustcraft/releases/latest) |
+| Fidelity to the official game | every audit mission is fixed and merged; what is left are minor details, and the differences found by playing the same scenes in both games ([tools/compare](tools/compare/README.md)) |
 | Performance work | **133 of 236** missions of the current optimisation pass done, each one measured |
-| Tests | about **4,500** automated tests, many of them compared bit for bit with the official game |
+| Tests | about **7,800** automated tests, many of them compared bit for bit with the official game |
 | Conversion of older worlds | every world since 1.2.1 is upgraded to 26.3 as the game does it; one from before 1.2 is refused, as the game does too |
 | Narrator | done: screens, chat, announcements; voice of Linux not tried yet |
-| Shader packs | planned, not started |
+| Shaders and screen effects of resource packs | done, terrain included; Rustcraft says when it leaves some of them out. OptiFine and Iris shader packs are something else and are not supported |
 | Render distance beyond 32 chunks, distant terrain | planned as extra options, off by default; not started |
 | macOS | planned last |
 
@@ -62,14 +62,10 @@ numbers below come from that list.
 
 ### Work in progress
 
-Still on the fidelity list (25 missions, about 170 medium differences), by area:
-
-- client details: camera, menus, block animations, books, sounds;
-- mobs' brains and behaviours (allay, armadillo, breeze, camel…), blocks and redstone;
-- commands, menus, LAN guests, items and combat, advancements and statistics;
-- a few details of world generation and packs;
-- the square of chunks the integrated server simulates around the player, slightly smaller than the game's;
-- core shaders of resource packs (after the optimisation work, to be decided).
+- **Comparing with the official game**: the same scenes are played in both, and every difference is fixed or explained.
+  First results: 22 redstone setups out of 23 identical; 66 mobs out of 68 identical in a short scene, 43 kinds over
+  600 ticks.
+- **Performance**: the next optimisation pass comes after these comparisons.
 
 Implemented but **not yet systematically compared** with the official game: fluid flow, entity
 movement and collisions, the damage chain, hunger, generic menu clicks, attribute lines in tooltips.
@@ -79,8 +75,9 @@ movement and collisions, the damage chain, hunger, generic menu clicks, attribut
 - **macOS** is not supported yet (planned last).
 - **Linux** builds and runs, but has had very little real play. It needs a GPU with a Vulkan driver:
   there is no OpenGL fallback, so older integrated GPUs fall back to software rendering.
-- No **shader packs**, and resource packs that replace the game's core shaders are
-  not supported.
+- No **OptiFine or Iris shader packs**. The shaders of resource packs are drawn, except a few that Rustcraft names when
+  the pack is loaded; the terrain of a pack costs frames and memory.
+- **Older worlds** were only tried on worlds made for the tests: keep a backup, which the game offers before upgrading.
 - No render distance beyond **32 chunks** and no distant terrain yet: both are planned as extra
   options, off by default (the official game stops at 32).
 - The **dedicated server** is planned, after the client. To install and run Minecraft servers from
