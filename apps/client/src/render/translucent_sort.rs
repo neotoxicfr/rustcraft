@@ -217,8 +217,8 @@ fn sweep_picks<'a>(
 /// each section (`starts` = first quad of each section), all in a single axis plane
 /// (surface of a lake, single-plane pane), each contained in a unit cell, never two of the
 /// same orientation in the same cell. Back faces removed: from any viewpoint, the quads
-/// drawn of such a section do not overlap.
-pub(crate) fn order_free(quads: &[rc_mesh::fluid::FluidQuad], starts: &[u32]) -> bool {
+/// drawn of such a section do not overlap. Only for our own shaders: those of packs may move the corners.
+pub(super) fn order_free(quads: &[rc_mesh::fluid::FluidQuad], starts: &[u32]) -> bool {
     const EPS: f32 = 1e-4;
     let mut keys: Vec<(i32, i32, bool)> = Vec::new();
     for (i, &s) in starts.iter().enumerate() {
@@ -275,7 +275,7 @@ pub(super) fn eye_in_column(eye: [f64; 3], column: (i32, i32), min_y: i32) -> [f
 const EXAMINED_COUNTER: &str = "translucent_columns_examined_per_frame";
 
 /// `RUSTCRAFT_SORTALL=1`: all the translucent columns re-sorted (comparison).
-pub(crate) fn sort_all() -> bool {
+pub(super) fn sort_all() -> bool {
     rc_data::env_flag!("RUSTCRAFT_SORTALL")
 }
 

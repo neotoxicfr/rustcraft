@@ -515,9 +515,8 @@ impl Renderer {
             return;
         };
         crate::perf_log::upload_bytes(column.bytes(), column.bytes(), false);
-        let place = terrain.send((&self.queue, &mut self.up), &column, || match &*column.centers {
-            [] => (0..column.translucent_faces()).collect(),
-            centers => translucent_order(centers, &column.starts[2], eye, 0),
+        let place = terrain.send((&self.queue, &mut self.up), &column, || {
+            translucent_order(&column.centers, &column.starts[2], eye, 0)
         });
         let Expanded { starts, centers, .. } = column;
         // Nothing to sort if they were not sent.

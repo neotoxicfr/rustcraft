@@ -210,7 +210,7 @@ fn short_forms_are_written_out_whole() {
     assert!(both >= 9 * 2, "{both} faces of water have two sides");
 
     // A middle each, on the diagonal of the face, from the lowest corner of the column.
-    assert_eq!(short.centers.len() as u32, short.translucent_faces());
+    assert_eq!(short.centers.len() * CORNERS, short.translucent.len());
     let sections = faces(&short, 2);
     let from_corners = sections.iter().enumerate().flat_map(|(section, faces)| {
         faces.iter().map(move |face| {
@@ -221,6 +221,24 @@ fn short_forms_are_written_out_whole() {
     for (center, expected) in short.centers.iter().zip(from_corners) {
         assert!((0..3).all(|axis| (center[axis] - expected[axis]).abs() < 1e-5), "{center:?}, not {expected:?}");
     }
+}
+
+/// The surface of a lake has an order too, though its faces never hide one another where they are: the program of a pack
+/// may raise waves on it. The order is read on the card in `render/tests_ecarts_sh12_frame.rs`.
+#[test]
+fn a_flat_pool_can_be_sorted() {
+    let Some(world) = World::new() else { return };
+    let mut blocks = Vec::new();
+    for i in 0..25 {
+        let [x, z] = [i % 5, i / 5];
+        let shore = x == 0 || x == 4 || z == 0 || z == 4;
+        blocks.extend([([x, 19, z], "stone"), ([x, 20, z], if shore { "stone" } else { "water" })]);
+    }
+    let pool = world.expanded(&blocks, MeshOptions::default());
+    let height = pool.translucent[0].position[1];
+    assert!(pool.translucent.iter().all(|corner| corner.position[1] == height), "not flat");
+    // Two sides for each block of water.
+    assert_eq!([pool.translucent.len() / CORNERS, pool.centers.len()], [18; 2]);
 }
 
 /// Bytes of the corners, of the places of the sections and of the commands: those that the pipelines of the game declare.

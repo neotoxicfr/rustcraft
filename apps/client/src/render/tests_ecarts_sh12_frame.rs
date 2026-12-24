@@ -662,8 +662,8 @@ fn glass_goes_over_its_cracks(stage: &mut Stage, api: &str) {
     assert_eq!(wrong, 0, "{api}");
 }
 
-/// The eyes go to the other side of the glass and of the water: their faces are drawn in another order at once, from the
-/// farthest to the nearest.
+/// The eyes go to the other side of the glass, of the water before it and of the flat pool: their faces are drawn in
+/// another order at once, from the farthest to the nearest.
 fn faces_follow_the_eyes(stage: &mut Stage, api: &str) {
     stage.build(Pane::GlassAndWater);
     stage.show(&DAY, &|_| false);
@@ -685,8 +685,8 @@ fn faces_follow_the_eyes(stage: &mut Stage, api: &str) {
         }
         orders
     });
-    // The pane is in two columns. The flat pool in another one has no order.
-    assert_eq!(orders[0].len(), 2, "{api}");
+    // The pane is in two columns, the pool alone in the third one.
+    assert_eq!(orders[0].keys().copied().collect::<Vec<_>>(), [(-1, 0), (-1, 1), (0, 0)], "{api}");
     assert!(orders[0].iter().all(|(key, order)| orders[1][key] != *order), "{api}: nothing moved");
 }
 

@@ -485,12 +485,12 @@ impl Draws {
         }
     }
 
-    /// Bindings now held on the card.
     #[cfg(test)]
     pub(super) fn pipelines_of(&self, family: Family, layer: Layer) -> Vec<&Arc<PackPipeline>> {
         self.lists.get(&(family, layer)).into_iter().flatten().map(|draw| &draw.held.pipeline).collect()
     }
 
+    /// Bindings now held on the card.
     #[cfg(test)]
     pub(super) fn bindings(&self) -> usize {
         self.kept.len()

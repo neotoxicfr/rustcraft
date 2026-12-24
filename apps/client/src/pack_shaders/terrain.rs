@@ -21,7 +21,7 @@ use crate::arena::Arena;
 use crate::oit::Stage;
 use crate::render::upload::Uploader;
 use crate::render::upload::per_frame::FrameBuffer;
-use crate::render::{order_free, quad_center};
+use crate::render::quad_center;
 
 /// A corner of a face, as the programs read it.
 #[repr(C)]
@@ -81,7 +81,8 @@ pub(crate) struct Expanded {
     translucent: Vec<Corner>,
     /// First face of each section in each layer, with one more entry for the end.
     pub starts: [Vec<u32>; 3],
-    /// Middle of each translucent face, from the lowest corner of the column. None if their order shows nothing.
+    /// Middle of each translucent face, from the lowest corner of the column. Of a flat pool too: a program may move its
+    /// corners (waves), and its faces then hide one another.
     pub centers: Vec<[f32; 3]>,
 }
 
@@ -92,11 +93,6 @@ impl Expanded {
 
     pub fn bytes(&self) -> usize {
         size_of_val(&*self.opaque) + size_of_val(&*self.translucent)
-    }
-
-    /// Translucent faces.
-    pub fn translucent_faces(&self) -> u32 {
-        (self.translucent.len() / CORNERS) as u32
     }
 }
 
@@ -121,8 +117,7 @@ impl Expander {
         };
         let mut opaque = Vec::with_capacity((faces(0) + faces(1)) * CORNERS);
         let mut translucent = Vec::with_capacity(faces(2) * CORNERS);
-        let sorted = crate::render::sort_all() || !order_free(&mesh.fluids[2], &mesh.fluid_starts[2]);
-        let mut centers = Vec::with_capacity(if sorted { faces(2) } else { 0 });
+        let mut centers = Vec::with_capacity(faces(2));
         let starts = [0, 1, 2].map(|layer| {
             let out = if layer == 2 { &mut translucent } else { &mut opaque };
             let first = out.len();
@@ -140,7 +135,7 @@ impl Expander {
                     let sides = [Some(*quad), is_double(quad).then(|| back_face(quad))];
                     for side in sides.iter().flatten() {
                         out.extend(self.quad(side, section));
-                        if layer == 2 && sorted {
+                        if layer == 2 {
                             centers.push(quad_center(&side.corners));
                         }
                     }

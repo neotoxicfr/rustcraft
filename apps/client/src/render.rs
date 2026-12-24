@@ -51,13 +51,13 @@ pub use column_upload::{Prepared, in_place_gaps, prepare, prepare_from_base, pre
 pub use frame_visibility::FrameVisibility;
 pub use frustum::{BoxVerdict, ParticleFrustum};
 pub(crate) use pipelines::camera_layout;
-pub(crate) use translucent_sort::{order_free, quad_center, sort_all};
+pub(crate) use translucent_sort::quad_center;
 
 use column_upload::ColumnGpu;
 use pipelines::{TerrainPipelines, baked_faces_buffer, block_texture_array, terrain_pipelines, uniform_layout};
 use regions::{RegionGpu, identity_buffer};
 use surface::{SurfaceSetup, configure_surface, depth_view};
-use translucent_sort::{SweepPaths, TranslucentSweep};
+use translucent_sort::{SweepPaths, TranslucentSweep, sort_all};
 use upload::Uploader;
 
 /// Camera slots in the frame's uniforms (`upload::Slots`).

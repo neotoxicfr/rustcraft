@@ -17828,6 +17828,10 @@ measured yet. Without such a pack: no buffer, no pipeline, one test per column s
 
   The buffers hold up to 128 MiB each and grow like what is held: count one of each kind (opaque,
   translucent) partly empty on top. An empty one is given back at once.
+- Water and glass are always sorted, when sent and as the camera moves: the programs may move their
+  corners, so the rule that spares the flat lakes of our own path does not hold. 12 bytes of resident
+  memory per translucent face, and sorts over the oceans that we do not make. To be measured: the main
+  thread in a flight over an ocean at 32 chunks.
 - The mesh is written out on the pool, after the meshing; a changed block writes and sends its whole
   column again (no in-place write). To be measured: a redstone machine in view, a flight at 32 chunks.
 - Draws: one indexed command per section and layer, sent at once by buffer. The lists and the places of

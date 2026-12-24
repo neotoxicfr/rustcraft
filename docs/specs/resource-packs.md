@@ -487,7 +487,7 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
   - Corners of a face: down from the south-west, up from the north-west, north from the top east, south and west from the top at
     the lowest coordinate, east from the top south; then around. The water has a second face the other way round.
   - Water and glass: indices by section, from the farthest face to the nearest, sorted again when the camera moves; the
-    sections from the farthest to the nearest. What hides goes from the nearest section to the farthest, buffer by buffer.
+    sections from the farthest to the nearest. A flat lake is sorted too, which ours never is: a program may raise waves on it. What hides goes from the nearest section to the farthest, buffer by buffer.
   - When the images move in the atlas, or the pack is changed, every column is written out again.
 - **Interface** (`gui/game_faces.rs`): one face of four corners per shape, recorded instead of ours.
   - Corners: from the bottom right one, then up, for a plain rectangle and the sky of the End; from the top left one, then down,
