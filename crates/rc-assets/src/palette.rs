@@ -12,19 +12,15 @@
 
 use hashbrown::HashMap;
 
-use crate::source::Assets;
+use crate::source::{Assets, read_id, split_id};
 use crate::texture::Image;
 
 /// Colours of a palette, in RGBA.
 pub type Palette = Vec<[u8; 4]>;
 
-fn split(id: &str) -> (&str, &str) {
-    id.split_once(':').unwrap_or(("minecraft", id))
-}
-
 /// Palette `id` (`minecraft:trim/iron` → `assets/minecraft/textures/palettes/trim/iron.png`).
 pub fn load_palette(assets: &Assets, id: &str) -> Option<Palette> {
-    let (ns, path) = split(id);
+    let (ns, path) = split_id(id);
     let img = assets.image(&format!("assets/{ns}/textures/palettes/{path}.png"))?;
     Some(img.rgba.as_chunks::<4>().0.to_vec())
 }
@@ -67,8 +63,8 @@ pub fn base_palette(assets: &Assets, png_path: &str) -> Option<String> {
 }
 
 /// An atlas `paletted_permutations` source.
-#[derive(Debug, Clone, Default)]
-pub struct Permutations {
+#[derive(Debug, Clone)]
+pub(crate) struct Permutations {
     textures: Vec<String>,
     key: String,
     /// (suffix, target palette), in file order.
@@ -76,54 +72,58 @@ pub struct Permutations {
     separator: String,
 }
 
-fn norm(id: &str) -> String {
-    let (ns, path) = split(id);
-    format!("{ns}:{path}")
-}
-
 impl Permutations {
-    /// Sources declared by `assets/minecraft/atlases/<atlas>.json`.
-    pub fn of_atlas(assets: &Assets, atlas: &str) -> Vec<Self> {
-        let Some(b) = assets.read(&format!("assets/minecraft/atlases/{atlas}.json")) else { return Vec::new() };
-        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) else { return Vec::new() };
-        v["sources"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|s| {
-                s["type"].as_str().map(|t| t.strip_prefix("minecraft:").unwrap_or(t)) == Some("paletted_permutations")
-            })
-            .filter_map(|s| {
-                Some(Permutations {
-                    textures: s["textures"].as_array()?.iter().filter_map(|t| t.as_str().map(norm)).collect(),
-                    key: norm(s["palette_key"].as_str()?),
-                    perms: s["permutations"]
-                        .as_object()?
-                        .iter()
-                        .filter_map(|(k, p)| Some((k.clone(), norm(p.as_str()?))))
-                        .collect(),
-                    separator: s["separator"].as_str().unwrap_or("_").to_owned(),
-                })
-            })
-            .collect()
+    /// Source read from the definition of an atlas; `None` if it is not conforming.
+    pub(crate) fn read(s: &serde_json::Value) -> Option<Self> {
+        let palettes = s.get("permutations")?.as_object()?.iter();
+        Some(Permutations {
+            textures: s.get("textures")?.as_array()?.iter().map(|t| read_id(Some(t))).collect::<Option<_>>()?,
+            key: read_id(s.get("palette_key"))?,
+            perms: palettes.map(|(k, p)| Some((k.clone(), read_id(Some(p))?))).collect::<Option<_>>()?,
+            separator: match s.get("separator").filter(|v| !v.is_null()) {
+                Some(v) => v.as_str()?.to_owned(),
+                None => "_".to_owned(),
+            },
+        })
     }
 
-    /// Image of the permutation `name` (`minecraft:trims/items/helmet_trim_iron`), if this source
-    /// declares it.
-    pub fn resolve(&self, assets: &Assets, name: &str) -> Option<Image> {
-        let name = norm(name);
-        for t in &self.textures {
-            let Some(rest) = name.strip_prefix(t.as_str()).and_then(|r| r.strip_prefix(self.separator.as_str())) else {
-                continue;
-            };
-            let Some((_, pal)) = self.perms.iter().find(|(s, _)| s == rest) else { continue };
-            let (ns, path) = split(t);
-            // The game recolours the whole base image (no frame cut, whatever its `.mcmeta`).
-            let base = assets.image(&format!("assets/{ns}/textures/{path}.png"))?;
-            let map = mapping(&load_palette(assets, &self.key)?, &load_palette(assets, pal)?);
-            return Some(apply(&base, &map));
-        }
-        None
+    /// Every (texture, name, palette) of this source, the last of a name winning.
+    pub(crate) fn all(&self) -> impl Iterator<Item = (&str, String, &str)> {
+        self.textures.iter().flat_map(move |t| {
+            self.perms.iter().map(move |(suffix, p)| (t.as_str(), format!("{t}{}{suffix}", self.separator), p.as_str()))
+        })
+    }
+
+    /// (texture, palette) of the permutations named `name` (`minecraft:trims/items/helmet_trim_iron`),
+    /// the texture written last first.
+    fn named<'a, 'n>(&'a self, name: &'n str) -> impl Iterator<Item = (&'a str, &'a str)> + use<'a, 'n> {
+        self.textures.iter().rev().filter_map(move |t| {
+            let suffix = name.strip_prefix(t.as_str())?.strip_prefix(self.separator.as_str())?;
+            Some((t.as_str(), self.perms.iter().find(|p| p.0 == suffix)?.1.as_str()))
+        })
+    }
+
+    /// True if this source can give `name`.
+    pub(crate) fn declares(&self, name: &str) -> bool {
+        self.named(name).next().is_some()
+    }
+
+    /// (texture, palette) of the permutation `name`; a texture in no pack gives none.
+    pub(crate) fn find(&self, assets: &Assets, name: &str) -> Option<(&str, &str)> {
+        self.named(name).find(|(t, _)| {
+            let (ns, path) = split_id(t);
+            assets.has(&format!("assets/{ns}/textures/{path}.png"))
+        })
+    }
+
+    /// Image of `texture` recoloured with `palette`.
+    pub(crate) fn image(&self, assets: &Assets, texture: &str, palette: &str) -> Option<Image> {
+        let (ns, path) = split_id(texture);
+        // The game recolours the whole base image (no frame cut, whatever its `.mcmeta`).
+        let base = assets.image(&format!("assets/{ns}/textures/{path}.png"))?;
+        let (key, palette) = (load_palette(assets, &self.key)?, load_palette(assets, palette)?);
+        // Palettes of different sizes: the game has no such image.
+        (key.len() == palette.len()).then(|| apply(&base, &mapping(&key, &palette)))
     }
 }
 

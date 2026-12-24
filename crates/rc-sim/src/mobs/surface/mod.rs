@@ -20,6 +20,7 @@ use rc_proto_v777::entity::Meta;
 
 use super::goals::{Food, Goal, Melee, TBase, Who};
 use super::mob::Mob;
+use super::persistent_anger;
 use super::species::{Category, Info, Kind, animal, info as base_info};
 use crate::nbtio::{self, int};
 use crate::server::Server;
@@ -151,14 +152,30 @@ pub fn baby_dims(k: Kind) -> Option<(f32, f32, f32)> {
     })
 }
 
-/// Sea level of the dimension (flat world: −63).
+/// Sea level of the dimension, its generator's (flat: −63).
 pub(crate) fn sea_level(s: &Server) -> i32 {
-    match s.dim.name.as_str() {
-        "minecraft:the_nether" => 32,
-        "minecraft:the_end" => 0,
-        _ if s.flat() => -63,
-        _ => 63,
-    }
+    *s.dim.sea_level.get_or_init(|| {
+        if s.flat() {
+            return -63;
+        }
+        let generator = s.wgs.dimension(&s.dim.name).and_then(|d| d.get("generator"));
+        let level = match generator.and_then(|g| g.get("settings")) {
+            Some(rc_proto::nbt::Nbt::String(id)) => {
+                let settings = s.life.pack.get("worldgen/noise_settings", id.trim_start_matches("minecraft:"));
+                settings.and_then(|v| v["sea_level"].as_i64())
+            }
+            Some(written_in_place) => crate::nbtio::int(written_in_place, "sea_level"),
+            None => None,
+        };
+        level.map_or_else(
+            || match s.dim.name.as_str() {
+                "minecraft:the_nether" => 32,
+                "minecraft:the_end" => 0,
+                _ => 63,
+            },
+            |v| v as i32,
+        )
+    })
 }
 
 // ---------- Own state ----------
@@ -187,8 +204,6 @@ pub struct Surf {
     // Polar bear.
     pub standing: bool,
     pub warning: i32,
-    /// UUID of the persistent anger target (written as is on save).
-    pub angry_at: Option<u128>,
     // Turtle.
     pub home: [i32; 3],
     pub travel: Option<[i32; 3]>,
@@ -257,6 +272,7 @@ pub fn sync_data(m: &mut Mob) {
         return;
     }
     m.set(16, Meta::Bool(m.age < 0));
+    m.set(17, Meta::Bool(m.mount.age_locked));
     match m.kind {
         Kind::Rabbit | Kind::Mooshroom => m.set(18, Meta::Int(m.variant)),
         Kind::Ocelot => m.set(18, Meta::Bool(m.surf.trusting)),
@@ -292,11 +308,7 @@ pub fn load(m: &mut Mob, e: &Nbt) {
         }
         Kind::Bat => m.surf.bat_flags = int(e, "BatFlags").unwrap_or(0) as i8,
         Kind::Ocelot => m.surf.trusting = flag("Trusting"),
-        Kind::PolarBear => {
-            m.anger_end = e.get("anger_end_time").and_then(super::mob::f64_of).map_or(-1, |t| t as i64);
-            m.surf.angry_at = nbtio::uuid(e.get("angry_at"));
-            m.anger_target = m.surf.angry_at.map(|_| super::mob::Ent::Player);
-        }
+        Kind::PolarBear => persistent_anger::load(m, e),
         Kind::Turtle => {
             let p = m.block_pos();
             m.surf.home = match e.get("home_pos") {
@@ -332,14 +344,7 @@ pub fn save(m: &Mob, e: &mut Nbt) {
         }
         Kind::Bat => set(e, "BatFlags", Nbt::Byte(m.surf.bat_flags)),
         Kind::Ocelot => set(e, "Trusting", Nbt::Byte(i8::from(m.surf.trusting))),
-        Kind::PolarBear => {
-            set(e, "anger_end_time", Nbt::Long(m.anger_end));
-            // Absent when there is no target (the starting compound is the copy of the NBT read).
-            match m.surf.angry_at.filter(|_| m.anger_target.is_some()) {
-                Some(u) => set(e, "angry_at", nbtio::uuid_nbt(u)),
-                None => nbtio::remove(e, "angry_at"),
-            }
-        }
+        Kind::PolarBear => persistent_anger::save(m, e),
         Kind::Turtle => {
             let h = m.surf.home;
             set(e, "home_pos", Nbt::IntArray(vec![h[0], h[1], h[2]]));
@@ -380,7 +385,17 @@ pub(crate) fn breed_goal(speed: f64) -> Goal {
 }
 
 pub(crate) fn tempt(speed: f64, food: &'static str, scare: bool) -> Goal {
-    Goal::Tempt { speed, food: Food::Tag(food), scare, stop: 2.5, calm: 0, p: [0.0; 3], prot: [0.0; 2], on: false }
+    Goal::Tempt {
+        speed,
+        food: Food::Tag(food),
+        scare,
+        stop: 2.5,
+        calm: 0,
+        p: [0.0; 3],
+        prot: [0.0; 2],
+        on: false,
+        selected: None,
+    }
 }
 
 pub(crate) fn follow_parent(speed: f64) -> Goal {
@@ -487,8 +502,15 @@ pub fn sound_source(m: &Mob) -> Option<i32> {
 
 /// Before the common tick (`tick` overridden before `super.tick`).
 pub fn pre_tick(m: &mut Mob) {
-    if m.kind == Kind::Parrot {
-        m.surf.ride_cd += 1;
+    match m.kind {
+        Kind::Parrot => m.surf.ride_cd += 1,
+        // Known before the first tick ages it: a baby read back one tick from growing up drops
+        // its scute too.
+        Kind::Turtle => {
+            let baby = m.is_baby();
+            m.surf.prev_baby.get_or_insert(baby);
+        }
+        _ => {}
     }
 }
 
@@ -510,8 +532,10 @@ pub fn post_tick(s: &mut Server, m: &mut Mob) {
 
 /// Start of the AI step.
 pub fn pre_ai_step(s: &mut Server, m: &mut Mob) {
-    if m.kind == Kind::Parrot {
-        parrot::pre_ai_step(s, m);
+    match m.kind {
+        Kind::Parrot => parrot::pre_ai_step(s, m),
+        Kind::PolarBear => persistent_anger::relink(s, m),
+        _ => {}
     }
 }
 
@@ -780,29 +804,10 @@ pub fn breed(s: &mut Server, m: &mut Mob, partner: i32) -> bool {
         Kind::Rabbit | Kind::Mooshroom | Kind::Ocelot | Kind::PolarBear => {
             let Some(pi) = s.mob_index(partner) else { return true };
             let pv = s.mobs.list.get(pi).map_or(0, |p| p.variant);
-            let mut baby = s.new_mob(m.kind, m.pos(), 0.0);
+            let mut baby = offspring(s, m, pv);
             baby.age = -24000;
-            match m.kind {
-                Kind::Rabbit => {
-                    let mut v = rabbit::random_variant(s, m.block_pos());
-                    if m.rng.next_int_bound(20) != 0 {
-                        v = if m.rng.next_bool() { pv } else { m.variant };
-                    }
-                    rabbit::set_variant(&mut baby, v);
-                }
-                Kind::Mooshroom => {
-                    baby.variant = if m.variant == pv && m.rng.next_int_bound(1024) == 0 {
-                        1 - m.variant
-                    } else if m.rng.next_bool() {
-                        m.variant
-                    } else {
-                        pv
-                    };
-                }
-                _ => {}
-            }
             baby.yaw = 0.0;
-            s.s9_bred(m, partner, Some(&baby)); // S9 (before love is forgotten, which erases its cause)
+            s.s9_bred(m, partner, Some(&baby)); // S9
             m.age = 6000;
             m.reset_love();
             if let Some(p) = s.mobs.list.get_mut(pi) {
@@ -812,13 +817,38 @@ pub fn breed(s: &mut Server, m: &mut Mob, partner: i32) -> bool {
             s.mob_event(m, 18);
             if s.rule("minecraft:mob_drops", true) {
                 let xp = m.rng.next_int_bound(7) + 1;
-                s.spawn_orbs(m.pos(), xp);
+                s.add_orb(m.pos(), xp);
             }
             s.add_mob(baby);
             true
         }
         _ => false,
     }
+}
+
+/// The young of `m` and of a partner of variant `pv`, with the variant it takes (not yet a baby).
+pub fn offspring(s: &mut Server, m: &mut Mob, pv: i32) -> Mob {
+    let mut baby = s.new_mob(m.kind, m.pos(), 0.0);
+    match m.kind {
+        Kind::Rabbit => {
+            let mut v = rabbit::random_variant(s, m.block_pos());
+            if m.rng.next_int_bound(20) != 0 {
+                v = if m.rng.next_bool() { pv } else { m.variant };
+            }
+            rabbit::set_variant(&mut baby, v);
+        }
+        Kind::Mooshroom => {
+            baby.variant = if m.variant == pv && m.rng.next_int_bound(1024) == 0 {
+                1 - m.variant
+            } else if m.rng.next_bool() {
+                m.variant
+            } else {
+                pv
+            };
+        }
+        _ => {}
+    }
+    baby
 }
 
 /// The "can fall in love" test / usable breeding goal.
@@ -835,6 +865,11 @@ pub fn avoid_allowed(m: &Mob) -> bool {
     }
 }
 
+/// Targeting objective allowed to look for `prey` (polar bear: a cub does not hunt foxes).
+pub fn may_hunt(m: &Mob, prey: Who) -> bool {
+    !(m.kind == Kind::PolarBear && prey == Who::Fox && m.is_baby())
+}
+
 /// Can tempting scare?
 pub fn can_scare(m: &Mob) -> bool {
     !(m.kind == Kind::Ocelot && m.surf.trusting)
@@ -849,11 +884,14 @@ pub fn panic_tag(m: &Mob, tag: &'static str) -> &'static str {
     }
 }
 
-/// Panic in progress (tick): rabbit speed, parrot teleportation to its owner.
+/// Panic in progress (tick): rabbit speed, tamed animal's teleportation to its owner.
 pub fn panic_tick(s: &mut Server, m: &mut Mob, speed: f64) {
     match m.kind {
         Kind::Rabbit => rabbit::set_speed_modifier(m, speed),
-        Kind::Parrot => parrot::panic_tick(s, m),
+        Kind::Parrot | Kind::Wolf | Kind::Cat => match s.seat_of_owner_not_installed(m) {
+            Some(owner) => s.with_owner_installed(m, owner, parrot::panic_tick),
+            None => parrot::panic_tick(s, m),
+        },
         _ => {}
     }
 }
@@ -883,11 +921,9 @@ pub(crate) fn loot(s: &mut Server, table: &str, ctx: &crate::loot::Ctx<'_>) -> V
 }
 
 impl Server {
-    /// Player in water (feet or eyes cell).
+    /// Player touching water.
     pub(crate) fn player_in_water(&self) -> bool {
-        let feet = super::mth::block_of(self.pos);
-        let eye = super::mth::block_of([self.pos[0], self.player_eye_y(), self.pos[2]]);
-        self.mob_fluid(feet) == super::env::Fluid::Water || self.mob_fluid(eye) == super::env::Fluid::Water
+        self.player_fluids().0 > 0.0
     }
 
     /// Player in powder snow.

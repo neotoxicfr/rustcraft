@@ -11,16 +11,23 @@ use rc_commands::suggest::{Builder, Suggestions, Tooltip, fast_suggestions};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::commands::{ArgType, Kind};
 
+use super::cmds_s9a::escape_if_required;
 use crate::server::Server;
 
 impl Server {
-    /// Answer to a request (at most one per tick, the most recent).
+    /// Answer to a request (at most one per tick, the most recent). The packet counts the text in
+    /// UTF-16 units, our own reading in characters.
     pub(crate) fn answer_suggestions(&mut self, tx: i32, text: &str) {
         let op = self.cmd.op;
-        if op < 2 && text.chars().count() > 256 {
+        if op < 2 && text.encode_utf16().count() > 256 {
             return;
         }
         let sugg = self.compute_suggestions(text, op);
+        if std::mem::take(&mut self.cmd.suggestions_failed) {
+            return;
+        }
+        let units = |chars: usize| text.chars().take(chars).map(char::len_utf16).sum::<usize>() as i32;
+        let (start, end) = (units(sugg.start), units(sugg.end));
         let list = sugg
             .list
             .iter()
@@ -35,8 +42,8 @@ impl Server {
             .collect();
         let _ = self.send(Event::CommandSuggestions(rc_proto_v777::commands::ServerSuggestions {
             id: tx,
-            start: sugg.start as i32,
-            length: (sugg.end - sugg.start) as i32,
+            start,
+            length: end - start,
             list,
         }));
     }
@@ -159,12 +166,17 @@ impl Server {
                 let keys: Vec<String> = self.cmd.storage.keys().cloned().collect();
                 b.suggest_resources(keys);
             }
-            ("time", "timemarker") => {
-                let v: Vec<String> = self.cmd.time_markers.iter().filter(|m| m.show).map(|m| m.id.clone()).collect();
-                b.suggest_resources(v);
-            }
-            ("time", "timeline") => {
-                let v: Vec<String> = self.data.timelines.iter().map(|t| t.name.clone()).collect();
+            // Those of the clock the command is about: `time of <clock>`, or the dimension's.
+            ("time", "timemarker" | "timeline") => {
+                let named = read.iter().find(|(n, _)| n == "clock").map(|(_, v)| super::args::id(v));
+                let own = || self.default_clock_of(&self.player_source().dim).map(str::to_owned);
+                let Some(clock) = named.or_else(own) else { return };
+                let v: Vec<String> = if name == "timeline" {
+                    self.data.timelines.iter().filter(|t| t.clock == clock).map(|t| t.name.clone()).collect()
+                } else {
+                    let shown = self.cmd.time_markers.iter().filter(|m| m.show && m.clock == clock);
+                    shown.map(|m| m.id.clone()).collect()
+                };
                 b.suggest_resources(v);
             }
             ("tick", "rate") => b.suggest_matching(["20"]),
@@ -175,9 +187,22 @@ impl Server {
                     b.suggest_matching(["60s", "1d", "3d"]);
                 }
             }
+            // Packs to enable: those the world's features allow; the others name a chosen pack.
+            ("datapack", "name") if path.iter().any(|p| p == "enable") => {
+                let ids: Vec<String> = self.packs_to_enable().iter().map(|p| escape_if_required(&p.id)).collect();
+                b.suggest_matching(ids);
+            }
+            ("datapack", "name" | "existing") => {
+                b.suggest_matching(self.cmd.packs.selected.iter().map(|id| escape_if_required(id)));
+            }
             ("schedule", "function") if path.iter().any(|p| p == "clear") => {
-                let v = self.cmd.scheduled.names();
-                b.suggest_matching(v);
+                // The game reads each waiting id as an identifier: a tag (`#ns:path`) is none, the
+                // whole request then fails and the client gets no answer.
+                let names = self.cmd.scheduled.names();
+                match names.iter().map(|n| super::schedule::identifier(n)).collect::<Option<Vec<_>>>() {
+                    Some(ids) => b.suggest_resources(ids),
+                    None => self.cmd.suggestions_failed = true,
+                }
             }
             // G3-F06: test instances, the game's own ones shown without their namespace.
             ("test", "tests" | "test") => {
@@ -201,5 +226,34 @@ impl Server {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The packet counts the text in UTF-16 units (a character outside the basic plane is two), in
+    /// the answered range as in the 256 units a player without command rights may send.
+    #[test]
+    fn answers_count_utf16_units() {
+        let (mut p, dir) = crate::tests_g3f13::open("suggest-utf16");
+        let answer = |p: &mut crate::blocks::probe::Probe, op: u8, text: &str| {
+            p.s.cmd.op = op;
+            let _ = p.take_events();
+            p.s.answer_suggestions(7, text);
+            p.take_events().into_iter().find_map(|e| match e {
+                Event::CommandSuggestions(s) => Some(s),
+                _ => None,
+            })
+        };
+        for before in ["/execute run ", "/execute if entity @e[nbt={CustomName:\"\u{1F600}\"}] run "] {
+            let s = answer(&mut p, 4, &format!("{before}ti")).expect("answer");
+            assert!(s.list.iter().any(|(t, _)| t == "time"), "{before}: {:?}", s.list);
+            assert_eq!((s.start, s.length), (before.encode_utf16().count() as i32, 2), "{before}");
+        }
+        assert!(answer(&mut p, 0, &"\u{1F600}".repeat(128)).is_some(), "256 units are answered");
+        assert!(answer(&mut p, 0, &"\u{1F600}".repeat(129)).is_none(), "258 units are ignored");
+        crate::tests_g3f13::finish(p, dir);
     }
 }

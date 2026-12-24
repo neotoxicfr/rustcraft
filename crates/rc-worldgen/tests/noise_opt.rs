@@ -622,7 +622,16 @@ fn noise_micro_bench() {
     let stack = NoiseStack { layers: vec![Layer { noise: Octave::Perlin(p), freq: 1.0, amp: 1.0 }] };
     let pts: Vec<(f64, f64, f64)> =
         (0..1_000_000).map(|_| (r.range(-3e4, 3e4), r.range(-64.0, 320.0), r.range(-3e4, 3e4))).collect();
-    for (name, paths) in named() {
+    // The point path reads only `floor_java` and `perm512`: the volume-only switches (`ypre`, `simd`,
+    // the AVX2 body) would time the same code under another label.
+    let o = Paths::OLD;
+    let point_paths = [
+        ("old", o),
+        ("floor_java", Paths { floor_java: true, ..o }),
+        ("perm512", Paths { perm512: true, ..o }),
+        ("floor_java+perm512", Paths { floor_java: true, perm512: true, ..o }),
+    ];
+    for (name, paths) in point_paths {
         time(&format!("get 10^6, {name}"), 7, || pts.iter().map(|&(x, y, z)| stack.get_with(x, y, z, paths)).sum::<f32>());
     }
 

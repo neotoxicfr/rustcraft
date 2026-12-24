@@ -13,6 +13,8 @@ pub(crate) mod trap;
 pub use llama::World;
 
 #[cfg(test)]
+mod shared_mount_tests;
+#[cfg(test)]
 mod steering_rider_tests;
 #[cfg(test)]
 mod tests;
@@ -237,8 +239,9 @@ pub struct Mount {
     // Passengers (all species): ordered list, direct vehicle.
     pub passengers: Vec<Passenger>,
     pub vehicle: Option<i32>,
-    /// Passengers of non-simulated species (NBT kept, rewritten on save).
-    pub foreign_passengers: Vec<Nbt>,
+    /// Passengers read with it and not made real yet (`rides`), or of a type nobody knows: saved as
+    /// read.
+    pub foreign_passengers: Vec<crate::minecart::KeptPassenger>,
     /// Mob passengers of the `non_controlling_rider` tag (cubes): never pilots.
     pub passive_riders: Vec<i32>,
     /// List seen at the last `set_passengers` send.
@@ -540,10 +543,12 @@ pub fn save(m: &Mob, e: &mut Nbt) {
     if m.mount.age_locked {
         set(e, "AgeLocked", Nbt::Byte(1));
     }
-    // Jump strength added to the attributes registered by the engine.
-    if let Some(Nbt::List(list)) = e.get("attributes").cloned() {
-        let mut list: Vec<Nbt> =
-            list.into_iter().filter(|a| a.get("id").and_then(Nbt::as_str) != Some("minecraft:jump_strength")).collect();
+    // Jump strength (drawn at spawn) added to the attributes registered by the engine when they
+    // lack it; an entry already written keeps its permanent modifiers.
+    if let Some(Nbt::List(list)) = e.get("attributes")
+        && !list.iter().any(|a| a.get("id").and_then(Nbt::as_str) == Some("minecraft:jump_strength"))
+    {
+        let mut list = list.clone();
         list.push(Nbt::Compound(vec![
             ("id".into(), Nbt::String("minecraft:jump_strength".into())),
             ("base".into(), Nbt::Double(m.attrs.jump.base)),
@@ -580,15 +585,6 @@ pub fn save(m: &Mob, e: &mut Nbt) {
         } else {
             nbtio::remove(e, "Items");
         }
-    }
-    let mut chances: Vec<(String, Nbt)> = Vec::new();
-    for (slot, name) in [(BODY, "body"), (SADDLE, "saddle")] {
-        if m.drop_chance[slot] > 1.0 {
-            chances.push((name.into(), Nbt::Float(2.0)));
-        }
-    }
-    if !chances.is_empty() {
-        set(e, "drop_chances", Nbt::Compound(chances));
     }
 }
 
@@ -687,9 +683,6 @@ impl Server {
         if !handles(m.kind) {
             return false;
         }
-        let state = self.st(on);
-        let (mut vol, mut pitch, mut step, liquid) = self.sound_type_of(state);
-        let above = [on[0], on[1] + 1, on[2]];
         match m.kind {
             Kind::Llama | Kind::TraderLlama => {
                 self.mount_sound(m, "minecraft:entity.llama.step", 0.15, 1.0);
@@ -708,25 +701,15 @@ impl Server {
             }
             _ => {}
         }
-        if liquid {
+        let state = self.st(on);
+        if self.data.state(state).is_some_and(|i| i.fluid != 0) {
             return true;
         }
-        if self.bname(above) == "minecraft:snow" {
-            (vol, pitch, step) = {
-                let (v, p, s, _) = self.sound_type_of(self.st(above));
-                (v, p, s)
-            };
-        }
+        let above = [on[0], on[1] + 1, on[2]];
+        let snow = self.bname(above) == "minecraft:snow";
+        let (vol, pitch, wood) = self.hoof_sound_of(if snow { self.st(above) } else { state });
         let vehicle = !m.mount.passengers.is_empty();
         let can_gallop = !chested(m.kind);
-        let wood = matches!(
-            step.as_str(),
-            "minecraft:block.wood.step"
-                | "minecraft:block.nether_wood.step"
-                | "minecraft:block.stem.step"
-                | "minecraft:block.cherry_wood.step"
-                | "minecraft:block.bamboo_wood.step"
-        );
         if vehicle && can_gallop {
             m.mount.gallop_counter += 1;
             if m.mount.gallop_counter > 5 && m.mount.gallop_counter % 3 == 0 {
@@ -751,23 +734,26 @@ impl Server {
         true
     }
 
-    /// Sound set of a state: volume, pitch, step sound, liquid.
-    fn sound_type_of(&self, state: u32) -> (f32, f32, String, bool) {
-        let liquid = self.data.states.get(state as usize).is_some_and(|i| i.fluid != 0);
-        let t = self
-            .data
-            .states
-            .get(state as usize)
-            .and_then(|i| self.data.sound_types.get(usize::from(i.sound)))
-            .cloned()
-            .unwrap_or_default();
-        (t.volume, t.pitch, t.step, liquid)
+    /// Volume and pitch of a state's sound set, and whether a hoof rings on it (wood).
+    fn hoof_sound_of(&self, state: u32) -> (f32, f32, bool) {
+        let sounds = self.data.state(state).and_then(|i| self.data.sound_types.get(usize::from(i.sound)));
+        let Some(t) = sounds else { return (0.0, 0.0, false) };
+        let wood = matches!(
+            t.step.as_str(),
+            "minecraft:block.wood.step"
+                | "minecraft:block.nether_wood.step"
+                | "minecraft:block.stem.step"
+                | "minecraft:block.cherry_wood.step"
+                | "minecraft:block.bamboo_wood.step"
+        );
+        (t.volume, t.pitch, wood)
     }
 
-    /// Equine fall; true if handled.
-    pub(crate) fn mount_fall(&mut self, m: &mut Mob, dist: f64, mult: f64) -> bool {
+    /// Fall of an equid (`None`: another species), with a factor `mult` and a damage type `ty`: its
+    /// riders take it after it, and only when it is hurt (a llama: from 6 blocks). True when it was.
+    pub(crate) fn mount_fall(&mut self, m: &mut Mob, dist: f64, mult: f64, ty: &str) -> Option<bool> {
         if !handles(m.kind) {
-            return false;
+            return None;
         }
         let llama = is_llama(m.kind);
         if !llama && dist > 1.0 {
@@ -777,54 +763,40 @@ impl Server {
         let safe = m.attrs.safe_fall.value();
         let dmg = ((dist + 1.0e-6 - safe) * mult * m.attrs.fall_mult.value()).floor() as i32;
         if dmg <= 0 {
-            return true;
+            return Some(false);
         }
         if !llama || dist >= 6.0 {
-            self.mob_hurt(m, "minecraft:fall", dmg as f32, None, None);
-            self.propagate_fall(m, dist, mult);
+            self.mob_hurt(m, ty, dmg as f32, None, None);
+            self.propagate_fall(m, dist, mult, ty);
         }
         self.mob_block_fall_sound(m);
-        true
+        Some(true)
     }
 
-    /// Fall passed on to the passengers.
-    fn propagate_fall(&mut self, m: &Mob, dist: f64, mult: f64) {
-        self.propagate_fall_to(&m.mount.passengers.clone(), dist, mult, "minecraft:fall");
+    /// Fall of the mob `m` passed on to its passengers.
+    pub(crate) fn propagate_fall(&mut self, m: &Mob, dist: f64, mult: f64, ty: &str) {
+        if !m.mount.passengers.is_empty() {
+            self.propagate_fall_to(&m.mount.passengers.clone(), dist, mult, ty);
+        }
     }
 
-    /// Fall of `dist` (factor `mult`, damage type `ty`) taken by each passenger.
+    /// Fall of `dist` (factor `mult`, damage type `ty`) taken by each passenger, under its own
+    /// rules (and passed on to its own passengers).
     pub(crate) fn propagate_fall_to(&mut self, passengers: &[Passenger], dist: f64, mult: f64, ty: &str) {
         for &p in passengers {
             match p {
                 // Each mounted player takes it in its own state.
                 Passenger::Player(id) => {
-                    let _ = self.on_player_by_id(id, |sv| sv.player_takes_vehicle_fall(dist, mult, ty));
+                    let _ = self.on_player_by_id(id, |sv| sv.player_takes_fall(dist, mult, ty));
                 }
                 Passenger::Mob(id) => {
                     let Some(i) = self.mob_index(id) else { continue };
                     let Some(mut o) = self.mobs.list.take(i) else { continue };
-                    let safe = o.attrs.safe_fall.value();
-                    let dmg = ((dist + 1.0e-6 - safe) * mult * o.attrs.fall_mult.value()).floor() as i32;
-                    if dmg > 0 && !o.kind.info().fall_immune {
-                        self.mob_hurt(&mut o, ty, dmg as f32, None, None);
-                    }
+                    self.mob_takes_fall(&mut o, dist, mult, ty);
                     self.mobs.list.put(i, o);
                 }
+                Passenger::Other(id) => self.other_takes_fall(id, dist, mult, ty),
             }
-        }
-    }
-
-    /// The installed player takes the fall of its vehicle (unless it can fly: creative, spectator).
-    fn player_takes_vehicle_fall(&mut self, dist: f64, mult: f64, ty: &str) {
-        if self.abilities().may_fly {
-            return;
-        }
-        let dmg = ((dist + 1.0e-6 - self.safe_fall_distance()) * mult).floor();
-        if dmg > 0.0 {
-            let sound =
-                if dmg > 4.0 { "minecraft:entity.player.big_fall" } else { "minecraft:entity.player.small_fall" };
-            self.play_sound(sound, 7, self.pos, 1.0, 1.0);
-            self.hurt(ty, dmg as f32);
         }
     }
 }

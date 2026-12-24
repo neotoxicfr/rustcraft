@@ -196,9 +196,15 @@ pub(crate) fn with_players_and_target(d: &mut Data) {
 
 /// The five permission levels of the real tree and the version data they were read with.
 pub(crate) fn real_trees_and_version() -> (Vec<Tree>, std::sync::Arc<rc_data::VersionData>) {
-    let version = rc_testdata::version_data().expect("26.3 version data missing");
+    try_real_trees_and_version().expect("26.3 version data or command tree missing")
+}
+
+/// [`real_trees_and_version`], `None` when the data cache or its command tree is missing (the
+/// test is then skipped, or fails under `RUSTCRAFT_OPT_REQUIRE=1`).
+pub(crate) fn try_real_trees_and_version() -> Option<(Vec<Tree>, std::sync::Arc<rc_data::VersionData>)> {
+    let version = rc_testdata::version_data()?;
     let path = rc_data::commands_path(&version.version);
-    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("command tree missing ({}): {e}", path.display()));
+    let bytes = rc_testdata::need(std::fs::read(&path).ok(), &format!("command tree {}", path.display()))?;
     let mut trees = Vec::new();
     let mut at = 0usize;
     while at + 4 <= bytes.len() {
@@ -209,7 +215,7 @@ pub(crate) fn real_trees_and_version() -> (Vec<Tree>, std::sync::Arc<rc_data::Ve
         at += 4 + len;
     }
     assert_eq!(trees.len(), 5, "command tree incomplete: redo the data preparation");
-    (trees, std::sync::Arc::new(version))
+    Some((trees, std::sync::Arc::new(version)))
 }
 
 /// Parse and suggestions of every truncation of `text` at permission level `op`, as text.
@@ -250,11 +256,18 @@ pub(crate) fn fingerprint(traces: &[String]) -> u64 {
 }
 
 /// Fingerprint of the corpus traces recorded with the former path (`RUSTCRAFT_OPT_SUGGESTFAST=0`).
-pub(crate) const FORMER_CORPUS_FINGERPRINT: u64 = 9_088_245_089_966_813_590;
+/// Changed since by two error messages set like the game's, on 16 of the 3 573 traces and nothing
+/// else in them: the quote expected for the missing key of a compound (`chest{`), the context of an
+/// unknown component of an item predicate, now after its name (`*[dam`).
+/// Then by the error of data cut short, the furthest one like the game's, on 28 traces and nothing
+/// else in them (`[custom_name='`, `dust{color:[1.`).
+pub(crate) const FORMER_CORPUS_FINGERPRINT: u64 = 11_079_912_875_624_812_876;
 
 #[test]
 fn corpus_suggestions_match_the_former_path() {
-    let (trees, data) = real_trees();
+    let Some((trees, version)) = try_real_trees_and_version() else { return };
+    let mut data = Data::from_version(&version);
+    with_players_and_target(&mut data);
     let former = with_switch(false, || corpus_traced(&trees, &data));
     assert!(former.len() > 3_000, "only {} truncations traced", former.len());
     assert!(

@@ -5,7 +5,7 @@
 use std::sync::{Arc, OnceLock};
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::container::HashedStack;
+use rc_proto_v777::container::FingerprintedStack;
 
 use crate::datapack::DataPack;
 use crate::effects::Inst;
@@ -74,7 +74,7 @@ impl Env for TestEnv<'_> {
     fn can_smelt(&self, _s: &Stack, _kind: u8) -> bool {
         false
     }
-    fn hashed(&self, _s: Option<&Stack>) -> Option<HashedStack> {
+    fn hashed(&self, _s: Option<&Stack>) -> Option<FingerprintedStack> {
         None
     }
     fn st_data(&self) -> Option<&Data> {
@@ -319,7 +319,7 @@ fn crafted_fireworks_leave_default_fields_out() {
     assert_eq!(rocket.components, None, "plain rocket patched");
     let s = |v: &str| Nbt::String(v.into());
     let star = craft(vec![Some(st("gunpowder", 1)), Some(st("red_dye", 1)), None, None]);
-    let stored = Nbt::Compound(vec![("shape".into(), s("small_ball")), ("colors".into(), Nbt::IntArray(vec![11743532]))]);
+    let stored = Nbt::Compound(vec![("shape".into(), s("small_ball")), ("colors".into(), Nbt::List(vec![Nbt::Int(11743532)]))]);
     assert_eq!(component(&star, "minecraft:firework_explosion"), Some(&stored));
     let mut old_star = st("firework_star", 1);
     let full = Nbt::Compound(vec![
@@ -346,7 +346,7 @@ fn special_crafting() {
     let (_, star) = recipes.craft(&w.items, &grid, 2, &|_| None).expect("star");
     let e = component(&star, "minecraft:firework_explosion").unwrap();
     assert_eq!(e.get("shape").and_then(Nbt::as_str), Some("star"));
-    assert_eq!(e.get("colors"), Some(&Nbt::IntArray(vec![11743532])));
+    assert_eq!(e.get("colors"), Some(&Nbt::List(vec![Nbt::Int(11743532)])));
     // Rocket: paper + 2 powders + star → 3 flight 2 rockets.
     let grid = vec![Some(st("paper", 1)), Some(st("gunpowder", 1)), Some(st("gunpowder", 1)), Some(star)];
     let (_, rocket) = recipes.craft(&w.items, &grid, 2, &|_| None).expect("rocket");

@@ -2,21 +2,22 @@
 //!
 //! Every saved file carries the data version it was written with (`DataVersion`). A file of an
 //! older version is brought to the current one by applying, in order, every rule of a newer
-//! version ([`chain`]). Each rule targets one kind of data (an item stack, a block entity, a
-//! chunk...) wherever it lies in the file: the map of nested data ([`map`]) says, per version,
-//! where every kind holds the others, and [`walk`] visits them. A file older than the oldest
-//! version the chain covers is left untouched and reported [`Outcome::TooOld`], so that its
-//! reader keeps it as it is on the disk rather than loading or overwriting a misread copy.
+//! version ([`chain`], [`ranges`]). Each rule targets one kind of data (an item stack, a block
+//! entity, a chunk...) wherever it lies in the file: the map of nested data ([`map`]) says, per
+//! version, where every kind holds the others, and [`walk`] visits them. A file whose conversion
+//! fails, or needs tables of the installed game that are not to be had, is left untouched and
+//! reported ([`Outcome::Failed`], [`Outcome::TooOld`]), so that its reader keeps it as it is on the
+//! disk rather than loading or overwriting a misread copy.
 
 mod chain;
-mod fixes;
 mod kind;
 mod map;
+mod ranges;
+mod tables;
 mod walk;
 
 use rc_proto::nbt::Nbt;
 
-pub use chain::OLDEST_CONVERTIBLE;
 pub use kind::Kind;
 
 /// Data version written by the game this crate converts to (26.3).
@@ -131,8 +132,13 @@ impl FileKind {
 
 /// The data version a file says it was written with: its `DataVersion`, or the kind's default.
 pub fn data_version(root: &Nbt, kind: FileKind) -> i32 {
-    // Any integer width is read, cut to 32 bits like the game's integer read.
-    root.get("DataVersion").and_then(Nbt::as_i64).map_or_else(|| kind.default_version(), |v| v as i32)
+    data_version_or(root, kind.default_version())
+}
+
+/// [`data_version`], with another version for a file that carries none: the game's file moves
+/// count saved data without a version as older than any (-1), not as 1343.
+pub fn data_version_or(root: &Nbt, default: i32) -> i32 {
+    ranges::int_or(root, "DataVersion", default)
 }
 
 /// What [`upgrade`] did to a file.
@@ -142,10 +148,34 @@ pub enum Outcome {
     Current,
     /// Written by a newer version: untouched (the game reads it as it is).
     Newer(i32),
-    /// Converted from this version; its `DataVersion` is now the current one.
+    /// Converted from this version; its `DataVersion` is now the one converted to.
     Upgraded(i32),
-    /// Older than [`OLDEST_CONVERTIBLE`]: untouched, to be kept as it is on the disk.
+    /// From before 1.13, and the tables its conversion reads are not to be had from the installed
+    /// game: untouched, to be kept as it is on the disk.
     TooOld(i32),
+    /// Its data stopped the conversion, like the game's: untouched, to be kept as it is on the
+    /// disk. The game goes on without it (a new chunk over the old one, no player...).
+    Failed(Failure),
+}
+
+/// Where a conversion stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Failure {
+    /// Version the file was written with.
+    pub from: i32,
+    /// Version and step of the rule that could not apply.
+    pub version: i32,
+    pub step: i32,
+    /// What the data had wrong.
+    pub reason: &'static str,
+}
+
+/// For the log: where the conversion stopped, and why.
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Failure { from, version, step, reason } = self;
+        write!(f, "data of version {from} not converted at {version}.{step}: {reason}")
+    }
 }
 
 impl Outcome {
@@ -173,24 +203,34 @@ pub fn upgrade(kind: FileKind, root: &mut Nbt, context: &Context<'_>) -> Outcome
 
 /// [`upgrade`] of a file whose version was read elsewhere (`options.txt` keeps it as a string).
 pub fn upgrade_from(kind: FileKind, root: &mut Nbt, from: i32, context: &Context<'_>) -> Outcome {
-    if from == CURRENT_VERSION {
+    upgrade_to(kind, root, from, CURRENT_VERSION, context)
+}
+
+/// Brings `root` from version `from` to version `to` only, as the game's file moves do
+/// ([`Outcome::Current`] and [`Outcome::Newer`] are then relative to `to`).
+pub fn upgrade_to(kind: FileKind, root: &mut Nbt, from: i32, to: i32, context: &Context<'_>) -> Outcome {
+    if from == to {
         return Outcome::Current;
     }
-    if from > CURRENT_VERSION {
+    if from > to {
         return Outcome::Newer(from);
     }
-    if from < OLDEST_CONVERTIBLE {
+    // The client's two files and the settings of a world hold neither blocks nor items.
+    let no_items = matches!(kind, FileKind::Options | FileKind::DebugProfile | FileKind::LevelSummary);
+    let needs_tables = from <= tables::NEEDED_UNTIL && !no_items;
+    if needs_tables && tables::tables().is_none() {
         return Outcome::TooOld(from);
     }
-    chain::apply(kind.root_kind(), root, from, context);
+    let mut converted = root.clone();
+    match chain::apply(kind.root_kind(), &mut converted, from, to, context) {
+        Ok(true) => *root = converted,
+        // The game logs an error and takes the data as they are for current ones.
+        Ok(false) => {}
+        Err(failure) => return Outcome::Failed(failure),
+    }
     // The options file keeps its version as a `version` string, written by its own reader.
-    if kind != FileKind::Options
-        && let Nbt::Compound(fields) = root
-    {
-        match fields.iter_mut().find(|(k, _)| k == "DataVersion") {
-            Some((_, v)) => *v = Nbt::Int(CURRENT_VERSION),
-            None => fields.push(("DataVersion".to_owned(), Nbt::Int(CURRENT_VERSION))),
-        }
+    if kind != FileKind::Options {
+        ranges::set(root, "DataVersion", Nbt::Int(to));
     }
     Outcome::Upgraded(from)
 }

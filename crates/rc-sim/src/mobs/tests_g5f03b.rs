@@ -22,10 +22,12 @@ fn probe(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     let dir = super::tests::prep(&world, tag, 0, "normal", &[]);
     let mut p = Probe::open(&dir, std::sync::Arc::new(data));
     p.run("fill 200 -60 200 231 -60 231 minecraft:stone\nfill 200 -59 200 231 -40 231 minecraft:air\nplayer 216.5 -59 202.5 0 0\n");
-    if state_string(&p.s, p.s.get([216, -60, 216])) != "minecraft:stone" {
-        eprintln!("zone 200..231 missing from the copy");
-        return None;
-    }
+    // The world is there (checked above): a zone that cannot be prepared is a failure, not a skip.
+    assert_eq!(
+        state_string(&p.s, p.s.get([216, -60, 216])),
+        "minecraft:stone",
+        "zone 200..231 (chunk 13,13) could not be prepared in the copy of the test world"
+    );
     p.s.game_mode = 0;
     p.s.loaded = true;
     p.s.life.vit.health = 20.0;
@@ -229,10 +231,19 @@ fn conversion_copies_the_state() {
 fn synced_attributes() {
     let Some((mut p, dir)) = probe("g5f03-attr") else { return };
     let z = spawn(&mut p, Kind::Zombie, [216.5, -59.0, 206.5]);
+    let speed = p
+        .s
+        .data
+        .registry("minecraft:attribute")
+        .and_then(|r| r.entries.iter().position(|e| e == "minecraft:movement_speed"))
+        .expect("speed attribute") as i32;
+    // Attribute packets of the zombie: (identifier, base value) of each attribute carried.
     let attrs = |ev: &[Event]| {
         ev.iter()
             .filter_map(|e| match e {
-                Event::Attributes { entity, attributes } if *entity == z => Some(attributes.len()),
+                Event::Attributes { entity, attributes } if *entity == z => {
+                    Some(attributes.iter().map(|a| (a.id, a.base)).collect::<Vec<_>>())
+                }
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -244,16 +255,23 @@ fn synced_attributes() {
     p.s.send_changes(&mut m);
     assert!(m.track.seen(), "not paired");
     let all = attrs(&p.take_events());
-    assert!(all.len() == 1 && all[0] > 1, "attributes missing at pairing: {all:?}");
+    assert!(all.len() == 1 && all[0].len() > 1, "attributes missing at pairing: {all:?}");
     // Tracking at tick 1 (outside the interval) then at tick 2 with a change: nothing yet.
     p.s.send_changes(&mut m);
     assert!(attrs(&p.take_events()).is_empty(), "attributes resent without a change");
     m.attrs.speed.base = 0.5;
     p.s.send_changes(&mut m);
     assert!(attrs(&p.take_events()).is_empty(), "attributes sent outside the interval");
-    // Tick 3: interval, the speed alone.
+    // Tick 3: interval, the speed alone; a data change of the same tick (glowing flag) goes
+    // first, in the same send.
+    m.x.glowing = true;
     p.s.send_changes(&mut m);
-    assert_eq!(attrs(&p.take_events()), vec![1], "only the changed attribute, once");
+    let ev = p.take_events();
+    assert_eq!(attrs(&ev), vec![vec![(speed, 0.5)]], "only the changed attribute (the speed at 0.5), once");
+    let data_at = ev.iter().position(|e| matches!(e, Event::Entity(EntityEvent::Data { id, .. }) if *id == z));
+    let attrs_at = ev.iter().position(|e| matches!(e, Event::Attributes { entity, .. } if *entity == z));
+    let (Some(data_at), Some(attrs_at)) = (data_at, attrs_at) else { panic!("data or attributes missing at tick 3") };
+    assert!(data_at < attrs_at, "attributes sent before the data");
     p.s.send_changes(&mut m);
     assert!(attrs(&p.take_events()).is_empty(), "sent twice");
     p.s.mobs.list.put(i, m);
@@ -422,7 +440,7 @@ fn sheared_mooshroom_hands_over_the_conversion_state_but_not_the_hit_delay() {
     m.temporary_invulnerability_ticks = 30;
     assert!(p.s.give_mob_effect(&mut m, "minecraft:speed", 200, 0), "effect refused");
     let anchor = Anchor::Uuid(p.s.uuid);
-    m.leash = Some(Box::new(Leash { holder: Some(Holder::Player), anchor, angular: 0.0, home: None }));
+    m.leash = Some(Leash::new(Some(Holder::Player), anchor));
     m.nbt = Some(Nbt::Compound(vec![("Tags".into(), Nbt::List(vec![Nbt::String("marked".into())]))]));
     p.s.mobs.list.put(i, m);
 

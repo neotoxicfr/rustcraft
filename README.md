@@ -29,12 +29,13 @@ numbers below come from that list.
 
 | Area | Where it stands |
 |---|---|
-| Client and singleplayer | **playable** on Windows and Linux; seven releases, the latest is [v0.0.7](https://github.com/neotoxicfr/rustcraft/releases/latest) |
-| Fidelity to the official game | **132 of 157** audit missions fixed and merged; 25 left, holding about 170 medium differences (noticeable but rare), plus minor details listed for later |
+| Client and singleplayer | **playable** on Windows and Linux; eight releases, the latest is [v0.0.8](https://github.com/neotoxicfr/rustcraft/releases/latest) |
+| Fidelity to the official game | every audit mission is fixed and merged; what is left are minor details, and the differences found by playing the same scenes in both games ([tools/compare](tools/compare/README.md)) |
 | Performance work | **133 of 236** missions of the current optimisation pass done, each one measured |
-| Tests | about **4,500** automated tests, many of them compared bit for bit with the official game |
-| Conversion of older worlds | started: data saved by 26.2 is converted to 26.3 as it is read; a chunk saved by an older version is never overwritten and its area stays empty |
-| Narrator, shader packs | planned, not started |
+| Tests | about **7,800** automated tests, many of them compared bit for bit with the official game |
+| Conversion of older worlds | every world since 1.2.1 is upgraded to 26.3 as the game does it; one from before 1.2 is refused, as the game does too |
+| Narrator | done: screens, chat, announcements; voice of Linux not tried yet |
+| Shaders and screen effects of resource packs | done, terrain included; Rustcraft says when it leaves some of them out. OptiFine and Iris shader packs are something else and are not supported |
 | Render distance beyond 32 chunks, distant terrain | planned as extra options, off by default; not started |
 | macOS | planned last |
 
@@ -61,28 +62,32 @@ numbers below come from that list.
 
 ### Work in progress
 
-Still on the fidelity list (25 missions, about 170 medium differences), by area:
-
-- client details: camera, menus, block animations, books, sounds;
-- mobs' brains and behaviours (allay, armadillo, breeze, camel…), blocks and redstone;
-- commands, menus, LAN guests, items and combat, advancements and statistics;
-- a few details of world generation and packs;
-- the square of chunks the integrated server simulates around the player, slightly smaller than the game's;
-- the conversion of worlds older than 26.2, version by version;
-- core shaders of resource packs (after the optimisation work, to be decided).
+- **Comparing with the official game**: the same scenes are played in both, and every difference is fixed or explained.
+  First results: 22 redstone setups out of 23 identical; 66 mobs out of 68 identical in a short scene, 43 kinds over
+  600 ticks.
 
 Implemented but **not yet systematically compared** with the official game: fluid flow, entity
 movement and collisions, the damage chain, hunger, generic menu clicks, attribute lines in tooltips.
+
+### What comes next
+
+1. **Finish the comparisons** with the official game and fix what they find.
+2. **Performance**: a full optimisation pass that changes no behaviour.
+3. **Dedicated server**, after the client.
+4. **Render distance beyond 32 chunks and distant terrain**, as extra options, off by default (the official game stops
+   at 32).
+5. **macOS**, last.
+
+No dates: a step is released when it is ready.
 
 ### Known gaps
 
 - **macOS** is not supported yet (planned last).
 - **Linux** builds and runs, but has had very little real play. It needs a GPU with a Vulkan driver:
   there is no OpenGL fallback, so older integrated GPUs fall back to software rendering.
-- No **narrator**, no **shader packs**, and resource packs that replace the game's core shaders are
-  not supported.
-- Data saved by **versions older than 26.2** is not converted yet: open such a world with 26.3 and
-  run "Optimize World" there first (opening it alone converts only the chunks it reads).
+- No **OptiFine or Iris shader packs**. The shaders of resource packs are drawn, except a few that Rustcraft names when
+  the pack is loaded; the terrain of a pack costs frames and memory.
+- **Older worlds** were only tried on worlds made for the tests: keep a backup, which the game offers before upgrading.
 - No render distance beyond **32 chunks** and no distant terrain yet: both are planned as extra
   options, off by default (the official game stops at 32).
 - The **dedicated server** is planned, after the client. To install and run Minecraft servers from

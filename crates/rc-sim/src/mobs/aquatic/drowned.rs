@@ -56,9 +56,7 @@ pub fn move_control(s: &Server, m: &mut Mob) -> bool {
         m.zza = speed;
         // Raw horizontal deltas (not normalized), vertical normalized: like the game.
         let sp = f64::from(speed);
-        m.vel[0] += sp * xd * 0.005;
-        m.vel[1] += sp * yd * 0.1;
-        m.vel[2] += sp * zd * 0.005;
+        super::push(m, [sp * xd * 0.005, sp * yd * 0.1, sp * zd * 0.005]);
         return true;
     }
     if !m.on_ground {
@@ -187,7 +185,7 @@ impl Server {
             }
             AquaGoal::Trident { .. } => {
                 m.aggressive = true;
-                m.use_ticks = 0;
+                self.mob_start_using(m, 0);
             }
             AquaGoal::GoToBeach { try_ticks, max_stay, pos, .. } => {
                 m.aqua.searching_for_land = false;
@@ -211,7 +209,7 @@ impl Server {
                 *target = None;
                 *see_time = 0;
                 *attack_time = -1;
-                m.use_ticks = -1;
+                self.mob_stop_using(m);
                 m.aggressive = false;
             }
             AquaGoal::SwimUp { .. } => m.aqua.searching_for_land = false,

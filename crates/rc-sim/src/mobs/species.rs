@@ -747,6 +747,14 @@ impl Kind {
         self.info().category == Category::Monster
     }
 
+    /// Neutral species: its anger is at someone, dated and saved.
+    pub fn keeps_anger(self) -> bool {
+        matches!(
+            self,
+            Kind::Bee | Kind::IronGolem | Kind::PolarBear | Kind::Wolf | Kind::Enderman | Kind::ZombifiedPiglin
+        )
+    }
+
     /// Age (babies) handled: animals, villagers; zombie: own baby flag.
     pub fn ageable(self) -> bool {
         (self.is_animal() && self != Kind::ZombieNautilus)

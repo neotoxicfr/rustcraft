@@ -37,6 +37,14 @@ impl RoomFor {
             RoomFor::Entity(a) => RoomFor::Entity(Asker { position: [pos[0], pos[2]], ..a }),
         }
     }
+
+    /// The same test made for a boat or a minecart.
+    pub(crate) fn of_a_vehicle(self) -> RoomFor {
+        match self {
+            RoomFor::NoEntity => RoomFor::NoEntity,
+            RoomFor::Entity(a) => RoomFor::Entity(Asker { vehicle: true, ..a }),
+        }
+    }
 }
 
 /// The entity behind a [`RoomFor::Entity`] test.
@@ -48,6 +56,8 @@ pub(crate) struct Asker {
     root: i32,
     /// A happy ghast: a ridden happy ghast is solid to it whether held still or not.
     happy_ghast: bool,
+    /// A boat or a minecart: whatever one can push stops it too ([`Server::vehicle_obstacles`]).
+    vehicle: bool,
     /// Where it stands (x, z): the world border counts when that point is close to it, whatever
     /// box is tested.
     position: [f64; 2],
@@ -70,13 +80,14 @@ fn adult_alive(m: &Mob) -> bool {
 
 /// False only when the box of the solid mob `o` cannot touch `zone`. A shulker's box is the unit
 /// box at its position grown by its lid's opening, one block at most toward one side; a happy ghast
-/// has its species' bound. `RUSTCRAFT_OPT_PUSHFILTER=0` turns both bounds off, like the other
+/// has its species' bound; a shulker grown by its `scale` attribute has none.
+/// `RUSTCRAFT_OPT_PUSHFILTER=0` turns both bounds off, like the other
 /// species bounds.
 pub(crate) fn box_may_touch(o: &Mob, zone: &Aabb) -> bool {
     if o.kind != Kind::Shulker {
         return o.may_touch(zone);
     }
-    if !crate::mobs::mob::push_filter() {
+    if o.scale > 1.0 || !crate::mobs::mob::push_filter() {
         return true;
     }
     let p = o.pos();
@@ -121,6 +132,9 @@ impl SolidEntities<'_> {
         #[cfg(test)]
         SEARCHES.with(|n| n.set(n.get() + 1));
         let Some(zone) = rc_physics::entity_search_zone(area) else { return };
+        if let RoomFor::Entity(Asker { vehicle: true, root, .. }) = self.room {
+            return self.server.vehicle_obstacles(root, &zone, out);
+        }
         if solid_mobs_by_species() {
             for o in self.server.mobs.of_kinds(SOLID_SPECIES) {
                 self.push_if_blocking(o, &zone, out);
@@ -193,20 +207,20 @@ impl Server {
     pub(crate) fn room_for_mob(&self, m: &Mob) -> RoomFor {
         let root = self.root_of(m.id, m.mount.vehicle);
         let position = [m.pos()[0], m.pos()[2]];
-        RoomFor::Entity(Asker { id: m.id, root, happy_ghast: m.kind == Kind::HappyGhast, position })
+        RoomFor::Entity(Asker { id: m.id, root, happy_ghast: m.kind == Kind::HappyGhast, vehicle: false, position })
     }
 
     /// A free-room test made for the installed player, where it stands.
     pub(crate) fn room_for_player(&self) -> RoomFor {
-        let root = self.root_of(self.player_id, self.mobs.mounts.riding.vehicle);
+        let root = self.root_of(self.player_id, self.player_vehicle_id());
         let position = [self.pos[0], self.pos[2]];
-        RoomFor::Entity(Asker { id: self.player_id, root, happy_ghast: false, position })
+        RoomFor::Entity(Asker { id: self.player_id, root, happy_ghast: false, vehicle: false, position })
     }
 
     /// A free-room test made for the entity `id` standing at `pos`, which rides nothing and is no
     /// mob (a dropped item, an experience orb, a primed TNT, a projectile).
     pub(crate) fn room_for_object(id: i32, pos: [f64; 3]) -> RoomFor {
-        RoomFor::Entity(Asker { id, root: id, happy_ghast: false, position: [pos[0], pos[2]] })
+        RoomFor::Entity(Asker { id, root: id, happy_ghast: false, vehicle: false, position: [pos[0], pos[2]] })
     }
 
     /// The server world as the free-room tests and the movements of `room` see it: the solid

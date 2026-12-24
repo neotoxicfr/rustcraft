@@ -238,6 +238,9 @@ fn tile_level_check_catches_a_shifted_key() {
 
 /// Difference between two chunks, `None` if identical.
 fn diff(a: &ProtoTerrain, b: &ProtoTerrain) -> Option<String> {
+    if a.blocks.len() != b.blocks.len() {
+        return Some(format!("block count: {} against {}", a.blocks.len(), b.blocks.len()));
+    }
     if let Some(i) = a.blocks.iter().zip(&b.blocks).position(|(x, y)| x != y) {
         return Some(format!("block {i}: {} ≠ {}", a.blocks[i], b.blocks[i]));
     }
@@ -504,7 +507,7 @@ fn biomes_over_the_climate_of_earlier_tiles_are_the_same() {
 #[test]
 fn biomes_compute_less_over_earlier_tiles() {
     let Some(pack) = common::data_pack() else { return };
-    use rc_worldgen::sampler::{count_evaluations, take_eval_counts};
+    use rc_worldgen::sampler::{counting_evaluations, take_eval_counts};
     // Cache values computed by the biomes of the chunks a second batch adds next to the first.
     // One thread: the counters are per thread and the batch hands its work to the calling pool.
     let one_thread = rayon::ThreadPoolBuilder::new().num_threads(1).build().expect("pool");
@@ -514,13 +517,12 @@ fn biomes_compute_less_over_earlier_tiles() {
             let mut cache = BiomeCache::default();
             t.prepare_biomes(&mut cache, &BLOCK_AT_ORIGIN);
             let (chunks, tiles) = (cache.chunks.len(), cache.surface_tiles.len());
-            count_evaluations(true);
+            let _counting = counting_evaluations();
             take_eval_counts();
             // The chunk two rows north reads the same tiles: only the biomes of 6 more chunks are
             // computed (2 rows of 3).
             t.prepare_biomes(&mut cache, &[(0, -2)]);
             let counts = take_eval_counts();
-            count_evaluations(false);
             assert_eq!(
                 (cache.chunks.len() - chunks, cache.surface_tiles.len() - tiles),
                 (6, 0),
@@ -545,20 +547,19 @@ fn biomes_compute_less_over_earlier_tiles() {
 #[test]
 fn prepared_tiles_replace_the_window_volume() {
     let Some(pack) = common::data_pack() else { return };
-    use rc_worldgen::sampler::{count_evaluations, take_eval_counts};
+    use rc_worldgen::sampler::{counting_evaluations, take_eval_counts};
     // Counts of the aquifer's creation alone, then of the whole filling, of one prepared chunk.
     let counts = |opts: TerrainOpts| {
         let t = generator(&pack, "minecraft:normal", "minecraft:overworld", 0, opts);
         let mut cache = BiomeCache::default();
         t.prepare_biomes(&mut cache, &BLOCK_AT_ORIGIN);
         let vol = t.fill_volume(1, 0).expect("chunk volume");
-        count_evaluations(true);
+        let _counting = counting_evaluations();
         take_eval_counts();
         std::hint::black_box(t.new_chunk_aquifer(&mut Ctx::cached(), &vol, &cache));
         let creation = take_eval_counts();
         std::hint::black_box(t.generate_until(1, 0, &cache, None, Stage::Fill));
         let filling = take_eval_counts();
-        count_evaluations(false);
         (creation, filling)
     };
     let (creation, filling) = counts(TILES_ON);

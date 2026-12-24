@@ -1,0 +1,21 @@
+{
+    DataVersion: 703,
+    Level: {
+        TileEntities: [
+            {
+                id: "Chest",
+                Items: [
+                    {
+                        id: "command_block",
+                        Count: 1b,
+                        tag: {BlockEntityTag: {id: "Control", Command: "say a"}}
+                    },
+                    {id: "minecraft:chest", tag: {BlockEntityTag: {Items: [{id: "totem"}]}}}
+                ]
+            },
+            {id: "SomeMod", x: 1, y: 2, z: 3},
+            {x: 1, y: 3, z: 3},
+            {id: "minecraft:chest", Items: [{id: "totem"}]}
+        ]
+    }
+}

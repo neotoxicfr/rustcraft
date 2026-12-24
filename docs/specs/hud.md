@@ -59,7 +59,7 @@ Call order of an in-game frame (no world loading screen; "HUD hidden" = F1 key):
 - Scaling (`gui.scaling` section of the `.mcmeta`, default **stretch**):
   - **stretch**: the whole sprite is stretched over the requested rectangle.
   - **tile** `{width, height}`: the sprite is repeated in tiles of `width×height` GUI pixels from the top-left corner; the last tile is cropped **[not verified: proportional cropping of the UVs]**.
-  - **nine_slice** `{width, height, border, stretch_inner?}`: `border` = an integer (4 sides) or `{left, top, right, bottom}`; borders clamped to half the requested size. Requested size = nominal size → direct drawing. Otherwise: corners drawn at fixed size, edges and centre filled with **tiles** (or stretched if `stretch_inner = true`). If only the height (resp. width) equals the nominal, split in 3 only.
+  - **nine_slice** `{width, height, border, stretch_inner?}`: `border` = an integer (4 sides) or `{left, top, right, bottom}`; borders clamped to half the requested size, rounded down. Requested size = nominal size → direct drawing. Otherwise: corners drawn at fixed size, edges and centre filled with **tiles** (or stretched if `stretch_inner = true`). If only the height (resp. width) equals the nominal, split in 3 only.
 - Drawing a **portion** of a sprite (progress bars): for a stretch sprite, sub-rectangle `(u, v, w, h)` of a sprite of nominal size `(Sw, Sh)` → UVs interpolated between the sprite's edges in the atlas at fractions `u/Sw … (u+w)/Sw`, `v/Sh … (v+h)/Sh`. For a tile/nine-slice sprite: whole drawing under scissor.
 - Sprite shader: `colour = texture × vertex_colour`; **fragment discarded if resulting alpha = 0**; then × colour modulator (1 by default). **Translucent** blend unless stated otherwise.
 - Tint: most sprites have opaque white colour; an alpha `a ∈ [0,1]` translates to the colour `(255·a, 255, 255, 255)` in ARGB.
@@ -140,7 +140,7 @@ Landmarks: `xL = cx − 91` (left edge), `xR = cx + 91` (right edge), `yBase = H
   - if `now − lastTime > 1000 ms`: `displayedHealth = health`, `lastTime = now`;
   - `lastHealth = health`.
   - `blinking = blinkEnd > t and ((blinkEnd − t)/3) mod 2 = 1`.
-- `rows = ceil((effective_max_health + abs) / 2 / 10)`, `rowHeight = max(10 − (rows − 2), 3)`.
+- `rows = ceil((effective_max_health + abs) / 2.0 / 10.0)` (real divisions), `rowHeight = max(10 − (rows − 2), 3)`.
 - Regeneration active: `regenIdx = t mod ceil(effective_max_health + 5)`, otherwise −1.
 - Random draw: generator reseeded every frame with `t·312871` (the game's LCG generator, `models`/random **[not verified: same sequence as the game]**).
 
@@ -150,7 +150,7 @@ If `armor = floor(armor attribute) > 0`: `y = yBase − (rows − 1)·rowHeight 
 ### 4.3 Hearts
 - Type: poison → `poisoned`, otherwise wither → `withered`, otherwise fully frozen → `frozen`, otherwise normal. Hardcore mode: `hardcore` variants.
 - Sprites `hud/heart/<name>`: container `container`, `container_blinking`, `container_hardcore`, `container_hardcore_blinking`; fill `full`, `half`, `hardcore_full`, `hardcore_half` and for each type `T ∈ {poisoned, withered, absorbing, frozen}`: `T_full`, `T_half`, `T_hardcore_full`, `T_hardcore_half`; each with a `_blinking` variant.
-- `nV = ceil(effective_max_health / 2)`, `nA = ceil(abs / 2)`. Loop over `c` from `nV + nA − 1` **down to 0 (descending order)**:
+- `nV = ceil(effective_max_health / 2.0)`, `nA = ceil(abs / 2.0)` (real divisions: `abs = 1` gives one half absorption heart). Loop over `c` from `nV + nA − 1` **down to 0 (descending order)**:
   - `x = xL + 8·(c mod 10)`, `y = yBase − (c / 10)·rowHeight`;
   - if `health + abs ≤ 4`: `y += random(0..1)` (shaking, one draw per heart in this order);
   - if `c < nV` and `c = regenIdx`: `y −= 2`;
@@ -166,8 +166,8 @@ Drawn if the player is not riding a living entity that displays its health (othe
 
 ### 4.5 Air (bubbles)
 - `max = 300` (player), `air = clamp(currentAir, 0, max)`, `underwater` = eyes in water. Displayed if `underwater` or `air < max`.
-- `y = yBase − 10`, then another `−10` if food is displayed; then `−10·(mountRows − 1)` if a mount displays hearts (`mountRows = ceil(mountHearts/10)`).
-- `B(off) = ceil((air + off)·10 / max)`. `full = B(−2)`, `burstPos = B(0)`, `empty = 10 − B(underwater and air ≠ 0 ? 1 : 0)`.
+- `y = yBase − 10`, then another `−10` if food is displayed; then `−10·(mountRows − 1)` if a mount displays hearts (`mountRows = ceil(mountHearts / 10.0)`, real division).
+- `B(off) = ceil((air + off)·10 / max)` with a **real** division (`air = 300` under water: `full = burstPos = 10`, no bursting bubble). `full = B(−2)`, `burstPos = B(0)`, `empty = 10 − B(underwater and air ≠ 0 ? 1 : 0)`.
 - For b = 1..10, `x = xR − 8(b − 1) − 9`:
   - `b ≤ full` → `hud/air`;
   - otherwise if `full ≠ burstPos` and `b = burstPos` and `underwater` → `hud/air_bursting` + "bubble pops" sound if `b` ≠ last sounded bubble (volume `0.5 + 0.1·max(0, empty − 2)`, pitch `1 + 0.1·max(0, empty − 4)`);
@@ -190,7 +190,7 @@ A single 182×5 bar at `(cx' , H − 29)` with `cx' = (L − 182)/2`. Choice:
 If the player is riding a living entity that displays its health: `hearts = min(30, floor(maxHealth + 0.5)/2)`, `mountHealth = ceil(health)`. Rows of 10 starting at `y = H − 39`, each following row 10 higher; `x = xR − 8i − 9`; `hud/heart/vehicle_container`, then `vehicle_full` if `2i + 1 + 20·row < mountHealth`, `vehicle_half` if `=`. Drawn even in creative (not subject to the survival condition).
 
 ### 4.8 Locator bar (overview)
-Background `hud/locator_bar_background` (nine-slice 12×5, borders 5/1). Waypoints whose yaw angle to the camera is in ]−60°, 60°]: 9×9 dot at `x = ceil((L − 9)/2) + floor(angle·173/120)`, `y = H − 31`, colour = the waypoint's colour or colour derived from the hash of its UUID/name (brightness 0.9); 7×5 up/down arrow if the waypoint is above/below (`y ∓ 6`). Dot styles (`hud/locator_bar_dot/...`) depending on distance **[not verified: thresholds]**. The camera player itself is ignored. Fed by the waypoint tracking packet, which the integrated server sends (`crates/rc-sim/src/waypoints.rs`): every living entity whose `waypoint_transmit_range` is above zero (players by default, 0 while crouching or invisible) to every player whose `waypoint_receive_range` is above zero, within the smaller of the two; exact block while the transmitter's chunk is in the receiver's view, chunk outside it, direction only beyond 332 blocks; `locator_bar` game rule; `/waypoint modify` sets the icon (`locator_bar_icon` in the entity's data).
+Background `hud/locator_bar_background` (nine-slice 12×5, borders 5/1). Waypoints whose yaw angle to the camera is in ]−60°, 60°]: 9×9 dot at `x = ceil((L − 9)/2) + floor(angle·173/120)`, `y = H − 31`, colour = the waypoint's colour or colour derived from the hash of its UUID/name (brightness 0.9); 7×5 up/down arrow if the waypoint is above/below (`y ∓ 6`). The dot comes from the style of the waypoint, a file `assets/<namespace>/waypoint_style/<path>.json` of the highest pack that has it: `sprites` (at least one, drawn from `hud/locator_bar_dot/<name>` of their namespace), `near_distance` (default 128) and `far_distance` (default 332), whole numbers with 0 < near < far ≤ 60,000,000. Distance `d` below near: first sprite; from far: last one; between: the only one, the second of three, otherwise sprite `1 + floor((d − near)/(far − near)·(n − 2))` of `n`. A style without a namespace is in `minecraft`; an unknown or refused style, or a sprite in no pack: missing texture. The camera player itself is ignored. Fed by the waypoint tracking packet, which the integrated server sends (`crates/rc-sim/src/waypoints.rs`): every living entity whose `waypoint_transmit_range` is above zero (players by default, 0 while crouching or invisible) to every player whose `waypoint_receive_range` is above zero, within the smaller of the two; exact block while the transmitter's chunk is in the receiver's view, chunk outside it, direction only beyond 332 blocks; `locator_bar` game rule; `/waypoint modify` sets the icon (`locator_bar_icon` in the entity's data).
 
 ---
 
@@ -215,11 +215,13 @@ Background `hud/locator_bar_background` (nine-slice 12×5, borders 5/1). Waypoin
 - Drawn if the player has effects and no screen that itself displays the effects is open. Only the effects with "show icon".
 - Sorting: **reversed** natural order of the instances (natural order: non-ambient before ambient, non-infinite before infinite, then increasing duration, then colour; if both durations exceed 32147 or both are ambient: ambient then colour only).
 - Placement: beneficial effects in row y = 1, harmful in y = 27 (demo: +15). The n-th of its category at `x = L − 25·n`.
+- Demo (client launched with `--demo`): remaining time out of 120,500 ticks at (L − width − 10, 5), "mm:ss" or "hh:mm:ss" at the server's tick rate (`demo.remainingTime`), then `demo.demoExpired`.
 - 24×24 background: `hud/effect_background_ambient` (ambient, e.g. beacon) or `hud/effect_background`. Icon `mob_effect/<name>` 18×18 at `(x + 3, y + 3)` with alpha `a`:
-  - `a = 1` except non-ambient effect ending within ≤ 200 ticks: `d` = remaining duration, `u = 10 − d/20`;
-    `a = clamp(d/10/5·0.5, 0, 0.5) + cos(d·π/5)·clamp(u/10·0.25, 0, 0.25)`, clamped to [0, 1] (accelerating blinking).
+  - `a = 1` except non-ambient effect ending within ≤ 200 ticks: `d` = remaining duration, `u = 10 − d/20` (**integer** division: whole seconds);
+    `a = clamp(d/10.0/5.0·0.5, 0, 0.5) + cos(d·π/5)·clamp(u/10.0·0.25, 0, 0.25)` with real divisions, clamped to [0, 1] (accelerating blinking).
 
 ### 5.5 Camera overlays (brief reminder)
+- Part of the HUD (§ 1.3, step 1): none on a world loading screen or while a server sends a new configuration; the end screen covers them.
 - Carved pumpkin / equipped items with a camera overlay: opaque white full-screen texture (first person, outside spyglass).
 - Spyglass: `textures/misc/spyglass_scope.png` square of side `min(L, H)·k` centred (k smoothed toward 1.125, start 0.5), black bands around.
 - Powder snow: `textures/misc/powder_snow_outline.png` full screen, alpha = freeze fraction.

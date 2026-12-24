@@ -1,0 +1,17 @@
+{
+    DataVersion: 2831,
+    Level: {
+        xPos: 0,
+        zPos: 0,
+        Status: "full",
+        isLightOn: 1b,
+        Sections: [
+            {
+                Y: 0b,
+                Palette: [{Name: "minecraft:air"}, {Name: "minecraft:bedrock"}, {Name: "minecraft:stone"}],
+                BlockStates: [L; 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441]
+            }
+        ]
+    },
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}
+}

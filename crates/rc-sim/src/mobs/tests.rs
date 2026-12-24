@@ -18,6 +18,12 @@ pub(super) fn prep(
     items: &[(&str, i32)],
 ) -> std::path::PathBuf {
     let dir = fresh_copy(world, tag);
+    prep_in(&dir, game_type, difficulty, items);
+    dir
+}
+
+/// `prep` on the world folder `dir` itself.
+pub(super) fn prep_in(dir: &std::path::Path, game_type: i32, difficulty: &str, items: &[(&str, i32)]) {
     let lp = dir.join("level.dat");
     let mut root = crate::nbtio::read_dat(&lp).unwrap();
     if let Some(d) = crate::nbtio::get_mut(&mut root, "Data") {
@@ -65,11 +71,47 @@ pub(super) fn prep(
         crate::nbtio::set(&mut pl, "abilities", ab);
         std::fs::write(&p, crate::nbtio::gzip(&crate::nbtio::encode_root(&pl))).unwrap();
     }
-    dir
+}
+
+/// The folder next to `dir` whose name is `dir`'s followed by `suffix`.
+fn sibling(dir: &std::path::Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = dir.file_name().expect("world folder name").to_os_string();
+    name.push(suffix);
+    dir.with_file_name(name)
+}
+
+/// Puts the world prepared in `staged` (next to `dir`, so on the same volume) in place of the
+/// world folder `dir`. The original is moved aside (`<dir>.src`) and deleted only once the new
+/// world holds its name; a failed move puts it back. A folder already at the aside name is never
+/// touched: refused.
+pub(super) fn replace_world(dir: &std::path::Path, staged: &std::path::Path) -> std::io::Result<()> {
+    let aside = sibling(dir, ".src");
+    if aside.exists() {
+        let text = format!("{} already exists: move it away first", aside.display());
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, text));
+    }
+    std::fs::rename(dir, &aside)?;
+    if let Err(e) = std::fs::rename(staged, dir) {
+        std::fs::rename(&aside, dir)?;
+        return Err(e);
+    }
+    std::fs::remove_dir_all(&aside)
+}
+
+/// Copy of the world folder `dir` made next to it (`<dir>.prep`), to prepare and hand to
+/// `replace_world`; erased at the end of the test if anything fails before. A folder already at
+/// that name is never touched: refused.
+pub(super) fn staged_copy(dir: &std::path::Path) -> std::path::PathBuf {
+    let staged = sibling(dir, ".prep");
+    assert!(!staged.exists(), "{} already exists: move it away first", staged.display());
+    let staged = rc_testdata::scratch(staged);
+    crate::tests::copy_dir(dir, &staged);
+    staged
 }
 
 /// Preparation of a demonstration world (`RUSTCRAFT_S4_PREP=<world folder>`,
-/// `RUSTCRAFT_S4_SCENARIO=eggs|fight`): eggs in the hotbar, mode and difficulty.
+/// `RUSTCRAFT_S4_SCENARIO=eggs|fight`): eggs in the hotbar, mode and difficulty. The world is
+/// prepared in a copy next to it (`<dir>.prep`, erased if anything fails), then takes its place.
 #[test]
 #[ignore]
 fn prep_mobs_world() {
@@ -77,9 +119,7 @@ fn prep_mobs_world() {
         return;
     };
     let dir = std::path::PathBuf::from(dir);
-    let tmp = dir.with_extension("src");
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::rename(&dir, &tmp).unwrap();
+    let staged = staged_copy(&dir);
     let (mode, items): (i32, Vec<(&str, i32)>) = match sc.as_str() {
         "mine" => (0, vec![("iron_pickaxe", 1), ("stone", 16)]),
         // F03: cubes placed in front of the player (screenshots).
@@ -113,13 +153,40 @@ fn prep_mobs_world() {
             ],
         ),
     };
-    let made = prep(&tmp, "s4prep", mode, "normal", &items);
+    prep_in(&staged, mode, "normal", &items);
     if sc.starts_with("cubes") {
-        cubes_scene(&made, &sc);
+        cubes_scene(&staged, &sc);
     }
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::rename(&made, &dir).unwrap();
+    replace_world(&dir, &staged).unwrap();
     eprintln!("world prepared: {}", dir.display());
+}
+
+/// The demonstration world takes the place of the original without ever losing it: a folder
+/// already at the aside name is refused and left as it was, a failed move puts the original
+/// back, a successful one leaves only the new world. Fails on the code before (the aside folder
+/// was deleted first, the original deleted before the move).
+#[test]
+fn replacing_a_world_never_loses_the_original() {
+    let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-sim-replace-world-{}", std::process::id())));
+    let write = |d: &std::path::Path, text: &str| {
+        std::fs::create_dir_all(d).unwrap();
+        std::fs::write(d.join("level.dat"), text).unwrap();
+    };
+    let read = |d: &std::path::Path| std::fs::read_to_string(d.join("level.dat")).ok();
+    let dir = root.join("Demo");
+    let (aside, staged) = (sibling(&dir, ".src"), sibling(&dir, ".prep"));
+    write(&dir, "original");
+    write(&staged, "demo");
+    write(&aside, "another folder");
+    assert!(replace_world(&dir, &staged).is_err(), "replaced over an existing aside folder");
+    assert_eq!(read(&aside).as_deref(), Some("another folder"), "existing aside folder touched");
+    assert_eq!(read(&dir).as_deref(), Some("original"), "original lost on a refusal");
+    std::fs::remove_dir_all(&aside).unwrap();
+    assert!(replace_world(&dir, &root.join("missing")).is_err(), "nothing to move, yet replaced");
+    assert_eq!(read(&dir).as_deref(), Some("original"), "original lost on a failed move");
+    replace_world(&dir, &staged).unwrap();
+    assert_eq!(read(&dir).as_deref(), Some("demo"), "demonstration world not in place");
+    assert!(!aside.exists() && !staged.exists(), "folders left beside the world");
 }
 
 /// Player moved (files of all the players).
@@ -294,10 +361,18 @@ fn game_time_answer(e: &Event) -> Option<i64> {
 
 /// Lets the world run at least `ticks` ticks after every packet sent so far: the load-proof form
 /// of a sleep (under load, a sleep of a few hundred ms covers fewer ticks, down to none). The
-/// events received meanwhile go to `seen`. Needs commands allowed.
+/// events received meanwhile go to `seen`. Needs commands allowed. [`HANG_GUARD`] without the
+/// game time advancing (a frozen world still answers each query): panic.
 pub(super) fn run_ticks(s: &rc_client::Session, ticks: i64, mut seen: impl FnMut(&Event)) {
     let start = server_time(s, &mut seen);
-    while server_time(s, &mut seen) < start + ticks {}
+    let (mut last, mut progress) = (start, Instant::now());
+    while last < start + ticks {
+        let now = server_time(s, &mut seen);
+        if now > last {
+            (last, progress) = (now, Instant::now());
+        }
+        assert!(progress.elapsed() < HANG_GUARD, "anti-hang guard: the game time stayed at {last} for {HANG_GUARD:?}");
+    }
 }
 
 /// Chunks around the player sent, then `ticks` ticks of play: the load-proof form of the former
@@ -351,7 +426,9 @@ fn cow_egg_wander_and_save() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Survival: the hit cow dies (event 3) and drops its loot and experience.
+/// Survival: the hit cow dies (event 3) and drops its loot and experience. An adult cow killed by
+/// the player always drops both (1 to 3 beef, 1 to 3 experience), by two separate paths: each is
+/// required.
 #[test]
 fn player_kills_cow_loot() {
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
@@ -367,8 +444,11 @@ fn player_kills_cow_loot() {
     let (item, orb) = (kind_id(&data, "minecraft:item"), kind_id(&data, "minecraft:experience_orb"));
     let (mut dead, mut hurts, mut items, mut orbs) = (false, 0, 0, 0);
     for _ in 0..8 {
-        s.link.send_attack(id).unwrap();
-        s.link.send_punch().unwrap();
+        // Once it is dead, the rounds left only wait for what it drops.
+        if !dead {
+            s.link.send_attack(id).unwrap();
+            s.link.send_punch().unwrap();
+        }
         run_ticks(&s, 18, |e| match e {
             Event::Entity(EntityEvent::Hurt { id: i, .. }) if *i == id => hurts += 1,
             Event::Entity(EntityEvent::Event { id: i, event: 3 }) if *i == id => dead = true,
@@ -376,13 +456,14 @@ fn player_kills_cow_loot() {
             Event::Entity(EntityEvent::Add(a)) if a.kind == orb => orbs += 1,
             _ => {}
         });
-        if dead && items > 0 {
+        if dead && items > 0 && orbs > 0 {
             break;
         }
     }
     eprintln!("hits {hurts}, dead {dead}, items {items}, orbs {orbs}");
     assert!(dead, "cow not killed");
-    assert!(items > 0 || orbs > 0, "no loot");
+    assert!(items > 0, "no loot");
+    assert!(orbs > 0, "no experience");
     s.link.disconnect();
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);
@@ -418,14 +499,16 @@ fn creeper_explodes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Survival: the skeleton placed 8 blocks away shoots arrows.
+/// Survival: the skeleton placed 5 blocks away shoots arrows. The egg's block within reach: the
+/// server refuses a block farther than the reach (4.5) plus 1 from the eyes, which a block 8 away
+/// always was.
 #[test]
 fn skeleton_shoots() {
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
     let dir = prep(&world, "s4skel", 0, "normal", &[("skeleton_spawn_egg", 1)]);
     let data = std::sync::Arc::new(data);
     let (s, handle, p) = start_test(&dir, data.clone());
-    let skel = spawn_egg(&s, &data, p.pos, 8, 0, "minecraft:skeleton", 2);
+    let skel = spawn_egg(&s, &data, p.pos, 5, 0, "minecraft:skeleton", 2);
     let arrow = kind_id(&data, "minecraft:arrow");
     let mut owner = None;
     let shot = drain_until(&s, 15, |e| match e {
@@ -565,10 +648,14 @@ fn pickaxe_wear_and_drop_sent() {
     run_ticks(&s, 30, |_| {});
     s.link.send_player_action(3, ground, 1, 4).unwrap();
     let item = kind_id(&data, "minecraft:item");
+    let components = &data.registry("minecraft:data_component_type").unwrap().entries;
+    let damage = components.iter().position(|e| e == "minecraft:damage").unwrap() as u16;
     let (mut wear, mut item_meta, mut item_add) = (None, false, None);
     drain_until(&s, 4, |e| {
         match e {
-            Event::Inventory(Inventory::Slot { slot: 36, stack: Some(st), .. }) => wear = Some(st.added.len()),
+            Event::Inventory(Inventory::Slot { slot: 36, stack: Some(st), .. }) => {
+                wear = st.component(damage).map(<[u8]>::to_vec);
+            }
             Event::Entity(EntityEvent::Add(a)) if a.kind == item => item_add = Some(a.id),
             Event::Entity(EntityEvent::Data { id, values }) if Some(*id) == item_add => {
                 item_meta =
@@ -578,11 +665,12 @@ fn pickaxe_wear_and_drop_sent() {
         }
         false
     });
-    eprintln!("wear: components {wear:?}, item {item_add:?} stack {item_meta}");
+    eprintln!("wear: damage {wear:?}, item {item_add:?} stack {item_meta}");
     s.link.disconnect();
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(wear.is_some_and(|n| n > 0), "wear not sent");
+    // One block broken: damage 1, a one-byte VarInt.
+    assert_eq!(wear.as_deref(), Some(&[1u8][..]), "wear not sent");
     assert!(item_meta, "stack of the item on the ground not sent");
 }
 
@@ -592,17 +680,19 @@ fn pickaxe_wear_and_drop_sent() {
 fn trace_dropped_item() {
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
     let dir = prep(&world, "s4trace", 0, "normal", &[("iron_pickaxe", 1), ("stone", 16)]);
+    allow_commands(&dir);
     let data = std::sync::Arc::new(data);
     let (s, handle, _) = start_test(&dir, data.clone());
     s.link.send_carried_item(1).unwrap();
-    std::thread::sleep(Duration::from_millis(300));
+    // The slot change handled (barrier) before the throw, then 3 s of game time traced.
+    run_ticks(&s, 1, |_| {});
     s.link.send_player_action(5, [0, 0, 0], 0, 0).unwrap();
     let item = kind_id(&data, "minecraft:item");
     let mut id = None;
     let t = Instant::now();
-    while t.elapsed() < Duration::from_secs(3) {
-        let Ok(Event::Entity(e)) = s.events.recv_timeout(Duration::from_millis(20)) else { continue };
-        let mine = match &e {
+    drain_until(&s, 3, |e| {
+        let Event::Entity(e) = e else { return false };
+        let mine = match e {
             EntityEvent::Add(a) if a.kind == item => {
                 id = Some(a.id);
                 true
@@ -616,6 +706,10 @@ fn trace_dropped_item() {
         if mine {
             eprintln!("{:.2} {e:?}", t.elapsed().as_secs_f32());
         }
+        false
+    });
+    if id.is_none() {
+        eprintln!("thrown item not announced within 3 s of game time");
     }
     s.link.disconnect();
     handle.wait();

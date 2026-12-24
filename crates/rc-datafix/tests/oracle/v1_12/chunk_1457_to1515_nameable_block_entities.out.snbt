@@ -1,0 +1,18 @@
+{
+    Level: {
+        Status: "carved",
+        TileEntities: [
+            {CustomName: "{\"text\":\"\\\"q\\\"\"}", id: "minecraft:beacon"},
+            {id: "minecraft:banner"},
+            {id: "minecraft:brewing_stand"},
+            {id: "minecraft:chest"},
+            {id: "minecraft:enchanting_table"},
+            {CustomName: "{\"text\":\"a\"}", Items: "x", id: "minecraft:furnace"},
+            {CustomName: "Loot", id: "othermod:box"},
+            {CustomName: "Loot", id: "minecraft:sign"},
+            {CustomName: "{\"text\":\"Loot\"}", id: "minecraft:command_block"}
+        ],
+        hasLegacyStructureData: 1b
+    },
+    DataVersion: 1457
+}

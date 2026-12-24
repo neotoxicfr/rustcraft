@@ -5,12 +5,15 @@
 //! threads. Each chunk has its own sampling context (caches) and its calls follow the game's order,
 //! which guarantees bit-for-bit identical values.
 
+use std::sync::Arc;
+
 use hashbrown::HashMap;
 
 use rayon::prelude::*;
 
 use crate::aquifer::{Aquifer, AquiferConfig, FluidPicker, SurfaceLevelTile, SurfaceLevelTiles};
 use crate::biome::{BiomeSource, ChunkBiomes, Searcher};
+use crate::blend::Blend;
 use crate::carver::{
     Carver, CarvingMask, CarvingSabotage, LargeFeatureSeed, Target, large_feature_random,
 };
@@ -317,6 +320,9 @@ pub struct BiomeCache {
     /// (`aquifer_surface_tiles`), 1 KiB per tile of 4 × 4 chunks, and as much per climate cache
     /// kept with them (`shared_climate_tiles`); dropped with the cache.
     pub surface_tiles: SurfaceLevelTiles,
+    /// `chunks` holds the biomes the chunks really have, next to old terrain, and not those of the
+    /// source: the top material of the caves, which reads the source, does not look there.
+    pub as_they_are: bool,
 }
 
 /// Sources a target chunk reads the caves of: up to 8 chunks away in x and z.
@@ -424,7 +430,19 @@ impl TerrainGenerator {
         world_min_y: i32,
         world_height: i32,
     ) -> Result<Self, Error> {
-        let mut g = Generator::new(pack, settings_id, seed)?;
+        Self::with_blending(pack, settings_id, source, seed, (world_min_y, world_height), false)
+    }
+
+    /// [`Self::new`]; `blends`: for the chunks next to old terrain ([`Self::generate_blended`]).
+    pub fn with_blending(
+        pack: &DataPack,
+        settings_id: &str,
+        source: BiomeSource,
+        seed: i64,
+        (world_min_y, world_height): (i32, i32),
+        blends: bool,
+    ) -> Result<Self, Error> {
+        let mut g = Generator::new_blending(pack, settings_id, seed, blends)?;
         let mut blocks = BlockTable::new(pack);
         let s = g.settings.clone();
         let default_block = blocks.intern(&s.default_block);
@@ -549,7 +567,7 @@ impl TerrainGenerator {
     /// the top), same settings and same seed.
     pub fn retro(pack: &DataPack, settings_id: &str, source: BiomeSource, seed: i64) -> Result<Self, Error> {
         let (lo, hi) = crate::decor_region::RETRO_BAND;
-        let mut t = Self::new(pack, settings_id, source, seed, lo, hi - lo)?;
+        let mut t = Self::with_blending(pack, settings_id, source, seed, (lo, hi - lo), true)?;
         t.protect_top = 0;
         Ok(t)
     }
@@ -848,10 +866,34 @@ impl TerrainGenerator {
         structures: Option<&dyn StructureDensity>,
         stop: Stage,
     ) -> ProtoTerrain {
+        self.generate_within((cx, cz), cache, structures, None, stop)
+    }
+
+    /// Terrain of a chunk that blends into the old terrain `blend` (generator made for it, see
+    /// [`Self::with_blending`]). `cache` holds the biomes of the 3 × 3 chunks as they really are.
+    pub fn generate_blended(
+        &self,
+        at: (i32, i32),
+        cache: &BiomeCache,
+        structures: Option<&dyn StructureDensity>,
+        blend: Option<Arc<Blend>>,
+    ) -> ProtoTerrain {
+        self.generate_within(at, cache, structures, blend, Stage::Carvers)
+    }
+
+    fn generate_within(
+        &self,
+        (cx, cz): (i32, i32),
+        cache: &BiomeCache,
+        structures: Option<&dyn StructureDensity>,
+        blend: Option<Arc<Blend>>,
+        stop: Stage,
+    ) -> ProtoTerrain {
         // A buffer is only handed back when the conversion reuses them (`DimGen::terrain`).
         let mut chunk = ProtoTerrain::with_spare_blocks(cx, cz, self.world_min_y, self.world_height);
         let Some(vol) = self.fill_volume(cx, cz) else { return chunk };
         with_eval_context(|ctx| {
+            ctx.blend = blend;
             self.run_stages(&mut chunk, ctx, vol, cache, structures, stop);
         });
         chunk
@@ -911,7 +953,8 @@ impl TerrainGenerator {
             cz,
             zoom_seed: self.zoom_seed,
             min_qy: self.world_min_y >> 2,
-            max_qy: (self.world_min_y >> 2) + (self.world_height >> 2) - 1,
+            // The whole column, also under the part below 0 of an old chunk made alone.
+            max_qy: (self.world_min_y >> 2) + chunks[0].height_q - 1,
         };
         let mut env = Env { g: &self.g, ctx, biomes: &mut view };
         self.material.build_surface(chunk, &self.blocks, &mut env, vol, Some(&possible));
@@ -1250,7 +1293,11 @@ impl TerrainGenerator {
     #[doc(hidden)]
     pub fn carving_mask_sabotaged(&self, cx: i32, cz: i32, cache: &BiomeCache, sabotage: CarvingSabotage) -> CarvingMask {
         let gc = self.gc;
-        let max_y = gc.min_y + gc.depth - 1 - self.protect_top;
+        // A world may end below the height of its generator: nothing above the world is written, and
+        // the aquifer has no cells there. (Not cut at the top of the noise: in a world that goes
+        // higher, the game carves above it.)
+        let world_top = self.world_min_y + self.world_height - 1;
+        let max_y = (gc.min_y + gc.depth - 1 - self.protect_top).min(world_top);
         let mut mask = CarvingMask::new(gc.min_y + 1, max_y);
         {
             let o = self.opts;
@@ -1304,7 +1351,7 @@ impl TerrainGenerator {
     /// them all (the source answers outside them).
     fn cave_top_view<'a>(&'a self, cache: &'a BiomeCache, cx: i32, cz: i32) -> BiomeView<'a> {
         let source = BiomeView::Source { src: &self.source, zoom_seed: self.zoom_seed, searcher: Searcher::default() };
-        if !self.opts.cave_top_from_chunk_biomes {
+        if !self.opts.cave_top_from_chunk_biomes || cache.as_they_are {
             return source;
         }
         // Same order as the surface step: x major, z minor.
@@ -1337,6 +1384,7 @@ impl TerrainGenerator {
             (b.get("minecraft:dirt"), b.get("minecraft:grass_block"), b.get("minecraft:mycelium"))
         };
         let mut view = self.cave_top_view(cache, chunk.cx, chunk.cz);
+        let blend = ctx.blend.clone();
         let (bx0, bz0) = (chunk.min_x(), chunk.min_z());
         mask.visit_with(self.opts.carving_mask_read_by_runs, |x, z, bottom, top| {
             let mut has_grass = false;
@@ -1344,7 +1392,7 @@ impl TerrainGenerator {
             let mut y = top;
             while y >= bottom {
                 let old = chunk.get(x, y, z);
-                if !b.uncarvable(old) {
+                if !b.uncarvable(old) && blend.as_ref().is_none_or(|b| b.lets_carve(x, y, z)) {
                     if Some(old) == grass || Some(old) == mycelium {
                         has_grass = true;
                     }
@@ -1369,5 +1417,49 @@ impl TerrainGenerator {
                 y -= 1;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// World that ends below its noise (a data pack's dimension type over the stock noise
+    /// settings): the caves reach up to the height of the generator, but nothing above the world is
+    /// read nor written, and the aquifer of a chunk has no cells that high. Under hills the caves
+    /// left above the top asked the aquifer for a cell outside its grid (panic). The caves are
+    /// now those of the whole world cut at the top.
+    #[test]
+    fn caves_stop_at_the_top_of_a_world_lower_than_its_noise() {
+        let Some(w) = crate::structure::tests::world_data() else { return };
+        let generator = |min_y: i32| {
+            let (source, settings) =
+                BiomeSource::from_preset(&w.pack, "minecraft:normal", "minecraft:overworld").unwrap();
+            TerrainGenerator::new(&w.pack, &settings, source, 1, min_y, 384).unwrap()
+        };
+        let (whole, low) = (generator(-64), generator(-256));
+        let low_top = 127;
+        assert_eq!((low.gc.min_y, low.gc.depth), (whole.gc.min_y, whole.gc.depth), "other caves drawn");
+        // Hills of the seed 1.
+        let targets: Vec<(i32, i32)> = (-210..-194).flat_map(|x| (-36..-28).map(move |z| (x, z))).collect();
+        let mut cache = BiomeCache::default();
+        low.prepare_biomes(&mut cache, &targets);
+        let caves = |t: &TerrainGenerator, (cx, cz): (i32, i32)| {
+            let mut runs = Vec::new();
+            t.carving_mask(cx, cz, &cache).visit_with(true, |x, z, bottom, top| runs.push([x, z, bottom, top]));
+            runs
+        };
+        let mut runs_above = 0;
+        for &at in &targets {
+            let mut cut = caves(&whole, at);
+            runs_above += cut.iter().filter(|[.., top]| *top > low_top).count();
+            cut.retain(|[_, _, bottom, _]| *bottom <= low_top);
+            for [.., top] in &mut cut {
+                *top = low_top.min(*top);
+            }
+            assert_eq!(caves(&low, at), cut, "caves of the chunk {at:?}");
+        }
+        assert!(runs_above > 0, "no cave above the low world: pointless test");
+        assert_eq!(low.generate_many(&targets).len(), targets.len());
     }
 }

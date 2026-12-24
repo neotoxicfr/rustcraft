@@ -1,0 +1,60 @@
+{
+    DataVersion: 2831,
+    Level: {
+        xPos: 1,
+        Biomes: [I; 1],
+        Heightmaps: {
+            WORLD_SURFACE_WG: [L; 27056773663555584, 64],
+            WORLD_SURFACE: [L; 27056773663555585, 65],
+            WORLD_SURFACE_IGNORE_SNOW: [L; 27056773663555586, 66],
+            OCEAN_FLOOR_WG: [L; 27056773663555587, 67],
+            OCEAN_FLOOR: [L; 27056773663555588, 68],
+            MOTION_BLOCKING: [L; 27056773663555589, 69],
+            MOTION_BLOCKING_NO_LEAVES: [L; 27056773663555590, 70],
+            other: [L; 5]
+        },
+        LiquidsToBeTicked: [
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            [],
+            []
+        ],
+        PostProcessing: [[1s], [], [2s, 3s]],
+        CarvingMasks: {},
+        UpgradeData: {
+            Sides: 3b,
+            Indices: {
+                0: [I; 1],
+                15: [I; 2],
+                -4: [I; 3],
+                +7: [I; 4],
+                008: [I; 5],
+                x: [I; 6],
+                1.0: [I; 7],
+                "": [I; 8],
+                " 1": [I; 9]
+            }
+        }
+    },
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}
+}

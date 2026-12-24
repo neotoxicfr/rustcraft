@@ -1,7 +1,7 @@
 //! Tick of an armor stand or a mannequin, the living entity the game makes of each, in the game's
 //! order: the fluids around it (their currents push it, water makes it forget its fall), its fire
 //! counting down, the void's damage under the world, the mannequin's wall, breath and countdowns,
-//! its small speeds cancelled, its own movement when it has one (in the air, on a ladder, in water
+//! its effects counting down, its small speeds cancelled, its own movement when it has one (in the air, on a ladder, in water
 //! or in lava; landings, bounces, slowing blocks), the blocks it stands on and those it
 //! crosses, its freezing; then its network tracking, which runs every tick even without physics.
 //!
@@ -12,7 +12,7 @@
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
 
-use super::{DKind, dbl, flag, mannequin};
+use super::{DKind, flag, mannequin, set_dbl};
 use crate::inside_blocks::{DecoMove, Who};
 use crate::nbtio;
 use crate::server::Server;
@@ -34,7 +34,8 @@ struct Body {
     width: f64,
     height: f64,
     eye_height: f64,
-    no_gravity: bool,
+    /// Its gravity attribute; 0 when weightless.
+    gravity: f64,
     /// Its data or gear may move an attribute: otherwise its movement attributes are the
     /// defaults, answered without reading anything.
     tuned: bool,
@@ -49,6 +50,11 @@ impl Body {
         let scale = if tuned { s.living_scale(e, ty) } else { 1.0 };
         let (width, height, eye_height) = super::stand::living_dims(e, stand, scale);
         let (width, height, eye_height) = (f64::from(width), f64::from(height), f64::from(eye_height));
+        let gravity = match (flag(e, "NoGravity"), tuned) {
+            (true, _) => 0.0,
+            (false, true) => s.living_attribute(e, ty, "minecraft:gravity", 0.08),
+            (false, false) => 0.08,
+        };
         Body {
             pos: nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default(),
             vel: nbtio::motion(e.get("Motion")).unwrap_or_default(),
@@ -57,7 +63,7 @@ impl Body {
             width,
             height,
             eye_height,
-            no_gravity: flag(e, "NoGravity"),
+            gravity,
             tuned,
         }
     }
@@ -65,10 +71,6 @@ impl Body {
     fn bbox(&self) -> Aabb {
         let (p, half) = (self.pos, self.width / 2.0);
         Aabb { min: [p[0] - half, p[1], p[2] - half], max: [p[0] + half, p[1] + self.height, p[2] + half] }
-    }
-
-    fn gravity(&self) -> f64 {
-        if self.no_gravity { 0.0 } else { 0.08 }
     }
 
     /// Eyes below 0.4: a fluid is deep from its first pixel (the game's jump threshold).
@@ -158,6 +160,9 @@ impl Server {
     pub(super) fn living_tick(&mut self, i: usize, pos: [f64; 3], first_tick: bool) {
         let live = &mut self.deco.live[i];
         live.tick_count += 1;
+        live.boarding_cooldown -= i32::from(live.boarding_cooldown > 0);
+        let last = live.last_known.replace(pos).unwrap_or(pos);
+        live.known_speed = std::array::from_fn(|k| pos[k] - last[k]);
         let stand = live.kind == DKind::Stand;
         let wet = self.living_fluids(i, stand, first_tick);
         self.living_fire_tick(i, stand, wet.lava > 0.0);
@@ -177,13 +182,21 @@ impl Server {
                 return;
             }
         }
+        // Whether it lives is asked once, before its breath may kill it.
+        let sinks = wet.eyes_in_water && self.live_nbt(i).is_some_and(|e| stand || mannequin::health(e) > 0.0);
         if !stand {
             self.mannequin_wall_and_breath(i, wet.eyes_in_water);
-            if self.mannequin_tick_counts(i) {
-                return;
-            }
         }
-        let Some(e) = self.live_nbt(i) else { return };
+        let pos = if sinks { self.living_underwater_dismount(i, stand).unwrap_or(pos) } else { pos };
+        if !stand && self.mannequin_tick_counts(i) {
+            return;
+        }
+        let Some(mut e) = self.live_nbt(i) else { return };
+        if e.get("active_effects").is_some() {
+            self.living_effects_tick(i);
+            let Some(now) = self.live_nbt(i) else { return };
+            e = now;
+        }
         let (physics, moving) = (has_physics(e, stand), moves_itself(e, stand));
         let moved = if moving { self.living_travel(i, stand, wet) } else { self.living_still(i, stand, pos) };
         self.deco.live[i].in_powder_snow = false;
@@ -192,6 +205,7 @@ impl Server {
         }
         if !self.deco.live[i].removed {
             self.living_freezing(i, stand);
+            self.living_pushes(i, stand);
             self.living_track(i, stand);
         }
     }
@@ -212,12 +226,12 @@ impl Server {
         let splash = in_water && !live.was_in_water && !first_tick;
         live.was_in_water = in_water;
         if splash {
-            self.living_splash(i, body.vel);
+            self.living_splash(i, body.vel, body.pos);
         }
         let forget_fall = in_water && body.fall != 0.0;
         if vel != body.vel || forget_fall {
             self.deco_edit_at(i, |n| {
-                nbtio::set(n, "Motion", dbl(vel));
+                set_dbl(n, "Motion", vel);
                 if forget_fall {
                     nbtio::set(n, "fall_distance", Nbt::Double(0.0));
                 }
@@ -226,14 +240,32 @@ impl Server {
         Wet { water, lava, eyes_in_water }
     }
 
-    /// Entering water: splash sound (volume from the speed before the push), `splash` event.
-    fn living_splash(&mut self, i: usize, vel: [f64; 3]) {
-        let Some(e) = self.live_nbt(i).cloned() else { return };
+    /// Its eyes in water, outside a bubble column: it gets off a mount that does not carry its riders
+    /// there; where it is set down.
+    fn living_underwater_dismount(&mut self, i: usize, stand: bool) -> Option<[f64; 3]> {
+        let id = self.deco.live[i].id;
+        if !self.rides.carried(id) {
+            return None;
+        }
+        let e = self.live_nbt(i)?;
+        let pos = nbtio::f64s::<3>(e.get("Pos"))?;
+        let eye = crate::mobs::mth::block_of([pos[0], pos[1] + self.living_size(e, stand).2, pos[2]]);
+        if self.is_bubble_column(eye) || !self.other_underwater_dismount(id) {
+            return None;
+        }
+        self.other_pos(id)
+    }
+
+    /// Entering water at `pos` (where its move took it: its compound may still say where it left
+    /// from): splash sound (volume from the speed before the push), `splash` event.
+    fn living_splash(&mut self, i: usize, vel: [f64; 3], pos: [f64; 3]) {
+        let Some(silent) = self.live_nbt(i).map(|e| flag(e, "Silent")) else { return };
         let speed = crate::mobs::aquatic::splash::sound_speed(vel, 0.2);
         let mut r = super::decoration_sound_rng();
         let pitch = 1.0 + (r.next_float() - r.next_float()) * 0.4;
-        self.deco_sound(&e, "minecraft:entity.generic.splash", 6, speed, pitch);
-        let pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
+        if !silent {
+            self.world_sound("minecraft:entity.generic.splash", 6, pos, speed, pitch);
+        }
         self.game_event_src("minecraft:splash", pos, Some(crate::mobs::recent::vibration::Src::Other), None);
     }
 
@@ -249,15 +281,16 @@ impl Server {
     /// No movement of its own: only its small speeds cancelled (the currents' push stays and
     /// adds up, as in the game). Its movement for the block pass: none.
     fn living_still(&mut self, i: usize, stand: bool, pos: [f64; 3]) -> DecoMove {
-        let mut still = DecoMove { index: i, from: pos, to: pos, wanted: None, size: [0.0; 2], falling: false };
+        let mut still =
+            DecoMove { index: i, from: pos, to: pos, wanted: None, size: [0.0; 2], falling: false, on_ground: false };
         if let Some(e) = self.live_nbt(i) {
             let (w, h, _) = self.living_size(e, stand);
-            (still.size, still.falling) = ([w, h], fall_distance(e) > 2.5);
+            (still.size, still.falling, still.on_ground) = ([w, h], fall_distance(e) > 2.5, flag(e, "OnGround"));
             let saved = nbtio::motion(e.get("Motion")).unwrap_or_default();
             let v = without_small_speeds(saved);
             // Compared bit for bit: a saved -0.0 becomes 0.0 like the game's.
             if v.map(f64::to_bits) != saved.map(f64::to_bits) {
-                self.deco_edit_at(i, |n| nbtio::set(n, "Motion", dbl(v)));
+                self.deco_edit_at(i, |n| set_dbl(n, "Motion", v));
             }
         }
         still
@@ -270,7 +303,8 @@ impl Server {
     fn living_travel(&mut self, i: usize, stand: bool, wet: Wet) -> DecoMove {
         let id = self.deco.live[i].id;
         let Some(e) = self.live_nbt(i) else {
-            return DecoMove { index: i, from: [0.0; 3], to: [0.0; 3], wanted: None, size: [0.0; 2], falling: false };
+            let (from, to, size) = ([0.0; 3], [0.0; 3], [0.0; 2]);
+            return DecoMove { index: i, from, to, wanted: None, size, falling: false, on_ground: false };
         };
         let body = Body::read(self, e, stand);
         let in_fluid = wet.water > 0.0 || wet.lava > 0.0;
@@ -314,8 +348,8 @@ impl Server {
         let changed = moved.pos != body.pos || step.landed != body.on_ground || body.vel != vel || moved.fall != body.fall;
         if changed {
             self.deco_edit_at(i, |n| {
-                nbtio::set(n, "Pos", dbl(moved.pos));
-                nbtio::set(n, "Motion", dbl(vel));
+                set_dbl(n, "Pos", moved.pos);
+                set_dbl(n, "Motion", vel);
                 nbtio::set(n, "OnGround", Nbt::Byte(i8::from(step.landed)));
                 nbtio::set(n, "fall_distance", Nbt::Double(moved.fall));
             });
@@ -328,11 +362,12 @@ impl Server {
             self.living_bounced(&moved, &mut support);
         }
         let size = [body.width, body.height];
-        DecoMove { index: i, from: body.pos, to: moved.pos, wanted: Some(step.wanted), size, falling: moved.fall > 2.5 }
+        let (falling, on_ground) = (moved.fall > 2.5, moved.on_ground);
+        DecoMove { index: i, from: body.pos, to: moved.pos, wanted: Some(step.wanted), size, falling, on_ground }
     }
 
     /// In a climbable block (ladder, vines, scaffolding: the `climbable` tag).
-    fn living_on_climbable(&self, pos: [f64; 3]) -> bool {
+    pub(super) fn living_on_climbable(&self, pos: [f64; 3]) -> bool {
         self.phys.climbable(self.st(pos.map(|c| c.floor() as i32)))
     }
 
@@ -367,7 +402,7 @@ impl Server {
         let modifier = self.living_movement_attribute(i, b, "minecraft:air_drag_modifier", 1.0) as f32;
         let sideways = f64::from(friction * modified_friction(0.91, modifier));
         let vertical = f64::from(modified_friction(0.98, modifier));
-        [b.vel[0] * sideways, (b.vel[1] - b.gravity()) * vertical, b.vel[2] * sideways]
+        [b.vel[0] * sideways, (b.vel[1] - b.gravity) * vertical, b.vel[2] * sideways]
     }
 
     /// The move itself against the collisions, with the speed `vel` (small speeds cancelled):
@@ -380,7 +415,9 @@ impl Server {
             wanted = [vel[0] * stuck[0], vel[1] * stuck[1], vel[2] * stuck[2]];
             vel = [0.0; 3];
         }
-        let step = if stand { 0.0 } else { f64::from(0.6f32) };
+        // Its step height attribute, in single precision like the game's (none for an armor stand).
+        let step = if stand { 0.0 } else { 0.6 };
+        let step = f64::from(self.living_movement_attribute(i, body, "minecraft:step_height", step) as f32);
         let world = self.world_for_room(Self::room_for_object(id, body.pos));
         let mv = rc_physics::collide::resolve(&world, &body.bbox(), wanted, body.on_ground, step);
         let l2 = |v: [f64; 3]| v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
@@ -444,17 +481,22 @@ impl Server {
                 let mut restitution = own;
                 // Resting ones land each tick slower than their gravity: no block read for them.
                 if step.landed {
-                    restitution = if -cur[1] > b.gravity() { self.living_block_bounce(b, own, support) } else { 0.0 };
+                    restitution = if -cur[1] > b.gravity { self.living_block_bounce(b, own, support) } else { 0.0 };
                 }
                 let (compensation, drag) = if restitution > 0.0 {
                     bounced = true;
                     let portion = step.dy / cur[1];
                     let air = self.living_movement_attribute(i, b, "minecraft:air_drag_modifier", 1.0) as f32;
-                    (portion * b.gravity(), 1.0 + portion * (f64::from(modified_friction(0.98, air)) - 1.0))
+                    (portion * b.gravity, 1.0 + portion * (f64::from(modified_friction(0.98, air)) - 1.0))
                 } else {
                     (0.0, 1.0)
                 };
                 b.vel[1] = (compensation - cur[1]) * drag * restitution;
+            }
+            // Stuck (cobweb), it moved with no speed: the part of the tick it moved divides by
+            // zero. The game refuses a speed that is not finite and keeps the one it had.
+            if !b.vel.iter().all(|c| c.is_finite()) {
+                b.vel = cur;
             }
         }
         if slides(b.vel) {
@@ -522,7 +564,7 @@ impl Server {
         let splash = in_water && !live.was_in_water;
         live.was_in_water = in_water;
         if splash {
-            self.living_splash(i, b.vel);
+            self.living_splash(i, b.vel, b.pos);
         }
         b.vel = vel;
         (in_water, lava)
@@ -536,7 +578,7 @@ impl Server {
             v[1] = 0.2;
         }
         let slow = f64::from(0.8f32);
-        let v = Self::fluid_falling(b.gravity(), falling, [v[0] * slow, v[1] * f64::from(0.8f32), v[2] * slow]);
+        let v = Self::fluid_falling(b.gravity, falling, [v[0] * slow, v[1] * f64::from(0.8f32), v[2] * slow]);
         self.living_jump_out_of_fluid(id, b, v, horizontal, old_y)
     }
 
@@ -544,12 +586,12 @@ impl Server {
     /// of the gravity added; the climb out against a wall.
     fn living_lava_drag(&self, id: i32, b: &Body, lava: f64, falling: bool, horizontal: bool, old_y: f64) -> [f64; 3] {
         let mut v = if lava <= b.fluid_jump_threshold() {
-            Self::fluid_falling(b.gravity(), falling, [b.vel[0] * 0.5, b.vel[1] * f64::from(0.8f32), b.vel[2] * 0.5])
+            Self::fluid_falling(b.gravity, falling, [b.vel[0] * 0.5, b.vel[1] * f64::from(0.8f32), b.vel[2] * 0.5])
         } else {
             b.vel.map(|c| c * 0.5)
         };
-        if b.gravity() != 0.0 {
-            v[1] -= b.gravity() / 4.0;
+        if b.gravity != 0.0 {
+            v[1] -= b.gravity / 4.0;
         }
         self.living_jump_out_of_fluid(id, b, v, horizontal, old_y)
     }
@@ -582,25 +624,38 @@ impl Server {
         }
         // Turtle eggs crack before the damage (a living entity that is no player: the rule).
         self.turtle_egg_crush_by_living(on, 3);
-        if let Some((dist, mult, dmg_ty)) = self.fall_rule(on_state, landing.fall, false) {
-            let factor = self.living_attribute(&e, ty, "minecraft:fall_damage_multiplier", 1.0);
-            let dmg = ((dist + 1.0e-6 - safe) * mult * factor).floor() as i32;
-            if dmg > 0 {
-                let sound = match (stand, dmg > 4) {
-                    (true, _) => "minecraft:entity.armor_stand.fall",
-                    (false, true) => "minecraft:entity.generic.big_fall",
-                    (false, false) => "minecraft:entity.generic.small_fall",
-                };
-                self.deco_sound(&e, sound, 6, 1.0, 1.0);
-                if let Some((s, v, p)) = self.block_fall_sound_at(pos) {
-                    self.deco_sound(&e, &s, 6, v, p);
-                }
-                self.deco_hurt_by_id(id, stand, dmg_ty, dmg as f32);
-            }
+        if let rc_physics::FallRule::Damage(dist, mult, dmg_ty) = self.phys.fall_rule(on_state, landing.fall, false) {
+            self.living_takes_fall(&e, id, dist, mult, dmg_ty);
         }
         let src = Some(crate::mobs::recent::vibration::Src::Other);
         let ground = self.st(support.unwrap_or(on));
         self.game_event_src("minecraft:hit_ground", pos, src, Some(ground));
+    }
+
+    /// Fall of `dist` (factor `mult`, damage type `dmg_ty`) taken by living decoration `id`, of
+    /// compound `e`, its own or its vehicle's: its riders take it first, under their own rules.
+    pub(crate) fn living_takes_fall(&mut self, e: &Nbt, id: i32, dist: f64, mult: f64, dmg_ty: &str) {
+        let stand = e.get("id").and_then(Nbt::as_str) == Some("minecraft:armor_stand");
+        let ty = if stand { "minecraft:armor_stand" } else { "minecraft:mannequin" };
+        let riders = self.riders_of(id).to_vec();
+        self.propagate_fall_to(&riders, dist, mult, dmg_ty);
+        let safe = self.living_attribute(e, ty, "minecraft:safe_fall_distance", 3.0);
+        let factor = self.living_attribute(e, ty, "minecraft:fall_damage_multiplier", 1.0);
+        let dmg = ((dist + 1.0e-6 - safe) * mult * factor).floor() as i32;
+        if dmg <= 0 {
+            return;
+        }
+        let sound = match (stand, dmg > 4) {
+            (true, _) => "minecraft:entity.armor_stand.fall",
+            (false, true) => "minecraft:entity.generic.big_fall",
+            (false, false) => "minecraft:entity.generic.small_fall",
+        };
+        self.deco_sound(e, sound, 6, 1.0, 1.0);
+        let pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
+        if let Some((s, v, p)) = self.block_fall_sound_at(pos) {
+            self.deco_sound(e, &s, 6, v, p);
+        }
+        self.deco_hurt_by_id(id, stand, dmg_ty, dmg as f32);
     }
 
     /// An attribute of a living decoration: its type's default unless its data or gear can move
@@ -633,6 +688,18 @@ impl Server {
         if let Some(l) = self.deco.live.get_mut(i) {
             l.in_powder_snow = out.in_powder_snow;
         }
+    }
+
+    /// The same pass for a piston's push, from `from` to where it stands now: its own movement of
+    /// the tick keeps its pass.
+    pub(super) fn living_pushed_effects(&mut self, i: usize, from: [f64; 3]) {
+        let Some(e) = self.live_nbt(i) else { return };
+        let stand = self.deco.live[i].kind == super::DKind::Stand;
+        let body = Body::read(self, e, stand);
+        let size = [body.width, body.height];
+        let (falling, on_ground) = (body.fall > 2.5, body.on_ground);
+        let moved = DecoMove { index: i, from, to: body.pos, wanted: None, size, falling, on_ground };
+        self.living_block_effects(i, moved);
     }
 
     /// No cell its box covers, where it was and where it is, holds a block or a fluid the pass acts
@@ -700,7 +767,7 @@ impl Server {
         let interval = if stand { 3 } else { 2 };
         let id = self.deco.live[i].id;
         let mut t = std::mem::take(&mut self.deco.live[i].track);
-        self.track_turned(&mut t, id, pos, vel, on_ground, interval, rot);
+        self.track_turned(&mut t, id, pos, vel, on_ground, interval, rot, crate::mobs::track::Exact::Never);
         self.deco.live[i].track = t;
     }
 
@@ -714,8 +781,7 @@ impl Server {
     /// starts or stops being shown burning.
     pub(super) fn living_fire_tick(&mut self, i: usize, stand: bool, in_lava: bool) {
         let id = self.deco.live[i].id;
-        let Some(e) = self.live_nbt(i) else { return };
-        let before = mannequin::fire_ticks(e);
+        let before = self.deco_fire_at(i);
         // At rest and shown so, the usual case: one field read, nothing changes.
         if before <= 0 && !self.deco.live[i].shown_burning {
             return;
@@ -727,16 +793,14 @@ impl Server {
             }
         }
         // Read again: the hurt may have changed it; the tick counted off what is there now.
-        let Some(e) = self.live_nbt(i) else { return };
-        let now = mannequin::fire_ticks(e);
+        let now = self.deco_fire_at(i);
         let fire = if before > 0 { now - 1 } else { now };
+        let Some(e) = self.live_nbt(i) else { return };
         let (shown, flags) = (mannequin::shown_burning(e, fire), crate::drops::shared_flags(e, fire > 0));
         if shown != self.deco.live[i].shown_burning {
             self.deco.live[i].shown_burning = shown;
             self.deco_data(id, vec![(0, rc_proto_v777::entity::Meta::Byte(flags))]);
         }
-        if fire != now {
-            self.deco_edit_at(i, |n| nbtio::set(n, "Fire", Nbt::Short(fire as i16)));
-        }
+        self.deco_set_fire_at(i, fire);
     }
 }

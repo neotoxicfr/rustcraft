@@ -7,7 +7,10 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 
 use crate::debug_screen::{DebugScreen, ENTRIES, Profile, Status};
 use crate::gui::Gui;
+use crate::pause::Shown;
 use crate::widgets::{self, Event, Kind, List, Panel, TextField, Widget, chars, tr};
+
+mod narration;
 
 const FIELD: u32 = 5;
 const DEFAULT: u32 = 1;
@@ -20,10 +23,20 @@ const ROW_WIDTH: i32 = 350;
 const HEADER: i32 = 61;
 const FOOTER: i32 = 33;
 
+#[derive(Default)]
 pub struct OptionsScreen {
     pub panel: Panel,
     /// UI size, version of the active list and scale setting at the last mount.
     built: Option<(i32, i32, u64, i32, String)>,
+    /// Scale and language table the slider's text was written for.
+    label: Option<(i32, u64)>,
+    /// Search the narrator last read the list with.
+    told: String,
+}
+
+/// Handle position of the scale slider for the setting `v` (-1 unchanged, 0 auto, 1..=max).
+fn scale_pos(v: i32, max: i32) -> f64 {
+    f64::from(v.clamp(-1, max) + 1) / f64::from(max + 1)
 }
 
 /// Single-color text.
@@ -64,6 +77,7 @@ impl OptionsScreen {
         let field = old_field.unwrap_or_else(|| {
             let hint = chars(&format!("§7§o{}", t("debug.options.search")));
             Widget::new(FIELD, Kind::Field(Box::new(TextField::new(hint))), 0, 0, third, 20, Vec::new())
+                .named(t("debug.options.search"))
         });
         let search = match &field.kind {
             Kind::Field(f) => f.value(),
@@ -102,21 +116,20 @@ impl OptionsScreen {
             if cat != Some(e.text) {
                 cat = Some(e.text);
                 let key = if e.text { "debug.options.category.text" } else { "debug.options.category.renderer" };
-                let mut lw = Widget::new(
-                    0,
-                    Kind::Label { color: 0xffff_ffff, centered: true },
-                    0,
-                    2 + top + 6,
-                    w,
-                    9,
-                    chars(&format!("§l§n{}", t(key))),
-                );
+                // It takes the focus, like the titles of the other lists.
+                let label = chars(&format!("§l§n{}", t(key)));
+                let lw = rc_text::width(gui, &label) + 8;
+                let mut lw = Widget::new(0, Kind::Title, (w - lw) / 2, 2 + top + 2, lw, 17, label);
                 lw.in_list = true;
                 widgets.push(lw);
+                list.rows.push((2 + top, 20));
                 top += 20;
             }
+            list.rows.push((2 + top, 20));
             let allowed = !reduced || e.reduced;
-            let name = if allowed { chars(e.id) } else { chars(&format!("§o{}", e.id)) };
+            // Its code of style is read with it.
+            let id = if allowed { e.id.to_owned() } else { format!("§o{}", e.id) };
+            let name = chars(&id);
             let mut nl = Widget::new(
                 0,
                 Kind::Label { color: if allowed { 0xffff_ffff } else { 0xff80_8080 }, centered: false },
@@ -147,6 +160,13 @@ impl OptionsScreen {
                     Widget::new(ROW + 3 * i as u32 + k as u32, Kind::Button, bx + 60 * k as i32, 2 + top, 60, 16, msg);
                 b.active = !current;
                 b.in_list = true;
+                b.say(|s| {
+                    let now = tr(lang, &format!("debug.entry.currently.{}", status.name()), std::slice::from_ref(&id));
+                    s.title = Some(tr(lang, "options.generic_value", &[now, label.clone()]));
+                    s.usage = Some(["focused", "hovered"].map(|by| {
+                        tr(lang, &format!("narration.cycle_button.usage.{by}"), std::slice::from_ref(&label))
+                    }));
+                });
                 widgets.push(b);
             }
             top += 20;
@@ -163,10 +183,9 @@ impl OptionsScreen {
         perf.active = d.profile != Some(Profile::Performance);
         let max = crate::gui::auto_scale((gui.width * gui.scale as f32) as u32, (gui.height * gui.scale as f32) as u32)
             as i32;
-        let pos = f64::from(scale.clamp(-1, max) + 1) / f64::from(max + 1);
         let sl = Widget::new(
             SCALE,
-            Kind::Slider { value: pos, steps: (max + 1) as u32, adjusting: false },
+            Kind::Slider { value: scale_pos(scale, max), steps: (max + 1) as u32, adjusting: false },
             fx + 248,
             fy,
             110,
@@ -181,6 +200,37 @@ impl OptionsScreen {
         self.panel.keyboard = keyboard;
         self.panel.focus = focus.or(Some(0));
         self.built = Some((w, h, d.version, 0, search));
+        self.label = Some((scale, lang.generation));
+    }
+
+    /// Mounts the components again if the size, the statuses or the search changed.
+    fn mount(&mut self, gui: &Gui, d: &DebugScreen, scale: i32) {
+        // Scale excluded from the key: the slider updates in place (continuous drag).
+        let size = (gui.width as i32, gui.height as i32, d.version);
+        if !self.built.as_ref().is_some_and(|b| (b.0, b.1, b.2) == size && self.same_search(&b.4)) {
+            self.build(gui, d, scale);
+        }
+    }
+
+    /// Keyboard step of the discrete scale slider: the screen computes the next value and moves
+    /// the handle onto it (the panel leaves a stepped slider's value alone).
+    fn step_scale(&mut self, current: i32, dir: i32, max: i32) -> i32 {
+        let v = (current + dir).clamp(-1, max);
+        if let Some(w) = self.panel.get_mut(SCALE)
+            && let Kind::Slider { value, .. } = &mut w.kind
+        {
+            *value = scale_pos(v, max);
+        }
+        v
+    }
+
+    /// The search field still holds the text the list was mounted for (compared without copying it).
+    fn same_search(&self, mounted: &str) -> bool {
+        let field = self.panel.widgets.iter().find_map(|w| match &w.kind {
+            Kind::Field(f) if w.id == FIELD => Some(f),
+            _ => None,
+        });
+        field.map_or(mounted.is_empty(), |f| f.text.iter().copied().eq(mounted.chars()))
     }
 }
 
@@ -190,52 +240,160 @@ impl DebugScreen {
     }
 
     /// Drawing of the screen (above the F3 screen); rebuilt if the size, the statuses,
-    /// the scale or the search changed.
-    pub fn draw_options(&mut self, gui: &mut Gui, q: &wgpu::Queue, mouse: Option<(f32, f32)>, scale: i32, time: f64) {
+    /// the scale or the search changed. `in_world`: over the game, otherwise over the panorama.
+    pub fn draw_options(
+        &mut self,
+        gui: &mut Gui,
+        q: &wgpu::Queue,
+        mouse: Option<(f32, f32)>,
+        scale: i32,
+        time: f64,
+        in_world: bool,
+    ) {
         let Some(mut s) = self.options_screen.take() else { return };
-        let search = s.panel.widgets.iter().find_map(|w| match &w.kind {
-            Kind::Field(f) if w.id == FIELD => Some(f.value()),
-            _ => None,
-        });
-        // Scale excluded from the key: the slider updates in place (continuous drag).
-        let key = (gui.width as i32, gui.height as i32, self.version, 0, search.unwrap_or_default());
-        if s.built.as_ref() != Some(&key) {
-            s.build(gui, self, scale);
-        }
-        if let Some(w) = s.panel.get_mut(SCALE) {
+        s.mount(gui, self, scale);
+        let label = (scale, gui.lang.generation);
+        if s.label != Some(label)
+            && let Some(w) = s.panel.get_mut(SCALE)
+        {
             w.msg = chars(&scale_label(&gui.lang, scale));
+            s.label = Some(label);
         }
         gui.next_layer();
-        widgets::menu_background(gui, self.menu_blur, true);
+        widgets::menu_background(gui, self.menu_blur, in_world);
         gui.next_layer();
         s.panel.draw(gui, q, mouse, time);
         self.options_screen = Some(s);
     }
 }
 
+/// What F3+F6 does of the screen shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Toggle {
+    /// The screen does not give way: question, wait, death.
+    Nothing,
+    CloseOptions,
+    /// The options take the place of the server dialog, closed as by Escape.
+    OverDialog,
+    /// Of a screen outside a world.
+    OverFront,
+    /// Of the end poem or credits: over, as by Escape, the player respawns.
+    OverCredits,
+    /// Of anything else, or of the bare game.
+    Open,
+}
+
+/// `options`: they are open; `dialog`: Escape closes the server dialog shown; `front`: the screen
+/// outside a world, if there is one, gives way.
+pub(crate) fn toggle(shown: &Shown, options: bool, dialog: bool, front: Option<bool>) -> Toggle {
+    if shown.confirm || shown.prompt {
+        Toggle::Nothing
+    } else if shown.dialog.is_some() {
+        // Received during configuration, it hides the wait for the server.
+        if dialog && front.is_none() { Toggle::OverDialog } else { Toggle::Nothing }
+    } else if options {
+        Toggle::CloseOptions
+    } else if let Some(gives_way) = front {
+        if gives_way { Toggle::OverFront } else { Toggle::Nothing }
+    } else if shown.death {
+        Toggle::Nothing
+    } else if shown.win.is_some() {
+        Toggle::OverCredits
+    } else {
+        Toggle::Open
+    }
+}
+
 impl crate::App {
-    /// F3+F6: closes the options screen if it is open, otherwise closes the current screen and opens it.
+    /// F3+F6: closes the options screen if it is open, otherwise closes the current screen and opens
+    /// it; a screen that Escape does not close stays.
     pub(crate) fn debug_options_toggle(&mut self) {
-        if self.debug.options_screen.take().is_some() {
-            self.grab(true);
-            return;
+        let front = (!self.front.in_world || self.front.is_open()).then(|| self.front.gives_way());
+        let closed = self.exact.dialog.as_ref().and_then(crate::dialog::Screen::leave_by_escape);
+        let mut shown = self.shown();
+        shown.confirm |= self.packs.screen.as_ref().is_some_and(|s| s.asks());
+        match toggle(&shown, self.debug.options_open(), closed.is_some(), front) {
+            Toggle::Nothing => return,
+            Toggle::CloseOptions => {
+                self.debug_options_close();
+                return;
+            }
+            Toggle::OverDialog => {
+                if let Some(out) = closed {
+                    self.dialog_outcome(out);
+                }
+            }
+            Toggle::OverFront => self.leave_front(),
+            Toggle::OverCredits => self.close_win_screen(),
+            Toggle::Open => {
+                if std::mem::take(&mut self.bed.in_bed_chat) {
+                    self.wake_up();
+                } else if self.chat.is_open() {
+                    self.cmd.close(&mut self.chat);
+                    self.chat.close_with(crate::chat::Exit::Intentional);
+                }
+                self.close_pack_screen();
+                self.close_progress_screen();
+                self.close_overlay();
+                // The creative inventory is not one of `screens`: closed (container_close) like the others.
+                if self.screens.open || self.creative_ui.open {
+                    self.close_screen();
+                }
+            }
         }
-        if self.menus.is_open() {
-            self.menus.close_all();
-        }
-        if self.screens.open {
-            self.close_screen();
-        }
+        // Whatever is left goes without a word: menus, chat in bed (its text kept as a draft), and what
+        // the dialog had taken the place of.
+        self.leave_screen();
         self.debug.switcher = None;
-        let mut s = OptionsScreen { panel: Panel::default(), built: None };
+        let mut s = OptionsScreen::default();
         s.panel.keyboard = true;
         self.debug.options_screen = Some(s);
         self.keys.clear();
         self.grab(false);
     }
 
+    /// Options screen closed: back to the game, or to the title screen without a world.
+    fn debug_options_close(&mut self) {
+        self.debug.options_screen = None;
+        self.mouse_to_game();
+    }
+
+    /// Closes the screen outside a world: the options, once closed, leave a new title screen.
+    fn leave_front(&mut self) {
+        self.close_pack_screen();
+        self.menus.close_all();
+        if let Some(r) = &self.renderer {
+            let none = winit::keyboard::ModifiersState::empty();
+            let actions = self.front.key(&r.gui, &mut self.options, KeyCode::Escape, none);
+            self.front_actions(actions);
+        }
+        self.front.open_title(&self.options, false);
+    }
+
+    /// Keyboard, mouse and text validated by the IME, for the options screen; true if it takes them.
+    pub(crate) fn debug_options_window_event(&mut self, e: &WindowEvent) -> bool {
+        if !self.debug.options_open() {
+            return false;
+        }
+        match e {
+            WindowEvent::KeyboardInput { event, .. } => self.debug_options_key(event),
+            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::CursorMoved { .. } => {
+                self.debug_options_mouse(e)
+            }
+            WindowEvent::Ime(_) => {
+                if let (Some(t), Some(s)) = (crate::ime::commit(e), &mut self.debug.options_screen) {
+                    let mut ev = Vec::new();
+                    s.panel.typed(t, &mut ev);
+                    self.debug_options_events(ev);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Keyboard of the options screen; true (consumed) as long as it is open.
-    pub(crate) fn debug_options_key(&mut self, event: &winit::event::KeyEvent) -> bool {
+    fn debug_options_key(&mut self, event: &winit::event::KeyEvent) -> bool {
         if !self.debug.options_open() {
             return false;
         }
@@ -243,12 +401,12 @@ impl crate::App {
             return true;
         }
         if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
-            self.debug.options_screen = None;
-            self.grab(true);
+            self.debug_options_close();
             return true;
         }
         let mut ev = Vec::new();
-        if let (Some(s), PhysicalKey::Code(k)) = (&mut self.debug.options_screen, event.physical_key) {
+        // Layout letter with Ctrl (Ctrl+A selects all on AZERTY too), like every input field.
+        if let (Some(s), Some(k)) = (&mut self.debug.options_screen, widgets::edit_key(event, self.mods)) {
             s.panel.key(k, self.mods, &mut ev);
             if let Some(t) = crate::widgets::typed_text(event, self.mods) {
                 s.panel.typed(t, &mut ev);
@@ -259,7 +417,7 @@ impl crate::App {
     }
 
     /// Mouse of the options screen (click, wheel, movement); true if consumed.
-    pub(crate) fn debug_options_mouse(&mut self, e: &WindowEvent) -> bool {
+    fn debug_options_mouse(&mut self, e: &WindowEvent) -> bool {
         if let WindowEvent::CursorMoved { position, .. } = e {
             self.cursor = Some((position.x, position.y));
         }
@@ -322,8 +480,7 @@ impl crate::App {
         for e in ev {
             match e {
                 Event::Press(DONE) => {
-                    self.debug.options_screen = None;
-                    self.grab(true);
+                    self.debug_options_close();
                     return;
                 }
                 Event::Press(DEFAULT) => self.debug.load_profile(Profile::Default),
@@ -340,7 +497,11 @@ impl crate::App {
                     self.options.set("debugGuiScale", crate::options::Val::I(v));
                 }
                 Event::Step(SCALE, dir) => {
-                    let v = (self.options.i("debugGuiScale") + dir).clamp(-1, max);
+                    let current = self.options.i("debugGuiScale");
+                    let v = match &mut self.debug.options_screen {
+                        Some(s) => s.step_scale(current, dir, max),
+                        None => (current + dir).clamp(-1, max),
+                    };
                     self.options.set("debugGuiScale", crate::options::Val::I(v));
                     save = true;
                 }
@@ -351,5 +512,52 @@ impl crate::App {
         if save {
             self.save_options();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A keyboard step of the scale slider moves its handle onto the new value: the panel only
+    /// reports the step of a discrete slider, and the handle used to stay where it was.
+    #[test]
+    fn scale_step_moves_the_handle() {
+        let kind = Kind::Slider { value: scale_pos(0, 3), steps: 5, adjusting: true };
+        let mut s = OptionsScreen {
+            panel: Panel::new(vec![Widget::new(SCALE, kind, 0, 0, 110, 20, Vec::new())]),
+            built: None,
+            label: None,
+            told: String::new(),
+        };
+        s.panel.focus = Some(0);
+        let mut ev = Vec::new();
+        s.panel.key(KeyCode::ArrowRight, winit::keyboard::ModifiersState::empty(), &mut ev);
+        assert!(matches!(ev[..], [Event::Step(SCALE, 1)]));
+        let handle = |s: &OptionsScreen| match s.panel.get(SCALE).map(|w| &w.kind) {
+            Some(Kind::Slider { value, .. }) => *value,
+            _ => f64::NAN,
+        };
+        assert_eq!(s.step_scale(0, 1, 3), 1);
+        assert_eq!(handle(&s), scale_pos(1, 3));
+        assert_eq!(s.step_scale(3, 1, 3), 3);
+        assert_eq!(handle(&s), 1.0);
+        assert_eq!(s.step_scale(-1, -1, 3), -1);
+        assert_eq!(handle(&s), 0.0);
+    }
+
+    /// The mounted search is compared with the field's characters, an absent field reading as "".
+    #[test]
+    fn same_search_compares_the_field_text() {
+        let mut f = TextField::new(Vec::new());
+        f.text = "fps".chars().collect();
+        let field = Widget::new(FIELD, Kind::Field(Box::new(f)), 0, 0, 100, 20, Vec::new());
+        let s = OptionsScreen { panel: Panel::new(vec![field]), built: None, label: None, told: String::new() };
+        assert!(s.same_search("fps"));
+        assert!(!s.same_search("fp"));
+        assert!(!s.same_search(""));
+        let s = OptionsScreen { panel: Panel::default(), built: None, label: None, told: String::new() };
+        assert!(s.same_search(""));
+        assert!(!s.same_search("fps"));
     }
 }

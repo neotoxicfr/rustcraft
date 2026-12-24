@@ -10,11 +10,12 @@ use rc_client::Event;
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::read_varint;
 use rc_proto::{Decode, Reader};
-use rc_proto_v777::container::HashedStack;
+use rc_proto_v777::container::FingerprintedStack;
 
 use crate::datapack::DataPack;
 use crate::items::Items;
 use crate::menus::{Env, Menu, Out};
+use crate::mobs::brains::InteractSwing;
 use crate::netstack::NetCodec;
 use crate::player::Stack;
 use crate::recipes::Recipes;
@@ -26,10 +27,19 @@ pub(crate) fn s2log() -> bool {
     rc_data::env_flag!("RUSTCRAFT_S2LOG")
 }
 
+/// An item a menu lets fall in front of the player.
+pub struct MenuDrop {
+    stack: Stack,
+    /// Thrown on purpose: counted in the statistics.
+    thrown: bool,
+    /// The player's client throws it too, and swings its own arm.
+    predicted: bool,
+}
+
 /// Effects of a click to be applied by the server afterwards.
 #[derive(Default)]
 pub struct Pending {
-    pub dropped: Vec<(Stack, bool)>,
+    pub dropped: Vec<MenuDrop>,
     pub crafted: Vec<usize>,
     pub smelted: bool,
     /// S7: station effects.
@@ -95,10 +105,8 @@ impl Life {
         let pack = DataPack::from_jar(jar);
         let items = Items::new(data.clone(), &regs.tags);
         let recipes = Recipes::load(&pack, &items);
-        let seed = crate::nbtio::read_dat(&world.join("data").join("minecraft").join("world_gen_settings.dat"))
-            .ok()
-            .and_then(|g| g.get("data")?.get("seed")?.as_i64())
-            .unwrap_or(0);
+        let settings = crate::saved_data::world_gen_settings(world).ok();
+        let seed = settings.and_then(|s| crate::nbtio::int(&s, "seed")).unwrap_or(0);
         let mut known = BTreeSet::new();
         let mut highlight = BTreeSet::new();
         if let Some(b) = player.get("recipeBook") {
@@ -175,6 +183,8 @@ pub struct MenuEnv<'a> {
     pub rng: &'a mut Rng,
     /// S8: loaded maps (cartography table).
     pub maps: &'a crate::maps::Maps,
+    /// Definitions of the enchantments.
+    pub(crate) pack: &'a crate::datapack::DataPack,
 }
 
 impl Env for MenuEnv<'_> {
@@ -199,11 +209,17 @@ impl Env for MenuEnv<'_> {
     fn creative(&self) -> bool {
         self.creative
     }
+    fn locks_armor(&self, s: &Stack) -> bool {
+        crate::projectiles::ench::has_component(self.pack, self.items, s, "minecraft:prevent_armor_change")
+    }
     fn selected(&self) -> usize {
         self.selected
     }
     fn drop_item(&mut self, s: Stack, thrown: bool) {
-        self.pending.dropped.push((s, thrown));
+        self.pending.dropped.push(MenuDrop { stack: s, thrown, predicted: thrown });
+    }
+    fn drop_rest(&mut self, s: Stack) {
+        self.pending.dropped.push(MenuDrop { stack: s, thrown: false, predicted: true });
     }
     fn craft(&mut self, grid: &[Option<Stack>], w: usize) -> Option<Stack> {
         let maps = self.maps;
@@ -247,7 +263,7 @@ impl Env for MenuEnv<'_> {
         self.pending.grid = g.iter().flatten().cloned().collect(); // S9
     }
     fn is_fuel(&self, s: &Stack) -> bool {
-        self.items.default_component(s, "minecraft:cooking_fuel").is_some()
+        self.items.stack_component(s, "minecraft:cooking_fuel").is_some()
     }
     fn can_smelt(&self, s: &Stack, kind: u8) -> bool {
         let k = match kind {
@@ -257,13 +273,13 @@ impl Env for MenuEnv<'_> {
         };
         self.recipes.cooking(self.items, k, s).is_some()
     }
-    fn hashed(&self, s: Option<&Stack>) -> Option<HashedStack> {
+    fn hashed(&self, s: Option<&Stack>) -> Option<FingerprintedStack> {
         normalize(self.codec.hashed(self.items, s))
     }
 }
 
 /// Hashed stack read in `container_click`.
-fn read_hashed(r: &mut Reader<'_>) -> rc_proto::Result<Option<HashedStack>> {
+fn read_hashed(r: &mut Reader<'_>) -> rc_proto::Result<Option<FingerprintedStack>> {
     if !bool::decode(r)? {
         return Ok(None);
     }
@@ -280,11 +296,11 @@ fn read_hashed(r: &mut Reader<'_>) -> rc_proto::Result<Option<HashedStack>> {
     for _ in 0..n {
         removed.push(read_varint(r)? as u16);
     }
-    Ok(Some(HashedStack { item, count, added, removed }))
+    Ok(Some(FingerprintedStack { item, count, added, removed }))
 }
 
 /// Normalised copy (sorted components) to compare with a received fingerprint.
-pub fn normalize(h: Option<HashedStack>) -> Option<HashedStack> {
+pub fn normalize(h: Option<FingerprintedStack>) -> Option<FingerprintedStack> {
     h.map(|mut h| {
         h.added.sort_unstable();
         h.removed.sort_unstable();
@@ -303,7 +319,7 @@ impl Server {
         let selected = self.held as usize;
         let limited = self.rule("minecraft:limited_crafting", false);
         let life = &mut *self.life;
-        let Life { items, recipes, codec, pending, last_recipe, inv_menu, menu, known, stations, rng, vit, .. } = life;
+        let Life { items, recipes, codec, pending, last_recipe, inv_menu, menu, known, stations, rng, vit, pack, .. } = life;
         let mut env = MenuEnv {
             st: stations,
             xp_level: vit.xp_level,
@@ -317,6 +333,7 @@ impl Server {
             last_recipe,
             limited: if limited { Some(known) } else { None },
             maps: &self.maps, // S8
+            pack,
         };
         let m = if open { menu.as_mut()? } else { inv_menu };
         Some(f(m, &mut self.slots, &mut env))
@@ -402,6 +419,10 @@ impl Server {
             if self.slots.get(slot).is_some_and(Option::is_some) && self.demo_refuses() {
                 return true;
             }
+            // Most uses in the air last (eating, drawing a bow…) or fail: no swing unless one of
+            // those that worked at once says so.
+            let in_hand = self.slots[slot].clone();
+            self.mobs.interaction_swing = InteractSwing::None;
             if !self.proj_use_item(hand)
                 && !self.book_use_item(hand)
                 && !self.w8c_use_item(hand)
@@ -409,6 +430,7 @@ impl Server {
             {
                 self.on_use_item(hand);
             }
+            self.swing_after_use(hand, in_hand.as_ref());
             true
         } else if id == ids.recipe_book_seen_recipe {
             // W8c: recipe seen, removed from the "new" ones.
@@ -434,7 +456,10 @@ impl Server {
             let data = read_varint(r).unwrap_or(0);
             match action {
                 Ok(0) => self.wake_up(),
-                Ok(1) => self.life.vit.sprinting = true,
+                Ok(1) => {
+                    self.life.vit.sprinting = true;
+                    self.life.attrs.sprint_started();
+                }
                 Ok(2) => self.life.vit.sprinting = false,
                 Ok(6) => self.start_fall_flying(),    // S8: elytra
                 Ok(a) => self.mount_command(a, data), // F04: mount jump, inventory
@@ -514,8 +539,8 @@ impl Server {
         slot: i16,
         button: i8,
         mode: i32,
-        changed: Vec<(i16, Option<HashedStack>)>,
-        carried: Option<HashedStack>,
+        changed: Vec<(i16, Option<FingerprintedStack>)>,
+        carried: Option<FingerprintedStack>,
     ) {
         if window != self.current_window() {
             return;
@@ -550,7 +575,12 @@ impl Server {
                 m.broadcast(env, inv);
             }
         });
-        if let Some(before) = worn_before {
+        if let Some(mut before) = worn_before {
+            // The swap key over another slot writes the off hand straight into the inventory: only
+            // the slot under the cursor reacts.
+            if mode == crate::menus::mode::SWAP && button == 40 && slot != 45 {
+                before[4] = self.slots[45].clone();
+            }
             self.equip_changed(&before);
         }
         self.after_menu_action();
@@ -571,13 +601,13 @@ impl Server {
     /// container contents copied back, packets sent.
     pub(crate) fn after_menu_action(&mut self) {
         let p = std::mem::take(&mut self.life.pending);
-        for (s, _) in p.dropped.iter().filter(|d| d.1) {
-            self.s9_dropped(s); // S9: dropped from a menu
+        for d in p.dropped.iter().filter(|d| d.thrown) {
+            self.s9_dropped(&d.stack); // S9: dropped from a menu
         }
         self.s9_menu_made(&p.made, &p.grid, &p.crafted, &p.station); // S9
         self.s9_brewed(&p.brewed); // S9
-        for (s, thrown) in p.dropped {
-            self.drop_from_player(s, thrown);
+        for d in p.dropped {
+            self.drop_from_player(d.stack, d.predicted);
         }
         let ids: Vec<String> =
             p.crafted.iter().filter_map(|&i| self.life.recipes.list.get(i).map(|r| r.id.clone())).collect();
@@ -733,8 +763,14 @@ impl Server {
                 )
             })
         };
-        let new: Vec<String> =
-            ids.iter().filter(|id| !self.life.known.contains(*id) && !special(id)).cloned().collect();
+        // One occurrence of each recipe (a list may name one twice): the game learns it at the
+        // first one and finds it known at the second.
+        let mut new: Vec<String> = Vec::new();
+        for id in ids {
+            if !self.life.known.contains(id) && !special(id) && !new.contains(id) {
+                new.push(id.clone());
+            }
+        }
         if new.is_empty() {
             return 0;
         }
@@ -782,6 +818,7 @@ impl Server {
         use crate::nbtio::set;
         self.life.vit.write(root);
         self.life.fx.write(root); // S7
+        self.write_effect_modifiers(root);
         let strings = |s: &BTreeSet<String>| Nbt::List(s.iter().map(|x| Nbt::String(x.clone())).collect());
         let mut book = root.get("recipeBook").cloned().unwrap_or(Nbt::Compound(Vec::new()));
         set(&mut book, "recipes", strings(&self.life.known));
@@ -816,8 +853,44 @@ impl Server {
         self.vitals_tick();
         self.sign_editors_tick(); // W8a: sign editors too far away forgotten
         self.sync_attributes(); // W8a: attributes changed (equipment, effects, mode)
+        self.player_velocity_tick();
         if self.life.menu.is_some() && !self.menu_valid() {
             self.close_menu(true);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::blocks::probe::Probe;
+    use crate::newworld::{NewWorld, Preset, create_world};
+
+    /// A list naming a recipe twice teaches it once: one trigger, one set of book entries, one
+    /// count (the game finds it known at the second occurrence). Before, the list was filtered
+    /// before anything was learned, so both occurrences went on and the figures came out doubled.
+    #[test]
+    fn a_recipe_named_twice_is_learned_once() {
+        let Some(data) = rc_testdata::version_data().map(Arc::new) else { return };
+        if crate::registries::client_jar(&data).is_none() {
+            eprintln!("missing data: 26.3 client jar, test skipped");
+            return;
+        }
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-life-recipe-twice-{}", std::process::id())));
+        let mut w = NewWorld::new("recipe-twice");
+        w.seed = 1;
+        w.preset = Preset::Flat;
+        create_world(&dir, &data, &w).expect("world creation");
+        let mut p = Probe::open(&dir, data);
+        p.s.loaded = true;
+        p.s.teleport = None;
+        let stick = "minecraft:stick".to_owned();
+        let once = p.s.award_recipes(std::slice::from_ref(&stick));
+        assert!(once > 0, "the stick recipe shows in the book");
+        p.s.life.known.remove(&stick);
+        p.s.life.highlight.remove(&stick);
+        let twice = p.s.award_recipes(&[stick.clone(), stick]);
+        assert_eq!(twice, once, "same entries whether the recipe is named once or twice");
     }
 }

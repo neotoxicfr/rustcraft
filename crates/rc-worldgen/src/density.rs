@@ -256,6 +256,12 @@ fn f64_field(j: &Json, k: &str) -> Result<f64, Error> {
     j.get(k).and_then(Json::as_f64).ok_or_else(|| bad(k))
 }
 
+/// [`f64_field`] within `lo..=hi`, both ends included (NaN refused).
+fn ranged_f64(j: &Json, k: &str, lo: f64, hi: f64) -> Result<f64, Error> {
+    let v = f64_field(j, k)?;
+    if (lo..=hi).contains(&v) { Ok(v) } else { Err(bad(&format!("{k} outside {lo}..{hi}"))) }
+}
+
 fn i32_field(j: &Json, k: &str) -> Result<i32, Error> {
     j.get(k).and_then(Json::as_i32).ok_or_else(|| bad(k))
 }
@@ -464,13 +470,17 @@ fn parse_df(j: &Json) -> Result<Df, Error> {
                 cell,
             })
         }
-        "old_blended_noise" => Ok(Df::OldBlended {
-            xz: F64(f64_field(j, "xz_scale")?),
-            y: F64(f64_field(j, "y_scale")?),
-            xz_factor: F64(f64_field(j, "xz_factor")?),
-            y_factor: F64(f64_field(j, "y_factor")?),
-            smear: F64(f64_field(j, "smear_scale_multiplier")?),
-        }),
+        "old_blended_noise" => {
+            // Bounds of § 2.7: a factor of 0 would divide the main noise's scales by zero.
+            let scale = |k: &str| ranged_f64(j, k, 0.001, 1000.0).map(F64);
+            Ok(Df::OldBlended {
+                xz: scale("xz_scale")?,
+                y: scale("y_scale")?,
+                xz_factor: scale("xz_factor")?,
+                y_factor: scale("y_factor")?,
+                smear: F64(ranged_f64(j, "smear_scale_multiplier", 1.0, 8.0)?),
+            })
+        }
         other => Err(bad(&format!("unknown type '{other}'"))),
     }
 }
@@ -824,3 +834,96 @@ impl Rewriter for SliceAxes<'_> {
 
 /// Table of the named functions (JSON read once).
 pub type Registry = HashMap<String, DfRef>;
+
+#[cfg(test)]
+mod tests {
+    use super::{Binary, Df, DfRef, F32, parse};
+    use crate::Error;
+    use crate::generator::{Defs, Generator, NoiseSettings};
+    use std::sync::Arc;
+
+    fn old_blended(fields: &str) -> Result<DfRef, Error> {
+        parse(&crate::json::parse(&format!(r#"{{"type": "minecraft:old_blended_noise", {fields}}}"#)).expect("json"))
+    }
+
+    /// The legacy terrain noise keeps the game's bounds: scales and factors within 0.001…1000,
+    /// smear multiplier within 1…8, both ends included; a zero factor (a division by zero later)
+    /// is refused at load.
+    #[test]
+    fn old_blended_noise_fields_are_bounded() {
+        let with = |xz: &str, y: &str, xzf: &str, yf: &str, smear: &str| {
+            old_blended(&format!(
+                r#""xz_scale": {xz}, "y_scale": {y}, "xz_factor": {xzf}, "y_factor": {yf}, "smear_scale_multiplier": {smear}"#
+            ))
+        };
+        assert!(with("0.25", "0.125", "80", "160", "8").is_ok(), "overworld values");
+        assert!(with("0.001", "1000", "0.001", "1000", "1").is_ok(), "bounds included");
+        for (case, f) in [
+            ("y_factor 0", with("0.25", "0.125", "80", "0", "8")),
+            ("xz_factor 0", with("0.25", "0.125", "0", "160", "8")),
+            ("xz_scale above", with("1000.5", "0.125", "80", "160", "8")),
+            ("y_scale below", with("0.25", "0.0009", "80", "160", "8")),
+            ("smear below", with("0.25", "0.125", "80", "160", "0.5")),
+            ("smear above", with("0.25", "0.125", "80", "160", "8.5")),
+        ] {
+            assert!(f.is_err(), "{case} must be refused");
+        }
+    }
+
+    /// Generator over the given named functions, router all zero.
+    fn generator(functions: &[(&str, Df)]) -> Generator {
+        let defs = Defs {
+            functions: functions.iter().map(|(k, f)| ((*k).to_owned(), Arc::new(f.clone()))).collect(),
+            noises: Default::default(),
+        };
+        let zero: DfRef = Arc::new(Df::Const(F32(0.0)));
+        let settings = NoiseSettings {
+            min_y: -64,
+            height: 384,
+            sea_level: 63,
+            legacy_random: false,
+            default_block: "minecraft:stone".into(),
+            default_fluid: "minecraft:water".into(),
+            router: std::array::from_fn(|_| zero.clone()),
+            aquifers: None,
+            material_rule: None,
+            spawn_target: None,
+        };
+        Generator::with_defs(Arc::new(defs), settings, 1).expect("generator")
+    }
+
+    fn named(id: &str) -> DfRef {
+        Arc::new(Df::Ref(id.into()))
+    }
+
+    /// An alias whose target is missing is an error of the compilation, not a panic.
+    #[test]
+    fn alias_to_a_missing_function_is_an_error() {
+        let mut g = generator(&[("pack:a", Df::Ref("pack:b".into()))]);
+        match g.compile_function(&named("pack:a")) {
+            Err(Error::Missing(m)) => assert!(m.contains("pack:b"), "names the missing function: {m}"),
+            other => panic!("missing target accepted: {other:?}"),
+        }
+        assert!(matches!(g.compile_function(&named("pack:z")), Err(Error::Missing(_))), "missing root reference");
+    }
+
+    /// A function that reaches itself through its references is an error naming the cycle; a
+    /// function shared by two branches without a cycle still compiles.
+    #[test]
+    fn reference_cycles_are_refused_shared_references_are_not() {
+        let mut g = generator(&[
+            ("pack:self", Df::Ref("pack:self".into())),
+            ("pack:a", Df::Binary(Binary::Add, named("pack:b"), Arc::new(Df::Const(F32(1.0))))),
+            ("pack:b", Df::Ref("pack:a".into())),
+            ("pack:shared", Df::Binary(Binary::Add, named("pack:leaf"), named("pack:leaf"))),
+            ("pack:leaf", Df::Const(F32(2.0))),
+        ]);
+        for (root, cycle) in [("pack:self", "pack:self -> pack:self"), ("pack:a", "pack:a -> pack:b -> pack:a")] {
+            match g.compile_function(&named(root)) {
+                Err(Error::Format(m)) => assert!(m.contains(cycle), "{root}: names the cycle: {m}"),
+                other => panic!("{root}: cycle accepted: {other:?}"),
+            }
+        }
+        assert!(g.compile_function(&named("pack:shared")).is_ok(), "shared reference without a cycle");
+    }
+}

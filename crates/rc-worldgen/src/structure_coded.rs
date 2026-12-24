@@ -1,8 +1,8 @@
 //! Structures with coded pieces (`generation-decoration.md` § 8.6–8.14): start and assembly of the
 //! pieces (boxes, orientations, drawn choices). Placement is in `structure_place.rs`.
 
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
 
 use crate::decor_blocks::Dir;
 use crate::decor_rng::DecoRng;
@@ -12,7 +12,10 @@ use crate::template::BBox;
 /// Own data of a coded piece.
 #[derive(Debug, Clone)]
 pub enum CodedPiece {
-    BuriedTreasure,
+    /// `chest`: block of the chest once placed, which becomes the piece's saved box.
+    BuriedTreasure {
+        chest: OnceLock<[i32; 3]>,
+    },
     MsRoom {
         mesa: bool,
         entrances: Vec<BBox>,
@@ -43,7 +46,7 @@ pub enum CodedPiece {
     Monument(Arc<crate::structure_monument::Monument>),
 }
 
-fn coded(id: &'static str, bbox: BBox, data: CodedPiece) -> Piece {
+pub(crate) fn coded(id: &'static str, bbox: BBox, data: CodedPiece) -> Piece {
     Piece::Coded { id, bbox, data: Arc::new(data) }
 }
 
@@ -53,7 +56,8 @@ pub fn buried_treasure(g: &mut GenStart) -> Option<([i32; 3], Vec<Piece>)> {
     let (x, z) = (16 * g.cx + 8, 16 * g.cz + 8);
     let y = g.first_free(x, z, true) - 1;
     let p = [16 * g.cx + 9, 90, 16 * g.cz + 9];
-    Some(([x, y, z], vec![coded("buried_treasure", BBox::new(p, p), CodedPiece::BuriedTreasure)]))
+    let data = CodedPiece::BuriedTreasure { chest: OnceLock::new() };
+    Some(([x, y, z], vec![coded("buried_treasure", BBox::new(p, p), data)]))
 }
 
 // ---------------------------------------------------------------- Mineshaft (§ 8.6)
@@ -206,7 +210,7 @@ impl Ms {
                 };
                 self.generate(f, dir, depth, r);
             }
-            CodedPiece::BuriedTreasure
+            CodedPiece::BuriedTreasure { .. }
             | CodedPiece::Template(_)
             | CodedPiece::Scattered(_)
             | CodedPiece::Stronghold(_)

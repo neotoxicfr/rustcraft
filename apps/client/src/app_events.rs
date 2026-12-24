@@ -2,10 +2,12 @@
 
 use rc_client::Event;
 use rc_mesh::blocks::{self, Tables};
+use rc_proto_v777::config::{DimensionHeight, SpawnInfo};
 use rc_world::Column;
 use std::sync::Arc;
 
-use crate::grid_world::level_grid;
+use crate::gaze::previous_position;
+use crate::world_entry::WorldEntry;
 use crate::{
     App, environ, hud_more, interact, item_regs, light_engine, maps, menu, menu_special, particles, player_env,
     player_position_values, resolve_teleport, scoreboard, screens_work, skins, tooltips, tooltips_items, weather,
@@ -38,40 +40,111 @@ pub(crate) fn store_attributes(
 }
 
 impl App {
+    /// The parts of the client a login or a respawn acts on (`world_entry.rs`).
+    fn world_entry<'a>(&'a mut self, biomes: &'a [String]) -> WorldEntry<'a> {
+        WorldEntry {
+            data: &self.data,
+            types: &self.world_types,
+            biomes,
+            dimension: &mut self.dimension,
+            last_death: &mut self.last_death,
+            entities: &mut self.entities,
+            misc: &mut self.misc,
+            particles: &mut self.particles,
+            ev: &mut self.ev,
+            act: &mut self.act,
+            env: &mut self.env,
+            world: &mut self.world,
+            debug: &mut self.debug,
+            fx: &mut self.fx,
+            sounds: &mut self.world_sounds,
+            audio: self.audio.get(),
+        }
+    }
+
+    /// The rest of the client world starts empty: no block entity nor mesh of the one left.
+    fn empty_world(&mut self, height: DimensionHeight, spawn: &SpawnInfo) {
+        self.block_anim.enter_world(&self.world_types, spawn.dimension_type);
+        self.block_entities.clear();
+        self.tech.clear();
+        self.weather.join(&self.world_types, &self.biome_names, spawn.sea_level, height.min_y, height.height);
+        self.set_shade(height.nether_light);
+        if let Some(r) = &self.renderer
+            && let Some(e) = &r.entities
+        {
+            e.set_dimension(&r.queue_handle(), height.nether_light);
+        }
+        if let Some(r) = &mut self.renderer {
+            r.clear();
+        }
+    }
+
+    /// Respawn packet: a new local player, in a new client world only if the world's name changes.
+    fn respawn(&mut self, spawn: &SpawnInfo, height: DimensionHeight, keep: u8) {
+        let keep_data = keep & 2 != 0;
+        self.hud.respawn(keep_data);
+        // New player: no effect until the server sends some back.
+        self.player.effects = Default::default();
+        // New player: player-specific states reset to zero except retention of the entity
+        // data (flag 2), attribute modifiers dropped except their retention (flag 1).
+        self.player.respawn(keep);
+        let names = std::mem::take(&mut self.biome_names);
+        let changed = self.world_entry(&names).respawn(spawn, height);
+        self.biome_names = names;
+        if changed {
+            self.empty_world(height, spawn);
+        }
+        self.reset_riding_world();
+        self.entities.respawn_me(keep_data, self.player.pos, self.yaw);
+        if self.death.take().is_some() {
+            self.mouse_to_game();
+        }
+    }
+
+    /// Column out of the view: forgotten with everything it carried.
+    fn forget_column(&mut self, x: i32, z: i32) {
+        self.block_entities.forget_chunk(x, z);
+        self.tech.forget_chunk(x, z);
+        self.fx.forget_jukeboxes([x, z], &mut self.audio, &mut self.entities, &self.data.entity_dims);
+        self.world.grid.remove(x, z);
+        if let Some(s) = &mut self.light_shadow {
+            s.forget(x, z);
+        }
+        self.weather.forget(x, z);
+        self.world.versions.remove(&(x, z));
+        self.world.meshes.forget((x, z));
+        if let Some(r) = &mut self.renderer {
+            r.remove(x, z);
+        }
+    }
+
     pub(crate) fn apply(&mut self, ev: Event) {
         let air = |s: u32, t: &Tables| t.is_air(s);
         match ev {
-            Event::Joined { login, height, biomes, dimension, flat } => {
+            Event::Joined { login, height, biomes, types, .. } => {
                 self.player_id = login.player_id;
                 self.debug.logs.subscribed = false; // F3+2 subscriptions sent back to the server
                 self.unsecure_toast(login.enforces_secure_chat);
                 self.cmd.data.dimensions = login.dimensions.clone();
                 self.entities.local = login.player_id;
-                self.entities.clear();
+                self.env.server_view = login.view_distance;
+                self.world_types = types;
+                self.world_entry(&biomes).join(&login.spawn, height);
                 self.reset_riding_world();
-                self.misc.reset_world();
                 self.progress.join();
                 // Local player, drawn in third person (`hand-camera.md` § 3.3).
                 let kind =
                     self.entities.type_names.iter().position(|n| n == "minecraft:player").map_or(-1, |i| i as i32);
                 self.entities.spawn_me(self.local_uuid, kind, self.player.pos, self.yaw);
-                self.particles.clear();
                 self.ev.totem.reset();
-                self.ev.reset_world();
-                self.act.reset_world();
-                self.palette = Arc::new(blocks::biome_palette(&self.data, &self.colormaps, &biomes));
-                self.env.join(&self.data, &dimension, &biomes, flat);
-                crate::environ::set_biome_zoom_seed(login.spawn.hashed_seed);
-                self.world_sounds.join(self.audio.get());
-                self.dimension = dimension.clone();
-                self.env.server_view = login.view_distance;
-                self.env.game_mode = login.spawn.game_mode;
-                self.last_death = login.spawn.last_death.as_ref().map(|(d, p)| (d.clone(), [p.x, p.y, p.z]));
+                self.palette = Arc::new(blocks::biome_palette(&self.world_types, &self.colormaps, &biomes));
                 // Quick play log (`--quickPlayPath`), at each entry into the game.
                 let lang = self.renderer.as_ref().map(|r| &r.gui.lang);
                 self.quick_log.log(login.spawn.game_mode, || {
                     lang.map_or_else(|| "Minecraft Server".into(), |l| widgets::tr(l, "selectServer.defaultName", &[]))
                 });
+                // New player: the health of the one left (dead, sent on to another server) is not its own.
+                self.hud.respawn(false);
                 self.hud.hardcore = login.hardcore;
                 self.online_mode = login.online_mode;
                 self.debug.joined(login.simulation_distance, login.reduced_debug_info);
@@ -88,73 +161,13 @@ impl App {
                 self.show_death_screen = login.show_death_screen;
                 self.death = None;
                 (self.win, self.world_sounds.screen_music) = (None, None);
-                self.block_anim.set_biomes(&biomes);
                 self.biome_names = biomes;
-                self.world.grid = level_grid(login.view_distance);
-                self.block_entities.clear();
-                self.tech.clear();
-                self.world.min_y = height.min_y;
-                self.world.height = height.height;
-                let sea = Some(login.spawn.sea_level);
-                self.weather.join(&self.data, &self.biome_names, sea, height.min_y, height.height);
-                self.set_shade(height.nether_light);
-                if let Some(r) = &self.renderer
-                    && let Some(e) = &r.entities
-                {
-                    e.set_dimension(&r.queue_handle(), height.nether_light);
-                }
-                self.world.versions.clear();
-                self.world.meshes.clear();
-                if let Some(r) = &mut self.renderer {
-                    r.clear();
-                }
+                self.empty_world(height, &login.spawn);
             }
-            Event::Respawn { height, dimension, flat, keep, last_death } => {
-                self.last_death = last_death;
-                self.hud.respawn(keep & 2 != 0);
-                // New player: no effect until the server sends some back.
-                self.player.effects = Default::default();
-                // New player: player-specific states reset to zero except retention of the entity
-                // data (flag 2).
-                if keep & 2 == 0 {
-                    self.player.reset_entity_state();
-                }
-                self.entities.clear();
-                self.reset_riding_world();
-                self.entities.respawn_me(keep & 2 != 0, self.player.pos, self.yaw);
-                self.misc.reset_world();
-                self.particles.clear();
-                self.ev.totem.reset();
-                self.ev.reset_world();
-                self.act.reset_world();
-                if self.death.take().is_some() && !self.front.is_open() {
-                    self.grab(true);
-                }
-                let names = std::mem::take(&mut self.biome_names);
-                self.env.join(&self.data, &dimension, &names, flat);
-                self.biome_names = names;
-                self.world_sounds.respawn(self.audio.get(), dimension != self.dimension);
-                // Current dimension (music, compass, thunderstorm): remained that of the connection.
-                self.dimension = dimension;
-                // New client world at the server's view radius (that of the connection or of the
-                // last `set_chunk_cache_radius`), like the game: a fixed radius of 16 made the columns
-                // of a wider server view overlap.
-                self.world.grid = level_grid(self.env.server_view);
-                self.block_entities.clear();
-                self.tech.clear();
-                self.world.min_y = height.min_y;
-                self.world.height = height.height;
-                self.weather.join(&self.data, &self.biome_names, None, height.min_y, height.height);
-                self.set_shade(height.nether_light);
-                if let Some(r) = &self.renderer
-                    && let Some(e) = &r.entities
-                {
-                    e.set_dimension(&r.queue_handle(), height.nether_light);
-                }
-                self.world.versions.clear();
-                self.world.meshes.clear();
-                if let Some(r) = &mut self.renderer {
-                    r.clear();
+            Event::Respawn { spawn, height, keep, .. } => self.respawn(&spawn, height, keep),
+            Event::ChunkCenter { x, z } => {
+                for (x, z) in self.world.set_center(x, z) {
+                    self.forget_column(x, z);
                 }
             }
             Event::ViewDistance(d) if d > 0 => {
@@ -165,6 +178,7 @@ impl App {
                 self.menus.world.chat_line();
                 self.chat.add(*component, tag);
             }
+            Event::ChatNarration(text) => self.chat.attach_narration(*text),
             Event::ChatSignature(sig) => self.chat.attach_signature(sig),
             Event::ChatOriginal(text) => self.chat.attach_original(text),
             Event::ChatSender(uuid) => {
@@ -184,7 +198,10 @@ impl App {
                 }
                 self.skins.update(&self.players, self.local_uuid);
             }
-            Event::PlayersRemoved(u) => self.players.remove(&u),
+            Event::PlayersRemoved(u) => {
+                self.players.remove(&u);
+                self.skins.forget_departed(&u);
+            }
             Event::TabList { header, footer } => (self.tab_list.header, self.tab_list.footer) = (header, footer),
             Event::Health { health, food, saturation } => self.hud.set_health(health, food, saturation),
             Event::Cooldown { group, ticks } => self.cooldowns.apply(&group, ticks),
@@ -199,11 +216,16 @@ impl App {
                 if name == "minecraft:damage_type" {
                     self.ev_damage_registry(&entries);
                 }
+                if name == "minecraft:block_transformer" {
+                    self.act.transformers = interact::click_blocks::transformers(&entries, |p| self.assets.read(p));
+                }
                 if name == "minecraft:instrument" {
                     self.act.instruments = interact::instrument::table(&entries, |p| self.assets.read(p));
                 }
                 self.cmd.registry(&name, &entries);
                 self.creative_rec.registry(&name, &entries);
+                self.component_ids.received.registry(&name, &entries);
+                self.block_entities.received.registry(&name, &entries);
                 tooltips_items::set_registry(&name, &entries);
                 item_regs::set_registry(&name, &entries);
                 if name == "minecraft:enchantment" {
@@ -225,13 +247,8 @@ impl App {
                 self.keys.clear();
                 self.grab(false);
             }
-            Event::ContainerClosed => {
-                self.inventory.container = None;
-                if self.screens.open {
-                    self.screens.hide();
-                    self.grab(true);
-                }
-            }
+            // The screen shown closed in `deliver`, whichever it was.
+            Event::ContainerClosed => {}
             ev @ (Event::MerchantOffers(_)
             | Event::UpdateRecipes(_)
             | Event::MountScreen { .. }
@@ -315,6 +332,12 @@ impl App {
                     rc_client::EntityEvent::Motion { id, velocity } if id == self.player_id => {
                         self.player.set_motion(velocity);
                     }
+                    // The local player's own arm: its effects change how long it swings.
+                    rc_client::EntityEvent::Swing { id, hand, kind, duration } if id == self.player_id => {
+                        let duration = self.own_swing_ticks(duration);
+                        self.entities.apply(rc_client::EntityEvent::Swing { id, hand, kind, duration });
+                        return;
+                    }
                     // Glide and spin attack as the server sends them back.
                     rc_client::EntityEvent::Data { id, ref values } if id == self.player_id => {
                         player_env::local_flags(values, &mut self.player);
@@ -341,7 +364,8 @@ impl App {
                     };
                     let (pos, vel, yaw, pitch) =
                         resolve_teleport(&p, self.player.pos, self.player.vel, self.yaw, self.pitch);
-                    (self.player.pos, self.player.vel, self.prev_pos) = (pos, vel, pos);
+                    self.prev_pos = previous_position(&p, self.prev_pos);
+                    (self.player.pos, self.player.vel) = (pos, vel);
                     (self.yaw, self.pitch) = (yaw, pitch);
                 }
                 // Locally piloted vehicle: only `move_vehicle` moves it (`riding.rs`).
@@ -349,7 +373,14 @@ impl App {
                     return;
                 }
                 let added = if let rc_client::EntityEvent::Add(a) = &e { Some(a.id) } else { None };
+                let living_flags = match &e {
+                    rc_client::EntityEvent::Data { id, values } if values.iter().any(|v| v.0 == 8) => Some(*id),
+                    _ => None,
+                };
                 self.entities.apply(e);
+                if let Some(id) = living_flags {
+                    self.living_flags_received(id);
+                }
                 if !self.entities.pending_sounds.is_empty() {
                     let sounds = std::mem::take(&mut self.entities.pending_sounds);
                     self.play_fx_sounds(&sounds);
@@ -370,7 +401,11 @@ impl App {
                 crate::screens_work::anvil_watch_first_slot(&mut self.inventory, &naming, &self.session.link);
             }
             Event::Died { entity, message } if entity == self.player_id => self.open_death(message.map(|m| *m)),
-            Event::ActionBar(c) => self.chat.action_bar(*c),
+            Event::ActionBar(c) => self.chat.server_action_bar(*c, true),
+            Event::SilentActionBar(c) => self.chat.server_action_bar(*c, false),
+            // Light engine check (`tools/testmap/lighting.sh`): the server's light stays out of the
+            // grid, so `RUSTCRAFT_LIGHTDUMP` writes the light our engine computed alone.
+            Event::LightUpdate { .. } if rc_data::env_flag!("RUSTCRAFT_LIGHTLOCAL") => {}
             Event::LightUpdate { x, z, light } => {
                 // Check of the client engine: differences between our light and the server's.
                 if rc_data::env_flag!("RUSTCRAFT_LIGHTCHECK")
@@ -445,9 +480,8 @@ impl App {
                     block_light: c.light.block.into_boxed_slice(),
                     heightmaps: c.heightmaps,
                 };
-                if let Some(old) = self.world.grid.get(x, z) {
-                    col.inherit_heightmaps(old);
-                }
+                let old = self.world.grid.get(x, z);
+                self.fx.column_received(&mut col, old, &mut self.audio, &mut self.entities, &self.data.entity_dims);
                 col.complete_heightmaps(&self.world.hm_rules, self.world.height as usize);
                 if let Some(s) = &mut self.light_shadow {
                     s.chunk(x, z, &col.sky_light, &col.block_light);
@@ -457,7 +491,7 @@ impl App {
                 let view =
                     environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
                 self.block_entities.load_chunk(x, z, &c.block_entities, |x, y, z| view.state(x, y, z));
-                self.tech.load_chunk(x, z, &c.block_entities);
+                self.tech.load_chunk(x, z, c.block_entities);
                 self.world.touch_with_neighbors(x, z);
                 if let Some(col) = self.world.grid.get(x, z) {
                     let b = weather::Blocking { data: &self.data, phys: &self.phys };
@@ -481,20 +515,7 @@ impl App {
                 self.tech.on_data(pos, kind, nbt.as_ref());
                 self.block_entities.on_data(pos, kind, nbt.as_ref())
             }
-            Event::ForgetChunk { x, z } => {
-                self.block_entities.forget_chunk(x, z);
-                self.tech.forget_chunk(x, z);
-                self.world.grid.remove(x, z);
-                if let Some(s) = &mut self.light_shadow {
-                    s.forget(x, z);
-                }
-                self.weather.forget(x, z);
-                self.world.versions.remove(&(x, z));
-                self.world.meshes.forget((x, z));
-                if let Some(r) = &mut self.renderer {
-                    r.remove(x, z);
-                }
-            }
+            Event::ForgetChunk { x, z } => self.forget_column(x, z),
             Event::BlockChangedAck(seq) => self.act_ack(seq),
             Event::BlockDestruction { id, pos, stage } => self.act.crack(id, pos, i32::from(stage)),
             Event::BlockUpdate { pos, state } => {
@@ -521,12 +542,12 @@ impl App {
                 let (pos, vel, yaw, pitch) = player_position_values(&p, passenger, current);
                 if let Some(t) = &mut self.trace {
                     use std::io::Write;
-                    let _ = writeln!(t, "tp {:.4} {:.4} {:.4}", pos[0], pos[1], pos[2]);
+                    let _ = writeln!(t, "tp {:.4} {:.4} {:.4} {:.4}", pos[0], pos[1], pos[2], yaw);
                 }
                 if !passenger {
                     self.player.pos = pos;
                     self.player.vel = vel;
-                    self.prev_pos = pos;
+                    self.prev_pos = previous_position(&p, self.prev_pos);
                 }
                 let _ = self.session.link.send_accept_teleport(p.id, pos, yaw, pitch);
                 self.act.teleported();
@@ -572,6 +593,7 @@ impl App {
                 }
                 self.cmd.tags(&tags);
                 self.creative_rec.tags(&tags);
+                self.component_ids.received.tags(&self.data, &tags);
                 menu_special::set_tags(&tags);
                 tooltips::set_tags(&tags);
                 tooltips_items::set_block_tags(&tags);

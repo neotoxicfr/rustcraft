@@ -4,13 +4,17 @@
 //! The GPU context (surface, adapter, device) is kept from one renderer to the next
 //! (`RUSTCRAFT_OPT_KEEP_GPU_ON_RELOAD`, on by default; `=0`: driver reopened as before).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Instant;
 
-use winit::event::WindowEvent;
+use winit::event::{Ime, WindowEvent};
 
 use crate::gpu_backend::GpuContext;
 use crate::gui::Gui;
+use crate::pack_shaders::PackShaderSources;
+use crate::pack_shaders::gui::PackImages;
+use crate::pack_shaders::post_chain::PackEffects;
 use crate::resources::Loaded;
 use crate::{App, audio_slot, pack_stack, particles, resources, skins};
 
@@ -32,6 +36,20 @@ fn keep_gpu_on_reload() -> bool {
 /// arrive (`RUSTCRAFT_OPT_RELOAD_FADE_AFTER_APPLY`; `=0`: the application ate the start of the fade).
 fn fade_after_apply() -> bool {
     rc_data::opt_switch!("RUSTCRAFT_OPT_RELOAD_FADE_AFTER_APPLY")
+}
+
+/// Input the loading screen takes: keyboard, mouse, dropped files and the text an input method
+/// commits (typed in the field below otherwise). Window and focus pass through, and so does the
+/// text being composed: its state follows the input method's behind the loading screen too.
+fn taken_by_loading_screen(e: &WindowEvent) -> bool {
+    matches!(
+        e,
+        WindowEvent::KeyboardInput { .. }
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::DroppedFile(_)
+            | WindowEvent::Ime(Ime::Commit(_))
+    )
 }
 
 /// Instant the exit fade starts from: the end of the application, or the arrival of the resources.
@@ -106,8 +124,32 @@ pub(crate) struct Packs {
     /// "Resource Packs" screen open (`pack_screen.rs`) and step of its demo.
     pub screen: Option<Box<crate::pack_screen::PackScreen>>,
     pub screen_test: u8,
-    /// Loading failed with the chosen packs (they were removed): notification to show.
-    pub load_failed: bool,
+    /// The chosen packs failed (they were removed): notification to show.
+    pub failure: Option<PackFailure>,
+    /// The packs were given up in game: the next reload starts and ends like the game's recovery.
+    recovering: bool,
+    /// Shaders and screen effects the packs of the resources in use replace.
+    pub shaders: Option<Arc<PackShaderSources>>,
+    /// What these shaders read, for the next renderer.
+    pub images: Option<PackImages>,
+    /// The player was not told of them since they were loaded (`pack_shaders/warning.rs`).
+    pub shaders_untold: bool,
+}
+
+/// Failure of the packs that the player is told of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PackFailure {
+    /// While loading the resources.
+    Loading,
+    /// In game: a screen effect does not compile on its first use.
+    InGame,
+}
+
+impl PackFailure {
+    /// Second line of the notification.
+    pub(crate) fn message(self) -> Option<rc_text::Component> {
+        (self == PackFailure::InGame).then(|| rc_text::Component::translate("resourcePack.runtime_failure", vec![]))
+    }
 }
 
 const FADE_IN_MS: f32 = 500.0;
@@ -117,13 +159,51 @@ const FADE_OUT_MS: f32 = 1000.0;
 
 impl Packs {
     pub fn new(stack: pack_stack::PackStack, load_failed: bool) -> Self {
-        Packs { stack, load_failed, ..Default::default() }
+        Packs { stack, failure: load_failed.then_some(PackFailure::Loading), ..Default::default() }
     }
 
     /// Registry received: kept for the next renderer (the last of each name).
     pub fn remember_registry(&mut self, name: &str, entries: &rc_client::RegistryEntries) {
         self.registries.retain(|(n, _)| n != name);
         self.registries.push((name.to_owned(), entries.clone()));
+    }
+
+    /// A screen effect of the packs does not compile in game. The player's packs go, those of the server stay, and the
+    /// resources are loaded again (`true`); `false`: none to take away, the session is given up.
+    pub(crate) fn give_up(&mut self, options: &mut crate::options::Options) -> bool {
+        if !self.stack.can_drop_any() {
+            self.failure = Some(PackFailure::Loading);
+            return false;
+        }
+        self.stack.drop_after_failure(false, options);
+        self.recovering = true;
+        true
+    }
+
+    /// Resources loaded without the packs `dropped`: what the player is told, at the end of a recovery too.
+    pub(crate) fn applied(&mut self, dropped: resources::Dropped) {
+        let recovered = !self.again && std::mem::take(&mut self.recovering);
+        if dropped != resources::Dropped::Nothing {
+            self.failure = Some(PackFailure::Loading);
+        } else if recovered {
+            self.failure = Some(PackFailure::InGame);
+        }
+    }
+
+    /// Shaders of the packs of the resources now in use.
+    pub fn set_shaders(&mut self, shaders: Option<Arc<PackShaderSources>>) {
+        self.shaders = shaders;
+        self.shaders_untold = self.shaders.is_some();
+        if let Some(s) = &self.shaders {
+            eprintln!("{s}");
+        }
+    }
+
+    /// Adds the programs that the card does not draw with to those the player will be told of.
+    pub fn leave_out(&mut self, programs: BTreeSet<String>) {
+        if let Some(shaders) = self.shaders.as_mut().filter(|_| !programs.is_empty()) {
+            Arc::make_mut(shaders).left_out.extend(programs);
+        }
     }
 
     /// A reload is in progress or requested (not yet applied).
@@ -152,10 +232,20 @@ impl Packs {
     }
 
     /// Drawing over everything else: packs screen, server packs prompt (both hidden under an
-    /// opaque loading screen, like any screen in the game), loading screen.
-    pub fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, o: &crate::options::Options, mouse: Option<(f32, f32)>) {
+    /// opaque loading screen, like any screen in the game), loading screen. `dialog`: a server dialog
+    /// is shown, in place of the packs screen.
+    pub fn draw(
+        &mut self,
+        gui: &mut Gui,
+        q: &wgpu::Queue,
+        o: &crate::options::Options,
+        mouse: Option<(f32, f32)>,
+        dialog: bool,
+    ) {
         if !self.screens_hidden() {
-            if let Some(s) = &mut self.screen {
+            if let Some(s) = &mut self.screen
+                && !dialog
+            {
                 crate::pack_screen::draw(s, gui, q, o, mouse);
             }
             self.server.draw(gui, q, o, mouse);
@@ -251,8 +341,14 @@ impl App {
             self.packs.again = true;
             return;
         }
+        // Pack folder read again first, like the game: a pack gone since leaves the chosen ones, and
+        // the pack screen will show the others as they are now.
+        self.packs.stack.rescan();
         let (data, (server, player), lang) =
             (self.data.clone(), self.packs.stack.split_paths(), self.options.s("lang").to_owned());
+        let in_use = self.server_packs_in_use();
+        let largest_image = self.renderer.as_ref().map_or(u32::MAX, crate::Renderer::largest_image);
+        let atlases = crate::pack_shaders::atlas::settings(&self.options, largest_image);
         // Kept if the new translations fail, like the game.
         let lang_in_use = self.renderer.as_ref().map(|r| r.gui.lang.clone());
         eprintln!("resource reload: {} pack(s)", server.len() + player.len());
@@ -269,8 +365,9 @@ impl App {
             // next stack if this one is abandoned; on the retained stack only with `=0`.
             let make = rc_audio::AudioEngine::with_device;
             let lang = resources::LanguageToLoad { code: &lang, in_use: lang_in_use.as_ref() };
+            let options = resources::LoadOptions { lang, atlases };
             let _ = tx.send(audio_slot::load_with_engine(audio, make, |hook| {
-                resources::load_recovering(&data, &server, &player, &lang, &steps, hook)
+                resources::load_recovering(&data, &server, &player, &in_use, &options, &steps, hook)
             }));
         });
         if let Err(e) = spawned {
@@ -278,7 +375,8 @@ impl App {
             return;
         }
         let start = Instant::now();
-        self.packs.reload = Some(Reload { rx: Some(rx), progress, start, done: None, shown: 0.0, fade_in: true });
+        let fade_in = !self.packs.recovering;
+        self.packs.reload = Some(Reload { rx: Some(rx), progress, start, done: None, shown: 0.0, fade_in });
     }
 
     /// On every frame, before drawing: resources ready → applied; end of the fade.
@@ -301,14 +399,19 @@ impl App {
             st.selected.extend(files);
             self.reload_resources();
         }
-        if self.packs.load_failed
+        let failed_effect = self.renderer.as_mut().and_then(|r| r.pack_effects.as_mut()?.take_failure());
+        if let Some(why) = failed_effect {
+            self.effect_failed(&why);
+        }
+        if let Some(failure) = self.packs.failure
             && let Some(r) = &self.renderer
         {
-            self.packs.load_failed = false;
+            self.packs.failure = None;
             let title = rc_text::Component::translate("resourcePack.load_fail", vec![]);
-            self.toasts.system(&r.gui, &title, None, 5000.0);
+            self.toasts.system(&r.gui, &title, failure.message().as_ref(), 5000.0);
         }
         self.server_packs_tick();
+        self.shader_warning_tick();
         self.pack_screen_test();
         self.pack_screen_tick();
         let Some(r) = &mut self.packs.reload else { return };
@@ -328,16 +431,16 @@ impl App {
             let Ok(((l, dropped), audio)) = rx.try_recv() else { return };
             let received = Instant::now();
             r.done = Some(received);
+            let session_lost = dropped == resources::Dropped::All;
             if dropped != resources::Dropped::Nothing {
                 // Like the game: packs removed from the settings, notification after the reload.
-                let all = dropped == resources::Dropped::All;
-                self.packs.stack.drop_after_failure(all, &mut self.options);
-                if all {
-                    self.server_packs_dropped();
+                self.packs.stack.drop_after_failure(session_lost, &mut self.options);
+                if !session_lost {
+                    self.server_packs_failed();
                 }
                 self.save_options();
-                self.packs.load_failed = true;
             }
+            self.packs.applied(dropped);
             let t = Instant::now();
             self.apply_loaded(l, audio);
             eprintln!("resource reload: applied in {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
@@ -345,6 +448,11 @@ impl App {
                 r.done = Some(fade_start(received, Instant::now(), fade_after_apply()));
             }
             self.packs.generation += 1;
+            if session_lost {
+                // Even the server packs in use fail: like the game, the session is left for the
+                // title screen.
+                self.leave_for_title();
+            }
             if std::mem::take(&mut self.packs.again) {
                 self.packs.reload = None;
                 self.reload_resources();
@@ -354,16 +462,27 @@ impl App {
         }
     }
 
-    /// Input taken by the loading screen (keyboard, mouse); window and focus pass through.
+    /// A screen effect of the packs does not compile: like in the game, the player's packs are taken away and the
+    /// resources loaded again; without any, the packs of the server are at fault and the session is left.
+    fn effect_failed(&mut self, why: &str) {
+        eprintln!("resources: the packs are given up: {why}");
+        if self.packs.give_up(&mut self.options) {
+            self.server_packs_failed();
+            self.save_options();
+            self.reload_resources();
+        } else {
+            self.leave_for_title();
+        }
+    }
+
+    fn leave_for_title(&mut self) {
+        self.disconnect_to_menu();
+        self.front.open_title(&self.options, false);
+    }
+
+    /// The loading screen is up and takes this input.
     pub(crate) fn reload_blocks_input(&self, e: &WindowEvent) -> bool {
-        self.packs.reload.as_ref().is_some_and(|r| !r.finished())
-            && matches!(
-                e,
-                WindowEvent::KeyboardInput { .. }
-                    | WindowEvent::MouseInput { .. }
-                    | WindowEvent::MouseWheel { .. }
-                    | WindowEvent::DroppedFile(_)
-            )
+        self.packs.reload.as_ref().is_some_and(|r| !r.finished()) && taken_by_loading_screen(e)
     }
 
     /// Replaces the resources and recreates the renderer on the same window.
@@ -372,6 +491,8 @@ impl App {
         self.models = l.models;
         self.textures = l.textures;
         self.tables = l.tables;
+        // Before the renderer is rebuilt; the meshes of the old formats are all thrown away below.
+        crate::render::renew_gpu_formats(&self.tables);
         self.colormaps = l.colormaps;
         self.sky_assets = l.sky_assets;
         self.panorama_assets = l.panorama_assets;
@@ -382,10 +503,14 @@ impl App {
         self.particles.level = level;
         self.weather.images = Some(l.weather_images);
         self.weather.built = None;
-        self.menus.languages = l.languages;
+        self.menus.resources_replaced(l.languages);
         self.clocks = vec![rc_assets::AnimationClock::default(); self.models.animations.len()];
+        crate::sprite_anim::restart_clock();
         self.assets = l.assets;
-        self.palette = Arc::new(rc_mesh::blocks::biome_palette(&self.data, &self.colormaps, &self.biome_names));
+        self.packs.set_shaders(l.pack_shaders);
+        self.packs.images = l.pack_images;
+        self.cmd.set_post_effects(self.packs.shaders.as_deref());
+        self.palette = Arc::new(rc_mesh::blocks::biome_palette(&self.world_types, &self.colormaps, &self.biome_names));
         // Sounds: new engine on the new stack (running sounds stop). Built by
         // the "resources" thread (`RELOADAUDIO`), otherwise here; the old one released in the background or here.
         if let Some(a) = self.audio.get() {
@@ -405,7 +530,11 @@ impl App {
             // The old renderer is released before the new one is built: one swap chain per window
             // (DXGI, and Vulkan refuses a second surface in use on the same window), and its video
             // memory given back first. A kept context reuses the same surface and device.
-            let old = self.renderer.take();
+            let mut old = self.renderer.take();
+            // Its device may go with it: the screenshots it still holds are read first.
+            if let Some(r) = &mut old {
+                r.finish_screenshots();
+            }
             let kept_gpu = old.filter(|_| keep_gpu_on_reload()).map(crate::Renderer::into_gpu_context);
             if let Some(gpu) = &kept_gpu {
                 crate::render::wait_for_released_gpu_memory(&gpu.device);
@@ -436,8 +565,9 @@ impl App {
                 (kept_gpu.unwrap_or_else(|| crate::gpu_backend::pick(&window)), false)
             }
         };
+        let entity_textures = self.entity_textures.take().filter(|_| !self.data.entity_models.is_empty());
         let entity_assets =
-            self.entity_textures.take().filter(|_| !self.data.entity_models.is_empty()).map(|t| (self.data.clone(), t));
+            entity_textures.map(|t| (self.data.clone(), t, self.component_ids.received.clone()));
         // Owned here so that the events applied between the build phases may borrow the app.
         let (models, tables) = (self.models.clone(), self.tables.clone());
         let textures = std::mem::take(&mut self.textures);
@@ -477,6 +607,11 @@ impl App {
         }
         r.enable_overlays(self.assets.clone(), self.models.clone(), self.data.clone());
         r.load_block_fx(&self.assets);
+        let images = self.packs.images.take();
+        let left_out = r.load_pack_shaders(self.packs.shaders.as_deref(), images, &self.assets, &tables);
+        self.packs.leave_out(left_out);
+        let shaders = self.packs.shaders.clone();
+        r.pack_effects = shaders.and_then(|s| PackEffects::new(s, self.assets.clone()));
         crate::memstats::step("renderer creation");
         if !r.wireframe {
             eprintln!("wireframe mode not supported by the adapter: solid rendering");
@@ -496,10 +631,10 @@ impl App {
         self.apply_options();
         // System details for a crash report written by the panic hook.
         crate::crash_report::set_system(self.system_lines());
-        // Periodic reminders for the user's country, timer started now (`toasts.rs`).
+        // Periodic reminders for the user's country, timer started (again) now (`toasts.rs`).
         let json = self.assets.read("assets/minecraft/regional_compliancies.json").unwrap_or_default();
         let now = self.started.elapsed().as_secs_f64() * 1000.0;
-        self.toasts.periodic = crate::toasts::Periodic::new(&json, crate::debug_sys::country_iso3().as_deref(), now);
+        self.toasts.periodic.reload(&json, crate::debug_sys::country_iso3().as_deref(), now);
     }
 }
 
@@ -529,6 +664,22 @@ mod tests {
         assert_eq!(screen_alphas(0.0, None, true), (0.15, 0.0));
         assert_eq!(screen_alphas(250.0, None, true), (0.5, 0.5));
         assert_eq!(screen_alphas(900.0, None, true), (1.0, 1.0));
+    }
+
+    /// Text committed by an input method behind the loading screen does not reach the field below,
+    /// like a key; the end of the composition and the focus still get through.
+    #[test]
+    fn loading_screen_takes_committed_text() {
+        assert!(taken_by_loading_screen(&WindowEvent::Ime(Ime::Commit("é".into()))));
+        assert!(taken_by_loading_screen(&WindowEvent::DroppedFile("pack.zip".into())));
+        for passing in [
+            WindowEvent::Ime(Ime::Preedit(String::new(), None)),
+            WindowEvent::Ime(Ime::Disabled),
+            WindowEvent::Focused(false),
+            WindowEvent::CloseRequested,
+        ] {
+            assert!(!taken_by_loading_screen(&passing), "{passing:?}");
+        }
     }
 
     /// The launch screen exists (there was none: the title screen came at once) and is opaque from

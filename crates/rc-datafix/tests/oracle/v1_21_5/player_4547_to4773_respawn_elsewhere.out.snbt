@@ -1,0 +1,4 @@
+{
+    respawn: {pitch: 0.0f, pos: [I; 1, 64, 2], dimension: "the_nether", more: 1b, yaw: 90.0f},
+    DataVersion: 4547
+}

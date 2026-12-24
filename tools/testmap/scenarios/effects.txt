@@ -1,15 +1,16 @@
 # Block effects (run with an automatic walk, e.g. 600 s):
 # 5-block fall onto the slime, cobwebs, berries, powder snow, bubble columns, bed.
+# The cobweb, berry and powder snow starts are inside their zones (z 34..39 of zone_slow).
 gamemode survival Rustcraft
 effect give Rustcraft minecraft:resistance infinite 255 true
 effect give Rustcraft minecraft:saturation infinite 255 true
 tp Rustcraft 55.5 -54 5.5 0 0
 sleep 6
-tp Rustcraft 2.5 -59 32.5 0 0
+tp Rustcraft 2.5 -59 34.5 0 0
 sleep 6
-tp Rustcraft 10.5 -59 32.5 0 0
+tp Rustcraft 10.5 -59 34.5 0 0
 sleep 6
-tp Rustcraft 18.5 -59 32.5 0 0
+tp Rustcraft 18.5 -59 34.5 0 0
 sleep 6
 tp Rustcraft 22.5 -59 47.5 0 0
 sleep 5

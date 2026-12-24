@@ -62,6 +62,8 @@ pub struct Hud {
     /// Evaluation of the slots (hotbar then off hand), redone when the stack, the selection
     /// or the tick change.
     slot_cache: Vec<Option<SlotCache>>,
+    /// Identity of the layers being evaluated for a slot (kept buffer, hashed into its key).
+    slot_key: Vec<u64>,
     /// Attack indicator of the frame: recharge strength (0..1), "full" (§ 2, § 3.3).
     pub attack: Option<(f32, bool)>,
     /// "Attack indicator" option: 0 none, 1 crosshair, 2 hotbar.
@@ -88,6 +90,8 @@ struct SlotCache {
     layers: Vec<rc_assets::item::Layer>,
     key: u64,
     bar: Option<(i32, u32)>,
+    /// Count drawn on the slot (empty for a count of 1), made when the stack changes.
+    count_text: Vec<rc_text::StyledChar>,
 }
 
 /// Heart kind (`hud.md` § 4.2): container, then fills depending on the player's state.
@@ -326,6 +330,15 @@ fn normalize_id(s: &str) -> std::borrow::Cow<'_, str> {
     if s.contains(':') { std::borrow::Cow::Borrowed(s) } else { std::borrow::Cow::Owned(format!("minecraft:{s}")) }
 }
 
+/// Remaining fraction (1 → 0) of the cooldown of `stack` at the local player, at the tick.
+pub fn cooldown_of(stack: &rc_proto_v777::item::ItemStack) -> f32 {
+    COOLDOWNS.with(|c| {
+        let c = c.borrow();
+        let group = c.as_ref().and_then(|f| Some((f, cooldown_group(stack, &f.names, f.use_cooldown)?)));
+        group.map_or(0.0, |(f, group)| f.cooldowns.percent(&group, 0.0))
+    })
+}
+
 /// Translucent white veil of a slot on cooldown (pearl, shield, chorus…), between the durability
 /// bar and the count.
 pub fn cooldown_veil(gui: &mut Gui, stack: &rc_proto_v777::item::ItemStack, x: f32, y: f32) {
@@ -379,6 +392,7 @@ impl Default for Hud {
             held: None,
             held_timer: 0,
             slot_cache: (0..10).map(|_| None).collect(),
+            slot_key: Vec::new(),
             more: crate::hud_more::HudMore::new(),
             status: Status::default(),
             text_background: None,
@@ -450,10 +464,22 @@ impl Hud {
         }
     }
 
+    /// World left: everything starts over but the HUD hidden by the player (F1), which stays so on the
+    /// title screen and in the next world.
+    pub fn leave_world(&mut self) {
+        *self = Hud { hidden: self.hidden, ..Default::default() };
+    }
+
     /// Food level received (20 before the first health packet).
     /// Experience level (enchantment and anvil costs).
     pub fn experience_level(&self) -> i32 {
         self.xp_level
+    }
+
+    /// Something eaten on the spot by the player: food then saturation, bounded by the food.
+    pub fn eat(&mut self, food: i32, saturation: f32) {
+        self.food = (self.food + food).clamp(0, 20);
+        self.saturation = (self.saturation + saturation).clamp(0.0, self.food as f32);
     }
 
     pub fn food_level(&self) -> i32 {
@@ -546,10 +572,11 @@ impl Hud {
             return;
         }
         // Vignette: `dst·(1 − tex·b)`; below b < 1/510 no byte changes (difference < ½ level),
-        // the full-screen quad is skipped (full-daylight case once the brightness is smoothed).
+        // the full-screen quad is skipped (full-daylight case once the brightness is smoothed). The shader of a pack may
+        // still show it: the game always draws it.
         let b = self.vignette.clamp(0.0, 1.0);
         let w = self.border_warn;
-        if (b >= 1.0 / 510.0 || w > 0.0) && !self.no_vignette {
+        if (b >= 1.0 / 510.0 || w > 0.0 || gui.records_game_faces()) && !self.no_vignette {
             let gb = b + (1.0 - b) * w;
             gui.vignette_rgb([b * (1.0 - w), gb, gb]);
         }
@@ -688,7 +715,9 @@ impl Hud {
     /// Off hand slot, slot items (seeds 1..9, then 10) and their decorations.
     fn draw_items(&mut self, gui: &mut Gui, queue: &wgpu::Queue, it: &HotbarItems<'_>, cx: i32, h: i32) {
         let f = |v: i32| v as f32;
-        let mut plan = Vec::new();
+        // Slots drawn (9 of the bar and the off hand), no allocation on any frame.
+        let mut plan = [(0, 0, 0.0, None, 0); 10];
+        let mut planned = 0;
         // Off hand on the side opposite the main hand.
         let (offhand_x, frame_x, frame) = offhand_layout(self.main_left, cx);
         let slots = (0..9).map(|i| (it.inv.hotbar(i), cx - 90 + i as i32 * 20 + 2, i)).chain(std::iter::once((
@@ -714,27 +743,40 @@ impl Hud {
                 let info = usize::try_from(stack.item).ok().and_then(|i| it.infos.get(i));
                 let name = usize::try_from(stack.item).ok().and_then(|i| it.names.get(i)).map_or("", String::as_str);
                 let view = crate::stack::StackRef { stack, info, ids: it.ids, data: it.data, hold };
-                let mut layers = Vec::new();
-                let mut key = Vec::new();
+                // The previous evaluation's buffers, stack copy and count text reused: the same
+                // layers and key, without allocating at every tick.
+                let (mut layers, kept) = match self.slot_cache[i].take() {
+                    Some(c) => (c.layers, (c.stack == *stack).then_some((c.stack, c.count_text))),
+                    None => (Vec::new(), None),
+                };
+                layers.clear();
+                self.slot_key.clear();
                 if let Some(model) = view.model() {
-                    models.layers(name, &model, &view, it.env, i as i32 + 1, &mut layers, &mut key);
+                    models.layers(name, &model, &view, it.env, i as i32 + 1, &mut layers, &mut self.slot_key);
                 }
+                let (stack_copy, count_text) = kept.unwrap_or_else(|| {
+                    let text = if stack.count != 1 { crate::gui::plain(&stack.count.to_string()) } else { Vec::new() };
+                    (stack.clone(), text)
+                });
                 self.slot_cache[i] = Some(SlotCache {
-                    stack: stack.clone(),
+                    stack: stack_copy,
                     hold,
                     tick: it.env.tick,
                     layers,
-                    key: crate::cache_key::item_layers_key(&key),
+                    key: crate::cache_key::item_layers_key(&self.slot_key),
                     bar: view.durability_bar(),
+                    count_text,
                 });
             }
             let c = self.slot_cache[i].as_ref().expect("filled above");
             let pop = if i < 9 { it.inv.pop[i] as f32 - it.pt } else { 0.0 };
-            plan.push((x, i, pop, c.bar, stack.count));
+            plan[planned] = (x, i, pop, c.bar, stack.count);
+            planned += 1;
         }
+        let plan = &plan[..planned];
         gui.stratum(Blend::Premultiplied);
         let y = h - 16 - 3;
-        for &(x, i, pop, _, _) in &plan {
+        for &(x, i, pop, _, _) in plan {
             if let Some(c) = &self.slot_cache[i]
                 && !c.layers.is_empty()
             {
@@ -742,18 +784,16 @@ impl Hud {
             }
         }
         gui.stratum(Blend::Normal);
-        for (x, i, _, bar, count) in &plan {
+        for (x, i, _, bar, count) in plan {
             if let Some((w, color)) = bar {
                 gui.fill(f(x + 2), f(y + 13), f(x + 15), f(y + 15), 0xff00_0000);
                 gui.fill(f(x + 2), f(y + 13), f(x + 2 + w), f(y + 14), 0xff00_0000 | color);
             }
-            if let Some(c) = &self.slot_cache[*i] {
-                cooldown_veil(gui, &c.stack, f(*x), f(y));
-            }
+            let Some(c) = &self.slot_cache[*i] else { continue };
+            cooldown_veil(gui, &c.stack, f(*x), f(y));
             if *count != 1 {
-                let chars = crate::gui::plain(&count.to_string());
-                let tw = rc_text::width(gui, &chars);
-                gui.text(queue, &chars, f(x + 17 - tw), f(y + 9), 0xffff_ffff, true, 0);
+                let tw = rc_text::width(gui, &c.count_text);
+                gui.text(queue, &c.count_text, f(x + 17 - tw), f(y + 9), 0xffff_ffff, true, 0);
             }
         }
     }
@@ -1043,6 +1083,17 @@ mod tests {
         (h.absorption, h.score) = (4.0, 17);
         h.respawn(true);
         assert_eq!((h.health, h.absorption, h.score), (7.0, 4.0, 17));
+    }
+
+    /// Leaving a world forgets its state, not the HUD hidden by the player.
+    #[test]
+    fn leaving_a_world_keeps_the_hud_hidden() {
+        for hidden in [true, false] {
+            let mut h = Hud { hidden, ..Default::default() };
+            h.set_health(3.0, 2, 0.0);
+            h.leave_world();
+            assert_eq!((h.hidden, h.health, h.food_level()), (hidden, 20.0, 20));
+        }
     }
 
     #[test]

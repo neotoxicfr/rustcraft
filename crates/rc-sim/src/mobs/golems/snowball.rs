@@ -1,6 +1,6 @@
-//! Snowballs of snow golems (`Snowball(level, mob, stack)`): launched by the common projectile
-//! engine (`projectiles/`, S8: gravity 0.03, friction 0.99 / 0.8 in water, zero damage, 3 on a
-//! blaze, break particles then disappearance, network tracking, save).
+//! Snowballs of snow golems, owned by the golem and carrying one snowball item: launched by the
+//! common projectile engine (`projectiles/`, S8: gravity 0.03, friction 0.99 / 0.8 in water, zero
+//! damage, 3 on a blaze, break particles then disappearance, network tracking, save).
 
 use rc_proto_v777::entity::Meta;
 

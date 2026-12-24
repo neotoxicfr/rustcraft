@@ -11,6 +11,9 @@ use rc_proto::nbt::Nbt;
 
 use super::{Dir, Kind, P, above, below, flag, rel};
 use crate::blocks::rules::*;
+use crate::common_fields::{GLOWING, Kept, OwnTick};
+use crate::drops::Common;
+use crate::mobs::mob::Ent;
 use crate::mobs::recent::vibration::Src;
 use crate::server::Server;
 
@@ -25,7 +28,8 @@ enum LoadedBe {
     Spawner,
     Furnace(u8),
     Brewing,
-    /// Campfire, jukebox, gateway, beacon, conduit, potent sulfur, bell: told apart by the block.
+    /// Campfire, jukebox, gateway, beacon, conduit, potent sulfur, bell, lectern: told apart by
+    /// the block.
     ByBlock,
     Other,
 }
@@ -40,6 +44,7 @@ impl LoadedBe {
             "minecraft:mob_spawner" | "minecraft:trial_spawner" | "minecraft:vault" => LoadedBe::Spawner,
             "minecraft:campfire"
             | "minecraft:jukebox"
+            | "minecraft:lectern"
             | "minecraft:end_gateway"
             | "minecraft:beacon"
             | "minecraft:conduit"
@@ -201,18 +206,24 @@ pub(crate) struct SimEntity {
     pub removed: bool,
     /// Physics shared with the client (`rc_physics::body`).
     pub body: Option<Box<Body>>,
-    /// Network tracking (official server rules).
+    /// Network tracking (official server rules), the clients holding it, and the fuse of a primed
+    /// TNT they were last sent.
     pub track: crate::mobs::track::Tracker,
+    pub observers: crate::mobs::track::Observers,
+    pub sent_fuse: i32,
     /// Falling block: fall distance.
     pub fall: f64,
     /// Falling block: dropped as an item when it cannot be placed (`DropItem`).
     pub drop_item: bool,
     /// Falling block: broken on arrival, without an item (`CancelDrop`).
     pub cancel_drop: bool,
+    /// Falling block: data given to the block entity it becomes (`TileEntityData`), kept as read.
+    pub block_data: Option<Box<Nbt>>,
     /// Falling block: damage per block of fall and cap (`HurtEntities`, anvil).
     pub hurt: Option<(f32, i32)>,
-    /// Primed TNT: who primed it (the explosion is attributed to them).
-    pub owner: Option<crate::mobs::mob::Ent>,
+    /// Primed TNT: who primed it (`owner`), kept as read whether or not that entity is in the
+    /// world; the explosion is attributed to them if they still are.
+    pub owner: Option<u128>,
     /// Primed TNT that went through a portal ("took a portal" flag, not saved): its explosion does not
     /// break the Nether portal and loses no power there.
     pub used_portal: bool,
@@ -222,6 +233,18 @@ pub(crate) struct SimEntity {
     pub block: Option<u32>,
     /// Rank in the entity walk (`walk::next_rank`), stamped when it enters the list.
     pub rank: u64,
+    pub uuid: u128,
+    /// Rotation read from its compound or given by a command: nothing else turns it.
+    pub rot: [f32; 2],
+    /// `Fire`, kept as read: neither ever burns.
+    pub fire: i32,
+    pub common: Common,
+    /// Name, tags, silence… (`common_fields.rs`).
+    pub kept: Kept,
+    /// Removed because its copy went on in another dimension: its scores and its team follow it.
+    pub went_through_portal: bool,
+    /// Set in its slot while its tick works on a copy.
+    pub own_tick: OwnTick,
 }
 
 impl SimEntity {
@@ -237,25 +260,52 @@ impl SimEntity {
             removed: false,
             body: None,
             track: Default::default(),
+            observers: Default::default(),
+            sent_fuse: if let EntKind::Tnt(fuse) = kind { fuse } else { 0 },
             fall: 0.0,
             drop_item: true,
             cancel_drop: false,
+            block_data: None,
             hurt: None,
             owner: None,
             used_portal: false,
             power: 4.0,
             block: None,
             rank: crate::walk::next_rank(),
+            uuid: crate::common_fields::new_uuid(id),
+            rot: [0.0; 2],
+            fire: 0,
+            common: Common::default(),
+            kept: Kept::default(),
+            went_through_portal: false,
+            own_tick: OwnTick::default(),
         }
     }
 
-    /// Data of a primed TNT with `fuse` ticks left that its pairing carries: the fuse, and the
-    /// block it shows when it is not the TNT block.
-    pub(crate) fn tnt_data(&self, fuse: i32) -> Vec<(u8, rc_proto_v777::entity::Meta)> {
+    pub(crate) fn type_name(&self) -> &'static str {
+        match self.kind {
+            EntKind::Tnt(_) => "minecraft:tnt",
+            EntKind::Falling(_) => "minecraft:falling_block",
+        }
+    }
+
+    /// Shared flags (data 0): neither ever shows burning.
+    pub(crate) fn shared_flags(&self) -> i8 {
+        self.kept.shared_flags(0) & GLOWING
+    }
+
+    /// Data its pairing carries, defaults left out: the common fields, then for a primed TNT the
+    /// fuse last sent (80) and the block it shows (the TNT block).
+    fn announced_data(&self) -> Vec<(u8, rc_proto_v777::entity::Meta)> {
         use rc_proto_v777::entity::Meta;
-        let mut values = vec![(8, Meta::Int(fuse))];
-        if let Some(b) = self.block {
-            values.push((9, Meta::State(b as i32)));
+        let mut values = self.kept.announced_data(self.shared_flags());
+        if matches!(self.kind, EntKind::Tnt(_)) {
+            if self.sent_fuse != 80 {
+                values.push((8, Meta::Int(self.sent_fuse)));
+            }
+            if let Some(b) = self.block {
+                values.push((9, Meta::State(b as i32)));
+            }
         }
         values
     }
@@ -276,7 +326,7 @@ pub(crate) struct Entities {
 }
 
 /// Block-entity id of a block (those the behaviours create).
-pub(crate) fn block_entity_id(block: &str) -> Option<&'static str> {
+pub fn block_entity_id(block: &str) -> Option<&'static str> {
     let n = block.strip_prefix("minecraft:").unwrap_or(block);
     Some(match n {
         "comparator" => "minecraft:comparator",
@@ -298,7 +348,7 @@ pub(crate) fn block_entity_id(block: &str) -> Option<&'static str> {
         _ if n.ends_with("_sign") => "minecraft:sign",
         _ if n.ends_with("_bed") => "minecraft:bed",
         _ if n.ends_with("_banner") => "minecraft:banner",
-        _ if n.ends_with("_skull") || n.ends_with("_head") => "minecraft:skull",
+        _ if n.ends_with("_skull") || (n.ends_with("_head") && n != "piston_head") => "minecraft:skull",
         "campfire" | "soul_campfire" => "minecraft:campfire",
         "beehive" | "bee_nest" => "minecraft:beehive",
         "spawner" => "minecraft:mob_spawner",
@@ -348,6 +398,10 @@ pub(crate) enum Cont {
     Jukebox,
     Pot,
     Crafter,
+    /// Chiseled bookshelf: one book per slot, each write told by the block's state.
+    Bookshelf,
+    /// Shelf of any wood: three ordinary slots shown to the clients.
+    Shelf,
 }
 
 /// What a hopper fills when it takes from the container above it: a hopper block, or a hopper
@@ -408,7 +462,8 @@ fn leak_name(n: &str) -> &'static str {
     g.entry(n.to_owned()).or_insert_with(|| Box::leak(format!("minecraft:{n}").into_boxed_str()))
 }
 
-const FALLING_SIZE: f64 = 0.98;
+/// Width and height of a falling block and of primed TNT (single precision, as the game holds them).
+pub(crate) const FALLING_SIZE: f64 = 0.98f32 as f64;
 
 /// Primed TNT or falling block of slot `i` pushed by a moving block, its body `b` taken out of
 /// it; the slot follows each push, then the blocks the push crossed act on it.
@@ -445,6 +500,12 @@ impl PistonTarget for PushedSimEntity<'_> {
 
 impl Server {
     pub(crate) fn alloc_entity(&mut self) -> i32 {
+        // The game has one counter and gives the entity a generator: so does the comparison probe.
+        #[cfg(test)]
+        if crate::compare_probe::next_seed().is_some() {
+            self.next_entity += 1;
+            return self.next_entity;
+        }
         let e = &mut self.bs.entities;
         if e.next_id == 0 {
             e.next_id = 0x4000_0000;
@@ -458,19 +519,32 @@ impl Server {
             as i32
     }
 
-    pub(crate) fn add_entity_packet(&self, e: &SimEntity, kind: &str, data: i32) {
+    /// The clients that now see primed TNT or falling block `e` are given it, those that no longer
+    /// do lose it.
+    pub(crate) fn sim_show(&self, e: &mut SimEntity) {
+        let at = (!e.removed).then(|| self.shown_with_riders(e.id, e.pos, 10));
+        e.observers = self.update_shown(e.observers, e.id, at, |s| s.sim_pair(e));
+    }
+
+    /// Announces `e` as last sent, a TNT with its fuse.
+    fn sim_pair(&self, e: &SimEntity) {
+        let (pos, velocity) = e.track.announce_state(e.pos, e.vel);
         let add = rc_proto_v777::entity::AddEntity {
             id: e.id,
-            uuid: (e.id as u128) << 64 | 0x5333,
-            kind: self.entity_type(kind),
-            pos: e.pos,
-            velocity: e.vel,
-            pitch: 0.0,
-            yaw: 0.0,
+            uuid: e.uuid,
+            kind: self.entity_type(e.type_name()),
+            pos,
+            velocity,
+            pitch: e.rot[1],
+            yaw: e.rot[0],
             head_yaw: 0.0,
-            data,
+            data: if let EntKind::Falling(s) = e.kind { s as i32 } else { 0 },
         };
         let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
+        let values = e.announced_data();
+        if !values.is_empty() {
+            let _ = self.send(Event::Entity(EntityEvent::Data { id: e.id, values }));
+        }
     }
 
     /// The block at `p` starts to fall.
@@ -489,7 +563,7 @@ impl Server {
         }
         let rest = self.remaining_fluid_block(self.fluid_of(s));
         self.set_block(p, rest, flag::ALL);
-        self.add_entity_packet(&e, "minecraft:falling_block", carried as i32);
+        self.sim_show(&mut e);
         self.bs.entities.list.push(e);
     }
 
@@ -510,16 +584,8 @@ impl Server {
         let pos = [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
         let vel = [-rot.sin() * 0.02, 0.2f32 as f64, -rot.cos() * 0.02];
         let mut e = SimEntity::new(id, EntKind::Tnt(fuse), pos, vel);
-        e.owner = owner;
-        self.add_entity_packet(&e, "minecraft:tnt", 0);
-        // Fuse different from the default value (chain: 10 to 29 ticks): it leaves with the
-        // pairing data, otherwise the client believes 80 ticks remain.
-        if fuse != 80 {
-            let _ = self.send(Event::Entity(EntityEvent::Data {
-                id,
-                values: vec![(8, rc_proto_v777::entity::Meta::Int(fuse))],
-            }));
-        }
+        e.owner = self.blast_owner_uuid(owner, None);
+        self.sim_show(&mut e);
         self.bs.entities.list.push(e);
     }
 
@@ -530,64 +596,102 @@ impl Server {
     /// the NBT.
     pub(crate) fn summon_sim_entity(&mut self, ty: &str, pos: [f64; 3], nbt: Option<&Nbt>) -> Option<i32> {
         let kind = match ty {
-            "minecraft:tnt" => {
-                EntKind::Tnt(nbt.and_then(|n| crate::nbtio::int(n, "fuse")).map_or(80, |f| i32::from(f as i16)))
-            }
+            "minecraft:tnt" => EntKind::Tnt(80),
             "minecraft:falling_block" => {
-                let sand = self.states.state_of(&self.data, &Nbt::String("minecraft:sand".into()))?;
-                let s = nbt
-                    .and_then(|n| n.get("BlockState"))
-                    .and_then(|e| self.states.state_of(&self.data, e))
-                    .filter(|&s| !self.view().is_air(s))
-                    .unwrap_or(sand);
-                EntKind::Falling(s)
+                EntKind::Falling(self.states.state_of(&self.data, &Nbt::String("minecraft:sand".into()))?)
             }
             _ => return None,
         };
-        let vel = nbt.and_then(|n| crate::nbtio::motion(n.get("Motion"))).unwrap_or_default();
         let id = self.alloc_entity();
+        let mut e = SimEntity::new(id, kind, pos, [0.0; 3]);
         if let Some(n) = nbt {
-            self.load_portal_cooldown(id, n);
-        }
-        let mut e = SimEntity::new(id, kind, pos, vel);
-        e.on_ground = nbt.and_then(|n| n.get("OnGround")).is_some_and(|v| matches!(v, Nbt::Byte(1)));
-        e.time = nbt.and_then(|n| crate::nbtio::int(n, "Time")).unwrap_or(0) as i32;
-        if let EntKind::Falling(s) = kind {
-            // Falling-block flags: the anvil hurts by default, but at 0 per block without
-            // `FallHurtAmount`.
-            let flag = |k: &str| nbt.and_then(|n| n.get(k)).map(|v| matches!(v, Nbt::Byte(b) if *b != 0));
-            let anvil =
-                matches!(self.state_name(s), "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil");
-            if flag("HurtEntities").unwrap_or(anvil) {
-                let per = match nbt.and_then(|n| n.get("FallHurtAmount")) {
-                    Some(Nbt::Float(f)) => *f,
-                    _ => 0.0,
-                };
-                let max = nbt.and_then(|n| crate::nbtio::int(n, "FallHurtMax")).unwrap_or(40) as i32;
-                e.hurt = Some((per, max));
+            e.uuid = crate::nbtio::uuid(n.get("UUID")).unwrap_or(e.uuid);
+            self.read_sim_entity(&mut e, n);
+            if let EntKind::Tnt(fuse) = e.kind {
+                e.sent_fuse = fuse;
             }
-            e.drop_item = flag("DropItem").unwrap_or(true);
-            e.cancel_drop = flag("CancelDrop").unwrap_or(false);
-        } else {
-            e.power = nbt.and_then(|n| crate::nbtio::float(n, "explosion_power")).map_or(4.0, |p| p.clamp(0.0, 128.0));
-            let tnt = self.default_state("minecraft:tnt");
-            let block = nbt.and_then(|n| n.get("block_state")).and_then(|b| self.states.state_of(&self.data, b));
-            e.block = block.filter(|&s| s != tnt);
-            e.owner = nbt.and_then(|n| crate::nbtio::uuid(n.get("owner"))).and_then(|u| self.ent_of_uuid(u));
         }
-        e.fall = match nbt.and_then(|n| n.get("fall_distance")) {
-            Some(Nbt::Double(d)) => *d,
-            _ => 0.0,
-        };
-        match kind {
-            EntKind::Tnt(_) => self.add_entity_packet(&e, "minecraft:tnt", 0),
-            EntKind::Falling(s) => self.add_entity_packet(&e, "minecraft:falling_block", s as i32),
-        }
-        if let EntKind::Tnt(fuse) = kind {
-            let _ = self.send(Event::Entity(EntityEvent::Data { id, values: e.tnt_data(fuse) }));
-        }
+        self.sim_show(&mut e);
         self.bs.entities.list.push(e);
         Some(id)
+    }
+
+    /// Fields of a primed TNT or a falling block read from `n`, a missing one at its default, like
+    /// the game's load (`/summon`, a chunk, `/data`); its UUID and its position stay.
+    fn read_sim_entity(&mut self, e: &mut SimEntity, n: &Nbt) {
+        use crate::nbtio::int;
+        self.load_portal_cooldown(e.id, n);
+        e.vel = crate::nbtio::motion(n.get("Motion")).unwrap_or_default();
+        e.rot = crate::nbtio::entity_rot(n);
+        (e.fire, e.on_ground, e.fall, e.common) = crate::drops::read_common(n);
+        e.kept = Kept::read(n);
+        match e.kind {
+            EntKind::Falling(_) => {
+                let sand = self.default_state("minecraft:sand");
+                // Air is kept as read: such an entity is gone at its first tick.
+                let state = n.get("BlockState").and_then(|b| self.states.state_of(&self.data, b));
+                let s = state.unwrap_or(sand);
+                e.kind = EntKind::Falling(s);
+                e.time = int(n, "Time").unwrap_or(0) as i32;
+                // Falling-block flags: the anvil hurts by default, but at 0 per block without
+                // `FallHurtAmount`.
+                let flag = |k: &str| int(n, k).map(|v| v != 0);
+                let anvil = matches!(
+                    self.state_name(s),
+                    "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil"
+                );
+                let per = crate::nbtio::float(n, "FallHurtAmount").unwrap_or(0.0);
+                let max = int(n, "FallHurtMax").unwrap_or(40) as i32;
+                e.hurt = flag("HurtEntities").unwrap_or(anvil).then_some((per, max));
+                e.drop_item = flag("DropItem").unwrap_or(true);
+                e.cancel_drop = flag("CancelDrop").unwrap_or(false);
+                e.block_data = n.get("TileEntityData").filter(|d| matches!(d, Nbt::Compound(_))).cloned().map(Box::new);
+            }
+            EntKind::Tnt(_) => {
+                e.kind = EntKind::Tnt(int(n, "fuse").map_or(80, |f| i32::from(f as i16)));
+                e.power = crate::nbtio::float(n, "explosion_power").map_or(4.0, |p| p.clamp(0.0, 128.0));
+                let tnt = self.default_state("minecraft:tnt");
+                let block = n.get("block_state").and_then(|b| self.states.state_of(&self.data, b));
+                e.block = block.filter(|&s| s != tnt);
+                e.owner = crate::nbtio::uuid(n.get("owner"));
+            }
+        }
+    }
+
+    /// The falling block or TNT of slot `i` read back from the compound of a `/data` change: the
+    /// values that changed are sent (the fuse and the shown block of a TNT included).
+    pub(crate) fn sim_entity_modified(&mut self, i: usize, n: &Nbt) {
+        use rc_proto_v777::entity::Meta;
+        let was = self.bs.entities.list[i].clone();
+        let mut e = was.clone();
+        if e.own_tick.is_on() {
+            let before = self.sim_entity_nbt(&was);
+            e.own_tick.note(|c| c.rewritten(&before, n));
+        }
+        e.body = self.bs.entities.list[i].body.take();
+        self.read_sim_entity(&mut e, n);
+        e.pos = crate::nbtio::entity_pos(n);
+        e.old = e.pos;
+        e.track.needs_sync = true;
+        let mut values = e.kept.data_changes(&was.kept);
+        if e.shared_flags() != was.shared_flags() {
+            values.insert(0, (0, Meta::Byte(e.shared_flags())));
+        }
+        if let (EntKind::Tnt(fuse), EntKind::Tnt(before)) = (e.kind, was.kind) {
+            if fuse != before {
+                values.push((8, Meta::Int(fuse)));
+                e.sent_fuse = fuse;
+            }
+            if e.block != was.block {
+                let shown = e.block.unwrap_or_else(|| self.default_state("minecraft:tnt"));
+                values.push((9, Meta::State(shown as i32)));
+            }
+        }
+        let (id, held) = (e.id, e.observers);
+        self.bs.entities.list[i] = e;
+        if !values.is_empty() {
+            self.tell_holders(held, Event::Entity(EntityEvent::Data { id, values }));
+        }
     }
 
     pub(crate) fn entity_box(e: &SimEntity) -> Aabb {
@@ -605,6 +709,7 @@ impl Server {
         (b.pos, b.vel, b.on_ground) = (e.pos, e.vel, e.on_ground);
         b.fast_lava = self.fast_lava();
         b.server = true;
+        b.no_gravity = e.kept.no_gravity;
         b
     }
 
@@ -621,20 +726,32 @@ impl Server {
         self.walk_alone(crate::walk::bit(crate::walk::Fam::Sim), Self::sim_track, Self::sim_post);
     }
 
-    /// Official server tracking, before the walk: TNT every 10 ticks, the falling block every
-    /// 20, frozen ones included; the client simulates the rest with the same physics.
+    /// Official server tracking, before the walk: who sees each, then the falling block every 20
+    /// ticks (the client simulates the rest with the same physics), and the primed TNT on every
+    /// tick its fuse burns, sent with it. In full when their last move hit something.
     pub(crate) fn sim_track(&mut self) {
-        for i in 0..self.bs.entities.list.len() {
-            let e = &mut self.bs.entities.list[i];
-            if e.removed {
+        use crate::mobs::track::Exact;
+        let mut list = std::mem::take(&mut self.bs.entities.list);
+        for e in list.iter_mut().filter(|e| !e.removed) {
+            self.sim_show(e);
+            let burnt = matches!(e.kind, EntKind::Tnt(fuse) if fuse != std::mem::replace(&mut e.sent_fuse, fuse));
+            e.track.needs_sync |= burnt;
+            let hit = e.body.as_ref().is_some_and(|b| b.horizontal_collision || b.vertical_collision);
+            let exact = if hit { Exact::Hit } else { Exact::Never };
+            let interval = if matches!(e.kind, EntKind::Tnt(_)) { 10 } else { 20 };
+            if !e.observers.any() {
+                e.track.unseen(e.pos, e.vel, e.on_ground, interval);
                 continue;
             }
-            let interval = if matches!(e.kind, EntKind::Tnt(_)) { 10 } else { 20 };
-            let (id, pos, vel, on_ground) = (e.id, e.pos, e.vel, e.on_ground);
-            let mut t = std::mem::take(&mut e.track);
-            self.track_object(&mut t, id, pos, vel, on_ground, interval);
-            self.bs.entities.list[i].track = t;
+            self.to_audience(crate::lan::Audience::of(e.observers), || {
+                self.track_turned(&mut e.track, e.id, e.pos, e.vel, e.on_ground, interval, e.rot, exact);
+                if burnt {
+                    let values = vec![(8, rc_proto_v777::entity::Meta::Int(e.sent_fuse))];
+                    let _ = self.send(Event::Entity(EntityEvent::Data { id: e.id, values }));
+                }
+            });
         }
+        self.bs.entities.list = list;
     }
 
     /// Falling block or TNT of slot `i`, at its rank in the entity walk (§ 1.2, step 11b).
@@ -647,18 +764,60 @@ impl Server {
         if meet != crate::walk::Meet::Tick {
             return;
         }
+        self.bs.entities.list[i].common.count_down();
         // Copy ticked, the slot keeps the old state meanwhile (its physics body moves with the
         // copy: no allocation).
         let body = self.bs.entities.list[i].body.take();
         let mut e = self.bs.entities.list[i].clone();
+        self.bs.entities.list[i].own_tick = OwnTick::DURING;
         e.body = body;
         e.old = e.pos;
         match e.kind {
             EntKind::Falling(s) => self.tick_falling(&mut e, s),
             EntKind::Tnt(fuse) => self.tick_tnt(&mut e, fuse),
         }
+        self.sim_take_commanded(&mut e);
         if let Some(slot) = self.bs.entities.list.get_mut(i) {
+            // Killed by a command during its own tick.
+            e.removed |= slot.removed;
             *slot = e;
+        }
+    }
+
+    /// Slot of `e` while its own tick works on the copy `e`.
+    fn sim_own_slot(&mut self, e: &SimEntity) -> Option<&mut SimEntity> {
+        self.bs.entities.list.iter_mut().find(|s| s.id == e.id && s.own_tick.is_on())
+    }
+
+    /// Before a part of the tick of `e` that may earn an advancement, whose reward function runs at
+    /// once: its commands find `e` as it is now, gone if it is spent.
+    fn sim_show_to_commands(&mut self, e: &SimEntity) {
+        // Without a function, nothing runs a command there.
+        if self.cmd.functions.is_empty() {
+            return;
+        }
+        if let Some(slot) = self.sim_own_slot(e) {
+            (slot.pos, slot.old, slot.vel, slot.on_ground) = (e.pos, e.old, e.vel, e.on_ground);
+            (slot.kind, slot.time, slot.fall) = (e.kind, e.time, e.fall);
+            slot.removed |= e.removed;
+        }
+    }
+
+    /// What commands changed of `e` in its slot since its tick began goes on with `e`.
+    fn sim_take_commanded(&mut self, e: &mut SimEntity) {
+        let Some(mut c) = self.sim_own_slot(e).and_then(|s| s.own_tick.take()) else { return };
+        if let Some(kept) = c.kept.take() {
+            e.kept = kept;
+        }
+        if let Some(at) = c.place {
+            (e.pos, e.old, e.vel, e.rot, e.on_ground) = (at.pos, at.pos, at.vel, at.rot, at.on_ground);
+        }
+        if !c.data.is_empty() {
+            let n = c.over(self.sim_entity_nbt(e));
+            self.read_sim_entity(e, &n);
+            e.pos = crate::nbtio::entity_pos(&n);
+            e.old = e.pos;
+            e.track.needs_sync = true;
         }
     }
 
@@ -667,9 +826,11 @@ impl Server {
         if !self.bs.entities.list.iter().any(|e| e.removed) {
             return;
         }
-        let gone: Vec<i32> = self.bs.entities.list.iter().filter(|e| e.removed).map(|e| e.id).collect();
-        let _ = self.send(Event::Entity(EntityEvent::Remove(gone)));
-        self.bs.entities.list.retain(|e| !e.removed);
+        let gone: Vec<SimEntity> = self.bs.entities.list.extract_if(.., |e| e.removed).collect();
+        for e in gone.iter().filter(|e| !e.went_through_portal) {
+            self.entity_scores_removed(e.uuid);
+        }
+        self.tell_gone(&gone.iter().map(|e| (e.id, e.observers)).collect::<Vec<_>>());
     }
 
     fn tick_falling(&mut self, e: &mut SimEntity, s: u32) {
@@ -678,20 +839,29 @@ impl Server {
             return;
         }
         e.time += 1;
-        let from = e.pos;
+        let mut from = e.pos;
         let mut b = self.body_of(e);
         // The movement meets the solid entities it collides with (a shulker, a still happy ghast).
         b.fall_move(&self.world_for_room(Self::room_for_object(e.id, e.pos)), &self.phys);
         let (mv, below, support) = (b.moved, b.below(&self.phys, &self.world(), 0.2), b.support());
-        let stepped_on = b.stepped_on;
+        let (stepped_on, bounced) = (b.stepped_on, std::mem::take(&mut b.bounced));
         Self::put_body(e, b);
         // Fall distance, during the move as in the game (the falling block never
         // updates its "in water" state: the fall counts in water too, except when reset
         // by the ray cast of a move of one block or more). On
         // landing: damage from the anvil or the dripstone, anvil wear.
         if self.fall_step(&mut e.fall, from, mv, false, e.on_ground) {
+            self.sim_show_to_commands(e);
             self.falling_fall_on(e);
-            self.landing_effects(e.pos, below, support, Src::Other);
+            let fell_to = e.pos;
+            self.sim_take_commanded(e);
+            if e.pos != fell_to {
+                from = e.pos; // moved by a command: nothing is swept on the way
+            }
+            self.landing_effects(e.pos, below, support, Src::Other, e.kept.silent);
+        }
+        if bounced {
+            self.bounced_off(e.pos, support, self.get(below), true, Src::Other);
         }
         if e.on_ground {
             e.fall = 0.0;
@@ -760,7 +930,8 @@ impl Server {
                         if self.set_block(p, st, flag::ALL) {
                             self.send_block(p);
                             e.removed = true;
-                            self.on_land(p, st, cur);
+                            self.on_land(p, st, cur, e.kept.silent);
+                            self.falling_gives_block_data(e, p);
                         } else if drops {
                             e.removed = true;
                             self.falling_broken(e, orig, p);
@@ -777,7 +948,22 @@ impl Server {
                 }
             }
         }
-        e.vel = [e.vel[0] * 0.98, e.vel[1] * 0.98, e.vel[2] * 0.98];
+        // Single-precision drag, like the one the client foresees.
+        e.vel = e.vel.map(|v| v * f64::from(0.98f32));
+    }
+
+    /// The data the falling block `e` carried go to the block entity it became at `p`, over what
+    /// that one has.
+    fn falling_gives_block_data(&mut self, e: &mut SimEntity, p: P) {
+        if let Some(data) = e.block_data.take()
+            && let Nbt::Compound(fields) = *data
+            && let Some(mut be) = self.data_of_block(p)
+        {
+            for (key, value) in fields {
+                crate::nbtio::set(&mut be, &key, value);
+            }
+            self.set_block_data(p, be);
+        }
     }
 
     /// Fall distance of a non-living entity after a move `mv` starting from `from`
@@ -793,7 +979,7 @@ impl Server {
         in_water: bool,
         on_ground: bool,
     ) -> bool {
-        if *fall != 0.0 && self.move_resets_fall(from, mv) {
+        if *fall != 0.0 && self.move_resets_fall(from, mv, |_| false) {
             *fall = 0.0;
         }
         if !in_water && mv[1] < 0.0 {
@@ -804,110 +990,23 @@ impl Server {
 
     /// A move `mv` from `from` of at least one block crosses, within its first 8 blocks, water or
     /// a block that cancels falls: the fall distance restarts from zero (any entity's move, before
-    /// its landing is worked out). Shorter moves never test.
-    pub(crate) fn move_resets_fall(&self, from: [f64; 3], mv: [f64; 3]) -> bool {
-        let len2 = mv[0] * mv[0] + mv[1] * mv[1] + mv[2] * mv[2];
-        if len2 < 1.0 {
-            return false;
-        }
-        let len = len2.sqrt();
-        let k = len.min(8.0) / len;
-        let to = [from[0] + mv[0] * k, from[1] + mv[1] * k, from[2] + mv[2] * k];
-        self.fall_ray_resets(from, to)
-    }
-
-    /// Does the segment cross water or a block of the tag `fall_damage_resetting` (climbables,
-    /// sweet berry bush, cobweb)? (`clip` in "fall reset" mode, fluid: water.)
-    fn fall_ray_resets(&self, from: [f64; 3], to: [f64; 3]) -> bool {
-        let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-        let mut cell = from.map(|v| v.floor() as i32);
-        let step = d.map(|v| {
-            if v > 0.0 {
-                1
-            } else if v < 0.0 {
-                -1
-            } else {
-                0
-            }
-        });
-        let delta: [f64; 3] = std::array::from_fn(|i| if step[i] == 0 { f64::MAX } else { 1.0 / d[i].abs() });
-        let mut tmax: [f64; 3] = std::array::from_fn(|i| match step[i] {
-            1 => (f64::from(cell[i]) + 1.0 - from[i]) * delta[i],
-            -1 => (from[i] - f64::from(cell[i])) * delta[i],
-            _ => f64::MAX,
-        });
-        for _ in 0..64 {
-            if self.fall_reset_cell(cell, from, d) {
-                return true;
-            }
-            let a = if tmax[0] < tmax[1] {
-                if tmax[0] < tmax[2] { 0 } else { 2 }
-            } else if tmax[1] < tmax[2] {
-                1
-            } else {
-                2
-            };
-            if tmax[a] > 1.0 {
-                return false;
-            }
-            cell[a] += step[a];
-            tmax[a] += delta[a];
-        }
-        false
-    }
-
-    /// Does the segment `from + t·d` (t in [0, 1]) touch the cell's reset shape?
-    /// Tag block: full cube; water (also inside a water-filled block): box of the height of the
-    /// fluid (1 under water).
-    fn fall_reset_cell(&self, cell: P, from: [f64; 3], d: [f64; 3]) -> bool {
-        let st = self.get(cell);
-        if self.view().is_air(st) {
-            return false;
-        }
-        let mut height = 0.0f64;
-        if self.phys.climbable(st) || matches!(self.state_name(st), "minecraft:sweet_berry_bush" | "minecraft:cobweb") {
-            height = 1.0;
-        }
-        let f = self.fluid_of(st);
-        if f.kind == 1 {
-            let h = if self.fluid_at(above(cell)).kind == 1 { 1.0 } else { f64::from(f.own_height()) };
-            height = height.max(h);
-        }
-        if height <= 0.0 {
-            return false;
-        }
-        let c = cell.map(f64::from);
-        let (lo, hi) = ([c[0], c[1], c[2]], [c[0] + 1.0, c[1] + height, c[2] + 1.0]);
-        let (mut t0, mut t1) = (0.0f64, 1.0f64);
-        for i in 0..3 {
-            if d[i].abs() < 1.0e-12 {
-                if from[i] < lo[i] || from[i] > hi[i] {
-                    return false;
-                }
-            } else {
-                let (a, b) = ((lo[i] - from[i]) / d[i], (hi[i] - from[i]) / d[i]);
-                t0 = t0.max(a.min(b));
-                t1 = t1.min(a.max(b));
-                if t0 > t1 {
-                    return false;
-                }
-            }
-        }
-        true
+    /// its landing is worked out). Shorter moves never test. `also`: other states that do it.
+    pub(crate) fn move_resets_fall(&self, from: [f64; 3], mv: [f64; 3], also: impl Fn(u32) -> bool) -> bool {
+        rc_physics::move_resets_fall(&self.world(), &self.phys, from, mv, also)
     }
 
     /// Rest of the fall-damage check on landing of a non-living entity after a fall:
     /// effects of the block hit (farmland draws a random roll before testing the entity
     /// type, honey plays its slide), then the `hit_ground` game event (state of the main
     /// carrier block, otherwise of the block hit).
-    pub(crate) fn landing_effects(&mut self, pos: [f64; 3], below: P, support: Option<P>, src: Src) {
+    pub(crate) fn landing_effects(&mut self, pos: [f64; 3], below: P, support: Option<P>, src: Src, silent: bool) {
         let on = self.get(below);
         match self.state_name(on) {
             "minecraft:farmland" => {
                 let _ = self.bs.rng.next_float();
             }
-            // "Neutral" category (non-living entity).
-            "minecraft:honey_block" => self.play_sound("minecraft:block.honey_block.slide", 6, pos, 1.0, 1.0),
+            // "Neutral" category (non-living entity); a silent one plays nothing.
+            "minecraft:honey_block" if !silent => self.play_sound("minecraft:block.honey_block.slide", 6, pos, 1.0, 1.0),
             _ => {}
         }
         let st = support.map_or(on, |p| self.get(p));
@@ -924,7 +1023,7 @@ impl Server {
         };
         let on = self.get(below);
         // Distance passed on by the block hit (the damage factor is ignored here).
-        let Some((fall, ..)) = self.fall_rule(on, e.fall, false) else { return };
+        let rc_physics::FallRule::Damage(fall, ..) = self.phys.fall_rule(on, e.fall, false) else { return };
         let Some((per, max)) = e.hurt else { return };
         let n = (fall - 1.0).ceil() as i32;
         if n < 0 {
@@ -988,13 +1087,18 @@ impl Server {
     }
 
     /// Falling block broken on arrival: sound of the anvil, of the
-    /// dripstone, or breaking of suspicious sand and gravel.
+    /// dripstone (not when it is silent), or breaking of suspicious sand and gravel.
     fn falling_broken(&mut self, e: &SimEntity, s: u32, p: P) {
         let name = self.state_name(s).to_owned();
+        let sound = |s: &mut Server, event: i32| {
+            if !e.kept.silent {
+                s.level_event(event, p, 0);
+            }
+        };
         match name.as_str() {
-            "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil" => self.level_event(1029, p, 0),
-            "minecraft:pointed_dripstone" => self.level_event(1045, p, 0),
-            "minecraft:sulfur_spike" => self.level_event(1052, p, 0),
+            "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil" => sound(self, 1029),
+            "minecraft:pointed_dripstone" => sound(self, 1045),
+            "minecraft:sulfur_spike" => sound(self, 1052),
             "minecraft:suspicious_sand" | "minecraft:suspicious_gravel" => {
                 let b = Self::entity_box(e);
                 let c = [(b.min[0] + b.max[0]) / 2.0, (b.min[1] + b.max[1]) / 2.0, (b.min[2] + b.max[2]) / 2.0];
@@ -1020,9 +1124,11 @@ impl Server {
             || v.replaceable(s)
     }
 
-    fn on_land(&mut self, p: P, s: u32, replaced: u32) {
+    fn on_land(&mut self, p: P, s: u32, replaced: u32, silent: bool) {
         // Anvil placed: landing sound.
-        if matches!(self.state_name(s), "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil") {
+        if !silent
+            && matches!(self.state_name(s), "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil")
+        {
             self.level_event(1031, p, 0);
         }
         // Block replaced in water, or water touching a face (except through a
@@ -1047,11 +1153,15 @@ impl Server {
         let alive = b.tick_tnt(&self.world_for_room(Self::room_for_object(e.id, e.pos)), &self.phys, &mut fuse);
         let (mv, below, support) = (b.moved, b.below(&self.phys, &self.world(), 0.2), b.support());
         let (stepped_on, honey_slides) = (b.stepped_on, b.honey_slides);
+        let bounced = std::mem::take(&mut b.bounced);
         Self::put_body(e, b);
         e.kind = EntKind::Tnt(fuse);
         // Fall distance and landing (inside the movement, so before the explosion).
         if self.fall_step(&mut e.fall, from, mv, wet, e.on_ground) {
-            self.landing_effects(e.pos, below, support, Src::Other);
+            self.landing_effects(e.pos, below, support, Src::Other, e.kept.silent);
+        }
+        if bounced {
+            self.bounced_off(e.pos, support, self.get(below), false, Src::Other);
         }
         if e.on_ground {
             e.fall = 0.0;
@@ -1061,9 +1171,8 @@ impl Server {
             if let Some(under) = stepped_on {
                 self.object_step_on(under, e.pos, || Src::Other);
             }
-            // Simulated objects do not carry the `Silent` flag: always heard.
             for _ in 0..honey_slides {
-                self.object_honey_slide_effects(e.id, e.pos, false);
+                self.object_honey_slide_effects(e.id, e.pos, e.kept.silent);
             }
             self.sim_contacts(e, from);
             // Portals touched by this movement, handled on the next tick.
@@ -1077,10 +1186,21 @@ impl Server {
                 // `explode` event emitted by the primed TNT (non-living entity), then
                 // the common explosion: damage, knockback, loot, packet (particles and sound).
                 self.game_event_src("minecraft:explode", c, Some(crate::mobs::recent::vibration::Src::Other), None);
-                let owner = self.tnt_owner_still_present(e.owner);
+                // Local network: primed by another player of this world, it explodes with them
+                // installed, like a projectile of theirs (its owner is "the player").
+                let walk_player = self.installed_seat();
+                let seat = self.other_owner_seat_here(e.owner);
+                if let Some(seat) = seat {
+                    self.switch_installed_player(seat);
+                }
+                self.sim_show_to_commands(e);
+                let owner = self.living_owner(e.owner);
                 self.blast_direct_next(owner, e.id, |s| s.sim_entity_nbt(e)); // L10-COMBAT
                 // In water: state at the end of the previous tick, like the game.
                 self.tnt_explode(e.id, c, e.power, owner, wet, e.used_portal);
+                if seat.is_some() {
+                    self.switch_installed_player(walk_player);
+                }
             }
         }
     }
@@ -1114,15 +1234,19 @@ impl Server {
             return;
         }
         let (id, pos, tnt, on_ground) = (e.id, e.pos, matches!(e.kind, EntKind::Tnt(_)), e.on_ground);
+        let silent = e.kept.silent;
         if let Some(under) = b.stepped_on {
             self.object_step_on(under, pos, || Src::Other);
         }
         if tnt {
             for _ in 0..b.honey_slides {
-                self.object_honey_slide_effects(id, pos, false);
+                self.object_honey_slide_effects(id, pos, silent);
             }
         }
         self.contact_triggers(from, pos, FALLING_SIZE / 2.0, FALLING_SIZE, on_ground, Src::Other);
+        if !tnt {
+            self.falling_block_crushes_frogspawn();
+        }
     }
 
     /// G5-F02e: plates and tripwire right after the movement from `from` (before the portal,
@@ -1131,37 +1255,37 @@ impl Server {
         self.contact.ticking_sim = Some((e.id, Self::entity_box(e)));
         self.contact_triggers(from, e.pos, FALLING_SIZE / 2.0, FALLING_SIZE, e.on_ground, Src::Other);
         self.contact.ticking_sim = None;
+        if matches!(e.kind, EntKind::Falling(_)) {
+            self.falling_block_crushes_frogspawn();
+        }
     }
 
     /// Primed TNT and falling blocks to write into the entity chunks, with the fields the game
     /// saves (common part, then fuse, block and power of the TNT, or state, duration and flags of
     /// the falling block). Never saved before: lost on reload.
     pub(crate) fn sim_entities_into_chunks(&self, by_chunk: &mut std::collections::BTreeMap<(i32, i32), Vec<Nbt>>) {
-        for e in self.bs.entities.list.iter().filter(|e| !e.removed) {
+        for e in self.bs.entities.list.iter().filter(|e| !e.removed && !self.rides.carried(e.id)) {
             let c = ((e.pos[0].floor() as i32) >> 4, (e.pos[2].floor() as i32) >> 4);
-            by_chunk.entry(c).or_default().push(self.sim_entity_nbt(e));
+            by_chunk.entry(c).or_default().push(self.with_passengers(e.id, self.sim_entity_nbt(e)));
         }
     }
 
     /// Saved compound of a primed TNT or a falling block.
     pub(crate) fn sim_entity_nbt(&self, e: &SimEntity) -> Nbt {
-        let dbl = |v: [f64; 3]| Nbt::List(v.iter().map(|&x| Nbt::Double(x)).collect());
         let flag = |b: bool| Nbt::Byte(i8::from(b));
-        let id = if matches!(e.kind, EntKind::Tnt(_)) { "minecraft:tnt" } else { "minecraft:falling_block" };
-        let cooldown = self.portal_cooldown(e.id);
-        let mut f: Vec<(String, Nbt)> = vec![
-            ("id".into(), Nbt::String(id.into())),
-            ("Pos".into(), dbl(e.pos)),
-            ("Motion".into(), dbl(e.vel)),
-            ("Rotation".into(), Nbt::List(vec![Nbt::Float(0.0), Nbt::Float(0.0)])),
-            ("fall_distance".into(), Nbt::Double(e.fall)),
-            ("Fire".into(), Nbt::Short(0)),
-            ("Air".into(), Nbt::Short(300)),
-            ("OnGround".into(), flag(e.on_ground)),
-            ("Invulnerable".into(), flag(false)),
-            ("PortalCooldown".into(), Nbt::Int(cooldown)),
-            ("UUID".into(), Nbt::IntArray(vec![0x5332_0001, 0, 0, e.id])),
-        ];
+        let mut f: Vec<(String, Nbt)> = vec![("id".into(), Nbt::String(e.type_name().into()))];
+        let part = crate::drops::Part {
+            pos: e.pos,
+            vel: e.vel,
+            rot: e.rot,
+            fall: e.fall,
+            fire: e.fire,
+            on_ground: e.on_ground,
+            common: e.common,
+            cooldown: self.portal_cooldown(e.id),
+            uuid: e.uuid,
+        };
+        crate::drops::write_common(&mut f, part, &e.kept);
         match e.kind {
             EntKind::Tnt(fuse) => {
                 f.push(("fuse".into(), Nbt::Short(fuse as i16)));
@@ -1171,7 +1295,7 @@ impl Server {
                 if e.power != 4.0 {
                     f.push(("explosion_power".into(), Nbt::Float(e.power)));
                 }
-                if let Some(u) = e.owner.and_then(|o| self.ent_uuid_of(o)) {
+                if let Some(u) = e.owner {
                     f.push(("owner".into(), crate::nbtio::uuid_nbt(u)));
                 }
             }
@@ -1183,6 +1307,9 @@ impl Server {
                 f.push(("HurtEntities".into(), flag(e.hurt.is_some())));
                 f.push(("FallHurtAmount".into(), Nbt::Float(per)));
                 f.push(("FallHurtMax".into(), Nbt::Int(max)));
+                if let Some(d) = &e.block_data {
+                    f.push(("TileEntityData".into(), (**d).clone()));
+                }
                 f.push(("CancelDrop".into(), flag(e.cancel_drop)));
             }
         }
@@ -1196,17 +1323,6 @@ impl Server {
             let r = self.bs.rng.next_int_bound(80 / 4) + 80 / 8;
             self.spawn_tnt(p, r, owner);
         }
-    }
-
-    /// The owner of a primed TNT as the game reads it when the TNT explodes: a mob that has
-    /// left the world (a creeper discards itself right after its own blast) no longer answers,
-    /// so the TNT it chained explodes without an author.
-    pub(super) fn tnt_owner_still_present(&self, owner: Option<crate::mobs::mob::Ent>) -> Option<crate::mobs::mob::Ent> {
-        use crate::mobs::mob::Ent;
-        owner.filter(|&o| match o {
-            Ent::Player => true,
-            Ent::Mob(id) => self.mob_ref(id).is_some_and(|m| !m.removed),
-        })
     }
 
     /// Blast of an explosion on non-living entities:
@@ -1225,8 +1341,7 @@ impl Server {
         direct_wet: bool,
         blocklike: bool,
     ) {
-        let by_mob = matches!(by, Some(crate::mobs::mob::Ent::Mob(_)));
-        self.objects_blast(center, radius, exclude, blocklike, Some((ty, by_mob)), 1.0);
+        self.objects_blast(center, radius, exclude, blocklike, Some((ty, by)), 1.0);
         // Paintings, frames, armor stands, cushions.
         self.deco_explosion(center, radius, ty, by, direct_wet, blocklike);
     }
@@ -1237,7 +1352,7 @@ impl Server {
     }
 
     /// Blast on primed TNT, falling blocks, items on the ground (`blocklike`) and orbs: damage
-    /// of `hurt` (type, author is a mob) if any, knockback × `mult`. The objects in reach are
+    /// of `hurt` (type, author) if any, knockback × `mult`. The objects in reach are
     /// gathered once with their slot and weighed together (`RUSTCRAFT_OPT_BLAST_OBJECTS_ONE_PASS`):
     /// only velocities and the items' and orbs' health change on the way, never a block nor a
     /// position, so every part can be worked out before the first push.
@@ -1247,7 +1362,7 @@ impl Server {
         radius: f32,
         exclude: Option<i32>,
         blocklike: bool,
-        hurt: Option<(&str, bool)>,
+        hurt: Option<(&str, Option<Ent>)>,
         mult: f64,
     ) {
         if !crate::mobs::visible_part::VisiblePartPaths::current().objects_one_pass {
@@ -1263,22 +1378,25 @@ impl Server {
             let kb = o.dir.map(|v| v * kp);
             match o.slot {
                 BlastObjectSlot::Sim(i) => {
+                    let hurt = hurt.is_some() && self.blast_may_hurt_object(self.bs.entities.list[i].uuid);
                     let e = &mut self.bs.entities.list[i];
                     e.vel = [e.vel[0] + kb[0], e.vel[1] + kb[1], e.vel[2] + kb[2]];
                     e.track.needs_sync = true;
                     // The falling block registers a hit (velocity returned right away); the TNT does not.
-                    e.track.sync_velocity |= !matches!(e.kind, EntKind::Tnt(_)) && hurt.is_some();
+                    e.track.sync_velocity |= !matches!(e.kind, EntKind::Tnt(_)) && hurt;
                 }
                 BlastObjectSlot::Item(k) => {
                     let damage = blast_damage(o.dist, exposure, double);
-                    let hit = hurt.is_some_and(|(ty, by_mob)| self.item_hurt_at(k, ty, damage, by_mob));
+                    let hurt = hurt.filter(|_| self.blast_may_hurt_object(self.life.drops[k].uuid));
+                    let hit = hurt.is_some_and(|(ty, by)| self.item_hurt_at(k, ty, damage, by));
                     if let Some(d) = self.life.drops.get_mut(k).filter(|d| !d.is_removed()) {
                         d.push_sync(kb, hit);
                     }
                 }
                 BlastObjectSlot::Orb(k) => {
                     let damage = blast_damage(o.dist, exposure, double);
-                    let hit = hurt.is_some_and(|(ty, _)| self.orb_hurt_at(k, ty, damage));
+                    let hurt = hurt.filter(|_| self.blast_may_hurt_object(self.life.orbs[k].uuid));
+                    let hit = hurt.is_some_and(|(ty, by)| self.orb_hurt_at(k, ty, damage, by));
                     if let Some(orb) = self.life.orbs.get_mut(k).filter(|orb| !orb.is_removed()) {
                         orb.push_sync(kb, hit);
                     }
@@ -1329,7 +1447,7 @@ impl Server {
         radius: f32,
         exclude: Option<i32>,
         blocklike: bool,
-        hurt: Option<(&str, bool)>,
+        hurt: Option<(&str, Option<Ent>)>,
         mult: f64,
     ) {
         let double = f64::from(radius * 2.0);
@@ -1361,43 +1479,46 @@ impl Server {
             };
             let kp = (1.0 - dist) * exposure * mult;
             let kb = dir.map(|v| v * kp);
+            let hurt = hurt.is_some() && self.blast_may_hurt_object(e.uuid);
             let e = &mut self.bs.entities.list[i];
             e.vel = [e.vel[0] + kb[0], e.vel[1] + kb[1], e.vel[2] + kb[2]];
             e.track.needs_sync = true;
             // The falling block registers a hit (velocity returned right away); the TNT does not.
-            e.track.sync_velocity |= !tnt && hurt.is_some();
+            e.track.sync_velocity |= !tnt && hurt;
         }
         // Only the item on the ground escapes the blast when neither the rule nor the explosion touch
         // the blocks; the falling block and the orb always take it.
-        let items: Vec<(i32, [f64; 3])> = if blocklike {
-            self.life.drops.iter().filter(|d| !d.is_removed()).map(|d| (d.id, d.pos)).collect()
+        let items: Vec<(i32, u128, [f64; 3])> = if blocklike {
+            self.life.drops.iter().filter(|d| !d.is_removed()).map(|d| (d.id, d.uuid, d.pos)).collect()
         } else {
             Vec::new()
         };
-        for (id, pos) in items {
+        for (id, uuid, pos) in items {
             let h = 0.125;
             let b = Aabb { min: [pos[0] - h, pos[1], pos[2] - h], max: [pos[0] + h, pos[1] + 0.25, pos[2] + h] };
             let Some((dist, dir, exposure)) = blast(self, pos, [pos[0], pos[1] + f64::from(0.2125f32), pos[2]], &b)
             else {
                 continue;
             };
-            let hit = hurt.is_some_and(|(ty, by_mob)| self.item_hurt(id, ty, damage(dist, exposure), by_mob));
+            let hurt = hurt.filter(|_| self.blast_may_hurt_object(uuid));
+            let hit = hurt.is_some_and(|(ty, by)| self.item_hurt(id, ty, damage(dist, exposure), by));
             let kp = (1.0 - dist) * exposure * mult;
             let kb = dir.map(|v| v * kp);
             if let Some(d) = self.life.drops.iter_mut().find(|d| d.id == id && !d.is_removed()) {
                 d.push_sync(kb, hit);
             }
         }
-        let orbs: Vec<(i32, [f64; 3])> =
-            self.life.orbs.iter().filter(|o| !o.is_removed()).map(|o| (o.id, o.pos)).collect();
-        for (id, pos) in orbs {
+        let orbs: Vec<(i32, u128, [f64; 3])> =
+            self.life.orbs.iter().filter(|o| !o.is_removed()).map(|o| (o.id, o.uuid, o.pos)).collect();
+        for (id, uuid, pos) in orbs {
             let h = 0.25;
             let b = Aabb { min: [pos[0] - h, pos[1], pos[2] - h], max: [pos[0] + h, pos[1] + 0.5, pos[2] + h] };
             let Some((dist, dir, exposure)) = blast(self, pos, [pos[0], pos[1] + f64::from(0.425f32), pos[2]], &b)
             else {
                 continue;
             };
-            let hit = hurt.is_some_and(|(ty, _)| self.orb_hurt(id, ty, damage(dist, exposure)));
+            let hurt = hurt.filter(|_| self.blast_may_hurt_object(uuid));
+            let hit = hurt.is_some_and(|(ty, by)| self.orb_hurt(id, ty, damage(dist, exposure), by));
             let kp = (1.0 - dist) * exposure * mult;
             let kb = dir.map(|v| v * kp);
             if let Some(o) = self.life.orbs.iter_mut().find(|o| o.id == id && !o.is_removed()) {
@@ -1448,8 +1569,8 @@ impl Server {
         self.entities_in(b, living, None, true)
     }
 
-    /// Non-spectator entities whose box touches `b`: player, mobs, armor stands and mannequins,
-    /// and, unless `living`, falling blocks, TNT, items on the ground, orbs, projectiles, effect
+    /// Non-spectator entities whose box touches `b`: the players of this world, mobs, armor stands
+    /// and mannequins, and, unless `living`, falling blocks, TNT, items on the ground, orbs, projectiles, effect
     /// clouds, llama spit, minecarts and boats. `except`: mob left out; `triggers`: without those
     /// that ignore trigger blocks (bats, marker armor stands); the decorations a trigger block
     /// feels (armor stands, mannequins, and unless `living` the hung or laid ones) count then.
@@ -1460,9 +1581,13 @@ impl Server {
             max: [pos[0] + w / 2.0, pos[1] + h, pos[2] + w / 2.0],
         };
         let mut n = 0;
-        if self.game_mode != 3 && self.ent_bbox(crate::mobs::mob::Ent::Player).is_some_and(|pb| hit(&pb)) {
+        if self.game_mode != 3
+            && self.player_stands_here()
+            && self.ent_bbox(crate::mobs::mob::Ent::Player).is_some_and(|pb| hit(&pb))
+        {
             n += 1;
         }
+        n += self.other_players_in(b).len();
         n += self
             .mobs
             .list
@@ -1514,31 +1639,15 @@ impl Server {
                 .filter(|p| !p.removed && tp.is_none_or(|t| t.0 != p.id) && hit(&p.bbox()))
                 .count();
             n += usize::from(tp.is_some_and(|t| hit(&t.1)));
+            // Bobbers (the one being ticked, out of its slot, is counted just above).
+            n += self.proj.hooks.iter().flatten().filter(|h| !h.p.removed && hit(&h.p.bbox())).count();
             n += self.proj.clouds.iter().filter(|c| hit(&c.bbox())).count();
-            n += self.mobs.mounts.spits.iter().filter(|s| hit(&around(s.pos, 0.25, 0.25))).count();
+            n += self.mobs.end.crystals.iter().filter(|c| !c.removed && hit(&c.bbox())).count();
             // G5-F06: minecarts and boats, the one being ticked included.
             n += self.carts.list.iter().flatten().filter(|c| !c.removed && hit(&c.bbox())).count();
             n += usize::from(self.carts.ticking.is_some_and(|(p, kind)| hit(&crate::minecart::bbox_of(kind, p))));
         }
         n
-    }
-
-    /// Plates under the player after an accepted movement (feet from `from` to the position).
-    pub(crate) fn player_touch_blocks(&mut self, from: [f64; 3]) {
-        let p = [self.pos[0].floor() as i32, self.pos[1].floor() as i32, self.pos[2].floor() as i32];
-        for q in [p, below(p)] {
-            if matches!(self.view().kind(self.get(q)), Kind::Plate { .. } | Kind::WeightedPlate { .. }) {
-                self.plate_entity_inside(q, Src::Living(crate::mobs::mob::Ent::Player));
-            }
-        }
-        let (w, h, _) = self.player_dims();
-        self.tripwire_entity_inside(p, self.game_mode == 3, from, self.pos, w / 2.0, h, false);
-        // G5-F09: big dripleaf under the feet (the full pass over crossed blocks, G5-F02,
-        // calls it for all entities; a second call has no effect).
-        if self.game_mode != 3 && self.view().kind(self.get(p)) == Kind::BigDripleaf {
-            let (g, y) = (self.on_ground, self.pos[1]);
-            self.dripleaf_entity_inside(p, g, y);
-        }
     }
 
     // --- Container inventories. ---
@@ -1558,6 +1667,8 @@ impl Server {
             "furnace" | "blast_furnace" | "smoker" => 3,
             "brewing_stand" => 5,
             "decorated_pot" | "jukebox" => 1,
+            "chiseled_bookshelf" => 6,
+            _ if n.ends_with("_shelf") => 3,
             _ if n.ends_with("shulker_box") || n.ends_with("copper_chest") => 27,
             _ => return None,
         })
@@ -1597,6 +1708,8 @@ impl Server {
             "jukebox" => Cont::Jukebox,
             "decorated_pot" => Cont::Pot,
             "crafter" => Cont::Crafter,
+            "chiseled_bookshelf" => Cont::Bookshelf,
+            n if n.ends_with("_shelf") => Cont::Shelf,
             n if n.ends_with("shulker_box") => Cont::Shulker,
             _ => Cont::Plain,
         }
@@ -1692,6 +1805,18 @@ impl Server {
             self.container_changed(p);
             return;
         }
+        // Chiseled bookshelf: a write of each slot that changed, with its state and event.
+        if kind == Cont::Bookshelf {
+            let before = self.be_get(p).map(|be| crate::containers::read_items(be, 6)).unwrap_or_default();
+            for (i, old) in before.into_iter().enumerate() {
+                let new = stack(i);
+                if new != old {
+                    self.bookshelf_set(p, i, new);
+                }
+            }
+            self.container_changed(p);
+            return;
+        }
         let live = match kind {
             Cont::Furnace if self.life.furnaces.contains_key(&p) => {
                 let input = stack(0);
@@ -1737,7 +1862,12 @@ impl Server {
                 }
             }
         }
-        self.container_changed(p);
+        if kind == Cont::Shelf {
+            // Its own mark: block event, contents sent to the clients.
+            self.shelf_changed(p, Some("minecraft:block_activate"));
+        } else {
+            self.container_changed(p);
+        }
     }
 
     /// The "to save" mark of a block entity: neighbouring comparators reread the signal.
@@ -1782,18 +1912,20 @@ impl Server {
 
     /// Sealed loot drawn the way the game's container read or write draws it (no player).
     /// The drawn stacks are slot writes, so the container is marked changed, except the
-    /// decorated pot and the hopper, whose slot writes never mark it.
-    pub(crate) fn unseal_for_access(&mut self, p: P) {
+    /// decorated pot and the hopper, whose slot writes never mark it. True if it was drawn.
+    pub(crate) fn unseal_for_access(&mut self, p: P) -> bool {
         let (randomizable, quiet) = match self.be_get(p) {
             Some(be) if be.get("LootTable").is_some() => {
                 let id = be.get("id").and_then(Nbt::as_str).unwrap_or("");
                 (crate::loot::be::randomizable(id), matches!(id, "minecraft:decorated_pot" | "minecraft:hopper"))
             }
-            _ => return,
+            _ => return false,
         };
-        if randomizable && self.unpack_loot(p, false) && !quiet {
+        let drawn = randomizable && self.unpack_loot(p, false);
+        if drawn && !quiet {
             self.container_changed(p);
         }
+        drawn
     }
 
     /// Slot `i` of the container at `p` overwritten and nothing else (the game's stack grown
@@ -1931,8 +2063,13 @@ impl Server {
         crate::nbtio::int(it, "count").unwrap_or(1) as i32
     }
 
+    /// Same item and same components, whatever the order these were written in.
     pub(super) fn same_item(a: &Nbt, b: &Nbt) -> bool {
-        a.get("id") == b.get("id") && a.get("components") == b.get("components")
+        a.get("id") == b.get("id")
+            && match (a.get("components"), b.get("components")) {
+                (Some(x), Some(y)) => crate::items::nbt_eq(x, y),
+                (x, y) => x == y,
+            }
     }
 
     /// Maximum stack size of item `it` (`max_stack_size` component included).
@@ -1983,6 +2120,10 @@ impl Server {
                             }
                     })
             }
+            Cont::Bookshelf => {
+                slots[i].is_none() && self.life.items.has_tag("minecraft:bookshelf_books", &item.id)
+            }
+            Cont::Shelf => slots[i].is_none() || count(i) < self.life.items.max_stack(item).min(99),
             Cont::Pot | Cont::Plain => true,
         }
     }
@@ -2009,7 +2150,8 @@ impl Server {
     }
 
     /// Removal rule through a face (the removal test then the through-a-face removal test);
-    /// `into`: receiving hopper (jukebox: it needs an empty slot).
+    /// `into`: receiving hopper (jukebox: it needs an empty slot; chiseled bookshelf: an empty
+    /// slot or room on a pile of the same book).
     fn can_take(&self, kind: Cont, i: usize, it: &Nbt, face: Dir, into: &HopperReceiver) -> bool {
         let id = it.get("id").and_then(Nbt::as_str).unwrap_or("");
         match kind {
@@ -2022,6 +2164,22 @@ impl Server {
                 HopperReceiver::Block(p) => self.slots(*p).iter().any(Option::is_none),
                 HopperReceiver::Cart(c) => c.items.iter().any(Option::is_none),
             },
+            Cont::Bookshelf => {
+                let Some(book) = crate::player::Stack::from_nbt(it) else { return false };
+                let fits = |slot: Option<&crate::player::Stack>| {
+                    slot.is_none_or(|held| {
+                        crate::items::same(held, &book)
+                            && held.count + book.count <= self.life.items.max_stack(held).min(99)
+                    })
+                };
+                match into {
+                    HopperReceiver::Block(p) => {
+                        let read = |x: &Option<Nbt>| x.as_ref().and_then(crate::player::Stack::from_nbt);
+                        self.slots(*p).iter().any(|x| fits(read(x).as_ref()))
+                    }
+                    HopperReceiver::Cart(c) => c.items.iter().any(|x| fits(x.as_ref())),
+                }
+            }
             _ => true,
         }
     }
@@ -2047,7 +2205,8 @@ impl Server {
         }
         let src = self.container_at(a)?;
         self.unseal_all(&src); // S8: sealed loot drawn
-        for q in src {
+        let mut put_back = false;
+        for &q in &src {
             let kind = self.cont_kind(self.get(q));
             let mut slots = self.slots(q);
             for &i in face_slots(kind, slots.len(), Some(Dir::Down)) {
@@ -2063,22 +2222,40 @@ impl Server {
                         crate::nbtio::set(x, "count", Nbt::Int(c));
                     }
                     self.store_slots(q, &slots);
+                    self.other_half_changed(&src, q);
                     return Some(true);
                 }
+                put_back |= kind == Cont::Shelf;
             }
+        }
+        // The game takes the item out before it offers it: a hopper that has no room for what
+        // the shelf holds makes the shelf tell its change again at every try.
+        if put_back {
+            self.container_mark_changed(a);
         }
         Some(false)
     }
 
-    /// Container at the position (half of a double chest: both, left first).
+    /// Container at the position. Double chest: its two halves in slot order, the "right" one
+    /// first (the upper rows of the menu); a half whose neighbour does not match counts alone.
     pub(crate) fn container_at(&self, p: P) -> Option<Vec<P>> {
         let s = self.get(p);
         self.container_size(s)?;
-        if self.view().kind(s) == Kind::Chest && self.view().get(s, PropKey::Type) != Some("single") {
-            let other = self.chest_other_half(s, p)?;
-            return Some(if self.view().get(s, PropKey::Type) == Some("right") { vec![other, p] } else { vec![p, other] });
+        Some(match self.chest_partner(s, p) {
+            Some(other) if self.view().get(s, PropKey::Type) == Some("right") => vec![p, other],
+            Some(other) => vec![other, p],
+            None => vec![p],
+        })
+    }
+
+    /// A transfer that touched the half `touched` of the container `parts` marks the whole of it
+    /// changed: the comparators behind the other half of a double chest reread the 54 slots too.
+    fn other_half_changed(&mut self, parts: &[P], touched: P) {
+        for &q in parts {
+            if q != touched {
+                self.container_changed(q);
+            }
         }
-        Some(vec![p])
     }
 
     /// Inserts one unit of `item` into the container `dest` through
@@ -2101,12 +2278,14 @@ impl Server {
                         crate::nbtio::set(&mut it, "count", Nbt::Int(1));
                         slots[i] = Some(it);
                         self.store_slots(q, &slots);
+                        self.other_half_changed(dest, q);
                         return true;
                     }
                     Some(cur) if Self::same_item(cur, item) && Self::item_count(cur) < max => {
                         let c = Self::item_count(cur) + 1;
                         crate::nbtio::set(cur, "count", Nbt::Int(c));
                         self.store_slots(q, &slots);
+                        self.other_half_changed(dest, q);
                         return true;
                     }
                     _ => {}
@@ -2161,6 +2340,7 @@ impl Server {
             }
             if changed {
                 self.store_slots(q, &slots);
+                self.other_half_changed(dest, q);
             }
         }
         (stack.count > 0).then_some(stack)
@@ -2245,7 +2425,7 @@ impl Server {
             Some(e) => e.1 = status,
             None => {
                 let id = self.add_ticker(p, super::ticks::TickerFamily::ShulkerLid);
-                self.bs.shulkers.insert(p, (id, status, if status == 3 { 1.0 } else { 0.0 }));
+                self.bs.shulkers.insert(p, (id, status, 0.0));
             }
         }
     }
@@ -2257,12 +2437,21 @@ impl Server {
         (own == id).then(|| self.state_name(self.get(p)).ends_with("shulker_box"))
     }
 
+    /// The box at `p` is gone: its lid with it (one put back there starts closed).
+    pub(crate) fn forget_shulker_lid(&mut self, p: P) {
+        if self.bs.shulkers.remove(&p).is_some() {
+            self.bs.lids.retain(|l| l.pos != p);
+        }
+    }
+
     /// Lid tick (step of 0.1 in 32-bit float): at the start and at
-    /// the end of an opening or a closing, neighbouring shapes then neighbours notified.
+    /// the end of an opening or a closing, neighbouring shapes then neighbours notified; an
+    /// opening lid then moves the entities it sweeps.
     pub(crate) fn shulker_tick(&mut self, p: P) {
         let Some(&(id, status, progress)) = self.bs.shulkers.get(&p) else { return };
         let old = progress;
         let (mut status, mut progress) = (status, progress);
+        let opening = status == 1;
         let mut updates = 0;
         match status {
             1 => {
@@ -2287,9 +2476,20 @@ impl Server {
         self.bs.shulkers.insert(p, (id, status, progress));
         let s = self.get(p);
         let b = self.view().block(s);
+        let facing = self.view().facing(s) as u8;
+        if progress != old {
+            self.bs.lids.retain(|l| l.pos != p);
+            if progress > 0.0 {
+                self.bs.lids.push(rc_physics::lid::Lid::new(p, s, facing, progress));
+            }
+        }
         for _ in 0..updates {
             self.update_neighbour_shapes(s, p, flag::ALL, 512);
             self.update_neighbors_at(p, b);
+        }
+        if opening {
+            let (area, d) = rc_physics::lid::opening(p, facing, old, progress);
+            self.shulker_shove(None, &area, d);
         }
     }
 
@@ -2338,6 +2538,9 @@ impl Server {
     /// over the live state merged into the data (`live_block_data`), so cooking is not sent
     /// back to the last save.
     pub(crate) fn reload_live_be(&mut self, p: P) {
+        if self.view().kind(self.get(p)) == Kind::Lectern {
+            self.lectern_reloaded(p);
+        }
         match self.cont_kind(self.get(p)) {
             Cont::Furnace => {
                 self.life.furnaces.remove(&p);
@@ -2360,7 +2563,7 @@ impl Server {
 
     /// Block entity data as the game saves it now: the stored NBT with the live state of a
     /// simulated furnace or brewing stand written over it (their NBT is only rewritten before
-    /// a save, so it is stale in between).
+    /// a save, so it is stale in between), and the fields a sign does not hold yet.
     pub(crate) fn live_block_data(&self, p: P) -> Option<Nbt> {
         let mut n = self.be_get(p)?.clone();
         match self.cont_kind(self.get(p)) {
@@ -2375,6 +2578,9 @@ impl Server {
                 }
             }
             _ => {}
+        }
+        if crate::solo_packets::sign_lacks_fields(&n) {
+            crate::solo_packets::settle_sign(&mut n);
         }
         Some(n)
     }
@@ -2530,6 +2736,7 @@ impl Server {
                     Kind::PotentSulfur => self.potent_sulfur_ticker_sync(p, s), // G6-F09a
                     Kind::Bell => self.bell_ticker_register(p),     // G3-F13
                     Kind::Crafter => self.crafter_ticker_sync(p),
+                    Kind::Lectern => self.lectern_reloaded(p),
                     Kind::Jukebox => {
                         self.jukebox_loaded_from_save(p);
                         self.jukebox_ticker_sync(p, s);
@@ -2570,10 +2777,15 @@ impl Server {
             return false;
         }
         let mut changed = false;
-        if !self.be_item_counts(p).is_empty() {
+        let mut holds = !self.be_item_counts(p).is_empty();
+        // The game's emptiness test draws the loot of a hopper that is itself sealed.
+        if !holds && self.unseal_for_access(p) {
+            holds = !self.be_item_counts(p).is_empty();
+        }
+        if holds {
             changed = self.hopper_eject(p, s);
         }
-        if !self.container_full(&[p], None) {
+        if !holds || !self.container_full(&[p], None) {
             changed |= match item {
                 Some(d) => self.hopper_add_item(p, d),
                 None => self.hopper_suck(p),
@@ -2678,6 +2890,8 @@ impl Server {
             self.crafter_craft(s, p);
             return;
         }
+        // Choosing a slot draws the loot still sealed (traps nobody opened), without a player.
+        self.unseal_for_access(p);
         let slots = self.slots(p);
         // Uniform draw among the non-empty slots (reservoir).
         let mut chosen = None;
@@ -2740,7 +2954,8 @@ impl Server {
 
     fn rail_survives(&self, s: u32, p: P) -> bool {
         let v = self.view();
-        if !v.rigid_up(self.support_state(below(p))) {
+        let holds = |q: P| v.rigid_up(self.support_state(q)) && self.lid_bears(q, Dir::Up);
+        if !holds(below(p)) {
             return false;
         }
         let shape = v.get(s, PropKey::Shape).unwrap_or("");
@@ -2751,7 +2966,7 @@ impl Server {
             "ascending_south" => Some(Dir::South),
             _ => None,
         };
-        up.is_none_or(|d| v.rigid_up(self.support_state(rel(p, d))))
+        up.is_none_or(|d| holds(rel(p, d)))
     }
 
     pub(crate) fn rail_on_place(&mut self, p: P, s: u32, moved: bool) {

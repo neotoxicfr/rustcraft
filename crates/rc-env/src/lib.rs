@@ -3,7 +3,7 @@
 //! Computations in `f32` like the game (colours in raw sRGB, no linearisation).
 
 pub use rc_data::{AmbientMood, AmbientSounds, AudioAttrs, BackgroundMusic, MusicTrack};
-use rc_data::{Ease, EnvEntry, EnvOp, Timeline, VersionData};
+use rc_data::{DimensionType, Ease, EnvEntry, EnvOp, Timeline, WorldTypes};
 
 /// Attribute value: colour (r, g, b, a), or float in [0].
 pub type V = [f32; 4];
@@ -88,9 +88,15 @@ pub enum Attr {
     MusicVolume,
     /// `audio/firefly_bush_sounds`: boolean (0/1), day timeline.
     FireflyBushSounds,
+    /// `gameplay/water_evaporates`: boolean (0/1).
+    WaterEvaporates,
+    /// `gameplay/fast_lava`: boolean (0/1), read without a position.
+    FastLava,
+    /// `gameplay/piglins_zombify`: boolean (0/1), true by default.
+    PiglinsZombify,
 }
 
-pub const ATTRS: usize = 25;
+pub const ATTRS: usize = 28;
 
 impl Attr {
     pub const ALL: [Attr; ATTRS] = [
@@ -119,6 +125,9 @@ impl Attr {
         Attr::SkyLightLevel,
         Attr::MusicVolume,
         Attr::FireflyBushSounds,
+        Attr::WaterEvaporates,
+        Attr::FastLava,
+        Attr::PiglinsZombify,
     ];
 
     fn def(self) -> &'static Def {
@@ -178,6 +187,9 @@ const DEFS: [Def; ATTRS] = [
     Def { name: "gameplay/sky_light_level", kind: Kind::Float, default: float(15.0), min: 0.0, max: 15.0 },
     Def { name: "audio/music_volume", kind: Kind::Float, default: float(1.0), min: 0.0, max: 1.0 },
     Def { name: "audio/firefly_bush_sounds", kind: Kind::Step, default: float(0.0), min: 0.0, max: 1.0 },
+    Def { name: "gameplay/water_evaporates", kind: Kind::Step, default: float(0.0), min: 0.0, max: 1.0 },
+    Def { name: "gameplay/fast_lava", kind: Kind::Step, default: float(0.0), min: 0.0, max: 1.0 },
+    Def { name: "gameplay/piglins_zombify", kind: Kind::Step, default: float(1.0), min: 0.0, max: 1.0 },
 ];
 
 #[inline]
@@ -187,6 +199,35 @@ pub fn lerp(t: f32, a: f32, b: f32) -> f32 {
 
 fn lerp4(t: f32, a: V, b: V) -> V {
     std::array::from_fn(|i| lerp(t, a[i], b[i]))
+}
+
+/// The value at `t` of the way from `a` to `b`.
+pub fn blend(t: f32, a: V, b: V) -> V {
+    lerp4(t, a, b)
+}
+
+/// What the game sets for an attribute, whatever the data packs say.
+#[derive(Debug, Clone, Copy)]
+pub struct Definition {
+    pub kind: Kind,
+    pub default: V,
+    /// Lowest and highest value.
+    pub bounds: (f32, f32),
+    /// Modifiers of the rain and of the thunder.
+    pub weather: Option<[(EnvOp, V); 2]>,
+}
+
+/// Definition of an attribute the client follows, by its name without `minecraft:`.
+pub fn definition(name: &str) -> Option<Definition> {
+    let a = Attr::from_name(name)?;
+    let d = a.def();
+    Some(Definition { kind: d.kind, default: d.default, bounds: (d.min, d.max), weather: weather_mods(a) })
+}
+
+/// Value at `ticks` of a track given by its keys (not empty, sorted by tick); `step`: without
+/// intermediate values; `period` 0: played once.
+pub fn sample_keys(keys: Vec<(u32, V)>, period: u32, step: bool, ease: Ease, ticks: i64) -> V {
+    Track { clock: 0, period, step, op: EnvOp::Override, ease, keys }.sample_scan(ticks)
 }
 
 /// Applies a modifier to value `s` (spec § 1.3).
@@ -635,16 +676,22 @@ fn layer(entries: &[EnvEntry]) -> Vec<Vec<(EnvOp, V)>> {
     out
 }
 
+/// Rain and thunder exist in this world, like the game: a sky, no ceiling, and not the End, told by
+/// the name of the world (several worlds may share a type). Unknown type: only the name decides.
+pub fn has_weather(dt: Option<&DimensionType>, world: &str) -> bool {
+    dt.is_none_or(|t| t.has_skylight && !t.has_ceiling) && world != "minecraft:the_end"
+}
+
 impl Env {
-    /// Layers of dimension `dimension` (type name), biomes in network order.
-    pub fn new(d: &VersionData, dimension: &str, biomes: &[String]) -> Env {
-        let dt = d.dimension_types.iter().find(|t| t.name == dimension);
+    /// Layers of the world `world`, of dimension type `dimension_type`; biomes in network order.
+    pub fn new(d: &WorldTypes, dimension_type: &str, world: &str, biomes: &[String]) -> Env {
+        let dt = d.dimension_types.iter().find(|t| t.name == dimension_type);
         let mut env = Env {
             dim: layer(dt.map_or(&[][..], |t| &t.attributes)),
             biomes: Vec::with_capacity(biomes.len()),
             precipitation: Vec::with_capacity(biomes.len()),
             tracks: vec![Vec::new(); ATTRS],
-            weather_ok: dt.is_some_and(|t| t.has_skylight && !t.has_ceiling && t.skybox != 2),
+            weather_ok: has_weather(dt, world),
             audio_dim: dt.map(|t| t.audio.clone()).unwrap_or_default(),
             ..Default::default()
         };
@@ -685,6 +732,16 @@ impl Env {
         }
     }
 
+    /// Is it raining in this world (rain above 0.2, a world with weather)?
+    pub fn raining(&self) -> bool {
+        self.weather_ok && self.weather.rain > 0.2
+    }
+
+    /// Is there a thunderstorm in this world (thunder above 0.9, a world with weather)?
+    pub fn thundering(&self) -> bool {
+        self.weather_ok && self.weather.thunder() > 0.9
+    }
+
     pub fn has_precipitation(&self, biome: u32) -> bool {
         self.precipitation.get(biome as usize).copied().unwrap_or(true)
     }
@@ -711,12 +768,18 @@ impl Env {
             if let Some(&(b, _)) = weights.iter().max_by(|x, y| x.1.total_cmp(&y.1)) {
                 v = biome(b);
             }
-        } else if let Some((&(b0, w0), rest)) = weights.split_first() {
-            v = biome(b0);
-            let mut total = w0;
-            for &(b, w) in rest {
-                total += w;
-                v = lerp4(w / total, v, biome(b));
+        } else {
+            // A zero weight adds nothing (fraction 0); skipped, so that leading ones never make
+            // 0 / 0. They come from a kernel fraction rounded to 1 in f32 (the game keeps it in
+            // f64, where it stays below 1).
+            let mut positive = weights.iter().filter(|e| e.1 > 0.0);
+            if let Some(&(b0, w0)) = positive.next() {
+                v = biome(b0);
+                let mut total = w0;
+                for &(b, w) in positive {
+                    total += w;
+                    v = lerp4(w / total, v, biome(b));
+                }
             }
         }
         // Timeline clocks: local indices → world clocks.
@@ -790,6 +853,16 @@ impl Env {
         self.eval(a, &[(biome, 1.0)])
     }
 
+    /// Boolean attribute `a` in `biome` from the layers that do not move with time, without the
+    /// clocks [`Env::eval`] may have to create.
+    pub fn rule_in_biome(&self, a: Attr, biome: u32) -> bool {
+        let kind = a.def().kind;
+        let none: &[(EnvOp, V)] = &[];
+        let dimension = self.dim.get(a as usize).map_or(none, |l| l);
+        let own = self.biomes.get(biome as usize).map_or(none, |l| &l[a as usize]);
+        dimension.iter().chain(own).fold(a.def().default, |v, &(op, arg)| apply(kind, op, v, arg))[0] > 0.5
+    }
+
     /// `audio/ambient_sounds` in `biome`: the biome layer replaces the dimension's.
     pub fn ambient_sounds(&self, biome: u32) -> AmbientSounds {
         self.audio_biomes
@@ -828,12 +901,19 @@ impl Env {
 /// Biome weights around a position (spec § 4.1): 6×6×6 kernel on the quarter grid,
 /// accumulated per biome in order of first appearance. `biome_at(qx, qy, qz)`: biome at the quarter.
 pub fn biome_weights(pos: [f64; 3], biome_at: impl Fn(i32, i32, i32) -> u32) -> Vec<(u32, f32)> {
+    let mut out = Vec::new();
+    biome_weights_into(pos, biome_at, &mut out);
+    out
+}
+
+/// [`biome_weights`] written into `out` (emptied first), whose capacity is reused from tick to tick.
+pub fn biome_weights_into(pos: [f64; 3], biome_at: impl Fn(i32, i32, i32) -> u32, out: &mut Vec<(u32, f32)>) {
     let q = pos.map(|p| p / 4.0 - 0.5);
     let i = q.map(|v| v.floor() as i32);
     let f: [f32; 3] = std::array::from_fn(|a| (q[a] - f64::from(i[a])) as f32);
     const K: [f32; 7] = [0.0, 1.0, 4.0, 6.0, 4.0, 1.0, 0.0];
     let w = |k: usize, f: f32| lerp(f, K[k + 1], K[k]);
-    let mut out: Vec<(u32, f32)> = Vec::new();
+    out.clear();
     for z in 0..6 {
         for x in 0..6 {
             for y in 0..6 {
@@ -846,7 +926,6 @@ pub fn biome_weights(pos: [f64; 3], biome_at: impl Fn(i32, i32, i32) -> u32) -> 
             }
         }
     }
-    out
 }
 
 /// Smoothing of attributes read by the camera (spec § 4.3): value of the previous tick and of this
@@ -1169,8 +1248,15 @@ pub struct LightmapInput {
 
 /// 16 × 16 RGBA8 lightmap: column = block level, row = sky level (§ 4.2).
 pub fn lightmap(i: &LightmapInput) -> Vec<u8> {
-    let curve = |l: f32| l / (4.0 - 3.0 * l);
     let mut out = Vec::with_capacity(16 * 16 * 4);
+    lightmap_into(i, &mut out);
+    out
+}
+
+/// [`lightmap`] written into `out` (emptied first), whose capacity is reused from tick to tick.
+pub fn lightmap_into(i: &LightmapInput, out: &mut Vec<u8>) {
+    let curve = |l: f32| l / (4.0 - 3.0 * l);
+    out.clear();
     for sky in 0..16 {
         for block in 0..16 {
             let (b, s) = (block as f32 / 15.0, sky as f32 / 15.0);
@@ -1196,7 +1282,6 @@ pub fn lightmap(i: &LightmapInput) -> Vec<u8> {
             out.push(255);
         }
     }
-    out
 }
 
 /// Flicker of block light (§ 4.3), advanced at each tick.
@@ -1229,6 +1314,11 @@ impl Flicker {
 
 #[cfg(test)]
 mod equiv_tests;
+#[cfg(test)]
+mod server_types_tests;
+
+#[cfg(test)]
+mod world_weather_tests;
 
 #[cfg(test)]
 mod ease_tests;
@@ -1305,6 +1395,25 @@ mod tests {
         let total: f32 = w.iter().map(|e| e.1).sum();
         assert!((total - 4096.0).abs() < 1e-2);
         assert_eq!(w.len(), 2);
+        // Into a list kept from an earlier tick: emptied first, same weights in the same order.
+        let mut kept = vec![(9, 1.0); 5];
+        biome_weights_into([10.3, 64.0, -7.9], |x, _, _| u32::from(x > 2), &mut kept);
+        assert_eq!(kept, w);
+    }
+
+    /// Two biomes weighed 0 first (an x fraction rounded to 1 in f32 empties the first slice)
+    /// blend to a number, the third biome's value.
+    #[test]
+    fn leading_zero_weights_blend_to_a_number() {
+        let w = biome_weights([5.999_999_99, 2.0, 2.0], |x, y, _| match (x, y) {
+            (-2, -2) => 0,
+            (-2, _) => 1,
+            _ => 2,
+        });
+        assert_eq!(w, [(0, 0.0), (1, 0.0), (2, 4096.0)]);
+        let mut env = Env::default();
+        let plain = env.eval(Attr::SkyColor, &[]);
+        assert_eq!(env.eval(Attr::SkyColor, &w), plain);
     }
 
     #[test]
@@ -1312,7 +1421,7 @@ mod tests {
         let Some(d) = rc_testdata::version_data() else { return };
         let biomes: Vec<String> =
             ["plains", "crimson_forest", "pale_garden", "ocean"].iter().map(|b| format!("minecraft:{b}")).collect();
-        let mut env = Env::new(&d, "minecraft:overworld", &biomes);
+        let mut env = Env::new(&d.world_types(), "minecraft:overworld", "minecraft:overworld", &biomes);
         // Plains: inherited from the dimension (cave mood, game music, creative).
         let a = env.ambient_sounds(0);
         assert_eq!(a.loop_sound, None);
@@ -1338,13 +1447,13 @@ mod tests {
         assert_eq!(env.eval_in_biome(Attr::MusicVolume, 0)[0], 1.0);
         assert!(env.background_music(3).underwater.is_some());
         // End: music that replaces.
-        let end = Env::new(&d, "minecraft:the_end", &biomes[..1]);
+        let end = Env::new(&d.world_types(), "minecraft:the_end", "minecraft:the_end", &biomes[..1]);
         let t = end.background_music(0).default.expect("End music");
         assert_eq!((t.sound.as_str(), t.min_delay, t.replace), ("minecraft:music.end", 6000, true));
         // Borrowed reads (`RUSTCRAFT_OPT_SOUNDIDS`): same values as the copies, biome layer,
         // dimension layer and biome outside the list included.
         for dim in ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"] {
-            let e = Env::new(&d, dim, &biomes);
+            let e = Env::new(&d.world_types(), dim, dim, &biomes);
             for b in 0..6 {
                 assert_eq!(*e.ambient_sounds_ref(b), e.ambient_sounds(b), "{dim} biome {b}");
                 assert_eq!(*e.background_music_ref(b), e.background_music(b), "{dim} biome {b}");
@@ -1362,7 +1471,7 @@ mod tests {
     fn blindness_and_darkness_tighten_the_fog() {
         let Some(d) = rc_testdata::version_data() else { return };
         let biomes = vec!["minecraft:plains".to_owned()];
-        let mut env = Env::new(&d, "minecraft:overworld", &biomes);
+        let mut env = Env::new(&d.world_types(), "minecraft:overworld", "minecraft:overworld", &biomes);
         env.clocks.set_time(0, &[("minecraft:overworld".into(), 6000, 0.0, 1.0)]);
         let mut probe = Probe::default();
         let mut rain = 0.0;
@@ -1408,7 +1517,7 @@ mod tests {
     fn boss_bar_darkens_and_closes_the_fog() {
         let Some(d) = rc_testdata::version_data() else { return };
         let biomes = vec!["minecraft:plains".to_owned()];
-        let mut env = Env::new(&d, "minecraft:overworld", &biomes);
+        let mut env = Env::new(&d.world_types(), "minecraft:overworld", "minecraft:overworld", &biomes);
         env.clocks.set_time(0, &[("minecraft:overworld".into(), 6000, 0.0, 1.0)]);
         let mut probe = Probe::default();
         let mut rain = 0.0;
@@ -1480,7 +1589,7 @@ mod tests {
     fn real_overworld_noon_and_midnight() {
         let Some(d) = rc_testdata::version_data() else { return };
         let biomes = vec!["minecraft:plains".to_owned()];
-        let mut env = Env::new(&d, "minecraft:overworld", &biomes);
+        let mut env = Env::new(&d.world_types(), "minecraft:overworld", "minecraft:overworld", &biomes);
         env.clocks.set_time(0, &[("minecraft:overworld".into(), 6000, 0.0, 1.0)]);
         let w = [(0u32, 4096.0f32)];
         let sky = env.eval(Attr::SkyColor, &w);
@@ -1515,4 +1624,8 @@ fn lightmap_matches_spec_examples() {
     // Sky 15, block 0: white; sky 0, block 0: about 0.093.
     assert_eq!(&m[(15 * 16) * 4..(15 * 16) * 4 + 3], &[255, 255, 255]);
     assert_eq!(m[0], (0.093f32 * 255.0).round() as u8);
+    // Into a buffer kept from an earlier tick: emptied first, same bytes.
+    let mut kept = vec![7u8; 3000];
+    lightmap_into(&i, &mut kept);
+    assert_eq!(kept, m);
 }

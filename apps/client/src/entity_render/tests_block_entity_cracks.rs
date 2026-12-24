@@ -7,6 +7,7 @@ use super::tests_g2f03::{Kit, kit};
 use super::*;
 use crate::block_entities::BlockEntities;
 use crate::crack::{CrackedBlock, ModelFace};
+use crate::pack_shaders::entities::Material;
 
 fn state_of(k: &Kit, block: &str, props: &[(&str, &str)]) -> u32 {
     let b = k.r.source.blocks.iter().find(|b| b.name == format!("minecraft:{block}")).expect(block);
@@ -29,13 +30,15 @@ fn crack_faces(k: &mut Kit, state: u32, mined: bool) -> Vec<ModelFace> {
         cam: [0.5, 65.0, 3.5],
         game_time: 0,
         min_y: -64,
-        light: &|_, _, _| (15, 15),
+        light: &|_, _, _| (7, 12),
         visible: &crate::render::FrameVisibility::everything(),
         items: None,
         render_distance: 12,
         top: 320,
         state: &|_, _, _| 0,
+        viewer: [0.5, 64.0, 3.5],
         scoping: false,
+        scoped_view: false,
         biome_tints: &biome,
         cracked: if mined { &cracked[..] } else { &[] },
     };
@@ -63,6 +66,7 @@ fn block_entity_models_take_the_cracks() {
     assert_eq!(faces.len(), model_faces(&k, &["minecraft:chest#main"]), "every face of the closed chest");
     for f in &faces {
         assert_eq!((f.pos, f.stage, f.translucent), ([0, 64, 0], 6, false));
+        assert_eq!(f.light, (7 * 16) | ((12 * 16) << 8), "light of the model");
         // A closed chest stays inside its block (frame of the cracks: camera origin (0, 0)).
         for c in f.corners {
             let inside = (-1e-3..=1.001).contains(&c.x) && (63.999..=65.001).contains(&c.y) && (-1e-3..=1.001).contains(&c.z);
@@ -74,6 +78,16 @@ fn block_entity_models_take_the_cracks() {
     let banner = state_of(&k, "white_banner", &[("rotation", "0")]);
     let expected = model_faces(&k, &["minecraft:standing_banner#main", "minecraft:standing_banner#flag"]);
     assert_eq!(crack_faces(&mut k, banner, true).len(), expected, "banner");
+    // The colour of the banner is a pattern, that blends: drawn with the solids, or it hides the cracks of the cloth.
+    let drawn: Vec<usize> = (0..PASSES).filter(|pass| !k.r.instances[*pass].is_empty()).collect();
+    assert_eq!(drawn, [PASS_SOLID, PASS_TRANSLUCENT_SOLID], "banner");
+    // The shaders of the packs get all of it, the patterns too.
+    k.r.hand_over(true, false);
+    let (device, queue) = k.gpu.clone();
+    k.r.upload(&device, &queue, &mut crate::render::upload::Uploader::new(&device, false));
+    let materials = k.r.for_packs.as_ref().expect("handed over").materials();
+    assert!(k.r.batches.is_empty() && materials.contains(&Material::Pattern), "banner left to ours: {materials:?}");
+    k.r.hand_over(false, false);
     let bell = state_of(&k, "bell", &[("attachment", "floor"), ("facing", "north")]);
     assert_eq!(crack_faces(&mut k, bell, true).len(), model_faces(&k, &["minecraft:bell#main"]), "bell");
     // The decorated pot takes no crack over its model, like the game.

@@ -1,0 +1,5 @@
+{
+    DataVersion: 3446,
+    Status: "minecraft:heightmaps",
+    below_zero_retrogen: {target_status: "noise", missing_bedrock: [L; 1]}
+}

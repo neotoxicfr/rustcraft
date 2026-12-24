@@ -3,7 +3,7 @@
 use crate::Error;
 use crate::decor::Ctx;
 use crate::decor_blocks::{Dir, State};
-use crate::decor_pred::{IntP, ParseCtx, Provider};
+use crate::decor_pred::{Blockset, IntP, ParseCtx, Provider, get_i32, opt_bool, opt_f64, opt_i32, within};
 use crate::decor_region::add;
 use crate::decor_rng::DecoRng;
 use crate::feature::Geode;
@@ -18,15 +18,19 @@ pub fn parse(j: &Json, c: &mut ParseCtx) -> Result<Geode, Error> {
     let crack = j.get("crack").ok_or_else(|| bad("crack"))?;
     let b = c.b;
     let prov = |k: &str, c: &mut ParseCtx| Provider::parse(blocks.get(k).ok_or_else(|| bad(k))?, c);
-    let tag = |k: &str| -> Result<u16, Error> {
-        let n = blocks.get(k).and_then(Json::as_str).ok_or_else(|| bad(k))?;
-        b.tag(n).ok_or_else(|| Error::Missing(format!("tag {n}")))
+    let block_set = |k: &str| Blockset::parse(blocks.get(k).ok_or_else(|| bad(k))?, b);
+    let layer = |k: &str, d: f64| within(k, opt_f64(layers, k, d), 0.01..=50.0);
+    let chance = |o: &Json, k: &str, d: f64| within(k, opt_f64(o, k, d), 0.0..=1.0);
+    let int_or = |k: &str, d: IntP, min: i32, max: i32| -> Result<IntP, Error> {
+        if j.get(k).is_some() { IntP::field(j, k, min, max) } else { Ok(d) }
     };
-    let f64_or = |o: &Json, k: &str, d: f64| o.get(k).and_then(Json::as_f64).unwrap_or(d);
-    let int_or = |k: &str, d: IntP| -> Result<IntP, Error> { j.get(k).map_or(Ok(d), IntP::parse) };
     let mut inner_placements = Vec::new();
     for s in blocks.get("inner_placements").and_then(Json::as_array).ok_or_else(|| bad("inner_placements"))? {
         inner_placements.push(b.parse_state(s)?);
+    }
+    // The game refuses an empty list when loading (the crystal draw would have no bound).
+    if inner_placements.is_empty() {
+        return Err(bad("inner_placements: empty list"));
     }
     Ok(Geode {
         filling: prov("filling_provider", c)?,
@@ -35,28 +39,25 @@ pub fn parse(j: &Json, c: &mut ParseCtx) -> Result<Geode, Error> {
         middle: prov("middle_layer_provider", c)?,
         outer: prov("outer_layer_provider", c)?,
         inner_placements,
-        cannot_replace: tag("cannot_replace")?,
-        invalid_blocks: tag("invalid_blocks")?,
-        filling_l: f64_or(layers, "filling", 1.7),
-        inner_l: f64_or(layers, "inner_layer", 2.2),
-        middle_l: f64_or(layers, "middle_layer", 3.2),
-        outer_l: f64_or(layers, "outer_layer", 4.2),
-        crack_chance: f64_or(crack, "generate_crack_chance", 1.0),
-        base_crack_size: f64_or(crack, "base_crack_size", 2.0),
-        crack_point_offset: crack.get("crack_point_offset").and_then(Json::as_i32).unwrap_or(2),
-        use_potential: f64_or(j, "use_potential_placements_chance", 0.35),
-        use_alternate: f64_or(j, "use_alternate_layer0_chance", 0.0),
-        require_alternate: j.get("placements_require_layer0_alternate").and_then(Json::as_bool).unwrap_or(true),
-        outer_wall: int_or("outer_wall_distance", IntP::Uniform(4, 5))?,
-        distribution: int_or("distribution_points", IntP::Uniform(3, 4))?,
-        point_offset: int_or("point_offset", IntP::Uniform(1, 2))?,
-        min_gen: j.get("min_gen_offset").and_then(Json::as_i32).unwrap_or(-16),
-        max_gen: j.get("max_gen_offset").and_then(Json::as_i32).unwrap_or(16),
-        noise_multiplier: f64_or(j, "noise_multiplier", 0.05),
-        invalid_threshold: j
-            .get("invalid_blocks_threshold")
-            .and_then(Json::as_i32)
-            .ok_or_else(|| bad("invalid_blocks_threshold"))?,
+        cannot_replace: block_set("cannot_replace")?,
+        invalid_blocks: block_set("invalid_blocks")?,
+        filling_l: layer("filling", 1.7)?,
+        inner_l: layer("inner_layer", 2.2)?,
+        middle_l: layer("middle_layer", 3.2)?,
+        outer_l: layer("outer_layer", 4.2)?,
+        crack_chance: chance(crack, "generate_crack_chance", 1.0)?,
+        base_crack_size: within("base_crack_size", opt_f64(crack, "base_crack_size", 2.0), 0.0..=5.0)?,
+        crack_point_offset: within("crack_point_offset", opt_i32(crack, "crack_point_offset", 2), 0..=10)?,
+        use_potential: chance(j, "use_potential_placements_chance", 0.35)?,
+        use_alternate: chance(j, "use_alternate_layer0_chance", 0.0)?,
+        require_alternate: opt_bool(j, "placements_require_layer0_alternate", true)?,
+        outer_wall: int_or("outer_wall_distance", IntP::Uniform(4, 5), 1, 20)?,
+        distribution: int_or("distribution_points", IntP::Uniform(3, 4), 1, 20)?,
+        point_offset: int_or("point_offset", IntP::Uniform(1, 2), 0, 10)?,
+        min_gen: opt_i32(j, "min_gen_offset", -16)?,
+        max_gen: opt_i32(j, "max_gen_offset", 16)?,
+        noise_multiplier: chance(j, "noise_multiplier", 0.05)?,
+        invalid_threshold: get_i32(j, "invalid_blocks_threshold")?,
     })
 }
 
@@ -72,7 +73,7 @@ pub fn geode_noise(seed: i64) -> NoiseStack {
 
 fn safe_set(cx: &mut Ctx, g: &Geode, p: [i32; 3], s: State) {
     let b = cx.r.b;
-    if !b.in_tag(cx.r.get_p(p), g.cannot_replace) {
+    if !g.cannot_replace.contains(b.block(cx.r.get_p(p))) {
         cx.r.set_p(p, s, 2);
     }
 }
@@ -96,7 +97,7 @@ pub fn place(cx: &mut Ctx, g: &Geode, rng: &mut DecoRng, o: [i32; 3]) -> bool {
         let z = g.outer_wall.sample(rng);
         let p = [o[0] + x, o[1] + y, o[2] + z];
         let s = cx.r.get_p(p);
-        if b.is_air(s) || b.in_tag(s, g.invalid_blocks) {
+        if b.is_air(s) || g.invalid_blocks.contains(b.block(s)) {
             invalid += 1;
             if invalid > g.invalid_threshold {
                 return false;
@@ -127,7 +128,9 @@ pub fn place(cx: &mut Ctx, g: &Geode, rng: &mut DecoRng, o: [i32; 3]) -> bool {
     let mut crystals: Vec<[i32; 3]> = Vec::new();
     let air = b.default_state(b.k.air);
     // Noise bound: a cell whose noise-free sum stays under the crust even with maximal noise
-    // is outside the geode (no draw takes place there); we then avoid evaluating the noise.
+    // is outside the geode (no draw takes place there); we then avoid evaluating the noise
+    // (`RUSTCRAFT_OPT_GEODE_CELLSKIP`; at 0 the noise is evaluated for every cell, as the game does).
+    let cellskip = rc_data::opt_switch!("RUSTCRAFT_OPT_GEODE_CELLSKIP");
     let range = noise.range();
     let bound = f64::from(range.min.abs().max(range.max.abs())) * g.noise_multiplier.abs() * points.len() as f64 + 1e-9;
     // 1/√ terms of the first pass kept for the second (`RUSTCRAFT_OPT_GEODE_REUSE`); row
@@ -162,7 +165,7 @@ pub fn place(cx: &mut Ctx, g: &Geode, rng: &mut DecoRng, o: [i32; 3]) -> bool {
                     }
                     raw += t;
                 }
-                if raw + bound < outer_crust {
+                if cellskip && raw + bound < outer_crust {
                     continue;
                 }
                 let off = f64::from(noise.get(f64::from(x), f64::from(y), f64::from(z))) * g.noise_multiplier;
@@ -231,4 +234,46 @@ pub fn place(cx: &mut Ctx, g: &Geode, rng: &mut DecoRng, o: [i32; 3]) -> bool {
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::decor_blocks::Blocks;
+    use crate::decor_data::DecorData;
+    use crate::decor_pred::ParseCtx;
+
+    /// An empty crystal list is refused at loading, as in the game (it used to load, then panic
+    /// on the crystal draw of the first geode). Game data absent: skipped.
+    #[test]
+    fn empty_inner_placements_are_refused() {
+        let Some(jar) = rc_testdata::need(
+            rc_data::locate("26.3").ok().map(|i| i.client_jar).filter(|p| p.is_file()),
+            "jar client 26.3",
+        ) else {
+            return;
+        };
+        let Some(v) = rc_testdata::version_data() else { return };
+        let data = DecorData::from_jar(&jar).expect("decoration data");
+        let b = Blocks::new(&v, &data).expect("blocks");
+        let biome_index = Default::default();
+        let mut c = ParseCtx { b: &b, data: &data, biome_index: &biome_index, providers: Default::default(), resolving: Vec::new() };
+        let geode = |crystals: &str| {
+            let text = format!(
+                r##"{{"blocks": {{"filling_provider": {{"id": "minecraft:air"}},
+                    "inner_layer_provider": {{"id": "minecraft:amethyst_block"}},
+                    "alternate_inner_layer_provider": {{"id": "minecraft:budding_amethyst"}},
+                    "middle_layer_provider": {{"id": "minecraft:calcite"}},
+                    "outer_layer_provider": {{"id": "minecraft:smooth_basalt"}},
+                    "inner_placements": {crystals},
+                    "cannot_replace": "#minecraft:features_cannot_replace",
+                    "invalid_blocks": "#minecraft:geode_invalid_blocks"}},
+                  "layers": {{}}, "crack": {{}}, "invalid_blocks_threshold": 1}}"##
+            );
+            crate::json::parse(&text).expect("json")
+        };
+        let err = super::parse(&geode("[]"), &mut c).expect_err("empty crystal list");
+        assert!(err.to_string().contains("empty list"), "{err}");
+        let g = super::parse(&geode(r#"["minecraft:amethyst_cluster"]"#), &mut c).expect("one crystal");
+        assert_eq!(g.inner_placements.len(), 1);
+    }
 }

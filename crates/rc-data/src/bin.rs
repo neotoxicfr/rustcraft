@@ -10,7 +10,7 @@ use crate::{Error, Result};
 
 const MAGIC: &[u8; 8] = b"RCDATA\0\0";
 /// To increment at each change of the format or the extractor.
-pub const FORMAT: u32 = 35;
+pub const FORMAT: u32 = 36;
 
 struct W(Vec<u8>);
 
@@ -42,12 +42,18 @@ impl W {
     }
 }
 
-struct R<'a> {
+pub(crate) struct R<'a> {
     b: &'a [u8],
     p: usize,
 }
 
 impl<'a> R<'a> {
+    pub(crate) fn new(b: &'a [u8]) -> Self {
+        Self { b, p: 0 }
+    }
+    pub(crate) fn at_end(&self) -> bool {
+        self.p == self.b.len()
+    }
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
         let s = self.b.get(self.p..self.p + n).ok_or_else(|| Error::Format("truncated cache".into()))?;
         self.p += n;
@@ -56,25 +62,25 @@ impl<'a> R<'a> {
     fn arr<const N: usize>(&mut self) -> Result<[u8; N]> {
         Ok(self.take(N)?.try_into().expect("fixed size"))
     }
-    fn u8(&mut self) -> Result<u8> {
+    pub(crate) fn u8(&mut self) -> Result<u8> {
         Ok(self.take(1)?[0])
     }
     fn u16(&mut self) -> Result<u16> {
         Ok(u16::from_le_bytes(self.arr()?))
     }
-    fn u32(&mut self) -> Result<u32> {
+    pub(crate) fn u32(&mut self) -> Result<u32> {
         Ok(u32::from_le_bytes(self.arr()?))
     }
     fn i32(&mut self) -> Result<i32> {
         Ok(i32::from_le_bytes(self.arr()?))
     }
-    fn f32(&mut self) -> Result<f32> {
+    pub(crate) fn f32(&mut self) -> Result<f32> {
         Ok(f32::from_le_bytes(self.arr()?))
     }
     fn f64(&mut self) -> Result<f64> {
         Ok(f64::from_le_bytes(self.arr()?))
     }
-    fn len(&mut self) -> Result<usize> {
+    pub(crate) fn len(&mut self) -> Result<usize> {
         let n = self.u32()? as usize;
         // Safeguard against a corrupt file: no more elements than remaining bytes.
         if n > self.b.len() - self.p {
@@ -82,7 +88,7 @@ impl<'a> R<'a> {
         }
         Ok(n)
     }
-    fn str(&mut self) -> Result<String> {
+    pub(crate) fn str(&mut self) -> Result<String> {
         let n = self.len()?;
         String::from_utf8(self.take(n)?.to_vec()).map_err(|_| Error::Format("invalid string".into()))
     }
@@ -1007,6 +1013,7 @@ fn dec_misc(b: &[u8]) -> Result<Misc> {
             default_clock: r.str()?,
             ambient_light: r.f32()?,
             audio: dec_audio(&mut r)?,
+            ambient_particles: None,
         });
     }
     let n = r.len()?;
@@ -1041,6 +1048,7 @@ fn dec_misc(b: &[u8]) -> Result<Misc> {
             has_precipitation: false,
             frozen: false,
             audio: Default::default(),
+            ambient_particles: None,
         });
         let b = biomes.last_mut().expect("added above");
         let flags = r.u8()?;

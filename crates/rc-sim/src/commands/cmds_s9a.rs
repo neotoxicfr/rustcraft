@@ -12,6 +12,7 @@ use super::ents::E;
 use super::src::{Fail, Src};
 use super::text::{self, lit};
 use super::{Parsed, R, Seg, args};
+use crate::packs::Pack;
 use crate::server::Server;
 use crate::tr;
 
@@ -42,9 +43,9 @@ impl State {
     /// counting from this instant (a session without any stopwatch command still counts).
     pub(crate) fn read(world: &std::path::Path) -> State {
         let mut state = State::default();
-        let Ok(root) = crate::nbtio::read_dat(&stopwatches_path(world)) else { return state };
+        let root = crate::saved_data::read(&stopwatches_path(world), rc_datafix::SavedData::Stopwatches);
         let now = millis();
-        if let Some(Nbt::Compound(f)) = root.get("data").and_then(|d| d.get("stopwatches")) {
+        if let Some(Nbt::Compound(f)) = root.as_ref().and_then(|r| r.get("data")?.get("stopwatches")) {
             for (k, v) in f {
                 state.stopwatches.insert(k.clone(), (now, v.as_i64().unwrap_or(0)));
             }
@@ -68,7 +69,9 @@ impl Server {
             "datapack" => self.cmd_datapack(s, p, seg),
             "reload" => {
                 self.ok_with(s, |_| tr!("commands.reload.success"));
-                self.s9_reload();
+                if !self.s9_reload() {
+                    self.fail(s, tr!("commands.reload.failure"));
+                }
                 Ok(0)
             }
             "spectate" => self.cmd_spectate(s, p, seg),
@@ -440,16 +443,16 @@ impl Server {
 
     /// `/waypoint modify`: like the game, the entity's waypoint ended for everyone, its icon
     /// changed and saved, then tracked again (connections made with the new icon). A living
-    /// decoration (armor stand, mannequin) is a transmitter like any living entity.
+    /// decoration (armor stand, mannequin) is a transmitter like any living entity. The world is
+    /// the one the command runs in, even for a player standing in another one.
     fn change_waypoint_icon(&mut self, e: E, icon: crate::waypoints::Icon) {
         match e {
-            E::Player => {
-                icon.save_into(&mut self.pdata.root);
-                self.waypoints.retrack(self.player_id, true);
-            }
-            E::OtherPlayer(_) => {
-                let _ = self.on_player(e, |sv| sv.change_waypoint_icon(E::Player, icon));
-                return;
+            E::Player | E::OtherPlayer(_) => {
+                let id = if let E::OtherPlayer(id) = e { id } else { self.player_id };
+                if self.on_player(e, |sv| icon.save_into(&mut sv.pdata.root)).is_none() {
+                    return;
+                }
+                self.waypoints.retrack(id, true);
             }
             E::Mob(id) => {
                 if let Some(m) = self.mobs.get_mut(id) {
@@ -466,19 +469,13 @@ impl Server {
         self.waypoints_sync();
     }
 
-    /// `/waypoint list`: every transmitter of the source's dimension, in tracking order, its
-    /// name coloured by its own icon colour (white without), a click suggesting a teleport there.
+    /// `/waypoint list`: every transmitter of the dimension the command runs in, in tracking
+    /// order, its name coloured by its own icon colour (white without), a click suggesting a
+    /// teleport there.
     fn waypoint_list(&mut self, s: &Src) -> R {
         let dim = s.dim.clone();
-        let ids: Vec<i32> = if self.muted || self.dims.home.is_some() || !self.works_in_host_world() {
-            // Another world than the host's (`execute in`, a guest's own): its transmitters are
-            // its mobs with a range.
-            let mobs = self.mobs.list.iter();
-            mobs.filter(|m| !m.removed && m.attrs.waypoint_transmit_range() > 0.0).map(|m| m.id).collect()
-        } else {
-            self.waypoints_sync();
-            self.waypoints.tracked()
-        };
+        self.waypoints_sync();
+        let ids = self.waypoints.tracked();
         let names: Vec<Component> = ids.into_iter().filter_map(|id| self.waypoint_list_entry(&dim, id)).collect();
         if names.is_empty() {
             self.ok_with(s, |_| tr!("commands.waypoint.list.empty", dim));
@@ -524,22 +521,15 @@ impl Server {
 
     // ---- ride -------------------------------------------------------------------------------
 
-    /// Vehicle of an entity (mob mounts, F04).
+    /// Vehicle of an entity.
     pub(crate) fn vehicle_of(&self, e: E) -> Option<E> {
-        match e {
-            E::Player => self.mobs.mounts.riding.vehicle.map(E::Mob).or_else(|| self.pcart.vehicle.map(E::Other)),
-            E::OtherPlayer(id) => {
-                let c = self.other_player(id)?;
-                c.ride.vehicle.map(E::Mob).or_else(|| c.pcart.vehicle.map(E::Other))
-            }
-            E::Mob(i) => self.mobs.get(i).and_then(|m| m.mount.vehicle).map(|v| self.vehicle_e(v)),
-            _ => None,
-        }
-    }
-
-    /// G5-F06: vehicle designated by its identifier (mob or minecart).
-    pub(crate) fn vehicle_e(&self, id: i32) -> E {
-        if self.cart_ref(id).is_some() { E::Other(id) } else { E::Mob(id) }
+        let vehicle = match e {
+            E::Player => self.player_seat_or_vehicle(),
+            E::OtherPlayer(id) => self.other_player(id).and_then(|c| c.vehicle_id()),
+            E::Mob(i) => self.mobs.get(i).and_then(|m| m.mount.vehicle),
+            E::Item(i) | E::Orb(i) | E::Other(i) => self.rides.vehicle_of(i),
+        };
+        vehicle.map(|v| self.command_entity(v))
     }
 
     fn cmd_ride(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
@@ -552,12 +542,12 @@ impl Server {
             match (target, v) {
                 // G5-F06: minecart.
                 // A player gets off with it installed, as when it gets off in play.
-                (E::Player | E::OtherPlayer(_), E::Other(_)) => {
+                (E::Player | E::OtherPlayer(_), E::Other(cid)) if self.cart_ref(cid).is_some() => {
                     let _ = self.on_player(target, Server::player_stop_riding_cart);
                 }
-                (E::Mob(r), E::Other(cid)) => self.cart_dismount_mob(cid, r),
+                (E::Mob(r), E::Other(cid)) if self.cart_ref(cid).is_some() => self.cart_dismount_mob(cid, r),
                 (E::Player | E::OtherPlayer(_), _) => {
-                    let _ = self.on_player(target, Server::player_stop_riding);
+                    let _ = self.on_player(target, Server::player_leave_any_vehicle);
                 }
                 (E::Mob(r), E::Mob(vid)) => {
                     if let (Some(ri), Some(vi)) = (self.mob_index(r), self.mob_index(vid))
@@ -569,7 +559,7 @@ impl Server {
                         self.mobs.list.put(vi, veh);
                     }
                 }
-                _ => {}
+                _ => self.ent_dismounts(target),
             }
             self.ok_with(s, |sv| tr!("commands.ride.dismount.success", sv.ent_display(target), sv.ent_display(v)));
             return Ok(1);
@@ -605,21 +595,36 @@ impl Server {
         };
         let mounted = match (target, vehicle) {
             // G5-F06: minecart, forced mount.
-            (_, E::Other(cid)) if self.cart_ref(cid).is_some() => match target {
-                // Another player mounts with it installed, as when it mounts in play.
-                E::OtherPlayer(_) => self.on_player(target, |sv| sv.cart_ride_forced(cid, E::Player)) == Some(true),
-                _ => self.cart_ride_forced(cid, target),
-            },
-            // Forced mount: mobs and minecarts serve as vehicles here.
-            (E::Player | E::OtherPlayer(_), E::Mob(vid)) => self.on_player(target, |sv| sv.player_rides_mob(vid)) == Some(true),
+            (E::Player | E::OtherPlayer(_) | E::Mob(_), E::Other(cid)) if self.cart_ref(cid).is_some() => {
+                match target {
+                    // Another player mounts with it installed, as when it mounts in play.
+                    E::OtherPlayer(_) => self.on_player(target, |sv| sv.rides_cart(cid, E::Player)) == Some(true),
+                    _ => self.rides_cart(cid, target),
+                }
+            }
+            (E::Player | E::OtherPlayer(_), E::Mob(vid)) => {
+                self.on_player(target, |sv| sv.player_rides_mob(vid)) == Some(true)
+            }
             (E::Mob(r), E::Mob(vid)) => self.mob_rides_mob(r, vid),
-            _ => false,
+            _ => self.mount_any(target, vehicle),
         };
         if !mounted {
             return Err(generic(self));
         }
         self.ok_with(s, |sv| tr!("commands.ride.mount.success", sv.ent_display(target), sv.ent_display(vehicle)));
         Ok(1)
+    }
+
+    /// Forced mount of the installed player or a mob on minecart or boat `cid`, with its game event:
+    /// a player put back on its saved vehicle takes the same seat without one.
+    fn rides_cart(&mut self, cid: i32, target: E) -> bool {
+        use crate::mobs::mob::Ent;
+        let mounted = self.cart_ride_forced(cid, target);
+        if mounted && let Some(at) = self.cart_ref(cid).map(|c| c.pos) {
+            let rider = if let E::Mob(id) = target { Ent::Mob(id) } else { Ent::Player };
+            self.game_event_at("minecraft:entity_mount", at, Some(rider));
+        }
+        mounted
     }
 
     /// Forced mount of the installed player on mob `vid`: false when that mob is not here. Like
@@ -629,14 +634,18 @@ impl Server {
         let Some(mut veh) = self.mobs.list.take(vi) else { return false };
         self.mobs.mounts.riding.vehicle = Some(veh.id);
         self.player_stands_up_to_ride();
-        self.prog.ride_started = true; // W8c: `started_riding`
+        self.tell_players_aboard(veh.id, None);
         let me = self.player_passenger();
+        let first = veh.mount.passengers.is_empty();
         crate::mobs::mob::add_player_passenger(&mut veh.mount.passengers, me);
+        crate::mobs::recent::happy_ghast::on_passenger_added(self, &mut veh, first);
         let rank = veh.mount.passengers.iter().position(|p| *p == me).unwrap_or(0);
         let seat = self.seat_of(&veh, rank, None);
-        self.mobs.mounts.riding.last_good = veh.pos();
+        self.mobs.mounts.riding.start_from(veh.pos());
+        self.player_faces_like_mount(&veh);
         self.teleport_to(seat);
         self.last_good = seat;
+        self.game_event_at("minecraft:entity_mount", veh.pos(), Some(crate::mobs::mob::Ent::Player));
         self.send_passengers(&mut veh);
         self.mobs.list.put(vi, veh);
         true
@@ -656,6 +665,7 @@ impl Server {
             None => false,
         };
         if ok {
+            self.mob_mount_event(r, &veh);
             self.send_passengers(&mut veh);
         }
         self.mobs.list.put(vi, veh);
@@ -665,13 +675,14 @@ impl Server {
     // ---- spectate ---------------------------------------------------------------------------
 
     fn cmd_spectate(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
-        let player = match p.arg(seg, "player") {
-            Some(t) => self.arg_entity(s, &t, true)?,
-            None => self.source_player(s)?,
-        };
+        // The target is looked up first: with neither found, the error is about the target.
         let target = match p.arg(seg, "target") {
             Some(t) => Some(self.arg_entity(s, &t, false)?),
             None => None,
+        };
+        let player = match p.arg(seg, "player") {
+            Some(t) => self.arg_entity(s, &t, true)?,
+            None => self.source_player(s)?,
         };
         if target == Some(player) {
             return Err(Fail(tr!("commands.spectate.self")));
@@ -727,7 +738,8 @@ impl Server {
             Vec::new()
         };
         let count = if teams { groups.len() } else { targets.len() };
-        let mut rng = crate::rng::Rng::from_time();
+        // A generator of its own, of the kind the game creates for each command.
+        let mut rng = crate::mobs::jrand::JRand::from_time(0x5350_5244);
         let mut pos: Vec<[f64; 2]> =
             (0..count).map(|_| [x0 + rng.next_double() * (x1 - x0), z0 + rng.next_double() * (z1 - z0)]).collect();
         let dist = |a: [f64; 2], b: [f64; 2]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
@@ -792,7 +804,7 @@ impl Server {
                 pos.len(),
                 c[0].clone(),
                 c[1].clone(),
-                format!("{min_dist:.2}")
+                text::f2(min_dist)
             )));
         }
         let mut avg = 0.0;
@@ -821,15 +833,21 @@ impl Server {
             let y = self.spread_y(q, max_height);
             let rot = self.ent_rot(*e);
             if e.is_player() {
-                // The game's teleport of a spread player brings a spectator's camera back first.
+                // The game's teleport of a spread player gets a sleeper up (it keeps the look it
+                // had lying), then brings a spectator's camera back.
+                let _ = self.on_player(*e, |sv| sv.in_players_world(|sv| sv.stop_sleep_in_bed(true, true)));
                 self.reset_camera_of(*e);
                 let _ = self.on_player(*e, Server::player_remove_vehicle); // No longer a passenger
             }
-            self.ent_teleport(*e, [q[0].floor() + 0.5, f64::from(y), q[1].floor() + 0.5], Some(rot));
+            self.teleport_ends_trades(*e);
+            let to = [q[0].floor() + 0.5, f64::from(y), q[1].floor() + 0.5];
+            self.ent_move(*e, to, Some(rot), Some([false; 3]));
             let closest =
                 pos.iter().enumerate().filter(|(j, _)| *j != idx).map(|(_, o)| dist(q, *o)).fold(f64::MAX, f64::min);
             avg += closest;
         }
+        // Like the game, the average is taken over the targets, not the positions: several
+        // targets sharing a single position (one team) average `f64::MAX` twice, "Infinity".
         let avg = if targets.len() < 2 { 0.0 } else { avg / targets.len() as f64 };
         let kind = if teams { "teams" } else { "entities" };
         self.ok(
@@ -839,7 +857,7 @@ impl Server {
                 pos.len(),
                 c[0].clone(),
                 c[1].clone(),
-                format!("{avg:.2}")
+                text::f2(avg)
             ),
         );
         Ok(pos.len() as i32)
@@ -968,13 +986,23 @@ impl Server {
         if changed == 0 {
             return Err(Fail(tr!("commands.fillbiome.no_changes")));
         }
-        for p2 in touched {
-            if self.sent.contains(&p2)
-                && let Some(Some(c)) = self.chunks.get(&p2)
-            {
-                let packet = self.chunk_packet(c);
-                let _ = self.send(Event::Chunk(Box::new(packet)));
-            }
+        // The game sends each player the new biomes (`chunks_biomes`) of the changed chunks it
+        // follows, in one packet.
+        let holders: Vec<crate::lan::Audience> = touched.iter().map(|&p2| self.holders_of_chunk(p2)).collect();
+        let nobody = crate::lan::Audience { host: false, guests: 0 };
+        for player in holders.iter().fold(nobody, |all, &h| all.or(h)).each() {
+            let biomes: Vec<(i32, i32, Vec<rc_world::Container>)> = touched
+                .iter()
+                .zip(&holders)
+                .filter(|(_, h)| h.and(player) == player)
+                .filter_map(|(p2, _)| match self.chunks.get(p2) {
+                    Some(Some(c)) => Some((p2.0, p2.1, c.sections.iter().map(|sec| sec.biomes.clone()).collect())),
+                    _ => None,
+                })
+                .collect();
+            self.to_audience(player, || {
+                let _ = self.send(Event::ChunkBiomes(biomes));
+            });
         }
         self.ok_with(s, |_| tr!("commands.fillbiome.success.count", changed, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]));
         Ok(changed)
@@ -982,14 +1010,34 @@ impl Server {
 
     // ---- datapack ---------------------------------------------------------------------------
 
-    /// Available packs (`packs.rs`): built-in ones read at opening, world folder re-read.
-    fn datapack_repo(&self) -> Vec<crate::packs::Pack> {
-        crate::packs::with_world(&self.cmd.builtin_packs, &self.world)
+    /// Known packs not chosen that the world's features allow, sorted by id.
+    pub(super) fn packs_to_enable(&self) -> Vec<&Pack> {
+        let known = &self.cmd.packs;
+        let allowed = |p: &Pack| p.features.iter().all(|f| self.features.contains(f));
+        known.available.iter().filter(|p| !known.selected.contains(&p.id) && allowed(p)).collect()
     }
 
-    /// Chosen packs, in order (level.dat, rewritten at opening and at each reload).
-    fn datapack_enabled(&self) -> Vec<String> {
-        crate::packs::config_of(self.level.root.get("Data")).0
+    /// The known pack `id` names, that `/datapack` may enable (`enabling`), or disable or place
+    /// another one next to: the game refuses both on the same grounds, so a pack never goes
+    /// before or after a feature pack.
+    fn known_pack(&self, id: &str, enabling: bool) -> Result<Pack, Fail> {
+        let known = &self.cmd.packs;
+        let Some(pack) = known.get(id) else { return Err(Fail(tr!("commands.datapack.unknown", id.to_owned()))) };
+        let refused = |key: &str| Err(Fail(tr!(key, id.to_owned())));
+        match (enabling, known.selected.iter().any(|x| x == id)) {
+            (true, true) => return refused("commands.datapack.enable.failed"),
+            (false, false) => return refused("commands.datapack.disable.failed"),
+            _ => {}
+        }
+        if !enabling && !pack.features.is_empty() && pack.source == crate::packs::Source::Feature {
+            return refused("commands.datapack.disable.failed.feature");
+        }
+        let missing: Vec<&str> =
+            pack.features.iter().filter(|f| !self.features.contains(f)).map(String::as_str).collect();
+        if !missing.is_empty() {
+            return Err(Fail(tr!("commands.datapack.enable.failed.no_flags", id.to_owned(), missing.join(", "))));
+        }
+        Ok(pack.clone())
     }
 
     fn pack_link(&self, p: &crate::packs::Pack, enabled: bool) -> Component {
@@ -1006,20 +1054,19 @@ impl Server {
 
     fn cmd_datapack(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
         let w: Vec<&str> = seg.path.iter().map(String::as_str).collect();
-        let repo = self.datapack_repo();
-        let mut enabled = self.datapack_enabled();
-        let features = self.features.clone();
-        let feat_ok = |e: &crate::packs::Pack| e.features.iter().all(|f| features.contains(f));
+        let name = |arg: &str| {
+            let text: Vec<char> = p.arg(seg, arg).unwrap_or_default().chars().collect();
+            rc_commands::reader::Reader::new(&text, 0).read_string().unwrap_or_default()
+        };
         match w.get(1).copied() {
             Some("list") => {
                 let which = w.get(2).copied();
+                self.cmd.packs.refresh(&self.world, self.cmd.pack_rules.links());
                 let mut total = 0;
                 if which != Some("available") {
-                    let sel: Vec<Component> = enabled
-                        .iter()
-                        .filter_map(|id| repo.iter().find(|r| r.id == *id))
-                        .map(|r| self.pack_link(r, true))
-                        .collect();
+                    let known = &self.cmd.packs;
+                    let chosen = known.selected.iter().filter_map(|id| known.get(id));
+                    let sel: Vec<Component> = chosen.map(|r| self.pack_link(r, true)).collect();
                     if sel.is_empty() {
                         self.ok_with(s, |_| tr!("commands.datapack.list.enabled.none"));
                     } else {
@@ -1029,11 +1076,8 @@ impl Server {
                     }
                 }
                 if which != Some("enabled") {
-                    let av: Vec<Component> = repo
-                        .iter()
-                        .filter(|r| !enabled.contains(&r.id) && feat_ok(r))
-                        .map(|r| self.pack_link(r, false))
-                        .collect();
+                    let av: Vec<Component> =
+                        self.packs_to_enable().into_iter().map(|r| self.pack_link(r, false)).collect();
                     if av.is_empty() {
                         self.ok_with(s, |_| tr!("commands.datapack.list.available.none"));
                     } else {
@@ -1046,35 +1090,19 @@ impl Server {
             }
             Some("enable") | Some("disable") => {
                 let en = w[1] == "enable";
-                let id = p.arg(seg, "name").unwrap_or_default();
-                let id = id.trim_matches('"').to_owned();
-                let Some(entry) = repo.iter().find(|r| r.id == id).cloned() else {
-                    return Err(Fail(tr!("commands.datapack.unknown", id)));
-                };
-                let is_on = enabled.contains(&id);
-                if en && is_on {
-                    return Err(Fail(tr!("commands.datapack.enable.failed", id)));
-                }
-                if !en && !is_on {
-                    return Err(Fail(tr!("commands.datapack.disable.failed", id)));
-                }
-                if !en && !entry.features.is_empty() && entry.source == crate::packs::Source::Feature {
-                    return Err(Fail(tr!("commands.datapack.disable.failed.feature", id)));
-                }
-                if !feat_ok(&entry) {
-                    return Err(Fail(tr!("commands.datapack.enable.failed.no_flags", id, entry.features.join(", "))));
-                }
+                let id = name("name");
+                let entry = self.known_pack(&id, en)?;
+                let mut enabled = self.cmd.packs.selected.clone();
                 if en {
                     match (w.get(3).copied(), p.arg(seg, "existing")) {
                         (Some("first"), _) => enabled.insert(0, id.clone()),
-                        (Some("before"), Some(x)) | (Some("after"), Some(x)) => {
-                            let x = x.trim_matches('"').to_owned();
-                            let Some(i) = enabled.iter().position(|e| *e == x) else {
-                                return Err(Fail(tr!("commands.datapack.unknown", x)));
-                            };
-                            let at = if w[3] == "before" { i } else { i + 1 };
-                            enabled.insert(at, id.clone());
+                        (Some(place @ ("before" | "after")), Some(_)) => {
+                            let next_to = self.known_pack(&name("existing"), false)?;
+                            let i = enabled.iter().position(|e| *e == next_to.id).unwrap_or(0);
+                            enabled.insert(if place == "before" { i } else { i + 1 }, id.clone());
                         }
+                        // Without a place the base pack goes back to the bottom of the stack.
+                        (None, _) if entry.source == crate::packs::Source::BuiltIn => enabled.insert(0, id.clone()),
                         _ => enabled.push(id.clone()),
                     }
                     self.ok_with(s, |sv| tr!("commands.datapack.modify.enable", sv.pack_link(&entry, true)));
@@ -1082,7 +1110,10 @@ impl Server {
                     enabled.retain(|e| *e != id);
                     self.ok_with(s, |sv| tr!("commands.datapack.modify.disable", sv.pack_link(&entry, true)));
                 }
-                self.reload_packs(&repo, &enabled);
+                // Announced before the reload, like the game; a failed reload says so after.
+                if !self.reload_packs(&enabled) {
+                    self.fail(s, tr!("commands.reload.failure"));
+                }
                 Ok(enabled.len() as i32)
             }
             _ => {
@@ -1090,8 +1121,7 @@ impl Server {
                 // checked (argument of the command).
                 let desc = p.arg(seg, "description").unwrap_or_default();
                 let desc = self.arg_component(s, &desc, None)?;
-                let id = p.arg(seg, "id").unwrap_or_default();
-                let id = id.trim_matches('"').to_owned();
+                let id = name("id");
                 let valid = !id.is_empty()
                     && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-.".contains(c))
                     && id != "."
@@ -1102,8 +1132,7 @@ impl Server {
                 if !path_part_portable(&id) {
                     return Err(Fail(tr!("commands.datapack.create.invalid_full_name", id)));
                 }
-                let full = format!("file/{id}");
-                if repo.iter().any(|r| r.id == full) || self.world.join("datapacks").join(&id).exists() {
+                if self.world.join("datapacks").join(&id).exists() {
                     return Err(Fail(tr!("commands.datapack.create.already_exists", id)));
                 }
                 let dir = self.world.join("datapacks").join(&id);
@@ -1124,39 +1153,67 @@ impl Server {
     }
 
     /// `/reload`: chosen packs, plus the packs that appeared since and are not disabled.
-    pub(crate) fn s9_reload(&mut self) {
-        let repo = self.datapack_repo();
-        let (mut enabled, disabled, _) = crate::packs::config_of(self.level.root.get("Data"));
-        for p in &repo {
+    /// `false`: the reload failed and nothing changed (`reload_packs`).
+    pub(crate) fn s9_reload(&mut self) -> bool {
+        let disabled = crate::packs::config_of(self.level.root.get("Data")).1;
+        let mut enabled = self.cmd.packs.selected.clone();
+        // Known from now on, even if the reload then fails.
+        self.cmd.packs.refresh(&self.world, self.cmd.pack_rules.links());
+        for p in &self.cmd.packs.available {
             if !disabled.contains(&p.id) && !enabled.contains(&p.id) {
                 enabled.push(p.id.clone());
             }
         }
-        self.reload_packs(&repo, &enabled);
+        self.reload_packs(&enabled)
     }
 
-    /// Data reload with the `enabled` packs (in order): selection rewritten in level.dat, stack
-    /// rebuilt, then tags, functions, recipes and loot data, advancements; every player in game
-    /// then gets the tags, the recipes and their recipe book again.
-    fn reload_packs(&mut self, repo: &[crate::packs::Pack], enabled: &[String]) {
-        // G6-F14: the template manager forgets everything, unsaved captures included.
-        self.cmd.templates.clear();
-        let sel = crate::packs::explicit(repo, enabled, &self.features);
-        if let Some(d) = crate::nbtio::get_mut(&mut self.level.root, "Data") {
-            crate::packs::write_config(d, &sel);
-        }
+    /// Data reload with the `enabled` packs (in order): stack rebuilt, selection rewritten in
+    /// level.dat, then tags, functions, recipes and loot data, advancements; every player in game
+    /// then gets the tags, the recipes and their recipe book again. `false`: the new stack could
+    /// not be built (game jar unreadable) or holds a file the game refuses
+    /// ([`crate::pack_check`]) and, like the game's failed reload, nothing changed (selection,
+    /// templates and data stay); the caller answers `commands.reload.failure`.
+    #[must_use]
+    fn reload_packs(&mut self, enabled: &[String]) -> bool {
         // The world settings, the dimensions the packs declared included, stay those of the
         // opening (`self.wgs` untouched): the game reads them again only on a restart.
         let Some(mut jar) =
             crate::registries::client_jar(&self.data).and_then(|j| crate::registries::Jar::read(&j).ok())
         else {
             eprintln!("singleplayer: reload impossible, game jar unreadable");
-            return;
+            return false;
         };
-        crate::packs::stack(&mut jar, repo, &sel);
-        self.set_known_packs(crate::packs::known_pack_ids(repo, &sel.enabled));
+        let sel = crate::packs::explicit(&self.cmd.packs.available, enabled, &self.features);
+        crate::packs::stack(&mut jar, &self.cmd.packs.available, &sel);
+        if let Some(bad) = crate::packs::unloadable_file(&jar, true) {
+            eprintln!("singleplayer: reload refused, {bad} unreadable");
+            return false;
+        }
         // Registries frozen at opening, like the game: only the tags are rebuilt.
-        self.set_registry_tags(crate::registries::tags_for(&jar, &self.data, &self.regs.synced));
+        let tags = crate::registries::tags_for(&jar, &self.data, &self.regs.synced);
+        // One wrong file refuses the whole reload (the base pack alone holds none).
+        let structures = self.cmd.server_regs.get("minecraft:worldgen/structure").map_or(&[][..], Vec::as_slice);
+        let frozen = crate::pack_check::Frozen {
+            data: &self.data,
+            synced: &self.regs.synced,
+            structures,
+            commands: &self.cmd.data,
+        };
+        if !sel.vanilla_only()
+            && let Some(why) = crate::pack_check::refusal(&jar, frozen, &tags)
+        {
+            eprintln!("singleplayer: reload refused, {why}");
+            return false;
+        }
+        // G6-F14: the template manager forgets everything, unsaved captures included.
+        self.cmd.templates.clear();
+        if let Some(d) = crate::nbtio::get_mut(&mut self.level.root, "Data") {
+            crate::packs::write_config(d, &sel);
+        }
+        self.set_known_packs(crate::packs::known_pack_ids(&self.cmd.packs.available, &sel.enabled));
+        self.cmd.packs.selected.clone_from(&sel.enabled);
+        self.reload_generation_packs(&jar.generation);
+        self.set_registry_tags(tags);
         self.cmd.jar_tags = super::registry_tags(&self.data, &self.regs);
         for (reg, map) in &self.cmd.jar_tags {
             self.cmd.data.set_tags_from(reg, map);
@@ -1169,6 +1226,7 @@ impl Server {
         let recipes_before = self.reload_pack_data(&jar);
         let advancements = crate::progress::Tree::shared(&jar, sel.vanilla_only());
         self.players_after_reload(&recipes_before, &advancements);
+        true
     }
 
     /// Data the game reads again on a reload, taken from the new pack stack: recipes, loot
@@ -1234,7 +1292,102 @@ fn path_part_portable(name: &str) -> bool {
 }
 
 /// Quotes if necessary.
-fn escape_if_required(s: &str) -> String {
+pub(super) fn escape_if_required(s: &str) -> String {
     let plain = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "_-.+".contains(c));
     if plain { s.to_owned() } else { format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")) }
+}
+
+/// `spreadplayers` average text, `fillbiome` biomes for every follower, `datapack enable` with a
+/// failed reload. Fresh flat world: the 26.3 data cache and the client jar are required
+/// (absent: FAILURE).
+#[cfg(test)]
+mod s9a_tests {
+    use std::sync::Arc;
+
+    use rc_client::Event;
+
+    use crate::blocks::probe::Probe;
+    use crate::other_dimension_send_tests::new_world;
+
+    /// The command run by an operator: (success, what it sent to the host).
+    fn operator(p: &mut Probe, text: &str) -> (bool, Vec<Event>) {
+        let _ = p.take_events();
+        let mut src = p.s.player_source();
+        src.level = 4;
+        let ok = p.s.perform(src, text).0;
+        (ok, p.take_events())
+    }
+
+    fn text(events: &[Event]) -> String {
+        events.iter().map(|e| format!("{e:?}")).collect::<Vec<_>>().join("\n")
+    }
+
+    /// Two entities that are not players share one position when teams are respected: the game
+    /// averages over the targets, each nearest other position being the largest double, and
+    /// writes "Infinity". Before: Rust's "inf".
+    #[test]
+    fn spread_of_one_shared_position_writes_infinity_like_the_game() {
+        let (mut p, _dir) = new_world("spread-infinity");
+        for x in ["2.5", "4.5"] {
+            assert!(operator(&mut p, &format!("summon minecraft:marker {x} -60 0.5")).0, "marker");
+        }
+        let (ok, events) = operator(&mut p, "spreadplayers 0 0 1 10 true @e[type=minecraft:marker]");
+        let sent = text(&events);
+        assert!(ok, "{sent}");
+        assert!(sent.contains("commands.spreadplayers.success.teams"), "{sent}");
+        assert!(sent.contains("Infinity") && !sent.contains("\"inf\""), "{sent}");
+    }
+
+    /// `fillbiome` sends the new biomes of each changed chunk (`chunks_biomes`) to the players
+    /// following it, the guest included. Before: a whole chunk packet to the host alone, the
+    /// guest kept the old biomes until the chunk was sent again.
+    #[test]
+    fn fillbiome_sends_the_biomes_to_every_player_following_the_chunk() {
+        let (mut p, _dir) = new_world("fillbiome-followers");
+        let (packets, _keep) = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [6.5, -60.0, 0.5]);
+        p.s.sent.insert((0, 0));
+        p.s.lan.as_mut().and_then(|l| l.guests[0].ctx.as_mut()).expect("guest").sent.insert((0, 0));
+        let _ = packets.try_iter().count();
+        let (ok, events) = operator(&mut p, "fillbiome 0 -64 0 15 -50 15 minecraft:desert");
+        assert!(ok, "{}", text(&events));
+        let host = events.iter().find_map(|e| match e {
+            Event::ChunkBiomes(list) => Some(list.iter().map(|c| (c.0, c.1)).collect::<Vec<_>>()),
+            _ => None,
+        });
+        assert_eq!(host, Some(vec![(0, 0)]), "biomes to the host");
+        assert!(!events.iter().any(|e| matches!(e, Event::Chunk(_))), "whole chunk sent again");
+        let chunks_biomes = p.s.peer.ids().chunks_biomes;
+        let id_of = |b: &[u8]| rc_proto::varint::read_varint(&mut rc_proto::Reader::new(b)).unwrap_or(-1);
+        assert!(packets.try_iter().any(|b| id_of(&b) == chunks_biomes), "biomes to the guest");
+        p.s.lan_close();
+    }
+
+    /// A reload that cannot build the new pack stack (game jar unreadable) changes nothing, like
+    /// the game's failed reload: the pack stays off and is enabled once the jar reads again; the
+    /// enable message comes first, then the reload failure. Before: the selection was written
+    /// anyway, and the retry was refused as "already enabled".
+    #[test]
+    fn a_failed_reload_leaves_the_pack_selection_as_it_was() {
+        let (mut p, dir) = new_world("reload-failure");
+        let pack = dir.join("datapacks").join("x");
+        std::fs::create_dir_all(pack.join("data")).expect("pack folder");
+        let meta = r#"{"pack":{"description":"x","min_format":121,"max_format":121}}"#;
+        std::fs::write(pack.join("pack.mcmeta"), meta).expect("pack meta");
+        // A pack placed while the world runs is known once listed.
+        assert!(operator(&mut p, "datapack list").0);
+        let data = p.s.data.clone();
+        let mut unreadable = (*data).clone();
+        unreadable.version = "rustcraft-missing-version".into();
+        p.s.data = Arc::new(unreadable);
+        let (ok, events) = operator(&mut p, "datapack enable \"file/x\"");
+        let sent = text(&events);
+        assert!(ok, "{sent}");
+        let (enable, failure) = (sent.find("commands.datapack.modify.enable"), sent.find("commands.reload.failure"));
+        assert!(enable.is_some() && failure.is_some() && enable < failure, "{sent}");
+        assert!(!p.s.cmd.packs.selected.contains(&"file/x".to_owned()), "selection written");
+        p.s.data = data;
+        let (ok, events) = operator(&mut p, "datapack enable \"file/x\"");
+        assert!(ok, "retry: {}", text(&events));
+        assert!(p.s.cmd.packs.selected.contains(&"file/x".to_owned()), "enabled after the retry");
+    }
 }

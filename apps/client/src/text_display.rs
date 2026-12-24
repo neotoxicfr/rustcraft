@@ -26,11 +26,12 @@ use glam::{Mat4, Vec3};
 use crate::entities::Entities;
 use crate::entity_render::{DisplaySub, TextDraw};
 use crate::glyph_pool::{
-    BackFaceTest, BufferPlan, DrawSplitter, FrameBuffer, GlyphPool, PoolUpload, PooledRun, RefDraw, draw_refs,
-    skip_unchanged_writes_on, write_growing,
+    BackFaceTest, BufferPlan, DrawSplitter, FrameBuffer, GlyphPool, PoolUpload, PooledRun, RefDraw, SeenText, Through,
+    draw_refs, skip_unchanged_writes_on, turns, turns_of_glyphs, write_growing,
 };
-use crate::gui::Gui;
-use crate::nametag::{Glyph, glyphs};
+use crate::gui::{GREY_PAGE, Gui, Vertex};
+use crate::nametag::{Glyph, SEE_THROUGH, marked_glyphs};
+use crate::pack_shaders::text::{Face, Kept, Mode, Part, is_live};
 use crate::render::upload::Uploader;
 use crate::small_layers::SmallLayerOptions;
 
@@ -74,9 +75,6 @@ const HAND: usize = 2;
 const SOLID: usize = 3;
 const REST: usize = 4;
 
-/// Light marked "see-through" for the shader (neither lightmap nor fog).
-const SEE_THROUGH: u32 = 0x8000_0000;
-
 /// Depths of the layers in font pixels (toward the front of the text): background, shadow, text
 /// above a shadow.
 const BACKGROUND_DEPTH: f32 = -0.01;
@@ -104,6 +102,8 @@ struct DisplayLayout {
     width: f32,
     height: f32,
     frame: u64,
+    /// Font generation of the interface the glyphs (rectangles, sheet coordinates) were made with.
+    fonts: usize,
     /// New path: background fill (one glyph, colour given per frame), shadow and text in the pool.
     background: u32,
     shadow_run: PooledRun,
@@ -113,7 +113,18 @@ struct DisplayLayout {
 impl DisplayLayout {
     fn new(key: LayoutKey, shadow: Vec<Glyph>, text: Vec<Glyph>, width: f32, height: f32) -> Self {
         let none = PooledRun::default();
-        DisplayLayout { key, shadow, text, width, height, frame: 0, background: 0, shadow_run: none, text_run: none }
+        DisplayLayout {
+            key,
+            shadow,
+            text,
+            width,
+            height,
+            frame: 0,
+            fonts: 0,
+            background: 0,
+            shadow_run: none,
+            text_run: none,
+        }
     }
 
     fn add_to(&mut self, pool: &mut GlyphPool) {
@@ -156,6 +167,15 @@ fn with_opacity(g: Glyph, opacity: u32) -> Glyph {
     Glyph { color: (g.color & 0x00ff_ffff) | a << 24, ..g }
 }
 
+/// Frame of a text of this size, in font pixels.
+fn base_matrix(d: &TextDraw, width: f32, height: f32) -> Mat4 {
+    if d.label != u32::MAX {
+        crate::entity_render::map_label_matrix(d.m, width)
+    } else {
+        d.m * Mat4::from_translation(Vec3::new(1.0 - width / 2.0, -height, 0.0))
+    }
+}
+
 /// Horizontal offset of a line of width `lw` in a block of width `w` (flags 8:
 /// left, 16: right, otherwise centered).
 fn align(flags: i8, w: i32, lw: i32) -> f32 {
@@ -194,6 +214,8 @@ struct FrameOut {
     offset_refs: Vec<OffsetLayer>,
     see_refs: Vec<LayerRef>,
     hand_refs: Vec<LayerRef>,
+    /// Displays of the see-through pass: their part of `see_refs`, or of `see_inst`.
+    seen: Vec<SeenText>,
 }
 
 impl FrameOut {
@@ -205,17 +227,19 @@ impl FrameOut {
         self.offset_refs.clear();
         self.see_refs.clear();
         self.hand_refs.clear();
+        self.seen.clear();
+    }
+
+    /// Length of the list of the see-through pass.
+    fn see_len(&self) -> u32 {
+        if self.use_pool { self.see_refs.len() as u32 } else { self.see_inst.len() as u32 }
     }
 
     /// Layers of a display: background, shadow, text.
     fn emit(&mut self, d: &TextDraw, c: &DisplayLayout, default_background: u32) {
         let see = d.flags & 2 != 0;
         let light = if see { SEE_THROUGH } else { d.light };
-        let base = if d.label != u32::MAX {
-            crate::entity_render::map_label_matrix(d.m, c.width)
-        } else {
-            d.m * Mat4::from_translation(Vec3::new(1.0 - c.width / 2.0, -c.height, 0.0))
-        };
+        let base = base_matrix(d, c.width, c.height);
         if !d.hand && self.turned_away(&base, c) {
             return;
         }
@@ -229,6 +253,7 @@ impl FrameOut {
         } else {
             OFFSET
         };
+        let first = self.see_len();
         if background != 0 {
             let f = self.push_layer(base, BACKGROUND_DEPTH);
             self.add_background(pass, f, light, c, rgba(background));
@@ -239,6 +264,9 @@ impl FrameOut {
         }
         let f = self.push_layer(base, if shadowed { SHADOW_FRONT } else { 0.0 });
         self.add_glyphs(pass, f, light, &c.text, c.text_run, opacity);
+        if pass == SEE {
+            self.seen.push(SeenText { place: base.w_axis.truncate(), range: first..self.see_len() });
+        }
     }
 
     /// True when the display (frame `base`) surely turns its back to the camera: the GPU would
@@ -304,7 +332,6 @@ impl FrameOut {
         let at = out.len();
         match pass {
             OFFSET => out.extend(self.offset_refs.iter().map(|o| o.layer)),
-            SEE => out.extend_from_slice(&self.see_refs),
             HAND => out.extend_from_slice(&self.hand_refs),
             SOLID => {
                 out.extend(self.offset_refs.iter().map(|o| LayerRef { first: o.sorted, count: o.solids, ..o.layer }))
@@ -342,6 +369,8 @@ struct DisplayLists {
     /// Layout of map decoration names, per text.
     labels: Vec<(rc_proto::nbt::Nbt, DisplayLayout)>,
     frame: u64,
+    /// Font generation of the interface of this frame: kept layouts of other fonts are done again.
+    fonts: usize,
     out: FrameOut,
     /// Old path: instances sent, opaque polygon-offset ones at the head in improved transparency.
     counts: SentInstances,
@@ -352,6 +381,8 @@ struct DisplayLists {
     refs: Vec<LayerRef>,
     draws: Vec<RefDraw>,
     passes: [(u32, u32); 5],
+    /// The see-through pass at each of its turns ([`turns`]): draws, or instances of the old path.
+    turns: Vec<std::ops::Range<u32>>,
     layer_buffer: FrameBuffer,
     ref_buffer: FrameBuffer,
 }
@@ -364,6 +395,7 @@ impl DisplayLists {
             cache: HashMap::new(),
             labels: Vec::new(),
             frame: 0,
+            fonts: 0,
             skip_back_faces,
             out: FrameOut {
                 use_pool,
@@ -377,6 +409,7 @@ impl DisplayLists {
                 offset_refs: Vec::new(),
                 see_refs: Vec::new(),
                 hand_refs: Vec::new(),
+                seen: Vec::new(),
             },
             counts: SentInstances::default(),
             solid: 0,
@@ -384,6 +417,7 @@ impl DisplayLists {
             refs: Vec::new(),
             draws: Vec::new(),
             passes: [(0, 0); 5],
+            turns: Vec::new(),
             layer_buffer: FrameBuffer::default(),
             ref_buffer: FrameBuffer::default(),
         }
@@ -403,6 +437,7 @@ impl DisplayLists {
     /// A fresh layout (`layout` → layout, obfuscated) drawn this frame; returned if it is kept.
     fn fresh(&mut self, d: &TextDraw, default_background: u32, layout: (DisplayLayout, bool)) -> Option<DisplayLayout> {
         let (mut c, obfuscated) = layout;
+        c.fonts = self.fonts;
         if self.use_pool {
             c.add_to(&mut self.pool);
         }
@@ -417,7 +452,8 @@ impl DisplayLists {
     }
 
     /// Text display of entity `d.id` with text `key`; `layout` is called only if the layout
-    /// must be (re)done.
+    /// must be (re)done. A layout made with other fonts is done again: its glyphs point into a
+    /// sheet that was replaced.
     fn push_entity(
         &mut self,
         d: &TextDraw,
@@ -425,8 +461,8 @@ impl DisplayLists {
         default_background: u32,
         layout: impl FnOnce() -> (DisplayLayout, bool),
     ) {
-        let frame = self.frame;
-        let same = |c: &DisplayLayout| c.key.0 == *key.0 && c.key.1 == key.1 && c.key.2 == key.2;
+        let (frame, fonts) = (self.frame, self.fonts);
+        let same = |c: &DisplayLayout| c.key.0 == *key.0 && c.key.1 == key.1 && c.key.2 == key.2 && c.fonts == fonts;
         if let Some(c) = self.cache.get_mut(&d.id).filter(|c| same(c)) {
             c.frame = frame;
             self.out.emit(d, c, default_background);
@@ -450,8 +486,8 @@ impl DisplayLists {
         default_background: u32,
         layout: impl FnOnce() -> (DisplayLayout, bool),
     ) {
-        let frame = self.frame;
-        if let Some((_, c)) = self.labels.iter_mut().find(|(t, _)| t == text) {
+        let (frame, fonts) = (self.frame, self.fonts);
+        if let Some((_, c)) = self.labels.iter_mut().find(|(t, c)| t == text && c.fonts == fonts) {
             c.frame = frame;
             self.out.emit(d, c, default_background);
             return;
@@ -463,8 +499,9 @@ impl DisplayLists {
 
     /// End of the frame: unseen layouts forgotten; old path: opaque polygon-offset instances
     /// first in improved transparency; new path: references and draws of the passes, and what
-    /// to send (nothing if nothing is drawn).
-    fn finish(&mut self, oit: bool) -> Option<DisplayUpload> {
+    /// to send (nothing if nothing is drawn). `through`: order of the texts seen through the walls
+    /// ([`crate::glyph_pool::through_walls`]).
+    fn finish(&mut self, oit: bool, through: &[(Through, u32)]) -> Option<DisplayUpload> {
         let (frame, pool) = (self.frame, &mut self.pool);
         let mut unseen = |c: &DisplayLayout| {
             let keep = c.frame == frame;
@@ -484,12 +521,15 @@ impl DisplayLists {
             let count = |v: &Vec<TextInstance>| v.len() as u32;
             self.counts =
                 SentInstances { offset: count(&o.offset_inst), see: count(&o.see_inst), hand: count(&o.hand_inst) };
+            let first = self.counts.offset;
+            let turns = turns_of_glyphs(through, Through::Display, &mut o.see_inst, &mut o.seen);
+            self.turns = turns.into_iter().map(|of| first + of.start..first + of.end).collect();
             return None;
         }
         self.refs.clear();
         self.draws.clear();
         self.passes = [(0, 0); 5];
-        let order: &[usize] = if oit { &[SOLID, REST, SEE, HAND] } else { &[OFFSET, SEE, HAND] };
+        let order: &[usize] = if oit { &[SOLID, REST, HAND] } else { &[OFFSET, HAND] };
         for &p in order {
             let (at, first) = (self.draws.len() as u32, self.refs.len());
             self.out.collect_pass(p, &mut self.refs);
@@ -500,6 +540,22 @@ impl DisplayLists {
             draws.finish(&mut self.draws);
             self.passes[p] = (at, self.draws.len() as u32);
         }
+        let start = self.draws.len() as u32;
+        self.turns = turns(through, Through::Display, |ranks| {
+            let at = self.draws.len() as u32;
+            let mut draws = DrawSplitter::new(self.refs.len() as u32, true);
+            for rank in ranks {
+                let SeenText { range, .. } = &self.out.seen[rank];
+                let layers = &self.out.see_refs[range.start as usize..range.end as usize];
+                for layer in layers.iter().filter(|layer| layer.count > 0) {
+                    draws.add(layer.count, &mut self.draws);
+                    self.refs.push(*layer);
+                }
+            }
+            draws.finish(&mut self.draws);
+            at..self.draws.len() as u32
+        });
+        self.passes[SEE] = (start, self.draws.len() as u32);
         if self.refs.is_empty() {
             return None;
         }
@@ -541,6 +597,16 @@ pub struct TextDisplays {
     oit_set: Option<crate::oit::Set>,
     /// Form of the vertex shader (also that of the improved-transparency pipelines).
     shader_options: SmallLayerOptions,
+    /// Layouts for the shaders of the packs: names of the map decorations by rank, displays by entity. Made of a text, of
+    /// its colour and of the one behind its lines.
+    kept: Kept<(bool, i32), (LayoutKey, [u32; 2]), PackLayout>,
+}
+
+/// Faces of all the lines of a text, its width and its height.
+struct PackLayout {
+    faces: Vec<Face>,
+    width: f32,
+    height: f32,
 }
 
 const INSTANCE_ATTRS: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
@@ -694,6 +760,7 @@ impl TextDisplays {
             camera_layout: camera_layout.clone(),
             oit_set: None,
             shader_options,
+            kept: Kept::default(),
         }
     }
 
@@ -719,7 +786,7 @@ impl TextDisplays {
     /// Improved transparency: opaque polygon-offset glyphs, with the solids.
     pub fn draw_solid(&self, pass: &mut wgpu::RenderPass<'_>) {
         if self.lists.use_pool {
-            self.draw_refs(pass, &self.offset, SOLID);
+            self.draw_refs(pass, &self.offset, self.lists.pass_draws(SOLID));
             return;
         }
         self.draw(pass, &self.offset, 0..self.lists.solid.min(self.lists.counts.offset));
@@ -767,10 +834,16 @@ impl TextDisplays {
         view: &BackFaceTest,
     ) {
         self.lists.begin();
+        self.kept.begin();
+        self.lists.fonts = gui.font_generation();
         self.lists.out.back_faces = self.lists.skip_back_faces.then_some(*view);
         for d in draws {
             if d.label != u32::MAX {
                 let Some(text) = labels.get(d.label as usize) else { continue };
+                if gui.world_texts().is_some() {
+                    self.push_to_packs(gui, queue, d, (Some(text), i32::MAX, 0), default_background);
+                    continue;
+                }
                 let layout = || build(gui, queue, (Some(text.clone()), i32::MAX, 0));
                 self.lists.push_label(d, text, default_background, layout);
                 continue;
@@ -780,21 +853,81 @@ impl TextDisplays {
             else {
                 continue;
             };
+            if gui.world_texts().is_some() {
+                self.push_to_packs(gui, queue, d, (t.text.as_ref(), t.line_width, t.flags), default_background);
+                continue;
+            }
             let layout = || build(gui, queue, (t.text.clone(), t.line_width, t.flags));
             self.lists.push_entity(d, (&t.text, t.line_width, t.flags), default_background, layout);
         }
     }
 
-    /// Upload of the frame; `glyph_gen` and `view`: generation and view of the glyph sheet.
+    /// A display or the name of a map decoration for the shaders of the packs, whichever way it is turned.
+    fn push_to_packs(
+        &mut self,
+        gui: &mut Gui,
+        queue: &wgpu::Queue,
+        d: &TextDraw,
+        (text, line_width, flags): (Option<&rc_proto::nbt::Nbt>, i32, i8),
+        default_background: u32,
+    ) {
+        let is_label = d.label != u32::MAX;
+        let background = if d.flags & 4 != 0 { default_background } else { d.background };
+        // The game lays the background of a name with its line, that of a display alone.
+        let (color, behind) = (u32::from(d.opacity) << 24 | 0xff_ffff, if is_label { background } else { 0 });
+        let same = |((of, width, with), colors): &(LayoutKey, [u32; 2])| {
+            of.as_ref() == text && (*width, *with) == (line_width, flags) && *colors == [color, behind]
+        };
+        let id = if is_label { d.label as i32 } else { d.id };
+        let laid = self.kept.laid(gui.sheets_stamp(), (is_label, id), same, || {
+            let key = (text.cloned(), line_width, flags);
+            let (lines, width, height) = lines(gui, &key);
+            let shadow = flags & 1 != 0;
+            let lay_out = |(chars, at): &(Vec<_>, _)| gui.text_faces(queue, chars, *at, color, shadow, behind, [0.0; 2]).0;
+            let live = lines.iter().any(|(chars, _)| is_live(chars));
+            let faces = lines.iter().flat_map(lay_out).collect();
+            ((key, [color, behind]), PackLayout { faces, width, height }, live)
+        });
+        let pose = base_matrix(d, laid.width, laid.height);
+        let see = d.flags & 2 != 0;
+        let mode = match (see, is_label) {
+            (true, _) => Mode::SeeThrough,
+            (_, true) => Mode::Normal,
+            _ => Mode::Nearer,
+        };
+        let blended = match (d.hand, see) {
+            (true, _) => Part::Hand,
+            (_, true) => Part::SeeThrough,
+            _ => Part::Others,
+        };
+        let part = if blended == Part::Others { Part::of(color, behind, blended) } else { blended };
+        let place = (&pose, d.light);
+        let alone = (!is_label && background != 0)
+            .then(|| gui.background_face(queue, [-1.0, -1.0, laid.width, laid.height], background))
+            .flatten();
+        let Some(texts) = gui.world_texts() else { return };
+        texts.add(blended, mode, place, alone.as_slice());
+        texts.add(part, mode, place, &laid.faces);
+    }
+
+    /// The displays of the frame that nothing hides.
+    pub fn seen(&self) -> &[SeenText] {
+        &self.lists.out.seen
+    }
+
+    /// Upload of the frame; `through`: order of the texts that nothing hides; `glyph_gen` and `view`: generation and view
+    /// of the glyph sheet.
+    #[allow(clippy::too_many_arguments)]
     pub fn upload(
         &mut self,
+        through: &[(Through, u32)],
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         up: &mut Uploader,
         glyph_gen: u32,
         view: impl FnOnce() -> wgpu::TextureView,
     ) {
-        let plan = self.lists.finish(self.oit);
+        let plan = self.lists.finish(self.oit, through);
         if !self.lists.use_pool {
             if self.upload_instances(device, queue) {
                 self.bind_group(device, glyph_gen, view);
@@ -870,26 +1003,26 @@ impl TextDisplays {
     /// "Polygon offset" mode, with the entities (group 0 = camera already bound).
     pub fn draw_offset(&self, pass: &mut wgpu::RenderPass<'_>) {
         if self.lists.use_pool {
-            self.draw_refs(pass, &self.offset, OFFSET);
+            self.draw_refs(pass, &self.offset, self.lists.pass_draws(OFFSET));
             return;
         }
         self.draw(pass, &self.offset, 0..self.lists.counts.offset);
     }
 
-    /// "See-through" mode, after the translucent terrain.
-    pub fn draw_see_through(&self, pass: &mut wgpu::RenderPass<'_>) {
+    /// A turn of the "see-through" mode, after the translucent terrain: see [`crate::nametag::NameTags::turns`].
+    pub fn draw_see_through(&self, pass: &mut wgpu::RenderPass<'_>, turn: usize) {
+        let Some(range) = self.lists.turns.get(turn).cloned() else { return };
         if self.lists.use_pool {
-            self.draw_refs(pass, &self.see_through, SEE);
+            self.draw_refs(pass, &self.see_through, &self.lists.draws[range.start as usize..range.end as usize]);
             return;
         }
-        let c = self.lists.counts;
-        self.draw(pass, &self.see_through, c.offset..c.offset + c.see);
+        self.draw(pass, &self.see_through, range);
     }
 
     /// Names of the held map, after the hand (group 0 = hand camera already bound).
     pub fn draw_hand(&self, pass: &mut wgpu::RenderPass<'_>) {
         if self.lists.use_pool {
-            self.draw_refs(pass, &self.offset, HAND);
+            self.draw_refs(pass, &self.offset, self.lists.pass_draws(HAND));
             return;
         }
         let c = self.lists.counts;
@@ -908,9 +1041,8 @@ impl TextDisplays {
         pass.draw(0..6, range);
     }
 
-    fn draw_refs(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline, which: usize) {
+    fn draw_refs(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline, draws: &[RefDraw]) {
         let (Some(bind), Some(buf)) = (&self.bind, &self.ref_buf) else { return };
-        let draws = self.lists.pass_draws(which);
         if draws.is_empty() {
             return;
         }
@@ -921,27 +1053,38 @@ impl TextDisplays {
     }
 }
 
-/// Layout: split to the line width (empty text: no line), lines of
-/// 9 + 1 pixels, alignment, shadow separated from the text. True second if the text is obfuscated.
-fn build(gui: &mut Gui, queue: &wgpu::Queue, key: LayoutKey) -> (DisplayLayout, bool) {
-    let (nbt, line_width, flags) = &key;
+/// A line of a text and where it starts.
+type PlacedLine = (Vec<rc_text::StyledChar>, [f32; 2]);
+
+/// Lines of a text and where they start, then its width and its height: split to the line width (empty text: no line),
+/// lines of 9 + 1 pixels, alignment.
+fn lines(gui: &Gui, (nbt, line_width, flags): &LayoutKey) -> (Vec<PlacedLine>, f32, f32) {
     let chars = nbt
         .as_ref()
         .and_then(rc_text::from_nbt)
         .map(|c| rc_text::styled_chars(&rc_text::flatten(&c, &gui.lang)))
         .unwrap_or_default();
-    let lines = if chars.is_empty() { Vec::new() } else { rc_text::wrap(&*gui, &chars, *line_width as f32) };
-    let widths: Vec<i32> = lines.iter().map(|l| rc_text::width(&*gui, l)).collect();
+    let lines = if chars.is_empty() { Vec::new() } else { rc_text::wrap(gui, &chars, *line_width as f32) };
+    let widths: Vec<i32> = lines.iter().map(|l| rc_text::width(gui, l)).collect();
     let width = widths.iter().copied().max().unwrap_or(0);
     let height = lines.len() as f32 * 10.0 - 1.0;
-    let obfuscated = chars.iter().any(|c| c.style.obfuscated);
+    let place = |(i, lw)| [align(*flags, width, lw), i as f32 * 10.0];
+    let places: Vec<[f32; 2]> = widths.into_iter().enumerate().map(place).collect();
+    (lines.into_iter().zip(places).collect(), width as f32, height)
+}
+
+/// Layout, its shadow separated from the text. True second if the text is not the same on every frame.
+fn build(gui: &mut Gui, queue: &wgpu::Queue, key: LayoutKey) -> (DisplayLayout, bool) {
+    let (lines, width, height) = lines(gui, &key);
+    let flags = key.2;
+    let live = lines.iter().any(|(line, _)| is_live(line));
     let (mut shadow, mut text) = (Vec::new(), Vec::new());
-    for (i, (line, &lw)) in lines.iter().zip(&widths).enumerate() {
+    let marks = if flags & 2 != 0 { GREY_PAGE } else { 0 };
+    let glyphs = |quads: &[Vertex]| marked_glyphs(quads, marks);
+    for (line, [dx, dy]) in &lines {
         if line.is_empty() {
             continue;
         }
-        let dx = align(*flags, width, lw);
-        let dy = i as f32 * 10.0;
         let place = |mut g: Glyph| {
             g.rect[0] += dx;
             g.rect[1] += dx;
@@ -949,15 +1092,79 @@ fn build(gui: &mut Gui, queue: &wgpu::Queue, key: LayoutKey) -> (DisplayLayout, 
             g.rect[3] += dy;
             g
         };
-        let main = glyphs(&gui.text_quads_left(queue, line, 0xffff_ffff, false));
-        if flags & 1 != 0 {
-            let all = glyphs(&gui.text_quads_left(queue, line, 0xffff_ffff, true));
+        let main = if flags & 1 != 0 {
+            let (main, all) = gui.text_quads_left_pair(queue, line, 0xffff_ffff);
+            let (main, all) = (glyphs(&main), glyphs(&all));
             shadow.extend(split_shadow(all, &main).into_iter().map(place));
-        }
+            main
+        } else {
+            glyphs(&gui.text_quads_left(queue, line, 0xffff_ffff, false))
+        };
         text.extend(main.into_iter().map(place));
     }
-    (DisplayLayout::new(key, shadow, text, width as f32, height), obfuscated)
+    (DisplayLayout::new(key, shadow, text, width, height), live)
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod font_tests {
+    use super::*;
+    use crate::gui::tests_opt;
+    use rc_proto::nbt::Nbt;
+
+    /// A layout holds glyph places of the sheet of the fonts it was made with: when the fonts
+    /// are replaced (forced Unicode font), the sheet is not the same and the layout is made
+    /// again; with the same fonts it is kept.
+    #[test]
+    fn layout_is_done_again_when_the_fonts_change() {
+        let mut lists = DisplayLists::new(true, false, false);
+        let draw = TextDraw {
+            id: 1,
+            m: glam::Mat4::IDENTITY,
+            light: 0,
+            opacity: 255,
+            background: 0,
+            flags: 0,
+            label: u32::MAX,
+            hand: false,
+        };
+        let key = (Some(Nbt::String("text".into())), 200, 0i8);
+        let label = Nbt::String("name".into());
+        let mut made = [0; 2];
+        for fonts in [3, 3, 4, 4, 3] {
+            lists.begin();
+            lists.fonts = fonts;
+            let layout = || (DisplayLayout::new(key.clone(), Vec::new(), Vec::new(), 0.0, 0.0), false);
+            lists.push_entity(&draw, (&key.0, key.1, key.2), 0, || {
+                made[0] += 1;
+                layout()
+            });
+            lists.push_label(&draw, &label, 0, || {
+                made[1] += 1;
+                layout()
+            });
+            let _ = lists.finish(false, &[]);
+        }
+        assert_eq!(made, [3, 3], "made at the first frame and at each change of fonts only");
+    }
+
+    /// The shadow of an obfuscated text is behind the glyphs drawn at random, which are the same
+    /// glyphs: it must not be lost when the draws of the second placement differ.
+    #[test]
+    fn obfuscated_text_keeps_its_shadow() {
+        let Some(e) = tests_opt::env() else { return };
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        let text = Nbt::Compound(vec![
+            ("text".into(), Nbt::String("Obfuscated text".into())),
+            ("obfuscated".into(), Nbt::Byte(1)),
+        ]);
+        for _ in 0..20 {
+            let (layout, obfuscated) = build(&mut gui, &e.queue, (Some(text.clone()), 200, 1));
+            assert!(obfuscated);
+            assert!(!layout.text.is_empty());
+            assert_eq!(layout.shadow.len(), layout.text.len(), "one shadow glyph behind each glyph");
+        }
+    }
+}

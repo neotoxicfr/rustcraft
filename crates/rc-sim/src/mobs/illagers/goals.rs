@@ -252,8 +252,21 @@ impl Server {
             IGoal::VexRandomMove => m.move_ctl.op != MoveOp::MoveTo && m.rng.next_int_bound(reduced(7)) == 0,
             IGoal::VexCopyOwner { .. } => {
                 let Some(o) = self.vex_owner(m) else { return false };
-                let Some(t) = self.mob_ref(o).and_then(|o| o.target) else { return false };
-                self.targeting_ok(m, t, false, -1.0, false, false)
+                let Some(owner) = self.mob_ref(o) else { return false };
+                let Some(t) = owner.target else { return false };
+                // "The player" of the owner is the one it is bound to (local network): tested with
+                // that player installed, who stays installed for the chase that starts.
+                let owners_player = (t == Ent::Player && self.lan.is_some()).then(|| owner.bound_player()).flatten();
+                let before = self.installed_seat();
+                if let Some(id) = owners_player {
+                    let Some(seat) = self.seat_of_player_here(id) else { return false };
+                    self.install_player_for_mob(m, seat);
+                }
+                let ok = self.targeting_ok(m, t, false, -1.0, false, false);
+                if !ok && owners_player.is_some() {
+                    self.install_player_for_mob(m, before);
+                }
+                ok
             }
             IGoal::LookAtMob { dist, at, .. } => {
                 if m.rng.next_float() >= 0.02 {
@@ -299,7 +312,10 @@ impl Server {
                 }
                 let follow = m.follow_range();
                 let see = base.must_see;
-                *target = self.targeting_ok(m, Ent::Player, true, follow, see, true).then_some(Ent::Player);
+                // The nearest player of the world (from the eyes) that passes, guests included.
+                let eyes = [m.pos()[0], m.eye_y(), m.pos()[2]];
+                let passes = |s: &mut Server, m: &mut Mob| s.targeting_ok(m, Ent::Player, true, follow, see, true);
+                *target = self.pick_nearest_player(m, eyes, passes).then_some(Ent::Player);
                 target.is_some()
             }
         }
@@ -438,7 +454,11 @@ impl Server {
                 Self::target_start(base);
             }
             IGoal::VexCopyOwner { base } => {
-                m.target = self.vex_owner(m).and_then(|o| self.mob_ref(o)).and_then(|o| o.target);
+                // A player target is the owner's player: the vex is bound like its owner.
+                match self.vex_owner(m).and_then(|o| self.mob_ref(o)).and_then(|o| o.target.map(|t| (o, t))) {
+                    Some((owner, t)) => m.take_target_from(owner, t),
+                    None => m.target = None,
+                }
                 Self::target_start(base);
             }
             IGoal::HealRaider { base, target } => {
@@ -493,10 +513,10 @@ impl Server {
                 m.aggressive = false;
                 m.target = None;
                 st.see = 0;
+                // A crossbow already loaded stays so, like the game.
                 if m.use_ticks >= 0 {
-                    m.use_ticks = -1;
+                    self.mob_stop_using(m);
                     m.ill.charging = false;
-                    self.crossbow_unload(m);
                 }
             }
             IGoal::Casting => m.ill.spell = Spell::None,
@@ -913,7 +933,7 @@ impl Server {
         match st.state {
             0 => {
                 if !needs_move {
-                    m.use_ticks = 0;
+                    self.mob_start_using(m, Self::crossbow_hand(m));
                     st.state = 1;
                     m.ill.charging = true;
                 }
@@ -921,12 +941,10 @@ impl Server {
             1 => {
                 if m.use_ticks < 0 {
                     st.state = 0;
-                }
-                let pull = m.use_ticks.max(0);
-                if pull >= self.crossbow_charge_duration(m) {
+                } else if m.use_ticks >= self.crossbow_charge_duration(m) {
                     // Last tick of use (loading), then stop.
                     self.crossbow_use_tick(m);
-                    m.use_ticks = -1;
+                    self.mob_stop_using(m);
                     st.state = 2;
                     st.attack_delay = 20 + m.rng.next_int_bound(20);
                     m.ill.charging = false;

@@ -7,7 +7,7 @@
 use rc_proto::nbt::Nbt;
 
 use super::super::brainy::brain::{Act, Bk, Brain, K, Sn, Spd, St, Track, act, at, core, move_sink, run_one, seq};
-use super::super::jrand::JRand;
+use super::super::jrand::{JRand, NO_SEED};
 use super::super::mob::{Ent, Mob};
 use super::super::species::Kind;
 use super::vibration::{Src, VibData, VibInfo, Who};
@@ -27,41 +27,42 @@ pub const SONIC_DURATION: i32 = 60;
 const SONIC_SOUND_DELAY: i64 = 34;
 const MAX_ANGER: i32 = 150;
 
-// ---------- Anger (`AngerLevel`, anger management) ----------
+// ---------- Anger: the warden's temper and its anger per suspect ----------
 
+/// The warden's temper read from an anger value: calm under 40, agitated under 80, angry from 80.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AngerLevel {
+pub enum Temper {
     Calm,
     Agitated,
     Angry,
 }
 
-impl AngerLevel {
-    pub fn by_anger(a: i32) -> AngerLevel {
+impl Temper {
+    pub fn by_anger(a: i32) -> Temper {
         if a >= 80 {
-            AngerLevel::Angry
+            Temper::Angry
         } else if a >= 40 {
-            AngerLevel::Agitated
+            Temper::Agitated
         } else {
-            AngerLevel::Calm
+            Temper::Calm
         }
     }
 
     pub fn angry(self) -> bool {
-        self == AngerLevel::Angry
+        self == Temper::Angry
     }
 
     fn ambient(self) -> &'static str {
         match self {
-            AngerLevel::Calm => "minecraft:entity.warden.ambient",
-            AngerLevel::Agitated => "minecraft:entity.warden.agitated",
-            AngerLevel::Angry => "minecraft:entity.warden.angry",
+            Temper::Calm => "minecraft:entity.warden.ambient",
+            Temper::Agitated => "minecraft:entity.warden.agitated",
+            Temper::Angry => "minecraft:entity.warden.angry",
         }
     }
 
     fn listening(self) -> &'static str {
         match self {
-            AngerLevel::Calm => "minecraft:entity.warden.listening",
+            Temper::Calm => "minecraft:entity.warden.listening",
             _ => "minecraft:entity.warden.listening_angry",
         }
     }
@@ -80,8 +81,16 @@ pub struct Anger {
 impl Default for Anger {
     fn default() -> Anger {
         // Initial conversion delay drawn on a local unseeded random (0 to 2).
-        let mut r = JRand::from_time(0x5741_5244);
+        let mut r = JRand::from_time(NO_SEED | 0x414E_4752);
         Anger { suspects: Vec::new(), by_uuid: Vec::new(), highest: 0, conversion_delay: r.next_int_bound(3) }
+    }
+}
+
+/// A warden's anger takes a seed in the game; here every mob holds one, which takes none.
+#[cfg(test)]
+fn seed_anger(a: &mut Anger) {
+    if let Some(n) = crate::compare_probe::next_seed() {
+        a.conversion_delay = JRand::new(n).next_int_bound(3);
     }
 }
 
@@ -100,7 +109,7 @@ impl Anger {
         }
         self.highest = self.suspects.iter().map(|s| s.2).max().unwrap_or(0);
         self.suspects.sort_by(|a, b| {
-            let (aa, ab) = (AngerLevel::by_anger(a.2).angry(), AngerLevel::by_anger(b.2).angry());
+            let (aa, ab) = (Temper::by_anger(a.2).angry(), Temper::by_anger(b.2).angry());
             if aa != ab {
                 return if aa { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater };
             }
@@ -125,13 +134,13 @@ pub fn brain(rng: &mut JRand) -> Brain {
         vec![Bk::Swim { chance: 0.8 }, Bk::X(XBk::WardenLook), Bk::LookSink { lo: 45, hi: 90 }, move_sink()],
     );
     let emerge = seq(5, Act::Emerge, vec![Bk::X(XBk::Emerging)]);
-    let dig = vec![at(0, Act::Dig, Bk::X(XBk::ForceUnmount)), at(1, Act::Dig, Bk::X(XBk::Digging))];
+    let dig = vec![at(0, Act::Dig, Bk::X(XBk::LeaveVehicle)), at(1, Act::Dig, Bk::X(XBk::Digging))];
     let idle = seq(
         10,
         Act::Idle,
         vec![
-            Bk::X(XBk::SetRoarTarget),
-            Bk::X(XBk::TryToSniff),
+            Bk::X(XBk::PickRoarTarget),
+            Bk::X(XBk::StartSniff),
             run_one(
                 &[(kx(IsSniffing), Absent)],
                 0x5741_5244,
@@ -148,12 +157,12 @@ pub fn brain(rng: &mut JRand) -> Brain {
             Bk::X(XBk::StopAttack { why: Stop::Warden, positives: 0 }),
             Bk::X(XBk::LookAtTarget),
             Bk::WalkToAttack(Spd::Fixed(1.2)),
-            Bk::X(XBk::SonicBoom),
+            Bk::X(XBk::SonicBlast),
             Bk::Melee { cd: 18 },
         ],
     );
-    let investigate = seq(5, Act::Investigate, vec![Bk::X(XBk::SetRoarTarget), Bk::X(XBk::GoToDisturbance)]);
-    let sniff = seq(5, Act::Sniff, vec![Bk::X(XBk::SetRoarTarget), Bk::X(XBk::Sniffing)]);
+    let investigate = seq(5, Act::Investigate, vec![Bk::X(XBk::PickRoarTarget), Bk::X(XBk::GoToDisturbance)]);
+    let sniff = seq(5, Act::Sniff, vec![Bk::X(XBk::PickRoarTarget), Bk::X(XBk::Sniffing)]);
     Brain::new(
         rng,
         &[Sn::Players, Sn::X(XSn::WardenEntity)],
@@ -170,7 +179,10 @@ pub fn brain(rng: &mut JRand) -> Brain {
     )
 }
 
-pub fn on_new(_m: &mut Mob) {}
+pub fn on_new(_m: &mut Mob) {
+    #[cfg(test)]
+    seed_anger(&mut _m.rec.anger);
+}
 
 // ---------- Tools ----------
 
@@ -192,11 +204,11 @@ fn sound(s: &mut Server, m: &mut Mob, name: &str, volume: f32) {
 /// inside the world border.
 pub fn can_target(s: &Server, m: &Mob, e: Ent) -> bool {
     // Same scoreboard team; the teams found by UUID (nothing formatted), `None`: the player.
-    let allied = |target_uuid: Option<u128>| {
+    let allied = |target: Option<&Mob>| {
         let scores = &s.cmd.scores;
         !scores.teams.is_empty()
-            && scores.team_of_uuid(m.uuid).is_some_and(|own| match target_uuid {
-                Some(uuid) => scores.uuid_in_team(uuid, &own.name),
+            && scores.team_of_uuid(m.uuid).is_some_and(|own| match target {
+                Some(o) => s.team_of_mob(o).is_some_and(|t| t.name == own.name),
                 None => scores.team_of(&s.name).is_some_and(|t| t.name == own.name),
             })
     };
@@ -212,15 +224,15 @@ pub fn can_target(s: &Server, m: &Mob, e: Ent) -> bool {
             o.alive()
                 && o.kind != Kind::Warden
                 && !o.is_invulnerable()
-                && !allied(Some(o.uuid))
+                && !allied(Some(o))
                 && s.box_in_border(&o.bbox())
         }),
     }
 }
 
 /// Active anger level (the active anger).
-pub fn anger_level(m: &Mob) -> AngerLevel {
-    AngerLevel::by_anger(active_anger(m))
+pub fn anger_level(m: &Mob) -> Temper {
+    Temper::by_anger(active_anger(m))
 }
 
 fn active_anger(m: &Mob) -> i32 {
@@ -251,6 +263,7 @@ fn increase_anger_at(s: &mut Server, m: &mut Mob, b: &mut Brain, e: Option<Ent>,
     if m.no_ai || !can_target(s, m, e) {
         return;
     }
+    suspect_installed_player(s, m);
     set_dig_cooldown(b);
     let maybe_switch = m.target != Some(Ent::Player);
     let a = &mut m.rec.anger;
@@ -270,12 +283,54 @@ fn increase_anger_at(s: &mut Server, m: &mut Mob, b: &mut Brain, e: Option<Ent>,
         x.2 = current;
     }
     a.sort();
-    if e == Ent::Player && maybe_switch && AngerLevel::by_anger(current).angry() {
+    if e == Ent::Player && maybe_switch && Temper::by_anger(current).angry() {
         b.mem.attack.erase();
         m.target = None;
     }
     if play {
         listening_sound(s, m);
+    }
+}
+
+/// "The player" among the suspects is the installed one: the anger at another player of an open
+/// world waits by UUID, that at the installed one comes back from there.
+fn suspect_installed_player(s: &Server, m: &mut Mob) {
+    if s.lan.is_none() {
+        return;
+    }
+    let a = &mut m.rec.anger;
+    let suspect = a.suspects.iter().position(|x| x.0 == Ent::Player);
+    if suspect.is_some_and(|i| a.suspects[i].1 == s.uuid) {
+        return;
+    }
+    if let Some((_, uuid, anger)) = suspect.map(|i| a.suspects.remove(i)) {
+        a.by_uuid.push((uuid, anger));
+    }
+    if let Some(i) = a.by_uuid.iter().position(|x| x.0 == s.uuid) {
+        let (uuid, anger) = a.by_uuid.remove(i);
+        a.suspects.push((Ent::Player, uuid, anger));
+    }
+    a.sort();
+}
+
+/// On an open world, a warden chasing no player deals with the one it is the angriest at, of
+/// those standing in its world: that player is installed (its tick puts the walk's back).
+pub(super) fn turn_to_angriest_player(s: &mut Server, m: &mut Mob) {
+    if s.lan.is_none() {
+        return;
+    }
+    suspect_installed_player(s, m);
+    let memory = |b: &Brain| [b.mem.attack.get(), b.mem.x.roar_target.get()].contains(&Some(Ent::Player));
+    if m.rec.anger.by_uuid.is_empty() || m.target == Some(Ent::Player) || m.bm.brain.as_deref().is_some_and(memory) {
+        return;
+    }
+    let anger_at = |uuid: u128| m.rec.anger.by_uuid.iter().find(|x| x.0 == uuid).map_or(0, |x| x.1);
+    let players = s.players_standing_here();
+    let Some(angriest) = players.iter().max_by_key(|p| anger_at(p.uuid)) else { return };
+    if anger_at(angriest.uuid) > m.rec.anger.anger_of(Ent::Player) {
+        m.bind_to_player(angriest.id);
+        s.install_player_for_mob(m, angriest.seat);
+        suspect_installed_player(s, m);
     }
 }
 
@@ -308,24 +363,25 @@ fn set_disturbance(s: &Server, m: &Mob, b: &mut Brain, p: [i32; 3]) {
 }
 
 /// The application of darkness around the warden / the application of an effect to nearby players: darkness 13 s
-/// (without particles) to players in survival or adventure within the radius, unless they already have it
-/// for more than 10 s.
-pub fn apply_darkness_around(s: &mut Server, pos: [f64; 3], _source: Option<Ent>, radius: f64) {
-    if !matches!(s.game_mode, 0 | 2) || !s.ent_alive(Ent::Player) {
-        return;
-    }
-    let d2 = (0..3).map(|i| (s.pos[i] - pos[i]).powi(2)).sum::<f64>();
-    if d2 >= radius * radius {
-        return;
-    }
-    let ok = match s.fx().get("minecraft:darkness") {
-        None => true,
-        Some(e) => e.amp < 0 || (e.dur != -1 && e.dur <= 199),
-    };
-    if ok {
-        let mut e = crate::effects::Inst::new("minecraft:darkness", 260, 0);
-        e.visible = false;
-        s.add_effect(e);
+/// (without particles or icon) to players in survival or adventure within the radius, unless they already have it
+/// for more than 10 s. Every living player of the world is looked at, LAN guests included.
+pub fn apply_darkness_around(s: &mut Server, pos: [f64; 3], source: Option<&Mob>, radius: f64) {
+    for p in s.players_standing_here() {
+        if !matches!(p.game_mode, 0 | 2) || crate::mobs::mth::dist2(p.pos, pos) >= radius * radius {
+            continue;
+        }
+        s.as_player(p.seat, |sv| {
+            let ok = match sv.fx().get("minecraft:darkness") {
+                None => true,
+                Some(e) => e.amp < 0 || (e.dur != -1 && e.dur <= 199),
+            };
+            if ok {
+                let mut e = crate::effects::Inst::new("minecraft:darkness", 260, 0);
+                e.visible = false;
+                e.icon = false;
+                sv.add_effect_from(e, source.map(crate::progress::pred::Who::Mob));
+            }
+        });
     }
 }
 
@@ -335,6 +391,7 @@ pub fn apply_darkness_around(s: &mut Server, pos: [f64; 3], _source: Option<Ent>
 /// listener moved with the mob (eyes).
 pub fn pre_tick(s: &mut Server, m: &mut Mob) {
     s.listener_move(Who::Mob(m.id), [m.pos()[0], m.eye_y(), m.pos()[2]]);
+    turn_to_angriest_player(s, m);
     s.vib_tick_mob(m);
     if (m.persistent || m.mount.vehicle.is_some())
         && let Some(b) = m.bm.brain.as_mut()
@@ -349,7 +406,7 @@ pub fn custom_ai_step(s: &mut Server, m: &mut Mob, b: &mut Brain) {
     s.bz_brain_tick(m, b);
     m.target = b.mem.attack.get();
     if (m.tick_count + m.id) % 120 == 0 {
-        apply_darkness_around(s, m.pos(), Some(Ent::Mob(m.id)), 20.0);
+        apply_darkness_around(s, m.pos(), Some(&*m), 20.0);
     }
     if m.tick_count % 20 == 0 {
         anger_tick(s, m);
@@ -358,16 +415,39 @@ pub fn custom_ai_step(s: &mut Server, m: &mut Mob, b: &mut Brain) {
     b.first_valid(&[Act::Emerge, Act::Dig, Act::Roar, Act::Fight, Act::Investigate, Act::Sniff, Act::Idle]);
 }
 
+/// The player of UUID `u` standing here as a suspect. Another one than the installed player (back
+/// in the game, say) is installed and bound to the warden, unless it already holds its anger
+/// against a player.
+fn returned_player(s: &mut Server, m: &mut Mob, a: &Anger, u: u128) -> Option<Ent> {
+    if u == s.uuid {
+        // Installed while this world ticks without it: it is in another one.
+        return s.dims.home.is_none().then_some(Ent::Player);
+    }
+    if a.suspects.iter().any(|x| x.0 == Ent::Player) {
+        return None;
+    }
+    let back = s.players_standing_here().into_iter().find(|p| p.uuid == u)?;
+    s.install_player_for_mob(m, back.seat);
+    m.bind_to_player(back.id);
+    Some(Ent::Player)
+}
+
 /// UUID conversion every 2 calls, −1 everywhere, invalid suspects
 /// forgotten.
-fn anger_tick(s: &Server, m: &mut Mob) {
+fn anger_tick(s: &mut Server, m: &mut Mob) {
     let mut a = std::mem::take(&mut m.rec.anger);
+    // The game unloads the mobs of a chunk no ticket holds; here they stay in the list.
+    let centers = s.sim_centers();
+    let loaded = |s: &Server, o: &Mob| {
+        let p = o.block_pos();
+        s.entities_loaded_at((p[0] >> 4, p[2] >> 4), &centers)
+    };
     a.conversion_delay -= 1;
     if a.conversion_delay <= 0 {
         let mut kept = Vec::new();
         for (u, v) in std::mem::take(&mut a.by_uuid) {
-            let e = if u == s.uuid { Some(Ent::Player) } else { s.mobs.get_uuid(u).map(|o| Ent::Mob(o.id)) };
-            match e {
+            let mob = s.mobs.get_uuid(u).filter(|o| loaded(s, o)).map(|o| Ent::Mob(o.id));
+            match mob.or_else(|| returned_player(s, m, &a, u)) {
                 Some(e) => a.suspects.push((e, u, v)),
                 None => kept.push((u, v)),
             }
@@ -385,14 +465,21 @@ fn anger_tick(s: &Server, m: &mut Mob) {
     });
     let mut moved = Vec::new();
     a.suspects.retain_mut(|x| {
+        let mob = match x.0 {
+            Ent::Mob(id) => s.mob_ref(id).filter(|o| !o.removed),
+            Ent::Player => None,
+        };
         // Removed mob (left the list, or marked during this tick).
-        let gone = matches!(x.0, Ent::Mob(id) if s.mob_ref(id).is_none_or(|o| o.removed));
-        if x.2 > 1 && !gone && can_target(s, m, x.0) {
+        let gone = x.0 != Ent::Player && mob.is_none();
+        let unloaded = mob.is_some_and(|o| !loaded(s, o));
+        if x.2 > 1 && !gone && !unloaded && can_target(s, m, x.0) {
             x.2 -= 1;
             true
         } else {
-            // A mob gone to another dimension (alive there) keeps its anger by UUID.
-            if x.2 > 1 && gone && s.dims.parked.iter().any(|w| w.mobs.get_uuid(x.1).is_some()) {
+            // A mob unloaded with its chunk, or gone to another dimension (alive there), keeps its
+            // anger by UUID.
+            let kept = unloaded || (gone && s.dims.parked.iter().any(|w| w.mobs.get_uuid(x.1).is_some()));
+            if x.2 > 1 && kept {
                 moved.push((x.1, x.2 - 1));
             }
             false
@@ -406,6 +493,21 @@ fn anger_tick(s: &Server, m: &mut Mob) {
     }
     a.sort();
     m.rec.anger = a;
+}
+
+impl Server {
+    /// The entity `uuid` leaves the game with its player (a guest who leaves, the mobs of their
+    /// vehicle): the wardens keep their anger against it by UUID, as for an unloaded one.
+    pub(crate) fn wardens_remember(&mut self, uuid: u128) {
+        for m in self.mobs.of_kinds_mut([Kind::Warden]) {
+            let a = &mut m.rec.anger;
+            if let Some(i) = a.suspects.iter().position(|x| x.1 == uuid) {
+                let (_, _, anger) = a.suspects.remove(i);
+                a.by_uuid.push((uuid, anger));
+                a.sort();
+            }
+        }
+    }
 }
 
 /// Ambient sound by anger (none while roaring, digging or emerging).
@@ -523,7 +625,7 @@ pub fn look_trigger(s: &mut Server, m: &mut Mob, b: &mut Brain) -> bool {
     true
 }
 
-/// `SetRoarTarget(the entity targeted by anger)`.
+/// Picks the roar target: the first targetable suspect, while the warden is angry.
 pub fn set_roar_target(s: &mut Server, m: &mut Mob, b: &mut Brain) -> bool {
     let Some(t) = entity_angry_at(s, m) else { return false };
     if !can_target(s, m, t) {
@@ -534,7 +636,7 @@ pub fn set_roar_target(s: &mut Server, m: &mut Mob, b: &mut Brain) -> bool {
     true
 }
 
-/// `TryToSniff`: sniffs (cooldown 100 to 200, world random).
+/// Starts sniffing; the next sniff waits 100 to 200 ticks (world random).
 pub fn try_to_sniff(s: &mut Server, m: &mut Mob, b: &mut Brain) -> bool {
     b.mem.x.is_sniffing.set(());
     let cd = s.mobs.rng.int_between(100, 200);
@@ -633,7 +735,8 @@ pub fn sonic_tick(s: &mut Server, m: &mut Mob, b: &mut Brain) {
     if !super::closer_than_xz_y(m.pos(), tp, 15.0, 20.0) {
         return;
     }
-    let src = [m.pos()[0], m.pos()[1] + f64::from(1.6f32), m.pos()[2]];
+    // From its chest, a point that follows its scale.
+    let src = [m.pos()[0], m.pos()[1] + f64::from(1.6f32) * m.scale, m.pos()[2]];
     let d = [tp[0] - src[0], eye - src[1], tp[2] - src[2]];
     let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     let n = crate::mobs::mth::normalize(d);
@@ -665,7 +768,7 @@ pub fn sonic_tick(s: &mut Server, m: &mut Mob, b: &mut Brain) {
     if hurt {
         let res = s.player_attribute("minecraft:knockback_resistance");
         let (kv, kh) = (0.5 * (1.0 - res), 2.5 * (1.0 - res));
-        s.player_push([n[0] * kh, n[1] * kv, n[2] * kh]);
+        s.player_add_velocity([n[0] * kh, n[1] * kv, n[2] * kh]);
     }
 }
 
@@ -728,6 +831,8 @@ pub fn on_receive_vibration(s: &mut Server, m: &mut Mob, info: VibInfo, owner: O
 
 pub fn load(m: &mut Mob, e: &Nbt) {
     let mut a = Anger::default();
+    #[cfg(test)]
+    seed_anger(&mut a);
     if let Some(Nbt::List(list)) = e.get("anger").and_then(|x| x.get("suspects")) {
         for s in list {
             let uuid = match s.get("uuid") {

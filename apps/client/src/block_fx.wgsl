@@ -48,8 +48,8 @@ struct BeamOut {
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
     @location(2) @interpolate(flat) tex: u32,
-    // Interpolated position: fog distance computed per fragment (very tall beams).
-    @location(3) wpos: vec3<f32>,
+    // Fog of a beam: by the depth in front of the eyes, for both fogs, not by the distance.
+    @location(3) fogd: vec2<f32>,
 };
 
 @vertex
@@ -64,7 +64,7 @@ fn vs_beam(
     o.uv = uv;
     o.color = color;
     o.tex = tex;
-    o.wpos = pos;
+    o.fogd = o.pos.ww;
     return o;
 }
 
@@ -78,14 +78,14 @@ fn beam_color(i: BeamOut) -> vec4<f32> {
 @fragment
 fn fs_beam(i: BeamOut) -> @location(0) vec4<f32> {
     let c = beam_color(i);
-    return vec4<f32>(apply_fog(c.rgb, fog_dist(i.wpos)), 1.0);
+    return vec4<f32>(apply_fog(c.rgb, i.fogd), 1.0);
 }
 
 // Halo: classic blend, no depth write.
 @fragment
 fn fs_halo(i: BeamOut) -> @location(0) vec4<f32> {
     let c = beam_color(i);
-    return vec4<f32>(apply_fog(c.rgb, fog_dist(i.wpos)), c.a);
+    return vec4<f32>(apply_fog(c.rgb, i.fogd), c.a);
 }
 
 struct PortalOut {
@@ -156,9 +156,8 @@ fn layer_matrix(layer: f32) -> mat4x4<f32> {
 }
 
 fn sample_proj(t: texture_2d<f32>, p: vec4<f32>) -> vec3<f32> {
-    // Texture origin at the top (the game's projected frame: at the bottom).
-    let uv = p.xy / p.w;
-    return textureSampleLevel(t, repeat, vec2<f32>(uv.x, 1.0 - uv.y), 0.0).rgb;
+    // The game shows the first row of the textures at the bottom of the screen.
+    return textureSampleLevel(t, repeat, p.xy / p.w, 0.0).rgb;
 }
 
 @fragment

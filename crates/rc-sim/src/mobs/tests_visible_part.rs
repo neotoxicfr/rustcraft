@@ -70,6 +70,19 @@ fn every_path_mix() -> Vec<(String, VisiblePartPaths)> {
     mixes
 }
 
+/// Every one of the 2^6 combinations of the on/off switches, on the threads from the first target
+/// (the pairs, such as the cell cube without the same-box shortcut, that `every_path_mix` leaves
+/// out). Cheap enough for the visible-part proof, too heavy for the explosion scenes.
+fn every_switch_mask() -> Vec<(String, VisiblePartPaths)> {
+    let base = VisiblePartPaths { walked_cells_per_task: 1, threads: 4, ..VisiblePartPaths::NEW };
+    (0..1usize << SWITCHES)
+        .map(|mask| {
+            let paths = (0..SWITCHES).fold(base, |paths, i| with_switch(paths, i, (mask >> i) & 1 == 1));
+            (format!("mask{mask:06b}"), paths)
+        })
+        .collect()
+}
+
 /// Blocks of many collision shapes around the boxes of `visible_part_boxes`, across the chunk
 /// border at x = 48.
 fn build_shapes(p: &mut Probe) {
@@ -178,9 +191,11 @@ fn visible_parts_match_the_former_path_on_every_path() {
     let bytes: Vec<u8> = former.iter().flat_map(|v| v.to_le_bytes()).collect();
     assert_eq!(digest(&bytes), FROZEN_VISIBLE_PARTS, "the former path no longer gives the frozen parts");
     let mut differences = Vec::new();
-    for (tag, paths) in every_path_mix() {
+    for (tag, paths) in every_path_mix().into_iter().chain(every_switch_mask()) {
         for together in [false, true] {
             let got = visible_parts(&p, paths, together);
+            // A result cut short would pass the `zip` below on its common prefix.
+            assert_eq!(got.len(), former.len(), "{tag}, together {together}: a different number of parts");
             let wrong = got.iter().zip(&former).filter(|(a, b)| a != b).count();
             if wrong > 0 {
                 differences.push(format!("{tag}, together {together}: {wrong} parts differ"));
@@ -314,7 +329,7 @@ fn twenty_tnt(p: &mut Probe, record: &mut SceneRecord) {
         cmd(p, &format!("summon minecraft:experience_orb {x:.3} -60 {z:.3} {{Value:3}}"));
     }
     for x in [85.5, 91.5] {
-        cmd(p, &format!("summon minecraft:falling_block {x} -57 5.5 {{BlockState:{{Name:\"minecraft:sand\"}},Time:1,NoGravity:1b}}"));
+        cmd(p, &format!("summon minecraft:falling_block {x} -57 5.5 {{BlockState:{{Name:\"minecraft:sand\"}},Time:1}}"));
     }
     for _ in 0..2 {
         cmd(p, "summon minecraft:tnt 87.5 -60 9.5 {fuse:30s}");
@@ -345,8 +360,14 @@ fn twenty_tnt(p: &mut Probe, record: &mut SceneRecord) {
 }
 
 /// Digest of the twenty TNT's state, recorded on the code before the visible-part paths
-/// (1e0a7de4, Windows); its events are compared with the former paths run here.
-const FROZEN_TWENTY_TNT: &str = "ba951c19508429c9";
+/// (1e0a7de4, Windows); its events are compared with the former paths run here. Then player boxes
+/// in single precision; with the former double sizes ba951c19508429c9 again (measured).
+/// Then ECART-M12: the player's velocity on the server is simulated at each tick; with the former
+/// damping and sending alone put back 305921969fff2620 again (measured).
+/// Then the size and the drag of TNT in single precision; without it 0d0a6243ffd04d9d again
+/// (measured). Then ECART-M16: a summoned mob faces exactly south and draws nothing for it; with the
+/// former draw put back 279131374566113f again (measured).
+const FROZEN_TWENTY_TNT: &str = "a3f17e9813ad70df";
 
 #[test]
 fn twenty_tnt_push_and_hurt_like_the_former_paths() {
@@ -386,7 +407,9 @@ fn tnt_heap(p: &mut Probe, record: &mut SceneRecord) {
 }
 
 /// Digest of the heap, recorded on the code before the visible-part paths (1e0a7de4, Windows).
-const FROZEN_TNT_HEAP: &str = "151af9d5fa45dd3d";
+// ECART-M12: the player's velocity on the server is simulated at each tick; the rest is unchanged.
+// Then the size and the drag of TNT in single precision; without it bccd27e25061d584 again (measured).
+const FROZEN_TNT_HEAP: &str = "2333128255267a32";
 
 #[test]
 fn tnt_heap_leaves_the_world_of_the_former_paths() {

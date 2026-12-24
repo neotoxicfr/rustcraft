@@ -34,16 +34,21 @@ fn pack() -> Tree {
         ("t:m_recipe", one("minecraft:recipe_unlocked", json!({ "recipes": "oak_planks" }))),
         ("t:n_recipes", one("minecraft:recipe_unlocked", json!({ "recipes": ["minecraft:stick", "stick", 3] }))),
         ("t:o_recipe_number", one("minecraft:recipe_unlocked", json!({ "recipes": 3 }))),
+        ("t:p_recipe_tag", one("minecraft:recipe_unlocked", json!({ "recipes": "#t:wood" }))),
+        ("t:q_recipe_tag_in_list", one("minecraft:recipe_unlocked", json!({ "recipes": ["#t:wood"] }))),
     ];
     let raw: BTreeMap<String, Value> = advs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
     Tree::build(raw)
 }
 
-/// Advancement names of the candidates for `id` (tag `#minecraft:planks` held by `oak_planks` only).
+/// Advancement names of the candidates for `id` (tags: `#minecraft:planks` holds `oak_planks` only,
+/// `#t:wood` the recipe `ladder` only).
 fn names(t: &Tree, trigger: &str, id: Option<&str>) -> Vec<String> {
     let list = &t.by_trigger[trigger];
     let mut out = Vec::new();
-    let has_tag = |tag: &str, item: &str| tag == "minecraft:planks" && item == "minecraft:oak_planks";
+    let has_tag = |tag: &str, id: &str| {
+        [("minecraft:planks", "minecraft:oak_planks"), ("t:wood", "minecraft:ladder")].contains(&(tag, id))
+    };
     t.indexed[trigger].candidates(id, has_tag, &mut out);
     out.iter().map(|&p| t.list[list[p as usize].0].id.clone()).collect()
 }
@@ -68,10 +73,11 @@ fn each_criterion_shape_lands_in_its_group() {
     // A tag inside a list is an identifier (namespace `#minecraft`): only an item of that name (none).
     assert_eq!(names(&t, INVENTORY_CHANGED, Some("#minecraft:logs")), with(&["t:f_tag_in_list"]));
     assert_eq!(names(&t, INVENTORY_CHANGED, Some("minecraft:oak_wood")), with(&[]));
-    // Recipes: one identifier, a list (short form and repeat kept once), anything else never.
+    // Recipes: one identifier, a list (short form and repeat kept once), a tag, anything else never.
     let r = "minecraft:recipe_unlocked";
     assert_eq!(names(&t, r, Some("minecraft:oak_planks")), ["t:m_recipe"]);
     assert_eq!(names(&t, r, Some("minecraft:stick")), ["t:n_recipes"]);
+    assert_eq!(names(&t, r, Some("minecraft:ladder")), ["t:p_recipe_tag"]);
     assert_eq!(names(&t, r, Some("oak_planks")), Vec::<String>::new(), "looked up by the full identifier");
 }
 

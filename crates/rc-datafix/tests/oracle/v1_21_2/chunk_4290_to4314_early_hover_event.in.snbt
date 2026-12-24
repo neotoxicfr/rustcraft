@@ -1,0 +1,10 @@
+{DataVersion: 4290, block_entities: [
+    {id: "minecraft:chest", CustomName: {text: "alone", hover_event: {action: "show_item", id: "minecraft:leather_boots", components: {"minecraft:dyed_color": {rgb: 1, show_in_tooltip: 0b}}}}},
+    {id: "minecraft:chest", CustomName: {text: "in extra", extra: [{text: "b", hover_event: {action: "show_item", id: "minecraft:leather_boots", components: {"minecraft:dyed_color": {rgb: 1, show_in_tooltip: 0b}}}}]}},
+    {id: "minecraft:chest", CustomName: {text: "beside one that does not read", hover_event: {action: "show_item", id: "minecraft:leather_boots", components: {"minecraft:dyed_color": {rgb: 1, show_in_tooltip: 0b}}}, hoverEvent: {action: "x"}}},
+    {id: "minecraft:chest", CustomName: {text: "beside one that is no compound", hover_event: {action: "show_item", id: "minecraft:leather_boots", components: {"minecraft:dyed_color": {rgb: 1, show_in_tooltip: 0b}}}, hoverEvent: "x"}},
+    {id: "minecraft:chest", CustomName: {text: "beside a click", hover_event: {action: "show_item", id: "minecraft:leather_boots", components: {"minecraft:dyed_color": {rgb: 1, show_in_tooltip: 0b}}}, clickEvent: {action: "open_file", value: "f"}}},
+    {id: "minecraft:chest", CustomName: {text: "in a text with a click", clickEvent: {action: "open_file", value: "f"}, extra: [{text: "b", hover_event: {action: "show_item", id: "minecraft:leather_boots", components: {"minecraft:dyed_color": {rgb: 1, show_in_tooltip: 0b}}}}]}},
+    {id: "minecraft:chest", CustomName: {text: "shown", hoverEvent: {action: "show_text", contents: {text: "b", hover_event: {action: "show_item", id: "minecraft:leather_boots", components: {"minecraft:dyed_color": {rgb: 1, show_in_tooltip: 0b}}}}}}},
+    {id: "minecraft:chest", CustomName: {text: "shown before 1.16", hoverEvent: {action: "show_text", value: {text: "b", hover_event: {action: "show_item", id: "minecraft:leather_boots", components: {"minecraft:dyed_color": {rgb: 1, show_in_tooltip: 0b}}}}}}}
+]}

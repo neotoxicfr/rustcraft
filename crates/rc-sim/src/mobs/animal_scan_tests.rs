@@ -284,9 +284,11 @@ fn compare_visible(s: &mut Server) -> Seen {
     seen
 }
 
-/// A path restarted from a moved path leaves the same navigation as from a copied one.
-fn compare_path_restart(s: &mut Server) -> usize {
-    let mut compared = 0;
+/// A path restarted from a moved path leaves the same navigation as from a copied one: the
+/// paths compared and, among them, the restarts that were accepted (a refusal on both sides is
+/// the same answer too, but proves nothing of the navigation it leaves).
+fn compare_path_restart(s: &mut Server) -> (usize, usize) {
+    let (mut compared, mut accepted) = (0, 0);
     for i in slots_of(s, &[Kind::Nautilus, Kind::Dolphin]) {
         let mut m = s.mobs.list.take(i).expect("listed mob");
         let at = m.block_pos();
@@ -300,10 +302,11 @@ fn compare_path_restart(s: &mut Server) -> usize {
             assert_eq!(started, s.move_to_path(&mut copied, p, 1.0), "mob {}: other path start", m.id);
             assert_eq!(format!("{:?}", moved.nav), format!("{:?}", copied.nav), "mob {}: other navigation", m.id);
             compared += 1;
+            accepted += usize::from(started);
         }
         s.mobs.list.put(i, m);
     }
-    compared
+    (compared, accepted)
 }
 
 #[test]
@@ -320,13 +323,14 @@ fn animal_scans_match_the_old_paths() {
     let puff = compare_pufferfish(&p.s);
     let (alert, charge) = compare_alerts_and_charges(&mut p.s);
     let visible = compare_visible(&mut p.s);
-    let paths = compare_path_restart(&mut p.s);
+    let (paths, restarted) = compare_path_restart(&mut p.s);
     let items = compare_item_choices(&p.s);
-    eprintln!("after 45 ticks: puff {puff:?}, alert {alert:?}, charge {charge:?}, visible {visible:?}, paths {paths}, pickups {:?}", items[0]);
+    eprintln!("after 45 ticks: puff {puff:?}, alert {alert:?}, charge {charge:?}, visible {visible:?}, paths {paths} ({restarted} restarted), pickups {:?}", items[0]);
     for (what, seen) in [("puffing", &puff), ("fox alert", &alert), ("charge", &charge), ("visible", &visible)] {
         assert!(seen.0 > 0 && seen.1 > 0, "{what}: both outcomes needed, seen {seen:?}");
     }
     assert!(paths > 0, "no path restart compared");
+    assert!(restarted > 0, "no path restart accepted: {paths} compared, every one refused");
     game_ticks(&mut p, 100);
     let (served, scanned) = crate::mobs::index::stats::kind_queries();
     eprintln!("species queries over the run: {} served by the index, {} sent to the scan", served - start.0, scanned - start.1);
@@ -377,13 +381,13 @@ fn nautilus_birth_counts_one_breeding() {
     let s = &mut p.s;
     let partner = add(s, Kind::Nautilus, [1.5, LAND_Y, 0.5], |o| o.in_love = 600);
     let mut m = s.new_mob(Kind::Nautilus, [0.5, LAND_Y, 0.5], 0.0);
-    (m.in_love, m.love_cause) = (600, true);
+    (m.in_love, m.love_cause) = (600, Some(Box::new(s.uuid)));
     let before = s.prog.stats.get("minecraft:custom", "minecraft:animals_bred");
     let mobs_before = s.mobs.list.len();
     s.nautilus_breed(&mut m, partner);
     assert_eq!(s.prog.stats.get("minecraft:custom", "minecraft:animals_bred") - before, 1, "breedings counted");
     assert_eq!(s.mobs.list.len(), mobs_before + 1, "no baby");
-    assert_eq!((m.in_love, m.love_cause, m.age), (0, false, 6000));
+    assert_eq!((m.in_love, m.age), (0, 6000));
     finish(p, dir);
 }
 
@@ -398,7 +402,8 @@ fn dolphin_takes_the_first_item_in_reach() {
     let stone = |n| Stack { id: "minecraft:stone".into(), count: n, components: None };
     s.spawn_item([at[0] + 3.0, at[1] + 0.1, at[2]], [0.0; 3], stone(9), 0); // out of reach
     s.spawn_item([at[0] + 0.5, at[1] + 0.1, at[2]], [0.0; 3], Stack { id: "minecraft:cod".into(), count: 2, components: None }, 0);
-    s.spawn_item([at[0] - 0.5, at[1] + 0.1, at[2]], [0.0; 3], stone(3), 0);
+    // Spawned after the cod but nearer the dolphin: the list order chooses, not the distance.
+    s.spawn_item([at[0] - 0.2, at[1] + 0.1, at[2]], [0.0; 3], stone(3), 0);
     let i = s.mob_index(d).expect("dolphin");
     let mut m = s.mobs.list.take(i).expect("dolphin");
     dolphin::pickup(s, &mut m);

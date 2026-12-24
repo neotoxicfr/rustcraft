@@ -152,7 +152,7 @@ fn pack(c: &mut Criterion) {
 }
 
 /// Palettisation throughput on all cores (1 thread then powers of 2): 2,048 sections per
-/// measurement, split by thread; printed on the error output (outside criterion).
+/// measurement at most, as many on each thread; printed on the error output (outside criterion).
 fn pack_threads(_c: &mut Criterion) {
     let n = std::thread::available_parallelism().map_or(1, |n| n.get());
     let values = scattered(50);
@@ -183,7 +183,8 @@ fn pack_threads(_c: &mut Criterion) {
                         t0.elapsed().as_secs_f64()
                     })
                     .fold(f64::MAX, f64::min);
-                eprintln!("pack_threads {label} {name} {t} threads: {:.1} µs/section (throughput)", best * 1e6 / 2048.0);
+                let sections = (per * t) as f64;
+                eprintln!("pack_threads {label} {name} {t} threads: {:.1} µs/section (throughput)", best * 1e6 / sections);
             }
         }
     }
@@ -193,16 +194,26 @@ fn pack_threads(_c: &mut Criterion) {
 /// growth of a full palette (repack against widening).
 fn set_block(c: &mut Criterion) {
     for distinct in [12u32, 50, 5000] {
-        let base =
-            Section { non_empty: 0, blocks: Container::pack(&scattered(distinct), 4, 8, 16), biomes: Container::Single(0) };
-        let changes = [(1234u16, 3u32)];
+        let values = scattered(distinct);
+        let base = Section {
+            non_empty: values.iter().filter(|&&v| v != 0).count() as i16,
+            blocks: Container::pack(&values, 4, 8, 16),
+            biomes: Container::Single(0),
+        };
+        // Two states in turn: every write changes the block, on a section that stays in the cache.
         c.bench_function(&format!("set_repack_{distinct}"), |b| {
-            let mut s = base.clone();
-            b.iter(|| s.set_blocks_repack(black_box(&changes), 16, |v| v == 0))
+            let (mut s, mut state) = (base.clone(), 2u32);
+            b.iter(|| {
+                state ^= 1;
+                s.set_blocks_repack(black_box(&[(1234, state)]), 16, |v| v == 0)
+            })
         });
         c.bench_function(&format!("set_in_place_{distinct}"), |b| {
-            let mut s = base.clone();
-            b.iter(|| s.set_blocks(black_box(&changes), 16, |v| v == 0))
+            let (mut s, mut state) = (base.clone(), 2u32);
+            b.iter(|| {
+                state ^= 1;
+                s.set_blocks(black_box(&[(1234, state)]), 16, |v| v == 0)
+            })
         });
     }
     // 4-bit palette with 15 entries: the 16th enters in place (growth), the 17th overflows.

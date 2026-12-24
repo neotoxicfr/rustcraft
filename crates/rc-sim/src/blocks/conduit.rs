@@ -140,8 +140,8 @@ impl Server {
         }
     }
 
-    /// `conduit_power` to wet players (spectators excluded) in range, the host first.
-    fn conduit_effects(&mut self, p: P, n: usize) {
+    /// `conduit_power` to wet players (spectators excluded) of this world in range, the host first.
+    pub(crate) fn conduit_effects(&mut self, p: P, n: usize) {
         let range = f64::from((n / 7 * 16) as i32);
         let reach = |sv: &Server| {
             sv.game_mode != 3
@@ -153,12 +153,8 @@ impl Server {
             e.ambient = true;
             sv.add_effect(e);
         };
-        if reach(self) {
-            give(self);
-        }
-        let guests = self.lan.as_ref().map_or(0, |l| l.guests.len());
-        for i in 0..guests {
-            self.as_guest(i, |sv| {
+        for seat in self.seats_of_players_here() {
+            self.as_player(seat, |sv| {
                 if reach(sv) {
                     give(sv);
                 }
@@ -247,3 +243,7 @@ mod tests {
         assert_eq!(seen.len(), 42);
     }
 }
+
+#[cfg(test)]
+#[path = "guest_world_block_tests.rs"]
+mod guest_world_block_tests;

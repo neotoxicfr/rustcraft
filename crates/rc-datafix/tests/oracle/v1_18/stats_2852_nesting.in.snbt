@@ -1,0 +1,15 @@
+{
+    DataVersion: 2852,
+    stats: {
+        "minecraft:mined": {grass: 1},
+        "minecraft:used": {"minecraft:pottery_shard_archer": 1},
+        "minecraft:crafted": {scute: 1},
+        "minecraft:broken": {"minecraft:scute": 1},
+        "minecraft:picked_up": {"minecraft:grass": 1},
+        "minecraft:dropped": {"minecraft:grass": 1},
+        "minecraft:killed": {goat: 1},
+        "minecraft:killed_by": {"minecraft:goat": 1},
+        "minecraft:custom": {jump: 1},
+        "mymod:x": {grass: 1}
+    }
+}

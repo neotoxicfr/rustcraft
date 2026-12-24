@@ -1,0 +1,50 @@
+{
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:container": [
+                    {
+                        item: {
+                            count: 1,
+                            components: {
+                                "minecraft:entity_data": {
+                                    attributes: [{id: "minecraft:name_tag_distance"}],
+                                    id: "minecraft:sulfur_cube"
+                                }
+                            },
+                            id: "minecraft:stick"
+                        },
+                        slot: 0
+                    }
+                ]
+            },
+            id: "minecraft:red_bed"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:entity_data": {attributes: [{id: "minecraft:nameplate_distance"}], id: "minecraft:sulfur_cube"},
+                "minecraft:container": [
+                    {
+                        item: {
+                            count: 1,
+                            Slot: 0b,
+                            components: {
+                                "minecraft:entity_data": {
+                                    attributes: [{id: "minecraft:name_tag_distance"}],
+                                    id: "minecraft:sulfur_cube"
+                                }
+                            },
+                            id: "minecraft:red_bed"
+                        },
+                        slot: 0
+                    }
+                ]
+            },
+            id: "minecraft:chest"
+        }
+    ],
+    DataVersion: 4786
+}

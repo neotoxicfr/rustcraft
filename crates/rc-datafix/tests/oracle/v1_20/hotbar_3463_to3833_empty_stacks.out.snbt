@@ -1,0 +1,36 @@
+{
+    0: [
+        {count: 1, id: "minecraft:stone"},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {count: 1, id: "minecraft:turtle_scute"}
+    ],
+    1: [],
+    2: [
+        {
+            count: 1,
+            components: {
+                "minecraft:container": [
+                    {item: {count: 1, id: "minecraft:air"}, slot: 0},
+                    {
+                        item: {
+                            count: 1,
+                            components: {
+                                "minecraft:container": [{item: {count: 0, id: "minecraft:stone"}, slot: 1}]
+                            },
+                            id: "minecraft:shulker_box"
+                        },
+                        slot: 1
+                    }
+                ]
+            },
+            id: "minecraft:shulker_box"
+        }
+    ],
+    DataVersion: 3463
+}

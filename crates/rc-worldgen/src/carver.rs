@@ -88,11 +88,14 @@ impl IntProvider {
     }
 }
 
-/// Uniform height between two resolved anchors (or constant).
+/// Uniform height between two resolved anchors, or a constant (which draws nothing, unlike a
+/// uniform provider whose two bounds happen to be equal).
 #[derive(Debug, Clone, Copy)]
 pub struct HeightProvider {
     pub min: i32,
     pub max: i32,
+    /// A constant height: sampled without advancing the generator.
+    pub constant: bool,
 }
 
 impl HeightProvider {
@@ -102,21 +105,26 @@ impl HeightProvider {
             "uniform" => Ok(HeightProvider {
                 min: gc.anchor(j.get("min_inclusive").ok_or_else(|| Error::Format("height".into()))?)?,
                 max: gc.anchor(j.get("max_inclusive").ok_or_else(|| Error::Format("height".into()))?)?,
+                constant: false,
             }),
             "constant" => {
                 let v = gc.anchor(j.get("value").ok_or_else(|| Error::Format("height".into()))?)?;
-                Ok(HeightProvider { min: v, max: v })
+                Ok(HeightProvider { min: v, max: v, constant: true })
             }
             "" => {
                 let v = gc.anchor(j)?;
-                Ok(HeightProvider { min: v, max: v })
+                Ok(HeightProvider { min: v, max: v, constant: true })
             }
             other => Err(Error::Format(format!("height {other}"))),
         }
     }
 
     pub fn sample(&self, r: &mut LegacyRandom) -> i32 {
-        if self.min > self.max { self.min } else { r.next_int_bounded(self.max - self.min + 1) + self.min }
+        if self.constant || self.min > self.max {
+            self.min
+        } else {
+            r.next_int_bounded(self.max - self.min + 1) + self.min
+        }
     }
 }
 
@@ -190,9 +198,12 @@ impl Carver {
                     vertical_rotation: fp(&j, "vertical_rotation")?,
                     distance_factor: fp(s, "distance_factor")?,
                     thickness: fp(s, "thickness")?,
+                    // The widths buffer draws `next_int_bounded(width_smoothness)`: a bound that is not
+                    // positive would panic during generation, so the file is rejected here.
                     width_smoothness: s
                         .get("width_smoothness")
                         .and_then(Json::as_i32)
+                        .filter(|&n| n > 0)
                         .ok_or_else(|| bad("width_smoothness"))?,
                     horizontal_radius_factor: fp(s, "horizontal_radius_factor")?,
                     vertical_default: s
@@ -1003,18 +1014,33 @@ fn get_in_table(
         return r.clone();
     }
     let rec = std::sync::Arc::new(make());
-    insert_record(&mut shard.lock().unwrap_or_else(std::sync::PoisonError::into_inner), key, &rec, cap);
-    rec
+    insert_record(&mut shard.lock().unwrap_or_else(std::sync::PoisonError::into_inner), key, rec, cap)
 }
 
-/// Puts `rec` into the table `table`, emptied first when it would exceed `cap` bytes.
-fn insert_record(table: &mut ReplayShard, key: ReplayKey, rec: &std::sync::Arc<Record>, cap: usize) {
-    if table.1 + rec.bytes() > cap {
+/// Puts `rec` into the table `table` and returns the record to use: the one another task already
+/// published under `key` while this one computed (the table and its byte count stay as they are),
+/// otherwise `rec`. The table is emptied first when `rec` would take it past `cap` bytes; a record
+/// larger than `cap` alone is not kept (it would empty the table for nothing and exceed the cap).
+fn insert_record(
+    table: &mut ReplayShard,
+    key: ReplayKey,
+    rec: std::sync::Arc<Record>,
+    cap: usize,
+) -> std::sync::Arc<Record> {
+    if let Some(published) = table.0.get(&key) {
+        return published.clone();
+    }
+    let size = rec.bytes();
+    if size > cap {
+        return rec;
+    }
+    if table.1 + size > cap {
         table.0.clear();
         table.1 = 0;
     }
-    table.1 += rec.bytes();
+    table.1 += size;
     table.0.insert(key, rec.clone());
+    rec
 }
 
 impl ReplayCache {
@@ -1038,5 +1064,99 @@ impl ReplayCache {
             .iter()
             .map(locked)
             .fold((0, 0), |(b, n), (sb, sn)| (b + sb, n + sn))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    fn gc() -> GenContext {
+        GenContext { min_y: -64, depth: 384, sea: 63 }
+    }
+
+    fn height(text: &str) -> HeightProvider {
+        HeightProvider::parse(&crate::json::parse(text).unwrap(), &gc()).unwrap()
+    }
+
+    /// A constant height (`constant` type or a bare anchor) is returned without a draw, so the
+    /// draws of the carver that follow stay on the prescribed sequence; a uniform provider whose
+    /// two bounds are equal still draws once.
+    #[test]
+    fn constant_height_draws_nothing() {
+        let constant = height(r#"{"type":"minecraft:constant","value":{"absolute":40}}"#);
+        let bare = height(r#"{"absolute":40}"#);
+        let uniform =
+            height(r#"{"type":"minecraft:uniform","min_inclusive":{"absolute":40},"max_inclusive":{"absolute":40}}"#);
+        for (name, provider, draws) in [("constant", constant, false), ("bare anchor", bare, false), ("uniform", uniform, true)] {
+            let untouched = LegacyRandom::new(7);
+            let mut r = untouched.clone();
+            assert_eq!(provider.sample(&mut r), 40, "{name}");
+            let moved = r.clone().next_long() != untouched.clone().next_long();
+            assert_eq!(moved, draws, "{name}: generator advanced or not");
+        }
+    }
+
+    fn canyon_with_smoothness(width_smoothness: &str) -> Result<Carver, Error> {
+        let text = format!(
+            r#"{{"type":"minecraft:canyon","probability":0.01,"y":{{"absolute":40}},"vertical_rotation":0.1,
+            "shape":{{"distance_factor":1.0,"thickness":1.0,"width_smoothness":{width_smoothness},
+            "horizontal_radius_factor":1.0,"vertical_radius_default_factor":1.0,
+            "vertical_radius_center_factor":0.0,"y_scale":1.0}}}}"#
+        );
+        let mut pack = DataPack::default();
+        pack.insert("carver/minecraft:test_canyon", text);
+        Carver::load(&pack, "test_canyon", &gc())
+    }
+
+    /// A canyon whose width smoothness is not positive is refused at load (it would draw from an
+    /// empty range during generation).
+    #[test]
+    fn canyon_width_smoothness_must_be_positive() {
+        assert!(canyon_with_smoothness("3").is_ok());
+        for bad in ["0", "-2", "\"x\""] {
+            assert!(matches!(canyon_with_smoothness(bad), Err(Error::Format(_))), "width_smoothness {bad}");
+        }
+    }
+
+    fn record_of(events: usize) -> Arc<Record> {
+        Arc::new(Record { events: (0..events).map(|_| Ev::End).collect(), ..Record::default() })
+    }
+
+    /// Two tasks that miss the same key: the table keeps the first record published and counts its
+    /// bytes once.
+    #[test]
+    fn replay_table_counts_a_key_published_meanwhile_once() {
+        let shard = Mutex::new(ReplayShard::default());
+        let (key, cap) = ((0, 0, 3, 4), 1 << 20);
+        let (first, second) = (record_of(10), record_of(10));
+        let got = get_in_table(&shard, key, cap, || {
+            // Another task publishes the same key while this one computes outside the lock.
+            let published = get_in_table(&shard, key, cap, || (*first).clone());
+            assert_eq!(published.bytes(), first.bytes());
+            (*second).clone()
+        });
+        let table = shard.lock().unwrap();
+        assert_eq!(table.0.len(), 1);
+        assert_eq!(table.1, first.bytes(), "bytes counted once");
+        assert!(Arc::ptr_eq(&got, &table.0[&key]), "the caller gets the published record");
+    }
+
+    /// A record larger than the whole table is handed back without emptying the table or entering it.
+    #[test]
+    fn replay_table_does_not_keep_a_record_beyond_its_cap() {
+        let shard = Mutex::new(ReplayShard::default());
+        let small = record_of(10);
+        let cap = small.bytes() * 2;
+        get_in_table(&shard, (0, 0, 0, 0), cap, || (*small).clone());
+        let big = record_of(1000);
+        assert!(big.bytes() > cap);
+        let got = get_in_table(&shard, (0, 0, 1, 0), cap, || (*big).clone());
+        assert_eq!(got.bytes(), big.bytes());
+        let table = shard.lock().unwrap();
+        assert_eq!(table.0.len(), 1, "the neighbour stays");
+        assert_eq!(table.1, small.bytes());
+        assert!(table.0.contains_key(&(0, 0, 0, 0)));
     }
 }

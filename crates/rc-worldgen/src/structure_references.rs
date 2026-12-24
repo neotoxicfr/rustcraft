@@ -140,7 +140,7 @@ impl Spread {
     /// The game requires 0 ≤ separation < spacing; anything else is asked chunk by chunk, like
     /// the old path (which fails the same way the game's data check would).
     fn is_well_formed(&self) -> bool {
-        self.spacing >= 1 && self.offset_bound >= 1
+        self.spacing >= 1 && (1..=self.spacing).contains(&self.offset_bound)
     }
 
     /// The one chunk of region (gx, gz) where the set may place a structure.
@@ -179,7 +179,7 @@ impl StructureGen {
 
     /// Is the neighbour a candidate chunk of at least one set? Otherwise its starts are
     /// surely empty: each attempt of [`Self::compute_starts`] goes through this same test.
-    pub(super) fn any_structure_chunk(&self, cx: i32, cz: i32, t: &TerrainGenerator) -> bool {
+    pub(crate) fn any_structure_chunk(&self, cx: i32, cz: i32, t: &TerrainGenerator) -> bool {
         (0..self.sets.len()).any(|si| self.is_structure_chunk(si, cx, cz, t))
     }
 
@@ -194,6 +194,7 @@ impl StructureGen {
         paths: ReferencePaths,
     ) -> References {
         let candidates = paths.finds_candidates_per_window().then(|| self.candidate_window(cx, cz, t, paths));
+        let recorded = self.chunks_with_recorded_starts(cx, cz);
         let mut keys: BTreeMap<usize, LongSet> = BTreeMap::new();
         let mut found: HashMap<(i32, i32), Starts> = HashMap::new();
         let (x0, z0) = (cx * 16, cz * 16);
@@ -205,7 +206,7 @@ impl StructureGen {
                     Some(window) => window.contains(sx, sz),
                     None => !paths.skip_chunks_without_candidate || self.any_structure_chunk(sx, sz, t),
                 };
-                if !candidate {
+                if !candidate && !recorded.contains(&(sx, sz)) {
                     continue;
                 }
                 let Some(st) = self.starts_of_candidate(sx, sz, t, b, paths) else { continue };
@@ -220,6 +221,19 @@ impl StructureGen {
         keys.into_iter()
             .map(|(s, set)| (s, set.iter().filter_map(|k| found.get(&unkey(k)).cloned()).collect()))
             .collect()
+    }
+
+    /// Chunks of the reference window of (cx, cz) that recorded starts: the seed may place nothing
+    /// there.
+    fn chunks_with_recorded_starts(&self, cx: i32, cz: i32) -> Vec<(i32, i32)> {
+        let around = |v: i32| v - REFERENCE_REACH..=v + REFERENCE_REACH;
+        match self.old_starts.read() {
+            Ok(old) if !old.is_empty() => around(cx)
+                .flat_map(|x| around(cz).map(move |z| (x, z)))
+                .filter(|p| old.get(p).is_some_and(|o| !o.recorded.is_empty()))
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Start list of a candidate neighbour, `None` when it holds no start (most candidates: the

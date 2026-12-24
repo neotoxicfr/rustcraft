@@ -4,15 +4,19 @@
 use hashbrown::HashMap;
 
 use rc_client::EntityEvent;
+use rc_client::misc::MinecartStep;
 use rc_data::java_math::wrap_degrees;
 use rc_proto_v777::entity::{Meta, PositionPath};
 use rc_proto_v777::item::ItemStack;
 
+use crate::entity_render::BodyTurn;
+
+pub(crate) mod dragon_parts;
 mod kind_facts;
 mod size_rules;
 pub(crate) mod sizes_by_name;
 mod subsets;
-pub(crate) use kind_facts::{KindFacts, MotionFamily, PickRule, kind_flags_on, kind_id_filters_on};
+pub(crate) use kind_facts::{BodyRule, KindFacts, MotionFamily, PickRule, kind_flags_on, kind_id_filters_on};
 pub(crate) use size_rules::{DistanceRule, ScaleBound, SizeClass, SizeRules, kind_size_rules_on};
 pub use subsets::EntitySubsets;
 pub(crate) use subsets::{entity_subsets_on, rare_kind_lists_on};
@@ -284,6 +288,7 @@ struct BoxKey {
     meta: u64,
     scale: u32,
     table: (usize, usize),
+    framed_map: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -306,6 +311,48 @@ fn box_key_scale(scale: f32) -> u32 {
         return 0;
     }
     scale.to_bits()
+}
+
+/// What the pose of a rider reads from the living entity carrying it: its body yaw (previous,
+/// current) and its walk. Copied every time the rider is put on its seat.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MountView {
+    pub body_o: f32,
+    pub body: f32,
+    pub walk_pos: f32,
+    pub walk_speed: f32,
+    pub baby: bool,
+}
+
+impl MountView {
+    /// `None` for a boat or a minecart: its rider keeps the body it has.
+    pub fn of(vehicle: &Entity) -> Option<MountView> {
+        (vehicle.class != Kind::Other).then(|| MountView {
+            body_o: vehicle.body_o,
+            body: vehicle.body,
+            walk_pos: vehicle.walk_pos,
+            walk_speed: vehicle.walk_speed,
+            baby: vehicle.baby(),
+        })
+    }
+
+    /// Walk position of the mount at render time.
+    pub fn walk_pos_at(&self, pt: f32) -> f32 {
+        walk_position(self.walk_pos, self.walk_speed, self.baby, pt)
+    }
+}
+
+/// Body yaw drawn for the rider of a living entity (degrees): its mount's, dragged along once the
+/// head is more than 50° away (a fifth of the difference), and never more than 85° behind it.
+pub fn passenger_body(head: f32, mount_body: f32) -> f32 {
+    let diff = wrap_degrees(head - mount_body).clamp(-85.0, 85.0);
+    let body = head - diff;
+    if diff.abs() > 50.0 { body + diff * 0.2 } else { body }
+}
+
+/// Position in the walk cycle at render time; a baby's legs run three times faster.
+fn walk_position(pos: f32, speed: f32, baby: bool, pt: f32) -> f32 {
+    (pos - speed * (1.0 - pt)) * if baby { 3.0 } else { 1.0 }
 }
 
 /// Cloneable: frozen copy of the appearance (item picked up in flight, `misc.rs`).
@@ -336,6 +383,8 @@ pub struct Entity {
     pub base: [f64; 3],
     pub pos: [f64; 3],
     pub pos_o: [f64; 3],
+    /// Cell where it appeared: a falling block keeps the model it had there.
+    pub spawn_cell: [i32; 3],
     pub yaw: f32,
     pub yaw_o: f32,
     pub pitch: f32,
@@ -345,9 +394,13 @@ pub struct Entity {
     pub head: f32,
     pub head_o: f32,
     pub velocity: [f64; 3],
+    /// Velocity received for another player, and the ticks left to reach it.
+    velocity_target: Option<([f64; 3], u32)>,
     pub on_ground: bool,
     pub meta: MetaMap,
     pub equipment: [Option<ItemStack>; 8],
+    /// Item being used, for its crumbs.
+    pub counted_use: Option<crate::entity_fx::CountedUse>,
     stepper: Stepper,
     linear: Option<([f64; 3], f32, f32, u32)>,
     head_target: Option<(f32, u32)>,
@@ -361,6 +414,9 @@ pub struct Entity {
     pub cape_o: [f64; 3],
     pub bob: f32,
     pub bob_o: f32,
+    /// Distance walked (blocks × 0.6; previous, current): the cape sways with it. The game only
+    /// makes the local player's grow.
+    pub walked: (f32, f32),
     /// Shaking of a stuck arrow (remaining ticks).
     pub shake: i32,
     /// Event timers (remaining ticks): attack (event 4), stun
@@ -381,12 +437,20 @@ pub struct Entity {
     /// Passengers (ids, server order) and mount.
     pub passengers: Vec<i32>,
     pub vehicle: Option<i32>,
+    /// Living entity ridden, as the pose reads it (`mount_view`).
+    pub mount: Option<MountView>,
     pub hurt_time: i32,
     /// Direction of the last injury (yaw received, camera shake).
     pub hurt_dir: f32,
+    /// Ticks since the death plus one (1 from the news of it to the next tick), 0 if it never
+    /// died. A player brought back to life keeps its count, like the game's client.
     pub death_time: i32,
+    /// Declared dead by the death event (never a player): health sent later does not stop its death.
+    pub dead: bool,
     /// Swing: (hand, kind, duration, ticks) and animation (old, current).
     pub swing: Option<(i32, i32, i32, i32)>,
+    /// Furnace minecart: ticks of the fuels this player put in it, never counted down here.
+    pub furnace_fuel: i32,
     pub swing_anim: (f32, f32),
     /// Body rotation controller of mobs: stable head, counter, and "first passenger is a mob"
     /// (refreshed before each tick: the body then keeps its rotation while standing still).
@@ -410,6 +474,8 @@ pub struct Entity {
     pub bobber: Option<Box<rc_physics::body::Bobber>>,
     /// TNT minecart fuse (event 70): remaining ticks, −1 not primed.
     pub fuse: i32,
+    /// Minecart of a world with the improved minecarts: the way it follows.
+    pub(crate) way: Option<Box<crate::misc::Cart>>,
     /// Display entities: render state frozen at the tick and interpolation (`entity_render`).
     pub display: Option<Box<crate::entity_render::DisplayState>>,
     /// Poses tracked on the client (swimming, gliding, elytra, use): `entity_render`.
@@ -417,6 +483,9 @@ pub struct Entity {
     /// Box in contact with water, recorded before the tick for the kinds whose pose depends on it
     /// (`entity_render::water_track`).
     pub in_water: bool,
+    /// Player whose item in use blocks attacks, its raise delay over: recorded before the tick
+    /// (`entity_render::blocks_this_tick`, `App::tick_camera` for the local player).
+    pub blocking: bool,
     /// Parrot: jukebox marked by events 1010 / 1011 and party in progress
     /// (`entity_render::party_track`).
     pub jukebox: Option<([i32; 3], bool)>,
@@ -466,6 +535,12 @@ impl Entity {
         }
     }
 
+    /// Size of a slime, a magma cube or a sulfur cube, as received: after the two data of the types
+    /// that have an age.
+    pub(crate) fn cube_size(&self) -> i32 {
+        self.meta_int(18).unwrap_or(1)
+    }
+
     pub fn meta_int(&self, i: u8) -> Option<i32> {
         match self.meta.get(&i) {
             Some(Meta::Int(v) | Meta::Variant(v, _) | Meta::Pose(v)) => Some(*v),
@@ -499,7 +574,7 @@ impl Entity {
     /// `size_factor` from the rules stored at spawn.
     pub(crate) fn size_factor_by_rules(&self) -> Option<f32> {
         match self.facts.size_rules.class {
-            SizeClass::Cube => Some(self.meta_int(18).unwrap_or(1).clamp(1, 127) as f32),
+            SizeClass::Cube => Some(self.cube_size().clamp(1, 127) as f32),
             SizeClass::Phantom => Some(1.0 + 0.15 * self.meta_int(16).unwrap_or(0).clamp(0, 64) as f32),
             _ => None,
         }
@@ -732,17 +807,18 @@ impl Entity {
         (p, rc_physics::Aabb { min: [p[0] - r, p[1], p[2] - r], max: [p[0] + r, p[1] + f64::from(s.h), p[2] + r] })
     }
 
-    /// `bounding_box(..).1`, kept from the previous call while its position, data, scale and
-    /// dimension table stay the same (`RUSTCRAFT_OPT_CACHED_ENTITY_BOXES`): between two ticks
+    /// `bounding_box(..).1`, kept from the previous call while its position, data, scale, dimension
+    /// table and the answer of `framed_map` stay the same (`RUSTCRAFT_OPT_CACHED_ENTITY_BOXES`): between two ticks
     /// nothing moves, so every frame after the first one of a tick reads the box back.
-    /// `framed_map` is only asked for item frames, and only when the box is computed.
+    /// `framed_map` is only asked for item frames.
     pub fn cached_box(
         &self,
         table: &[[f32; 4]],
         painting: &dyn Fn(i32) -> Option<(u8, u8)>,
         framed_map: &dyn Fn(&Entity) -> bool,
     ) -> rc_physics::Aabb {
-        let compute = || self.bounding_box(table, painting, self.facts.item_frame && framed_map(self)).1;
+        let framed_map = self.facts.item_frame && framed_map(self);
+        let compute = || self.bounding_box(table, painting, framed_map).1;
         if !self.facts.box_cacheable {
             return compute();
         }
@@ -751,6 +827,7 @@ impl Entity {
             meta: self.meta.stamp(),
             scale: box_key_scale(self.scale),
             table: (table.as_ptr() as usize, table.len()),
+            framed_map,
         };
         if let Some(c) = self.box_cache.get()
             && c.key == key
@@ -833,25 +910,74 @@ impl Entity {
         }
     }
 
-    /// Cape angles (degrees): flap, forward tilt, sideways tilt. The
-    /// distance walked is accumulated only for the local player: zero term here.
+    /// Cape angles (degrees): flap, forward tilt, sideways tilt. The flap sways with the distance
+    /// walked, which grows only for the local player.
     /// `fly`: gliding opening (0..1), which clears the forward tilt.
     pub fn cape_angles(&self, pt: f32, fly: f32) -> (f32, f32, f32) {
         let pt64 = f64::from(pt);
         let lerp = |a: [f64; 3], b: [f64; 3], i: usize| a[i] + (b[i] - a[i]) * pt64;
         let d: [f64; 3] = std::array::from_fn(|i| lerp(self.cape_o, self.cape, i) - lerp(self.pos_o, self.pos, i));
-        let b = f64::from(self.body_o + (self.body - self.body_o) * pt).to_radians();
+        let b = f64::from(rot_lerp(pt, self.body_o, self.body)).to_radians();
         let (fx, fz) = (b.sin(), -b.cos());
-        let flap = (d[1] * 10.0).clamp(-6.0, 32.0) as f32;
+        let walked = self.walked.0 + pt * (self.walked.1 - self.walked.0);
+        let bob = self.bob_o + pt * (self.bob - self.bob_o);
+        let flap = (d[1] * 10.0).clamp(-6.0, 32.0) as f32 + rc_physics::sin_t(walked * 6.0) * 32.0 * bob;
         let lean = ((((d[0] * fx + d[2] * fz) * 100.0) as f32) * (1.0 - fly)).clamp(0.0, 150.0);
         let lean2 = ((d[0] * fz - d[2] * fx) * 100.0).clamp(-20.0, 20.0) as f32;
         (flap, lean, lean2)
+    }
+
+    /// A living entity with health left (data 9), or anything that has none.
+    pub fn alive(&self) -> bool {
+        self.class == Kind::Other || !matches!(self.meta.get(&9), Some(Meta::Float(h)) if *h <= 0.0)
+    }
+
+    /// The game's client counts the ticks of its death: no health left, or declared dead.
+    pub fn dying(&self) -> bool {
+        self.dead || !self.alive()
+    }
+
+    /// The living entity it rides, as its pose reads it; `None` on foot, in a boat or a minecart.
+    pub fn mount_view(&self) -> Option<&MountView> {
+        self.mount.as_ref().filter(|_| self.vehicle.is_some())
+    }
+
+    /// Body yaw drawn (degrees) under a head drawn at `head`: its own, or the one its living mount
+    /// leaves it.
+    pub fn drawn_body(&self, pt: f32, head: f32) -> f32 {
+        match self.mount_view() {
+            Some(m) => passenger_body(head, rot_lerp(pt, m.body_o, m.body)),
+            None => rot_lerp(pt, self.body_o, self.body),
+        }
+    }
+
+    /// Largest angle (degrees) a mob keeps now between its head and its body: that of its kind,
+    /// none for a rolled-up armadillo.
+    pub fn head_limit(&self) -> f32 {
+        if self.facts.body_rule == BodyRule::Armadillo && self.meta_int(18).unwrap_or(0) != 0 {
+            return 0.0;
+        }
+        f32::from(self.facts.head_limit)
+    }
+
+    /// Turns the head back until it is at most `limit` degrees away from the body.
+    pub fn clamp_head_to_body(&mut self, limit: f32) {
+        let delta = wrap_degrees(self.body - self.head);
+        self.head += delta - delta.clamp(-limit, limit);
     }
 
     pub fn pose(&self) -> i32 {
         match self.meta.get(&6) {
             Some(Meta::Pose(p)) => *p,
             _ => 0,
+        }
+    }
+
+    /// Block a living entity sleeps on (data 14).
+    pub(crate) fn sleeping_pos(&self) -> Option<[i32; 3]> {
+        match self.meta.get(&14) {
+            Some(Meta::BlockPos(Some(p))) if self.class != Kind::Other => Some(*p),
+            _ => None,
         }
     }
 
@@ -881,6 +1007,16 @@ impl Entity {
     pub fn target_pos(&self) -> [f64; 3] {
         let stepping = self.stepper.start.is_some();
         self.linear.map(|l| l.0).or_else(|| self.stepper.last.filter(|_| stepping).map(|l| l.0)).unwrap_or(self.pos)
+    }
+
+    /// Where the interpolation in progress is heading (position, yaw, pitch): the linear target,
+    /// else the last stepped target, else the current state. A packet that omits a component, or
+    /// moves relative to the entity, builds on it.
+    fn interp_target(&self) -> ([f64; 3], f32, f32) {
+        self.linear
+            .map(|l| (l.0, l.1, l.2))
+            .or(self.stepper.last)
+            .unwrap_or((self.pos, self.yaw, self.pitch))
     }
 
     /// Exact placement (interpolation cancelled, old values = new ones): locally piloted vehicle
@@ -1036,25 +1172,60 @@ impl Entity {
         }
     }
 
+    /// Velocity known of a player: none while it rides, then a share of the way to the last one
+    /// received (the others take theirs at once). It never comes from its movement: the server
+    /// tells it only on a knockback, a launch…
+    fn step_velocity(&mut self) {
+        if self.vehicle.is_some() && self.kind == "player" {
+            self.velocity = [0.0; 3];
+        }
+        if let Some((target, n)) = self.velocity_target {
+            for (v, t) in self.velocity.iter_mut().zip(target) {
+                *v += (t - *v) / f64::from(n);
+            }
+            self.velocity_target = (n > 1).then(|| (target, n - 1));
+        }
+    }
+
+    /// Improved minecart: a tick along its way, and what it turned by.
+    fn step_way(&mut self) {
+        let Some(way) = &mut self.way else { return };
+        let here = MinecartStep { pos: self.pos, vel: self.velocity, yaw: self.yaw, pitch: self.pitch, weight: 0.0 };
+        if let Some(s) = way.tick(here) {
+            (self.pos, self.velocity, self.yaw, self.pitch) = (s.pos, s.vel, s.yaw, s.pitch);
+        }
+        let moved: f64 = (0..3).map(|i| (self.pos[i] - self.pos_o[i]).powi(2)).sum();
+        if moved.sqrt() > 0.01 {
+            way.turns((self.yaw - self.yaw_o) % 360.0);
+        }
+    }
+
     /// One client tick (§ 1.1 of part 3).
     fn tick(&mut self) {
         self.age += 1;
+        if self.facts.body_rule == BodyRule::FollowsYaw {
+            self.body = self.yaw;
+        }
+        self.tick_swing();
         self.pos_o = self.pos;
         self.yaw_o = self.yaw;
         self.pitch_o = self.pitch;
         self.body_o = self.body;
         self.head_o = self.head;
         self.step_interpolation();
+        self.step_way();
         crate::entity_render::display_tick(self);
         if let Some((target, n)) = self.head_target {
             self.head = rot_lerp(1.0 / n as f32, self.head, target);
             self.head_target = (n > 1).then(|| (target, n - 1));
         }
+        self.step_velocity();
         let (dx, dz) = (self.pos[0] - self.pos_o[0], self.pos[2] - self.pos_o[2]);
-        let d2 = dx * dx + dz * dz;
+        // A rider does not move by itself: its vehicle carries it after its tick.
+        let d2 = if self.vehicle.is_some() { 0.0 } else { dx * dx + dz * dz };
+        // The head of a rolled armadillo or of a sitting camel is held by the body (end of the tick).
+        let mut held_head = None;
         match self.class {
-            // Shulker: empty rotation control on the client side, body and head intact.
-            Kind::Mob if self.kind == "shulker" => {}
             Kind::Other => {
                 self.body = self.yaw;
                 self.head = self.yaw;
@@ -1066,34 +1237,32 @@ impl Entity {
                     let diff = (wrap_degrees(self.yaw) - dir).abs();
                     target = if diff > 95.0 && diff < 265.0 { dir - 180.0 } else { dir };
                 }
-                if self.swing.is_some() {
+                if self.swing_anim.1 > 0.0 {
                     target = self.yaw;
                 }
                 self.body += wrap_degrees(target - self.body) * 0.3;
                 let off = wrap_degrees(self.yaw - self.body);
-                if off.abs() > 50.0 {
-                    self.body = self.yaw - 50.0 * off.signum();
+                // A player holds its body closer behind a raised shield.
+                let limit = if self.blocking { 15.0 } else { 50.0 };
+                if off.abs() > limit {
+                    self.body = self.yaw - limit * off.signum();
                 }
             }
             Kind::Mob => {
-                let clamp_to = |base: f32, target: f32, m: f32| target - wrap_degrees(target - base).clamp(-m, m);
-                if d2 > 2.5e-7 {
-                    self.body = self.yaw;
-                    self.head = clamp_to(self.head, self.body, 75.0);
-                    self.stable_head = self.head;
-                    self.head_still = 0;
-                } else if self.carries_mob {
-                    // Standing still with a mob as first passenger: the body keeps its rotation.
-                } else if (self.head - self.stable_head).abs() > 15.0 {
-                    self.head_still = 0;
-                    self.stable_head = self.head;
-                    self.body = clamp_to(self.body, self.head, 75.0);
-                } else {
-                    self.head_still += 1;
-                    if self.head_still > 10 {
-                        let f = ((self.head_still - 10) as f32 / 10.0).clamp(0.0, 1.0);
-                        self.body = clamp_to(self.body, self.head, 75.0 * (1.0 - f));
+                let limit = self.head_limit();
+                match crate::entity_render::body_turn(self) {
+                    BodyTurn::Frozen => {}
+                    BodyTurn::FrozenWithHead(limit) => held_head = Some(limit),
+                    BodyTurn::LaggingHead => {
+                        self.head = self.body;
+                        self.body = self.yaw;
                     }
+                    BodyTurn::FaceYaw => {
+                        self.head = self.yaw;
+                        self.body = self.yaw;
+                        self.turn_body(d2 > 2.5e-7, limit);
+                    }
+                    BodyTurn::Common => self.turn_body(d2 > 2.5e-7, limit),
                 }
             }
         }
@@ -1101,12 +1270,14 @@ impl Entity {
         self.body_o = self.body - wrap_degrees(self.body - self.body_o);
         self.head_o = self.head - wrap_degrees(self.head - self.head_o);
         self.yaw_o = self.yaw - wrap_degrees(self.yaw - self.yaw_o);
+        if let Some(limit) = held_head {
+            self.clamp_head_to_body(limit);
+        }
         // Limb swing.
         if self.class != Kind::Other {
             self.walk_speed_o = self.walk_speed;
-            if self.death_time > 0 {
-                self.walk_speed = 0.0;
-                self.walk_pos = 0.0;
+            if self.vehicle.is_some() || !self.alive() {
+                (self.walk_speed_o, self.walk_speed, self.walk_pos) = (0.0, 0.0, 0.0);
             } else {
                 let (dist, factor) = crate::entity_render::walk_target(self, d2.sqrt() as f32);
                 self.walk_speed += (dist - self.walk_speed) * factor;
@@ -1129,12 +1300,18 @@ impl Entity {
         }
         if self.kind == "player" {
             self.bob_o = self.bob;
-            let target = if self.on_ground && self.death_time == 0 && self.pose() != 3 {
-                (d2.sqrt() as f32).min(0.1)
+            // From the velocity known, not the movement: someone else's walk does not swing.
+            let swimming = self.flags() & 0x10 != 0;
+            let target = if self.on_ground && self.alive() && !swimming {
+                (self.velocity[0].hypot(self.velocity[2]) as f32).min(0.1)
             } else {
                 0.0
             };
             self.bob += (target - self.bob) * 0.4;
+            if self.vehicle.is_some() {
+                self.bob_o = self.bob;
+                self.bob = 0.0;
+            }
         }
         if self.shake > 0 {
             self.shake -= 1;
@@ -1162,19 +1339,8 @@ impl Entity {
         if self.hurt_time > 0 {
             self.hurt_time -= 1;
         }
-        if self.death_time > 0 {
+        if self.death_time > 0 && self.dying() {
             self.death_time += 1;
-        }
-        // Arm swing.
-        self.swing_anim.0 = self.swing_anim.1;
-        if let Some((hand, kind, duration, ticks)) = self.swing {
-            self.swing_anim.1 = if duration > 0 { (ticks as f32 / duration as f32).min(1.0) } else { 1.0 };
-            self.swing = (ticks < duration).then_some((hand, kind, duration, ticks + 1));
-            if self.swing.is_none() {
-                self.swing_anim.1 = 0.0;
-            }
-        } else {
-            self.swing_anim.1 = 0.0;
         }
         if self.graze > 0 {
             self.graze -= 1;
@@ -1198,10 +1364,35 @@ impl Entity {
         }
     }
 
+    /// Common rule of the mobs' body: turned to the movement of the tick (`moved`), otherwise it
+    /// follows the head, which stays within `limit` degrees of it, then lines up with it once the
+    /// head has been still for 10 ticks.
+    fn turn_body(&mut self, moved: bool, limit: f32) {
+        let clamp_to = |base: f32, target: f32, m: f32| target - wrap_degrees(target - base).clamp(-m, m);
+        if moved {
+            self.body = self.yaw;
+            self.head = clamp_to(self.head, self.body, limit);
+            self.stable_head = self.head;
+            self.head_still = 0;
+        } else if self.carries_mob {
+            // Standing still with a mob as first passenger: the body keeps its rotation.
+        } else if (self.head - self.stable_head).abs() > 15.0 {
+            self.head_still = 0;
+            self.stable_head = self.head;
+            self.body = clamp_to(self.body, self.head, limit);
+        } else {
+            self.head_still += 1;
+            if self.head_still > 10 {
+                let f = ((self.head_still - 10) as f32 / 10.0).clamp(0.0, 1.0);
+                self.body = clamp_to(self.body, self.head, limit * (1.0 - f));
+            }
+        }
+    }
+
     /// Walk animation recomputed after a movement made outside the common tick (locally
     /// piloted mount: the common tick saw it motionless).
     pub fn redo_walk(&mut self) {
-        if self.class == Kind::Other || self.death_time > 0 {
+        if self.class == Kind::Other || !self.alive() {
             return;
         }
         self.walk_pos -= self.walk_speed;
@@ -1209,6 +1400,37 @@ impl Entity {
         let (dist, factor) = crate::entity_render::walk_target(self, (dx * dx + dz * dz).sqrt() as f32);
         self.walk_speed = self.walk_speed_o + (dist - self.walk_speed_o) * factor;
         self.walk_pos += self.walk_speed;
+    }
+
+    /// Swings the arm of `hand` over `duration` ticks, unless a swing is in its first half. One
+    /// started again before its first tick does not wait; another hand, kind or duration starts
+    /// from the arm at rest, the same swing goes on from where the arm is.
+    pub fn start_swing(&mut self, hand: i32, kind: i32, duration: i32) {
+        if self.swing.is_some_and(|(.., duration, ticks)| ticks > 0 && ticks <= duration / 2) {
+            return;
+        }
+        if self.swing.is_none_or(|(h, k, d, _)| (h, k, d) != (hand, kind, duration)) {
+            self.swing_anim = (0.0, 0.0);
+        }
+        self.swing = Some((hand, kind, duration, 0));
+    }
+
+    /// Tick of the arm swing: the arm stays one tick at the end of its course.
+    fn tick_swing(&mut self) {
+        self.swing_anim.0 = self.swing_anim.1;
+        let Some((hand, kind, duration, ticks)) = self.swing else {
+            self.swing_anim.1 = 0.0;
+            return;
+        };
+        if ticks > duration {
+            self.swing = None;
+            self.swing_anim.1 = 0.0;
+            return;
+        }
+        if duration > 0 {
+            self.swing_anim.1 = (ticks as f32 / duration as f32).min(1.0);
+        }
+        self.swing = Some((hand, kind, duration, ticks + 1));
     }
 
     /// Hit animation at render time.
@@ -1219,8 +1441,7 @@ impl Entity {
 
     pub fn walk_at(&self, pt: f32) -> (f32, f32) {
         let speed = (self.walk_speed_o + pt * (self.walk_speed - self.walk_speed_o)).min(1.0);
-        let scale = if self.baby() { 3.0 } else { 1.0 };
-        ((self.walk_pos - self.walk_speed * (1.0 - pt)) * scale, speed)
+        (walk_position(self.walk_pos, self.walk_speed, self.baby(), pt), speed)
     }
 }
 
@@ -1245,10 +1466,17 @@ pub struct Entities {
     pub pending_sounds: Vec<crate::entity_fx::FxSound>,
     /// Vehicles that received passengers: the mob-rider pass of a tick walks only them.
     pub riders: Vec<i32>,
+    /// Work buffer of the mob-rider pass (capacity kept from tick to tick).
+    pub(crate) carried_buf: Vec<(i32, bool)>,
     /// Rare subsets (glowing, invisible, name-tag candidates, rare kinds) kept by `apply`.
     pub subsets: EntitySubsets,
     /// The local player touched the water at the previous splash check (`Entity::was_wet`).
     pub local_was_wet: Option<bool>,
+    /// The world has the improved minecarts experiment.
+    pub improved_minecarts: bool,
+    /// Body yaw the local player's seat gives them at the end of their tick (horses, chicken,
+    /// boats: `riding.rs`), `None` when it leaves the body alone.
+    pub my_seat_body: Option<f32>,
 }
 
 /// `RUSTCRAFT_OPT_RIDERLIST=0`: the mob-rider pass walks every entity instead of the vehicles.
@@ -1261,6 +1489,25 @@ impl Entities {
         self.map.clear();
         self.riders.clear();
         self.subsets.clear();
+    }
+
+    /// Offset at fraction `pt` of the drawing of `e` from its interpolated position: an improved
+    /// minecart and what rides it are drawn on its way, between two rails included.
+    pub fn way_offset(&self, e: &Entity, pt: f32) -> Option<[f64; 3]> {
+        if !self.improved_minecarts {
+            return None;
+        }
+        let cart = if e.way.is_some() { e } else { self.map.get(&e.vehicle?)? };
+        let (on_way, p) = (cart.way.as_ref()?.at(pt)?.pos, cart.render_pos(pt));
+        Some(std::array::from_fn(|i| on_way[i] - p[i]))
+    }
+
+    /// Feet at fraction `pt` of the rider of `vehicle` sitting at `feet`, when it is a plain improved
+    /// minecart on its way: the camera goes along it, between two rails included.
+    pub fn feet_on_the_way(&self, vehicle: Option<i32>, feet: [f64; 3], pt: f32) -> Option<[f64; 3]> {
+        let cart = self.map.get(&vehicle?).filter(|e| e.kind == "minecart")?;
+        let on_way = cart.way.as_ref()?.at(pt)?.pos;
+        Some(std::array::from_fn(|i| on_way[i] + (feet[i] - cart.pos[i])))
     }
 
     /// Position of a sound attached to entity `id`, or nothing when it must be cut (entity
@@ -1297,9 +1544,14 @@ impl Entities {
     /// Respawn: new local player (default entity data: full air, no freeze,
     /// fire or stuck arrows), like the official game; their entity data is only
     /// kept if the server asks (`keep_data`, flag 2 of the packet). The server does not
-    /// resend a value that went back to its default: keeping it would make the HUD lie.
+    /// resend a value that went back to its default: keeping it would make the HUD lie. The old
+    /// player gets off the vehicle that carried it (the entities stay if the world does).
     pub fn respawn_me(&mut self, keep_data: bool, pos: [f64; 3], yaw: f32) {
         let Some(old) = self.me.take() else { return };
+        let me = self.local;
+        for v in self.map.values_mut() {
+            v.passengers.retain(|p| *p != me);
+        }
         self.spawn_me(old.uuid, old.kind_id, pos, yaw);
         if keep_data && let Some(me) = &mut self.me {
             me.meta = old.meta;
@@ -1318,9 +1570,33 @@ impl Entities {
         let head_before = e.head;
         e.head = yaw;
         e.on_ground = on_ground;
-        e.death_time = if !dead { 0 } else { e.death_time.max(1) };
+        // The screen of death speaks for the health data, which may be late or never sent.
+        if dead == e.alive() {
+            e.meta.insert(9, Meta::Float(if dead { 0.0 } else { 1.0 }));
+        }
+        // Given health back without a respawn, it stays down and red: only a new player stands up.
+        if dead {
+            e.death_time = e.death_time.max(1);
+        }
+        e.walked.0 = e.walked.1;
+        // Its own steps only: a jump of more than 10 blocks (the cape's own limit) is a teleport.
+        let step = e.velocity[0].hypot(e.velocity[2]);
+        if e.vehicle.is_none() && step <= 10.0 {
+            e.walked.1 += 0.6 * step as f32;
+        }
         e.tick();
         e.head_o = e.head - wrap_degrees(e.head - head_before);
+        if let Some(body) = self.my_seat_body {
+            e.body = body;
+        }
+    }
+
+    /// The mouse turned the local player's look by these angles (degrees): the previous angles turn
+    /// with the current ones, so that a frame drawn before the next tick shows the look as it is now.
+    pub fn turn_me(&mut self, yaw: f32, pitch: f32) {
+        let Some(e) = &mut self.me else { return };
+        (e.yaw, e.yaw_o) = (e.yaw + yaw, e.yaw_o + yaw);
+        (e.pitch, e.pitch_o) = ((e.pitch + pitch).clamp(-90.0, 90.0), (e.pitch_o + pitch).clamp(-90.0, 90.0));
     }
 
     /// Entity by id, local player included.
@@ -1344,18 +1620,22 @@ impl Entities {
 
     fn mark_mob_riders_with(&mut self, list: bool) {
         let carries = |e: &Entity| e.passengers.first().and_then(|p| self.map.get(p)).is_some_and(|p| p.class == Kind::Mob);
-        let carried: Vec<(i32, bool)> = if list {
+        // Work buffer kept between ticks (taken out so `carries` can borrow the map meanwhile).
+        let mut carried = std::mem::take(&mut self.carried_buf);
+        carried.clear();
+        if list {
             // Vehicles only; those gone or without passengers leave the list once reset.
-            self.riders.iter().filter_map(|id| self.map.get(id).map(|e| (*id, carries(e)))).collect()
+            carried.extend(self.riders.iter().filter_map(|id| self.map.get(id).map(|e| (*id, carries(e)))));
         } else {
             let walk = self.map.iter().filter(|(_, e)| e.carries_mob || !e.passengers.is_empty());
-            walk.map(|(&id, e)| (id, carries(e))).collect()
-        };
+            carried.extend(walk.map(|(&id, e)| (id, carries(e))));
+        }
         for &(id, v) in &carried {
             if let Some(e) = self.map.get_mut(&id) {
                 e.carries_mob = v;
             }
         }
+        self.carried_buf = carried;
         let map = &self.map;
         self.riders.retain(|id| map.get(id).is_some_and(|e| !e.passengers.is_empty()));
     }
@@ -1415,13 +1695,15 @@ impl Entities {
     }
 
     /// Vehicles whose passengers are seated first: those with passengers that ride no known
-    /// entity. From the vehicles of `riders` (`from_list`), or from every entity (old path).
-    pub fn seat_roots(&self, from_list: bool) -> Vec<i32> {
+    /// entity. From the vehicles of `riders` (`from_list`), or from every entity (old path);
+    /// `out`, a buffer the caller keeps, is replaced.
+    pub fn seat_roots(&self, from_list: bool, out: &mut Vec<i32>) {
+        out.clear();
         let root = |e: &Entity| !e.passengers.is_empty() && e.vehicle.is_none_or(|v| !self.map.contains_key(&v));
         if from_list {
-            self.riders.iter().copied().filter(|id| self.map.get(id).is_some_and(root)).collect()
+            out.extend(self.riders.iter().copied().filter(|id| self.map.get(id).is_some_and(root)));
         } else {
-            self.map.iter().filter(|(_, e)| root(e)).map(|(id, _)| *id).collect()
+            out.extend(self.map.iter().filter(|(_, e)| root(e)).map(|(id, _)| *id));
         }
     }
 
@@ -1448,7 +1730,7 @@ impl Entities {
     }
 
     /// `rider` rides `vehicle`, directly or through other passengers (excluding `gone` entities).
-    fn carries(&self, vehicle: i32, rider: i32, gone: &[i32]) -> bool {
+    pub(crate) fn carries(&self, vehicle: i32, rider: i32, gone: &[i32]) -> bool {
         let mut todo = vec![vehicle];
         // Bounded: a chain of mounts does not loop, but the data comes from the network.
         for _ in 0..64 {
@@ -1481,7 +1763,10 @@ impl Entities {
                 }
             }
             EntityEvent::Add(a) if self.removed_vehicle == Some(a.id) => self.removed_vehicle = None,
-            EntityEvent::Passengers { passengers, .. } if passengers.contains(&player) => {
+            // Like `apply`, a packet about a vehicle we do not know is ignored.
+            EntityEvent::Passengers { vehicle, passengers }
+                if passengers.contains(&player) && self.map.contains_key(vehicle) =>
+            {
                 self.removed_vehicle = None;
             }
             EntityEvent::Teleport(t) if !self.map.contains_key(&t.id) && self.removed_vehicle == Some(t.id) => {
@@ -1514,6 +1799,9 @@ impl Entities {
                 }
                 let pitch = if living { a.pitch.clamp(-90.0, 90.0) } else { a.pitch };
                 let facts = KindFacts::of(&kind);
+                // An improved minecart only goes along the steps it receives.
+                let way = (self.improved_minecarts && kind.ends_with("minecart")).then(Default::default);
+                let interp = if way.is_some() { Interp::None } else { interp };
                 self.map.insert(
                     a.id,
                     Entity {
@@ -1531,6 +1819,7 @@ impl Entities {
                         base: a.pos,
                         pos: a.pos,
                         pos_o: a.pos,
+                        spawn_cell: a.pos.map(|c| c.floor() as i32),
                         yaw,
                         yaw_o: yaw,
                         pitch,
@@ -1540,9 +1829,11 @@ impl Entities {
                         head: a.head_yaw,
                         head_o: a.head_yaw,
                         velocity: a.velocity,
+                        velocity_target: None,
                         on_ground: false,
                         meta: MetaMap::default(),
                         equipment: Default::default(),
+                        counted_use: None,
                         stepper: Stepper::default(),
                         linear: None,
                         head_target: None,
@@ -1554,6 +1845,7 @@ impl Entities {
                         cape_o: [0.0; 3],
                         bob: 0.0,
                         bob_o: 0.0,
+                        walked: (0.0, 0.0),
                         shake: 0,
                         timers: [0; 3],
                         started: false,
@@ -1564,10 +1856,13 @@ impl Entities {
                         below_dist: 10.0,
                         passengers: Vec::new(),
                         vehicle: None,
+                        mount: None,
                         hurt_time: 0,
                         hurt_dir: 0.0,
                         death_time: 0,
+                        dead: false,
                         swing: None,
+                        furnace_fuel: 0,
                         swing_anim: (0.0, 0.0),
                         stable_head: a.head_yaw,
                         head_still: 0,
@@ -1580,9 +1875,11 @@ impl Entities {
                         peek: 0.0,
                         bobber: None,
                         fuse: -1,
+                        way,
                         display: None,
                         pose_anim: Default::default(),
                         in_water: false,
+                        blocking: false,
                         jukebox: None,
                         fx: [0; 3],
                         was_wet: None,
@@ -1631,11 +1928,9 @@ impl Entities {
                 if local {
                     return;
                 }
-                let (yaw, pitch) = m.rot.unwrap_or_else(|| e.stepper.last.map_or((e.yaw, e.pitch), |l| (l.1, l.2)));
-                let path = path.unwrap_or_else(|| PositionPath {
-                    linear: true,
-                    steps: vec![(e.stepper.last.map_or(e.pos, |l| l.0), 0)],
-                });
+                let cur = e.interp_target();
+                let (yaw, pitch) = m.rot.unwrap_or((cur.1, cur.2));
+                let path = path.unwrap_or_else(|| PositionPath { linear: true, steps: vec![(cur.0, 0)] });
                 crate::capseq::log_resync(m.id, e, path.end());
                 e.interpolate(&path, yaw, pitch);
                 e.on_ground = m.on_ground;
@@ -1661,7 +1956,7 @@ impl Entities {
             EntityEvent::Teleport(t) => {
                 let Some(e) = self.map.get_mut(&t.id) else { return };
                 let rel = |bit: i32| t.relative & (1 << bit) != 0;
-                let cur = e.stepper.last.unwrap_or((e.pos, e.yaw, e.pitch));
+                let cur = e.interp_target();
                 let pos: [f64; 3] = std::array::from_fn(|i| if rel(i as i32) { cur.0[i] + t.pos[i] } else { t.pos[i] });
                 let yaw = if rel(3) { cur.1 + t.yaw } else { t.yaw };
                 let pitch = (if rel(4) { cur.2 + t.pitch } else { t.pitch }).clamp(-90.0, 90.0);
@@ -1688,7 +1983,12 @@ impl Entities {
             }
             EntityEvent::Motion { id, velocity } => {
                 if let Some(e) = self.map.get_mut(&id) {
-                    e.velocity = velocity;
+                    if e.kind == "player" {
+                        // Reached over the player's update interval (2 ticks) and one more.
+                        e.velocity_target = Some((velocity, 3));
+                    } else {
+                        e.velocity = velocity;
+                    }
                     // Stuck arrow launched again (non-zero speed): it is no longer stuck.
                     let moving = velocity.iter().any(|v| *v != 0.0);
                     if moving && matches!(e.kind.as_str(), "arrow" | "spectral_arrow" | "trident") && e.meta_bool(10) {
@@ -1718,6 +2018,9 @@ impl Entities {
                         }
                         e.meta.insert(i, v);
                         crate::entity_render::display_data(e, i);
+                        if i == 9 && e.dying() {
+                            e.death_time = e.death_time.max(1);
+                        }
                     }
                 }
                 // The local player is read directly by the frame: only table entities are noted.
@@ -1750,7 +2053,10 @@ impl Entities {
                     return;
                 }
                 match event {
+                    // Death (a player's comes with its health): no health left, like the game.
                     3 if e.class != Kind::Other && e.kind != "player" => {
+                        e.meta.insert(9, Meta::Float(0.0));
+                        e.dead = true;
                         e.death_time = e.death_time.max(1);
                     }
                     10 => e.graze = 40,
@@ -1774,11 +2080,8 @@ impl Entities {
                 }
             }
             EntityEvent::Swing { id, hand, kind, duration } => {
-                if let Some(e) = self.get_mut(id) {
-                    let busy = e.swing.is_some_and(|s| s.3 > 0 && s.3 <= s.2 / 2);
-                    if !busy {
-                        e.swing = Some((hand, kind, duration, 0));
-                    }
+                if let Some(e) = self.get_mut(id).filter(|e| e.class != Kind::Other) {
+                    e.start_swing(hand, kind, duration);
                 }
             }
             // Shake (`hurt_animation`): the direction changes only here. On a server, it always follows
@@ -1818,10 +2121,10 @@ impl Entities {
                         crate::entity_render::shulker_riding(p, false);
                     }
                 }
-                if self.map.contains_key(&vehicle) {
+                if let Some(view) = self.map.get(&vehicle).map(MountView::of) {
                     for id in passengers {
                         if let Some(p) = self.map.get_mut(&id) {
-                            p.vehicle = Some(vehicle);
+                            (p.vehicle, p.mount) = (Some(vehicle), view);
                             crate::entity_render::shulker_riding(p, true);
                         }
                     }
@@ -1987,6 +2290,101 @@ mod size_tests {
         assert_eq!(all.removed_vehicle, None);
     }
 
+    /// Boats `ids` (type 0, `minecraft:oak_boat`) at the origin, the player `local` being known.
+    fn boats(ids: &[i32], local: i32) -> Entities {
+        let mut all = Entities { type_names: vec!["minecraft:oak_boat".into()], local, ..Default::default() };
+        for &id in ids {
+            let add = rc_proto_v777::entity::AddEntity {
+                id,
+                uuid: id as u128,
+                kind: 0,
+                pos: [0.0; 3],
+                velocity: [0.0; 3],
+                pitch: 0.0,
+                yaw: 0.0,
+                head_yaw: 0.0,
+                data: 0,
+            };
+            all.apply(EntityEvent::Add(Box::new(add)));
+        }
+        all
+    }
+
+    /// A packet about a vehicle the client does not know changes nothing (the passenger change is
+    /// ignored too): the removed mount of the player stays tracked.
+    #[test]
+    fn passengers_of_an_unknown_vehicle_keep_the_removed_mount() {
+        let mut all = boats(&[1, 2], 9);
+        all.apply(EntityEvent::Passengers { vehicle: 1, passengers: vec![2] });
+        all.apply(EntityEvent::Passengers { vehicle: 2, passengers: vec![9] });
+        let remove = EntityEvent::Remove(vec![1]);
+        all.track_player_vehicle(&remove, 9);
+        all.apply(remove);
+        assert_eq!(all.removed_vehicle, Some(1));
+        let unknown = EntityEvent::Passengers { vehicle: 99, passengers: vec![9] };
+        all.track_player_vehicle(&unknown, 9);
+        all.apply(unknown);
+        assert_eq!(all.removed_vehicle, Some(1), "an unknown vehicle forgot the removed mount");
+        let tp = rc_proto_v777::entity::TeleportEntity {
+            id: 1,
+            pos: [5.0, 70.0, 5.0],
+            velocity: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            relative: 0,
+            on_ground: false,
+        };
+        assert_eq!(all.track_player_vehicle(&EntityEvent::Teleport(tp.clone()), 9), Some(tp));
+    }
+
+    /// A boat 3 blocks away along x, moved by a packet; one tick later it is on its way (x = 1).
+    fn boat_heading_to_x3() -> Entities {
+        use rc_proto_v777::entity::{Delta, Move};
+        let mut all = boats(&[1], 9);
+        let go = Move { id: 1, on_ground: false, delta: Some(Delta::Linear([12288, 0, 0])), rot: Some((90.0, 10.0)) };
+        all.apply(EntityEvent::Move(go));
+        all.map.get_mut(&1).expect("boat").step_interpolation();
+        let e = &all.map[&1];
+        assert!(close(e.pos[0], 1.0) && e.linear.is_some_and(|l| l.0 == [3.0, 0.0, 0.0]));
+        all
+    }
+
+    /// A movement packet without position (rotation only) or without rotation (position only)
+    /// builds on the target of the interpolation in progress, not on where the boat is now: it
+    /// still arrives at x = 3, and keeps turning towards the rotation received before.
+    #[test]
+    fn partial_movement_keeps_the_linear_target() {
+        use rc_proto_v777::entity::{Delta, Move};
+        let mut all = boat_heading_to_x3();
+        all.apply(EntityEvent::Move(Move { id: 1, on_ground: false, delta: None, rot: Some((45.0, 0.0)) }));
+        let l = all.map[&1].linear.expect("still interpolating");
+        assert_eq!((l.0, l.1, l.2), ([3.0, 0.0, 0.0], 45.0, 0.0), "rotation only: the position target was lost");
+        // Position only: no delta moves x by 1 more block (4096 units), the rotation target stays.
+        all.apply(EntityEvent::Move(Move { id: 1, on_ground: false, delta: Some(Delta::Linear([4096, 0, 0])), rot: None }));
+        let l = all.map[&1].linear.expect("still interpolating");
+        assert_eq!((l.0, l.1, l.2), ([4.0, 0.0, 0.0], 45.0, 0.0), "position only: the rotation target was lost");
+    }
+
+    /// A relative teleport adds to the target of the interpolation in progress (x = 3), like the
+    /// game, not to the position reached so far (x = 1).
+    #[test]
+    fn relative_teleport_builds_on_the_linear_target() {
+        let mut all = boat_heading_to_x3();
+        let tp = rc_proto_v777::entity::TeleportEntity {
+            id: 1,
+            pos: [1.0, 0.0, 0.0],
+            velocity: [0.0; 3],
+            yaw: 30.0,
+            pitch: 0.0,
+            // x, and the yaw (bit 3).
+            relative: 1 | (1 << 3),
+            on_ground: false,
+        };
+        all.apply(EntityEvent::Teleport(tp));
+        let l = all.map[&1].linear.expect("interpolating");
+        assert_eq!((l.0, l.1), ([4.0, 0.0, 0.0], 120.0), "base was the position reached, not the target");
+    }
+
     #[test]
     fn respawn_gives_a_fresh_local_player_unless_data_is_kept() {
         let mut all = Entities { type_names: vec!["minecraft:player".into()], local: 7, ..Default::default() };
@@ -2004,6 +2402,17 @@ mod size_tests {
         all.respawn_me(true, [0.0; 3], 0.0);
         assert_eq!(all.me.as_ref().unwrap().meta_int(1), Some(98));
         assert!(all.map.is_empty());
+    }
+
+    /// Respawn in the same world, whose entities stay: the boat no longer carries the old player,
+    /// but still carries the others.
+    #[test]
+    fn a_respawned_player_is_out_of_the_vehicle_it_died_in() {
+        let mut all = boats(&[1], 9);
+        all.spawn_me(42, 0, [0.0; 3], 0.0);
+        all.map.get_mut(&1).expect("boat").passengers = vec![9, 5];
+        all.respawn_me(false, [1.0, 2.0, 3.0], 90.0);
+        assert_eq!(all.map[&1].passengers, [5]);
     }
 
     #[test]
@@ -2091,6 +2500,23 @@ mod size_tests {
         let mut v = spawn("zombie_villager", [0.0; 3], 0);
         v.meta.insert(16, Meta::Bool(true));
         assert!(close(crate::riding::rider_attach(&v, 1.0), 0.125));
+    }
+
+    /// A spider sits lower on a vehicle no wider than itself (a minecart), as the server places it.
+    #[test]
+    fn spider_sits_lower_on_a_narrow_vehicle() {
+        // Dimensions by type: minecart, spider, cave spider.
+        let table = [[0.98, 0.7, 0.595, 0.7], [1.4, 0.9, 0.65, 0.9], [0.7, 0.5, 0.45, 0.5]];
+        let [cart, spider, cave] = [("minecart", 0), ("spider", 1), ("cave_spider", 2)].map(|(kind, id)| {
+            let mut e = spawn(kind, [0.0; 3], 0);
+            e.kind_id = id;
+            e
+        });
+        let attach = |r, v| crate::riding::rider_attach_on(r, 1.0, v, &table);
+        assert!(close(attach(&spider, &cart), 0.3125));
+        assert!(close(attach(&cave, &cart), 0.0), "a minecart is wider than a cave spider");
+        assert!(close(attach(&cave, &cave), 0.21875), "as wide as itself");
+        assert!(close(attach(&cave, &spider), 0.0));
     }
 
     #[test]

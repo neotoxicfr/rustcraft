@@ -1,0 +1,14 @@
+{DataVersion: 3463, Position: [I; 0, 0], Entities: [
+    {id: "minecraft:tnt", Fuse: 40s, Pos: [0.0d, 64.0d, 0.0d]},
+    {id: "tnt", block_state: {Name: "minecraft:stone"}, fuse: 7},
+    {id: "minecraft:arrow", Potion: "minecraft:poison", Color: 1234, pickup: 1b},
+    {id: "minecraft:arrow", Potion: "minecraft:empty", inBlockState: {Name: "minecraft:grass"}},
+    {id: "minecraft:arrow", Potion: "empty", item: {id: "minecraft:stone", Count: 1b}},
+    {id: "minecraft:arrow", Potion: 5},
+    {id: "minecraft:arrow", CustomPotionEffects: [{Id: 1, Duration: 100, Amplifier: 1b}], Color: 5},
+    {id: "minecraft:arrow", item: "x"},
+    {id: "minecraft:spectral_arrow", Potion: "minecraft:poison", Color: 5, item: 5, Duration: 9},
+    {id: "minecraft:trident", Trident: {id: "trident", Count: 1b, tag: {Damage: 5, Enchantments: [{id: "minecraft:sweeping", lvl: 1s}]}}, DealtDamage: 1b},
+    {id: "minecraft:trident", Trident: 5, item: {id: "scute", Count: 1b}},
+    {id: "minecraft:trident", Trident: {id: "scute", Count: 1b}, item: {id: "minecraft:stone", Count: 1b}},
+    {id: "minecraft:trident"}]}

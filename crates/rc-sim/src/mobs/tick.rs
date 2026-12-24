@@ -25,6 +25,10 @@ impl Server {
         self.riding_player_tick();
         self.mount_menu_tick();
         self.player_pushes_mobs();
+        // The host's own push comes with its world's walk (`cart_player_tick`).
+        if self.cmd.ticking.runs() && self.player_stands_here() {
+            self.player_pushes_carts();
+        }
         self.cubes_player_touch();
         self.pufferfish_player_touch();
     }
@@ -57,7 +61,7 @@ impl Server {
         self.mobs_tick();
     }
 
-    /// Mobs and the mob families (fangs, spits, bolts, crystals, ominous items) as their own walk
+    /// Mobs and the mob families (fangs, bolts, crystals, ominous items) as their own walk
     /// (tests that tick the mobs without the server tick; spawns, raids and the dragon fight
     /// come before the walk in the world tick, bells and spawner blocks after it with the block
     /// entities).
@@ -68,7 +72,7 @@ impl Server {
         let runs = self.cmd.ticking.runs();
         let mobs = bit(Fam::Mob)
             | if runs {
-                bit(Fam::Fang) | bit(Fam::Spit) | bit(Fam::Bolt) | bit(Fam::Crystal) | bit(Fam::Ominous)
+                bit(Fam::Fang) | bit(Fam::Bolt) | bit(Fam::Crystal) | bit(Fam::Ominous)
             } else {
                 0
             };
@@ -99,7 +103,10 @@ impl Server {
             self.mobs.list.put(i, m);
             return;
         }
-        if self.check_despawn(&mut m) {
+        // Frozen beyond the simulation distance, a mob may still despawn; beyond the view it is on
+        // disk in the game: neither removed nor drawn for.
+        let chunk = ((m.pos()[0].floor() as i32) >> 4, (m.pos()[2].floor() as i32) >> 4);
+        if (ticking || self.entities_listed_in(chunk)) && self.check_despawn(&mut m) {
             m.removed = true;
             self.mobs.list.put(i, m);
             return;
@@ -135,17 +142,15 @@ impl Server {
             self.riding_player_tick();
             self.mount_menu_tick();
         }
-        if runs {
-            // Arrows and bolts of mobs, witch potions, golem snowballs, drowned tridents,
-            // fireballs, wind charges: common projectile engine.
-            self.fangs_post();
-            self.spits_post();
-            self.bolts_post();
-            self.end_world_post(); // Crystals
-            self.ominous_items_post(); // Ominous item spawners
-            if with_player {
-                self.player_pushes_mobs(); // player push: also stopped when frozen
-            }
+        // Frozen too: a function run by the player's own tick may have killed one.
+        self.bolts_post();
+        // Arrows and bolts of mobs, witch potions, golem snowballs, drowned tridents, fireballs, wind
+        // charges, llama spits: common projectile engine. Removals and tracking go on when frozen.
+        self.fangs_post();
+        self.end_world_post(); // Crystals
+        self.ominous_items_post(); // Ominous item spawners
+        if runs && with_player {
+            self.player_pushes_mobs(); // player push: also stopped when frozen
         }
         if with_player {
             self.cubes_player_touch();
@@ -153,7 +158,6 @@ impl Server {
         }
         // Removals, then network tracking.
         let mut gone = Vec::new();
-        let mut bars = Vec::new(); // Bars of removed withers
         let mut uuids = Vec::new(); // scoreboard: permanently removed entities
         let mut ears = Vec::new(); // vibration listeners (warden, allay) to forget
         let scored = self.cmd.scores.has_entries();
@@ -166,9 +170,7 @@ impl Server {
                 if m.track.paired() {
                     gone.push(m.id);
                 }
-                if m.wither.bar_shown {
-                    bars.push(m.wither.bar);
-                }
+                super::wither::boss::bar_removed(self, &m);
                 if scored {
                     uuids.push(m.uuid);
                 }
@@ -176,9 +178,6 @@ impl Server {
         }
         for id in ears {
             self.listener_remove(super::recent::vibration::Who::Mob(id));
-        }
-        for b in bars {
-            super::wither::boss::bar_removed(self, b);
         }
         for u in uuids {
             self.entity_scores_removed(u);
@@ -188,6 +187,7 @@ impl Server {
             let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Remove(gone)));
         }
         self.track_mobs();
+        self.track_loose_entities();
     }
 
     /// Tick of a mob taken out of the list; marked "ticking" for the duration of the tick.
@@ -240,13 +240,20 @@ impl Server {
     fn tick_living(&mut self, m: &mut Mob) {
         // Growth since the last tick (command, interaction): refit.
         self.mob_refit(m);
+        m.ill.in_own_tick = m.kind == Kind::Vex; // until `vex_post_tick`
         // Common tick.
         m.old = m.pos();
         super::piglins::spear::compute_speed(m); // known speed
         m.pitch_o = m.pitch;
         m.head_yaw_o = m.head_yaw;
         m.tick_count += 1;
-        self.mob_boots_tick_effects(m); // Soul Speed particles and sound
+        self.mob_worn_tick_effects(m); // Soul Speed particles and sound
+        // A sleeper read back, or converted in its sleep, starts on top of its bed.
+        if m.tick_count == 1
+            && let Some(bed) = m.sleeping_in()
+        {
+            self.put_on_bed(m, bed);
+        }
         // Base tick of the entity (iron golem run particles first).
         self.golem_base_tick(m);
         m.was_eyes_in_water = m.eyes_in_water;
@@ -283,9 +290,13 @@ impl Server {
         // Base tick of the living entity.
         if m.alive() {
             let eye = super::mth::block_of([m.pos()[0], m.eye_y(), m.pos()[2]]);
-            // The vex passes through blocks (no physics: never "in a wall"). Only
-            // suffocating blocks count: a parrot against a pane does not suffocate.
-            if !super::illagers::no_physics(m) && self.in_wall([m.pos()[0], m.eye_y(), m.pos()[2]], m.width()) {
+            // The vex passes through blocks during its tick: never "in a wall". Only
+            // suffocating blocks count: a parrot against a pane does not suffocate. A sleeper never
+            // does, under a ceiling as low as it may be.
+            if !super::illagers::no_physics(m)
+                && self.in_wall([m.pos()[0], m.eye_y(), m.pos()[2]], m.width())
+                && m.sleeping_in().is_none()
+            {
                 self.mob_hurt(m, "minecraft:in_wall", 1.0, None, None);
             }
             if m.eyes_in_water && !self.is_bubble_column(eye) {
@@ -299,7 +310,11 @@ impl Server {
                 );
                 if m.kind == Kind::IronGolem {
                 } else if !m.can_breathe_underwater() && !(wb || cp || bn) {
-                    m.air -= 1;
+                    // Respiration (oxygen bonus): a chance to keep the point; no draw without it.
+                    let bonus = m.attrs.oxygen_attr().value();
+                    if !(bonus > 0.0 && m.rng.next_double() >= 1.0 / (bonus + 1.0)) {
+                        m.air -= 1;
+                    }
                     if m.air <= -20 {
                         m.air = 0;
                         self.mob_event(m, 67);
@@ -319,7 +334,7 @@ impl Server {
                 m.air =
                     super::brainy::max_air(m).map_or_else(|| super::sealife::increase_air(m), |x| (m.air + 4).min(x));
             }
-            self.mob_boots_location(m); // Frost Walker, Soul Speed
+            self.mob_worn_location(m); // Frost Walker, Soul Speed
         }
         if m.hurt_time > 0 {
             m.hurt_time -= 1;
@@ -378,21 +393,9 @@ impl Server {
         // Air of aquatic mobs out of water (after the base tick).
         super::sealife::handle_air(self, m, air_before);
         super::brainy::handle_air(self, m, air_before); // Axolotl, tadpole
-        if m.swing_time > 0 {
-            m.swing_time -= 1;
-        }
+        m.arm_swing_tick();
         // Tick of the living entity: item in use, then the AI step.
-        if m.use_ticks >= 0 {
-            // Crossbow sounds and loading.
-            if m.kind == Kind::Pillager || m.kind == Kind::Piglin {
-                self.crossbow_use_tick(m);
-            }
-            // Spear.
-            if matches!(m.kind, Kind::Piglin | Kind::ZombifiedPiglin) {
-                self.spear_use_tick(m);
-            }
-            m.use_ticks += 1;
-        }
+        self.mob_use_tick(m);
         // Equipment modifiers, then the hit list of a tamed animal (every 20 ticks).
         self.mob_gear_tick(m);
         if m.tick_count % 20 == 0
@@ -400,6 +403,7 @@ impl Server {
         {
             c.recheck(m.tick_count.max(0) as u64, m.health > 0.0 && !m.dead);
         }
+        self.wake_without_bed(m);
         if m.kind == Kind::Chicken {
             self.chicken_tick(m);
         }
@@ -412,6 +416,13 @@ impl Server {
         if m.kind == Kind::Wolf {
             super::persistent_anger::relink(self, m);
         }
+        if m.kind == Kind::Enderman {
+            // Its anger is updated before its step, on the target the last one left it.
+            let had = m.target;
+            super::persistent_anger::relink(self, m);
+            super::persistent_anger::update(self, m);
+            Self::enderman_target_changed(m, had);
+        }
         self.ai_step(m);
         if m.kind == Kind::Wolf {
             self.wolf_shake_start(m);
@@ -419,6 +430,9 @@ impl Server {
         }
         // Body.
         self.body_rotation(m);
+        if m.sleeping_in().is_some() {
+            m.pitch = 0.0;
+        }
         if m.kind.base() == Kind::Spider {
             m.climbing = m.horizontal_collision;
         }
@@ -460,7 +474,7 @@ impl Server {
         super::recent::ambient_interval(m).unwrap_or_else(|| m.kind.info().ambient_interval)
     }
 
-    fn ambient_sound(&mut self, m: &mut Mob) -> Option<String> {
+    pub(crate) fn ambient_sound(&mut self, m: &mut Mob) -> Option<String> {
         Some(match m.kind {
             Kind::Enderman => {
                 if m.creepy { "minecraft:entity.enderman.scream" } else { "minecraft:entity.enderman.ambient" }.into()
@@ -562,6 +576,12 @@ impl Server {
         } else if !m.no_ai && !ridden {
             self.server_ai_step(m);
         }
+        // Slow falling or levitation: the fall distance restarts from zero.
+        if m.fall_distance != 0.0
+            && m.x.effects.iter().any(|e| matches!(&*e.id, "minecraft:slow_falling" | "minecraft:levitation"))
+        {
+            m.fall_distance = 0.0;
+        }
         if ridden {
             // Turned by its pilot (the first passenger): gaze and keys read in that player's state.
             match m.mount.passengers.first() {
@@ -573,8 +593,6 @@ impl Server {
         } else if !m.no_ai {
             if m.kind == Kind::Phantom {
                 self.phantom_travel(m);
-            } else if m.kind == Kind::Vex {
-                self.vex_travel(m);
             } else if super::end::immobile(m) {
                 // The shulker never moves (speed always zero).
             } else {
@@ -585,7 +603,7 @@ impl Server {
         self.mob_step_on(m); // block stepped on (magma, redstone ore), before the blocks passed through
         // Effects of the crossed blocks after the movement (fire, cactus, campfire, powder
         // snow, water, lava, rain); without current fire, the counter returns to 0.
-        let in_snow = if !m.removed && !super::illagers::no_physics(m) {
+        let in_snow = if !m.removed {
             self.inside_blocks(&mut crate::inside_blocks::Who::Mob(m)).in_powder_snow
         } else {
             m.inside.clear();
@@ -722,9 +740,8 @@ impl Server {
         {
             self.move_control(m);
         }
-        // The steered camel does not turn its head alone; head bounded to 30°.
-        let camel = super::mounts::is_camel(m.kind);
-        if (camel && Self::mob_controller(m).is_some())
+        // The steered camel does not turn its head alone.
+        if (super::mounts::is_camel(m.kind) && Self::mob_controller(m).is_some())
             || super::sealife::look_control(m)
             || super::brainy::look_control(self, m)
             || self.wild_look_control(m)
@@ -733,9 +750,6 @@ impl Server {
         {
         } else if !self.sulfur_look_control(m) {
             self.look_control(m);
-            if camel && !m.nav.is_done() {
-                m.head_yaw = super::mth::rotate_if_necessary(m.head_yaw, m.body_yaw, 30.0);
-            }
         }
     }
 
@@ -853,9 +867,13 @@ impl Server {
     }
 
     /// Client-side body rotation (called by the end-of-tick rotation).
-    fn body_rotation(&self, m: &mut Mob) {
-        // The curled-up armadillo does not turn its body.
-        if super::brainy::freezes_body(m) || super::end::immobile(m) {
+    pub(super) fn body_rotation(&self, m: &mut Mob) {
+        // The curled-up armadillo does not turn its body, nor does a camel that sits or changes
+        // its pose.
+        if super::brainy::freezes_body(m)
+            || super::end::immobile(m)
+            || (super::mounts::is_camel(m.kind) && super::mounts::camel::refuse_to_move(self, m))
+        {
             return;
         }
         // Frozen creaking; mounted happy ghast (head and body on the yaw).
@@ -933,9 +951,15 @@ impl Server {
             if homes > 4 && cats_in(self, 48.0) < 5 {
                 self.spawn_cat_at(p, false);
             }
-        } else if self.in_structure_piece(p, "minecraft:swamp_hut") && cats_in(self, 16.0) == 0 {
+        } else if self.in_cat_spawn_structure(p) && cats_in(self, 16.0) == 0 {
             self.spawn_cat_at(p, true);
         }
+    }
+
+    /// A piece of a structure of the tag `#minecraft:cats_spawn_in` (the witch hut, unless the
+    /// data says otherwise) contains `p`.
+    pub(crate) fn in_cat_spawn_structure(&self, p: [i32; 3]) -> bool {
+        self.structure_tag_members("#minecraft:cats_spawn_in").iter().any(|id| self.in_structure_piece(p, id))
     }
 
     fn spawn_cat_at(&mut self, p: [i32; 3], persistent: bool) {
@@ -949,8 +973,6 @@ impl Server {
         m.set_pos(at);
         m.old = at;
         m.yaw = 0.0;
-        m.head_yaw = 0.0;
-        m.body_yaw = 0.0;
         m.pitch = 0.0;
         self.add_mob(m);
     }
@@ -965,7 +987,7 @@ impl Server {
             return;
         }
         let spawn_enemies = self.level.difficulty_id() != 0 && self.rule("minecraft:spawn_monsters", true);
-        let bright = self.mob_sky_darken() < 4;
+        let bright = self.bright_outside();
         if bright || !spawn_enemies {
             self.mobs.spawners.siege_tonight = false;
             self.mobs.spawners.siege_setup = false;
@@ -1031,12 +1053,9 @@ impl Server {
         let mut z = self.new_mob(Kind::Zombie, [0.0; 3], 0.0);
         let mut g = super::spawn::Group::default();
         self.finalize_spawn(&mut z, super::spawn::Reason::Event, &mut g);
-        let yaw = self.mobs.rng.next_float() * 360.0;
         z.set_pos(at);
         z.old = at;
-        z.yaw = yaw;
-        z.head_yaw = yaw;
-        z.body_yaw = yaw;
+        z.yaw = self.mobs.rng.next_float() * 360.0;
         z.pitch = 0.0;
         self.add_mob(z);
     }

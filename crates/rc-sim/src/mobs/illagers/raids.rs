@@ -256,7 +256,7 @@ impl Server {
         if self.dim.name == crate::dims::OVERWORLD && !path.exists() {
             path = raids_path(&self.world);
         }
-        if let Ok(root) = crate::nbtio::read_dat(&path)
+        if let Some(root) = crate::saved_data::read(&path, rc_datafix::SavedData::Raids)
             && let Some(d) = root.get("data")
         {
             let r = &mut self.mobs.ill.raids;
@@ -525,6 +525,8 @@ impl Server {
             self.raid_stop(id);
             return;
         }
+        // Read once, like the game: the bar's name and the victory test below use this count, not
+        // the raiders dropped or spawned later in the tick.
         let alive = r.alive();
         if alive == 0 && r.has_more_waves() {
             if r.cooldown <= 0 {
@@ -559,7 +561,6 @@ impl Server {
         if ticks % 20 == 0 {
             self.raid_update_players(id);
             self.raid_update_raiders(id);
-            let alive = self.raid_ref(id).map_or(0, Raid::alive);
             let name = if alive > 0 && alive <= 2 {
                 Nbt::Compound(vec![
                     ("translate".into(), Nbt::String("event.minecraft.raid".into())),
@@ -603,7 +604,7 @@ impl Server {
             }
         }
         let Some(r) = self.raid_ref(id) else { return };
-        if r.started && !r.has_more_waves() && r.alive() == 0 {
+        if r.started && !r.has_more_waves() && alive == 0 {
             let r = self.raid_mut(id).expect("raid");
             if r.post_raid_ticks < 40 {
                 r.post_raid_ticks += 1;
@@ -769,6 +770,8 @@ impl Server {
             let mut ravagers = 0;
             for _ in 0..base + extra {
                 let mut m = self.new_mob(kind, [0.0; 3], 0.0);
+                // Placed without a yaw: it keeps the small one it was built with.
+                m.yaw = m.head_yaw;
                 if !leader_set && super::can_be_leader(kind) {
                     m.ill.patrol_leader = true;
                     m.ill.patrolling = true;
@@ -787,7 +790,7 @@ impl Server {
                     ravagers += 1;
                     if let Some(rk) = rider {
                         let mut rm = self.new_mob(rk, [0.0; 3], 0.0);
-                        self.raid_join(id, wave, &mut rm, Some(pos), false);
+                        self.raid_join_beside(id, wave, &mut rm, Some(pos), false, Some(&m));
                         rm.set_pos([f64::from(pos[0]) + 0.5, f64::from(pos[1]), f64::from(pos[2]) + 0.5]);
                         rm.old = rm.pos();
                         rm.yaw = 0.0;
@@ -835,9 +838,25 @@ impl Server {
     }
 
     /// Registers the pillager; newcomer placed at the spawn point (+0.5, +1,
-    /// +0.5), finalized (reason "event"), reinforced, set on the ground.
+    /// +0.5), finalized (reason "event"), reinforced, set on the ground. A raider of another
+    /// (inactive) raid stays registered there too, like the game's.
     fn raid_join(&mut self, id: i32, wave: i32, m: &mut Mob, pos: Option<[i32; 3]>, exists: bool) {
-        self.raid_add_wave_mob(id, wave, m, true);
+        self.raid_join_beside(id, wave, m, pos, exists, None);
+    }
+
+    /// [`Self::raid_join`], with `beside` (raider already registered and out of the mob list: the
+    /// mount not yet added, the recruiter during its own tick) counted in the bar like the game's,
+    /// whose raiders count from their registration.
+    fn raid_join_beside(
+        &mut self,
+        id: i32,
+        wave: i32,
+        m: &mut Mob,
+        pos: Option<[i32; 3]>,
+        exists: bool,
+        beside: Option<&Mob>,
+    ) {
+        self.raid_add_wave_mob_beside(id, wave, m, true, beside);
         m.ill.raid = Some(id);
         m.ill.wave = wave;
         m.ill.can_join_raid = true;
@@ -852,16 +871,26 @@ impl Server {
         }
     }
 
-    /// Replaces a copy with the same UUID, counts its HP.
+    /// Replaces a copy with the same UUID in that wave, counts its HP. Like the game's waves, kept
+    /// apart: a raider joining again under another wave is registered in both.
     pub(crate) fn raid_add_wave_mob(&mut self, id: i32, wave: i32, m: &Mob, update_health: bool) {
+        self.raid_add_wave_mob_beside(id, wave, m, update_health, None);
+    }
+
+    fn raid_add_wave_mob_beside(&mut self, id: i32, wave: i32, m: &Mob, update_health: bool, beside: Option<&Mob>) {
         let Some(r) = self.raid_mut(id) else { return };
-        if !r.raiders.iter().any(|x| x.1 == m.id) {
+        if !r.raiders.contains(&(wave, m.id)) {
             r.raiders.push((wave, m.id));
         }
         if update_health {
             r.total_health += m.health;
         }
-        self.raid_update_bossbar(id);
+        // The raider joining is out of the mob list (being created, or ticking): counted as is.
+        let out_of_list: &[&Mob] = match beside {
+            Some(o) => &[m, o],
+            None => &[m],
+        };
+        self.raid_update_bossbar_counting(id, out_of_list);
         self.mobs.ill.raids.dirty = true;
     }
 
@@ -912,17 +941,21 @@ impl Server {
         }
     }
 
-    /// The removal from the raid.
+    /// The removal from the raid, from the raider's CURRENT wave, like the game's: a raider that
+    /// joined another raid since is found only when its wave there is the same one (then its
+    /// link to the other raid goes, as in the game).
     pub(crate) fn raid_remove(&mut self, id: i32, m: &mut Mob, from_total: bool) {
         let Some(r) = self.raid_mut(id) else { return };
         let before = r.raiders.len();
-        r.raiders.retain(|x| x.1 != m.id);
+        let wave = m.ill.wave;
+        r.raiders.retain(|x| *x != (wave, m.id));
         if r.raiders.len() != before {
             if from_total {
                 r.total_health -= m.health;
             }
             m.ill.raid = None;
-            self.raid_update_bossbar(id);
+            // Still counted if it is also registered under another wave, like the game's.
+            self.raid_update_bossbar_counting(id, &[&*m]);
             self.mobs.ill.raids.dirty = true;
         }
     }
@@ -980,10 +1013,19 @@ impl Server {
 
     /// Living HP / total on the bar.
     pub(crate) fn raid_update_bossbar(&mut self, id: i32) {
+        self.raid_update_bossbar_counting(id, &[]);
+    }
+
+    /// [`Self::raid_update_bossbar`] with raiders taken out of the mob list (`out_of_list`: the one
+    /// being hit, joining or recruiting) counted at their health, like the game's, which sums every
+    /// registered raider. An attacker or a swept hit's main victim is found by its frozen copy
+    /// (`ghost_push`).
+    pub(crate) fn raid_update_bossbar_counting(&mut self, id: i32, out_of_list: &[&Mob]) {
         let Some(r) = self.raid_ref(id) else { return };
         let total = r.total_health;
+        let mob = |mid: i32| out_of_list.iter().copied().find(|o| o.id == mid).or_else(|| self.mob_ref(mid));
         // Same order of addition as before (the raid's list): the same f32 sum.
-        let health: f32 = r.raiders.iter().filter_map(|x| self.mob_ref(x.1)).map(|o| o.health).sum();
+        let health: f32 = r.raiders.iter().filter_map(|x| mob(x.1)).map(|o| o.health).sum();
         self.bar_set_progress(id, (health / total).clamp(0.0, 1.0));
     }
 
@@ -1007,7 +1049,7 @@ impl Server {
             m.ill.raid = None;
             return;
         }
-        if self.raid_ref(id).is_some_and(|r| r.raiders.iter().any(|x| x.1 == m.id)) {
+        if self.raid_ref(id).is_some_and(|r| r.raiders.contains(&(m.ill.wave, m.id))) {
             return;
         }
         self.raid_add_wave_mob(id, m.ill.wave, m, false);
@@ -1077,7 +1119,7 @@ impl Server {
         for oid in ids {
             if let Some(i) = self.mob_index(oid) {
                 let mut o = self.mobs.list.take(i).expect("mob");
-                self.raid_join(id, wave, &mut o, None, true);
+                self.raid_join_beside(id, wave, &mut o, None, true, Some(m));
                 self.mobs.list.put(i, o);
             }
         }
@@ -1257,7 +1299,7 @@ impl Server {
     pub(crate) fn break_door_tick(&mut self, m: &mut Mob, d: [i32; 3], time: &mut i32, last: &mut i32, min_diff: i32) {
         if m.rng.next_int_bound(20) == 0 {
             let _ = self.send(Event::LevelEvent { kind: 1019, pos: d, data: 0, global: false });
-            if m.swing_time <= 0 {
+            if m.arm.is_none() {
                 self.mob_swing(m);
             }
         }
@@ -1439,4 +1481,162 @@ pub(crate) fn test_raid(center: [i32; 3], diff: i32) -> Raid {
 pub(crate) fn test_dist(a: [f64; 3], b: [f64; 3]) -> f64 {
     use super::super::mth::dist2;
     dist2(a, b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::mob::Mob;
+    use super::super::super::species::Kind;
+    use super::Raid;
+    use crate::server::Server;
+
+    /// A fresh world with raid 1 (inactive) and raid 2 (active) at the player, nobody in them.
+    fn two_raids(tag: &str) -> Option<Server> {
+        let (mut s, _dir) = crate::portal_tests::open_new_world(tag, 7)?;
+        s.loaded = true;
+        s.teleport = None;
+        s.load_now(&[s.chunk_pos()]);
+        let at = super::block_of(s.pos);
+        let mut inactive = Raid::new(1, at, 2);
+        inactive.active = false;
+        s.level.difficulty = "normal".into();
+        let raids = &mut s.mobs.ill.raids;
+        raids.loaded = true;
+        raids.list = vec![inactive, Raid::new(2, at, 2)];
+        raids.next_id = 3;
+        Some(s)
+    }
+
+    fn pillager(s: &mut Server) -> Mob {
+        let pos = s.pos;
+        s.new_mob(Kind::Pillager, [pos[0] + 2.0, pos[1], pos[2]], 0.0)
+    }
+
+    /// A raider of inactive raid 1 recruited by raid 2 under another wave: raid 1 dropping it
+    /// finds nothing in that wave and leaves its link to raid 2, like the game, whose removal looks
+    /// in the raider's current wave only; under the same wave the link goes, as in the game. Fails
+    /// on the code before (the removal took the raider out by identifier, whatever its wave,
+    /// and cut the link to raid 2).
+    #[test]
+    fn a_raider_recruited_by_another_raid_keeps_its_link_unless_the_waves_match() {
+        let Some(mut s) = two_raids("raid-transfer") else { return };
+        let mut m = pillager(&mut s);
+        s.raid_join(1, 1, &mut m, None, true);
+        s.raid_join(2, 2, &mut m, None, true);
+        s.raid_remove(1, &mut m, true);
+        assert_eq!(m.ill.raid, Some(2), "the link to the raid that recruited it stays");
+        assert!(s.raid_ref(1).unwrap().raiders.contains(&(1, m.id)), "still listed under its old wave");
+        assert!(s.raid_ref(2).unwrap().raiders.contains(&(2, m.id)));
+        // Joining raid 2 again under a third wave: registered in both waves (counted twice).
+        s.raid_join(2, 3, &mut m, None, true);
+        assert_eq!(s.raid_ref(2).unwrap().alive(), 2, "one entry per wave");
+        // Same wave in both raids: the removal from raid 1 cuts the link.
+        let mut o = pillager(&mut s);
+        s.raid_join(1, 1, &mut o, None, true);
+        s.raid_join(2, 1, &mut o, None, true);
+        s.raid_remove(1, &mut o, true);
+        assert_eq!(o.ill.raid, None, "the game's removal clears the current raid");
+    }
+
+    /// The bar counts the raider joining (out of the mob list) and the raider being hit (taken out
+    /// for its hit), at its health before the damage. Fails on the code before (both left out:
+    /// the bar fell to 0 with the raid's only raider at full health).
+    #[test]
+    fn the_raid_bar_counts_the_raider_out_of_the_mob_list() {
+        let Some(mut s) = two_raids("raid-bar-out-of-list") else { return };
+        let mut m = pillager(&mut s);
+        s.raid_join(2, 1, &mut m, None, true);
+        assert_eq!(s.raid_ref(2).unwrap().bar_progress, 1.0, "joining raider counted");
+        let id = m.id;
+        s.add_mob(m);
+        s.raid_mut(2).unwrap().bar_progress = 0.5;
+        let i = s.mob_index(id).expect("pillager");
+        let mut m = s.mobs.list.take(i).expect("pillager");
+        let health = m.health;
+        assert!(s.mob_hurt(&mut m, "minecraft:generic", 2.0, None, None), "hit taken");
+        assert!(m.health < health && m.alive());
+        assert_eq!(s.raid_ref(2).unwrap().bar_progress, 1.0, "the bar read before the damage, the raider counted");
+        s.mobs.list.put(i, m);
+    }
+
+    /// A sword sweep on two raiders of one raid: the bar read by the swept one's hit counts the main
+    /// victim too (out of the mob list, at its health after its own hit). Fails on the code before
+    /// (only the swept raider was counted: 0.5).
+    #[test]
+    fn the_raid_bar_counts_the_main_victim_during_a_sweep() {
+        let Some(mut s) = two_raids("raid-bar-sweep") else { return };
+        let ids: Vec<i32> = (0..2)
+            .map(|_| {
+                let mut m = pillager(&mut s);
+                s.raid_join(2, 1, &mut m, None, true);
+                let id = m.id;
+                s.add_mob(m);
+                id
+            })
+            .collect();
+        let slot = 36 + s.held as usize;
+        s.slots[slot] = Some(crate::player::Stack { id: "minecraft:diamond_sword".into(), count: 1, components: None });
+        s.equipment_tick();
+        s.on_ground = true;
+        s.mobs.attack_ticker = 100;
+        s.life.vit.sprinting = false;
+        s.life.vit.fall = 0.0;
+        s.proj_player.known_move = [0.0; 3];
+        let full = s.mob_ref(ids[0]).expect("main victim").health;
+        s.player_attack(ids[0]);
+        let (main, swept) = (s.mob_ref(ids[0]).unwrap().health, s.mob_ref(ids[1]).unwrap().health);
+        assert!(0.0 < main && main < full, "main victim hurt, alive: {main}");
+        assert!(0.0 < swept && swept < full, "neighbor swept, alive: {swept}");
+        assert_eq!(s.raid_ref(2).unwrap().bar_progress, (main + full) / (full + full));
+        assert!(s.mobs.ghosts.is_empty(), "frozen copy dropped after the sweep");
+    }
+
+    /// A raider recruiting a neighbor during its own tick (out of the mob list) stays counted in the
+    /// bar: both at full health, full bar. Fails on the code before (only the recruit was
+    /// counted: 0.5).
+    #[test]
+    fn the_raid_bar_counts_the_recruiter() {
+        let Some(mut s) = two_raids("raid-bar-recruiter") else { return };
+        let mut m = pillager(&mut s);
+        s.raid_join(2, 1, &mut m, None, true);
+        let mut o = pillager(&mut s);
+        o.ill.can_join_raid = true;
+        let recruit = o.id;
+        s.add_mob(o);
+        s.raid_recruit(2, &m);
+        assert_eq!(s.mob_ref(recruit).unwrap().ill.raid, Some(2), "neighbor recruited");
+        assert_eq!(s.raid_ref(2).unwrap().bar_progress, 1.0, "recruiter and recruit counted");
+    }
+
+    /// A raider registered under two waves and dropped from its current one is still counted for the
+    /// other, like the game's, though out of the mob list while it is removed. Fails on the code
+    /// before (nobody counted: 0).
+    #[test]
+    fn the_raid_bar_counts_a_removed_raider_still_in_another_wave() {
+        let Some(mut s) = two_raids("raid-bar-two-waves") else { return };
+        let mut m = pillager(&mut s);
+        s.raid_join(2, 1, &mut m, None, true);
+        s.raid_join(2, 2, &mut m, None, true);
+        s.raid_remove(2, &mut m, true);
+        let r = s.raid_ref(2).unwrap();
+        assert_eq!(r.raiders, vec![(1, m.id)]);
+        assert_eq!(r.bar_progress, 1.0);
+    }
+
+    /// Last wave out, one raider still listed but gone from the world: the tick that drops it
+    /// (every 20 ticks) names the bar and tests the victory with the count read at its start, like
+    /// the game: "1 raider remaining", no step toward the victory yet. Fails on the code before
+    /// (counted again after the drop: plain name, and the victory one tick early).
+    #[test]
+    fn the_raid_tick_uses_the_raider_count_read_at_its_start() {
+        let Some(mut s) = two_raids("raid-count-once") else { return };
+        let r = s.raid_mut(2).unwrap();
+        (r.started, r.groups_spawned, r.ticks_active) = (true, r.num_groups, 19);
+        r.raiders = vec![(r.num_groups, i32::MAX)];
+        s.raid_tick(2);
+        let r = s.raid_ref(2).unwrap();
+        assert!(r.raiders.is_empty(), "the raider gone from the world was dropped");
+        assert!(format!("{:?}", r.bar_name).contains("raiders_remaining"), "name {:?}", r.bar_name);
+        assert_eq!(r.post_raid_ticks, 0, "no victory step on the tick it was still counted");
+    }
 }

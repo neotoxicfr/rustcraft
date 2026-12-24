@@ -1,0 +1,22 @@
+{
+    respawn: {angle: 90.0f, pos: [I; 10, 64, -3], dimension: "minecraft:overworld", forced: 1b},
+    sleeping_pos: [I; 1, 2, 3],
+    ArmorItems: [{count: 1, id: "minecraft:stone"}],
+    equipment: {
+        head: {count: 1, id: "minecraft:iron_helmet"},
+        feet: {count: 1, id: "minecraft:golden_boots"},
+        chest: {count: 1, id: "minecraft:iron_chestplate"},
+        offhand: {count: 1, id: "minecraft:shield"},
+        legs: {count: 1, id: "minecraft:iron_leggings"}
+    },
+    fall_distance: 0.10000000149011612d,
+    DataVersion: 4071,
+    entered_nether_pos: [1.5d, 70.0d, 0.0d],
+    Inventory: [
+        {count: 1, Slot: 0b, id: "minecraft:stone"},
+        {count: 1, Slot: 99b, id: "minecraft:dirt"},
+        {count: 1, Slot: "100", id: "minecraft:dirt"},
+        {count: 2, id: "minecraft:dirt"}
+    ],
+    HandItems: []
+}

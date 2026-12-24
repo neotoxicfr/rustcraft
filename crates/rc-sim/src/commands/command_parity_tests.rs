@@ -187,12 +187,10 @@ fn damage_reaches_decorations_and_the_bullet() {
     assert!(!w.exists("@e[tag=p]"));
     assert!(!w.run("damage @e[tag=q,limit=1] 1").0, "an invulnerable painting refuses");
     assert!(w.exists("@e[tag=q]"));
-    // Shulker bullet: destroyed by any hit. Live projectiles are not selector candidates here
-    // yet, so the hit is dealt the way `damage` routes it.
+    // Shulker bullet: destroyed by any hit.
     w.cmd("summon minecraft:shulker_bullet 14 -58 2");
-    let bullet = w.p.s.proj.list.iter().find(|p| !p.removed).map(|p| p.id).expect("bullet summoned");
-    assert!(w.p.s.other_entity_hurt(bullet, "minecraft:generic", 1.0, None, None), "the bullet takes the hit");
-    assert!(w.p.s.proj.list.iter().all(|p| p.id != bullet || p.removed), "destroyed");
+    assert!(w.run("damage @e[type=minecraft:shulker_bullet,limit=1] 1").0, "the bullet takes the hit");
+    assert!(!w.exists("@e[type=minecraft:shulker_bullet]"), "destroyed");
     // A marker never takes damage.
     w.cmd("summon minecraft:marker 16 -60 2 {Tags:[\"k\"]}");
     assert!(!w.run("damage @e[tag=k,limit=1] 1").0);
@@ -235,6 +233,30 @@ fn command_stacks_are_checked_strictly() {
     let said = w.chat();
     assert!(said.iter().any(|m| m.contains("arguments.item.component.malformed") && m.contains("Not a map")), "{said:?}");
     assert!(w.run("give @s minecraft:stone[enchantments={\"minecraft:sharpness\":2}]").0, "a compound is accepted");
+}
+
+/// The components of `/particle item{…}` go to the client with the item: it draws the shards of
+/// the model they give. An item without any, or given by its identifier, goes alone.
+#[test]
+fn particle_items_keep_their_components() {
+    let mut w = world("particle-item");
+    let _ = w.p.take_events();
+    let mut sent = |options: &str| {
+        w.cmd(&format!("particle item{options} ~ ~ ~ 0 0 0 0 1"));
+        let item = w.p.take_events().into_iter().find_map(|e| match e {
+            rc_client::Event::Particles(p) => p.particle.item,
+            _ => None,
+        });
+        item.unwrap_or_else(|| panic!("no item sent for {options}"))
+    };
+    let named = sent("{item:\"minecraft:diamond\"}");
+    assert!(named.item > 0 && named.added.is_empty());
+    let plain = sent("{item:{id:diamond}}");
+    assert_eq!((plain.item, plain.added.len()), (named.item, 0));
+    let modelled = sent("{item:{id:diamond,components:{\"minecraft:item_model\":\"minecraft:stick\"}}}");
+    assert_eq!((modelled.item, modelled.count), (named.item, 1));
+    let [(_, value)] = &modelled.added[..] else { panic!("{:?}", modelled.added) };
+    assert!(value.ends_with(b"minecraft:stick"), "{value:?}");
 }
 
 /// `ride` refuses a player standing in another world than the vehicle's.

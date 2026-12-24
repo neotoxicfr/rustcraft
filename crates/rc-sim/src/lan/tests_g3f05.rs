@@ -17,7 +17,7 @@ use crate::server::Server;
 pub(super) struct T {
     pub(super) s: Server,
     pub(super) session: rc_client::Session,
-    dir: std::path::PathBuf,
+    pub(super) dir: std::path::PathBuf,
 }
 
 impl Drop for T {
@@ -29,6 +29,9 @@ impl Drop for T {
 
 pub(super) const FLOOR: i32 = 199;
 
+/// Name of the host player of every fixture here (also its score holder).
+pub(super) const HOST_NAME: &str = "HostPlayer";
+
 pub(super) fn open(tag: &str) -> T {
     let data = Arc::new(rc_testdata::version_data().expect("version data missing: G3-F05 tests impossible"));
     crate::registries::client_jar(&data).expect("client jar missing: G3-F05 tests impossible");
@@ -37,14 +40,15 @@ pub(super) fn open(tag: &str) -> T {
     w.seed = 7;
     crate::newworld::create_world(&dir, &data, &w).expect("world creation");
     crate::tests::solo_slot();
-    let uuid = rc_client::offline_uuid("G3F05");
+    let uuid = rc_client::offline_uuid(HOST_NAME);
     let (session, peer) = rc_client::memory::session(data.clone(), uuid).expect("session");
     let opts = crate::Options {
         world: dir.clone(),
-        name: "G3F05".into(),
+        name: HOST_NAME.into(),
         uuid,
         info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
+        packs: Default::default(),
     };
     let mut s = match Server::open(opts, uuid, data, peer, Arc::new(AtomicBool::new(false))) {
         Ok(s) => s,
@@ -85,8 +89,8 @@ pub(super) fn drain(t: &T) -> Vec<Event> {
 }
 
 pub(super) fn publish(t: &mut T, guest_commands: bool) {
-    let req = super::Publish { open: true, port: 0, guest_commands, force_mode: None };
-    t.s.lan_publish(&req).expect("opening");
+    t.s.set_guest_commands(guest_commands);
+    t.s.lan_publish(0).expect("opening");
 }
 
 /// Plugged-in guest: packets received, sending packets to the server.
@@ -100,7 +104,7 @@ pub(super) fn join(t: &mut T, name: &str, view: u8) -> G {
     let (out, from) = crossbeam_channel::unbounded();
     let (to, inp) = crossbeam_channel::unbounded();
     let info = rc_proto_v777::play::ClientInformation { view_distance: view, ..Default::default() };
-    let j = super::conn::Joined { name: name.into(), uuid: rc_client::offline_uuid(name), properties: Vec::new(), info, out, inp };
+    let j = super::conn::Joined { name: name.into(), uuid: rc_client::offline_uuid(name), properties: Vec::new(), latency: 0, info, out, inp };
     t.s.lan_join(j);
     let l = t.s.lan.as_ref().unwrap();
     let id = l.guests.last().and_then(|g| g.ctx.as_ref()).map(|c| c.player_id).unwrap();
@@ -199,7 +203,8 @@ fn guest_rights() {
     let ps = guest_packets(&g);
     assert!(entity_events(&t, &ps).contains(&(g.id, 26)), "level 2 announced: {:?}", entity_events(&t, &ps));
     // Access removed by the world options: sent back to the guest.
-    *t.s.publish_req.lock().unwrap() = Some(super::Publish { open: true, port: 0, guest_commands: false, force_mode: None });
+    let removed = super::rights::WorldOptions { guest_commands: Some(false), ..Default::default() };
+    t.s.world_options_req.lock().unwrap().push(removed);
     t.s.lan_requests();
     let ps = guest_packets(&g);
     assert!(entity_events(&t, &ps).contains(&(g.id, 24)), "level 0 sent back");
@@ -278,13 +283,14 @@ fn skin_arm_and_spectator() {
     for _ in 0..3 {
         t.s.lan_tick();
     }
-    let ps = guest_packets(&g);
     let hid = t.s.player_id;
-    let add = ids(&t).add_entity;
-    assert!(ps.iter().any(|p| id_of(p) == add && varint_at(body(p)) == hid), "host added on the guest");
-    let data = ids(&t).set_entity_data;
-    let meta: Vec<&Vec<u8>> = ps.iter().filter(|p| id_of(p) == data && varint_at(body(p)) == hid).collect();
-    assert!(meta.iter().any(|p| p.ends_with(&[16, 0, 0x3f, 0xff])), "host skin parts: {meta:?}");
+    let told = guest_told(&t, &g, hid);
+    assert!(told.contains(&Told::Added), "host added on the guest: {told:?}");
+    let holds = |index: u8, value: &Meta| {
+        told.iter().any(|x| matches!(x, Told::Data(values) if values.contains(&(index, value.clone()))))
+    };
+    assert!(holds(16, &Meta::Byte(0x3f)), "host skin parts: {told:?}");
+    assert!(holds(15, &Meta::Variant(0, 42)), "host main arm: {told:?}");
     // The host sees the guest.
     let host = drain(&t);
     assert!(host.iter().any(|e| matches!(e, Event::Entity(rc_client::EntityEvent::Add(a)) if a.id == g.id)), "guest on the host");
@@ -297,7 +303,7 @@ fn skin_arm_and_spectator() {
     // Back to survival: added again.
     t.s.game_mode = 0;
     t.s.lan_tick();
-    assert!(guest_packets(&g).iter().any(|p| id_of(p) == add && varint_at(body(p)) == hid));
+    assert!(guest_told(&t, &g, hid).contains(&Told::Added), "host added again");
 }
 
 /// A spectator carries the "invisible" shared flag, and the pairing data carries the shared flags:
@@ -353,7 +359,11 @@ pub(super) fn guest_told(t: &T, g: &G, entity: i32) -> Vec<Told> {
         let (packet, body) = (id_of(&p), body(&p));
         if packet == ids.add_entity && varint_at(body) == entity {
             told.push(Told::Added);
-        } else if packet == ids.remove_entities && body[1..].starts_with(&varint(entity)) {
+        } else if packet == ids.remove_entities
+            && rc_proto_v777::entity::read_remove_entities(&mut rc_proto::Reader::new(body))
+                .expect("removal read back")
+                .contains(&entity)
+        {
             told.push(Told::Removed);
         } else if packet == ids.set_entity_data && varint_at(body) == entity {
             let (_, values) = codec.read_entity_data(&mut rc_proto::Reader::new(body)).expect("entity data read back");
@@ -597,7 +607,7 @@ fn departure_shared_vehicle() {
 }
 
 /// Speed check: a guest who jumps more than 10 blocks in one packet is reframed;
-/// the world owner is not.
+/// the world owner, making the same jump, is not.
 #[test]
 fn guest_speed_checked() {
     let mut t = open("speed");
@@ -613,8 +623,9 @@ fn guest_speed_checked() {
     });
     assert_eq!(after, start, "guest reframed");
     let start = t.s.pos;
-    t.s.on_move(Some([start[0] + 3.0, start[1], start[2] + 3.0]), None, true, false);
-    assert_ne!(t.s.pos, start, "host never checked");
+    let jump = [start[0] + 8.0, start[1], start[2] + 8.0];
+    t.s.on_move(Some(jump), None, true, false);
+    assert_eq!(t.s.pos, jump, "host never checked");
 }
 
 /// Guest passenger moved far by their vehicle (teleported): their rotation packets are neither
@@ -794,6 +805,46 @@ fn hits_between_players() {
     assert_eq!(t.s.stat_value("minecraft:custom", "minecraft:damage_dealt"), ((h0 - h1) * 10.0).round() as i32, "hit refused: nothing more");
 }
 
+/// A trident's spin attack hits another player like a mob: the guest passed within the tick is
+/// hurt and stops the spin; unhurt under the `pvp` rule, it stops the spin all the same; at the
+/// same place in another world, it is not there.
+#[test]
+fn a_spin_attack_hits_another_player_of_the_same_world() {
+    let mut t = open("pvp-spin");
+    publish(&mut t, false);
+    let _g = join(&mut t, "Guest", 2);
+    let guest = |t: &mut T, f: &dyn Fn(&mut crate::lan::ctx::PlayerCtx)| {
+        f(t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap());
+    };
+    let host = t.s.pos;
+    let world = t.s.client_world.clone();
+    guest(&mut t, &|c| {
+        (c.loaded, c.teleport, c.game_mode) = (true, None, 0);
+        c.pos = [host[0] + 1.5, host[1], host[2]];
+    });
+    let health = |t: &T| t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap().vit.health;
+    let spin = |t: &mut T| {
+        t.s.mobs.attack_ticker = 100;
+        t.s.on_ground = false;
+        let pp = &mut t.s.proj_player;
+        (pp.spin, pp.spin_damage, pp.known_move) = (20, 8.0, [3.0, 0.0, 0.0]);
+        t.s.spin_attack_tick();
+        t.s.proj_player.spin
+    };
+    let h0 = health(&t);
+    guest(&mut t, &|c| c.client_world = "minecraft:the_nether".into());
+    assert_eq!(spin(&mut t), 19, "stopped by a player of another world");
+    assert_eq!(health(&t), h0, "player of another world hurt");
+    guest(&mut t, &|c| c.client_world = world.clone());
+    assert_eq!(spin(&mut t), 0, "spin not stopped by the other player");
+    let h1 = health(&t);
+    assert!(h1 < h0, "other player not hurt: {h0} → {h1}");
+    crate::nbtio::set(&mut t.s.rules, "minecraft:pvp", rc_proto::nbt::Nbt::Byte(0));
+    guest(&mut t, &|c| c.vit.cooldown = 0);
+    assert_eq!(spin(&mut t), 0, "spin not stopped with pvp forbidden");
+    assert_eq!(health(&t), h1, "pvp forbidden");
+}
+
 /// The host's spear stab reaches a guest standing 3 blocks ahead: the guest is hurt and knocked
 /// back, sees the host's arm swing (stab animation) and hears the spear's attack sound; with the
 /// `pvp` rule off the guest is left out of the stab. Fails on the code before (stab dropped).
@@ -843,7 +894,7 @@ fn stab_reaches_another_player_who_sees_the_swing() {
 }
 
 /// The host's stab (`player_action` 8) with a full attack charge.
-fn host_stab(t: &mut T) {
+pub(super) fn host_stab(t: &mut T) {
     t.s.mobs.attack_ticker = 100;
     let mut pkt = Vec::new();
     write_varint(&mut pkt, ids(t).player_action);
@@ -855,13 +906,13 @@ fn host_stab(t: &mut T) {
 }
 
 /// The velocity packets a guest received, as their bodies.
-fn motion_bodies(t: &T, g: &G) -> Vec<Vec<u8>> {
+pub(super) fn motion_bodies(t: &T, g: &G) -> Vec<Vec<u8>> {
     let motion = ids(t).set_entity_motion;
     guest_packets(g).iter().filter(|p| id_of(p) == motion).map(|p| body(p).to_vec()).collect()
 }
 
 /// The body of the velocity packet of entity `id` carrying `velocity`.
-fn motion_body(id: i32, velocity: [f64; 3]) -> Vec<u8> {
+pub(super) fn motion_body(id: i32, velocity: [f64; 3]) -> Vec<u8> {
     let mut out = Vec::new();
     write_varint(&mut out, id);
     super::encode::lp_vec3(&mut out, crate::mobs::track::lp_quantize(velocity));
@@ -904,6 +955,7 @@ fn stab_knockback_reaches_another_player_like_the_game() {
     for _ in 0..3 {
         t.s.lan_tick();
     }
+    guest(&mut t).player_vel = [0.0; 3];
     let _ = guest_packets(&g);
     let power = f64::from(0.4f32);
     // Spear type (no default knockback): one packet, 0.4 along the host's gaze (south).
@@ -1126,7 +1178,7 @@ fn stats_between_players() {
     assert_eq!(sv.stat_value("minecraft:custom", "minecraft:player_kills"), 1, "player killed");
     assert_eq!(sv.stat_value("minecraft:custom", "minecraft:mob_kills"), 0);
     for name in ["kills", "total"] {
-        assert_eq!(sv.cmd.scores.get("G3F05", name), Some(1), "objective {name}");
+        assert_eq!(sv.cmd.scores.get(HOST_NAME, name), Some(1), "objective {name}");
     }
     let killed_by = t.s.as_guest(0, |sv| sv.stat_value("minecraft:killed_by", "minecraft:player"));
     assert_eq!(killed_by, 1, "killed by a player");
@@ -1149,6 +1201,7 @@ fn generator_biome_builder_line() {
     let mut t = open("gendbg");
     let gd = t.s.gen_debug.clone();
     assert!(gd.request([0, 64, 0]).is_empty());
+    t.s.locate_gen(); // generator built: F3 does not wait for it
     t.s.gen_debug_tick();
     assert_eq!(gd.request([0, 64, 0]), ["Biome builder PV: Mid C: Ocean E: 3 T: 2 H: 0".to_owned()]);
 }
@@ -1161,6 +1214,7 @@ fn generator_lines_tell_an_old_generation_chunk() {
     let mut t = open("gendbg-old");
     let gd = t.s.gen_debug.clone();
     gd.request([0, 64, 0]);
+    t.s.locate_gen(); // generator built: F3 does not wait for it
     t.s.gen_debug_tick();
     let current = gd.request([0, 64, 0]);
     assert!(!current.is_empty() && !current.iter().any(|l| l.starts_with("Blending")), "{current:?}");

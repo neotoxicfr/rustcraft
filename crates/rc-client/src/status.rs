@@ -472,8 +472,9 @@ pub enum StatusError {
 #[derive(Debug, Clone)]
 pub struct Pinged {
     pub status: ServerStatus,
-    /// Latency measured on the client side between sending the ping and receiving the pong, in ms.
-    pub latency_ms: u64,
+    /// Latency measured on the client side between sending the ping and receiving the pong, in
+    /// ms; `None`: the exchange ended without a pong after the status response.
+    pub latency_ms: Option<u64>,
     /// Announced protocol equal to ours (otherwise "incompatible").
     pub compatible: bool,
 }
@@ -559,9 +560,23 @@ fn now_ms() -> i64 {
 }
 
 /// Status exchange § 3.2 on an already resolved address. The handshake announces the **typed**
-/// host and port (not the SRV target).
+/// host and port (not the SRV target). An error means that no status response came: once it
+/// has, the query succeeds, without a latency when no pong follows (late pong, connection
+/// closed, second status response).
 pub fn query_resolved(typed: &ServerAddress, resolved: &Resolved, timeout: Duration) -> Result<Pinged, StatusError> {
     let deadline = Instant::now() + timeout;
+    let (mut s, status) = status_response(typed, resolved, deadline)?;
+    let latency_ms = pong(&mut s, deadline).ok();
+    let compatible = status.version.as_ref().is_some_and(|v| v.protocol == rc_proto_v777::PROTOCOL);
+    Ok(Pinged { status, latency_ms, compatible })
+}
+
+/// Handshake, request and status response.
+fn status_response(
+    typed: &ServerAddress,
+    resolved: &Resolved,
+    deadline: Instant,
+) -> Result<(TcpStream, ServerStatus), StatusError> {
     let mut s = open(&resolved.addrs, deadline)?;
     arm(&s, deadline)?;
     let mut hs = Vec::new();
@@ -573,21 +588,23 @@ pub fn query_resolved(typed: &ServerAddress, resolved: &Resolved, timeout: Durat
         return Err(StatusError::Invalid("status response expected"));
     }
     let mut r = Reader::new(&body);
-    let status = parse_status_json(read_str(&mut r, MAX_JSON)?);
+    Ok((s, parse_status_json(read_str(&mut r, MAX_JSON)?)))
+}
+
+/// Ping request and its pong, after the status response: latency in ms.
+fn pong(s: &mut TcpStream, deadline: Instant) -> Result<u64, StatusError> {
     let mut ping = Vec::with_capacity(8);
     now_ms().encode(&mut ping);
-    arm(&s, deadline)?;
+    arm(s, deadline)?;
     let sent = Instant::now();
-    send(&mut s, 0x01, &ping)?;
-    let (id, _) = recv(&mut s)?;
+    send(s, 0x01, &ping)?;
+    let (id, _) = recv(s)?;
     let latency_ms = sent.elapsed().as_millis() as u64;
     match id {
-        0x01 => {}
-        0x00 => return Err(StatusError::Invalid("multiplayer.status.unrequested")),
-        _ => return Err(StatusError::Invalid("pong expected")),
+        0x01 => Ok(latency_ms),
+        0x00 => Err(StatusError::Invalid("multiplayer.status.unrequested")),
+        _ => Err(StatusError::Invalid("pong expected")),
     }
-    let compatible = status.version.as_ref().is_some_and(|v| v.protocol == rc_proto_v777::PROTOCOL);
-    Ok(Pinged { status, latency_ms, compatible })
 }
 
 /// Resolves then queries (§ 3.1 + § 3.2).
@@ -657,7 +674,8 @@ pub fn legacy_query(
 }
 
 /// Full flow of a list entry: parsing, resolution, modern ping, and legacy ping
-/// as a fallback if the modern connection fails before any response.
+/// as a fallback if the modern connection fails before the status response (after it, the
+/// game keeps the status it received: no second connection).
 pub fn ping(input: &str, timeout: Duration) -> Result<PingOutcome, StatusError> {
     let typed = ServerAddress::parse(input);
     let resolved = resolve(&typed).ok_or(StatusError::UnknownHost)?;
@@ -877,5 +895,62 @@ mod tests {
             LegacyStatus { protocol: 127, version: "1.6.4".into(), motd: "My MOTD".into(), online: 3, max: -1 }
         );
         assert!(parse_legacy(&[0xfe, 0, 0]).is_none());
+    }
+
+    /// Local server: one modern connection, then one legacy request answered. The modern
+    /// connection gets `responses` status responses, never a pong: the first at once, the others
+    /// in answer to the ping request; then it closes. The thread returns whether a whole legacy
+    /// request came.
+    fn status_then_legacy(responses: usize) -> (String, std::thread::JoinHandle<bool>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            recv(&mut s).unwrap();
+            recv(&mut s).unwrap();
+            let mut body = Vec::new();
+            rc_proto::write_str(&mut body, r#"{"description":"modern","version":{"name":"26.3","protocol":777}}"#);
+            for response in 0..responses {
+                send(&mut s, 0x00, &body).unwrap();
+                if response == 0 {
+                    recv(&mut s).unwrap();
+                }
+            }
+            drop(s);
+            let (mut s, _) = listener.accept().unwrap();
+            let mut request = vec![0; legacy_request("127.0.0.1", port).len()];
+            if s.read_exact(&mut request).is_err() {
+                return false;
+            }
+            let mut reply = vec![0xff];
+            write_legacy_str(&mut reply, "§1\u{0}127\u{0}1.6.4\u{0}legacy\u{0}3\u{0}20");
+            s.write_all(&reply).unwrap();
+            true
+        });
+        (format!("127.0.0.1:{port}"), server)
+    }
+
+    /// Like the game, the legacy ping is only tried while no status response came: a server that
+    /// answers the status and then never the ping (closed connection, second status response)
+    /// keeps that status, without a latency nor a second connection (the former fallback showed
+    /// it as an incompatible legacy server); one that closes before its status is still asked
+    /// the legacy way.
+    #[test]
+    fn legacy_ping_only_before_the_status_response() {
+        let guard = Duration::from_secs(120);
+        for responses in [1, 2] {
+            let (address, server) = status_then_legacy(responses);
+            let answer = ping(&address, guard);
+            // Releases the server if it still waits for a legacy request.
+            let _ = TcpStream::connect(address.as_str());
+            assert!(!server.join().unwrap(), "legacy ping sent after the status response");
+            let Ok(PingOutcome::Modern(pinged)) = answer else { panic!("{responses} responses: {answer:?}") };
+            assert_eq!(pinged.status.description, "modern");
+            assert_eq!((pinged.latency_ms, pinged.compatible), (None, true), "{responses} responses");
+        }
+        let (address, server) = status_then_legacy(0);
+        let answer = ping(&address, guard);
+        assert!(server.join().unwrap());
+        assert!(matches!(&answer, Ok(PingOutcome::Legacy(l)) if l.motd == "legacy"), "{answer:?}");
     }
 }

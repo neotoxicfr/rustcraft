@@ -137,11 +137,11 @@ pub fn hover_text(c: &mut Component, t: Component) {
 }
 
 /// Reals written like the game (`1.0`, `0.5`, `1.0E7`, `1.0E-4`), shared with the parsing.
-pub use rc_commands::javafmt::{jd, jf};
+pub use rc_commands::javafmt::{fixed, jd, jf};
 
-/// `String.format("%.2f")` (rounded to nearest, Java: half up).
+/// `String.format(Locale.ROOT, "%.2f")` ([`fixed`]).
 pub fn f2(v: f64) -> String {
-    format!("{v:.2}")
+    fixed(v, 2)
 }
 
 /// Component → network NBT (the game's compact form: bare string if unstyled text).
@@ -281,8 +281,16 @@ fn style_nbt(s: &Style, f: &mut Vec<(String, Nbt)>) {
         };
         if c.action == "change_page" {
             e.push(("page".into(), Nbt::Int(c.value.parse().unwrap_or(1))));
+        } else if c.action == "show_dialog" {
+            // The dialog as it was read: an identifier or the dialog itself.
+            e.push(("dialog".into(), c.nbt.clone().unwrap_or_else(|| Nbt::String(c.value.clone()))));
         } else {
             e.push((key.into(), Nbt::String(c.value.clone())));
+            if c.action == "custom"
+                && let Some(payload) = &c.nbt
+            {
+                e.push(("payload".into(), payload.clone()));
+            }
         }
         f.push(("click_event".into(), Nbt::Compound(e)));
     }
@@ -331,5 +339,118 @@ mod tests {
         assert_eq!(jd(1.5e-4), "1.5E-4");
         assert_eq!(jf(20.0), "20.0");
         assert_eq!(jf(0.1), "0.1");
+    }
+
+    /// `%.2f` rounds half up on the decimal digits of the real, away from zero for a negative.
+    #[test]
+    fn f2_rounds_half_up_like_java() {
+        for (v, want) in [
+            (1.125, "1.13"),
+            (-1.125, "-1.13"),
+            (0.125, "0.13"),
+            (-0.125, "-0.13"),
+            (2.675, "2.68"),
+            (1.005, "1.01"),
+            (0.005, "0.01"),
+            (0.004, "0.00"),
+            (-0.001, "-0.00"),
+            (0.0, "0.00"),
+            (-0.0, "-0.00"),
+            (2.5, "2.50"),
+            (0.5, "0.50"),
+            (99.995, "100.00"),
+            (9.999, "10.00"),
+            (-12.3456, "-12.35"),
+            (1.0e-10, "0.00"),
+            (12345678.9, "12345678.90"),
+            (1.0e21, "1000000000000000000000.00"),
+            (f64::NAN, "NaN"),
+            (f64::INFINITY, "Infinity"),
+            (f64::NEG_INFINITY, "-Infinity"),
+        ] {
+            assert_eq!(f2(v), want, "{v:?}");
+        }
+        for (v, decimals, want) in [
+            (0.25, 1, "0.3"),
+            (0.05, 1, "0.1"),
+            (99.95, 1, "100.0"),
+            (12.0, 1, "12.0"),
+            (0.5, 0, "1"),
+            (0.4, 0, "0"),
+            (2.5, 0, "3"),
+            (-1.5, 0, "-2"),
+            (59999968.0, 0, "59999968"),
+        ] {
+            assert_eq!(fixed(v, decimals), want, "{v:?} with {decimals} decimals");
+        }
+    }
+
+    /// `worldborder center` narrows its position to single precision before storing, sending and
+    /// writing it: 1.005 reads 1.00 (the `f32` is just below), 1.125 is exact and reads 1.13.
+    #[test]
+    fn world_border_center_is_single_precision() {
+        use rc_client::Event;
+        use rc_proto_v777::border::BorderPacket;
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("border-center");
+        for (x, z, want) in [
+            ("1.125", "-1.125", ["1.13", "-1.13"]),
+            ("1.005", "2.675", ["1.00", "2.67"]),
+            ("100.005", "0.145", ["100.00", "0.14"]),
+            ("80", "0", ["80.50", "0.50"]),
+        ] {
+            let mut src = p.s.player_source();
+            src.level = 4;
+            let _ = p.take_events();
+            let command = format!("worldborder center {x} {z}");
+            assert!(p.s.perform(src, &command).0, "{command}");
+            let events = p.take_events();
+            let written = events.iter().find_map(|e| match e {
+                Event::Chat { component, .. } => match &component.content {
+                    Content::Translate { key, with, .. } if key == "commands.worldborder.center.success" => {
+                        Some(with.clone())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            });
+            assert_eq!(written, Some(want.map(|w| Arg::Text(w.into())).to_vec()), "{command}");
+            let center = p.s.cmd.border.center;
+            assert_eq!(center, center.map(|v| f64::from(v as f32)), "{command}");
+            assert!(
+                events.iter().any(|e| matches!(e, Event::Border(BorderPacket::Center { x, z }) if [*x, *z] == center)),
+                "{command}: center not sent"
+            );
+        }
+    }
+
+    fn click_nbt(c: ClickEvent) -> Nbt {
+        let mut t = lit("x");
+        t.style.click = Some(Arc::new(c));
+        match to_nbt(&t) {
+            Nbt::Compound(f) => f.into_iter().find(|(k, _)| k == "click_event").map(|(_, v)| v).expect("click_event"),
+            other => panic!("a styled text is a compound: {other:?}"),
+        }
+    }
+
+    /// A `show_dialog` click keeps its dialog (identifier or embedded) and a `custom` click its
+    /// payload, so the text read back from what was written keeps its click.
+    #[test]
+    fn clicks_keep_their_dialog_and_payload() {
+        let inline = Nbt::Compound(vec![("type".into(), Nbt::String("minecraft:notice".into()))]);
+        let payload = Nbt::Compound(vec![("n".into(), Nbt::Int(3))]);
+        for (click, field) in [
+            (ClickEvent { action: "show_dialog".into(), value: "a:b".into(), nbt: Some(Nbt::String("a:b".into())) }, "dialog"),
+            (ClickEvent { action: "show_dialog".into(), value: String::new(), nbt: Some(inline) }, "dialog"),
+            (ClickEvent { action: "custom".into(), value: "a:b".into(), nbt: Some(payload) }, "payload"),
+        ] {
+            let written = click_nbt(click.clone());
+            assert!(written.get(field).is_some(), "{field} missing: {written:?}");
+            assert_eq!(rc_text::click_event(&written).as_deref(), Some(&click), "{written:?}");
+        }
+        // No payload, nothing written for it; the other actions are untouched.
+        let bare = click_nbt(ClickEvent { action: "custom".into(), value: "a:b".into(), nbt: None });
+        assert!(bare.get("payload").is_none() && bare.get("id").is_some(), "{bare:?}");
+        let copy = click_nbt(ClickEvent { action: "copy_to_clipboard".into(), value: "v".into(), nbt: None });
+        assert!(copy.get("payload").is_none() && copy.get("value").is_some(), "{copy:?}");
     }
 }

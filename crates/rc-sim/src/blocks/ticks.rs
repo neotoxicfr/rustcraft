@@ -91,30 +91,32 @@ impl BlockTickPaths {
 }
 
 /// The 3 × 3 chunks centred on `ch`.
-fn chunk_and_neighbours(ch: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
+pub(crate) fn chunk_and_neighbours(ch: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
     (-1..=1).flat_map(move |dx| (-1..=1).map(move |dz| (ch.0 + dx, ch.1 + dz)))
 }
 
 /// Loaded flags of a box of chunks, each read once from the chunk table: neighbouring candidates
 /// share most of their 3 × 3 tests, which cost 9 table lookups each without it.
-struct LoadedGrid {
+struct LoadedGrid<'a> {
     min: (i32, i32),
     depth: usize,
-    loaded: Vec<bool>,
+    loaded: &'a [bool],
 }
 
-impl LoadedGrid {
+impl<'a> LoadedGrid<'a> {
     /// The box of the sorted `cells` grown by one chunk, when it stays close to their count (one
     /// square or overlapping ones); `None` for scattered sources (a far pearl, a distant guest).
-    fn around(cells: &[(i32, i32)], loaded: impl Fn((i32, i32)) -> bool) -> Option<LoadedGrid> {
+    /// The flags are written into `buf`, emptied first (its capacity is kept between ticks).
+    fn around(cells: &[(i32, i32)], loaded: impl Fn((i32, i32)) -> bool, buf: &'a mut Vec<bool>) -> Option<LoadedGrid<'a>> {
         let (x0, x1) = (cells.first()?.0 - 1, cells.last()?.0 + 1);
         let (z0, z1) = cells.iter().fold((i32::MAX, i32::MIN), |(lo, hi), c| (lo.min(c.1 - 1), hi.max(c.1 + 1)));
         let (width, depth) = ((x1 - x0 + 1) as usize, (z1 - z0 + 1) as usize);
         if width.saturating_mul(depth) > 2 * cells.len() + 256 {
             return None;
         }
-        let loaded = (x0..=x1).flat_map(|x| (z0..=z1).map(move |z| (x, z))).map(loaded).collect();
-        Some(LoadedGrid { min: (x0, z0), depth, loaded })
+        buf.clear();
+        buf.extend((x0..=x1).flat_map(|x| (z0..=z1).map(move |z| (x, z))).map(loaded));
+        Some(LoadedGrid { min: (x0, z0), depth, loaded: buf })
     }
 
     /// Only for the cells given to `around` and their neighbours.
@@ -185,6 +187,29 @@ impl TickingChunks {
     }
 }
 
+/// The lists a world tick builds for its chunk phases, kept between ticks so that their capacity
+/// is reused instead of allocated again (the world tick takes them out of `bs` and puts them
+/// back at its end).
+#[derive(Default)]
+pub(crate) struct TickScratch {
+    /// The list of the last tick's ticking chunks, emptied.
+    ticking: Vec<(i32, i32)>,
+    /// Loaded flags of the box around the candidates (`LoadedGrid`).
+    grid: Vec<bool>,
+    /// Chunks of the random ticks.
+    random: Vec<(i32, i32)>,
+}
+
+impl TickScratch {
+    /// The tick's ticking chunks given back once the tick is over: their list is kept.
+    fn recycle(&mut self, ticking: TickingChunks) {
+        if let TickingChunks::Sorted(mut list) = ticking {
+            list.clear();
+            self.ticking = list;
+        }
+    }
+}
+
 /// Which registration made a ticker (§ 1.7): the walk then checks that family alone
 /// (`RUSTCRAFT_OPT_TICKER_FAMILY`) instead of asking each family's map in turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,7 +259,10 @@ pub(crate) struct Tick {
 #[derive(Default)]
 struct Container {
     heap: BinaryHeap<Reverse<Tick>>,
+    /// Position and type of every tick of the chunk, asleep or not.
     set: HashSet<(P, u32)>,
+    /// Ticks read with the chunk, their delay not running yet (`TickQueue::sleep`).
+    asleep: Vec<StoredTick>,
 }
 
 impl Container {
@@ -258,6 +286,9 @@ pub(crate) struct TickQueue {
     to_run_set: HashSet<(P, u32)>,
     /// Heads of the due ticking chunks during a collection, kept between ticks for its capacity.
     due_heads: BinaryHeap<Reverse<Head>>,
+    /// Ticks taken out of `to_run` since the current run began, in order: an area copy made by one
+    /// of them still copies them.
+    already_run: Vec<Tick>,
 }
 
 fn chunk_of(p: P) -> (i32, i32) {
@@ -462,19 +493,55 @@ impl TickQueue {
     pub fn pop_next(&mut self) -> Option<Tick> {
         let t = self.to_run.pop_front()?;
         self.to_run_set.remove(&(t.pos, t.kind));
+        self.already_run.push(t);
         Some(t)
     }
 
     pub fn cleanup(&mut self) {
         self.to_run.clear();
         self.to_run_set.clear();
+        self.already_run.clear();
     }
 
-    /// Pending ticks inside the box `min..=max` (those queued for the current tick included),
-    /// for an area copy (`clone`); only the chunks of the box are visited.
+    /// The saved ticks of chunk `ch`, held asleep like the game until the chunk can tick
+    /// (`wake`): their delay does not run, a save writes them back as they were, and the same tick
+    /// is refused at their position.
+    fn sleep(&mut self, ch: (i32, i32), ticks: Vec<StoredTick>) {
+        if ticks.is_empty() {
+            return;
+        }
+        let c = self.containers.entry(ch).or_default();
+        c.set.extend(ticks.iter().map(|t| (t.pos, t.kind)));
+        c.asleep = ticks;
+    }
+
+    /// The sleeping ticks of `ch` join the queue, their delay counted from `now`: sub-orders -n..-1
+    /// in the file's order, so at the same due tick and priority they run before every tick
+    /// scheduled since the server started, in the order they had when saved.
+    pub(super) fn wake(&mut self, ch: (i32, i32), now: i64) {
+        let Some(c) = self.containers.get_mut(&ch) else { return };
+        let asleep = std::mem::take(&mut c.asleep);
+        for (t, sub) in asleep.iter().zip(-(asleep.len() as i64)..) {
+            let at = now + i64::from(t.delay);
+            c.heap.push(Reverse(Tick { at, priority: t.priority, sub, pos: t.pos, kind: t.kind }));
+        }
+        if let Some(head) = c.peek().filter(|_| !asleep.is_empty()) {
+            self.next.insert(ch, head.at);
+        }
+    }
+
+    /// The ticks of `ch` still asleep, in the file's order.
+    fn asleep(&self, ch: (i32, i32)) -> &[StoredTick] {
+        self.containers.get(&ch).map_or(&[], |c| &c.asleep)
+    }
+
+    /// Ticks inside the box `min..=max` for an area copy (`clone`), like the game: those already
+    /// run during the current run (a command block cloning itself hands its own tick over), those
+    /// still queued for it, then the pending ones; only the chunks of the box are visited.
     pub fn in_box(&self, min: P, max: P) -> Vec<Tick> {
         let inside = |p: &P| (0..3).all(|i| p[i] >= min[i] && p[i] <= max[i]);
-        let mut v: Vec<Tick> = self.to_run.iter().filter(|t| inside(&t.pos)).copied().collect();
+        let mut v: Vec<Tick> =
+            self.already_run.iter().chain(&self.to_run).filter(|t| inside(&t.pos)).copied().collect();
         for cx in (min[0] >> 4)..=(max[0] >> 4) {
             for cz in (min[2] >> 4)..=(max[2] >> 4) {
                 if let Some(c) = self.containers.get(&(cx, cz)) {
@@ -485,8 +552,9 @@ impl TickQueue {
         v
     }
 
-    /// Drops the pending ticks inside the box `min..=max` (those queued for the current tick
-    /// included); only the chunks of the box are visited, a chunk keeps its next due time.
+    /// Drops the pending ticks inside the box `min..=max` (those queued for the current tick or
+    /// already run by it included, those still asleep kept, like the game); only the chunks of the
+    /// box are visited, a chunk keeps its next due time.
     pub fn clear_box(&mut self, min: P, max: P) {
         let inside = |p: &P| (0..3).all(|i| p[i] >= min[i] && p[i] <= max[i]);
         for cx in (min[0] >> 4)..=(max[0] >> 4) {
@@ -496,10 +564,14 @@ impl TickQueue {
                     continue;
                 }
                 c.heap.retain(|r| !inside(&r.0.pos));
-                c.set.retain(|(p, _)| !inside(p));
+                let asleep = &c.asleep;
+                c.set.retain(|&(p, kind)| !inside(&p) || asleep.iter().any(|t| t.pos == p && t.kind == kind));
                 match c.peek() {
                     Some(t) => {
                         self.next.insert((cx, cz), t.at);
+                    }
+                    None if !c.asleep.is_empty() => {
+                        self.next.remove(&(cx, cz));
                     }
                     None => {
                         self.containers.remove(&(cx, cz));
@@ -512,9 +584,10 @@ impl TickQueue {
             self.to_run.retain(|t| !inside(&t.pos));
             self.to_run_set.retain(|(p, _)| !inside(p));
         }
+        self.already_run.retain(|t| !inside(&t.pos));
     }
 
-    /// Pending ticks of a chunk, sorted.
+    /// Pending ticks of a chunk, sorted, without the sleeping ones.
     #[cfg(test)]
     pub fn chunk_ticks(&self, ch: (i32, i32)) -> Vec<Tick> {
         let mut v = Vec::new();
@@ -522,7 +595,8 @@ impl TickQueue {
         v
     }
 
-    /// Pending ticks of a chunk in the game's save order, written into `out` (emptied first):
+    /// Pending ticks of a chunk in the game's save order, after its sleeping ones (`asleep`),
+    /// written into `out` (emptied first):
     /// by sub-order, the order they were scheduled in (ties, only from area copies, by the
     /// rest of the tick, so the order is always the same).
     pub fn chunk_ticks_into(&self, ch: (i32, i32), out: &mut Vec<Tick>) {
@@ -537,20 +611,25 @@ impl TickQueue {
 }
 
 /// A tick read from a chunk's `block_ticks` or `fluid_ticks`.
-struct StoredTick {
-    pos: P,
-    kind: u32,
+pub(crate) struct StoredTick {
+    pub(crate) pos: P,
+    pub(crate) kind: u32,
     delay: i32,
     priority: i8,
 }
 
 /// The saved ticks of chunk `ch` the game keeps, in the file's order: every field there (`i` a
-/// known block or fluid, `x` `y` `z` `t` `p` numbers) and the position inside the chunk; the
-/// priority brought into -3..=3 like the game's.
-fn saved_ticks(list: Option<&Nbt>, ch: (i32, i32), kind_of: impl Fn(&str) -> Option<u32>) -> Vec<StoredTick> {
+/// known block or fluid, `x` `y` `z` `t` `p` numbers of any type, decimals cut) and the position
+/// inside the chunk; the priority brought into -3..=3 like the game's. Complete chunks and those the
+/// generation takes up again are read alike.
+pub(crate) fn saved_ticks(
+    list: Option<&Nbt>,
+    ch: (i32, i32),
+    kind_of: impl Fn(&str) -> Option<u32>,
+) -> Vec<StoredTick> {
     let Some(Nbt::List(list)) = list else { return Vec::new() };
     let read = |t: &Nbt| {
-        let int = |k: &str| crate::nbtio::int(t, k).map(|v| v as i32);
+        let int = |k: &str| t.get(k).and_then(crate::loot::tag_int);
         let kind = kind_of(t.get("i")?.as_str()?)?;
         let pos = [int("x")?, int("y")?, int("z")?];
         let (delay, priority) = (int("t")?, int("p")?.clamp(-3, 3) as i8);
@@ -559,13 +638,22 @@ fn saved_ticks(list: Option<&Nbt>, ch: (i32, i32), kind_of: impl Fn(&str) -> Opt
     list.iter().filter_map(read).collect()
 }
 
-/// Saved ticks back in their queue like the game: sub-orders -n..-1 in the file's order, so at
-/// the same due tick and priority they run before every tick scheduled since the server started,
-/// in the order they had when saved.
-fn resume_saved_ticks(queue: &mut TickQueue, ticks: &[StoredTick], now: i64) {
-    for (t, sub) in ticks.iter().zip(-(ticks.len() as i64)..) {
-        queue.schedule(t.pos, t.kind, now + i64::from(t.delay), t.priority, sub);
-    }
+/// The saved list of a chunk's ticks: the sleeping ones, then the `awake` ones with the delay left at
+/// `now`; a type without a name is left out.
+fn tick_list<'a>(asleep: &[StoredTick], awake: &[Tick], now: i64, name: impl Fn(u32) -> Option<&'a str>) -> Nbt {
+    let entry = |kind: u32, pos: P, delay: i32, priority: i8| {
+        Some(Nbt::Compound(vec![
+            ("i".into(), Nbt::String(name(kind)?.to_owned())),
+            ("x".into(), Nbt::Int(pos[0])),
+            ("y".into(), Nbt::Int(pos[1])),
+            ("z".into(), Nbt::Int(pos[2])),
+            ("t".into(), Nbt::Int(delay)),
+            ("p".into(), Nbt::Int(i32::from(priority))),
+        ]))
+    };
+    let asleep = asleep.iter().filter_map(|t| entry(t.kind, t.pos, t.delay, t.priority));
+    let awake = awake.iter().filter_map(|t| entry(t.kind, t.pos, (t.at - now) as i32, t.priority));
+    Nbt::List(asleep.chain(awake).collect())
 }
 
 #[cfg(test)]
@@ -599,8 +687,14 @@ pub(crate) fn section_has_random_ticks(
 pub(crate) const FLUID_NAMES: [&str; 5] =
     ["minecraft:empty", "minecraft:water", "minecraft:flowing_water", "minecraft:lava", "minecraft:flowing_lava"];
 
+/// Index in `names` (written with their namespace) of the fluid `name`, with or without its own.
+pub(crate) fn fluid_index(names: &[&str], name: &str) -> Option<u32> {
+    let short = name.strip_prefix("minecraft:").unwrap_or(name);
+    names.iter().position(|n| n.strip_prefix("minecraft:") == Some(short)).map(|k| k as u32)
+}
+
 impl Server {
-    fn rule_int(&self, name: &str, default: i64) -> i64 {
+    pub(crate) fn rule_int(&self, name: &str, default: i64) -> i64 {
         self.rules.get(name).and_then(Nbt::as_i64).unwrap_or(default)
     }
 
@@ -611,6 +705,15 @@ impl Server {
         self.tick_level_blocks(false);
         self.tick_sim_entities();
         self.tick_block_entities();
+    }
+
+    /// Purge of the expired pearl and portal tickets of the world the server works in. None expires
+    /// while generation works around it, so nothing it kept in generation is left to give up.
+    pub(crate) fn purge_tickets(&mut self, now: i64) {
+        let generator = &self.generator;
+        let busy = |c| generator.as_ref().is_some_and(|g| g.works_around(c));
+        self.proj.pearl_tickets_purge(now, busy);
+        self.portal_tickets.purge(now, busy);
     }
 
     /// Phases of a world tick from the scheduled ticks to the block events (§ 1.2, steps 7 to
@@ -625,6 +728,9 @@ impl Server {
         let mut clock = BlockPhaseTime::default();
         self.bs.handling_tick = true;
         let now = self.time;
+        // The debug world has neither scheduled ticks, nor spawns, nor random ticks: its blocks
+        // cannot change, a leaf that decays there would drop its loot again and again.
+        let live = !self.debug_world;
         // L9-TICK: the pearl and portal tickets created during the previous tick apply (between
         // two ticks).
         self.proj.pearl_tickets_apply();
@@ -633,10 +739,13 @@ impl Server {
         // tick: loaded neighbours AND within a player's simulation range (or force-loaded, or a
         // pearl's or the dragon fight's ticket); chunks visited then left no longer grow. The
         // players' centres are read once, here.
+        let mut scratch = std::mem::take(&mut self.bs.tick_scratch);
         let (centers, ticking) = clock.count(|| {
             let centers = self.sim_centers();
-            let ticking = self.ticking_chunks(&centers, paths.simulated_candidates);
-            self.run_scheduled_ticks(now, &ticking, paths.tick_queue_candidates);
+            let ticking = self.ticking_chunks_with(&centers, paths.simulated_candidates, &mut scratch);
+            if live {
+                self.run_scheduled_ticks(now, &ticking, paths.tick_queue_candidates);
+            }
             (centers, ticking)
         });
         if world {
@@ -645,18 +754,21 @@ impl Server {
         }
         // 9. Chunk source: purge of the expired tickets first (L9-TICK: a pearl's ticket
         // stops counting from here, its chunks no longer simulated for the rest of the tick).
-        self.proj.pearl_tickets_purge(now);
-        self.portal_tickets.purge(now);
+        self.purge_tickets(now);
         // The chunks' new states: entities whose chunk ticks again join the entity list.
         self.walk_rejoin();
-        if world {
+        if world && live {
             // Then the spawning chunks (thunder, natural spawns).
             self.natural_spawn_tick();
         }
         #[cfg(test)]
         crate::server::phase("random");
-        clock.count(|| self.run_random_ticks(&ticking, &centers));
-        if world {
+        if live {
+            clock.count(|| self.run_random_ticks(&ticking, &centers, &mut scratch));
+        }
+        scratch.recycle(ticking);
+        self.bs.tick_scratch = scratch;
+        if world && live {
             // 9. Then the special spawners (phantoms, patrols, cats, siege, trader).
             self.custom_spawners_tick();
         }
@@ -673,38 +785,60 @@ impl Server {
 
     /// Chunks whose blocks tick this tick (simulated, loaded, 8 neighbours loaded); `listed`
     /// false keeps the former test of every loaded chunk.
+    #[cfg(test)]
     pub(crate) fn ticking_chunks(&self, centers: &[(i32, i32)], listed: bool) -> TickingChunks {
+        self.ticking_chunks_with(centers, listed, &mut TickScratch::default())
+    }
+
+    /// [`ticking_chunks`](Self::ticking_chunks) with the buffers of `scratch`.
+    fn ticking_chunks_with(&self, centers: &[(i32, i32)], listed: bool, scratch: &mut TickScratch) -> TickingChunks {
         if !listed {
             let loaded: HashSet<(i32, i32)> =
                 self.chunks.iter().filter(|(_, c)| c.is_some()).map(|(k, _)| *k).collect();
             let simulated = loaded.iter().copied().filter(|&c| self.chunk_simulated(c, centers)).collect();
             return TickingChunks::Sets { loaded, simulated };
         }
-        TickingChunks::Sorted(self.ticking_chunks_in(&self.simulated_squares(centers), centers))
+        let mut list = std::mem::take(&mut scratch.ticking);
+        self.ticking_chunks_into(&self.simulated_squares(centers), centers, &mut list, &mut scratch.grid);
+        TickingChunks::Sorted(list)
     }
 
     /// Ticking chunks among the cells of `squares`, in increasing order (the random ticks walk
     /// them in that order: same draws of the world LCG as the former sort).
+    #[cfg(test)]
     pub(crate) fn ticking_chunks_in(&self, squares: &[((i32, i32), i32)], centers: &[(i32, i32)]) -> Vec<(i32, i32)> {
+        let mut list = Vec::new();
+        self.ticking_chunks_into(squares, centers, &mut list, &mut Vec::new());
+        list
+    }
+
+    /// [`ticking_chunks_in`](Self::ticking_chunks_in) written into `list` (emptied first), the
+    /// loaded flags of the grid going through `grid_buf`: both keep their capacity.
+    fn ticking_chunks_into(
+        &self,
+        squares: &[((i32, i32), i32)],
+        centers: &[(i32, i32)],
+        list: &mut Vec<(i32, i32)>,
+        grid_buf: &mut Vec<bool>,
+    ) {
         let area = squares.iter().map(|&(_, r)| square_cells(r)).fold(0, usize::saturating_add);
+        list.clear();
         // The squares cover a few hundred chunks around each source; thousands of forced chunks
         // or far-apart guests would cover more than the loaded chunks, which are then walked.
-        let mut list: Vec<(i32, i32)> = if area > self.chunks.len() {
-            self.chunks.iter().filter(|(_, c)| c.is_some()).map(|(k, _)| *k).collect()
+        if area > self.chunks.len() {
+            list.extend(self.chunks.iter().filter(|(_, c)| c.is_some()).map(|(k, _)| *k));
         } else {
-            let mut cells = Vec::with_capacity(area);
+            list.reserve(area);
             for &((cx, cz), r) in squares {
-                cells.extend((cx - r..=cx + r).flat_map(|x| (cz - r..=cz + r).map(move |z| (x, z))));
+                list.extend((cx - r..=cx + r).flat_map(|x| (cz - r..=cz + r).map(move |z| (x, z))));
             }
-            cells
-        };
+        }
         list.sort_unstable();
         list.dedup();
         let in_table = |c: (i32, i32)| matches!(self.chunks.get(&c), Some(Some(_)));
-        let grid = if BlockTickPaths::current().loaded_grid { LoadedGrid::around(&list, in_table) } else { None };
+        let grid = if BlockTickPaths::current().loaded_grid { LoadedGrid::around(list, in_table, grid_buf) } else { None };
         let loaded = |c: (i32, i32)| grid.as_ref().map_or_else(|| in_table(c), |g| g.get(c));
         list.retain(|&c| self.chunk_simulated(c, centers) && chunk_and_neighbours(c).all(loaded));
-        list
     }
 
     /// Step 7: due scheduled ticks of the blocks, then of the fluids, in the chunks of `ticking`.
@@ -729,27 +863,35 @@ impl Server {
 
     /// Step 9: random ticks of the ticking chunks that are also "ticking entities" (simulation
     /// distance, forced chunk, pearl or fight ticket, read after the purge), in increasing order.
-    fn run_random_ticks(&mut self, ticking: &TickingChunks, centers: &[(i32, i32)]) {
+    fn run_random_ticks(&mut self, ticking: &TickingChunks, centers: &[(i32, i32)], scratch: &mut TickScratch) {
         let speed = self.rule_int("minecraft:random_tick_speed", 3).max(0) as usize;
-        for ch in self.random_tick_chunks(ticking, centers) {
+        self.random_tick_chunks_into(ticking, centers, &mut scratch.random);
+        for &ch in &scratch.random {
             self.tick_chunk(ch, speed);
         }
+        scratch.random.clear();
     }
 
     /// Chunks of the random ticks, in increasing order.
+    #[cfg(test)]
     pub(crate) fn random_tick_chunks(&self, ticking: &TickingChunks, centers: &[(i32, i32)]) -> Vec<(i32, i32)> {
+        let mut list = Vec::new();
+        self.random_tick_chunks_into(ticking, centers, &mut list);
+        list
+    }
+
+    /// [`random_tick_chunks`](Self::random_tick_chunks) written into `list` (emptied first).
+    fn random_tick_chunks_into(&self, ticking: &TickingChunks, centers: &[(i32, i32)], list: &mut Vec<(i32, i32)>) {
+        list.clear();
         match ticking {
             TickingChunks::Sets { loaded, .. } => {
-                let mut list: Vec<(i32, i32)> = loaded
-                    .iter()
-                    .copied()
-                    .filter(|&c| ticking.contains(c) && self.chunk_entity_ticking(c, centers))
-                    .collect();
+                list.extend(
+                    loaded.iter().copied().filter(|&c| ticking.contains(c) && self.chunk_entity_ticking(c, centers)),
+                );
                 list.sort_unstable();
-                list
             }
             TickingChunks::Sorted(sorted) => {
-                sorted.iter().copied().filter(|&c| self.chunk_entity_ticking(c, centers)).collect()
+                list.extend(sorted.iter().copied().filter(|&c| self.chunk_entity_ticking(c, centers)));
             }
         }
     }
@@ -813,7 +955,7 @@ impl Server {
         let mut later = Vec::new();
         while let Some(e) = self.bs.events.pop_front() {
             self.bs.event_set.remove(&e);
-            if self.ticking_at(e.pos) {
+            if self.block_event_runs_at(e.pos) {
                 let s = self.get(e.pos);
                 if self.view().block(s) == e.block && self.trigger_event(s, e.pos, e.a, e.b) {
                     let _ = self.send(rc_client::Event::BlockEvent {
@@ -981,7 +1123,7 @@ impl Server {
             TickerFamily::ShulkerLid => match self.shulker_ticker(id, p) {
                 Some(alive) => {
                     if !alive {
-                        self.bs.shulkers.remove(&p);
+                        self.forget_shulker_lid(p);
                     }
                     alive
                 }
@@ -1026,7 +1168,7 @@ impl Server {
         // Shulker box lid; box removed: state forgotten.
         if let Some(alive) = self.shulker_ticker(id, p) {
             if !alive {
-                self.bs.shulkers.remove(&p);
+                self.forget_shulker_lid(p);
             }
             return alive;
         }
@@ -1074,7 +1216,9 @@ impl Server {
         }
     }
 
-    /// Resumption of the saved ticks of a chunk that has just been loaded.
+    /// Reading of the saved ticks, marked positions and marks of the conversion of a chunk that has
+    /// just been loaded: they wait for its neighbours (`wake_chunks`). Its block entities register at
+    /// once.
     pub(crate) fn import_chunk_ticks(&mut self, ch: (i32, i32)) {
         // L9-TICK: marked once the chunk is there. Before, a chunk missing from the disk was
         // marked when it was put into generation, so the generated chunk never resumed its ticks
@@ -1084,38 +1228,32 @@ impl Server {
             return;
         }
         let kind_of_block = |name: &str| Some(self.bs.t.block_id(name)).filter(|&b| b != u16::MAX).map(u32::from);
-        let kind_of_fluid = |name: &str| FLUID_NAMES.iter().position(|n| *n == name).map(|k| k as u32);
         let blocks = saved_ticks(c.root.get("block_ticks"), ch, kind_of_block);
-        let fluids = saved_ticks(c.root.get("fluid_ticks"), ch, kind_of_fluid);
-        let now = self.time;
-        resume_saved_ticks(&mut self.bs.block_ticks, &blocks, now);
-        resume_saved_ticks(&mut self.bs.fluid_ticks, &fluids, now);
+        let fluids = saved_ticks(c.root.get("fluid_ticks"), ch, |n| fluid_index(&FLUID_NAMES, n));
+        let marked = super::wake::has_marked_positions(&c.root) || c.root.get(crate::upgrade_data::FIELD).is_some();
+        if !blocks.is_empty() || !fluids.is_empty() || marked {
+            self.bs.asleep.insert(ch);
+        }
+        self.bs.chunks_arrived = true;
+        self.bs.block_ticks.sleep(ch, blocks);
+        self.bs.fluid_ticks.sleep(ch, fluids);
         self.register_chunk_tickers(ch);
         self.import_movers(ch);
     }
 
-    /// Writes the pending ticks of a chunk into its compound (before the save).
+    /// Writes the pending ticks of a chunk into its compound (before the save): those still asleep
+    /// with the delay they were read with, then the others.
     pub(crate) fn export_chunk_ticks(&mut self, ch: (i32, i32)) {
         let now = self.time;
-        let enc = |t: &Tick, name: &str| {
-            Nbt::Compound(vec![
-                ("i".into(), Nbt::String(name.to_owned())),
-                ("x".into(), Nbt::Int(t.pos[0])),
-                ("y".into(), Nbt::Int(t.pos[1])),
-                ("z".into(), Nbt::Int(t.pos[2])),
-                ("t".into(), Nbt::Int((t.at - now) as i32)),
-                ("p".into(), Nbt::Int(i32::from(t.priority))),
-            ])
-        };
         // One sorting buffer for both queues; block names borrowed from the data (they were
         // copied, all 1,286 of them, for every chunk saved).
         let mut sorted = Vec::new();
         self.bs.block_ticks.chunk_ticks_into(ch, &mut sorted);
         let block_name = |kind: u32| self.data.blocks.get(kind as usize).map(|b| b.name.as_str());
-        let blocks: Vec<Nbt> = sorted.iter().filter_map(|t| block_name(t.kind).map(|n| enc(t, n))).collect();
+        let blocks = tick_list(self.bs.block_ticks.asleep(ch), &sorted, now, block_name);
         self.bs.fluid_ticks.chunk_ticks_into(ch, &mut sorted);
-        let fluids: Vec<Nbt> =
-            sorted.iter().filter_map(|t| FLUID_NAMES.get(t.kind as usize).map(|n| enc(t, n))).collect();
+        let fluid_name = |kind: u32| FLUID_NAMES.get(kind as usize).copied();
+        let fluids = tick_list(self.bs.fluid_ticks.asleep(ch), &sorted, now, fluid_name);
         // Moving blocks: `minecraft:piston` block entities (state, direction, progress).
         let movers: Vec<Nbt> = self
             .bs
@@ -1137,8 +1275,8 @@ impl Server {
             })
             .collect();
         if let Some(Some(c)) = self.chunks.get_mut(&ch) {
-            crate::nbtio::set(&mut c.root, "block_ticks", Nbt::List(blocks));
-            crate::nbtio::set(&mut c.root, "fluid_ticks", Nbt::List(fluids));
+            crate::nbtio::set(&mut c.root, "block_ticks", blocks);
+            crate::nbtio::set(&mut c.root, "fluid_ticks", fluids);
             c.block_entities.retain(|b| b.get("id").and_then(Nbt::as_str) != Some("minecraft:piston"));
             c.block_entities.extend(movers);
         }

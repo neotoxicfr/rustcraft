@@ -182,7 +182,7 @@ mod tests {
     }
 
     fn swirl(kind: i32, color: u32) -> Particle {
-        Particle { kind, color, state: 0, item: -1, scale: 1.0, color2: 0, vib: None, trail: None }
+        Particle { kind, color, state: 0, item: None, scale: 1.0, color2: 0, vib: None, trail: None }
     }
 
     fn effects(list: Vec<Particle>) -> (u8, Meta) {

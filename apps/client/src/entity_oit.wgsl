@@ -2,11 +2,6 @@
 // items, orbs), eyes, lightning, energy swirls, beams, shadows. Color without fog for
 // the steps; fog applied after accumulation towards its premultiplied color.
 
-// Fog without the color's alpha factor (lightning and beams: color × (1 − value)).
-fn fog_raw(d: vec2<f32>) -> f32 {
-    return max(linear_fog(d.x, cam.fog.x, cam.fog.y), linear_fog(d.y, cam.fog.z, cam.fog.w));
-}
-
 fn fog_premultiplied(a: vec4<f32>, d: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(mix(a.rgb, cam.fog_color.rgb * a.a, fog_value(d)), a.a);
 }
@@ -47,7 +42,9 @@ fn fs_translucent_accum(i: Out, @builtin(front_facing) front: bool) -> @location
     return fog_premultiplied(oit_accumulate(i.pos, translucent_color(i, front), false), i.fogd);
 }
 
-// Eyes: 0.1 cutout on the texture (like all the entities of this family), without light.
+// Eyes: 0.1 cutout on the texture, without light. The game gives it to this pass because every
+// entity pass of its improved-transparency path starts from the cutout entity base; the plain
+// (non-OIT) eyes pass has no cutout (`fs_eyes` in entity.wgsl), as in the game.
 fn eyes_color(i: Out) -> vec4<f32> {
     let t = textureSampleLevel(sheet, nearest, i.uv, 0.0);
     if t.a < 0.1 {
@@ -71,11 +68,7 @@ fn fs_eyes_accum(i: Out) -> @location(0) vec4<f32> {
     return fog_premultiplied(oit_accumulate(i.pos, eyes_color(i), false), i.fogd);
 }
 
-// Lightning: color erased by the fog, additive surface.
-fn bolt_color(i: Out) -> vec4<f32> {
-    return textureSampleLevel(sheet, nearest, i.uv, 0.0) * i.color * (1.0 - fog_raw(i.fogd));
-}
-
+// Lightning (`bolt_color` in entity.wgsl): additive surface.
 @fragment
 fn fs_bolt_bounds(i: Out) -> OitBounds {
     return oit_depth_bounds(i.pos, bolt_color(i).a);
@@ -122,11 +115,7 @@ fn fs_swirl_accum(i: Out) -> @location(0) vec4<f32> {
     return fog_premultiplied(oit_accumulate(i.pos, swirl_color(i), true), i.fogd);
 }
 
-// Beams of the dying dragon: vertex color erased by the fog, additive.
-fn rays_color(i: FreeOut) -> vec4<f32> {
-    return i.color * (1.0 - fog_raw(i.fogd));
-}
-
+// Beams of the dying dragon (`rays_color` in entity.wgsl): additive.
 @fragment
 fn fs_rays_bounds(i: FreeOut) -> OitBounds {
     return oit_depth_bounds(i.pos, rays_color(i).a);

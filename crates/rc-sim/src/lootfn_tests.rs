@@ -110,7 +110,7 @@ fn missing_loot_functions() {
             {"type": "minecraft:item", "name": "minecraft:dirt", "weight": 0}]}),
         stack("minecraft:shulker_box", 1),
     );
-    let want = "[{slot:0,item:{id:\"minecraft:stone\",count:64}},{slot:1,item:{id:\"minecraft:stone\",count:6}},{slot:2,item:{id:\"minecraft:dirt\",count:1}}]";
+    let want = "[{slot:0,item:{id:\"minecraft:stone\",count:64}},{slot:1,item:{id:\"minecraft:stone\",count:6}},{slot:2,item:{id:\"minecraft:dirt\"}}]";
     check("set_contents (split, weight 0 taken)", has(&r, "minecraft:container", want), &r);
     let r = ap(
         json!({"type": "minecraft:modify_contents", "component": "minecraft:container",

@@ -52,7 +52,8 @@ const BELOW_SKY_RIM: FogCullPaths = FogCullPaths { below_sky_rim: true, ..DEFAUL
 const AGAINST_SKY: FogCullPaths = FogCullPaths { against_sky: true, ..DEFAULT_PATHS };
 
 /// A frame whose only draws that matter to the cull are its terrain and its sky.
-const TERRAIN_ALONE: FrameDraws = FrameDraws { farthest_fog_piercing_draw: 0.0, improved_transparency: false };
+const TERRAIN_ALONE: FrameDraws =
+    FrameDraws { farthest_fog_piercing_draw: 0.0, improved_transparency: false, depth_read: false };
 
 /// A frame with a fog-piercing draw reaching `blocks` from the eye.
 fn piercing_draw_at(blocks: f64) -> FrameDraws {
@@ -354,6 +355,26 @@ fn a_cut_walk_only_skips_sections_in_plain_fog() {
     assert_eq!(walk_sight_limit(None, FogCullPaths { cuts_walk: true, ..DEFAULT_PATHS }), f64::INFINITY);
 }
 
+/// A walk cut for a fog ending at 96 blocks, made from [0, 80, 0], skips section (8, 9, 0), which an
+/// eye 40 blocks along x sees short of the fog's end: that eye has outrun the walk (the frame redoes
+/// it on the spot; nothing did, and the section stayed missing until a walk from there came back).
+/// No eye the walk serves within its allowance has, and a walk that was not cut never is outrun.
+#[test]
+fn an_eye_farther_than_a_cut_walk_allows_for_redoes_it() {
+    let nether = fog((10.0, 96.0), 512.0);
+    let reach = FogReach::of_frame(&frame_without_sky(nether), TERRAIN_ALONE, DEFAULT_PATHS).expect("a reach");
+    let limit = walk_sight_limit(Some(reach), FogCullPaths { cuts_walk: true, ..DEFAULT_PATHS });
+    let (walk_eye, far_eye) = ([0.0, 80.0, 0.0], [40.0, 80.0, 0.0]);
+    let pos = (8, (80 - MIN_Y) / 16, 0);
+    assert!(beyond_sight(walk_eye, MIN_Y, pos, limit), "the cut walk skips the section");
+    assert!(shows(&nether, &reach, &[far_eye], pos), "the far eye sees the section");
+    assert!(eye_outran_walk(walk_eye, far_eye, limit), "the far eye outran the walk");
+    for eye in eyes_a_walk_serves(&mut Rng(5), walk_eye) {
+        assert!(!eye_outran_walk(walk_eye, eye, limit), "{eye:?} is within the walk's allowance");
+    }
+    assert!(!eye_outran_walk(walk_eye, far_eye, f64::INFINITY), "a walk that was not cut");
+}
+
 #[test]
 fn each_faulty_sight_limit_is_caught() {
     type FaultyLimit = fn(&FogReach) -> f64;
@@ -458,6 +479,31 @@ fn no_hidden_section_stands_nearer_than_the_fog_piercing_bound() {
     // The bound may not count the safety blocks: the model overflow takes most of them back.
     let room_past_safety = least_room_before_a_hidden_section(|reach| reach.nearest_hidden_point() + SAFETY_BLOCKS);
     assert!(room_past_safety < 0.0, "fault not caught: bound taken past the safety blocks ({room_past_safety})");
+}
+
+/// The game writes the depth of the sections its fog hides: an effect that reads it must find them.
+#[test]
+fn an_effect_that_reads_the_depth_keeps_every_section() {
+    let read = FrameDraws { depth_read: true, ..TERRAIN_ALONE };
+    for (frame, paths) in frames_that_cull() {
+        // No switch brings the cull back, and the walk is no longer cut either.
+        let paths = FogCullPaths { under_improved_transparency: true, cuts_walk: true, ..paths };
+        let alone = FogReach::of_frame(&frame, TERRAIN_ALONE, paths);
+        assert!(alone.is_some() && walk_sight_limit(alone, paths) > 0.0);
+        for draws in [read, FrameDraws { improved_transparency: true, ..read }] {
+            let reach = FogReach::of_frame(&frame, draws, paths);
+            assert_eq!((reach, walk_sight_limit(reach, paths)), (None, f64::INFINITY));
+        }
+    }
+    // In the Nether, a far section goes, then stays.
+    let (nether, paths) = frames_that_cull()[0];
+    let reached: Vec<ReachedSection> = vec![(0, 0, 0), (20, 0, 0)];
+    let mut drawn = DrawnSections::default();
+    for (draws, kept) in [(TERRAIN_ALONE, &reached[..1]), (read, &reached[..])] {
+        let reach = FogReach::of_frame(&nether, draws, paths);
+        drawn.refresh(&reached, 1, [8.0, f64::from(MIN_Y) + 8.0, 8.0], MIN_Y, reach);
+        assert_eq!(drawn.sections(&reached), kept, "{draws:?}");
+    }
 }
 
 #[test]
@@ -584,7 +630,7 @@ enum InPlainFog {
 }
 
 /// Every shader file of the client, classified for the fog cull.
-const SHADERS_IN_PLAIN_FOG: [(&str, InPlainFog); 43] = {
+const SHADERS_IN_PLAIN_FOG: [(&str, InPlainFog); 45] = {
     use InPlainFog::{Condition, Elsewhere, FogColoured};
     const STAGES: InPlainFog = Elsewhere("improved transparency stages: every section is drawn under that option");
     const SCREEN: InPlainFog = Elsewhere("interface or screen effect, drawn after the world");
@@ -598,7 +644,7 @@ const SHADERS_IN_PLAIN_FOG: [(&str, InPlainFog); 43] = {
         ("border_oit.wgsl", STAGES),
         ("crack.wgsl", Condition("multiplied into the pixel: fog-piercing, measured by `Cracks::farthest_vertex`")),
         ("crack_oit.wgsl", STAGES),
-        ("debug_lines.wgsl", Condition("filled faces without fog: fog-piercing (`draws_filled_faces`)")),
+        ("debug_lines.wgsl", Condition("filled faces and points without fog: fog-piercing (`draws_without_fog`)")),
         ("debug_lines_oit.wgsl", STAGES),
         ("debug_text.wgsl", FogColoured),
         ("debug_text_oit.wgsl", STAGES),
@@ -630,6 +676,8 @@ const SHADERS_IN_PLAIN_FOG: [(&str, InPlainFog); 43] = {
         ("terrain_oit.wgsl", STAGES),
         ("text_display.wgsl", FogColoured),
         ("text_display_oit.wgsl", STAGES),
+        ("texture_dump.wgsl", Elsewhere("written to files (F3+S) from a pass and a target of its own, never on screen")),
+        ("turn_over.wgsl", SCREEN),
         ("weather.wgsl", FogColoured),
         ("weather_oit.wgsl", STAGES),
     ]
@@ -637,13 +685,14 @@ const SHADERS_IN_PLAIN_FOG: [(&str, InPlainFog); 43] = {
 
 /// Source files that write a blend out by its factors (anything but the stock opaque and alpha
 /// blends), with the number of factors written and what was checked of them.
-const BLENDS_WRITTEN_BY_FACTORS: [(&str, usize, &str); 9] = [
+const BLENDS_WRITTEN_BY_FACTORS: [(&str, usize, &str); 10] = [
     ("crack.rs", 4, "cracks, multiplied: fog-piercing"),
     ("entity_render.rs", 6, "lightning blend (lightning, swirl, rays): fog-piercing; glint: fades to nothing in fog"),
     ("hand_pass_test.rs", 2, "a test"),
     ("item_atlas.rs", 4, "item icons of the interface"),
     ("oit.rs", 6, "improved transparency stages and composition"),
     ("overlays.rs", 2, "screen overlays"),
+    ("pipelines.rs", 15, "those of the game, for the programs of the packs: fog-piercing as soon as they draw the world"),
     ("render_gpu_test.rs", 2, "a test"),
     ("sky.rs", 4, "sun, moon, stars, sunrise: drawn with the sky dome only"),
     ("weather_render.rs", 8, "rain and snow: alpha; border wall: fog-piercing"),

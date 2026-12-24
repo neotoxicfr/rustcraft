@@ -63,7 +63,7 @@ fn vs(
     let rx = cx * c - cy * s;
     let ry = cx * s + cy * c;
     // Orientation in bits 29 to 31 of `tex`: 0 camera-facing; 1 and 2 planes tilted at 60°
-    // (shriek of the sculk shrieker, a plane and its mirror image); 3 camera-facing around the vertical axis.
+    // (shriek of the sculk shrieker, a plane and its mirror image); 3 upright, with the heading of the camera.
     let mode = tex >> 29u;
     var right = axes.right.xyz;
     var upv = axes.up.xyz;
@@ -74,8 +74,7 @@ fn vs(
         right = vec3<f32>(-1.0, 0.0, 0.0);
         upv = vec3<f32>(0.0, 0.5, -0.8660254);
     } else if mode == 3u {
-        let h = normalize(vec3<f32>(center.x - cam.eye.x, 0.0, center.z - cam.eye.z));
-        right = normalize(cross(h, vec3<f32>(0.0, 1.0, 0.0)));
+        // The same for all: a particle at the edge of the view does not turn towards the eyes.
         upv = vec3<f32>(0.0, 1.0, 0.0);
     }
     var qx = rx;

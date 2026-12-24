@@ -12,6 +12,7 @@ use crate::blocks::probe::Probe;
 use crate::server::Server;
 
 /// Stone floor at −60, air above, player at (216.5, −59, 202.5), survival, normal difficulty.
+/// `None`: test world or version data absent; a world without the zone fails.
 pub(super) fn open(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     let (world, data) = (crate::tests::test_world()?, rc_testdata::version_data()?);
     let dir = super::super::tests::prep(&world, tag, 0, "normal", &[]);
@@ -19,14 +20,22 @@ pub(super) fn open(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     p.run(
         "fill 200 -60 200 231 -60 231 minecraft:stone\nfill 200 -59 200 231 -50 231 minecraft:air\nplayer 216.5 -59 202.5 0 0\n",
     );
-    if crate::blocks::probe::state_string(&p.s, p.s.get([216, -60, 216])) != "minecraft:stone" {
-        eprintln!("zone 200..231 missing from the copy");
-        return None;
-    }
+    let floor = crate::blocks::probe::state_string(&p.s, p.s.get([216, -60, 216]));
+    assert_eq!(floor, "minecraft:stone", "floor at 216 -60 216: zone 200..231 missing from the copy");
     p.s.game_mode = 0;
     p.s.loaded = true;
     p.s.view = 8;
+    // The traces hold the world time and what the mobs do with it: that of the copy they were
+    // recorded on (noon), whatever the age of the copy at hand.
+    set_time(&mut p.s, 1_050_317, 102_000);
     Some((p, dir))
+}
+
+/// World time and Overworld clock.
+fn set_time(s: &mut Server, time: i64, clock: i64) {
+    s.time = time;
+    s.clocks.retain(|c| c.0 != "minecraft:overworld");
+    s.clocks.push(("minecraft:overworld".into(), clock));
 }
 
 fn step(p: &mut Probe) {
@@ -34,6 +43,9 @@ fn step(p: &mut Probe) {
     p.s.effects_tick();
     p.s.mobs_world_tick();
     p.s.projectiles_tick();
+    // The player's own tick: it slows the velocity that hits and pushes gave it, which the witch
+    // reads to aim ahead of it.
+    p.s.player_velocity_tick();
 }
 
 fn spawn(p: &mut Probe, k: Kind, pos: [f64; 3]) -> i32 {
@@ -149,10 +161,8 @@ fn village_with_golems(p: &mut Probe) {
     spawn(p, Kind::Villager, [205.5, -59.0, 204.5]);
     spawn(p, Kind::IronGolem, [229.5, -59.0, 229.5]);
     spawn(p, Kind::IronGolem, [228.5, -59.0, 214.5]);
-    // Night (world time and Overworld clock).
-    p.s.time = 18_000;
-    p.s.clocks.retain(|c| c.0 != "minecraft:overworld");
-    p.s.clocks.push(("minecraft:overworld".into(), 18_000));
+    // Night.
+    set_time(&mut p.s, 18_000, 18_000);
     spawn(p, Kind::Zombie, [224.5, -59.0, 224.5]);
 }
 
@@ -169,8 +179,11 @@ fn raid_at_village(p: &mut Probe) {
     p.s.give_player_effect("minecraft:bad_omen", 6000, 0);
 }
 
-/// During the raid the houses move two sections east: the centre is no longer in the village and
-/// moves to the closest village section.
+/// During the raid the houses are gone, then a bell is claimed two sections east. The tick between
+/// the two sees the centre out of the village and searches for the closest village section, but the
+/// new bell is nobody's yet: unless another village of the copy is near, the raid is lost there.
+/// This order is the one the kept traces were recorded with;
+/// `a_raid_follows_a_village_claimed_before_its_tick` has the raid that goes on.
 fn village_moves_east(p: &mut Probe) {
     p.run(
         "setblock 214 -59 205 minecraft:air\nsetblock 218 -59 205 minecraft:air\nsetblock 210 -59 208 minecraft:air\nsetblock 210 -59 209 minecraft:air\nsetblock 222 -59 208 minecraft:air\nsetblock 222 -59 209 minecraft:air\nsetblock 250 -59 207 minecraft:bell\n",
@@ -242,8 +255,66 @@ pub(super) const SCENARIOS: [Scenario; 3] = [
 ];
 
 /// Fingerprints of the scenarios' traces recorded with the code before the search optimisations
-/// (commit 2e768c2f, this file added alone).
-const TRACES_BEFORE: [u64; 3] = [0x9a9b_c327_269e_10ed, 0x51bd_1f9b_650f_d34d, 0x9234_c4d3_841b_8866];
+/// (commit 2e768c2f, this file added alone). The last two were recorded again at a6ad7b28, the
+/// commit of these optimisations, once `open` set the time of the world: the first recording held
+/// the time of a copy since lost. The raid then followed fdf74758, which counts the raider being
+/// hit in the raid bar like the game: 351 ticks of its trace differ, by `bar_progress` alone
+/// (0x36de_1fe0_5c80_79a7 before). Both then followed the player's eyes in single precision, like
+/// the game (27b32dce; 0x3953_bc8c_74ae_bcde and 0x8f79_2c43_813f_2abc before, which come back with
+/// the former sizes put back). The last one then followed the vexes and the fangs of the evoker, like
+/// the game: a vex falls during its first tick and pushes nobody during its own, and each fang draws
+/// its own UUID, which shifts the draws of the potions thrown afterwards (0x1872_2fe4_8abd_54f1
+/// before, whose trace comes back line by line with these three undone), then the velocity the server
+/// simulates for the player (eb90ba22), which a witch aims with (0xa871_92be_0df8_4cc1 before; with
+/// an aim that ignores that velocity, both codes give the same trace). It was last recorded with
+/// the player's own tick in `step`, which slows that velocity (0xc15f_ba19_1cd4_44ea without it).
+/// The raid then followed ECART-M16, a mob appearing with its head and its body to the south whatever
+/// its yaw, like the game (0xb7a5_0bea_19eb_b48d before, which comes back with both turned at once;
+/// measured).
+const TRACES_BEFORE: [u64; 3] = [0x9a9b_c327_269e_10ed, 0xc1fd_84f3_3f9c_7f94, 0xd63f_4ec8_3e66_cd98];
+
+/// The village of an ongoing raid moves two sections east: with the new bell claimed before the
+/// raid's tick, the same raid goes on, its centre in the closest village section; claimed only
+/// afterwards, the raid is lost (`village_moves_east`). Same outcome with the old and the new
+/// searches. Fresh flat world (no test world required).
+#[test]
+fn a_raid_follows_a_village_claimed_before_its_tick() {
+    use super::raids::{Raid, test_raid};
+    let after_the_move = |old_searches: bool, claimed_before: bool| -> Raid {
+        crate::poi::FORCE_OLD_SEARCHES.set(old_searches);
+        let (mut p, dir) = crate::tests_g3f13::open(&format!("raid-moves-{old_searches}-{claimed_before}"));
+        crate::poi::FORCE_OLD_SEARCHES.set(false);
+        let block = |p: &mut Probe, line: &str| {
+            let src = p.s.server_source();
+            assert!(p.s.perform(src, line).0, "command refused: {line}");
+        };
+        block(&mut p, "setblock 8 -60 8 minecraft:bell");
+        assert!(p.s.poi_acquire([8, -60, 8]), "first bell");
+        let mut raid = test_raid([8, -60, 8], 2);
+        (raid.active, raid.groups_spawned) = (true, 1);
+        p.s.mobs.ill.raids.loaded = true;
+        p.s.mobs.ill.raids.list.push(raid);
+        p.s.raids_tick();
+        let r = &p.s.mobs.ill.raids.list[0];
+        assert_eq!((r.center, r.is_over()), ([8, -60, 8], false), "in its village");
+        block(&mut p, "setblock 8 -60 8 minecraft:air");
+        block(&mut p, "setblock 44 -60 8 minecraft:bell");
+        if claimed_before {
+            assert!(p.s.poi_acquire([44, -60, 8]), "second bell");
+        }
+        p.s.raids_tick();
+        let raid = p.s.mobs.ill.raids.list[0].clone();
+        crate::tests_g3f13::finish(p, dir);
+        raid
+    };
+    for old_searches in [true, false] {
+        let r = after_the_move(old_searches, true);
+        assert!(!r.is_over() && !r.is_stopped(), "old searches {old_searches}: the raid goes on");
+        assert_eq!((r.id, r.ticks_active), (2, 2), "old searches {old_searches}: the same raid");
+        assert_eq!(r.center.map(|v| v >> 4), [1, -4, 0], "old searches {old_searches}: closest village section");
+        assert!(after_the_move(old_searches, false).is_loss(), "old searches {old_searches}: no village left");
+    }
+}
 
 /// The current code reproduces, tick by tick, what the code before the search optimisations did.
 #[test]

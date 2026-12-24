@@ -189,6 +189,10 @@ fn trial_chamber_paths_match() {
         ("former trial read", SpawnPaths { trial_borrow: false, ..SpawnPaths::NEW }),
         ("former vault exit", SpawnPaths { vault_early_exit: false, ..SpawnPaths::NEW }),
         ("former vault read", SpawnPaths { vault_borrow: false, ..SpawnPaths::NEW }),
+        ("only the new trial write", SpawnPaths { trial_write_on_change: true, ..SpawnPaths::OLD }),
+        ("only the new trial read", SpawnPaths { trial_borrow: true, ..SpawnPaths::OLD }),
+        ("only the new vault exit", SpawnPaths { vault_early_exit: true, ..SpawnPaths::OLD }),
+        ("only the new vault read", SpawnPaths { vault_borrow: true, ..SpawnPaths::OLD }),
     ] {
         let alone = play(paths, chamber_scenario).expect("same data");
         assert_same_ticks(label, &old.ticks, &alone.ticks);
@@ -319,11 +323,10 @@ pub(crate) fn add_guest_with_packets(
 ) -> (crossbeam_channel::Receiver<Vec<u8>>, crossbeam_channel::Sender<Vec<u8>>) {
     crate::lan::announce::LOCAL_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
     if s.lan.is_none() {
-        let req = crate::lan::Publish { open: true, port: 0, guest_commands: false, force_mode: Some(0) };
-        s.lan_publish(&req).expect("opening");
+        s.lan_publish(0).expect("opening");
     }
     let uuid = rc_client::offline_uuid(name);
-    let mut ctx = s.new_player_ctx(name, uuid, 2, 0, Some(0));
+    let mut ctx = s.new_player_ctx(name, uuid, 2, 0, Some(0)).expect("player entered");
     ctx.loaded = true;
     ctx.pos = pos;
     let (out, from_server) = crossbeam_channel::unbounded();
@@ -565,7 +568,10 @@ fn structure_spawn_lists_match() {
     let positions = probe_positions(10_000);
     let h = compare_lists(&p, &positions);
     eprintln!("structure lists fingerprint {h:#018x}");
-    assert_eq!(h, EXPECTED_STRUCTURE_LISTS, "structure spawn lists changed");
+    // Frozen fingerprint: checked on Windows only (both paths agree on every platform above).
+    if cfg!(windows) {
+        assert_eq!(h, EXPECTED_STRUCTURE_LISTS, "structure spawn lists changed");
+    }
     let fortress = |p: &Probe| positions.iter().filter(|&&q| p.s.in_structure(q, "minecraft:fortress")).count();
     assert!(fortress(&p) > 1000, "positions in the fortress box");
     // Placed live (as `/place structure` merges it): a fresh pass reads it.
@@ -581,21 +587,45 @@ fn structure_spawn_lists_match() {
     nbtio::set(nbtio::get_mut(st, "starts").expect("starts"), "minecraft:swamp_hut", hut);
     let h_live = compare_lists(&p, &positions);
     assert_ne!(h_live, h, "the live structure changes some lists");
-    // Start chunk loaded after the chunks that reference it.
-    p.s.ensure_loaded(&[(60, 60)]);
-    if let Some(Some(sc)) = p.s.chunks.get_mut(&(60, 60)) {
-        let portal = Nbt::Compound(vec![
-            ("id".into(), Nbt::String("minecraft:ruined_portal".into())),
-            (
-                "Children".into(),
-                Nbt::List(vec![Nbt::Compound(vec![("BB".into(), Nbt::IntArray(vec![180, -61, 180, 243, -38, 243]))])]),
-            ),
-        ]);
-        let st =
-            Nbt::Compound(vec![("starts".into(), Nbt::Compound(vec![("minecraft:ruined_portal".into(), portal)]))]);
-        nbtio::set(&mut sc.root, "structures", st);
-        compare_lists(&p, &positions);
-    }
+    // Start chunk loaded after the chunks that reference it: a witch hut whose start sits in a
+    // chunk that is not loaded yet changes nothing; once that chunk arrives, its list applies.
+    // The arriving chunk is a copy of a loaded one, so the scenario does not depend on the world.
+    let q = [235, -56, 204];
+    let late_key = (60_i64 & 0xFFFF_FFFF) | (60_i64 << 32);
+    let ch = p.s.chunks.get_mut(&(14, 12)).and_then(|c| c.as_deref_mut()).expect("chunk loaded");
+    let refs = nbtio::get_mut(&mut ch.root, "structures")
+        .and_then(|st| nbtio::get_mut(st, "References"))
+        .expect("references");
+    let own = (14_i64 & 0xFFFF_FFFF) | (12_i64 << 32);
+    nbtio::set(refs, "minecraft:swamp_hut", Nbt::LongArray(vec![own, late_key]));
+    let monsters = |p: &Probe| {
+        let key = Category::Monster.key().expect("spawn key");
+        p.s.spawn_list_at(Category::Monster, key, q)
+    };
+    let hut_list = p.s.life.pack.structure_spawns("minecraft:swamp_hut", "monster").expect("hut spawn override");
+    let before = monsters(&p);
+    assert_ne!(&*before, &*hut_list.spawns, "no hut yet at {q:?}");
+    compare_lists(&p, &[q]);
+    let mut late = p.s.chunks.get(&(14, 12)).and_then(|c| c.as_deref()).expect("chunk loaded").clone();
+    (late.x, late.z) = (60, 60);
+    let piece = Nbt::Compound(vec![("BB".into(), Nbt::IntArray(vec![233, -60, 203, 237, -52, 206]))]);
+    let start = |id: &str, children: Vec<Nbt>| {
+        Nbt::Compound(vec![("id".into(), Nbt::String(id.into())), ("Children".into(), Nbt::List(children))])
+    };
+    let portal = start("minecraft:ruined_portal", vec![Nbt::Compound(vec![(
+        "BB".into(),
+        Nbt::IntArray(vec![180, -61, 180, 243, -38, 243]),
+    )])]);
+    let starts = Nbt::Compound(vec![
+        ("minecraft:ruined_portal".into(), portal),
+        ("minecraft:swamp_hut".into(), start("minecraft:swamp_hut", vec![piece])),
+    ]);
+    nbtio::set(&mut late.root, "structures", Nbt::Compound(vec![("starts".into(), starts)]));
+    p.s.chunks.insert((60, 60), Some(Box::new(late)));
+    let after = monsters(&p);
+    assert_eq!(&*after, &*hut_list.spawns, "the late start's list applies at {q:?}");
+    compare_lists(&p, &[q]);
+    compare_lists(&p, &positions);
 }
 
 /// Fingerprint of `structure_spawn_lists_match` (vanilla pack of the test data).

@@ -562,7 +562,7 @@ Interpolation method depending on the class:
 |---|---|
 | living entities (mobs, players, armor stand…) | **stepped**, default duration = the type's interval (3; 2 for players) |
 | boats, minecarts (classic movement), xp orbs, fishing bobber | **linear**, 3 steps |
-| display entities (`*_display`) | linear at 0 steps = direct placement |
+| display entities (`*_display`) | **linear**, N = metadata 10 (position/rotation interpolation duration, 0..59), taken again each time that metadata changes; 0 (the default) = direct placement (`entities-objects.md` § 13.3) |
 | minecarts in experimental movement, shulker | none (direct placement; minecarts follow `move_minecart_along_track`) |
 | all the others (dropped items, arrows, projectiles, falling blocks, TNT…) | none: direct placement; these entities simulate their physics client-side with the received velocity |
 
@@ -633,7 +633,8 @@ hit anything. Local yaw/pitch differences are likewise carried onto the targets.
   the difference between `wrap(yaw)` and `w` is between 95° and 265° (walking backward), target = `w − 180`,
   otherwise target = `w`. If an arm swing is in progress, target = `yaw`.
   Then `body_yaw += wrap(target − body_yaw) × 0.3`; if `|wrap(yaw − body_yaw)| > 50°`, the body is
-  brought back to 50° from the aim yaw.
+  brought back to 50° from the aim yaw (15° for a player, not a mannequin, whose item in use has
+  `blocks_attacks` and has been up for its delay: 5 ticks for the shield, the current one included).
 - Mobs: body rotation control:
   - if the mob moves (`dx² + dz² > 2.5e-7`): `body_yaw = yaw`, then the head is brought to at
     most 75° from the body; remember `head_yaw` as "stable head", counter = 0;
@@ -642,7 +643,16 @@ hit anything. Local yaw/pitch differences are likewise carried onto the targets.
     otherwise counter += 1 and, beyond 10 ticks, the body turns progressively toward the head:
     max allowed difference = `75 × (1 − clamp((counter − 10)/10, 0, 1))` (full alignment in
     10 additional ticks).
-  - 75° = default value (some mobs redefine it [not verified: list]).
+  - 75° = default value; other limits: axolotl and dolphin 1°, frog 5°, goat 15°, camels and breeze 30°,
+    armadillo 32°, ravager 45°, sniffer 50°, shulker 180°.
+  - A few mobs replace or suspend the rule on the client: shulker never turned; creaking not turned while
+    watched; armadillo rolled up (head on the body) and camels sitting, sitting down or standing up (head
+    within 30°) not turned; happy ghast with riders facing its yaw; phantom's head taking the yaw its body
+    leaves; silverfish and endermite starting every tick with the body on the yaw.
+- Riders are drawn with a body derived from their living mount's: `d = clamp(wrap(head − mount body), −85, 85)`,
+  body = head − d, plus d / 5 when |d| > 50°. Horses, llamas, camels and chickens also give their body yaw to
+  their riders on the tick; boats give their yaw (animals of a full boat: a quarter turn to one side or the
+  other by the parity of their id), to a mob with its yaw, its head kept within its limit.
 - Armor stand: `body_yaw = yaw` always.
 - Remote players: the head interpolates over 3 ticks (`rotate_head`), the pitch is that
   of the movement packets.
@@ -1374,7 +1384,7 @@ Per-tick update client side (remote entities included):
      so that the difference is exactly ±M.
   4. Mobs replace steps 1‑3 with the "body rotation controller" (client):
      - notation: constrain(base, target, m) = target − clamp(angularDifference(base → target), −m, m);
-       head_m = 75° (default value for mobs);
+       head_m = 75° (default value for mobs; the other limits and the mobs with another rule: part 1 § 4.5);
      - moving (dx² + dz² > 2.5e‑7): body_yaw = yaw (the entity's yaw); head_yaw =
        constrain(head_yaw, body_yaw, 75); remember stable head = head_yaw; counter = 0;
      - still and without a passenger mob: if \|head_yaw − stable head\| > 15: counter = 0, stable head =
@@ -1383,8 +1393,8 @@ Per-tick update client side (remote entities included):
        75 × (1 − f)) — the body catches up with the head in 10 ticks.
   5. The "O" (previous) values are brought to within 180° of the current value, so that the
      interpolations do not do a full turn.
-- Position: interpolation of the movement packets (no "stepped" interpolation for
-  living entities, linear for experience orbs) — out of scope for this mission (see network mission).
+- Position: interpolation of the movement packets ("stepped" for living entities, linear for
+  experience orbs) — described in the network part, § 4.4 (4.4.3 for living entities).
 
 #### 1.2 Transformation stack (exact order)
 
@@ -1422,7 +1432,8 @@ Input: body_yaw_render (degrees).
   - gliding (elytra): s = clamp(t² / 100, 0, 1) with t = flight ticks + pt; except spin attack,
     X rotation of s × (−90 − pitch); then if the horizontal velocity and the horizontal gaze
     are non-zero (square > 1e‑5): Y rotation (radians) of sign(mx·lz − mz·lx) × acos(min(1, \|m̂·l̂\|))
-    where m = smoothed movement (lerp between the movement of the previous tick and the current one), l = gaze vector,
+    (absolute value of the dot product: the game's own formula, kept as is, so a movement more than
+    90° away from the gaze turns by the supplementary angle) where m = smoothed movement (lerp between the movement of the previous tick and the current one), l = gaze vector,
     both projected horizontally and normalized;
   - otherwise if swim_amount > 0: X rotation of lerp(swim_amount, 0, target) with target = −90 − pitch if
     in water, −90 otherwise; if the pose is "visual swimming", translation (0, −1, 0.3).
@@ -1506,7 +1517,7 @@ Position and drawing:
 - Background: black with alpha = text background opacity of the options (if the option "background for chat
   only" is active, which is the default: 0.25). Text alpha = max((bgAlpha + 0.75) / 2, 0.5).
 - If the entity is NOT crouching: two passes —
-  1. "see-through" pass (no depth test): text with the alpha above + background;
+  1. "see-through" pass (no depth test, neither light nor fog): text with the alpha above + background;
   2. normal pass: opaque white text, no background, light raised to at least 2 in sky and block.
   If crouching: a single normal pass with background and semi-transparent text (not visible through walls).
 - Line below the name: drawn first at the same point, then the name is shifted upward by

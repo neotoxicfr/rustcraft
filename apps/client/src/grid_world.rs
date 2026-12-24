@@ -28,16 +28,66 @@ pub(crate) fn aim_shape(
     Some((held_shape(block, held, info.outline, full), crack::shape_shift(data, state, pos)))
 }
 
+/// Boxes and offset of the shape aimed at `pos`: that of [`aim_shape`], or the lengthened box of a
+/// shulker box whose lid is raised (`lids`).
+pub(crate) fn aimed_boxes<'a>(
+    data: &'a rc_data::VersionData,
+    lids: &'a [rc_physics::lid::Lid],
+    full: Option<u16>,
+    held: &str,
+    state: u32,
+    pos: [i32; 3],
+) -> crate::pick::Shape<'a> {
+    match rc_physics::lid::raised_at(lids, state, pos) {
+        Some(lid) => crate::pick::plain(std::slice::from_ref(&lid.shape)),
+        None => aim_shape(data, full, held, state, pos)
+            .map_or_else(|| crate::pick::plain(&[]), |(i, shift)| (data.shape(i), shift)),
+    }
+}
+
 /// Local player drawn: detached view, or lying (the camera is then on them even in first
 /// person); never in free camera nor when the camera follows another entity.
 pub(crate) fn draws_local_player(detached: bool, sleeping: bool, free_cam: bool, other_camera: bool) -> bool {
     (detached || sleeping) && !free_cam && !other_camera
 }
 
+/// Entity the camera is on hidden: in first person, unless it lies down (the camera is then over
+/// its bed, like the local player's).
+pub(crate) fn hides_followed(detached: bool, sleeping: bool) -> bool {
+    !detached && !sleeping
+}
+
 /// Column grid of a joined world (connection, respawn, dimension change):
 /// server view radius, at least 2.
 pub(crate) fn level_grid(server_view: i32) -> ChunkGrid {
     ChunkGrid::new(server_view.max(2) as u32)
+}
+
+impl crate::World {
+    /// Another world: no column nor mesh of the one left, at the server's view radius (that of the
+    /// connection or of the last `set_chunk_cache_radius`; a fixed radius of 16 made the columns of
+    /// a wider server view overlap).
+    pub(crate) fn replace(&mut self, server_view: i32, min_y: i32, height: i32) {
+        self.grid = level_grid(server_view);
+        (self.min_y, self.height) = (min_y, height);
+        self.versions.clear();
+        self.meshes.clear();
+        self.held_over.clear();
+    }
+
+    /// Respawn in the same world: like the game, everything stays on screen, the server sends the
+    /// columns again over the old ones.
+    pub(crate) fn hold_over(&mut self) {
+        self.held_over = self.grid.iter().map(|c| (c.x, c.z)).collect();
+    }
+
+    /// View centre announced by the server; the columns held over a respawn that it leaves out of
+    /// the grid's reach, to forget.
+    pub(crate) fn set_center(&mut self, x: i32, z: i32) -> Vec<(i32, i32)> {
+        self.grid.set_center(x, z);
+        let grid = &self.grid;
+        self.held_over.extract_if(.., |&mut (x, z)| !grid.reaches(x, z)).collect()
+    }
 }
 
 /// The loaded world as seen by the physics.
@@ -49,8 +99,8 @@ pub(crate) struct GridWorld<'a> {
     pub(crate) border: &'a rc_physics::WorldBorder,
     /// Solid entities for the one who moves (`entity_motion::colliders`).
     pub(crate) colliders: &'a [rc_physics::Aabb],
-    /// Moving piston blocks (shape depending on progress), and direction of the push in
-    /// progress in which they do not block.
+    /// Moving piston blocks (shape depending on progress) and raised shulker box lids, and
+    /// direction of the push in progress in which the former do not block.
     pub(crate) movers: Option<&'a block_entities::BlockEntities>,
     pub(crate) noclip: Option<u8>,
     /// `RUSTCRAFT_OPT_COLLISION_PALETTE_PREFILTER` ([`palette_prefilter`]), kept per world so the
@@ -74,6 +124,11 @@ impl GridWorld<'_> {
             self.t.moving_collision(&m, self.noclip, out);
         }
         true
+    }
+
+    /// Raised lids of the shulker boxes.
+    fn lids(&self) -> &[rc_physics::lid::Lid] {
+        self.movers.map_or(&[], |b| b.raised_lids())
     }
 
     /// State at (x, y, z) in its column, already found (`None`: not loaded). Unlike the server,
@@ -118,11 +173,20 @@ impl rc_physics::World for GridWorld<'_> {
     fn collision_of_state(&self, state: Option<u32>, x: i32, y: i32, z: i32, out: &mut Vec<rc_physics::Aabb>) -> bool {
         match state {
             Some(s) => {
+                // A raised lid sticks out of its cell, like a fence.
+                if let Some(l) = rc_physics::lid::raised_at(self.lids(), s, [x, y, z]) {
+                    out.push(l.collision());
+                    return true;
+                }
                 (self.movers.is_some_and(|b| b.moving > 0) && self.piston_shape(s, x, y, z, out))
                     || self.t.collision(s, out)
             }
             None => false,
         }
+    }
+
+    fn open_lid(&self, x: i32, y: i32, z: i32) -> bool {
+        self.movers.is_some_and(|b| b.lid_progress([x, y, z]).is_some())
     }
 
     fn border(&self) -> Option<&rc_physics::WorldBorder> {
@@ -134,8 +198,8 @@ impl rc_physics::World for GridWorld<'_> {
     }
 
     fn shape_reach(&self, lo: [i32; 3], hi: [i32; 3]) -> rc_physics::Aabb {
-        // A moving block's shape follows its progress out of its cell.
-        if self.movers.is_some_and(|b| b.moving > 0) {
+        // A moving block's shape follows its progress out of its cell, a lid rises out of its own.
+        if self.movers.is_some_and(|b| b.moving > 0) || rc_physics::lid::raised_between(self.lids(), lo, hi) {
             return rc_physics::Aabb::EVERYWHERE;
         }
         if self.palette_prefilter {
@@ -147,6 +211,9 @@ impl rc_physics::World for GridWorld<'_> {
         self.t.shape_reach()
     }
 }
+
+#[cfg(test)]
+mod respawn_tests;
 
 #[cfg(test)]
 mod tests {

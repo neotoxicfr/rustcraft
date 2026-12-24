@@ -13,7 +13,8 @@ use rc_text::{Component, StyledChar};
 use crate::advancements::Frame;
 use crate::gui::{Blend, Gui};
 use crate::hud::HotbarItems;
-use crate::screens::{Cached, refresh};
+use crate::kept_text::Kept;
+use crate::screens::{Cached, refresh_fake};
 
 const SLOTS: usize = 5;
 const SLIDE_MS: i64 = 600;
@@ -141,6 +142,36 @@ struct Instance {
     portion: f32,
     finished: bool,
     cache: Vec<Option<Cached>>,
+    /// Styled texts of the notification, kept while the language and the fonts stay.
+    texts: Kept<Texts>,
+}
+
+/// Texts of a recipe or advancement notification, flattened and measured once: recipe, `first`
+/// and `second` are the two fixed lines; advancement, `first` is the frame label, `second` the
+/// title and `lines` the title cut to the notification width.
+#[derive(Default)]
+struct Texts {
+    first: Vec<StyledChar>,
+    second: Vec<StyledChar>,
+    lines: Vec<Vec<StyledChar>>,
+}
+
+impl Texts {
+    fn of(toast: &Toast, gui: &Gui) -> Texts {
+        let flat = |c: &Component| rc_text::styled_chars(&rc_text::flatten(c, &gui.lang));
+        let key = |k: &str| flat(&Component::translate(k, vec![]));
+        match toast {
+            Toast::Recipe { .. } => {
+                Texts { first: key("recipe.toast.title"), second: key("recipe.toast.description"), lines: Vec::new() }
+            }
+            Toast::Advancement { title, frame, .. } => {
+                let second = flat(title);
+                let lines = rc_text::wrap(gui, &second, 125.0);
+                Texts { first: key(&format!("advancements.toast.{}", frame.name())), second, lines }
+            }
+            _ => Texts::default(),
+        }
+    }
 }
 
 impl Instance {
@@ -156,6 +187,7 @@ impl Instance {
             portion: 0.0,
             finished: false,
             cache: Vec::new(),
+            texts: Kept::default(),
         }
     }
 
@@ -209,6 +241,15 @@ fn gcd(a: i64, b: i64) -> i64 {
 }
 
 impl Periodic {
+    /// The same reminders after the resources are loaded again: the timer starts over (the smallest
+    /// delay before the next ring), the minutes already counted are kept.
+    pub fn reload(&mut self, json: &[u8], country: Option<&str>, now_ms: f64) {
+        let before = std::mem::replace(self, Periodic::new(json, country, now_ms));
+        if !before.list.is_empty() {
+            self.minute = before.minute;
+        }
+    }
+
     /// Reminders of country `country` (three-letter code) read from `json`, timer started at
     /// `now_ms`; empty (never a reminder) with no reminder, or if a period is zero.
     pub fn new(json: &[u8], country: Option<&str>, now_ms: f64) -> Periodic {
@@ -262,6 +303,13 @@ pub struct Toasts {
 }
 
 impl Toasts {
+    /// World left: the notifications shown and waiting go, without their exit slide. The periodic
+    /// reminders count on.
+    pub fn clear(&mut self) {
+        self.active.clear();
+        self.queue.clear();
+    }
+
     /// Periodic reminder due at `now` (ms): 5 s system notification.
     pub fn periodic_tick(&mut self, gui: &Gui, now: f64) {
         if let Some((title, message, n)) = self.periodic.poll(now) {
@@ -428,11 +476,13 @@ impl Toasts {
             return;
         }
         let mut challenge = false;
-        let mut kept = VecDeque::with_capacity(self.queue.len());
-        for toast in self.queue.drain(..) {
+        // Walk the queue once in order: a toast that does not fit goes to the back, so the
+        // waiting ones keep their relative order and no storage is allocated.
+        for _ in 0..self.queue.len() {
+            let Some(toast) = self.queue.pop_front() else { break };
             let need = toast.slots();
             let Some(slot) = free_run(&occupied, need) else {
-                kept.push_back(toast);
+                self.queue.push_back(toast);
                 continue;
             };
             for s in occupied.iter_mut().skip(slot).take(need) {
@@ -445,7 +495,6 @@ impl Toasts {
             }
             self.active.push(Instance::new(toast, slot, need));
         }
-        self.queue = kept;
     }
 
     /// Drawing, new stratum above the rest of the interface.
@@ -469,22 +518,16 @@ impl Toasts {
             match &inst.toast {
                 Toast::Recipe { entries, index, .. } => {
                     gui.sprite("toast/recipe", x, y, 160.0, 32.0, 0xffff_ffff);
-                    let title = rc_text::styled_chars(&rc_text::flatten(
-                        &Component::translate("recipe.toast.title", vec![]),
-                        &gui.lang,
-                    ));
-                    let desc = rc_text::styled_chars(&rc_text::flatten(
-                        &Component::translate("recipe.toast.description", vec![]),
-                        &gui.lang,
-                    ));
-                    gui.text(queue, &title, x + 30.0, y + 7.0, 0xff50_0050, false, 0);
-                    gui.text(queue, &desc, x + 30.0, y + 18.0, 0xff00_0000, false, 0);
+                    let keep = gui.keeps_translated_texts();
+                    let texts = inst.texts.get(gui, keep, |gui| Texts::of(&inst.toast, gui));
+                    gui.text(queue, &texts.first, x + 30.0, y + 7.0, 0xff50_0050, false, 0);
+                    gui.text(queue, &texts.second, x + 30.0, y + 18.0, 0xff00_0000, false, 0);
                     let Some((station, result)) = entries.get(*index).or_else(|| entries.last()) else { continue };
                     inst.cache.resize_with(2, || None);
                     if let Some(models) = gui.items.as_ref().map(|a| &a.models) {
                         for (c, s) in inst.cache.iter_mut().zip([station, result]) {
                             match s {
-                                Some(s) => refresh(c, s, it, models, 3000),
+                                Some(s) => refresh_fake(c, s, it, models),
                                 None => *c = None,
                             }
                         }
@@ -531,23 +574,21 @@ impl Toasts {
                         gui.text(queue, l, x + 18.0, y + f(top + 12 * k as i32), 0xffff_ffff, false, 0);
                     }
                 }
-                Toast::Advancement { title, frame, icon } => {
+                Toast::Advancement { frame, icon, .. } => {
                     gui.sprite("toast/advancement", x, y, 160.0, 32.0, 0xffff_ffff);
-                    let flat = |gui: &Gui, c: &Component| rc_text::styled_chars(&rc_text::flatten(c, &gui.lang));
-                    let title = flat(gui, title);
-                    let key = format!("advancements.toast.{}", frame.name());
-                    let label = flat(gui, &Component::translate(key, vec![]));
-                    let lines = rc_text::wrap(&*gui, &title, 125.0);
+                    let keep = gui.keeps_translated_texts();
+                    let Texts { first: label, second: title, lines } =
+                        inst.texts.get(gui, keep, |gui| Texts::of(&inst.toast, gui));
                     let color = frame.toast_color();
                     if lines.len() == 1 {
-                        gui.text(queue, &label, x + 30.0, y + 7.0, color, false, 0);
-                        gui.text(queue, &title, x + 30.0, y + 18.0, 0xffff_ffff, false, 0);
+                        gui.text(queue, label, x + 30.0, y + 7.0, color, false, 0);
+                        gui.text(queue, title, x + 30.0, y + 18.0, 0xffff_ffff, false, 0);
                     } else {
                         // Title on several lines: label alone, then lines fading in (§ 3.1).
                         let t = fv;
                         if t < 1500.0 {
                             let a = (((1500.0 - t) / 300.0).clamp(0.0, 1.0) * 255.0) as u32;
-                            gui.text(queue, &label, x + 30.0, y + 11.0, a << 24 | (color & 0xff_ffff), false, 0);
+                            gui.text(queue, label, x + 30.0, y + 11.0, a << 24 | (color & 0xff_ffff), false, 0);
                         } else {
                             let a = (((t - 1500.0) / 300.0).clamp(0.0, 1.0) * 252.0) as u32;
                             let top = 16 - (lines.len() as i32 * 9) / 2;
@@ -559,7 +600,7 @@ impl Toasts {
                     }
                     inst.cache.resize_with(1, || None);
                     if let Some(models) = gui.items.as_ref().map(|a| &a.models) {
-                        refresh(&mut inst.cache[0], icon, it, models, 0);
+                        refresh_fake(&mut inst.cache[0], icon, it, models);
                     }
                     if let Some(c) = &inst.cache[0]
                         && !c.layers.is_empty()
@@ -592,6 +633,9 @@ fn free_run(occupied: &[bool; SLOTS], need: usize) -> Option<usize> {
     }
     None
 }
+
+#[cfg(test)]
+mod joining_tests;
 
 #[cfg(test)]
 mod tests {
@@ -741,5 +785,40 @@ mod tests {
         assert_eq!(system(3).slots(), 2);
         assert_eq!(free_run(&[true, false, true, false, false], 2), Some(3));
         assert_eq!(free_run(&[true, false, true, false, true], 2), None);
+    }
+
+    /// A frame that places nothing (4 slots taken, a 2-slot notification waiting) leaves the
+    /// queue as it was, in the same storage; the one that fits goes ahead of the larger one.
+    #[test]
+    fn waiting_queue_is_walked_in_place() {
+        let mut t = Toasts::default();
+        for _ in 0..4 {
+            t.queue.push_back(adv());
+        }
+        t.update(0.0, 1.0);
+        assert_eq!(t.active.len(), 4);
+        t.queue.reserve(32);
+        let capacity = t.queue.capacity();
+        t.queue.push_back(system(3));
+        t.queue.push_back(system(3));
+        t.update(10.0, 1.0);
+        assert_eq!((t.queue.len(), t.active.len()), (2, 4));
+        assert!(t.queue.capacity() >= capacity, "the queue keeps its storage");
+        t.queue.push_back(adv());
+        t.update(20.0, 1.0);
+        assert_eq!((t.queue.len(), t.active.len()), (2, 5));
+        assert!(t.queue.iter().all(|q| matches!(q, Toast::System(_))));
+    }
+
+    /// Like the game, a notification of more than 5 slots never gets a place and stays queued;
+    /// the others pass it.
+    #[test]
+    fn notification_taller_than_the_stack_stays_queued() {
+        let mut t = Toasts::default();
+        t.queue.push_back(system(12));
+        t.queue.push_back(adv());
+        assert_eq!(system(12).slots(), 6);
+        t.update(0.0, 1.0);
+        assert_eq!((t.queue.len(), t.active.len()), (1, 1));
     }
 }

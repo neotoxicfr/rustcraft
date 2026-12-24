@@ -28,9 +28,20 @@ struct SharedPose {
     groups: Vec<(usize, u8, u32, u32, u32)>,
 }
 
+/// Most block states whose shared pose is kept at once: a server cycling through states cannot
+/// grow the table past this (it is emptied and refilled, as at the first frame).
+const MAX_KEPT_POSES: usize = 64;
+
 #[derive(Default)]
 pub(in crate::entity_render) struct TntDrawState {
-    shared: Option<SharedPose>,
+    /// One pose per block state drawn so far, so that two TNT showing different blocks do not
+    /// rebuild (and reallocate) the pose of each other every frame.
+    shared: Vec<SharedPose>,
+    /// Index in `shared` of the pose `ensure_shared_pose` last confirmed.
+    current: usize,
+    /// Poses built since the start (proofs only).
+    #[cfg(test)]
+    builds: usize,
     /// Default state of the TNT block (sent by no server unless changed).
     default_state: Option<u32>,
 }
@@ -84,7 +95,9 @@ impl EntityRenderer {
     /// Builds the shared pose of `state` if it is not the kept one; false for a state that
     /// needs the full path (special model such as a chest, no mesh).
     fn ensure_shared_pose(&mut self, state: u32) -> bool {
-        if self.objects.primed_tnt.shared.as_ref().is_some_and(|p| p.state == state) {
+        let kept = &mut self.objects.primed_tnt;
+        if let Some(i) = kept.shared.iter().position(|p| p.state == state) {
+            kept.current = i;
             return true;
         }
         if self.special_of(state).is_some() {
@@ -100,14 +113,24 @@ impl EntityRenderer {
                 (pass, src, first, count, argb_to_instance_rgba(self.block_tint(state, t, BlockTint::Entity)))
             })
             .collect();
-        self.objects.primed_tnt.shared = Some(SharedPose { state, tail: PartMat::new(&tail), groups });
+        let kept = &mut self.objects.primed_tnt;
+        if kept.shared.len() >= MAX_KEPT_POSES {
+            kept.shared.clear();
+        }
+        kept.current = kept.shared.len();
+        kept.shared.push(SharedPose { state, tail: PartMat::new(&tail), groups });
+        #[cfg(test)]
+        {
+            kept.builds += 1;
+        }
         true
     }
 
     /// The kept shared pose moved to `rel`: its translation column plus `(rel.x, rel.y + ½,
     /// rel.z)`, added in the order of the full product (module comment).
     fn push_shared_pose(&mut self, rel: [f32; 3], light: u32, overlay: u32) {
-        let Some(pose) = &self.objects.primed_tnt.shared else { return };
+        let kept = &self.objects.primed_tnt;
+        let Some(pose) = kept.shared.get(kept.current) else { return };
         let base = self.mats.len() as u32;
         let mut part = pose.tail;
         let lift = [rel[0], rel[1] + 0.5, rel[2]];
@@ -131,6 +154,45 @@ impl EntityRenderer {
     /// Whether the shared pose was built (proofs only).
     #[cfg(test)]
     pub(in crate::entity_render) fn shared_tnt_pose_built(&self) -> bool {
-        self.objects.primed_tnt.shared.is_some()
+        !self.objects.primed_tnt.shared.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::tests_g2f03::kit;
+    use super::super::super::tests_mass_entities::tnt_heap;
+    use super::*;
+    use rc_proto_v777::entity::Meta;
+
+    /// Two TNT showing different blocks, drawn one after the other every frame, each keep their
+    /// pose: it is built once per state, not rebuilt (and reallocated) at every swap. Needs the
+    /// 26.3 data, game and a hardware GPU (skipped otherwise).
+    #[test]
+    fn alternating_states_keep_their_poses() {
+        let Some(mut k) = kit() else { return };
+        let state = |name: &str| {
+            let full = format!("minecraft:{name}");
+            k.r.source.blocks.iter().find(|b| b.name == full).unwrap_or_else(|| panic!("block {name}")).default_state
+                as i32
+        };
+        let (stone, dirt) = (state("stone"), state("dirt"));
+        let mut ents = tnt_heap(&k, 2, 1);
+        for (e, s) in ents.iter_mut().zip([stone, dirt]) {
+            e.meta.insert(8, Meta::Int(79));
+            e.meta.insert(9, Meta::BlockState(Some(s)));
+        }
+        k.r.opt = EntOpt::NEW;
+        k.r.forget_primed_tnt();
+        let mut drawn = Vec::new();
+        for _ in 0..4 {
+            let before: usize = k.r.instances.iter().map(Vec::len).sum();
+            for e in &ents {
+                assert!(k.r.push_primed_tnt(e, 0.0, [1.0, 2.0, 3.0], 0xf0f0));
+            }
+            drawn.push(k.r.instances.iter().map(Vec::len).sum::<usize>() - before);
+        }
+        assert_eq!(k.r.objects.primed_tnt.builds, 2, "a pose rebuilt at every swap of state");
+        assert!(drawn[0] > 0 && drawn.iter().all(|&n| n == drawn[0]), "instances per frame: {drawn:?}");
     }
 }

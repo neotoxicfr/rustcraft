@@ -1,0 +1,437 @@
+{
+    "data/minecraft/game_rules.dat": {
+        data: {
+            "minecraft:random_tick_speed": 0,
+            "minecraft:spectators_generate_chunks": 1b,
+            "minecraft:keep_inventory": 0b
+        },
+        DataVersion: 4899
+    },
+    "data/minecraft/maps/0.dat": {
+        DataVersion: 4786,
+        data: {
+            dimension: "minecraft:overworld",
+            xCenter: 64,
+            zCenter: 64,
+            scale: 0b,
+            trackingPosition: 1b,
+            unlimitedTracking: 0b,
+            locked: 0b,
+            colors: [B; 4, 5, 6],
+            banners: [],
+            frames: []
+        }
+    },
+    "data/minecraft/maps/last_id.dat": {DataVersion: 4786, data: {map: 0}},
+    "data/minecraft/scoreboard.dat": {
+        DataVersion: 4786,
+        data: {
+            Objectives: [
+                {
+                    Name: "maps",
+                    CriteriaName: "minecraft.used:minecraft.map",
+                    DisplayName: "Maps",
+                    RenderType: "integer",
+                    display_auto_update: 0b
+                }
+            ],
+            PlayerScores: [{Name: "Host", Objective: "maps", Score: 7, Locked: 0b}],
+            Teams: [
+                {
+                    Name: "reds",
+                    DisplayName: "Reds",
+                    TeamColor: "red",
+                    Players: ["Host"],
+                    AllowFriendlyFire: 1b,
+                    SeeFriendlyInvisibles: 1b,
+                    MemberNamePrefix: "",
+                    MemberNameSuffix: "",
+                    NameTagVisibility: "always",
+                    DeathMessageVisibility: "always",
+                    CollisionRule: "always"
+                }
+            ],
+            DisplaySlots: {sidebar: "maps"}
+        }
+    },
+    "data/minecraft/world_clocks.dat": {DataVersion: 4786, data: {"minecraft:overworld": {total_ticks: 6000L, paused: 0b}}},
+    "data/minecraft/world_gen_settings.dat": {
+        DataVersion: 4786,
+        data: {
+            bonus_chest: 0b,
+            seed: 1234L,
+            generate_structures: 0b,
+            dimensions: {
+                "minecraft:overworld": {
+                    type: "minecraft:overworld",
+                    generator: {
+                        type: "minecraft:flat",
+                        settings: {
+                            biome: "minecraft:plains",
+                            features: 0b,
+                            lakes: 0b,
+                            structure_overrides: [],
+                            layers: [{block: "minecraft:stone", height: 16}]
+                        }
+                    }
+                },
+                "minecraft:the_nether": {
+                    type: "minecraft:the_nether",
+                    generator: {
+                        type: "minecraft:noise",
+                        settings: "minecraft:nether",
+                        biome_source: {type: "minecraft:multi_noise", preset: "minecraft:nether"}
+                    }
+                },
+                "minecraft:the_end": {
+                    type: "minecraft:the_end",
+                    generator: {
+                        type: "minecraft:noise",
+                        settings: "minecraft:end",
+                        biome_source: {type: "minecraft:the_end"}
+                    }
+                }
+            }
+        }
+    },
+    "dimensions/minecraft/overworld/data/minecraft/chunk_tickets.dat": {
+        DataVersion: 4786,
+        data: {tickets: [{type: "minecraft:forced", level: 31, chunk_pos: [I; 0, 0]}]}
+    },
+    "dimensions/minecraft/overworld/entities/r.0.0.mca": {
+        "0 0": {
+            Position: [I; 0, 0],
+            DataVersion: 5023,
+            Entities: [
+                {
+                    Motion: [0.0d, 0.0d, 0.0d],
+                    Health: 10.0f,
+                    OnGround: 1b,
+                    NoAI: 1b,
+                    Rotation: [0.0f, 0.0f],
+                    CustomName: "Bess",
+                    Pos: [10.5d, -48.0d, 4.5d],
+                    variant: "minecraft:temperate",
+                    PersistenceRequired: 1b,
+                    attributes: [
+                        {id: "minecraft:name_tag_distance", base: 20.0d},
+                        {id: "minecraft:movement_speed", base: 0.2d}
+                    ],
+                    id: "minecraft:cow",
+                    UUID: [I; 9, 0, 0, 1],
+                    Age: 0
+                },
+                {
+                    Motion: [0.0d, 0.0d, 0.0d],
+                    ItemDropChance: 1.0f,
+                    Item: {
+                        count: 1,
+                        components: {
+                            "minecraft:map_decorations": {
+                                +: {rotation: 0.0f, x: 0.0d, z: 0.0d, type: "minecraft:village_plains"}
+                            },
+                            "minecraft:map_id": 0
+                        },
+                        id: "minecraft:plains_village_map"
+                    },
+                    Facing: 2b,
+                    Pos: [6.5d, -46.5d, 14.96875d],
+                    block_pos: [I; 6, -47, 14],
+                    ItemRotation: 0b,
+                    id: "minecraft:item_frame",
+                    Invisible: 0b,
+                    UUID: [I; 9, 0, 0, 2],
+                    Rotation: [180.0f, 0.0f],
+                    Fixed: 0b
+                }
+            ]
+        }
+    },
+    "dimensions/minecraft/overworld/poi/r.0.0.mca": {
+        "0 0": {
+            Sections: {
+                -3: {
+                    Valid: 1b,
+                    Records: [{pos: [I; 13, -48, 0], free_tickets: 1, type: "minecraft:home"}]
+                }
+            },
+            DataVersion: 5023
+        }
+    },
+    "dimensions/minecraft/overworld/region/r.0.0.mca": {
+        "0 0": {
+            Status: "minecraft:full",
+            zPos: 0,
+            block_entities: [
+                {
+                    CustomName: "Maps",
+                    keepPacked: 0b,
+                    x: 0,
+                    y: -48,
+                    z: 0,
+                    Items: [
+                        {
+                            count: 1,
+                            Slot: 13b,
+                            components: {
+                                "minecraft:map_decorations": {
+                                    +: {
+                                        rotation: 180.0f,
+                                        x: 100.0d,
+                                        z: -100.0d,
+                                        type: "minecraft:monument"
+                                    }
+                                },
+                                "minecraft:map_id": 0
+                            },
+                            id: "minecraft:ocean_monument_map"
+                        }
+                    ],
+                    id: "minecraft:chest"
+                },
+                {
+                    back_text: {color: "black", messages: ["", "", "", ""], has_glowing_text: 0b},
+                    keepPacked: 0b,
+                    allow_op_features: 1b,
+                    is_waxed: 0b,
+                    x: 2,
+                    y: -48,
+                    z: 0,
+                    id: "minecraft:sign",
+                    front_text: {
+                        color: "black",
+                        messages: ["a", {color: "red", text: "b"}, "", ""],
+                        has_glowing_text: 0b
+                    }
+                },
+                {
+                    keepPacked: 0b,
+                    sherds: {
+                        back: {id: "minecraft:brick"},
+                        right: {id: "minecraft:brick"},
+                        front: {id: "minecraft:brick"},
+                        left: {id: "minecraft:arms_up_pottery_sherd"}
+                    },
+                    x: 4,
+                    y: -48,
+                    z: 0,
+                    id: "minecraft:decorated_pot"
+                }
+            ],
+            yPos: -4,
+            LastUpdate: 48211L,
+            structures: {starts: {}, References: {}},
+            InhabitedTime: 900L,
+            xPos: 0,
+            Heightmaps: {},
+            blending_data: {max_section: 20, min_section: -4},
+            sections: [
+                {
+                    biomes: {palette: ["minecraft:plains"]},
+                    Y: -4b,
+                    block_states: {palette: [{id: "minecraft:stone"}]}
+                },
+                {
+                    biomes: {palette: ["minecraft:plains"]},
+                    Y: -3b,
+                    block_states: {
+                        data: [L; 18014398509679105, 22517998136852480, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7378697629483820646, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7378697629483820646, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7378697629483820646, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                        palette: [
+                            {id: "minecraft:air"},
+                            {
+                                properties: {waterlogged: "false", facing: "north", type: "single"},
+                                id: "minecraft:chest"
+                            },
+                            {
+                                properties: {waterlogged: "false", rotation: "0"},
+                                id: "minecraft:oak_sign"
+                            },
+                            {
+                                properties: {waterlogged: "false", facing: "north", cracked: "false"},
+                                id: "minecraft:decorated_pot"
+                            },
+                            {
+                                properties: {part: "head", facing: "north", occupied: "false"},
+                                id: "minecraft:red_bed"
+                            },
+                            {
+                                properties: {part: "foot", facing: "north", occupied: "false"},
+                                id: "minecraft:red_bed"
+                            },
+                            {id: "minecraft:stone"}
+                        ]
+                    }
+                }
+            ],
+            isLightOn: 1b,
+            block_ticks: [],
+            PostProcessing: [],
+            DataVersion: 5023,
+            fluid_ticks: []
+        }
+    },
+    "dimensions/minecraft/the_nether/region/r.0.0.mca": {
+        "0 0": {
+            Status: "minecraft:full",
+            zPos: 0,
+            block_entities: [],
+            yPos: 0,
+            LastUpdate: 100L,
+            structures: {starts: {}, References: {}},
+            InhabitedTime: 0L,
+            xPos: 0,
+            Heightmaps: {},
+            sections: [
+                {
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    Y: 0b,
+                    block_states: {palette: [{id: "minecraft:netherrack"}]}
+                }
+            ],
+            block_ticks: [],
+            PostProcessing: [],
+            DataVersion: 5023,
+            fluid_ticks: []
+        }
+    },
+    "generated/minecraft/structure/house.nbt": {
+        DataVersion: 4786,
+        size: [I; 1, 1, 2],
+        palette: [
+            {
+                Name: "minecraft:red_bed",
+                Properties: {facing: "north", part: "head", occupied: "false"}
+            },
+            {
+                Name: "minecraft:red_bed",
+                Properties: {facing: "north", part: "foot", occupied: "false"}
+            }
+        ],
+        blocks: [
+            {pos: [I; 0, 0, 0], state: 0, nbt: {id: "minecraft:bed"}},
+            {pos: [I; 0, 0, 1], state: 1, nbt: {id: "minecraft:bed"}}
+        ],
+        entities: []
+    },
+    level.dat: {
+        Data: {
+            difficulty_settings: {difficulty: "hard", hardcore: 1b, locked: 0b},
+            singleplayer_uuid: [I; 1, 2, 3, 4],
+            Time: 48211L,
+            GameType: 0,
+            ServerBrands: ["vanilla"],
+            version: 19133,
+            LastPlayed: 0L,
+            spawn: {pos: [I; 8, -48, 8], pitch: 0.0f, dimension: "minecraft:overworld", yaw: 0.0f},
+            Version: {Snapshot: 0b, Series: "main", Id: 5023, Name: "26.3"},
+            LevelName: "Hard 26.1",
+            initialized: 1b,
+            WasModded: 0b,
+            DataVersion: 5023,
+            allowCommands: 0b,
+            DataPacks: {Enabled: ["vanilla"], Disabled: ["trade_rebalance"]}
+        }
+    },
+    "players/advancements/00000001-0000-0002-0000-000300000004.json": "{\"minecraft:story/root\":{\"criteria\":{\"crafting_table\":\"2026-01-02 03:04:05 +0000\"},\"done\":true},\"DataVersion\":4786}",
+    "players/data/00000001-0000-0002-0000-000300000004.dat": {
+        DataVersion: 4786,
+        UUID: [I; 1, 2, 3, 4],
+        Pos: [8.5d, -48.0d, 8.5d],
+        Rotation: [0.0f, 0.0f],
+        Motion: [0.0d, 0.0d, 0.0d],
+        Dimension: "minecraft:overworld",
+        OnGround: 1b,
+        Health: 17.0f,
+        foodLevel: 17,
+        foodSaturationLevel: 2.0f,
+        foodExhaustionLevel: 0.0f,
+        playerGameType: 0,
+        XpLevel: 30,
+        XpP: 0.5f,
+        XpTotal: 1395,
+        Score: 1395,
+        SelectedItemSlot: 1,
+        seenCredits: 0b,
+        abilities: {
+            flying: 0b,
+            instabuild: 0b,
+            invulnerable: 0b,
+            mayBuild: 1b,
+            mayfly: 0b,
+            flySpeed: 0.05f,
+            walkSpeed: 0.1f
+        },
+        attributes: [
+            {id: "minecraft:nameplate_distance", base: 48.0d},
+            {id: "minecraft:movement_speed", base: 0.1d}
+        ],
+        respawn: {dimension: "minecraft:overworld", pos: [I; 13, -48, 1], yaw: 0.0f, pitch: 0.0f, forced: 0b},
+        recipeBook: {recipes: ["minecraft:red_bed"], toBeDisplayed: [], isGuiOpen: 0b, isFilteringCraftable: 0b},
+        equipment: {
+            head: {
+                id: "minecraft:decorated_pot",
+                count: 1,
+                components: {"minecraft:pot_decorations": ["minecraft:angler_pottery_sherd", "minecraft:brick"]}
+            }
+        },
+        Inventory: [
+            {
+                Slot: 0b,
+                id: "minecraft:filled_map",
+                count: 1,
+                components: {
+                    "minecraft:map_id": 0,
+                    "minecraft:item_name": {translate: "filled_map.buried_treasure"},
+                    "minecraft:map_color": 3830373,
+                    "minecraft:map_decorations": {+: {type: "minecraft:red_x", x: 1.0d, z: 2.0d, rotation: 180.0f}}
+                }
+            },
+            {
+                Slot: 1b,
+                id: "minecraft:iron_spear",
+                count: 1,
+                components: {
+                    "minecraft:custom_name": "Lance",
+                    "minecraft:attribute_modifiers": [
+                        {
+                            type: "minecraft:nameplate_distance",
+                            id: "a:b",
+                            amount: 3.0d,
+                            operation: "add_value",
+                            slot: "mainhand"
+                        }
+                    ]
+                }
+            },
+            {
+                Slot: 2b,
+                id: "minecraft:red_bed",
+                count: 1,
+                components: {
+                    "minecraft:block_entity_data": {id: "minecraft:bed"},
+                    "minecraft:custom_name": "Bed"
+                }
+            }
+        ],
+        EnderItems: [
+            {
+                Slot: 4b,
+                id: "minecraft:shulker_box",
+                count: 1,
+                components: {
+                    "minecraft:container": [
+                        {
+                            slot: 0,
+                            item: {
+                                id: "minecraft:blue_bed",
+                                count: 1,
+                                components: {"minecraft:block_entity_data": {id: "minecraft:bed"}}
+                            }
+                        }
+                    ]
+                }
+            }
+        ]
+    },
+    "players/stats/00000001-0000-0002-0000-000300000004.json": "{\"stats\":{\"minecraft:used\":{\"minecraft:map\":7},\"minecraft:custom\":{\"minecraft:play_time\":48211}},\"DataVersion\":4786}"
+}

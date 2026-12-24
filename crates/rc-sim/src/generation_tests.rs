@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use rc_data::VersionData;
 
-use super::{Out, Setup, Worker};
+use super::{Out, Worker};
 
 const DIM: &str = "minecraft:overworld";
 
@@ -80,12 +80,18 @@ enum Disk {
     Save,
 }
 
-/// New world: only its generation settings are used (copied into each pass).
+/// New world: only its generation settings are used (copied into each pass). A folder of its
+/// own per call: two tests with the same tag (a batch count) run side by side, and `scratch`
+/// empties the folder at creation and deletes it when the creating thread ends.
 pub(super) fn template(tag: usize) -> Option<(Arc<VersionData>, PathBuf, Vec<String>)> {
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let data = Arc::new(rc_testdata::version_data()?);
     let jar = crate::registries::client_jar(&data)?;
     let regs = crate::registries::load(&jar, &data).ok()?;
-    let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-inflight-{tag}-{}", std::process::id())));
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = rc_testdata::scratch(
+        std::env::temp_dir().join(format!("rc-gen-template-{tag}-{}-{call}", std::process::id())),
+    );
     let mut w = crate::newworld::NewWorld::new("layer");
     w.seed = 20_261_022;
     crate::newworld::create_world(&dir, &data, &w).expect("creation");
@@ -130,20 +136,24 @@ pub(super) fn worker_in(
     biomes: &[String],
     dir: &Path,
 ) -> (Worker, crossbeam_channel::Receiver<Out>) {
+    worker_of(DIM, data, template, biomes, dir)
+}
+
+/// [`worker_in`] of the dimension `dimension`.
+pub(super) fn worker_of(
+    dimension: &str,
+    data: &Arc<VersionData>,
+    template: &Path,
+    biomes: &[String],
+    dir: &Path,
+) -> (Worker, crossbeam_channel::Receiver<Out>) {
     let wgs = ["data", "minecraft", "world_gen_settings.dat"].iter().collect::<PathBuf>();
     std::fs::create_dir_all(dir.join("data").join("minecraft")).unwrap();
     std::fs::copy(template.join(&wgs), dir.join(&wgs)).unwrap();
-    let (spec, seed) = super::read_spec(dir, DIM).expect("settings");
     let (tx, rx) = crossbeam_channel::unbounded();
-    let setup = Setup {
-        data: data.clone(),
-        world: dir.to_owned(),
-        dimension: DIM.into(),
-        height: crate::dimension_height(data, DIM),
-        biome_registry: biomes.to_vec(),
-        spec,
-        seed,
-    };
+    let height = crate::dimension_height(data, dimension);
+    let wgs = crate::dims::GenSettings::read(dir);
+    let setup = super::setup_for(data, dir, &wgs, dimension, height, biomes.to_vec()).expect("settings");
     (Worker::new(setup, tx).expect("generator"), rx)
 }
 
@@ -169,7 +179,10 @@ fn neighbour_light_leaves_before_the_new_chunks() {
             Out::Disabled(e) => format!("disabled {e}"),
             Out::Batch(s) => format!("batch {s}"),
             Out::ChangesApplied(n) => format!("seen {n}"),
-            Out::Refused(p) => format!("refused {} {}", p.0, p.1),
+            Out::Refused(p, _) => format!("refused {} {}", p.0, p.1),
+            Out::FailedRead(p, why) => format!("not read {} {}: {why}", p.0, p.1),
+            Out::Populated(p) => format!("populated {} {}", p.0, p.1),
+            Out::OldHeights(list) => format!("heights of {} old chunks", list.len()),
         })
         .collect();
     let relight = kinds.iter().position(|k| k == "relight 0 0");
@@ -276,7 +289,11 @@ fn run(
                     }
                 }
                 Out::Disabled(e) => panic!("generation: {e}"),
-                Out::ChangesApplied(_) | Out::Refused(_) => {}
+                Out::ChangesApplied(_)
+                | Out::Refused(..)
+                | Out::FailedRead(..)
+                | Out::Populated(_)
+                | Out::OldHeights(_) => {}
                 Out::Batch(_) if disk == Disk::Slow => {}
                 // Everything before is written, acknowledged like `poll_gen` (and `chunk_jobs`).
                 Out::Batch(s) => {
@@ -604,18 +621,10 @@ fn mushroom_walk(
     checked: bool,
     batches: &[Vec<(i32, i32)>],
 ) -> MushroomWalk {
-    let (spec, seed) = super::read_spec(world, dim).expect("settings");
     let (tx, rx) = crossbeam_channel::unbounded();
     let height = crate::dimension_height(data, dim);
-    let setup = Setup {
-        data: data.clone(),
-        world: world.to_owned(),
-        dimension: dim.into(),
-        height,
-        biome_registry: biomes.clone(),
-        spec,
-        seed,
-    };
+    let wgs = crate::dims::GenSettings::read(world);
+    let setup = super::setup_for(data, world, &wgs, dim, height, biomes.clone()).expect("settings");
     let mut w = Worker::new(setup, tx).expect("generator");
     w.mushroom_light_decision = path != MushroomPath::AllLit;
     w.mushroom_light_nearby_search = path == MushroomPath::BlocksThenNearby;
@@ -860,4 +869,103 @@ fn flight_proto_writes() {
         }
     }
     let _ = std::fs::remove_dir_all(&template);
+}
+
+/// Two templates asked with the same tag at once get folders of their own: neither empties the
+/// other's settings. Fails on the code before (one folder per tag: the second call emptied it).
+#[test]
+fn templates_with_the_same_tag_have_their_own_folders() {
+    let (_, first, _) = template(7).expect("26.3 data missing (rc-data cache and client jar)");
+    let (_, second, _) = template(7).expect("26.3 data missing (rc-data cache and client jar)");
+    assert_ne!(first, second, "one folder per call");
+    let settings = ["data", "minecraft", "world_gen_settings.dat"].iter().collect::<PathBuf>();
+    assert!(first.join(&settings).is_file() && second.join(&settings).is_file(), "both settings kept");
+}
+
+/// A data pack dimension named apart from its type, with the Nether's settings (type
+/// included), is generated as the Nether is, at the same heights; the surface's settings under the
+/// Nether's type fill that type's height. Fails on the code before (the name was looked up among
+/// the types, then the terrain made at the surface's height went shifted into the Nether's).
+#[test]
+fn a_data_pack_dimension_is_generated_at_its_types_height() {
+    let (data, template, biomes) = template(43).expect("26.3 data missing (rc-data cache and client jar)");
+    let settings = template.join("data").join("minecraft").join("world_gen_settings.dat");
+    let mut root = crate::nbtio::read_dat(&settings).expect("settings");
+    let dims = crate::nbtio::get_mut(&mut root, "data")
+        .and_then(|d| crate::nbtio::get_mut(d, "dimensions"))
+        .expect("dimensions");
+    let nether = dims.get(crate::dims::NETHER).cloned().expect("Nether settings");
+    crate::nbtio::set(dims, "test:alias", nether);
+    let mut short = dims.get(DIM).cloned().expect("surface settings");
+    crate::nbtio::set(&mut short, "type", rc_proto::nbt::Nbt::String(crate::dims::NETHER.into()));
+    crate::nbtio::set(dims, "test:short", short);
+    std::fs::write(&settings, crate::nbtio::gzip(&crate::nbtio::encode_root(&root))).expect("settings written");
+    let want = crate::dimension_height(&data, crate::dims::NETHER).sections;
+    let blocks = |dimension: &str| {
+        let order = super::DecorOrder::Classes;
+        let (chunks, _) = super::generate_now(data.clone(), &template, dimension, biomes.clone(), &[(0, 0)], order)
+            .expect("generation");
+        let c = chunks.iter().find(|c| (c.x, c.z) == (0, 0)).expect("chunk made");
+        assert_eq!(c.sections.len(), want, "sections of the chunk of {dimension}");
+        c.unpack_blocks()
+    };
+    assert!(blocks("test:alias") == blocks(crate::dims::NETHER), "the alias differs from the Nether");
+    // Ground from the world's bottom, which lies inside the terrain (no block of it is missing).
+    let short = blocks("test:short");
+    let air = short[short.len() - 1];
+    assert!(short[..256].iter().any(|&b| b != air), "nothing at the bottom of the short surface");
+}
+
+/// A finished chunk of 26.2 read as a neighbour (converted on reading, the server's) is not
+/// held as a chunk to write back: the cap evicts it like any finished chunk. Fails on the code
+/// before (marked to write back, it was never evicted under the cap).
+#[test]
+fn a_converted_finished_chunk_is_evicted_under_the_cap() {
+    use rc_proto::nbt::Nbt;
+    let (data, template, biomes) = template(44).expect("26.3 data missing (rc-data cache and client jar)");
+    let source = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-converted-src-{}", std::process::id())));
+    let (mut w, rx) = worker_in(&data, &template, &biomes, &source);
+    w.process(&[(1, 0)]);
+    w.flush();
+    let full = rx
+        .try_iter()
+        .find_map(|o| if let Out::Full(c, _) = o { Some(c) } else { None })
+        .expect("chunk (1, 0) made");
+    let mut root = full.encode(&data, w.states(), crate::dimension_height(&data, DIM), 0).expect("encoding");
+    drop(w);
+    // Written back as 26.2 would: data version 4950, block states naming their block `Name`.
+    crate::nbtio::set(&mut root, "DataVersion", Nbt::Int(4950));
+    let Some(Nbt::List(sections)) = crate::nbtio::get_mut(&mut root, "sections") else { panic!("sections") };
+    for section in sections {
+        let Some(Nbt::List(palette)) =
+            crate::nbtio::get_mut(section, "block_states").and_then(|b| crate::nbtio::get_mut(b, "palette"))
+        else {
+            continue;
+        };
+        for entry in palette.iter_mut() {
+            if let Nbt::Compound(fields) = entry {
+                for (k, _) in fields.iter_mut() {
+                    match k.as_str() {
+                        "id" => *k = "Name".into(),
+                        "properties" => *k = "Properties".into(),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-converted-{}", std::process::id())));
+    let (mut w, _rx) = worker_in(&data, &template, &biomes, &dir);
+    let region = crate::world::dimension_dir(&dir, DIM).join("region");
+    std::fs::create_dir_all(&region).unwrap();
+    let mut f = crate::region::RegionFile::open_or_create(&region.join(crate::region::region_name(1, 0))).unwrap();
+    f.write(crate::region::local_index(1, 0), 1, 0, &crate::nbtio::encode_root(&root)).unwrap();
+    drop(f);
+    w.load(&[(1, 0)]);
+    let s = w.map.get(&(1, 0)).expect("converted chunk read");
+    assert!(s.stage == super::Stage::Full && s.disk_full, "read as the server's finished chunk");
+    assert!(!s.dirty, "a finished chunk is never written back");
+    w.keep = 0;
+    w.evict((0, 0));
+    assert!(!w.map.contains_key(&(1, 0)), "evicted under the cap");
 }

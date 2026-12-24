@@ -2,10 +2,8 @@
 //! crafting by clicks, breaking in survival with loot picked up, deadly fall and respawn,
 //! cooking furnace. Absent: tests ignored.
 
-use std::time::Duration;
-
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::container::HashedStack;
+use rc_proto_v777::container::FingerprintedStack;
 use rc_proto_v777::item::{Inventory, ItemStack};
 
 use crate::tests::{fresh_copy, start_test, test_world, wait_ticks};
@@ -23,8 +21,8 @@ fn stack(data: &rc_data::VersionData, name: &str, count: i32) -> ItemStack {
     ItemStack { item: item_id(data, name), count, added: Vec::new(), removed: Vec::new() }
 }
 
-fn hashed(s: &ItemStack) -> HashedStack {
-    HashedStack { item: s.item, count: s.count, added: Vec::new(), removed: Vec::new() }
+fn hashed(s: &ItemStack) -> FingerprintedStack {
+    FingerprintedStack { item: s.item, count: s.count, added: Vec::new(), removed: Vec::new() }
 }
 
 /// Last window state number seen in the packets received up to `until`.
@@ -270,11 +268,11 @@ fn survival_loop() {
     eprintln!("death message: {message:?}");
     link.send_client_command(0).unwrap();
     let respawn = wait(&s, 5, |e| matches!(e, Event::Respawn { .. }));
-    let Some(Event::Respawn { last_death, .. }) = respawn else { panic!("no respawn") };
+    let Some(Event::Respawn { spawn, .. }) = respawn else { panic!("no respawn") };
     // Place of death passed on respawn (recovery compass).
-    let (dim, at) = last_death.expect("place of death missing from the spawn info");
+    let (dim, at) = spawn.last_death.expect("place of death missing from the spawn info");
     assert_eq!(dim, "minecraft:overworld");
-    assert_eq!([at[0], at[2]], [x0.floor() as i32, z0.floor() as i32], "place of death {at:?}");
+    assert_eq!([at.x, at.z], [x0.floor() as i32, z0.floor() as i32], "place of death {at:?}");
     let h = wait(&s, 5, |e| matches!(e, Event::Health { health, .. } if *health == 20.0));
     assert!(h.is_some(), "health not given back");
     s.link.disconnect();
@@ -332,7 +330,7 @@ fn parity_fall_and_regeneration() {
     let data = std::sync::Arc::new(data);
     let (s, handle, p) = start_test(&dir, data.clone());
     let link = &s.link;
-    std::thread::sleep(Duration::from_millis(500));
+    let _ = wait_ticks(&s, 10);
     let [x0, y0, z0] = p.pos;
     link.send_move(rc_client::link::Move::Pos { pos: [x0, y0 + 10.0, z0] }, false, false).unwrap();
     for i in 1..=10 {

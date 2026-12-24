@@ -1,0 +1,8 @@
+{
+    DataVersion: 1457,
+    Level: {TileEntities: [
+        {id: "beacon", CustomName: "\"q\""}, {id: "minecraft:banner", CustomName: ""}, {id: "minecraft:brewing_stand", CustomName: 5}, {id: "minecraft:chest"},
+        {id: "minecraft:enchanting_table", CustomName: ""}, {id: "minecraft:furnace", CustomName: "a", Items: "x"}, {id: "othermod:box", CustomName: "Loot"},
+        {id: "minecraft:sign", CustomName: "Loot"}, {id: "minecraft:command_block", CustomName: "Loot"}
+    ]}
+}

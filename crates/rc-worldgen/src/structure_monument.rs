@@ -301,9 +301,16 @@ pub fn monument(g: &mut GenStart, around: &[bool]) -> Option<([i32; 3], Vec<Piec
     }
     let (cx8, cz8) = (16 * g.cx + 8, 16 * g.cz + 8);
     let pos = [cx8, g.first_free(cx8, cz8, true) - 1, cz8];
-    let r = &mut g.rng;
-    let o = [Dir::North, Dir::East, Dir::South, Dir::West][r.next_int_bounded(4) as usize];
-    let (west, north) = (16 * g.cx - 29, 16 * g.cz - 29);
+    let o = orientation(&mut g.rng);
+    Some((pos, vec![building_at(&mut g.rng, o, 16 * g.cx - 29, 16 * g.cz - 29)]))
+}
+
+pub(crate) fn orientation(r: &mut DecoRng) -> Dir {
+    [Dir::North, Dir::East, Dir::South, Dir::West][r.next_int_bounded(4) as usize]
+}
+
+/// The building whose north-west corner is at (`west`, `north`), its rooms drawn from `r`.
+pub(crate) fn building_at(r: &mut DecoRng, o: Dir, west: i32, north: i32) -> Piece {
     let bbox = BBox::new([west, 39, north], [west + 57, 61, north + 57]);
     let (mut graph, defs, source, core) = room_graph(r);
     graph[source].claimed = true;
@@ -328,8 +335,7 @@ pub fn monument(g: &mut GenStart, around: &[bool]) -> Option<([i32; 3], Vec<Piec
     rooms.push(Room { kind: RKind::Wing { design: w.wrapping_add(1) & 1 }, bbox: right, def: 0 });
     rooms.push(Room { kind: RKind::Penthouse, bbox: pent, def: 0 });
     let m = Monument { orient: o, graph, rooms };
-    let piece = Piece::Coded { id: "monument", bbox, data: Arc::new(CodedPiece::Monument(Arc::new(m))) };
-    Some((pos, vec![piece]))
+    Piece::Coded { id: "monument", bbox, data: Arc::new(CodedPiece::Monument(Arc::new(m))) }
 }
 
 // ---------------------------------------------------------------- Placement
@@ -409,17 +415,8 @@ impl Mon for P<'_, '_> {
     fn elder(&mut self, x: i32, y: i32, z: i32) {
         let w = self.world(x, y, z);
         if self.zone.contains(w) {
-            // Elder guardian (persistent from the start) finalised by the game at placement (hand, follow
-            // bonus): done by the server at its first load.
-            let e = crate::structure_entities::with(
-                crate::structure_entities::mob(
-                    "minecraft:elder_guardian",
-                    [f64::from(w[0]) + 0.5, f64::from(w[1]), f64::from(w[2]) + 0.5],
-                    0.0,
-                    true,
-                ),
-                vec![("rc_finalize_structure".into(), rc_proto::nbt::Nbt::Byte(1))],
-            );
+            let at = [f64::from(w[0]) + 0.5, f64::from(w[1]), f64::from(w[2]) + 0.5];
+            let e = crate::structure_entities::finalized(self.r, "minecraft:elder_guardian", at);
             self.r.add_entity(w[0], w[2], e);
         }
     }

@@ -598,6 +598,8 @@ impl Blocks {
                 || n.ends_with("shulker_box")
                 || n.ends_with("_shelf")
                 || n.ends_with("copper_golem_statue")
+                // Every weathering stage, waxed or not: all carry the chest block entity.
+                || n.ends_with("copper_chest")
                 || n == "moving_piston"
                 || n == "lectern"
             {
@@ -610,7 +612,9 @@ impl Blocks {
         let raw = data.block_tags();
         let mut resolving = Vec::new();
         for name in raw.keys() {
-            resolve_tag(name, &raw, &by_name, v.blocks.len(), &mut tags, &mut tag_by_name, &mut resolving)?;
+            // A data pack's tag missing one of its references is left out, like the game: what asks
+            // for it by name says so.
+            let _ = resolve_tag(name, &raw, &by_name, v.blocks.len(), &mut tags, &mut tag_by_name, &mut resolving);
         }
         let tag = |n: &str| -> BlockSet { tag_by_name.get(n).map(|&i| tags[i as usize].0.clone()).unwrap_or_default() };
         let motion = tag("minecraft:blocks_motion_in_heightmap");
@@ -1114,7 +1118,12 @@ impl Blocks {
         let Some(l) = self.layout(s, p) else { return s };
         match self.value_facts[l.values as usize].int_first {
             Some(first) if v >= first && v - first < l.count as i32 => self.with(s, p, (v - first) as u8),
-            _ => s,
+            Some(_) => s,
+            // Values that are not consecutive integers: the one `get_int` reads back for `v`.
+            None => match self.values_of(s, p).and_then(|vals| vals.iter().position(|x| x.parse() == Ok(v))) {
+                Some(i) => self.with(s, p, i as u8),
+                None => s,
+            },
         }
     }
 
@@ -1160,32 +1169,26 @@ impl Blocks {
         out
     }
 
-    /// State from an object `{"Name": …, "Properties": {…}}` or a bare identifier.
+    /// State from an object `{"id": …, "properties": {…}}` or a bare identifier. Like in the game,
+    /// a property the block does not have, or whose value is not one of its texts, keeps its default.
     pub fn parse_state(&self, j: &crate::json::Json) -> Result<State, Error> {
         use crate::json::Json;
         let (name, props) = match j {
             Json::Str(s) => (s.as_str(), None),
             _ => (
-                j.get("Name")
-                    .or_else(|| j.get("id"))
-                    .and_then(Json::as_str)
-                    .ok_or_else(|| Error::Format("state without name".into()))?,
-                j.get("Properties").or_else(|| j.get("properties")),
+                j.get("id").and_then(Json::as_str).ok_or_else(|| Error::Format("state without id".into()))?,
+                j.get("properties"),
             ),
         };
         let b = self.block_id(name).ok_or_else(|| Error::Missing(format!("block {name}")))?;
         let mut s = self.default_state(b);
         if let Some(Json::Obj(m)) = props {
             for (k, v) in m {
-                let p = self.prop(k).ok_or_else(|| Error::Format(format!("property {k} of {name}")))?;
-                let val = match v {
-                    Json::Str(x) => x.clone(),
-                    Json::Num(x) => x.to_string(),
-                    Json::Bool(b) => b.to_string(),
-                    _ => return Err(Error::Format(format!("value of {k}"))),
-                };
-                let vi = self.value_index(s, p, &val).ok_or_else(|| Error::Format(format!("{name}[{k}={val}]")))?;
-                s = self.with(s, p, vi);
+                if let (Some(p), Some(value)) = (self.prop(k), v.as_str())
+                    && let Some(index) = self.value_index(s, p, value)
+                {
+                    s = self.with(s, p, index);
+                }
             }
         }
         Ok(s)
@@ -1240,6 +1243,8 @@ fn fluid_tags(data: &DecorData) -> HashMap<String, u8> {
                 "minecraft:flowing_water" => 2,
                 "minecraft:lava" => 4,
                 "minecraft:flowing_lava" => 8,
+                // `fluid_bits` reports blocks without fluid as 16.
+                "minecraft:empty" => 16,
                 t => t.strip_prefix('#').map_or(0, |t| resolve(t, raw, depth + 1)),
             };
         }
@@ -1266,6 +1271,27 @@ fn resolve_tag(
     }
     let entries = raw.get(name).ok_or_else(|| Error::Missing(format!("tag {name}")))?;
     resolving.push(name.to_owned());
+    // The tag leaves the stack on every way out: a failed optional reference must not leave its
+    // dependencies marked as being resolved, or the result would depend on the visiting order.
+    let built = build_tag(name, entries, raw, by_name, nblocks, tags, index, resolving);
+    resolving.pop();
+    tags.push(built?);
+    let i = (tags.len() - 1) as u16;
+    index.insert(name.to_owned(), i);
+    Ok(i)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_tag(
+    name: &str,
+    entries: &[(String, bool)],
+    raw: &HashMap<String, Vec<(String, bool)>>,
+    by_name: &HashMap<String, BlockId>,
+    nblocks: usize,
+    tags: &mut Vec<(BlockSet, Vec<BlockId>)>,
+    index: &mut HashMap<String, u16>,
+    resolving: &mut Vec<String>,
+) -> Result<(BlockSet, Vec<BlockId>), Error> {
     let mut set = BlockSet::with_capacity(nblocks);
     let mut list = Vec::new();
     for (e, required) in entries {
@@ -1292,9 +1318,105 @@ fn resolve_tag(
             return Err(Error::Missing(format!("block {e} (tag {name})")));
         }
     }
-    resolving.pop();
-    tags.push((set, list));
-    let i = (tags.len() - 1) as u16;
-    index.insert(name.to_owned(), i);
-    Ok(i)
+    Ok((set, list))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blocks() -> Option<Blocks> {
+        let jar = rc_testdata::need(
+            rc_data::locate("26.3").ok().map(|i| i.client_jar).filter(|p| p.is_file()),
+            "jar client 26.3",
+        )?;
+        let v = rc_testdata::version_data()?;
+        Blocks::new(&v, &DecorData::from_jar(&jar).expect("decoration data")).ok()
+    }
+
+    fn tag_entries(spec: &[(&str, &[(&str, bool)])]) -> HashMap<String, Vec<(String, bool)>> {
+        spec.iter()
+            .map(|(n, es)| ((*n).to_owned(), es.iter().map(|(e, r)| ((*e).to_owned(), *r)).collect()))
+            .collect()
+    }
+
+    /// Every copper chest (weathering stage, waxed or not) keeps the data of its template block.
+    #[test]
+    fn copper_chests_are_block_entities() {
+        let Some(b) = blocks() else { return };
+        let names: Vec<&str> =
+            (0..b.block_count() as BlockId).map(|i| b.block_name(i)).filter(|n| n.ends_with("copper_chest")).collect();
+        assert!(names.len() >= 8, "{names:?}");
+        for n in names {
+            let s = b.default_state(b.block_id(n).unwrap());
+            assert!(b.facts(s).block_entity, "{n}");
+        }
+        assert!(!b.facts(b.default_state(b.block_id("minecraft:copper_block").unwrap())).block_entity);
+    }
+
+    /// An integer write finds its value in a list that is not made of consecutive integers.
+    #[test]
+    fn with_int_on_values_with_gaps() {
+        let Some(mut b) = blocks() else { return };
+        let wheat = b.default_state(b.block_id("minecraft:wheat").unwrap());
+        let age = b.prop("age").unwrap();
+        let l = b.layout(wheat, age).unwrap().clone();
+        let odd: Vec<String> = (0..l.count).map(|i| (1 + 2 * i32::from(i)).to_string()).collect();
+        b.value_facts[l.values as usize] = ValueFacts::of(&odd);
+        b.value_lists[l.values as usize] = odd;
+        assert_eq!(b.value_facts[l.values as usize].int_first, None);
+        let s = b.with_int(wheat, age, 7);
+        assert_ne!(s, wheat);
+        assert_eq!(b.get_int(s, age), Some(7));
+        // A value the list lacks leaves the state alone.
+        assert_eq!(b.with_int(wheat, age, 4), wheat);
+    }
+
+    /// A fluid tag made of `minecraft:empty` matches the blocks without fluid, as the entry does
+    /// when named directly.
+    #[test]
+    fn fluid_tag_of_empty_keeps_its_bit() {
+        let mut d = DecorData::default();
+        d.insert("tags_fluid/minecraft:only_empty", r#"{"values":["minecraft:empty"]}"#.to_owned());
+        d.insert("tags_fluid/minecraft:both", r##"{"values":["minecraft:water","#minecraft:only_empty"]}"##.to_owned());
+        let t = fluid_tags(&d);
+        assert_eq!(t["minecraft:only_empty"], 16);
+        assert_eq!(t["minecraft:both"], 17);
+    }
+
+    /// A required cycle fails, an optional reference that cycles is dropped, and neither depends
+    /// on which tag is visited first.
+    #[test]
+    fn tag_cycles_do_not_depend_on_the_visiting_order() {
+        let raw = tag_entries(&[
+            ("minecraft:a", &[("#minecraft:b", false), ("minecraft:stone", true)]),
+            ("minecraft:b", &[("#minecraft:c", true), ("minecraft:dirt", true)]),
+            ("minecraft:c", &[("#minecraft:a", true)]),
+        ]);
+        let by_name: HashMap<String, BlockId> =
+            [("minecraft:stone".to_owned(), 0), ("minecraft:dirt".to_owned(), 1)].into_iter().collect();
+        let names = ["minecraft:a", "minecraft:b", "minecraft:c"];
+        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            let (mut tags, mut index, mut resolving) = (Vec::new(), HashMap::new(), Vec::new());
+            for i in order {
+                resolve_tag(names[i], &raw, &by_name, 2, &mut tags, &mut index, &mut resolving)
+                    .unwrap_or_else(|e| panic!("order {order:?}: {e}"));
+                assert!(resolving.is_empty(), "order {order:?}");
+            }
+            let list = |n: &str| {
+                let mut l = tags[index[n] as usize].1.clone();
+                l.sort_unstable();
+                l
+            };
+            assert_eq!(list("minecraft:a"), [0], "order {order:?}");
+            assert_eq!(list("minecraft:b"), [0, 1], "order {order:?}");
+            assert_eq!(list("minecraft:c"), [0], "order {order:?}");
+        }
+        // A cycle of required references is still refused.
+        let raw = tag_entries(&[("minecraft:a", &[("#minecraft:b", true)]), ("minecraft:b", &[("#minecraft:a", true)])]);
+        let (mut tags, mut index, mut resolving) = (Vec::new(), HashMap::new(), Vec::new());
+        let e = resolve_tag("minecraft:a", &raw, &by_name, 2, &mut tags, &mut index, &mut resolving).unwrap_err();
+        assert!(e.to_string().contains("circular"), "{e}");
+        assert!(resolving.is_empty());
+    }
 }

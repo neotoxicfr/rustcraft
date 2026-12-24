@@ -6,9 +6,11 @@
 //! started at zero volume; it stops for good if the entity disappears or becomes silent.
 //! Volumes follow the synchronized velocity (`set_entity_motion`) on every tick.
 
+use rc_data::VersionData;
 use rc_proto_v777::entity::Meta;
 
-use crate::entities::Entity;
+use crate::entities::{Entities, Entity};
+use crate::environ::WorldView;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -19,14 +21,18 @@ enum Kind {
 struct Loop {
     handle: rc_audio::SoundHandle,
     entity: i32,
+    /// Identity of the entity instance the sound was made for: its network id alone could be
+    /// given to another entity, which must not inherit the sound.
+    uuid: u128,
     kind: Kind,
 }
 
 /// State of the sustained sounds (kept in `Riding`).
 pub(crate) struct Loops {
     list: Vec<Loop>,
-    /// Bees to start at the next engine tick (queue of the game's sustained sounds).
-    queued: Vec<(i32, bool)>,
+    /// Bees to start at the next engine tick (queue of the game's sustained sounds): id, UUID of
+    /// the instance, angry.
+    queued: Vec<(i32, u128, bool)>,
     /// Bubble column: player already inside at the previous tick; first tick (no sound).
     in_bubbles: bool,
     first_tick: bool,
@@ -53,6 +59,15 @@ pub(crate) fn minecart_volume(speed: f32, runs: bool) -> f32 {
     if speed >= 0.01 && runs { speed.clamp(0.0, 0.5) * 0.7 } else { 0.0 }
 }
 
+/// An improved minecart off the rails makes no rolling sound, outside nor inside.
+pub(crate) fn silent_off_rails(e: &Entity, data: &VersionData, state: impl Fn(i32, i32, i32) -> u32) -> bool {
+    let rail = |y: f64| {
+        let [x, y, z] = [e.pos[0], y, e.pos[2]].map(|v| v.floor() as i32);
+        data.block_of(state(x, y, z)).is_some_and(|b| b.name.ends_with("rail"))
+    };
+    e.way.is_some() && !rail(e.pos[1] - 0.1 - f64::from(1.0e-5f32)) && !rail(e.pos[1])
+}
+
 /// Volume and pitch of the buzzing: `1.2 × min(v, 0.5)` (cap 0.6) and pitch
 /// `min + clamp(v, min, max) × (max − min)` (adult 0.7–1.1, baby 1.1–1.5); zero when stopped.
 pub(crate) fn bee_params(speed: f32, baby: bool) -> (f32, f32) {
@@ -73,6 +88,12 @@ fn sound_pos(e: &Entity) -> [f64; 3] {
     e.pos.map(|v| f64::from(v as f32))
 }
 
+/// The entity `id` if it is still the instance `uuid` (an id given again to another entity, between
+/// the creation of a sound and its tick, is not the one the sound was made for).
+fn instance(ents: &Entities, id: i32, uuid: u128) -> Option<&Entity> {
+    ents.map.get(&id).filter(|e| e.uuid == uuid)
+}
+
 fn bee_event(angry: bool) -> &'static str {
     if angry { "minecraft:entity.bee.loop_aggressive" } else { "minecraft:entity.bee.loop" }
 }
@@ -84,9 +105,9 @@ impl crate::App {
         let Some(e) = self.entities.map.get(&id) else { return };
         if e.kind == "bee" {
             let angry = bee_angry(e, self.env.env.clocks.game_time);
-            self.riding.loops.queued.push((id, angry));
+            self.riding.loops.queued.push((id, e.uuid, angry));
         } else if e.kind.ends_with("minecart") && !e.meta_bool(4) {
-            let pos = sound_pos(e);
+            let (pos, uuid) = (sound_pos(e), e.uuid);
             let Some(a) = self.audio.get() else { return };
             let req = rc_audio::SoundRequest::new("minecraft:entity.minecart.riding", rc_audio::Category::Neutral)
                 .at(pos)
@@ -94,7 +115,7 @@ impl crate::App {
                 .looping(0)
                 .start_silent();
             if let Some(handle) = a.play_request(req) {
-                self.riding.loops.list.push(Loop { handle, entity: id, kind: Kind::Minecart });
+                self.riding.loops.list.push(Loop { handle, entity: id, uuid, kind: Kind::Minecart });
             }
         }
     }
@@ -107,9 +128,10 @@ impl crate::App {
         let Some(a) = self.audio.get() else { return };
         let game_time = self.env.env.clocks.game_time;
         let runs = self.exact.rate.runs;
+        let view = WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         let loops = &mut self.riding.loops;
-        for (id, angry) in std::mem::take(&mut loops.queued) {
-            let Some(e) = self.entities.map.get(&id) else { continue };
+        for (id, uuid, angry) in std::mem::take(&mut loops.queued) {
+            let Some(e) = instance(&self.entities, id, uuid) else { continue };
             if e.meta_bool(4) {
                 continue;
             }
@@ -119,12 +141,12 @@ impl crate::App {
                 .looping(0)
                 .start_silent();
             if let Some(handle) = a.play_request(req) {
-                loops.list.push(Loop { handle, entity: id, kind: Kind::Bee { angry } });
+                loops.list.push(Loop { handle, entity: id, uuid, kind: Kind::Bee { angry } });
             }
         }
         let mut switched = Vec::new();
         loops.list.retain(|l| {
-            let e = self.entities.map.get(&l.entity);
+            let e = instance(&self.entities, l.entity, l.uuid);
             let Some(e) = e.filter(|e| !e.meta_bool(4) && a.is_playing(l.handle)) else {
                 a.stop_handle(l.handle);
                 return false;
@@ -132,12 +154,13 @@ impl crate::App {
             let (volume, pitch) = match l.kind {
                 Kind::Minecart => {
                     let v = e.velocity;
-                    (minecart_volume(v[0].hypot(v[2]) as f32, runs), 1.0)
+                    let rolls = runs && !silent_off_rails(e, &self.data, |x, y, z| view.state(x, y, z));
+                    (minecart_volume(v[0].hypot(v[2]) as f32, rolls), 1.0)
                 }
                 Kind::Bee { angry } => {
                     // Anger gained or lost: the other loop takes over at the next tick.
                     if bee_angry(e, game_time) != angry {
-                        switched.push((l.entity, !angry));
+                        switched.push((l.entity, l.uuid, !angry));
                         a.stop_handle(l.handle);
                         return false;
                     }
@@ -214,6 +237,34 @@ mod tests {
         let (_, p) = bee_params(0.1, true);
         assert!((p - (1.1 + 1.1 * 0.4)).abs() < 1e-6, "{p}");
         assert_eq!(bee_params(2.0, false).0, 0.6);
+    }
+
+    /// A sound made for a bee does not follow another entity that got its id.
+    #[test]
+    fn a_sound_stays_with_its_entity_instance() {
+        use rc_client::EntityEvent;
+        let add = |id: i32, uuid: u128, kind: i32| {
+            EntityEvent::Add(Box::new(rc_proto_v777::entity::AddEntity {
+                id,
+                uuid,
+                kind,
+                pos: [0.0; 3],
+                velocity: [0.0; 3],
+                pitch: 0.0,
+                yaw: 0.0,
+                head_yaw: 0.0,
+                data: 0,
+            }))
+        };
+        let mut all =
+            Entities { type_names: vec!["minecraft:bee".into(), "minecraft:minecart".into()], ..Default::default() };
+        all.apply(add(7, 100, 0));
+        assert!(instance(&all, 7, 100).is_some());
+        all.apply(EntityEvent::Remove(vec![7]));
+        assert!(instance(&all, 7, 100).is_none(), "gone");
+        all.apply(add(7, 200, 1));
+        assert!(instance(&all, 7, 100).is_none(), "the minecart under the bee's id is not the bee");
+        assert!(instance(&all, 7, 200).is_some());
     }
 
     #[test]

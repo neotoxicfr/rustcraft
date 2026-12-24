@@ -1,0 +1,1 @@
+{ender_pearls: [{id: "TippedArrow"}, {id: "ArmorStand", Silent: 1b}], RootVehicle: {Entity: {id: "ArmorStand", Silent: 0.5f, Marker: "x", Passengers: [{id: "TippedArrow"}]}}}

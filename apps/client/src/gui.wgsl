@@ -121,7 +121,7 @@ fn vs_inst(
 }
 
 fn end_sample(rect: vec4<f32>, p: vec4<f32>) -> vec3<f32> {
-    let uv = fract(vec2<f32>(p.x / p.w, 1.0 - p.y / p.w));
+    let uv = fract(p.xy / p.w);
     return textureSampleLevel(sprites, nearest, rect.xy + uv * rect.zw, 0.0).rgb;
 }
 
@@ -155,7 +155,8 @@ fn fs(i: V) -> @location(0) vec4<f32> {
         return c;
     }
     if i.mode.x == 5u {
-        // Coordinates projected onto the screen (origin at the bottom); texture repeated in the atlas.
+        // Coordinates projected onto the screen (origin at the bottom, where the game shows the first row of the
+        // textures); texture repeated in the atlas.
         let p = vec4<f32>(i.uv.x, 1.0 - i.uv.y, 0.0, 1.0);
         var color = end_sample(screen.sky, p) * END_COLORS[0];
         for (var k = 0u; k < 15u; k++) {

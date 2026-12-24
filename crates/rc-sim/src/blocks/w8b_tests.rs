@@ -423,13 +423,16 @@ fn adventure_flint_does_not_prime_tnt() {
     assert!(p.s.bs.entities.list.is_empty());
     p.s.game_mode = 0;
     p.s.use_item_on_block([105, -59, 105], Dir::Up, [0.5, 0.5, 0.5]);
-    assert_eq!(p.s.bs.entities.list.last().and_then(|e| e.owner), Some(crate::mobs::mob::Ent::Player));
+    assert_eq!(p.s.bs.entities.list.last().and_then(|e| e.owner), Some(p.s.uuid));
     done(p, dir);
 }
 
 /// Piston probes (G5-F14), ignored by default and failing explicitly without a test world.
-/// Launch:
-/// `RUSTCRAFT_SOLO_WORLD=%APPDATA%\.minecraft\saves\Test cargo test --release -p rc-sim -- --ignored blocks::growth::w8b_tests`
+/// Launch, from the repository root, with the path of a copy of the Test world (quoted: it may
+/// hold spaces). PowerShell:
+/// `$env:RUSTCRAFT_SOLO_WORLD = "<copy of the Test world>"; cargo test --release -p rc-sim -- --ignored blocks::growth::w8b_tests`
+/// POSIX shell:
+/// `RUSTCRAFT_SOLO_WORLD="<copy of the Test world>" cargo test --release -p rc-sim -- --ignored blocks::growth::w8b_tests`
 #[allow(dead_code)]
 const G5F14_PROBES: () = ();
 

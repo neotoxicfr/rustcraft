@@ -152,10 +152,12 @@ fn tags(item: &str, tag: &str) -> bool {
         "cow_food" | "sheep_food" | "goat_food" => item == "wheat",
         "horse_food" => matches!(item, "wheat" | "sugar" | "hay_block" | "apple" | "carrot" | "golden_carrot"),
         "llama_food" => matches!(item, "wheat" | "hay_block"),
-        "wolf_food" => matches!(item, "beef" | "bone"),
+        "wolf_food" => matches!(item, "beef" | "bone" | "rabbit_stew"),
         "creeper_igniters" => matches!(item, "flint_and_steel" | "fire_charge"),
         "fishes" => matches!(item, "cod" | "salmon"),
         "axolotl_food" => item == "tropical_fish_bucket",
+        "nautilus_food" => matches!(item, "cod" | "salmon" | "cod_bucket" | "pufferfish_bucket"),
+        "nautilus_bucket_food" => matches!(item, "cod_bucket" | "pufferfish_bucket"),
         "duplicates_allays" => item == "amethyst_shard",
         "parrot_food" => item == "wheat_seeds",
         "wolf_collar_dyes" => item.ends_with("_dye"),
@@ -256,6 +258,11 @@ fn name_tag_spawn_egg_and_lead() {
     let stand = Fake::thing("armor_stand");
     assert_eq!(outcome(&stand, &bare_hand()), NO_SWING, "an armor stand's equipment is the server's");
     assert_eq!(outcome(&stand, &named), SWING, "a name tag names an armor stand");
+    // Two answers the game's client gives without asking whether the server will go along.
+    let villager = Fake::mob(Kind::Villager, adult);
+    assert_eq!(outcome(&villager, &held("minecraft:lead")), NO_SWING, "a lead on a mob that takes none");
+    let dying = Fake::mob(Kind::Zombie, |m| m.health = 0.0);
+    assert_eq!(outcome(&dying, &named), SWING, "a name tag on a dying mob");
 }
 
 /// Dye on a sheep of another colour: the dye sound for the actor; the same colour or a
@@ -294,6 +301,33 @@ fn fish_into_a_bucket() {
     let young_axolotl = Fake::mob(Kind::Axolotl, baby);
     let fed = predict_with(&young_axolotl, &held("minecraft:tropical_fish_bucket"), &player());
     assert_eq!(fed.effects, vec![LocalEffect::FillHeld { result: "minecraft:water_bucket", creative_keeps: true }]);
+}
+
+/// A fish bucket fed to a hurt tamed nautilus, living or undead, or to a young one leaves the water
+/// bucket; a fish without its bucket is only used. Fails on the code before, which emptied the
+/// hand until the server gave the bucket back.
+#[test]
+fn a_fish_bucket_fed_to_a_nautilus_leaves_the_water_bucket() {
+    let water = LocalEffect::FillHeld { result: "minecraft:water_bucket", creative_keeps: true };
+    let hurt = |kind| {
+        Fake::mob(kind, |m| {
+            m.tame = true;
+            m.health = 5.0;
+        })
+    };
+    for seen in [hurt(Kind::Nautilus), hurt(Kind::ZombieNautilus), Fake::mob(Kind::Nautilus, baby)] {
+        for bucket in ["minecraft:pufferfish_bucket", "minecraft:cod_bucket"] {
+            let fed = predict_with(&seen, &held(bucket), &player());
+            assert_eq!(fed, Prediction { outcome: SWING, effects: vec![water] }, "{bucket} to a {}", seen.kind);
+        }
+        let fed = predict_with(&seen, &held("minecraft:cod"), &player());
+        assert_eq!(
+            fed,
+            Prediction { outcome: SWING, effects: vec![LocalEffect::ConsumeHeld] },
+            "cod to a {}",
+            seen.kind
+        );
+    }
 }
 
 /// Golden dandelion on a young mob: locked once, then its 40 ticks on this client.
@@ -425,6 +459,12 @@ fn pets() {
         m.health = 2.0;
     });
     assert_eq!(predict_with(&hurt, &held("minecraft:beef"), &player()).effects, vec![LocalEffect::ConsumeHeld]);
+    // A stew leaves its bowl in the hand, nothing in creative.
+    let bowl = vec![LocalEffect::FillHeld { result: "minecraft:bowl", creative_keeps: false }];
+    assert_eq!(predict_with(&hurt, &held("minecraft:rabbit_stew"), &player()).effects, bowl);
+    let creative = ActingPlayer { infinite_materials: true, ..player() };
+    let kept = predict_with(&hurt, &held("minecraft:rabbit_stew"), &creative).effects;
+    assert_eq!(kept, vec![LocalEffect::ConsumeHeld]);
     let theirs = Fake::mob(Kind::Wolf, |m| {
         m.tame = true;
         m.owner = Some(ME + 1);
@@ -492,7 +532,7 @@ fn bench_entity_click_prediction() {
 /// allowed entities are the game's.
 #[test]
 fn equippable_rules_of_the_game_items() {
-    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let Some(data) = rc_testdata::version_data() else { return };
     let items = data.items().expect("item registry");
     let info = |name: &str| &data.items[items.id(name).unwrap_or_else(|| panic!("{name}")) as usize];
     let saddle = info("minecraft:saddle");

@@ -1,0 +1,14 @@
+{
+    RandomSeed: 1L,
+    generatorName: "FLAT",
+    generatorOptions: {
+        biome: "minecraft:desert",
+        layers: [{height: 3, block: "minecraft:sand"}],
+        structures: {
+            village: {distance: "4"},
+            stronghold: {count: "x"},
+            biome_1: {},
+            oceanmonument: {spacing: "40", separation: "7"}
+        }
+    }
+}

@@ -509,6 +509,8 @@ struct Lane {
     plane_scan: change_scan::PlaneScan,
     /// Changed cells of the resolution, stack by stack, before they are written.
     changes: change_scan::Changes,
+    /// Source heights of the stacks of a parallel resolution (`LIGHTPARSOLVE`), index `dz · sx + dx`.
+    sources: Vec<i32>,
 }
 
 impl Lane {
@@ -523,6 +525,7 @@ impl Lane {
             + self.task_queues.iter().map(queues).sum::<usize>()
             + self.plane_scan.bytes()
             + self.changes.bytes()
+            + self.sources.capacity() * 4
     }
 }
 
@@ -533,6 +536,16 @@ struct Aux {
     secs: Vec<u8>,
     sec_geo: SecGeo,
     memo: HashMap<(i32, i32), Memo>,
+    /// Caches of the tasks of the parallel source heights, kept from one resolution to the next
+    /// (each task resets the one it takes).
+    task_caches: par::Pool<Aux>,
+}
+
+impl Aux {
+    /// Bytes reserved by the caches (memo counted at 24 bytes per slot), those of the tasks included.
+    fn bytes(&self) -> usize {
+        self.secs.capacity() + self.memo.capacity() * 24 + self.task_caches.parked_bytes(Aux::bytes)
+    }
 }
 
 #[derive(Default)]
@@ -554,6 +567,10 @@ struct Work {
     inc: inc::Buf,
     /// Checked incremental resolutions (`LIGHTINCVERIFY`).
     checked: checked_inc::Scratch,
+    /// Emitters listed by each band of a parallel zone read (`LIGHTPARSOLVE`).
+    emitter_bands: Vec<Vec<u32>>,
+    /// Row buffers of the tasks of a parallel zone read.
+    raw_pool: par::Pool<Vec<u32>>,
 }
 
 impl Work {
@@ -566,8 +583,10 @@ impl Work {
             + self.blk.capacity()
             + self.raw.capacity() * 4
             + self.emitters.capacity() * 4
-            + self.aux.secs.capacity()
-            + self.aux.memo.capacity() * 24
+            + self.emitter_bands.capacity() * size_of::<Vec<u32>>()
+            + self.emitter_bands.iter().map(|b| b.capacity() * 4).sum::<usize>()
+            + self.raw_pool.parked_bytes(|r| r.capacity() * 4)
+            + self.aux.bytes()
             + self.lane.bytes()
             + self.lane2.bytes()
             + self.inc.bytes()
@@ -722,33 +741,130 @@ pub(crate) fn relight_zones(
     }
     .filter(|s| *s != changes);
     let c = Ctx { height, t, o, count_queues: crate::stats::queues_counted() };
-    // Resolutions in order: (changes, block, sky).
-    let mut units: Vec<(Vec<[i32; 3]>, bool, bool)> = match sky_changes {
-        None => groups(changes).into_iter().map(|g| (g, true, has_sky)).collect(),
-        Some(_) => groups(changes).into_iter().map(|g| (g, true, false)).collect(),
-    };
-    if let Some(sc) = sky_changes {
-        units.extend(groups(sc).into_iter().map(|g| (g, false, true)));
+    with_plan(o.zone_buf, |plan| run_plan(grid, &c, plan, changes, sky_changes, has_sky, out));
+}
+
+/// Resolution: the changes of a group, whether it resolves the block light, whether it resolves the sky.
+type Unit = (Vec<[i32; 3]>, bool, bool);
+
+/// Scratch of the planning of a relight, kept per thread with `ZONEBUF` (a relight is run at every
+/// tick that changes blocks): the resolutions with their lists of changes, how the groups are
+/// formed, and what the incremental and the parallel groups plan from them.
+#[derive(Default)]
+struct Plan {
+    /// Resolutions in order.
+    units: Vec<Unit>,
+    /// Lists of changes of earlier resolutions, empty, handed out to the next ones.
+    spare: Vec<Vec<[i32; 3]>>,
+    /// Box of each group being formed ([`group_of`]).
+    boxes: Vec<([i32; 3], [i32; 3])>,
+    inc: inc::Scratch,
+    groups: par::GroupsScratch,
+}
+
+/// Lists of changes kept in a [`Plan`] at most.
+const PLAN_LISTS: usize = 64;
+
+impl Plan {
+    fn bytes(&self) -> usize {
+        self.spare.capacity() * size_of::<Vec<[i32; 3]>>()
+            + self.spare.iter().map(|l| l.capacity() * size_of::<[i32; 3]>()).sum::<usize>()
+            + self.boxes.capacity() * size_of::<([i32; 3], [i32; 3])>()
+            + self.inc.bytes()
+            + self.groups.bytes()
     }
+
+    /// The lists of the resolutions put back, empty, to be handed out again.
+    fn recycle(&mut self) {
+        for (mut list, _, _) in self.units.drain(..) {
+            list.clear();
+            self.spare.push(list);
+        }
+        self.spare.truncate(PLAN_LISTS);
+    }
+}
+
+thread_local! {
+    static PLAN: RefCell<Plan> = RefCell::new(Plan::default());
+}
+
+/// `f` with this thread's plan scratch (`keep`, with `ZONEBUF`) or a new one. The kept plan is taken
+/// out of its cell for the call, so a relight started inside `f` simply plans with a new one; it
+/// is given back unless it grew beyond [`RETAIN_BYTES`].
+fn with_plan<R>(keep: bool, f: impl FnOnce(&mut Plan) -> R) -> R {
+    if !keep {
+        return f(&mut Plan::default());
+    }
+    let mut plan = PLAN.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
+    let out = f(&mut plan);
+    plan.recycle();
+    if plan.bytes() <= RETAIN_BYTES {
+        PLAN.with(|cell| *cell.borrow_mut() = plan);
+    }
+    out
+}
+
+/// Groups `changes` as [`groups`] does and appends them to `units` as resolutions of the sheets
+/// `block` and `sky`; their lists come from `spare` when it has any.
+fn push_groups(
+    units: &mut Vec<Unit>,
+    spare: &mut Vec<Vec<[i32; 3]>>,
+    boxes: &mut Vec<([i32; 3], [i32; 3])>,
+    changes: &[[i32; 3]],
+    block: bool,
+    sky: bool,
+) {
+    boxes.clear();
+    let first = units.len();
+    for &c in changes {
+        let g = group_of(boxes, c);
+        match units.get_mut(first + g) {
+            Some(unit) => unit.0.push(c),
+            None => {
+                let mut list = spare.pop().unwrap_or_default();
+                list.push(c);
+                units.push((list, block, sky));
+            }
+        }
+    }
+}
+
+/// The resolutions of a relight, planned into `plan` then run.
+fn run_plan(
+    grid: &mut impl LightGrid,
+    c: &Ctx,
+    plan: &mut Plan,
+    changes: &[[i32; 3]],
+    sky_changes: Option<&[[i32; 3]]>,
+    has_sky: bool,
+    out: &mut [Touched],
+) {
+    let Plan { units, spare, boxes, inc, groups } = plan;
+    // Resolutions in order: (changes, block, sky).
+    push_groups(units, spare, boxes, changes, true, has_sky && sky_changes.is_none());
+    if let Some(sc) = sky_changes {
+        push_groups(units, spare, boxes, sc, false, true);
+    }
+    let o = c.o;
     if o.inc && o.inc_verify && o.inc_overlap {
         // Every group checked, in the order of the zone path.
-        checked_inc::run_in_order(grid, &c, &units, out);
+        checked_inc::run_in_order(grid, c, units, out);
         return;
     }
     if o.inc {
         // Isolated groups resolved incrementally; the rest goes through the zone below.
-        inc::run(grid, &c, &mut units, out);
+        inc::run(grid, c, units, spare, inc, out);
     }
     if o.groups && units.len() > 1 {
         #[cfg(test)]
         RUN_GROUPS.with(|n| n.set(n.get() + 1));
-        par::run_groups(grid, &c, &units, out);
+        par::run_groups(grid, c, units, groups, out);
         return;
     }
     with_work(o.zone_buf, |w| {
         w.aux.memo.clear();
-        for (g, block, sky) in &units {
-            solve_group(grid, &c, w, g, *block, *sky, out);
+        for (g, block, sky) in units.iter() {
+            solve_group(grid, c, w, g, *block, *sky, out);
         }
     });
 }
@@ -1785,3 +1901,7 @@ use zone_read::CellSource;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "fast/tests/scratch_reuse.rs"]
+mod scratch_reuse;

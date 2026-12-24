@@ -57,6 +57,20 @@ fn synced_data() {
     assert!((o.movement_speed() - f64::from(0.3f32) * (1.0 + f64::from(0.3f32))).abs() < 1e-9);
 }
 
+/// The age lock (golden dandelion) reaches the clients, index 17, set then cleared. Fails on the
+/// code before (never written for this family).
+#[test]
+fn synced_age_lock() {
+    for kind in [Kind::Rabbit, Kind::Mooshroom, Kind::Ocelot, Kind::PolarBear, Kind::Turtle, Kind::Parrot] {
+        let mut m = mob(kind);
+        for locked in [true, false] {
+            m.mount.age_locked = locked;
+            m.sync_data();
+            assert_eq!(m.get(17), Some(&Meta::Bool(locked)), "{kind:?}");
+        }
+    }
+}
+
 #[test]
 fn nbt_round_trip() {
     let mut r = mob(Kind::Rabbit);
@@ -136,31 +150,45 @@ fn own_maluses_turtle_parrot() {
 
 #[test]
 fn bear_anger_saved() {
-    use super::super::mob::Ent;
     let mut b = mob(Kind::PolarBear);
-    b.anger_target = Some(Ent::Player);
-    b.surf.angry_at = Some(0x1234);
+    b.anger_uuid = Some(0x1234);
     b.anger_end = 500;
     let e = b.save();
     assert_eq!(crate::nbtio::uuid(e.get("angry_at")), Some(0x1234));
     let mut b2 = mob(Kind::PolarBear);
     b2.load(&e);
-    assert_eq!((b2.anger_target, b2.surf.angry_at), (Some(Ent::Player), Some(0x1234)));
+    // Whom it names is looked for in the world at the first tick, never assumed to be the player.
+    assert_eq!((b2.anger_target, b2.anger_uuid, b2.anger_end), (None, Some(0x1234), 500));
+    assert_eq!(crate::nbtio::uuid(b2.save().get("angry_at")), Some(0x1234), "nobody of that name loaded yet");
     // Anger over: the field read does not survive the next save.
-    b2.anger_target = None;
-    b2.anger_end = -1;
+    b2.stop_being_angry();
     assert!(b2.save().get("angry_at").is_none());
 }
 
+/// Factor applied to the jump strength (0.42 by default): a rabbit at rest or strolling jumps with
+/// 0.2, a faster one with 0.3, one stopped by a block or whose leap aims more than half a block
+/// higher with 0.5; the other animals jump with the plain strength.
 #[test]
 fn rabbit_jump_power() {
+    let (p, dir) = crate::tests_g3f13::open("rabbitjump");
+    let mult = |m: &Mob| super::jump_mult(&p.s, m);
     let mut r = mob(Kind::Rabbit);
     // Requested speed zero (constructor): low jump.
     assert_eq!(r.move_ctl.speed_mod, 0.0);
+    assert_eq!(mult(&r), 0.2 / 0.42);
+    r.move_ctl.speed_mod = 0.6;
+    assert_eq!(mult(&r), 0.2 / 0.42);
     r.move_ctl.speed_mod = 2.2;
+    assert_eq!(mult(&r), 0.3 / 0.42);
+    r.horizontal_collision = true;
+    assert_eq!(mult(&r), 0.5 / 0.42);
     r.horizontal_collision = false;
-    r.jumping = false;
-    // 0.3 normalized by 0.42 then multiplied by the jump strength 0.42.
-    let base = 0.3f32;
-    assert!((base / 0.42 * 0.42 - 0.3).abs() < 1e-6);
+    r.move_ctl.wanted = [0.5, 65.0, 2.5];
+    assert_eq!(mult(&r), 0.3 / 0.42, "higher target, not leaping");
+    r.jumping = true;
+    assert_eq!(mult(&r), 0.5 / 0.42);
+    r.move_ctl.wanted[1] = 64.5;
+    assert_eq!(mult(&r), 0.3 / 0.42, "half a block higher, not more");
+    assert_eq!(mult(&mob(Kind::Turtle)), 1.0);
+    crate::tests_g3f13::finish(p, dir);
 }

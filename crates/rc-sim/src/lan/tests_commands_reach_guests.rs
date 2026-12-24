@@ -33,6 +33,10 @@ pub(super) fn guest(p: &Probe, seat: usize) -> &PlayerCtx {
     p.s.lan.as_ref().and_then(|l| l.guests[seat].ctx.as_deref()).expect("guest in game")
 }
 
+pub(super) fn guest_mut(p: &mut Probe, seat: usize) -> &mut PlayerCtx {
+    p.s.lan.as_mut().and_then(|l| l.guests[seat].ctx.as_deref_mut()).expect("guest in game")
+}
+
 /// A command typed by the host (level 4): success and result.
 pub(super) fn host_runs(p: &mut Probe, text: &str) -> (bool, i32) {
     let mut src = p.s.player_source();
@@ -190,14 +194,13 @@ fn whispers_and_custom_bars_reach_their_players_alone() {
     assert_eq!(host_lines.len(), 1, "the host's echo alone: {host_lines:?}");
     assert!(host_lines[0].0.contains("commands.message.display.outgoing"), "{host_lines:?}");
     assert_eq!(host_lines[0].1, ChatTag::Secure, "the host's own whisper carries no bar");
-    let to_guest: Vec<Vec<u8>> = guest_packets.try_iter().collect();
-    assert!(to_guest.iter().any(|b| holds(b, "commands.message.display.incoming")), "the guest got no whisper");
-    assert!(
-        !other_packets.try_iter().any(|b| holds(&b, "commands.message.display")),
-        "the other guest got the whisper"
-    );
-
     let ids = *p.s.peer.ids();
+    let whispers = |r: &Receiver<Vec<u8>>| {
+        r.try_iter().filter(|b| super::tests_g3f05::id_of(b) == ids.player_chat && holds(b, "hello")).count()
+    };
+    assert_eq!(whispers(&guest_packets), 1, "the guest got no whisper");
+    assert_eq!(whispers(&other_packets), 0, "the other guest got the whisper");
+
     assert!(host_runs(&mut p, "bossbar add test:bar \"Bar\"").0);
     let _ = p.take_events();
     assert!(host_runs(&mut p, "bossbar set test:bar players Guest").0);
@@ -274,16 +277,34 @@ fn trigger_counts_for_another_player_as_source() {
 }
 
 /// `loot … mainhand` run as another player reads that player's hand. Before: "no held items".
+/// The guest holds a silk touch pickaxe and the host's hand is empty: stone mined as the guest
+/// drops stone (the host's empty hand would give cobblestone).
 #[test]
 fn loot_reads_the_hand_of_another_player_as_source() {
     let (mut p, _dir, _packets, _keep) = host_and_guest("lan-loot-guest");
+    let silk = rc_proto::nbt::Nbt::Compound(vec![(
+        "minecraft:enchantments".into(),
+        rc_proto::nbt::Nbt::Compound(vec![("minecraft:silk_touch".into(), rc_proto::nbt::Nbt::Int(1))]),
+    )]);
+    let ctx = guest_mut(&mut p, 0);
+    let slot = 36 + ctx.held as usize;
+    ctx.slots[slot] =
+        Some(crate::player::Stack { id: "minecraft:diamond_pickaxe".into(), count: 1, components: Some(silk) });
+    let host_slot = 36 + p.s.held as usize;
+    assert!(p.s.slots[host_slot].is_none(), "the host's hand is empty");
+    assert!(host_runs(&mut p, "setblock 6 -61 0 minecraft:stone").0, "setup: the block to mine");
     let mined = host_runs(&mut p, "execute as Guest run loot spawn 6.5 -59 0.5 mine 6 -61 0 mainhand");
     assert!(mined.0, "loot … mainhand as the guest");
+    let mut dropped: Vec<&str> =
+        p.s.life.drops.iter().filter(|d| !d.is_removed()).map(|d| d.stack.id.as_str()).collect();
+    dropped.sort_unstable();
+    assert_eq!(dropped, ["minecraft:stone"], "silk touch of the guest's hand, not the host's empty one");
     p.s.lan_close();
 }
 
 /// `damage … by <another player>` credits that player with the hit, as its own hit in play
-/// would. Before: the hit had no author.
+/// would. Before: the hit had no author. The kill counts for the guest (its `totalKillCount`
+/// score), not for the host who typed the command.
 #[test]
 fn damage_by_another_player_credits_that_player() {
     use crate::mobs::species::Kind;
@@ -292,6 +313,12 @@ fn damage_by_another_player_credits_that_player() {
     assert!(host_runs(&mut p, "damage @e[tag=hit,limit=1] 1 minecraft:player_attack by Guest").0);
     let credited = p.s.mobs.get(cow).map(|m| m.last_hurt_by_player);
     assert!(credited.is_some_and(|t| t > 0), "the cow's hit has no player author: {credited:?}");
+    // A deadly hit: whose kill is it?
+    assert!(host_runs(&mut p, "scoreboard objectives add kills totalKillCount").0);
+    assert!(host_runs(&mut p, "damage @e[tag=hit,limit=1] 1000 minecraft:player_attack by Guest").0);
+    let host = p.s.name.clone();
+    assert_eq!(p.s.cmd.scores.get("Guest", "kills"), Some(1), "the guest's kill");
+    assert_eq!(p.s.cmd.scores.get(&host, "kills"), None, "the host got the guest's kill");
     p.s.lan_close();
 }
 

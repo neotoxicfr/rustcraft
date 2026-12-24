@@ -74,11 +74,10 @@ fn reload_event_kinds(events: &[Event]) -> Vec<&'static str> {
 fn add_guest(p: &mut Probe, name: &str) -> crossbeam_channel::Receiver<Vec<u8>> {
     crate::lan::announce::LOCAL_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
     if p.s.lan.is_none() {
-        let req = crate::lan::Publish { open: true, port: 0, guest_commands: false, force_mode: Some(0) };
-        p.s.lan_publish(&req).expect("opening to the local network");
+        p.s.lan_publish(0).expect("opening to the local network");
     }
     let uuid = rc_client::offline_uuid(name);
-    let mut ctx = p.s.new_player_ctx(name, uuid, 2, 0, Some(0));
+    let mut ctx = p.s.new_player_ctx(name, uuid, 2, 0, Some(0)).expect("player entered");
     ctx.loaded = true;
     let (out, received) = crossbeam_channel::unbounded();
     let (keep_input_open, inp) = crossbeam_channel::unbounded();
@@ -341,7 +340,9 @@ fn bench_reload_cost() {
         samples.sort_by(f64::total_cmp);
         samples[samples.len() / 2]
     };
-    let whole = median_ms(&mut || p.s.s9_reload());
+    let whole = median_ms(&mut || {
+        p.s.s9_reload();
+    });
     let jar = crate::registries::Jar::read(&crate::registries::client_jar(&p.s.data).expect("jar")).expect("jar read");
     let pack = median_ms(&mut || {
         std::hint::black_box(p.s.life.pack.reloaded(&jar));

@@ -72,11 +72,15 @@ impl Icon {
         Icon { color: self.color.or(team_color), ..self }
     }
 
-    /// Icon saved under `locator_bar_icon` in an entity compound (the default when absent).
+    /// Icon saved under `locator_bar_icon` in an entity compound (the default when absent). The
+    /// style is completed like any identifier (`bowtie` is `minecraft:bowtie`); without a valid
+    /// one, the game reads nothing of the icon, its colour included.
     pub(crate) fn of_entity(entity: Option<&Nbt>) -> Icon {
         let Some(saved) = entity.and_then(|e| e.get("locator_bar_icon")) else { return Icon::default() };
+        let style = saved.get("style").and_then(Nbt::as_str);
+        let Some(style) = style.filter(|s| rc_commands::components::identifier(s).is_ok()) else { return Icon::default() };
         // Styles are a handful of identifiers: interned, the icon stays a plain copyable value.
-        let style = saved.get("style").and_then(Nbt::as_str).map_or(DEFAULT_STYLE, crate::mobs::mob::intern);
+        let style = crate::mobs::mob::intern(&crate::resource_id::full_id(style));
         let color = match saved.get("color") {
             // Three floats: each channel rounded down at single precision, out of range values
             // wrapped to 8 bits (no clamp), opaque: the game's reading.
@@ -94,17 +98,32 @@ impl Icon {
         Icon { style, color }
     }
 
-    /// `locator_bar_icon` of an entity compound rewritten (left out when it is the default).
-    pub(crate) fn save_into(self, entity: &mut Nbt) {
+    /// Value of `locator_bar_icon`, `None` for the default (not saved).
+    pub(crate) fn to_nbt(self) -> Option<Nbt> {
         if !self.has_data() {
-            crate::nbtio::remove(entity, "locator_bar_icon");
-            return;
+            return None;
         }
         let mut fields = vec![("style".to_owned(), Nbt::String(self.style.to_owned()))];
         if let Some(c) = self.color {
             fields.push(("color".to_owned(), Nbt::Int(c as i32)));
         }
-        crate::nbtio::set(entity, "locator_bar_icon", Nbt::Compound(fields));
+        Some(Nbt::Compound(fields))
+    }
+
+    /// `locator_bar_icon` of an entity compound rewritten (left out when it is the default).
+    pub(crate) fn save_into(self, entity: &mut Nbt) {
+        match self.to_nbt() {
+            Some(icon) => crate::nbtio::set(entity, "locator_bar_icon", icon),
+            None => crate::nbtio::remove(entity, "locator_bar_icon"),
+        }
+    }
+
+    /// The icon written in an entity compound as the game writes it back: identifier completed,
+    /// colour as an integer, nothing for the default or an icon it refuses.
+    pub(crate) fn rewrite(entity: &mut Nbt) {
+        if entity.get("locator_bar_icon").is_some() {
+            Icon::of_entity(Some(entity)).save_into(entity);
+        }
     }
 }
 
@@ -134,8 +153,6 @@ pub(crate) struct Body {
 #[derive(Debug, Clone)]
 pub(crate) struct Player {
     pub body: Body,
-    /// Where its packets go: `None` the host, `Some(k)` LAN guest `k`.
-    pub seat: Option<usize>,
     pub receive_range: f64,
     /// Chunk tracking view: centre chunk and view distance.
     pub view_center: (i32, i32),
@@ -163,12 +180,28 @@ pub(crate) struct Snapshot {
     pub players: Vec<Player>,
     /// Living entities other than players that transmit, or that the manager already knows.
     pub others: Vec<Body>,
+    /// Players that do not stand here but have a waypoint here ([`Stranger`]).
+    pub strangers: Vec<Body>,
+}
+
+/// A player with a waypoint in a world it does not stand in: a change of its team remakes its
+/// connections in every world, `/waypoint modify` tracks it in the world the command runs in,
+/// and neither looks where the player is (the game's own quirk). Nothing it does ends or updates
+/// that waypoint: only the receivers' own moves refresh it, at the player's place in its world.
+#[derive(Debug, Clone, Copy)]
+struct Stranger {
+    body: Body,
+    /// First tick of the player entity the waypoint was made for: a player entity replaced since
+    /// (respawn) or gone from the game leaves the waypoint where it was.
+    born: u64,
 }
 
 /// A packet for one player.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Outgoing {
-    pub seat: Option<usize>,
+    /// Entity id of the player told, wherever it stands now: the end of a connection reaches a
+    /// player that has just left the world.
+    pub player: i32,
     pub packet: Waypoint,
 }
 
@@ -202,11 +235,13 @@ struct Known {
     last_pos: Option<[f64; 3]>,
     /// Tracked as a transmitter, with its order of tracking (`/waypoint list`).
     tracked: Option<u64>,
+    /// Known here without standing here ([`Stranger`]).
+    stranger: bool,
 }
 
 impl Known {
     fn new(is_player: bool, generation: u64) -> Known {
-        Known { is_player, transmit_range: 0.0, receive_range: 0.0, generation, last_pos: None, tracked: None }
+        Known { is_player, transmit_range: 0.0, receive_range: 0.0, generation, last_pos: None, tracked: None, stranger: false }
     }
 }
 
@@ -215,9 +250,11 @@ impl Known {
 enum Place {
     Player(usize),
     Other(usize),
+    Stranger(usize),
 }
 
-/// The world's waypoint manager: transmitters tracked, connections, requests between passes.
+/// The waypoint manager of one world, parked with it: transmitters tracked, connections,
+/// requests between passes.
 #[derive(Debug)]
 pub(crate) struct Waypoints {
     known: HashMap<i32, Known>,
@@ -232,6 +269,7 @@ pub(crate) struct Waypoints {
     retrack: Vec<i32>,
     /// Players whose team changed: their connections made again (new colour).
     remake: Vec<i32>,
+    strangers: Vec<Stranger>,
     /// Snapshot index, rebuilt at each pass (its memory kept from tick to tick).
     index: HashMap<i32, Place>,
     /// Bodies of the snapshot (players first) whose pairs the pass already refreshed from the
@@ -265,6 +303,7 @@ impl Default for Waypoints {
             movement_packets: Vec::new(),
             retrack: Vec::new(),
             remake: Vec::new(),
+            strangers: Vec::new(),
             index: HashMap::new(),
             refreshed: Vec::new(),
             refresh_pair_once: rc_data::opt_switch!("RUSTCRAFT_OPT_WAYPOINT_PAIR_ONCE"),
@@ -320,7 +359,7 @@ impl Waypoints {
     pub(crate) fn sync(&mut self, snap: &Snapshot, out: &mut Vec<Outgoing>) {
         self.index_snapshot(snap);
         if self.locator_bar == Some(true) && !snap.locator_bar {
-            self.break_all(snap, out);
+            self.break_all(out);
         }
         let turned_on = self.locator_bar == Some(false) && snap.locator_bar;
         self.locator_bar = Some(snap.locator_bar);
@@ -328,7 +367,7 @@ impl Waypoints {
         self.follow_ranges(snap, out);
         for id in std::mem::take(&mut self.retrack) {
             if self.index.contains_key(&id) {
-                self.untrack(id, snap, out);
+                self.untrack(id, out);
                 self.track(id, snap, out);
             }
         }
@@ -344,35 +383,57 @@ impl Waypoints {
         }
         self.follow_moves(snap, out);
         self.movement_packets.clear();
+        self.drop_unused_strangers(snap);
     }
 
     fn index_snapshot(&mut self, snap: &Snapshot) {
         self.index.clear();
         for (i, p) in snap.players.iter().enumerate() {
             self.index.insert(p.body.id, Place::Player(i));
+            // A stranger that arrives keeps its waypoint until its arrival makes it again.
+            if let Some(k) = self.known.get_mut(&p.body.id).filter(|k| k.stranger) {
+                k.stranger = false;
+                k.generation = p.generation;
+            }
         }
         for (i, o) in snap.others.iter().enumerate() {
             self.index.entry(o.id).or_insert(Place::Other(i));
         }
+        for (i, s) in snap.strangers.iter().enumerate() {
+            self.index.insert(s.id, Place::Stranger(i));
+            self.known.entry(s.id).or_insert_with(|| Known::new(true, 0)).stranger = true;
+        }
+    }
+
+    /// Strangers with neither a connection here nor their place in the list: forgotten.
+    fn drop_unused_strangers(&mut self, snap: &Snapshot) {
+        for s in &snap.strangers {
+            if !self.is_tracked(s.id) && !self.connections.keys().any(|&(_, transmitter)| transmitter == s.id) {
+                self.known.remove(&s.id);
+                self.strangers.retain(|kept| kept.body.id != s.id);
+            }
+        }
+    }
+
+    /// Player `id` leaves this world: each of its connections ended, in both directions, whether
+    /// or not anyone else stays here.
+    pub(crate) fn player_left(&mut self, id: i32, out: &mut Vec<Outgoing>) {
+        self.remove_player(id, out);
+        self.known.remove(&id);
+        self.movement_packets.retain(|&mover| mover != id);
     }
 
     fn body<'s>(&self, snap: &'s Snapshot, id: i32) -> Option<&'s Body> {
         Some(match *self.index.get(&id)? {
             Place::Player(i) => &snap.players[i].body,
             Place::Other(i) => &snap.others[i],
+            Place::Stranger(i) => &snap.strangers[i],
         })
-    }
-
-    fn player<'s>(&self, snap: &'s Snapshot, id: i32) -> Option<&'s Player> {
-        match *self.index.get(&id)? {
-            Place::Player(i) => Some(&snap.players[i]),
-            Place::Other(_) => None,
-        }
     }
 
     /// Every body of the snapshot, players first.
     fn bodies(snap: &Snapshot) -> impl Iterator<Item = &Body> {
-        snap.players.iter().map(|p| &p.body).chain(snap.others.iter())
+        snap.players.iter().map(|p| &p.body).chain(snap.others.iter()).chain(snap.strangers.iter())
     }
 
     /// Entities gone from the world, and players whose entity was replaced: a player leaves the
@@ -384,15 +445,15 @@ impl Waypoints {
             .filter(|(id, k)| match self.index.get(*id) {
                 None => true,
                 Some(Place::Player(i)) => snap.players[*i].generation != k.generation,
-                Some(Place::Other(_)) => false,
+                Some(Place::Other(_) | Place::Stranger(_)) => false,
             })
             .map(|(id, k)| (*id, k.is_player))
             .collect();
         for (id, is_player) in departed {
             if is_player {
-                self.remove_player(id, snap, out);
+                self.remove_player(id, out);
             } else {
-                self.untrack(id, snap, out);
+                self.untrack(id, out);
             }
             self.known.remove(&id);
         }
@@ -410,7 +471,7 @@ impl Waypoints {
                 if joined_receivers {
                     self.add_player(i, snap, out);
                 } else {
-                    self.remove_player(id, snap, out);
+                    self.remove_player(id, out);
                 }
             }
             // Joining the receivers already tracked it (once is what a joining player gets).
@@ -435,7 +496,7 @@ impl Waypoints {
         if b.transmit_range > 0.0 {
             self.track(b.id, snap, out);
         } else {
-            self.untrack(b.id, snap, out);
+            self.untrack(b.id, out);
         }
     }
 
@@ -446,7 +507,9 @@ impl Waypoints {
         refreshed.clear();
         for b in Self::bodies(snap) {
             let k = self.known[&b.id];
-            let moved = k.last_pos != Some(b.pos) && b.ticked && b.transmit_range > 0.0 && k.tracked.is_some();
+            // A stranger's own moves are told in its world only.
+            let moved =
+                !k.stranger && k.last_pos != Some(b.pos) && b.ticked && b.transmit_range > 0.0 && k.tracked.is_some();
             refreshed.push(moved && self.update_transmitter(b, snap, out));
         }
         // A transmitter refreshed above whose pairs all settled met every player with the same
@@ -494,18 +557,20 @@ impl Waypoints {
 
     /// A player leaves the receivers: told the end of each of its connections, and no longer
     /// tracked as a transmitter either (even while its transmit range stays, like the game).
-    fn remove_player(&mut self, id: i32, snap: &Snapshot, out: &mut Vec<Outgoing>) {
-        let seat = self.player(snap, id).map(|p| p.seat);
-        self.connections.retain(|&(receiver, _), c| {
-            if receiver != id {
-                return true;
+    fn remove_player(&mut self, id: i32, out: &mut Vec<Outgoing>) {
+        self.end_connections(out, |receiver, _| receiver == id);
+        self.untrack(id, out);
+    }
+
+    /// The connections of these (receiver, transmitter) pairs ended, each receiver told.
+    fn end_connections(&mut self, out: &mut Vec<Outgoing>, ended: impl Fn(i32, i32) -> bool) {
+        self.connections.retain(|&(receiver, transmitter), c| {
+            let ends = ended(receiver, transmitter);
+            if ends {
+                out.push(Outgoing { player: receiver, packet: untrack_packet(c.transmitter) });
             }
-            if let Some(seat) = seat {
-                out.push(Outgoing { seat, packet: untrack_packet(c.transmitter) });
-            }
-            false
+            !ends
         });
-        self.untrack(id, snap, out);
     }
 
     fn track(&mut self, id: i32, snap: &Snapshot, out: &mut Vec<Outgoing>) {
@@ -518,30 +583,16 @@ impl Waypoints {
     }
 
     /// Every connection to `id` ended (each receiver told), `id` no longer tracked.
-    fn untrack(&mut self, id: i32, snap: &Snapshot, out: &mut Vec<Outgoing>) {
-        let index = &self.index;
-        self.connections.retain(|&(receiver, transmitter), c| {
-            if transmitter != id {
-                return true;
-            }
-            if let Some(Place::Player(i)) = index.get(&receiver) {
-                out.push(Outgoing { seat: snap.players[*i].seat, packet: untrack_packet(c.transmitter) });
-            }
-            false
-        });
+    fn untrack(&mut self, id: i32, out: &mut Vec<Outgoing>) {
+        self.end_connections(out, |_, transmitter| transmitter == id);
         if let Some(k) = self.known.get_mut(&id) {
             k.tracked = None;
         }
     }
 
     /// Game rule turned off: every connection ended.
-    fn break_all(&mut self, snap: &Snapshot, out: &mut Vec<Outgoing>) {
-        for (&(receiver, _), c) in &self.connections {
-            if let Some(Place::Player(i)) = self.index.get(&receiver) {
-                out.push(Outgoing { seat: snap.players[*i].seat, packet: untrack_packet(c.transmitter) });
-            }
-        }
-        self.connections.clear();
+    fn break_all(&mut self, out: &mut Vec<Outgoing>) {
+        self.end_connections(out, |_, _| true);
     }
 
     /// A connection made from scratch for every receiver (tracking, team change).
@@ -585,12 +636,12 @@ impl Waypoints {
         let key = (r.body.id, t.id);
         match make_connection(t, r) {
             Some(c) => {
-                out.push(Outgoing { seat: r.seat, packet: packet(WaypointOp::Track, &c) });
+                out.push(Outgoing { player: r.body.id, packet: packet(WaypointOp::Track, &c) });
                 self.connections.insert(key, c);
             }
             None => {
                 if let Some(old) = self.connections.remove(&key) {
-                    out.push(Outgoing { seat: r.seat, packet: untrack_packet(old.transmitter) });
+                    out.push(Outgoing { player: r.body.id, packet: untrack_packet(old.transmitter) });
                 }
             }
         }
@@ -612,7 +663,7 @@ impl Waypoints {
             Entry::Occupied(pair) => pair,
             Entry::Vacant(free) => {
                 let Some(c) = offer.then(|| make_connection(t, r)).flatten() else { return true };
-                out.push(Outgoing { seat: r.seat, packet: packet(WaypointOp::Track, &c) });
+                out.push(Outgoing { player: r.body.id, packet: packet(WaypointOp::Track, &c) });
                 return !is_broken(free.insert(c), t, r);
             }
         };
@@ -620,17 +671,17 @@ impl Waypoints {
         if !is_broken(c, t, r) {
             let Some(now) = changed_place(c, t, r) else { return true };
             c.told = now;
-            out.push(Outgoing { seat: r.seat, packet: packet(WaypointOp::Update, c) });
+            out.push(Outgoing { player: r.body.id, packet: packet(WaypointOp::Update, c) });
             return !is_broken(c, t, r);
         }
         match make_connection(t, r) {
             Some(new) => {
-                out.push(Outgoing { seat: r.seat, packet: packet(WaypointOp::Track, &new) });
+                out.push(Outgoing { player: r.body.id, packet: packet(WaypointOp::Track, &new) });
                 *c = new;
                 !is_broken(c, t, r)
             }
             None => {
-                out.push(Outgoing { seat: r.seat, packet: untrack_packet(c.transmitter) });
+                out.push(Outgoing { player: r.body.id, packet: untrack_packet(c.transmitter) });
                 pair.remove();
                 true
             }
@@ -747,31 +798,61 @@ fn untrack_packet(transmitter: u128) -> Waypoint {
 }
 
 impl Server {
-    /// The waypoint connections brought up to date with the world and their packets sent: at the
-    /// end of the tick, and before `/waypoint` answers. Skipped while the server works in another
-    /// world than the host's (`execute in`, a LAN guest's own world): its entities are not those
-    /// of the host's world, the one the connections follow.
-    pub(crate) fn waypoints_sync(&mut self) {
-        if self.muted || self.dims.home.is_some() || !self.works_in_host_world() {
-            return;
+    /// End of the tick: the waypoints of every world a player stands in brought up to date.
+    pub(crate) fn waypoints_tick(&mut self) {
+        self.waypoints_sync();
+        let mut elsewhere: Vec<String> = Vec::new();
+        for c in self.lan_others() {
+            if c.client_world != self.dim.name && !elsewhere.contains(&c.client_world) {
+                elsewhere.push(c.client_world.clone());
+            }
         }
+        for world in elsewhere {
+            self.in_world(&world, Server::waypoints_sync);
+        }
+    }
+
+    /// The waypoint connections of the world the server works in brought up to date and their
+    /// packets sent: at the end of the tick, and before `/waypoint` answers.
+    pub(crate) fn waypoints_sync(&mut self) {
         // The snapshot's memory is kept from tick to tick: no allocation in the usual pass.
         let mut snapshot = std::mem::take(&mut self.waypoints.spare_snapshot);
         self.fill_waypoint_snapshot(&mut snapshot);
         let mut out = Vec::new();
         self.waypoints.sync(&snapshot, &mut out);
         self.waypoints.spare_snapshot = snapshot;
+        self.send_waypoints(out);
+    }
+
+    /// Each packet to its player, whatever world the server works in.
+    fn send_waypoints(&self, out: Vec<Outgoing>) {
         for o in out {
-            self.send_to(o.seat, rc_client::Event::Waypoint(Box::new(o.packet)));
+            let event = rc_client::Event::Waypoint(Box::new(o.packet));
+            if o.player == self.player_id {
+                self.send_personal(event);
+            } else if let Some((seat, _)) = self.kept_players().find(|(_, c)| c.player_id == o.player) {
+                self.send_to(seat, event);
+            }
         }
     }
 
-    /// The players of the world (the host, then the guests in the game, each read with its state
-    /// installed) and the mobs the rules look at.
+    /// The current player leaves the world the server works in for another one: its waypoint
+    /// ends for those who stay, and theirs for it (its client keeps them across a change of
+    /// world).
+    pub(crate) fn waypoints_player_leaves(&mut self) {
+        let mut out = Vec::new();
+        self.waypoints.player_left(self.player_id, &mut out);
+        self.send_waypoints(out);
+    }
+
+    /// The players standing in the world (the host, then the guests in the game, each read with
+    /// its state installed) and the mobs the rules look at.
     pub(crate) fn fill_waypoint_snapshot(&mut self, snap: &mut Snapshot) {
         snap.locator_bar = self.rule("minecraft:locator_bar", true);
         snap.players.clear();
-        snap.players.push(self.as_player(None, |sv| sv.current_player_waypoint(None)));
+        if !self.muted && self.works_in_host_world() {
+            snap.players.extend(self.as_player(None, |sv| sv.current_player_waypoint()));
+        }
         let guests = self.lan.as_ref().map_or(0, |l| l.guests.len());
         let mut taken = std::mem::take(&mut self.waypoints.guest_views);
         // Only a view of this very tick, outside any swap (a command's pass reads everyone again).
@@ -782,17 +863,51 @@ impl Server {
                 continue;
             }
             let fresh = taken.iter().position(|(at, seat, _)| *at == tick && *seat == k && !swapped);
-            let view = match fresh {
-                Some(i) => taken.swap_remove(i).2,
-                None => self.as_player(Some(k), |sv| sv.current_player_waypoint(Some(k))),
-            };
-            snap.players.push(view);
+            match fresh {
+                Some(i) => snap.players.push(taken.swap_remove(i).2),
+                None => snap.players.extend(self.as_player(Some(k), |sv| sv.current_player_waypoint())),
+            }
         }
         taken.clear();
         self.waypoints.guest_views = taken;
         snap.others.clear();
         self.waypoint_mobs(&mut snap.others);
         self.waypoint_decorations(&mut snap.others);
+        self.waypoint_strangers(snap);
+    }
+
+    /// The players with a waypoint here who do not stand here, those a team change or
+    /// `/waypoint modify` has just asked for included, read where they are.
+    fn waypoint_strangers(&mut self, snap: &mut Snapshot) {
+        snap.strangers.clear();
+        let w = &*self.waypoints;
+        if w.strangers.is_empty() && w.retrack.is_empty() && w.remake.is_empty() {
+            return;
+        }
+        let asked: Vec<i32> = w.retrack.iter().chain(&w.remake).copied().collect();
+        let mut kept = std::mem::take(&mut self.waypoints.strangers);
+        for &id in &asked {
+            if !kept.iter().any(|s| s.body.id == id)
+                && let Some(stranger) = self.read_stranger(id)
+            {
+                kept.push(stranger);
+            }
+        }
+        kept.retain(|s| !snap.players.iter().any(|p| p.body.id == s.body.id));
+        for s in &mut kept {
+            match self.read_stranger(s.body.id) {
+                Some(now) if now.born == s.born || asked.contains(&s.body.id) => *s = now,
+                _ => {}
+            }
+        }
+        snap.strangers.extend(kept.iter().map(|s| s.body));
+        self.waypoints.strangers = kept;
+    }
+
+    /// Player `id` in game as it is now, `None` when no player has that entity.
+    fn read_stranger(&mut self, id: i32) -> Option<Stranger> {
+        let seat = if id == self.player_id { self.installed_seat() } else { self.lan_player(id)?.0 };
+        Some(self.as_player(seat, |sv| Stranger { body: sv.player_waypoint_body(), born: sv.entity_born_tick }))
     }
 
     /// Living decorations the rules look at (armor stands, mannequins): a living entity of the
@@ -825,9 +940,9 @@ impl Server {
         if !self.waypoints.guest_view_from_tick {
             return;
         }
-        let view = self.current_player_waypoint(Some(seat));
-        let tick = self.tick;
         self.waypoints.guest_views.retain(|(_, s, _)| *s != seat);
+        let Some(view) = self.current_player_waypoint() else { return };
+        let tick = self.tick;
         self.waypoints.guest_views.push((tick, seat, view));
     }
 
@@ -839,21 +954,16 @@ impl Server {
         in_game && self.seat_client_world(l, k).is_some_and(|world| self.stands_here(world))
     }
 
-    /// The installed player as the waypoint rules see it.
-    fn current_player_waypoint(&self, seat: Option<usize>) -> Player {
+    /// The installed player as the waypoint rules see it; `None` once its dead body has been
+    /// removed from the world: it neither shows nor sees anything until it respawns.
+    fn current_player_waypoint(&self) -> Option<Player> {
+        if self.life.vit.removed_after_death() {
+            return None;
+        }
         let block = crate::mobs::mth::block_of(self.pos);
         let own_camera = self.prog.cmds.camera.is_none_or(|e| e == E::Player);
-        Player {
-            body: Body {
-                id: self.player_id,
-                uuid: self.uuid,
-                pos: self.pos,
-                ticked: self.player_ready(),
-                spectator: self.game_mode == 3,
-                transmit_range: self.player_attribute(TRANSMIT_RANGE),
-                icon: self.player_waypoint_icon(),
-            },
-            seat,
+        Some(Player {
+            body: self.player_waypoint_body(),
             receive_range: self.player_attribute(RECEIVE_RANGE),
             view_center: (block[0] >> 4, block[2] >> 4),
             view: self.view,
@@ -861,6 +971,18 @@ impl Server {
             // Looking through another entity: the game moves the player to it every tick.
             sent_movement: self.waypoints.sent_movement_packet(self.player_id) || !own_camera,
             generation: self.walk.player,
+        })
+    }
+
+    fn player_waypoint_body(&self) -> Body {
+        Body {
+            id: self.player_id,
+            uuid: self.uuid,
+            pos: self.pos,
+            ticked: self.tick > self.entity_born_tick,
+            spectator: self.game_mode == 3,
+            transmit_range: self.player_attribute(TRANSMIT_RANGE),
+            icon: self.player_waypoint_icon(),
         }
     }
 
@@ -908,7 +1030,7 @@ impl Server {
     }
 
     fn mob_waypoint_body(&self, m: &crate::mobs::mob::Mob, transmit_range: f64) -> Body {
-        let team = team_color(self.cmd.scores.team_of_uuid(m.uuid));
+        let team = team_color(self.team_of_mob(m));
         Body {
             id: m.id,
             uuid: m.uuid,
@@ -920,20 +1042,36 @@ impl Server {
         }
     }
 
-    /// Player named `name` (host or guest in the game), by entity id.
-    pub(crate) fn player_id_named(&self, name: &str) -> Option<i32> {
-        if self.name == name {
-            return Some(self.player_id);
+    /// Player named `name` (host or guest in the game): its entity id and the world it is in.
+    fn player_and_world_named(&self, name: &str) -> Option<(i32, String)> {
+        match self.player_named(name)? {
+            E::OtherPlayer(id) => self.other_player(id).map(|c| (id, c.client_world.clone())),
+            _ => Some((self.player_id, self.client_world.clone())),
         }
-        self.lan_others().find(|c| c.name == name).map(|c| c.player_id)
     }
 
-    /// The teams of these score holders changed: the waypoints of those that are players are
-    /// made again with their new colour (the game does not do it for other entities).
+    /// These score holders joined or left a team: the waypoints of those that are players are
+    /// made again with their new colour, in the world each stands in (the game does not do it
+    /// for other entities).
+    pub(crate) fn waypoints_team_joined_or_left<'a>(&mut self, holders: impl IntoIterator<Item = &'a String>) {
+        for h in holders {
+            let Some((id, world)) = self.player_and_world_named(h) else { continue };
+            if self.dim.name == world {
+                self.waypoints.remake(id);
+            } else if let Some(w) = self.dims.parked.iter_mut().find(|w| w.dim.name == world) {
+                w.waypoints.remake(id);
+            }
+        }
+    }
+
+    /// The team of these score holders was modified or removed: the waypoints of those that are
+    /// players are made again in every world, theirs or not ([`Stranger`]).
     pub(crate) fn waypoints_team_changed<'a>(&mut self, holders: impl IntoIterator<Item = &'a String>) {
         for h in holders {
-            if let Some(id) = self.player_id_named(h) {
-                self.waypoints.remake(id);
+            let Some((id, _)) = self.player_and_world_named(h) else { continue };
+            self.waypoints.remake(id);
+            for w in &mut self.dims.parked {
+                w.waypoints.remake(id);
             }
         }
     }

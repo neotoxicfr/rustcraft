@@ -3,6 +3,7 @@
 use super::super::jrand::JRand;
 use super::super::mob::Mob;
 use super::super::species::Kind;
+use super::super::villager::brain::{DimKey, GPos};
 
 fn golem(kind: Kind) -> Mob {
     let mut m = Mob::new(kind, 1, 1, [0.5, 0.0, 0.5], 0.0, JRand::new(42));
@@ -90,13 +91,15 @@ fn nbt_round_trip() {
     let mut cu = golem(Kind::CopperGolem);
     cu.golem.weather = 2;
     cu.golem.next_weather = -2;
-    cu.golem.brain.visited = vec![[1, 2, 3]];
+    // The same place in two dimensions: two chests.
+    let seen = ["minecraft:the_nether", "minecraft:overworld"].map(|d| GPos { dim: DimKey::of(d), pos: [1, 2, 3] });
+    cu.golem.brain.visited = seen.to_vec();
     cu.golem.brain.visited_ttl = 500;
     let mut back = golem(Kind::CopperGolem);
     back.load(&cu.save());
     assert_eq!(back.golem.weather, 2);
     assert_eq!(back.golem.next_weather, -2);
-    assert_eq!(back.golem.brain.visited, vec![[1, 2, 3]]);
+    assert_eq!(back.golem.brain.visited, seen);
     assert_eq!(back.golem.brain.visited_ttl, 500);
     // Quirk 26.3: the constructor's cooldown is lost on reload.
     assert_eq!(back.golem.brain.transport_cd, None);

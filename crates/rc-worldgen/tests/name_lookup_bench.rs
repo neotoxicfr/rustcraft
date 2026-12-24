@@ -12,7 +12,7 @@ mod common;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use rc_worldgen::decor_blocks::{Blocks, Dir, State};
@@ -23,17 +23,24 @@ use rc_worldgen::decor_region::{DecoChunk, Region};
 struct Counting;
 
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+/// Counting is on only during the allocation pass of [`time`]: a shared atomic bumped by every
+/// allocation would add contention (and a cost the borrowing path does not pay) to the timings.
+static COUNTING: AtomicBool = AtomicBool::new(false);
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        if COUNTING.load(Ordering::Relaxed) {
+            ALLOCS.fetch_add(1, Ordering::Relaxed);
+        }
         unsafe { System.alloc(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         unsafe { System.dealloc(p, l) }
     }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
-        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        if COUNTING.load(Ordering::Relaxed) {
+            ALLOCS.fetch_add(1, Ordering::Relaxed);
+        }
         unsafe { System.realloc(p, l, n) }
     }
 }
@@ -54,20 +61,24 @@ const TAGS: [&str; 10] = [
     "minecraft:ice",
 ];
 
-/// (ns per operation, allocations per operation) of one round of `f` repeated `reps` times, best of 5.
+/// (ns per operation, allocations per operation) of `f` repeated `reps` times: the best of 5 timed
+/// rounds with the counter off, then one separate counted round.
 fn time(reps: usize, ops: usize, mut f: impl FnMut() -> u64) -> (f64, f64) {
     let mut best = f64::MAX;
-    let mut allocs = 0;
     for _ in 0..5 {
-        let a0 = ALLOCS.load(Ordering::Relaxed);
         let t = Instant::now();
         for _ in 0..reps {
             black_box(f());
         }
-        let dt = t.elapsed().as_secs_f64() * 1e9 / (reps * ops) as f64;
-        allocs = ALLOCS.load(Ordering::Relaxed) - a0;
-        best = best.min(dt);
+        best = best.min(t.elapsed().as_secs_f64() * 1e9 / (reps * ops) as f64);
     }
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    COUNTING.store(true, Ordering::Relaxed);
+    for _ in 0..reps {
+        black_box(f());
+    }
+    COUNTING.store(false, Ordering::Relaxed);
+    let allocs = ALLOCS.load(Ordering::Relaxed) - a0;
     (best, allocs as f64 / (reps * ops) as f64)
 }
 

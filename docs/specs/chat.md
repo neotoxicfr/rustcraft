@@ -120,7 +120,7 @@ Offline server: messages arrive without a signature and with empty last seen; th
 
 ### 1.8 Players' chat sessions and verification (client)
 
-**Services keys**: at launch, the game reads the services' public key set (address `authentication/getPublicKeys` of the discovery document, fallback `https://api.minecraftservices.com/publickeys`, no token). Only the `playerCertificateKeys` keys (RSA 4,096 bits, X.509 in base 64) are used here. Empty set (services unreachable): "the client cannot verify".
+**Services keys**: at launch, the game reads the services' public key set (address `authentication/getPublicKeys` of the discovery document, no token; no fallback address: without the document the read fails, `authentication.md` § 1.7). Only the `playerCertificateKeys` keys (RSA 4,096 bits, X.509 in base 64) are used here. Empty set (services unreachable): "the client cannot verify".
 
 **Secure chat enforced** = the client can verify **and** the `login` packet announces it.
 
@@ -183,7 +183,7 @@ Client state: circular array of 20 slots (empty), index `queue`, counter `offset
 
 | Setting | Default | Effect |
 |---|---|---|
-| chat scale `s` | 1.0 (0–1) | drawing factor |
+| chat scale `s` | 1.0 (0–1) | drawing factor; 0 (shown as "off") hides the chat, § 3.2 |
 | width | 1.0 → `⌊p·280 + 40⌋` = **320** GUI px | 40–320 |
 | height closed | `70/160 = 0.4375` → `⌊p·160 + 20⌋` = **90** px | 20–180 |
 | height open | 1.0 → **180** px | |
@@ -200,6 +200,7 @@ All the quantities below are in **chat units**; one chat unit = `s` GUI px. Draw
 
 - `L = ⌈width / s⌉` (max text width for drawing); for **splitting** into lines we take `⌊width / s⌋` (sic: two different roundings).
 - `bottom = ⌊(guiHeight − 40) / s⌋`.
+- `s = 0`: no minimum replaces it. The divisions by `s` give infinity, held at the largest 32-bit integer (messages are not split), and everything is drawn at scale 0: nothing is visible. Rustcraft divides by `max(s, 0.01)` and also draws at scale 0, with the same result on screen.
 - Entry height `h = ⌊9·(sp + 1)⌋` (9 by default).
 - Text offset `d = round(8·(sp + 1) − 4·sp)` (8 by default).
 - Lines per page `N = ⌊height / h⌋`: **10** closed, **20** open (defaults).
@@ -224,7 +225,7 @@ Walk: draw lines `i = min(line_count − scroll, N) − 1` down to 0, stored lin
 ### 3.5 Scrolling (chat open)
 
 - Wheel: step = ±1 (clamped), ×7 except with Shift. Page Up: `+(N − 1)`; Page Down: `−(N − 1)`.
-- `scroll` clamped to `[0, line_count − N]`; returning to 0 clears "new message".
+- `scroll` clamped to `[0, max(0, line_count − N)]`; returning to 0 clears "new message".
 - Message received with chat open and `scroll > 0`: `scroll += 1` per line added, "new message" flag raised.
 - Scrollbar (if `line_count·h ≠ c·h`, `c` = lines drawn): `H = c·h`, `V = line_count·h`, `y = scroll·H / line_count − bottom`, height `H² / V`; two rectangles from `−y` to `−y − height`: `x ∈ [L+4, L+6]` colour `0xCC3333` if new message otherwise `0x3333AA`, then `x ∈ [L+5, L+6]` colour `0xCCCCCC`; alpha 170 if `y > 0`, otherwise 96.
 
@@ -247,7 +248,7 @@ Chat open: hovering the bar → tooltip (width ≤ 210) with `chat.tag.*`; the "
 - Chat restrictions (account): extra red underlined line `chat_screen.restricted` above the messages **[out of scope offline]**.
 
 ### 3.8 Deferred queue
-If the delay > 0, messages are queued and released one at a time when `now ≥ last_display + delay`. Line `chat.queue` ("[+n pending line(s)]") below the chat, opacity ×0.5, on a background `x ∈ [−2, L+4]`, `y ∈ [bottom, bottom+9]`. Delay 0 by default: immediate display.
+If the delay > 0, messages are queued and released one at a time when `now ≥ last_display + delay`. Line `chat.queue` ("[+n pending line(s)]") below the chat, opacity ×0.5, on a background `x ∈ [−2, L+4]`, `y ∈ [bottom, bottom+9]`; neither drawn nor clickable, like the rest of the chat, as long as no message has been displayed (unless the open chat is restricted). Singleplayer pause: the queue is frozen and each paused tick moves `last_display` forward by 50 ms, so that the wait left is the same afterwards. Delay 0 by default: immediate display.
 
 ---
 

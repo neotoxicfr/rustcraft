@@ -1,9 +1,11 @@
 //! Golems end to end on a copy of the test world (`RUSTCRAFT_SOLO_WORLD`, generated zone
 //! 200..231) driven by the probe: construction from blocks (standing, lying), copper golem and
-//! chest, snow trail and snowballs, iron golem against zombie, chest sorting.
+//! chest, snow trail and snowballs, iron golem against zombie, chest sorting. The slime's
+//! contact, the melting and the villager wandered to are tried on a fresh flat world.
 
 use rc_proto::nbt::Nbt;
 
+use super::super::jrand::JRand;
 use super::super::species::Kind;
 use crate::blocks::probe::{Probe, state_string};
 
@@ -15,10 +17,8 @@ fn probe(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     p.run(
         "fill 200 -60 200 231 -60 231 minecraft:stone\nfill 200 -59 200 231 -50 231 minecraft:air\nplayer 216.5 -59 202.5 0 0\n",
     );
-    if name_at(&p, [216, -60, 216]) != "minecraft:stone" {
-        eprintln!("zone 200..231 missing from the copy");
-        return None;
-    }
+    // Only a missing world or missing data skips a test: a floor that did not take fails it.
+    assert_eq!(name_at(&p, [216, -60, 216]), "minecraft:stone", "floor at 216 -60 216: zone 200..231 missing");
     p.s.game_mode = 0;
     // The whole simulated zone (mobs within `view − 2` chunks of the player).
     p.s.view = 8;
@@ -240,9 +240,10 @@ fn sort_one_trip(p: &mut Probe, cobblestone_there: i32) -> SortTrip {
     sorted
 }
 
-/// Demo world (`RUSTCRAFT_F06_PREP=<folder>`, `RUSTCRAFT_F06_SCENE=static|live`): player at
-/// (210.5, −59, 210.5) facing east; iron and snow golems, four copper golems (intact to
-/// oxidized), an iron golem built from blocks; `static`: no AI.
+/// Demo world (`RUSTCRAFT_F06_PREP=<folder>`, not existing yet and on the volume of the temporary
+/// folder; `RUSTCRAFT_F06_SCENE=static|live`): player at (210.5, −59, 210.5) facing east; iron
+/// and snow golems, four copper golems (intact to oxidized), an iron golem built from blocks;
+/// `static`: no AI.
 #[test]
 #[ignore]
 fn prep_golems_world() {
@@ -251,6 +252,10 @@ fn prep_golems_world() {
     else {
         return;
     };
+    // Never replaced: the final rename may fail (another volume), and an earlier export would be
+    // lost for nothing.
+    let dest = std::path::PathBuf::from(dest);
+    assert!(!dest.exists(), "{} exists already: remove it or name another folder", dest.display());
     let live = std::env::var("RUSTCRAFT_F06_SCENE").is_ok_and(|s| s == "live");
     let dir = super::super::tests::prep(
         &world,
@@ -303,8 +308,6 @@ fn prep_golems_world() {
             std::fs::write(&path, crate::nbtio::gzip(&crate::nbtio::encode_root(&pl))).unwrap();
         }
     }
-    let dest = std::path::PathBuf::from(dest);
-    let _ = std::fs::remove_dir_all(&dest);
     std::fs::rename(&dir, &dest).unwrap();
     eprintln!("F06 world prepared: {}", dest.display());
 }
@@ -364,6 +367,97 @@ fn iron_golem_anger_reloaded_keeps_its_target() {
     assert!(seen, "anger not attached to the cow");
     drop(p);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A slime and an iron golem of one team, which lets its members push each other: without
+/// friendly fire the slime's contact does not hurt the golem, with it (a team's default) it
+/// does; the golem pushes the slime either way. Fails on the code before (hurt in both cases).
+#[test]
+fn a_slime_spares_a_golem_of_its_team_without_friendly_fire() {
+    let (mut p, dir) = crate::tests_g3f13::open("f06-slime-team");
+    let mut slime = p.s.new_mob(Kind::Slime, [4.5, -60.0, 4.5], 0.0);
+    slime.set_size(2, true);
+    let (slime_id, slime_uuid) = (slime.id, slime.uuid);
+    p.s.add_mob(slime);
+    let mut golem = p.s.new_mob(Kind::IronGolem, [5.2, -60.0, 4.5], 0.0);
+    let run = |p: &mut Probe, text: &str| {
+        let src = p.s.server_source();
+        assert!(p.s.perform(src, text).0, "command refused: {text}");
+    };
+    run(&mut p, "team add blob");
+    for uuid in [slime_uuid, golem.uuid] {
+        assert!(p.s.cmd.scores.join_team(&crate::nbtio::uuid_text(uuid), "blob"));
+    }
+    for friendly_fire in [false, true] {
+        run(&mut p, &format!("team modify blob friendlyFire {friendly_fire}"));
+        let i = p.s.mob_index(slime_id).expect("slime");
+        p.s.mobs.list.get_mut(i).expect("slime").vel = [0.0; 3];
+        p.s.mob_push_entities(&mut golem);
+        assert!(p.s.mob_ref(slime_id).expect("slime").vel[0] < 0.0, "slime not pushed");
+        assert_eq!(golem.health < 100.0, friendly_fire, "health {}", golem.health);
+    }
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// A data pack's dimension of the Nether's type melts a snow golem like the Nether, its biome
+/// saying nothing. Fails on the code before (a type named like the dimension was looked for).
+#[test]
+fn a_snow_golem_melts_in_a_dimension_of_the_nether_type() {
+    let (mut p, dir) = crate::tests_g3f13::open("f06-melt-type");
+    let at = [4, -60, 4];
+    assert!(!p.s.snow_golem_melts(at), "overworld plains");
+    p.s.wgs.add_dimension_for_test("test:hot_isles", "minecraft:the_nether");
+    p.s.dim.rename("test:hot_isles");
+    let melts = p.s.snow_golem_melts(at);
+    p.s.dim.rename("minecraft:overworld");
+    assert!(melts, "Nether type: the golem melts");
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// The village wander heads for the villager drawn by one draw of the world random among those
+/// who want a golem, in the list's order; nobody wanting one, nothing is drawn. No search
+/// allocates (fails on the code before: a list of positions each time, for the same cells).
+#[test]
+fn iron_golem_wanders_toward_the_villager_drawn() {
+    let (mut p, dir) = crate::tests_g3f13::open("f06-drawn-villager");
+    let mut golem = p.s.new_mob(Kind::IronGolem, [60.5, -60.0, 8.5], 0.0);
+    golem.on_ground = true;
+    golem.rng = JRand::new(11);
+    // West, not wanting one, east: ranks 0 and 1 are the two ends.
+    let villagers = [48.5, 60.5, 72.5].map(|x| spawn(&mut p, Kind::Villager, [x, -60.0, 8.5]));
+    p.s.mobs.rng = JRand::new(7);
+    let mut before = p.s.mobs.rng;
+    assert_eq!(p.s.golem_towards_villager(&mut golem), None, "nobody slept yet");
+    assert_eq!(p.s.mobs.rng.next_long(), before.next_long(), "a draw for nobody");
+    let now = p.s.time;
+    for (id, golem_seen) in villagers.into_iter().zip([None, Some(599), None]) {
+        let i = p.s.mob_index(id).expect("villager");
+        let npc = p.s.mobs.list.get_mut(i).expect("villager").npc.as_mut().expect("villager");
+        let mem = &mut npc.brain.as_mut().expect("brain").mem;
+        (mem.last_slept, mem.golem) = (Some(now), golem_seen);
+    }
+    let allocations = crate::test_alloc::allocations;
+    // The tests' own check of the per-species index collects lists: off while counting.
+    crate::mobs::index::set_verify(false);
+    p.s.golem_towards_villager(&mut golem); // caches filled
+    let (mut ends, mut allocated) = ([0; 2], 0);
+    for _ in 0..32 {
+        let mut expected = p.s.mobs.rng;
+        let drawn = expected.next_int_bound(2) as usize;
+        let before = allocations();
+        let to = p.s.golem_towards_villager(&mut golem);
+        allocated += allocations() - before;
+        assert_eq!(p.s.mobs.rng.next_long(), expected.next_long(), "one draw of the world random");
+        // Within a quarter turn of the villager, so in the golem's own column at worst; none when
+        // the golem's ten tries all miss the ground.
+        let toward = to.map_or(0.0, |to| (to[0] - golem.pos()[0]) * [-1.0, 1.0][drawn]);
+        assert!(toward >= 0.0, "villager {drawn} drawn, heading for {to:?}");
+        ends[drawn] += i32::from(toward > 0.0);
+    }
+    assert!(ends.iter().all(|n| *n > 0), "both villagers headed for: {ends:?}");
+    crate::mobs::index::set_verify(true);
+    assert_eq!(allocated, 0, "32 searches allocate");
+    crate::tests_g3f13::finish(p, dir);
 }
 
 /// The spawn obstruction test of the golem `g`, as the villagers' summoning makes it.

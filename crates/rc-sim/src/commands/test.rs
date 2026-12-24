@@ -115,15 +115,21 @@ impl Server {
                 (best.into_iter().collect(), Vec::new())
             }
             Finder::LookedAt => {
-                if s.entity != Some(E::Player) {
-                    return Err(Fail(tr!("command.failed")));
-                }
-                // Through the player's camera: the entity they spectate, if any.
-                let cam = self.prog.cmds.camera.filter(|&e| self.ent_exists(e)).unwrap_or(E::Player);
-                let (at_cam, [yaw, pitch]) = (self.e_pos(cam), self.ent_rot(cam));
-                let eye = [at_cam[0], at_cam[1] + self.ent_eye_height(cam), at_cam[2]];
-                let v = rc_physics::ray::view_vector(pitch, yaw);
-                let end = [eye[0] + v[0] * 250.0, eye[1] + v[1] * 250.0, eye[2] + v[2] * 250.0];
+                // The executing player (`execute as` may name another player of the list): its
+                // own camera, read with that player installed.
+                let who = match s.entity {
+                    Some(e) if e.is_player() => e,
+                    _ => return Err(Fail(tr!("command.failed"))),
+                };
+                let seen = self.on_player(who, |sv| {
+                    // Through the player's camera: the entity they spectate, if any.
+                    let cam = sv.prog.cmds.camera.filter(|&e| sv.ent_exists(e)).unwrap_or(E::Player);
+                    let (at_cam, [yaw, pitch]) = (sv.e_pos(cam), sv.ent_rot(cam));
+                    let eye = [at_cam[0], at_cam[1] + sv.ent_eye_height(cam), at_cam[2]];
+                    let v = rc_physics::ray::view_vector(pitch, yaw);
+                    (eye, [eye[0] + v[0] * 250.0, eye[1] + v[1] * 250.0, eye[2] + v[2] * 250.0])
+                });
+                let Some((eye, end)) = seen else { return Err(Fail(tr!("command.failed"))) };
                 let hit = self.in_dimension(&s.dim.clone(), |sv| {
                     let mut seen: Vec<P> = sv
                         .test_blocks_around(at, FAR)
@@ -139,9 +145,18 @@ impl Server {
         })
     }
 
-    /// Test instance blocks (their points of interest) within `r` of `at`, in the game's order.
+    /// Test instance blocks (their points of interest) within `r` of `at`, in the game's order,
+    /// those of an earlier session included. Their chunks are loaded: every caller reads the data
+    /// of the blocks it is given, which loads the chunk in the game.
     fn test_blocks_around(&mut self, at: P, r: i32) -> Vec<P> {
-        self.poi_in_range(|t| t == PoiType::TestInstance, at, r, Occupancy::Any).into_iter().map(|rec| rec.pos).collect()
+        self.poi_read_unloaded(at, r);
+        let found = self.poi_in_range(|t| t == PoiType::TestInstance, at, r, Occupancy::Any);
+        let list: Vec<P> = found.into_iter().map(|rec| rec.pos).collect();
+        let mut chunks: Vec<(i32, i32)> = list.iter().map(|q| (q[0] >> 4, q[2] >> 4)).collect();
+        chunks.sort_unstable();
+        chunks.dedup();
+        self.load_now(&chunks);
+        list
     }
 
     /// Does a test's structure exist (its template)? Otherwise the failure is reported.
@@ -289,10 +304,14 @@ impl Server {
         self.tell_source(s, tr!("commands.test.locate.started"));
         let at = s.pos.map(|v| v.floor() as i32);
         let wanted: Vec<String> = tests.iter().map(|t| t.id.clone()).collect();
-        // Every world the server holds, in its order (the others hold no loaded block).
+        // Every world of the save, in its order. One not opened yet in this session is only opened
+        // if it has points of interest on the disk: without any it holds no test block.
         let mut levels: Vec<String> = Vec::new();
         for d in self.world_dimensions() {
-            if d == self.dim.name || self.dims.parked.iter().any(|w| w.dim.name == d) {
+            if d == self.dim.name
+                || self.dims.parked.iter().any(|w| w.dim.name == d)
+                || crate::world::dimension_dir(&self.world, &d).join("poi").is_dir()
+            {
                 levels.push(d);
             }
         }
@@ -349,7 +368,7 @@ impl Server {
         if n == 0 {
             return Err(Fail(tr!("commands.test.error.no_test_instances")));
         }
-        self.output_player_coordinates(s, &dims);
+        self.output_player_coordinates(s, &mut self.keep_source(s), &dims);
         self.ok(s, tr!("commands.test.locate.done", n));
         Ok(n as i32)
     }
@@ -357,12 +376,16 @@ impl Server {
     /// `test pos`: the block looked at (10 blocks), relative to the corner of the test
     /// structure holding it (searched within 15 blocks, then 250), highlighted for the player.
     fn test_pos(&mut self, s: &Src, var: &str) -> R {
-        if s.entity != Some(E::Player) {
-            return Err(Fail(tr!("permissions.requires.player")));
-        }
-        let eye = [self.pos[0], self.pos[1] + self.ent_eye_height(E::Player), self.pos[2]];
-        let ray = crate::fluid_use::SimRay(self, false);
-        let target = rc_physics::ray::item_clip(&ray, eye, self.pitch, self.yaw, 10.0, rc_physics::ray::Fluids::None).pos;
+        // The executing player (`execute as` may name another player of the list): its own eyes,
+        // read with that player installed. A ray ending in the air keeps the block it ends in, as
+        // the game's pick does.
+        let who = self.source_player(s)?;
+        let looked = self.on_player(who, |sv| {
+            let eye = [sv.pos[0], sv.pos[1] + sv.ent_eye_height(E::Player), sv.pos[2]];
+            let ray = crate::fluid_use::SimRay(sv, false);
+            rc_physics::ray::item_clip(&ray, eye, sv.pitch, sv.yaw, 10.0, rc_physics::ray::Fluids::None).pos
+        });
+        let Some(target) = looked else { return Err(Fail(tr!("permissions.requires.player"))) };
         let dim = s.dim.clone();
         let holder = self.in_dimension(&dim, |sv| {
             [NEAR, FAR].into_iter().find_map(|r| {
@@ -384,10 +407,13 @@ impl Server {
         coords.style.bold = Some(true);
         coords.style.color = Some(GREEN);
         hover_text(&mut coords, tr!("commands.test.coordinates.copy"));
+        // The text the game puts on the clipboard: a line of Java for the test sources a player
+        // pastes it into, byte for byte.
         copy_click(&mut coords, format!("final BlockPos {var} = new BlockPos({desc});"));
         let name = crate::commands::cmds_ents::plain(&self.ti_name(&g.data));
         self.ok(s, tr!("commands.test.relative_position", name, coords));
-        let _ = self.send(rc_client::Event::GameTestHighlight { absolute: target, relative: rel });
+        // The highlight goes to the executing player.
+        let _ = self.on_player(who, |sv| sv.send(rc_client::Event::GameTestHighlight { absolute: target, relative: rel }));
         Ok(1)
     }
 

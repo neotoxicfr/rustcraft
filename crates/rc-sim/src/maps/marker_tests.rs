@@ -5,7 +5,7 @@
 
 use rc_proto::nbt::Nbt;
 
-use super::{Banner, Deco, MapData};
+use super::{Banner, BannerUse, Deco, MapData};
 use crate::bench_kit::cmd;
 use crate::blocks::probe::Probe;
 use crate::items::set_component;
@@ -104,7 +104,7 @@ fn banner_and_target_markers_of_a_nether_map_spin_with_the_game_time() {
     for (game_time, spin) in SPINS {
         p.s.time = game_time;
         let (nether, stack) = hold_new_map(&mut p, NETHER);
-        assert!(p.s.map_use_on_banner(HELD_SLOT, BANNER_AT));
+        assert_eq!(p.s.map_use_on_banner(HELD_SLOT, BANNER_AT), BannerUse::Done);
         p.s.map_carried(nether, &with_target(stack, "minecraft:red_x"));
         let nether_map = map(&p, nether);
         assert_eq!(marker(nether_map, BANNER_KEY).map(|m| m.rot), Some(spin), "banner at time {game_time}");
@@ -114,7 +114,7 @@ fn banner_and_target_markers_of_a_nether_map_spin_with_the_game_time() {
         assert_eq!(marker(&reread, BANNER_KEY).map(|m| m.rot), Some(HALF_TURN), "banner read back");
 
         let (overworld, stack) = hold_new_map(&mut p, OVERWORLD);
-        assert!(p.s.map_use_on_banner(HELD_SLOT, BANNER_AT));
+        assert_eq!(p.s.map_use_on_banner(HELD_SLOT, BANNER_AT), BannerUse::Done);
         p.s.map_carried(overworld, &with_target(stack, "minecraft:red_x"));
         let overworld_map = map(&p, overworld);
         assert_eq!(marker(overworld_map, BANNER_KEY).map(|m| m.rot), Some(HALF_TURN), "overworld banner");
@@ -133,7 +133,7 @@ fn mineshaft_target_is_not_counted_towards_the_banner_cap() {
 }
 
 fn toggle_banner(p: &mut Probe) {
-    assert!(p.s.map_use_on_banner(HELD_SLOT, BANNER_AT));
+    assert_eq!(p.s.map_use_on_banner(HELD_SLOT, BANNER_AT), BannerUse::Done);
 }
 
 /// What the map records for the banner: its entries (colour, name), its marker (type, name), the count.

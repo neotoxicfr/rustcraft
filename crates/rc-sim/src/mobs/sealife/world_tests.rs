@@ -3,14 +3,12 @@
 //! water, bucket, puffing and sting, ink, dolphin's fish, taming and mounting of the
 //! nautilus, save.
 
-use std::time::Duration;
-
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 use rc_proto_v777::play::SoundRef;
 
-use super::super::tests::{drain_until, kind_id, prep, run_ticks, saved};
+use super::super::tests::{drain_until, kind_id, prep, run_ticks, saved, server_time, wait_until};
 use crate::tests::{start_test, test_world};
 
 /// Copy of the world, commands allowed.
@@ -106,6 +104,8 @@ fn fish_swim_flop_and_bucket() {
     run_ticks(&s, 10, |_| {});
     let mut gone = false;
     for _ in 0..20 {
+        // It swims: brought back within reach first.
+        cmd(&s, &format!("tp @e[type=cod] {} {} {}", c[0], c[1], c[2]));
         s.link.send_interact(cod, 0, [0.0, 0.1, 0.0], false).unwrap();
         gone = drain_until(&s, 1, |e| matches!(e, Event::Entity(EntityEvent::Remove(l)) if l.contains(&cod)));
         if gone {
@@ -144,10 +144,11 @@ fn fish_swim_flop_and_bucket() {
             Event::Sound(sp) if sp.sound == SoundRef::Id(empty) => empty_snd = true,
             _ => {}
         }
-        back.is_some() && from_bucket && empty_snd
+        back.is_some() && from_bucket
     });
     eprintln!("bucket emptied: cod {back:?}, from bucket {from_bucket}, sound {empty_snd}");
-    assert!(back.is_some() && from_bucket && empty_snd, "cod bucket not emptied");
+    assert!(back.is_some() && from_bucket, "cod bucket not emptied");
+    assert!(!empty_snd, "emptying sound sent back to the player, whose client plays it");
     s.link.disconnect();
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);
@@ -258,20 +259,24 @@ fn dolphin_air_and_fish() {
     let (mut air, mut fish) = (0, false);
     for _ in 0..10 {
         s.link.send_interact(d, 0, [0.0, 0.3, 0.0], false).unwrap();
-        drain_until(&s, 1, |e| {
-            if let Event::Entity(EntityEvent::Data { id, values }) = e
-                && *id == d
-            {
-                for (i, v) in values {
-                    match (*i, v) {
-                        (1, Meta::Int(a)) => air = air.max(*a),
-                        (18, Meta::Bool(true)) => fish = true,
-                        _ => {}
+        // Frozen, the game time stands still: no wait counted on it would end. The first answer
+        // follows the interaction; the second comes from a later tick, after the data the
+        // interaction's tick sends at its end.
+        for _ in 0..2 {
+            server_time(&s, |e| {
+                if let Event::Entity(EntityEvent::Data { id, values }) = e
+                    && *id == d
+                {
+                    for (i, v) in values {
+                        match (*i, v) {
+                            (1, Meta::Int(a)) => air = air.max(*a),
+                            (18, Meta::Bool(true)) => fish = true,
+                            _ => {}
+                        }
                     }
                 }
-            }
-            fish
-        });
+            });
+        }
         if fish {
             break;
         }
@@ -403,17 +408,15 @@ fn all_stay_in_pool() {
     }
     let mut gone: Vec<&str> = Vec::new();
     let mut hurt: Vec<&str> = Vec::new();
-    drain_until(&s, 20, |e| {
-        match e {
-            Event::Entity(EntityEvent::Remove(l)) => {
-                gone.extend(ids.iter().filter(|(_, id)| l.contains(id)).map(|(k, _)| *k));
-            }
-            Event::Entity(EntityEvent::Hurt { id, .. }) => {
-                hurt.extend(ids.iter().filter(|(_, i)| i == id).map(|(k, _)| *k));
-            }
-            _ => {}
+    // The whole window: the world gone before its end fails the test.
+    run_ticks(&s, 400, |e| match e {
+        Event::Entity(EntityEvent::Remove(l)) => {
+            gone.extend(ids.iter().filter(|(_, id)| l.contains(id)).map(|(k, _)| *k));
         }
-        false
+        Event::Entity(EntityEvent::Hurt { id, .. }) => {
+            hurt.extend(ids.iter().filter(|(_, i)| i == id).map(|(k, _)| *k));
+        }
+        _ => {}
     });
     eprintln!("removed {gone:?}, hurt {hurt:?}");
     assert!(gone.is_empty() && hurt.is_empty(), "mobs lost");
@@ -473,11 +476,15 @@ fn dump_f09_world() {
 }
 
 /// F09 demo world (`RUSTCRAFT_F09_PREP`): pool, the nine motionless species (no AI
-/// except `RUSTCRAFT_F09_AI`), creative player at the edge, looking east and down.
+/// except `RUSTCRAFT_F09_AI`), creative player at the edge, looking east and down. The folder must
+/// not exist yet (a world already there is never erased) and be on the volume of the temporary
+/// folder, the world being moved there.
 #[test]
 #[ignore]
 fn prep_f09_world() {
     let Ok(out) = std::env::var("RUSTCRAFT_F09_PREP") else { return };
+    let out = std::path::PathBuf::from(out);
+    assert!(!out.exists(), "{} already exists: remove it or choose another folder", out.display());
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
     let dir = sea_prep(&world, "f09prep", 1, &[("water_bucket", 1), ("pufferfish", 16), ("saddle", 1)]);
     let data = std::sync::Arc::new(data);
@@ -498,6 +505,7 @@ fn prep_f09_world() {
         ("nautilus", w(10.0, -2.5, 1.0), ""),
         ("zombie_nautilus", w(10.0, -2.5, 4.0), ",variant:\"minecraft:warm\""),
     ];
+    let mut missing = mobs.map(|(k, ..)| kind_id(&data, &format!("minecraft:{k}"))).to_vec();
     for (k, (mx, my, mz), extra) in mobs {
         cmd(
             &s,
@@ -512,11 +520,23 @@ fn prep_f09_world() {
     } else {
         cmd(&s, &format!("tp @s {} {} {} -90 35", f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5));
     }
-    std::thread::sleep(Duration::from_millis(1500));
+    // Every mob announced, the player moved and its acceptance handled, before the session closes.
+    let mut moved = false;
+    let ready = wait_until(&s, |e| {
+        match e {
+            Event::Entity(EntityEvent::Add(a)) => missing.retain(|&k| k != a.kind),
+            Event::Teleport(t) => {
+                s.link.send_accept_teleport(t.id, t.pos, t.yaw, t.pitch).unwrap();
+                moved = true;
+            }
+            _ => {}
+        }
+        missing.is_empty() && moved
+    });
+    assert!(ready, "mob types not announced {missing:?}, player moved: {moved}");
+    run_ticks(&s, 1, |_| {});
     s.link.disconnect();
     handle.wait();
-    let out = std::path::PathBuf::from(out);
-    let _ = std::fs::remove_dir_all(&out);
-    std::fs::rename(&dir, &out).unwrap();
+    std::fs::rename(&dir, &out).unwrap_or_else(|e| panic!("world not moved to {}: {e}", out.display()));
     eprintln!("world prepared: {}", out.display());
 }

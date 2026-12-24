@@ -3,7 +3,9 @@
 use crate::Error;
 use crate::decor::Ctx;
 use crate::decor_blocks::Dir;
-use crate::decor_pred::{HeightP, IntP, ParseCtx, Pred, get_i32, opt_bool, opt_i32, vec3};
+use crate::decor_pred::{
+    HeightP, IntP, ParseCtx, Pred, chance, get_i32, i32_in, opt_bool, opt_f64, opt_i32, vec3,
+};
 use crate::decor_region::Hm;
 use crate::decor_rng::DecoRng;
 use crate::feature::PlacedId;
@@ -39,62 +41,56 @@ impl Modifier {
     pub fn parse(j: &Json, c: &ParseCtx) -> Result<Modifier, Error> {
         let t = j.get("type").and_then(Json::as_str).ok_or_else(|| bad("modifier without type"))?;
         let t = t.strip_prefix("minecraft:").unwrap_or(t);
-        let int = |k: &str| IntP::parse(j.get(k).ok_or_else(|| bad(k.to_owned()))?);
+        let int_in = |k: &str, min: i32, max: i32| IntP::field(j, k, min, max);
+        let shift = |k: &str| int_in(k, -16, 16);
         let hm = |k: &str| {
             Hm::from_name(j.get(k).and_then(Json::as_str).ok_or_else(|| bad(k.to_owned()))?)
                 .ok_or_else(|| bad("height map"))
         };
-        let f64_of = |k: &str, d: Option<f64>| -> Result<f64, Error> {
-            match j.get(k).and_then(Json::as_f64) {
-                Some(v) => Ok(v),
-                None => d.ok_or_else(|| bad(k.to_owned())),
-            }
-        };
+        let f64_of = |k: &str| j.get(k).and_then(Json::as_f64).ok_or_else(|| bad(k.to_owned()));
         Ok(match t {
-            "count" => Modifier::Count(int("count")?),
+            "count" => Modifier::Count(int_in("count", 0, 4096)?),
             "noise_based_count" => Modifier::NoiseBasedCount {
                 ratio: get_i32(j, "noise_to_count_ratio")?,
-                factor: f64_of("noise_factor", None)?,
-                offset: f64_of("noise_offset", Some(0.0))?,
+                factor: f64_of("noise_factor")?,
+                offset: opt_f64(j, "noise_offset", 0.0)?,
             },
             "noise_threshold_count" => Modifier::NoiseThresholdCount {
-                level: f64_of("noise_level", None)?,
+                level: f64_of("noise_level")?,
                 below: get_i32(j, "below_noise")?,
                 above: get_i32(j, "above_noise")?,
             },
-            "count_on_every_layer" => Modifier::CountOnEveryLayer(int("count")?),
-            "rarity_filter" => Modifier::Rarity(get_i32(j, "chance")?),
-            "random_chance" => {
-                Modifier::RandomChance(j.get("chance").and_then(Json::as_f32).ok_or_else(|| bad("chance"))?)
-            }
+            "count_on_every_layer" => Modifier::CountOnEveryLayer(int_in("count", 0, 256)?),
+            "rarity_filter" => Modifier::Rarity(i32_in(j, "chance", 1, i32::MAX)?),
+            "random_chance" => Modifier::RandomChance(chance(j, "chance")?),
             "in_square" => Modifier::InSquare,
             "height_range" => Modifier::HeightRange(HeightP::parse(j.get("height").ok_or_else(|| bad("height"))?)?),
             "heightmap" => Modifier::Heightmap(hm("heightmap")?),
-            "offset" => Modifier::Offset(
-                j.get("x").map_or(Ok(IntP::Const(0)), IntP::parse)?,
-                j.get("y").map_or(Ok(IntP::Const(0)), IntP::parse)?,
-                j.get("z").map_or(Ok(IntP::Const(0)), IntP::parse)?,
-            ),
+            "offset" => Modifier::Offset(shift("x")?, shift("y")?, shift("z")?),
             "cuboid" => Modifier::Cuboid {
-                xz: int("xz_size")?,
-                y: int("y_size")?,
-                edges: opt_bool(j, "include_edges", true),
-                interior: opt_bool(j, "include_interior", true),
+                xz: int_in("xz_size", 1, 16)?,
+                y: int_in("y_size", 1, 16)?,
+                edges: opt_bool(j, "include_edges", true)?,
+                interior: opt_bool(j, "include_interior", true)?,
             },
             "environment_scan" => Modifier::EnvScan {
-                dir: Dir::from_name(j.get("direction_of_search").and_then(Json::as_str).unwrap_or(""))
+                dir: j
+                    .get("direction_of_search")
+                    .and_then(Json::as_str)
+                    .and_then(Dir::from_name)
+                    .filter(|d| matches!(d, Dir::Up | Dir::Down))
                     .ok_or_else(|| bad("direction_of_search"))?,
                 target: Pred::parse(j.get("target_condition").ok_or_else(|| bad("target_condition"))?, c)?,
                 allowed: match j.get("allowed_search_condition") {
                     Some(p) => Pred::parse(p, c)?,
                     None => Pred::True,
                 },
-                max: get_i32(j, "max_steps")?,
+                max: i32_in(j, "max_steps", 1, 32)?,
             },
             "surface_relative_threshold_filter" => Modifier::SurfaceRelative {
                 hm: hm("heightmap")?,
-                min: j.get("min_inclusive").and_then(Json::as_i32).map_or(i64::MIN / 4, i64::from),
-                max: j.get("max_inclusive").and_then(Json::as_i32).map_or(i64::MAX / 4, i64::from),
+                min: opt_i32(j, "min_inclusive", i32::MIN)?.into(),
+                max: opt_i32(j, "max_inclusive", i32::MAX)?.into(),
             },
             "surface_water_depth_filter" => Modifier::SurfaceWaterDepth(get_i32(j, "max_water_depth")?),
             "block_predicate_filter" => {
@@ -104,6 +100,7 @@ impl Modifier {
             "randomly_selected" => Modifier::RandomlySelected(
                 j.get("placements")
                     .and_then(Json::as_array)
+                    .filter(|list| !list.is_empty())
                     .ok_or_else(|| bad("placements"))?
                     .iter()
                     .map(|m| Modifier::parse(m, c))
@@ -279,7 +276,11 @@ impl Modifier {
                 }
             }
             Modifier::Biome => {
-                let Some(top) = top else { return };
+                let Some(top) = top else {
+                    // The game stops with an error there (§ 5.0): reported with the features missing.
+                    cx.note_missing("biome modifier in a nested feature");
+                    return;
+                };
                 let bi = r.biome(p[0], p[1], p[2]);
                 if cx.d.biome_has_feature(bi, top) {
                     out.push(p);
@@ -312,7 +313,7 @@ pub fn place(cx: &mut Ctx, id: PlacedId, rng: &mut DecoRng, origin: [i32; 3], to
         return crate::feature::place_feature(cx, feature, rng, origin);
     }
     let mut placed_any = false;
-    let mut stack: Vec<([i32; 3], u16)> = cx.take_stack();
+    let mut stack: Vec<([i32; 3], u32)> = cx.take_stack();
     let mut produced: Vec<[i32; 3]> = cx.take_positions();
     stack.push((origin, 0));
     while let Some((p, k)) = stack.pop() {
@@ -337,7 +338,98 @@ pub fn place(cx: &mut Ctx, id: PlacedId, rng: &mut DecoRng, origin: [i32; 3], to
     placed_any
 }
 
-/// Height of a default anchor (unused elsewhere).
-pub fn default_int(j: &Json, k: &str, d: i32) -> i32 {
-    opt_i32(j, k, d)
+#[cfg(test)]
+mod tests {
+    use hashbrown::HashMap;
+
+    use super::{Modifier, place};
+    use crate::chunkgen::WorldData;
+    use crate::decor::{Ctx, Decorator};
+    use crate::decor_pred::{IntP, ParseCtx};
+    use crate::decor_region::{DecoChunk, Region};
+    use crate::decor_rng::DecoRng;
+    use crate::feature::{Feature, PlacedId};
+    use crate::structure::tests::world_data;
+
+    /// Modifiers the game refuses at load: accepted here, the empty choice stopped the placement on
+    /// a draw among zero, and a wide cuboid or count produced positions without a limit.
+    #[test]
+    fn modifiers_outside_the_bounds_of_the_game_are_refused_at_load() {
+        let Some(w) = world_data() else { return };
+        let biome_index = HashMap::new();
+        let c = ParseCtx { b: &w.blocks, data: &w.decor, biome_index: &biome_index, providers: HashMap::new(), resolving: Vec::new() };
+        let accepted = |text: &str| Modifier::parse(&crate::json::parse(text).expect("JSON"), &c).is_ok();
+        for (text, want) in [
+            (r#"{"type":"cuboid","xz_size":1,"y_size":16}"#, true),
+            (r#"{"type":"cuboid","xz_size":{"type":"uniform","min_inclusive":1,"max_inclusive":16},"y_size":1}"#, true),
+            (r#"{"type":"cuboid","xz_size":17,"y_size":1}"#, false),
+            (r#"{"type":"cuboid","xz_size":1,"y_size":17}"#, false),
+            (r#"{"type":"cuboid","xz_size":0,"y_size":1}"#, false),
+            (r#"{"type":"cuboid","xz_size":1,"y_size":{"type":"uniform","min_inclusive":0,"max_inclusive":4}}"#, false),
+            (r#"{"type":"count","count":4096}"#, true),
+            (r#"{"type":"count","count":4097}"#, false),
+            (r#"{"type":"count","count":-1}"#, false),
+            (r#"{"type":"count_on_every_layer","count":256}"#, true),
+            (r#"{"type":"count_on_every_layer","count":257}"#, false),
+            (r#"{"type":"offset","x":-16,"y":16,"z":0}"#, true),
+            (r#"{"type":"offset","x":0,"y":17,"z":0}"#, false),
+            (r#"{"type":"randomly_selected","placements":[{"type":"in_square"}]}"#, true),
+            (r#"{"type":"randomly_selected","placements":[]}"#, false),
+        ] {
+            assert_eq!(accepted(text), want, "{text}");
+        }
+    }
+
+    /// Places `id` at (0, 64, 0) in an empty region; the result and what was reported missing.
+    fn place_in_empty_region(
+        w: &WorldData,
+        d: &Decorator,
+        id: PlacedId,
+        seed: i64,
+        top: Option<PlacedId>,
+    ) -> (bool, u32) {
+        let mut chunks: Vec<DecoChunk> =
+            (-1..=1).flat_map(|z| (-1..=1).map(move |x| DecoChunk::new(x, z, -64, 384))).collect();
+        let arr: [&mut DecoChunk; 9] = chunks.iter_mut().collect::<Vec<_>>().try_into().unwrap();
+        let mut r = Region::new(arr, &w.blocks, 63, 1);
+        let mut cx = Ctx::new(&mut r, d);
+        let placed = place(&mut cx, id, &mut DecoRng::legacy(seed), [0, 64, 0], top);
+        (placed, cx.missing.values().sum())
+    }
+
+    /// Placed feature that writes nothing and always succeeds, behind `modifiers`.
+    fn no_op_behind(d: &mut Decorator, modifiers: Vec<Modifier>) -> PlacedId {
+        let id = d.reg.push_inline(Feature::NoOp);
+        d.reg.placed[id.0 as usize].placement = modifiers;
+        id
+    }
+
+    /// The biome modifier needs a top-level feature: under a sequence the game stops with an error,
+    /// here nothing is placed and the definition is reported. At the top level it only filters.
+    #[test]
+    fn biome_modifier_of_a_nested_feature_is_reported() {
+        let Some(w) = world_data() else { return };
+        let mut d = Decorator::new(&w.decor, &w.blocks, &[], 1).expect("decorator");
+        let nested = no_op_behind(&mut d, vec![Modifier::Biome]);
+        let top = d.reg.push_inline(Feature::Sequence(vec![nested]));
+        assert_eq!(place_in_empty_region(w, &d, top, 1, Some(top)), (false, 1), "nested");
+        assert_eq!(place_in_empty_region(w, &d, nested, 1, Some(nested)), (false, 0), "top level");
+    }
+
+    /// The position in the list of modifiers holds beyond 65,535. The first modifier keeps the
+    /// position on its first draw and drops it on a later one: an index that wrapped back to the
+    /// start would end without placing anything.
+    #[test]
+    fn a_list_longer_than_65_535_modifiers_reaches_its_feature() {
+        let Some(w) = world_data() else { return };
+        let mut d = Decorator::new(&w.decor, &w.blocks, &[], 1).expect("decorator");
+        let mut modifiers = vec![Modifier::Rarity(2)];
+        modifiers.resize(65_537, Modifier::Count(IntP::Const(1)));
+        let id = no_op_behind(&mut d, modifiers);
+        let seed = (0..64)
+            .map(|s| s << 42)
+            .find(|&s| DecoRng::legacy(s).next_float() < 0.5)
+            .expect("a seed whose first draw keeps");
+        assert_eq!(place_in_empty_region(w, &d, id, seed, Some(id)), (true, 0));
+    }
 }

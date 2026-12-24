@@ -39,13 +39,19 @@ thread_local! {
     /// Tests: every new path of the village, golem and raid searches turned off on this thread
     /// (registries created afterwards, and the switches of the golem and illager modules).
     pub(crate) static FORCE_OLD_SEARCHES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests: every new path turned on on this thread, whatever the environment sets.
+    pub(crate) static FORCE_NEW_SEARCHES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// A new path's switch, unless a test forced the old searches on this thread.
+/// A new path's switch, unless a test forced the old (or the new) searches on this thread.
 pub(crate) fn new_search_path(switch: bool) -> bool {
     #[cfg(test)]
     if FORCE_OLD_SEARCHES.get() {
         return false;
+    }
+    #[cfg(test)]
+    if FORCE_NEW_SEARCHES.get() {
+        return true;
     }
     switch
 }
@@ -376,10 +382,17 @@ pub struct Pois {
     indexed_squares: HashSet<(i32, i32, i32)>,
     /// Sections read from `poi/`, waiting for the block chunk.
     from_disk: HashMap<(i32, i32), Vec<DiskSection>>,
+    /// Chunks whose sections were read from `poi/` while their blocks were not loaded (none
+    /// there: read as empty), for a search over the whole registry. Their sections are in
+    /// `sections` like those of an indexed chunk, and are the ones the indexing starts from.
+    read_from_disk: HashSet<(i32, i32)>,
     /// State changes pending (position, old type, new type).
     pending: Vec<Change>,
     /// Chunks to rewrite into `poi/`.
     dirty: HashSet<(i32, i32)>,
+    /// Chunks that `poi/` holds from before 1.13, without the tables of the game, or whose conversion
+    /// failed: never written over. What is known of them here comes from their blocks.
+    pub(crate) too_old: HashSet<(i32, i32)>,
     seq: u64,
 }
 
@@ -433,6 +446,13 @@ impl Pois {
         self.note_section_change(key, before);
     }
 
+    fn take_section(&mut self, key: (i32, i32, i32)) -> Option<Section> {
+        let before = self.summary_of(key);
+        let section = self.sections.remove(&key)?;
+        self.note_section_change(key, before);
+        Some(section)
+    }
+
     fn add_record(&mut self, p: [i32; 3], ty: PoiType, free: i32) -> bool {
         self.seq += 1;
         let seq = self.seq;
@@ -466,6 +486,34 @@ impl Pois {
         }
     }
 
+    /// A block change in a loaded chunk not indexed yet: what `poi/` holds for it is brought up to
+    /// date like the game does, since a valid section is never scanned again. A section missing or
+    /// not valid needs nothing: the indexing scans its blocks.
+    fn change_before_indexing(&mut self, p: [i32; 3], new: Option<PoiType>) {
+        let key = section_key(p);
+        let c = (key.0, key.2);
+        if self.read_from_disk.contains(&c) {
+            if self.sections.get(&key).is_some_and(|s| s.valid) {
+                self.remove_record(p);
+                if let Some(t) = new {
+                    self.add_record(p, t, t.max_tickets());
+                }
+            }
+            return;
+        }
+        let Some((_, s)) = self.from_disk.get_mut(&c).and_then(|l| l.iter_mut().find(|(k, s)| *k == key && s.valid))
+        else {
+            return;
+        };
+        s.records.retain(|r| r.pos != p);
+        if let Some(ty) = new {
+            self.seq += 1;
+            s.records.push(Record { pos: p, ty, free: ty.max_tickets(), seq: self.seq });
+        }
+        s.rebuild_search_order();
+        self.dirty.insert(c);
+    }
+
     fn record_mut(&mut self, p: [i32; 3]) -> Option<&mut Record> {
         self.sections.get_mut(&section_key(p))?.records.iter_mut().find(|r| r.pos == p)
     }
@@ -493,9 +541,13 @@ impl Pois {
             }
             _ => false,
         };
-        // A ticket changes the occupancy, never the search order.
-        self.note_section_change(section_key(p), before);
-        self.dirty.insert((p[0] >> 4, p[2] >> 4));
+        // A ticket changes the occupancy, never the search order. Nothing released, nothing to
+        // rewrite: a chunk whose sections are not known here (never indexed) would be saved empty
+        // over its records on disk.
+        if ok {
+            self.note_section_change(section_key(p), before);
+            self.dirty.insert((p[0] >> 4, p[2] >> 4));
+        }
         ok
     }
 
@@ -808,13 +860,20 @@ impl Server {
     /// State change of a block (called on write): deferred to the next tick if the POI type
     /// changes.
     pub(crate) fn poi_block_changed(&mut self, p: [i32; 3], old: u32, new: u32) {
-        if self.mobs.poi.table.is_empty() && self.mobs.poi.indexed.is_empty() {
+        let poi = &self.mobs.poi;
+        if poi.table.is_empty() && poi.indexed.is_empty() && poi.from_disk.is_empty() && poi.read_from_disk.is_empty() {
             // Registry never used: the chunk scan will see it.
             return;
         }
         let (a, b) = (self.poi_type_of_state(old), self.poi_type_of_state(new));
-        if a != b && self.mobs.poi.indexed.contains(&(p[0] >> 4, p[2] >> 4)) {
-            self.mobs.poi.pending.push((p, a, b));
+        if a == b {
+            return;
+        }
+        // A chunk nothing is known of needs nothing: its scan will see the change.
+        let c = (p[0] >> 4, p[2] >> 4);
+        let poi = &mut self.mobs.poi;
+        if poi.indexed.contains(&c) || poi.from_disk.contains_key(&c) || poi.read_from_disk.contains(&c) {
+            poi.pending.push((p, a, b));
         }
     }
 
@@ -822,6 +881,10 @@ impl Server {
     pub(crate) fn poi_flush(&mut self) {
         let pending = std::mem::take(&mut self.mobs.poi.pending);
         for (p, old, new) in pending {
+            if !self.mobs.poi.indexed.contains(&(p[0] >> 4, p[2] >> 4)) {
+                self.mobs.poi.change_before_indexing(p, new);
+                continue;
+            }
             if old.is_some() {
                 self.mobs.poi.remove_record(p);
             }
@@ -835,32 +898,73 @@ impl Server {
     /// Sections of `poi/` read with a chunk (`Sections` → `Records`).
     pub(crate) fn poi_loaded(&mut self, list: Vec<((i32, i32), Option<Nbt>)>) {
         for (c, nbt) in list {
-            let Some(root) = nbt else { continue };
-            let Some(Nbt::Compound(secs)) = root.get("Sections") else { continue };
-            let mut out = Vec::new();
-            for (y, sec) in secs {
-                let Ok(sy) = y.parse::<i32>() else { continue };
-                let valid = crate::nbtio::int(sec, "Valid").is_some_and(|v| v != 0);
-                let mut records = Vec::new();
-                for r in crate::nbtio::list(sec.get("Records")) {
-                    let Some(Nbt::IntArray(p)) = r.get("pos") else { continue };
-                    if p.len() != 3 {
-                        continue;
-                    }
-                    let Some(ty) = r.get("type").and_then(Nbt::as_str).and_then(PoiType::from_name) else { continue };
-                    let free = crate::nbtio::int(r, "free_tickets").unwrap_or(0) as i32;
-                    self.mobs.poi.seq += 1;
-                    records.push(Record { pos: [p[0], p[1], p[2]], ty, free, seq: self.mobs.poi.seq });
-                }
-                out.push(((c.0, sy, c.1), Section::new(records, valid)));
+            // Already read, for a search, and maybe changed since: the disk is behind.
+            if self.mobs.poi.read_from_disk.contains(&c) {
+                continue;
             }
-            self.mobs.poi.from_disk.insert(c, out);
+            if let Some(sections) = nbt.and_then(|root| self.poi_sections_of(c, &root)) {
+                self.mobs.poi.from_disk.insert(c, sections);
+            }
         }
     }
 
-    /// Indexes a loaded chunk: sections read from `poi/` kept if valid, otherwise scanned
-    /// (tickets kept for the positions already known). True if the chunk is indexed afterwards
-    /// (false: not loaded).
+    /// Sections of a chunk of `poi/`; `None` without `Sections`.
+    fn poi_sections_of(&mut self, c: (i32, i32), root: &Nbt) -> Option<Vec<DiskSection>> {
+        let Some(Nbt::Compound(secs)) = root.get("Sections") else { return None };
+        let mut out = Vec::new();
+        for (y, sec) in secs {
+            let Ok(sy) = y.parse::<i32>() else { continue };
+            let valid = crate::nbtio::int(sec, "Valid").is_some_and(|v| v != 0);
+            let mut records = Vec::new();
+            for r in crate::nbtio::list(sec.get("Records")) {
+                let Some(Nbt::IntArray(p)) = r.get("pos") else { continue };
+                if p.len() != 3 {
+                    continue;
+                }
+                let Some(ty) = r.get("type").and_then(Nbt::as_str).and_then(PoiType::from_name) else { continue };
+                let free = crate::nbtio::int(r, "free_tickets").unwrap_or(0) as i32;
+                self.mobs.poi.seq += 1;
+                records.push(Record { pos: [p[0], p[1], p[2]], ty, free, seq: self.mobs.poi.seq });
+            }
+            out.push(((c.0, sy, c.1), Section::new(records, valid)));
+        }
+        Some(out)
+    }
+
+    /// Reads from `poi/` the chunks of the square of a radius search whose blocks are not loaded,
+    /// without loading them, like the game, whose registry covers everything ever generated. Each
+    /// is read once. For the commands (`/locate poi`, `/test`): the searches of the villagers run
+    /// at every tick and keep to the loaded chunks.
+    pub(crate) fn poi_read_unloaded(&mut self, center: [i32; 3], radius: i32) {
+        let cr = radius.div_euclid(16) + 1;
+        let (cx, cz) = (center[0] >> 4, center[2] >> 4);
+        let mut missing = Vec::new();
+        for c in (cz - cr..=cz + cr).flat_map(|z| (cx - cr..=cx + cr).map(move |x| (x, z))) {
+            let poi = &mut self.mobs.poi;
+            let loaded = matches!(self.chunks.get(&c), Some(Some(_)));
+            if !loaded && !poi.indexed.contains(&c) && poi.read_from_disk.insert(c) {
+                match poi.from_disk.remove(&c) {
+                    Some(sections) => sections.into_iter().for_each(|(key, s)| poi.insert_section(key, s)),
+                    None => missing.push(c),
+                }
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        let read = self.dim.load_raw("poi", &missing);
+        let (read, too_old) = crate::loader::upgraded(read, rc_datafix::FileKind::PoiChunk);
+        self.mobs.poi.too_old.extend(too_old);
+        for (c, nbt) in read {
+            for (key, s) in nbt.and_then(|root| self.poi_sections_of(c, &root)).unwrap_or_default() {
+                self.mobs.poi.insert_section(key, s);
+            }
+        }
+    }
+
+    /// Indexes a loaded chunk: sections read from `poi/` kept if valid, otherwise scanned (what is
+    /// recorded at a position that still has some point of interest stays, type and tickets). True
+    /// if the chunk is indexed afterwards (false: not loaded).
     pub(crate) fn poi_ensure(&mut self, cx: i32, cz: i32) -> bool {
         if self.mobs.poi.indexed.contains(&(cx, cz)) {
             return true;
@@ -870,10 +974,15 @@ impl Server {
         }
         self.poi_table();
         self.mobs.poi.indexed.insert((cx, cz));
-        let mut disk: HashMap<i32, Section> =
-            self.mobs.poi.from_disk.remove(&(cx, cz)).unwrap_or_default().into_iter().map(|(k, s)| (k.1, s)).collect();
         let min_sec = self.dim.height.min_y >> 4;
         let n = self.dim.height.sections as i32;
+        let mut disk: HashMap<i32, Section> = if self.mobs.poi.read_from_disk.remove(&(cx, cz)) {
+            let poi = &mut self.mobs.poi;
+            (min_sec..min_sec + n).filter_map(|sy| Some((sy, poi.take_section((cx, sy, cz))?))).collect()
+        } else {
+            let read = self.mobs.poi.from_disk.remove(&(cx, cz)).unwrap_or_default();
+            read.into_iter().map(|(k, s)| (k.1, s)).collect()
+        };
         let mut changed = false;
         for si in 0..n {
             let sy = min_sec + si;
@@ -890,10 +999,10 @@ impl Server {
             }
             let mut records = Vec::with_capacity(found.len());
             for (p, ty) in found {
-                let free = old
+                let (ty, free) = old
                     .as_ref()
-                    .and_then(|o| o.records.iter().find(|r| r.pos == p && r.ty == ty))
-                    .map_or_else(|| ty.max_tickets(), |r| r.free);
+                    .and_then(|o| o.records.iter().find(|r| r.pos == p))
+                    .map_or_else(|| (ty, ty.max_tickets()), |r| (r.ty, r.free));
                 self.mobs.poi.seq += 1;
                 records.push(Record { pos: p, ty, free, seq: self.mobs.poi.seq });
             }
@@ -940,9 +1049,9 @@ impl Server {
         if !maybe {
             return out;
         }
-        // Game order: the contained blocks (x, then z, then y the slowest).
-        for y in 0..16 {
-            for z in 0..16 {
+        // Game order: the contained blocks (x, then y, then z the slowest).
+        for z in 0..16 {
+            for y in 0..16 {
                 for x in 0..16 {
                     let s = sec.blocks.get(rc_world::block_index(x, y, z));
                     if let Some(&v) = t.get(s as usize)
@@ -1056,9 +1165,23 @@ impl Server {
     /// Chunks of `poi/` to rewrite.
     pub(crate) fn poi_save_jobs(&mut self, jobs: &mut Vec<crate::save::Job>) {
         self.poi_flush();
+        // The game's registry knows every chunk as soon as it is generated or loaded; ours surveys
+        // one when a search asks for it. Those nothing asked for are surveyed now (once each), so
+        // that `poi/` covers the whole world for the next session.
+        let mut never_surveyed: Vec<(i32, i32)> = self
+            .chunks
+            .iter()
+            .filter(|(c, chunk)| chunk.is_some() && !self.mobs.poi.indexed.contains(*c))
+            .map(|(c, _)| *c)
+            .collect();
+        never_surveyed.sort_unstable();
+        for (cx, cz) in never_surveyed {
+            self.poi_ensure(cx, cz);
+        }
         // Generator of the wandering trader (same family).
         self.trader_save_job(jobs);
-        let dirty: Vec<(i32, i32)> = self.mobs.poi.dirty.drain().collect();
+        let Pois { dirty, too_old, .. } = &mut self.mobs.poi;
+        let dirty: Vec<(i32, i32)> = dirty.drain().filter(|c| !too_old.contains(c)).collect();
         let min_sec = self.dim.height.min_y >> 4;
         let n = self.dim.height.sections as i32;
         for (cx, cz) in dirty {
@@ -1132,5 +1255,22 @@ mod tests {
         assert!(!p.acquire([5, 70, 5]), "no more tickets");
         assert!(p.release([5, 70, 5]));
         assert!(!p.release([5, 70, 5]), "capped at the maximum");
+    }
+
+    /// A release that gives no ticket back marks nothing to rewrite: for a chunk never indexed
+    /// (records still on disk only), the save wrote an empty compound over them.
+    #[test]
+    fn release_without_ticket_marks_nothing() {
+        let mut p = Pois::default();
+        assert!(!p.release([40, 70, 40]), "no record there");
+        assert!(p.dirty.is_empty(), "chunk without a record marked to rewrite: {:?}", p.dirty);
+        p.add_record([5, 70, 5], PoiType::Home, 1);
+        p.dirty.clear();
+        assert!(!p.release([5, 70, 5]), "already at the maximum");
+        assert!(p.dirty.is_empty(), "nothing released, chunk marked: {:?}", p.dirty);
+        assert!(p.acquire([5, 70, 5]));
+        p.dirty.clear();
+        assert!(p.release([5, 70, 5]));
+        assert!(p.dirty.contains(&(0, 0)), "released ticket not marked");
     }
 }

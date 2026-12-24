@@ -23,6 +23,9 @@ pub(crate) fn dims_once() -> bool {
     opt_switch(&ON, "RUSTCRAFT_OPT_DIMSONCE")
 }
 
+/// Width, height and eye height of any mob asleep in a bed.
+const ASLEEP: f32 = 0.2;
+
 /// `RUSTCRAFT_OPT_PUSHFILTER=0`: no box prefilter (old path).
 pub(crate) fn push_filter() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -156,18 +159,29 @@ pub enum Ent {
 pub enum Passenger {
     Player(i32),
     Mob(i32),
+    /// Any other entity: armor stand, display, item, TNT, minecart… (`rides`).
+    Other(i32),
 }
 
 impl Passenger {
-    /// Network id (players and mobs share the entity id space).
+    /// Network id (all the entities share one id space).
     pub fn id(self) -> i32 {
         match self {
-            Passenger::Player(id) | Passenger::Mob(id) => id,
+            Passenger::Player(id) | Passenger::Mob(id) | Passenger::Other(id) => id,
         }
     }
 
     pub fn is_player(self) -> bool {
         matches!(self, Passenger::Player(_))
+    }
+
+    /// Height of its own seat point above its feet (`rider`: the mob it names, `None` for a
+    /// player); an entity that is neither sits at its feet.
+    pub(crate) fn attach(self, rider: Option<&Mob>, vehicle_width: f32) -> f64 {
+        match self {
+            Passenger::Other(_) => 0.0,
+            _ => super::mounts::riding::vehicle_attach(rider, vehicle_width),
+        }
     }
 }
 
@@ -338,18 +352,34 @@ pub struct Attrs {
     /// fed by the equipment modifiers.
     pub toughness: Attr,
     pub burning: Attr,
+    /// Oxygen bonus (Respiration of the helmet, a command): the chance that a tick spent
+    /// underwater does not cost a point of air is `1 - 1 / (bonus + 1)`. Boxed: almost no mob
+    /// carries it and every mob pays for the field; absent reads as the default.
+    pub oxygen: Option<Box<Attr>>,
     /// Range at which the mob shows on the players' locator bar (0, never, unless a command,
     /// its data or its equipment says otherwise). Boxed: almost no mob carries it and every mob
     /// pays for the field; absent reads as the default.
     pub waypoint_transmit: Option<WaypointRange>,
-    /// Registered attributes that the simulation does not model (scale, sturdiness…): read back
+    /// Size multiplier (a command, its data, its equipment), read once a tick into `Mob::scale`.
+    /// Boxed like the oxygen bonus: absent reads as 1.
+    pub scale: Option<Box<Attr>>,
+    /// Registered attributes that the simulation does not model (sturdiness…): read back
     /// and rewritten as they are.
     pub extra: Vec<Nbt>,
+    /// Modifiers of the worn equipment on those attributes. Boxed: almost no mob has any and every
+    /// mob pays for the field.
+    pub(crate) worn: Option<Box<crate::attrs::WornOnKept>>,
 }
 
 /// `waypoint_transmit_range` of a mob that never had one: base 0, registry bounds.
 static NO_WAYPOINT_TRANSMIT: Attr =
     Attr { base: 0.0, mods: Vec::new(), perm: Vec::new(), saved: false, lo: 0.0, hi: 6.0e7 };
+
+/// `oxygen_bonus` of a mob that never had one: base 0, registry bounds.
+static NO_OXYGEN: Attr = Attr { base: 0.0, mods: Vec::new(), perm: Vec::new(), saved: false, lo: 0.0, hi: 1024.0 };
+
+/// `scale` of a mob that never had one: base 1, registry bounds.
+static NO_SCALE: Attr = Attr { base: 1.0, mods: Vec::new(), perm: Vec::new(), saved: false, lo: 0.0625, hi: 16.0 };
 
 /// Live [`WaypointRange`]s of the process (every world, parked ones included).
 static WAYPOINT_RANGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -397,13 +427,23 @@ pub fn mobs_with_waypoint_range() -> usize {
 }
 
 impl Attrs {
+    /// The oxygen bonus, the default one while the mob never had any.
+    pub fn oxygen_attr(&self) -> &Attr {
+        self.oxygen.as_deref().unwrap_or(&NO_OXYGEN)
+    }
+
+    /// The size multiplier, the default one while the mob never had any.
+    pub fn scale_attr(&self) -> &Attr {
+        self.scale.as_deref().unwrap_or(&NO_SCALE)
+    }
+
     /// Value of the locator bar transmit range (0 for almost every mob, without any work).
     pub fn waypoint_transmit_range(&self) -> f64 {
         self.waypoint_transmit.as_deref().map_or(0.0, Attr::value)
     }
 
     /// Modeled attributes, by id.
-    pub const NAMES: [&'static str; 21] = [
+    pub const NAMES: [&'static str; 23] = [
         "minecraft:max_health",
         "minecraft:movement_speed",
         "minecraft:attack_damage",
@@ -425,6 +465,8 @@ impl Attrs {
         "minecraft:armor_toughness",
         "minecraft:burning_time",
         "minecraft:waypoint_transmit_range",
+        "minecraft:oxygen_bonus",
+        "minecraft:scale",
     ];
 
     pub fn by_name(&self, n: &str) -> Option<&Attr> {
@@ -449,6 +491,8 @@ impl Attrs {
             "minecraft:spawn_reinforcements" => self.reinforcements.as_ref()?,
             "minecraft:armor_toughness" => &self.toughness,
             "minecraft:burning_time" => &self.burning,
+            "minecraft:oxygen_bonus" => self.oxygen_attr(),
+            "minecraft:scale" => self.scale_attr(),
             "minecraft:waypoint_transmit_range" => self.waypoint_transmit.as_deref().unwrap_or(&NO_WAYPOINT_TRANSMIT),
             _ => return None,
         })
@@ -476,6 +520,10 @@ impl Attrs {
             "minecraft:spawn_reinforcements" => self.reinforcements.as_mut()?,
             "minecraft:armor_toughness" => &mut self.toughness,
             "minecraft:burning_time" => &mut self.burning,
+            "minecraft:oxygen_bonus" => {
+                &mut **self.oxygen.get_or_insert_with(|| Box::new(Attr::ranged(0.0, 0.0, 1024.0)))
+            }
+            "minecraft:scale" => &mut **self.scale.get_or_insert_with(|| Box::new(NO_SCALE.clone())),
             "minecraft:waypoint_transmit_range" => {
                 &mut **self.waypoint_transmit.get_or_insert_with(|| WaypointRange::new(NO_WAYPOINT_TRANSMIT.clone()))
             }
@@ -602,6 +650,10 @@ pub struct Mob {
     /// Position of the feet (bottom centre of the box): read with `pos()`, written only with
     /// `set_pos` / `set_pos_axis` / `add_pos_axis`.
     pos: [f64; 3],
+    /// Size multiplier in force (a single-precision value): the `scale` attribute as of the last
+    /// `refresh_scale`, within the limit of the species. Kept next to the position, that the push
+    /// scan reads with it for every mob.
+    pub scale: f64,
     pub old: [f64; 3],
     pub vel: [f64; 3],
     pub yaw: f32,
@@ -636,8 +688,8 @@ pub struct Mob {
     pub piston_deltas: rc_physics::piston::PistonDeltas,
     /// Slowdown (cobweb, berries) set by the crossed blocks, applied to the next movement.
     pub stuck: [f64; 3],
-    /// Block-tied boots enchantments (G5-F02e).
-    pub boots: crate::contact::Boots,
+    /// Enchantments of the worn items tied to where the mob stands (Soul Speed, Frost Walker).
+    pub worn: crate::ench_fx::WornEffects,
     pub move_dist: f32,
     pub next_step: f32,
     /// Amethyst chime of the steps and last seen size (refit after growth).
@@ -672,10 +724,21 @@ pub struct Mob {
     /// Last victim of a melee hit or an arrow (alive at the time of the test).
     pub last_hurt_mob: Option<Ent>,
     pub last_hurt_by_player: i32,
+    /// The player its death is credited to while `last_hurt_by_player` runs (UUID: the one who hurt
+    /// it, or the owner of the tamed wolf that did); 0: nobody.
+    pub credited_player: u128,
     pub last_hit: Option<Hit>,
-    pub swing_time: i32,
-    /// Item in use (drawn bow): ticks, −1 otherwise.
+    /// Swing running on its arm (boxed: rare, and every mob pays for this field).
+    pub arm: Option<Box<crate::arm_swing::ArmSwing>>,
+    /// Item in use (drawn bow, lowered spear, drink): ticks, −1 otherwise. Started and stopped by
+    /// `mob_start_using` and `mob_stop_using` only.
     pub use_ticks: i32,
+    /// Number of the item in use: another item in that hand ends the use.
+    pub(crate) use_item: i32,
+    /// Hand of the last use (off hand), kept once it has ended like the flag the clients see.
+    pub(crate) use_off_hand: bool,
+    /// The item in use gives off the use vibrations.
+    pub(crate) use_vibrations: bool,
     // Mob.
     pub no_action_time: i32,
     /// Zombie family: ability to break doors down (`CanBreakDoors`), distinct from
@@ -719,7 +782,9 @@ pub struct Mob {
     pub age: i32,
     pub baby: bool,
     pub in_love: i32,
-    pub love_cause: bool,
+    /// Profile of the player who last put it in love, credited for its young. Outlives the love
+    /// itself and is saved (boxed: few mobs have one).
+    pub love_cause: Option<Box<u128>>,
     // Particularities.
     pub swell: i32,
     pub old_swell: i32,
@@ -822,11 +887,37 @@ impl Mob {
         self.last_hit.as_ref().filter(|h| game_time - h.tick as i64 <= HIT_MEMORY_TICKS)
     }
 
-    /// The only write of the position (the forms below go through it): a spatial index of the
-    /// mobs can follow every move, teleport and placement from here.
+    /// The only write of the position with [`Mob::place`] (the forms below go through it): a
+    /// spatial index of the mobs can follow every move, teleport and placement from here. A
+    /// shulker stays on the block grid.
     #[inline]
     pub fn set_pos(&mut self, p: [f64; 3]) {
+        if self.kind == Kind::Shulker {
+            self.put_on_grid(p, self.block_pos());
+            return;
+        }
         self.pos = p;
+    }
+
+    /// Position set from outside its movements (teleport, dismount, load). Same thing as
+    /// `set_pos`, except for a shulker: it closes only when the grid moves it to another block
+    /// than the one asked for, not because it left its old one.
+    pub fn place(&mut self, p: [f64; 3]) {
+        if self.kind == Kind::Shulker {
+            self.put_on_grid(p, super::mth::block_of(p));
+            return;
+        }
+        self.pos = p;
+    }
+
+    /// Position of a shulker: on the grid unless it rides something. Once it has ticked, ending in
+    /// another block than `from` closes it at once (no sound, no armor) and sends its position.
+    fn put_on_grid(&mut self, p: [f64; 3], from: [i32; 3]) {
+        self.pos = if self.mount.vehicle.is_some() { p } else { super::end::shulker::snap(p) };
+        if self.tick_count != 0 && self.block_pos() != from {
+            self.end.peek = 0;
+            self.needs_sync = true;
+        }
     }
 
     /// Position moved by `d` (each coordinate rounded as `pos[i] += d[i]`).
@@ -854,6 +945,7 @@ impl Mob {
 
     pub fn new(kind: Kind, id: i32, uuid: u128, pos: [f64; 3], yaw: f32, rng: JRand) -> Mob {
         let i = kind.info();
+        let pos = if kind == Kind::Shulker { super::end::shulker::snap(pos) } else { pos };
         let attrs = Attrs {
             // Bounds of the official attribute registry.
             max_health: Attr::ranged(i.health, 1.0, 1024.0),
@@ -877,8 +969,11 @@ impl Mob {
             reinforcements: kind.zombie_like().then(|| Attr::ranged(0.0, 0.0, 1.0)),
             toughness: Attr::ranged(0.0, 0.0, 20.0),
             burning: Attr::ranged(1.0, 0.0, 1024.0),
+            oxygen: None,
             waypoint_transmit: None,
+            scale: None,
             extra: Vec::new(),
+            worn: None,
         };
         let follow = i.follow;
         let mut m = Mob {
@@ -887,6 +982,7 @@ impl Mob {
             kind,
             rng,
             pos,
+            scale: 1.0,
             old: pos,
             vel: [0.0; 3],
             yaw,
@@ -913,7 +1009,7 @@ impl Mob {
             support: None,
             piston_deltas: Default::default(),
             stuck: [0.0; 3],
-            boots: Default::default(),
+            worn: Default::default(),
             move_dist: 0.0,
             next_step: 1.0,
             body_fx: Default::default(),
@@ -938,9 +1034,13 @@ impl Mob {
             last_hurt_by_mob: None,
             last_hurt_mob: None,
             last_hurt_by_player: 0,
+            credited_player: 0,
             last_hit: None,
-            swing_time: 0,
+            arm: None,
             use_ticks: -1,
+            use_item: -1,
+            use_off_hand: false,
+            use_vibrations: false,
             no_action_time: 0,
             can_break_doors: false,
             ambient_time: 0,
@@ -969,7 +1069,7 @@ impl Mob {
             age: 0,
             baby: false,
             in_love: 0,
-            love_cause: false,
+            love_cause: None,
             swell: 0,
             old_swell: 0,
             swell_dir: -1,
@@ -987,7 +1087,8 @@ impl Mob {
             creepy: false,
             stared_at: false,
             target_change_time: 0,
-            anger_end: -1,
+            // Never angry yet: only the wolf and the bee start from the "none" value.
+            anger_end: if matches!(kind, Kind::Wolf | Kind::Bee) { -1 } else { 0 },
             anger_target: None,
             anger_uuid: None,
             anger_relink: false,
@@ -1081,10 +1182,15 @@ impl Mob {
         self.anger_target = None;
         self.anger_uuid = None;
         self.pig.anger_uuid = None;
-        self.surf.angry_at = None;
         self.wild.angry_at = None;
         self.target = None;
         self.anger_end = -1;
+    }
+
+    /// Steps like a sneaking player: only the crouching cat and ocelot (the fox crouches too, but
+    /// walks as usual).
+    pub fn steps_carefully(&self) -> bool {
+        matches!(self.kind, Kind::Cat | Kind::Ocelot) && self.surf.crouching
     }
 
     /// Persistent anger still running at game time `now` (its end in the future).
@@ -1095,7 +1201,7 @@ impl Mob {
     /// Persistent anger against the player `uuid` (entity `id`).
     pub fn angry_at_player(&self, uuid: u128, id: i32) -> bool {
         (self.anger_target == Some(Ent::Player) && self.may_mean_player(id))
-            || [self.anger_uuid, self.pig.anger_uuid, self.surf.angry_at, self.wild.angry_at].contains(&Some(uuid))
+            || [self.anger_uuid, self.pig.anger_uuid, self.wild.angry_at].contains(&Some(uuid))
     }
 
     pub fn is_baby(&self) -> bool {
@@ -1106,8 +1212,40 @@ impl Mob {
         if self.kind.ageable() { self.age < 0 } else { self.baby }
     }
 
+    /// Reads the `scale` attribute into the multiplier in force: a shulker stops at 3, a happy
+    /// ghast at 1, the dragon never changes size.
+    pub fn refresh_scale(&mut self) {
+        let asked = self.attrs.scale.as_deref().map_or(1.0, |a| a.value() as f32);
+        self.scale = f64::from(match self.kind {
+            Kind::Shulker => asked.min(3.0),
+            Kind::HappyGhast => asked.min(1.0),
+            Kind::EnderDragon => 1.0,
+            _ => asked,
+        });
+    }
+
+    /// Its compound gave it a size of its own, for which the game measures it anew while reading,
+    /// the `scale` attribute included: it does not grow during its first tick.
+    pub(super) fn sized_when_read(&self) -> bool {
+        self.is_baby()
+            || self.mount.camel_sitting_pose
+            || match self.kind {
+                Kind::Phantom => self.x.size != 0,
+                Kind::Pufferfish => self.sea.puff != 0,
+                Kind::Salmon => super::sealife::dim_scale(self) != 1.0,
+                _ => false,
+            }
+    }
+
+    /// It enters another world, where the game makes it again from its compound: its first tick
+    /// there is one more first tick (`mob_refit`).
+    pub(crate) fn made_again(&mut self) {
+        (self.body_fx.dims, self.scale) = (None, 1.0);
+        (self.head_yaw_o, self.pitch_o) = (0.0, self.pitch);
+    }
+
     /// Scale of the dimensions (phantom: 1 + 0.15 × size; F09: puffing up, salmon size).
-    fn dim_scale(&self) -> f32 {
+    pub(crate) fn dim_scale(&self) -> f32 {
         if self.kind == Kind::Phantom {
             1.0 + 0.15 * self.x.size as f32
         } else {
@@ -1115,38 +1253,53 @@ impl Mob {
         }
     }
 
+    /// In the sleeping pose: a place in a bed. Its box is the same small one for every species and
+    /// size.
+    pub(crate) fn lies_asleep(&self) -> bool {
+        self.x.lying || self.npc.as_ref().is_some_and(|n| n.sleeping.is_some())
+    }
+
     pub fn width(&self) -> f32 {
+        if self.lies_asleep() {
+            return ASLEEP;
+        }
         if self.kind.is_cube() {
-            return self.cube_dims().0;
+            return self.cube_dims().0 * self.scale as f32;
         }
         if let Some(d) = super::mounts::pose_dims(self).or_else(|| super::brainy::pose_dims(self)).or_else(|| super::recent::pose_dims(self)) {
-            return d.0;
+            return d.0 * self.scale as f32;
         }
-        dims(self.kind, self.is_baby()).0 * self.dim_scale()
+        dims(self.kind, self.is_baby()).0 * self.dim_scale() * self.scale as f32
     }
 
     pub fn height(&self) -> f32 {
+        if self.lies_asleep() {
+            return ASLEEP;
+        }
         if self.kind.is_cube() {
-            return self.cube_dims().1;
+            return self.cube_dims().1 * self.scale as f32;
         }
         if let Some(d) = super::mounts::pose_dims(self).or_else(|| super::brainy::pose_dims(self)).or_else(|| super::recent::pose_dims(self)) {
-            return d.1;
+            return d.1 * self.scale as f32;
         }
-        dims(self.kind, self.is_baby()).1 * self.dim_scale()
+        dims(self.kind, self.is_baby()).1 * self.dim_scale() * self.scale as f32
     }
 
     pub fn eye_height(&self) -> f64 {
+        if self.lies_asleep() {
+            return f64::from(ASLEEP);
+        }
         // F15: shulker eyes stretched by the opening.
         if self.kind == Kind::Shulker {
             return super::end::shulker::eye_height(self);
         }
         if self.kind.is_cube() {
-            return f64::from(self.cube_dims().2);
+            return f64::from(self.cube_dims().2 * self.scale as f32);
         }
         if let Some(d) = super::mounts::pose_dims(self).or_else(|| super::brainy::pose_dims(self)).or_else(|| super::recent::pose_dims(self)) {
-            return f64::from(d.2);
+            return f64::from(d.2 * self.scale as f32);
         }
-        f64::from(dims(self.kind, self.is_baby()).2 * self.dim_scale())
+        f64::from(dims(self.kind, self.is_baby()).2 * self.dim_scale() * self.scale as f32)
     }
 
     pub fn eye_y(&self) -> f64 {
@@ -1155,19 +1308,23 @@ impl Mob {
 
     /// Width and height in one pass (same expressions as `width` then `height`).
     pub fn dims_wh(&self) -> (f32, f32) {
+        if self.lies_asleep() {
+            return (ASLEEP, ASLEEP);
+        }
+        let scale = self.scale as f32;
         if self.kind.is_cube() {
             let d = self.cube_dims();
-            return (d.0, d.1);
+            return (d.0 * scale, d.1 * scale);
         }
         if let Some(d) = super::mounts::pose_dims(self)
             .or_else(|| super::brainy::pose_dims(self))
             .or_else(|| super::recent::pose_dims(self))
         {
-            return (d.0, d.1);
+            return (d.0 * scale, d.1 * scale);
         }
         let d = dims(self.kind, self.is_baby());
         let s = self.dim_scale();
-        (d.0 * s, d.1 * s)
+        (d.0 * s * scale, d.1 * s * scale)
     }
 
     pub fn bbox(&self) -> Aabb {
@@ -1200,10 +1357,14 @@ impl Mob {
         self.bound_reaches(r, h, bb)
     }
 
-    /// Does the species bound (half-width `r`, height `h`) around the position reach `bb`? Tests
-    /// also check that the mob's real box stays inside that bound.
+    /// Does the species bound (half-width `r`, height `h`) around the position reach `bb`? Always
+    /// yes for a mob grown by its `scale` attribute: its box leaves the bound. Tests also check
+    /// that the mob's real box stays inside that bound.
     #[inline]
     fn bound_reaches(&self, r: f64, h: f64, bb: &Aabb) -> bool {
+        if self.scale > 1.0 {
+            return true;
+        }
         #[cfg(test)]
         self.check_box_within_bound(r, h);
         let p = self.pos;
@@ -1222,6 +1383,9 @@ impl Mob {
     /// comparisons, and fewer mobs are looked at in advance.
     #[inline]
     fn bound_reaches_all_at_once(&self, r: f64, h: f64, bb: &Aabb) -> bool {
+        if self.scale > 1.0 {
+            return true;
+        }
         #[cfg(test)]
         self.check_box_within_bound(r, h);
         let p = self.pos;
@@ -1270,6 +1434,15 @@ impl Mob {
         super::mth::block_of(self.pos)
     }
 
+    /// Place in a bed (head block): a villager's own state, the synced value of any other mob.
+    pub fn sleeping_in(&self) -> Option<[i32; 3]> {
+        match (&self.npc, self.get(14)) {
+            (Some(n), _) => n.sleeping,
+            (None, Some(&Meta::BlockPos(bed))) => bed,
+            _ => None,
+        }
+    }
+
     pub fn alive(&self) -> bool {
         !self.removed && self.health > 0.0
     }
@@ -1284,10 +1457,9 @@ impl Mob {
         self.x.effects.iter().any(|e| e.id == "minecraft:invisibility")
     }
 
-    /// Love and the player who caused it forgotten.
+    /// Love over; the player who caused it stays known.
     pub fn reset_love(&mut self) {
         self.in_love = 0;
-        self.love_cause = false;
     }
 
     pub fn max_health(&self) -> f32 {
@@ -1305,6 +1477,12 @@ impl Mob {
     /// Effective gravity: zero with `NoGravity`, otherwise the attribute (the only allowed read).
     pub fn gravity(&self) -> f64 {
         super::surface::gravity(self, self.attrs.gravity.value())
+    }
+
+    /// Gravity of its movement: capped at 0.01 while it descends under slow falling.
+    pub fn effective_gravity(&self) -> f64 {
+        let g = self.gravity();
+        if self.vel[1] <= 0.0 && super::recent::has_effect(self, "minecraft:slow_falling") { g.min(0.01) } else { g }
     }
 
     pub fn step_height(&self) -> f64 {
@@ -1504,7 +1682,7 @@ impl Mob {
     /// Shared entity flags (index 0), every bit decided here. A family that patched a bit
     /// after this byte was written would flip the value twice per tick: it would stay
     /// marked changed and be resent every tick, forcing a position sync with it.
-    fn synced_shared_flags(&self) -> i8 {
+    pub(crate) fn synced_shared_flags(&self) -> i8 {
         let mut flags = 0i8;
         if self.fire_flag {
             flags |= 1;
@@ -1528,7 +1706,7 @@ impl Mob {
     }
 
     /// Pose (index 6), decided once for every family (same reason as the shared flags).
-    fn synced_pose(&self) -> i32 {
+    pub(crate) fn synced_pose(&self) -> i32 {
         if self.dead {
             return 7; // dying wins over sleeping: death wakes the sleeper first
         }
@@ -1539,7 +1717,7 @@ impl Mob {
         if super::brainy::handles(self.kind) || super::recent::handles(self.kind) {
             return self.bm.pose;
         }
-        if self.npc.as_ref().is_some_and(|n| n.sleeping.is_some()) {
+        if self.lies_asleep() {
             return 2;
         }
         if super::mounts::is_camel(self.kind) {
@@ -1561,6 +1739,8 @@ impl Mob {
         self.set(7, Meta::Int(self.ticks_frozen));
         self.sync_custom_name();
         self.set(6, Meta::Pose(self.synced_pose()));
+        // Uses an item (1), with the off hand (2): what draws the bow or lowers the spear on screen.
+        self.set(8, Meta::Byte(i8::from(self.use_ticks >= 0) | i8::from(self.use_off_hand) << 1));
         self.set(9, Meta::Float(self.health));
         let mut mf = 0i8;
         if self.no_ai {
@@ -1587,6 +1767,8 @@ impl Mob {
             Kind::Bogged => self.set(16, Meta::Bool(self.sheared)),
             Kind::Phantom => self.set(16, Meta::Int(self.x.size)),
             Kind::Stray | Kind::Parched | Kind::Giant | Kind::Silverfish | Kind::Endermite => {}
+            // All theirs is in `aquatic::sync_data`, below.
+            Kind::Guardian | Kind::ElderGuardian => {}
             Kind::Creeper => {
                 self.set(16, Meta::Int(self.swell_dir));
                 self.set(17, Meta::Bool(self.powered));
@@ -1708,18 +1890,31 @@ impl Mob {
     /// Fields read from a world entity (`entities/`).
     pub fn load(&mut self, e: &Nbt) {
         if let Some(p) = nbtio::f64s::<3>(e.get("Pos")) {
-            self.set_pos(p);
-            self.old = p;
+            self.place(p);
+            self.old = self.pos;
         }
         if let Some(v) = nbtio::motion(e.get("Motion")) {
             self.vel = v;
         }
-        if let Some([y, p]) = nbtio::f32s::<2>(e.get("Rotation")) {
+        // Head and body take the yaw as written, the yaw itself is then reduced to one turn; the
+        // pitch is clamped. A non-finite angle is ignored, none at all is 0.
+        let [y, p] = nbtio::f32s::<2>(e.get("Rotation")).unwrap_or_default();
+        if y.is_finite() {
             self.yaw = y;
-            self.pitch = p;
-            self.head_yaw = y;
-            self.body_yaw = y;
         }
+        // The head of a goat turns first, within the reach of its neck, from the body it has.
+        self.head_yaw = if self.kind == Kind::Goat {
+            let reach = super::goals::max_head_y(self.kind);
+            self.body_yaw + super::mth::degrees_difference(self.body_yaw, self.yaw).clamp(-reach, reach)
+        } else {
+            self.yaw
+        };
+        self.body_yaw = self.yaw;
+        self.yaw %= 360.0;
+        if p.is_finite() {
+            self.pitch = (p % 360.0).clamp(-90.0, 90.0);
+        }
+        self.pitch_o = self.pitch; // the head's earlier yaw is not read with it
         let flag = |k: &str| int(e, k).is_some_and(|v| v != 0);
         self.on_ground = flag("OnGround");
         self.fall_distance = e.get("fall_distance").and_then(f64_of).unwrap_or(0.0);
@@ -1738,6 +1933,8 @@ impl Mob {
         self.death_loot = e.get("DeathLootTable").and_then(Nbt::as_str).map(crate::commands::args::id);
         self.death_loot_seed = e.get("DeathLootTableSeed").and_then(Nbt::as_i64).unwrap_or(0);
         self.no_ai = flag("NoAI");
+        self.credited_player = nbtio::uuid(e.get("last_hurt_by_player")).unwrap_or(0);
+        self.last_hurt_by_player = int(e, "last_hurt_by_player_memory_time").unwrap_or(0) as i32;
         self.invulnerable = flag("Invulnerable");
         self.temporary_invulnerability_ticks = int(e, "invulnerable_time").unwrap_or(0) as i32;
         self.custom_name = e.get("CustomName").cloned();
@@ -1747,6 +1944,7 @@ impl Mob {
         self.age = int(e, "Age").unwrap_or(0) as i32;
         self.mount.age_locked = flag("AgeLocked");
         self.in_love = int(e, "InLove").unwrap_or(0) as i32;
+        self.love_cause = nbtio::uuid(e.get("LoveCause")).map(Box::new);
         self.baby = flag("IsBaby");
         if let Some(Nbt::Compound(eq)) = e.get("equipment") {
             for (k, v) in eq {
@@ -1808,6 +2006,7 @@ impl Mob {
                     super::persistent_anger::load(self, e);
                 }
             }
+            Kind::Enderman => super::persistent_anger::load(self, e),
             k if super::golems::handles(k) => super::golems::load(self, e),
             k if super::aquatic::handles(k) => super::aquatic::load(self, e),
             k if super::surface::handles(k) => super::surface::load(self, e),
@@ -1827,7 +2026,9 @@ impl Mob {
         super::variants::load_extra(self, e);
         super::villager::load(self, e);
         super::leash::load(self, e);
-        self.nbt = Some(e.clone());
+        let mut kept = e.clone();
+        crate::waypoints::Icon::rewrite(&mut kept);
+        self.nbt = Some(kept);
     }
 
     /// Compound to write: the compound read, managed fields replaced.
@@ -1859,6 +2060,14 @@ impl Mob {
         set(&mut e, "HurtTime", Nbt::Short(self.hurt_time as i16));
         set(&mut e, "DeathTime", Nbt::Short(self.death_time as i16));
         set(&mut e, "HurtByTimestamp", Nbt::Int(self.last_hurt_by_mob.map_or(0, |h| h.1)));
+        // The player its death is credited to, while it is remembered.
+        const CREDIT: [&str; 2] = ["last_hurt_by_player", "last_hurt_by_player_memory_time"];
+        if self.last_hurt_by_player > 0 && self.credited_player != 0 {
+            set(&mut e, CREDIT[0], nbtio::uuid_nbt(self.credited_player));
+            set(&mut e, CREDIT[1], Nbt::Int(self.last_hurt_by_player));
+        } else {
+            CREDIT.iter().for_each(|k| nbtio::remove(&mut e, k));
+        }
         set(&mut e, "PersistenceRequired", Nbt::Byte(i8::from(self.persistent)));
         set(&mut e, "CanPickUpLoot", Nbt::Byte(i8::from(self.can_pickup)));
         set(&mut e, "LeftHanded", Nbt::Byte(i8::from(self.left_handed)));
@@ -1913,6 +2122,9 @@ impl Mob {
             set(&mut e, "ForcedAge", Nbt::Int(self.x.forced_age));
             set(&mut e, "AgeLocked", Nbt::Byte(i8::from(self.mount.age_locked)));
             set(&mut e, "InLove", Nbt::Int(self.in_love));
+            if let Some(player) = self.love_cause.as_deref() {
+                set(&mut e, "LoveCause", nbtio::uuid_nbt(*player));
+            }
         }
         match self.kind {
             Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned => {
@@ -1943,6 +2155,7 @@ impl Mob {
                     super::persistent_anger::save(self, &mut e);
                 }
             }
+            Kind::Enderman => super::persistent_anger::save(self, &mut e),
             k if super::golems::handles(k) => super::golems::save(self, &mut e),
             k if super::aquatic::handles(k) => super::aquatic::save(self, &mut e),
             k if super::surface::handles(k) => super::surface::save(self, &mut e),
@@ -1984,17 +2197,18 @@ pub(crate) const SYNCABLE_MODELED: [&str; 12] = [
 
 /// G5-F04: modeled synced attributes that only exist once used (equipment modifier, command,
 /// save): sent at pairing only when they differ from their default state, then on change.
-pub(crate) const SYNCABLE_LAZY: [&str; 2] = ["minecraft:armor_toughness", "minecraft:burning_time"];
+pub(crate) const SYNCABLE_LAZY: [&str; 4] =
+    ["minecraft:armor_toughness", "minecraft:burning_time", "minecraft:oxygen_bonus", "minecraft:scale"];
 
 impl Attrs {
     /// Fields of `SYNCABLE_LAZY`, same order, with their default base.
-    pub(crate) fn lazy_fields(&self) -> [(&Attr, f64); 2] {
-        [(&self.toughness, 0.0), (&self.burning, 1.0)]
+    pub(crate) fn lazy_fields(&self) -> [(&Attr, f64); 4] {
+        [(&self.toughness, 0.0), (&self.burning, 1.0), (self.oxygen_attr(), 0.0), (self.scale_attr(), 1.0)]
     }
 }
 
 /// Synced attributes that the simulation keeps as they are (`extra` list).
-pub(crate) const SYNCABLE_EXTRA: [&str; 18] = [
+pub(crate) const SYNCABLE_EXTRA: [&str; 16] = [
     "minecraft:attack_speed",
     "minecraft:below_name_distance",
     "minecraft:block_break_speed",
@@ -2007,8 +2221,6 @@ pub(crate) const SYNCABLE_EXTRA: [&str; 18] = [
     "minecraft:mining_efficiency",
     "minecraft:movement_efficiency",
     "minecraft:name_tag_distance",
-    "minecraft:oxygen_bonus",
-    "minecraft:scale",
     "minecraft:sneaking_speed",
     "minecraft:submerged_mining_speed",
     "minecraft:sweeping_damage_ratio",
@@ -2045,6 +2257,8 @@ pub(crate) fn syncable_fingerprint(a: &Attrs) -> AttrPrints {
         &a.explosion_kb_resistance,
         &a.toughness,
         &a.burning,
+        a.oxygen_attr(),
+        a.scale_attr(),
     ];
     for (attr, h) in fields.into_iter().zip(&mut out) {
         *h = 0xcbf2_9ce4_8422_2325;
@@ -2061,11 +2275,18 @@ pub(crate) fn syncable_fingerprint(a: &Attrs) -> AttrPrints {
     for e in &a.extra {
         mix(h, e.get("base").and_then(f64_of).map_or(0, f64::to_bits));
         for md in nbtio::list(e.get("modifiers")) {
-            mix(h, md.get("amount").and_then(f64_of).map_or(0, f64::to_bits));
+            let amount = md.get("amount").and_then(f64_of).map_or(0, f64::to_bits);
+            mix(h, amount ^ op_of(md.get("operation").and_then(Nbt::as_str)) as u64);
         }
         mix(h, e.get("id").and_then(Nbt::as_str).map_or(0, |s| s.len() as u64));
     }
     mix(h, a.extra.len() as u64);
+    for w in a.worn.iter().flat_map(|w| w.iter()) {
+        for b in w.attr.bytes().chain(w.id.bytes()) {
+            mix(h, u64::from(b));
+        }
+        mix(h, w.amount.to_bits() ^ w.op as u64);
+    }
     out
 }
 
@@ -2099,5 +2320,100 @@ pub fn f64_of(v: &Nbt) -> Option<f64> {
         Nbt::Double(d) => Some(*d),
         Nbt::Float(f) => Some(f64::from(*f)),
         other => other.as_i64().map(|i| i as f64),
+    }
+}
+
+#[cfg(test)]
+mod rotation_load_tests {
+    use super::*;
+
+    fn load_rotation(m: &mut Mob, yaw: f32, pitch: f32) {
+        let angles = Nbt::List(vec![Nbt::Float(yaw), Nbt::Float(pitch)]);
+        m.load(&Nbt::Compound(vec![("Rotation".into(), angles)]));
+    }
+
+    /// A `Rotation` several turns away is read back within one turn, its pitch clamped, and saved
+    /// so. Before: `/data get entity` showed 1080 and 120, and the mob looked past the vertical.
+    #[test]
+    fn a_rotation_beyond_one_turn_is_reduced_when_read() {
+        let mut m = Mob::new(Kind::Zombie, 1, 1, [0.0; 3], 0.0, JRand::new(1));
+        load_rotation(&mut m, 1080.0, 120.0);
+        assert_eq!([m.yaw, m.pitch], [0.0, 90.0]);
+        assert_eq!([m.head_yaw, m.body_yaw], [1080.0, 1080.0], "head and body keep the written yaw");
+        assert_eq!(nbtio::f32s::<2>(m.save().get("Rotation")), Some([0.0, 90.0]));
+        load_rotation(&mut m, -450.0, -100.0);
+        assert_eq!([m.yaw, m.pitch], [-90.0, -90.0], "the sign is kept");
+    }
+
+    /// A non-finite angle is ignored, the other one is still read.
+    #[test]
+    fn a_non_finite_angle_is_ignored_when_read() {
+        let mut m = Mob::new(Kind::Zombie, 1, 1, [0.0; 3], 0.0, JRand::new(1));
+        load_rotation(&mut m, 30.0, 10.0);
+        load_rotation(&mut m, f32::NAN, 20.0);
+        assert_eq!([m.yaw, m.head_yaw, m.body_yaw, m.pitch], [30.0, 30.0, 30.0, 20.0]);
+        load_rotation(&mut m, 40.0, f32::INFINITY);
+        assert_eq!([m.yaw, m.pitch], [40.0, 20.0]);
+    }
+}
+
+#[cfg(test)]
+mod attribute_save_tests {
+    use super::*;
+
+    fn jump_entry(e: &Nbt) -> Nbt {
+        let Some(Nbt::List(list)) = e.get("attributes") else { panic!("no attributes list") };
+        let mut jumps = list.iter().filter(|a| a.get("id").and_then(Nbt::as_str) == Some("minecraft:jump_strength"));
+        let entry = jumps.next().expect("jump strength saved").clone();
+        assert!(jumps.next().is_none(), "jump strength saved twice");
+        entry
+    }
+
+    /// A horse's permanent jump bonus is saved with its jump strength and read back. Before: the
+    /// mount's save rewrote the entry with its base alone, the bonus was lost on reopening.
+    #[test]
+    fn a_mounts_permanent_jump_modifier_survives_the_save() {
+        let mut horse = Mob::new(Kind::Horse, 1, 1, [0.0; 3], 0.0, JRand::new(1));
+        horse.attrs.jump.base = 0.7;
+        let fresh = jump_entry(&horse.save());
+        assert_eq!(fresh.get("base").and_then(f64_of), Some(0.7), "drawn base of a fresh horse");
+        horse.attrs.jump.set_perm_mod("rustcraft:test_jump_bonus", 0.25, 0);
+        let saved = horse.save();
+        let entry = jump_entry(&saved);
+        assert_eq!(entry.get("base").and_then(f64_of), Some(0.7));
+        let mods = nbtio::list(entry.get("modifiers"));
+        assert_eq!(mods.len(), 1, "permanent modifier of the jump strength: {entry:?}");
+        assert_eq!(mods[0].get("amount").and_then(f64_of), Some(0.25));
+        let mut back = Mob::new(Kind::Horse, 2, 2, [0.0; 3], 0.0, JRand::new(2));
+        back.load(&saved);
+        assert_eq!(back.attrs.jump.base, 0.7);
+        assert_eq!(back.attrs.jump.value(), 0.95, "jump strength read back with its bonus");
+    }
+
+    /// A kept attribute (camera distance) whose modifier changes operation, same amount, changes the
+    /// fingerprint: the change is sent to the client. Before: only the amounts counted.
+    #[test]
+    fn a_kept_attributes_modifier_operation_changes_its_fingerprint() {
+        let mut m = Mob::new(Kind::Zombie, 1, 1, [0.0; 3], 0.0, JRand::new(1));
+        let distance = |op: &str| {
+            Nbt::Compound(vec![
+                ("id".into(), Nbt::String("minecraft:camera_distance".into())),
+                ("base".into(), Nbt::Double(1.0)),
+                (
+                    "modifiers".into(),
+                    Nbt::List(vec![Nbt::Compound(vec![
+                        ("id".into(), Nbt::String("rustcraft:test_distance".into())),
+                        ("amount".into(), Nbt::Double(0.5)),
+                        ("operation".into(), Nbt::String(op.into())),
+                    ])]),
+                ),
+            ])
+        };
+        m.attrs.load(&[distance("add_value")]);
+        let before = syncable_fingerprint(&m.attrs);
+        m.attrs.load(&[distance("add_multiplied_total")]);
+        let after = syncable_fingerprint(&m.attrs);
+        assert_ne!(after[EXTRA_PRINT], before[EXTRA_PRINT], "operation change not tracked");
+        assert_eq!(after[..EXTRA_PRINT], before[..EXTRA_PRINT], "only the kept attributes' fingerprint moves");
     }
 }

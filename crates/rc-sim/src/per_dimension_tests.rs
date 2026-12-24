@@ -107,7 +107,8 @@ fn a_world_limited_selector_searches_the_source_world() {
 #[test]
 fn current_entity_with_options_is_found_whatever_the_source_world() {
     let (mut p, _dir) = new_world("current-entity");
-    run(&mut p, "summon minecraft:pig 2 70 0 {NoAI:1b,NoGravity:1b}");
+    // At the origin: the change of world scales X and Z, which keeps the position on the pig.
+    run(&mut p, "summon minecraft:pig 0.0 70 0.0 {NoAI:1b,NoGravity:1b}");
     let pig_in_nether = "execute as @e[type=minecraft:pig] positioned as @s in minecraft:the_nether";
     let middle = format!("{pig_in_nether} if entity @s[distance=..1] run forceload query");
     assert!(p.s.perform(p.s.server_source(), &middle).0, "middle step: the pig's own @s not found");

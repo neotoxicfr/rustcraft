@@ -16,11 +16,11 @@ use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 
 use super::super::jrand::JRand;
-use super::super::mob::Mob;
+use super::super::mob::{Ent, Mob};
 use super::super::nav::search_tests::village_server;
 use super::super::species::Kind;
 use super::behave::Beh;
-use super::brain::{Brain, FarmlandSearch, GateChild, Mem, Node};
+use super::brain::{Brain, FarmlandSearch, GateChild, Mem, Node, Sensed, draw_duration, sort_sensed};
 use super::switches::{FORCED, VillagerSwitches};
 use crate::player::Stack;
 use crate::server::Server;
@@ -330,7 +330,7 @@ fn mob_state(out: &mut String, m: &Mob) {
         n.last_restock,
         n.restocks,
         n.restock_day,
-        n.last_traded,
+        n.last_traded.is_some(),
         n.sleeping,
         n.was_baby
     );
@@ -544,8 +544,9 @@ fn trading_session(tag: &'static str, switches: VillagerSwitches) -> Option<Vec<
         p.s.add_mob(m);
         let _ = p.take_events();
         let mut out: Vec<String> = Vec::new();
-        let i = p.s.mob_index(id)?;
-        let mut vm = p.s.mobs.list.take(i)?;
+        // From here on the data is there: a lost trader fails the run instead of skipping it.
+        let i = p.s.mob_index(id).expect("trader added");
+        let mut vm = p.s.mobs.list.take(i).expect("trader added");
         p.s.npc_interact(&mut vm, "");
         p.s.mobs.list.put(i, vm);
         out.extend(p.take_events().iter().map(|e| format!("{e:?}")));
@@ -559,8 +560,8 @@ fn trading_session(tag: &'static str, switches: VillagerSwitches) -> Option<Vec<
                 out.extend(p.take_events().iter().map(|e| format!("{e:?}")));
             }
         }
-        let v = p.s.mobs.get(id)?;
-        let n = v.npc.as_ref()?;
+        let v = p.s.mobs.get(id).expect("trader after the purchases");
+        let n = v.npc.as_ref().expect("trader state after the purchases");
         out.push(format!("farmer {:?} {} {:?} {:?}", v.villager, v.x.villager_xp, n.offers, n.inv));
         out.push(format!("player {:?}", p.s.slots));
         Some(out)
@@ -787,4 +788,178 @@ fn sensing_and_gaze_searches_do_not_allocate() {
         assert!(old.0 >= 30 && old.1 >= gaze_copies, "old path: {old:?} allocations, the counter misses them");
         assert_eq!(new, (0, 0), "new path allocates (sensing, gaze searches)");
     });
+}
+
+/// A behaviour without end (`i32::MAX` both ways: following the trading player) lasts `i32::MAX`
+/// with one draw below 1, like the game's, where the width computed as `max + 1 - min` overflowed
+/// (a panic wherever overflow is checked: the debug and test profiles). The other durations draw
+/// as before.
+#[test]
+fn endless_behaviour_duration_does_not_overflow() {
+    let (mut a, mut b) = (JRand::new(5), JRand::new(5));
+    assert_eq!(draw_duration(&mut a, i32::MAX, i32::MAX), i64::from(i32::MAX));
+    let _ = b.next_int_bound(1);
+    assert_eq!(a.next_int(), b.next_int(), "not one draw");
+    for (min, max) in [(45, 90), (400, 1600), (60, 60), (30, 60)] {
+        let (mut a, mut b) = (JRand::new(9), JRand::new(9));
+        let before = i64::from(min) + i64::from(b.next_int_bound(max + 1 - min));
+        assert_eq!(draw_duration(&mut a, min, max), before, "{min}..{max}");
+    }
+}
+
+/// Sorted in place, a crowd of 600 sensed entities with many equal distances comes out in the
+/// stable sort's order (equal distances in the order of collection) without an allocation; the
+/// stable sort the sensor used allocates its buffer at that size.
+#[test]
+fn sensing_sort_in_place_keeps_the_order_without_allocating() {
+    on_own_thread(|| {
+        let allocations = crate::test_alloc::allocations;
+        let mut draw = JRand::new(11);
+        let list: Vec<(f64, u32, Sensed)> = (0..600u32)
+            .map(|i| {
+                let ent = if i == 599 { Ent::Player } else { Ent::Mob(i as i32) };
+                (f64::from(draw.next_int_bound(40)), i, Sensed { ent, kind: None, seen: None })
+            })
+            .collect();
+        let mut stable = list.clone();
+        let before = allocations();
+        sort_sensed(&mut stable, false);
+        assert!(allocations() > before, "the counter misses the stable sort's buffer");
+        let mut in_place = list;
+        let before = allocations();
+        sort_sensed(&mut in_place, true);
+        assert_eq!(allocations(), before, "the sort in place allocates");
+        assert_eq!(in_place, stable, "another order");
+    });
+}
+
+/// A fresh flat world: a stone floor at y -60 under air over x and z 200..231, the player at
+/// 216.5 -59 202.5. `None` without the version data.
+fn flat_probe(tag: &str) -> Option<crate::blocks::probe::Probe> {
+    let data = std::sync::Arc::new(rc_testdata::version_data()?);
+    let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-villager-{tag}-{}", std::process::id())));
+    let mut w = crate::newworld::NewWorld::new(tag);
+    w.preset = crate::newworld::Preset::Flat;
+    w.seed = 0;
+    w.generate_structures = false;
+    crate::newworld::create_world(&dir, &data, &w).expect("world creation");
+    let mut p = crate::blocks::probe::Probe::open(&dir, data);
+    // Generated before the fill (a new world's chunks come from the generator).
+    let chunks: Vec<(i32, i32)> = (11..=15).flat_map(|x| (11..=15).map(move |z| (x, z))).collect();
+    p.s.load_now(&chunks);
+    assert!(chunks.iter().all(|c| p.s.chunks.get(c).is_some_and(Option::is_some)), "flat world not generated");
+    p.run(
+        "fill 200 -60 200 231 -60 231 minecraft:stone\nfill 200 -59 200 231 -40 231 minecraft:air\n\
+         player 216.5 -59 202.5 0 0\n",
+    );
+    Some(p)
+}
+
+/// The reputation of a trade goes to the player who bought, recorded at the purchase: credited at
+/// the villager's next tick although another player is installed by then (the walk's host after a
+/// guest's purchase). Fails on the code before (the player installed at that tick was credited).
+#[test]
+fn trade_reputation_goes_to_the_buyer() {
+    on_own_thread(|| {
+        let Some(mut p) = flat_probe("trade-reputation") else { return };
+        let mut m = p.s.new_mob(Kind::Villager, [216.5, -59.0, 204.5], 180.0);
+        m.persistent = true;
+        p.s.npc_init(&mut m);
+        let id = m.id;
+        p.s.add_mob(m);
+        let i = p.s.mob_index(id).expect("villager added");
+        let mut m = p.s.mobs.list.take(i).expect("villager added");
+        let buyer = p.s.uuid;
+        p.s.reward_trade(&mut m, &trade("wheat", 20, None, "emerald", 2));
+        let installed = buyer ^ 1;
+        p.s.uuid = installed;
+        p.s.npc_custom_ai(&mut m);
+        let gossips = &m.npc.as_ref().expect("villager state").gossips;
+        assert_eq!((gossips.reputation(buyer), gossips.reputation(installed)), (2, 0), "buyer, installed player");
+        p.s.mobs.list.put(i, m);
+    });
+}
+
+/// A gossip exchange makes the villager try for a golem with five villagers wanting one (slept
+/// lately, no golem seen), like the game: its brain, taken out while the behaviours tick, is lent
+/// to the attempt. Fails on the code before (the attempt looked for the brain in the villager and
+/// was never made).
+#[test]
+fn gossip_exchange_summons_the_wanted_golem() {
+    on_own_thread(|| {
+        let Some(mut p) = flat_probe("gossip-golem") else { return };
+        let t = 2400;
+        let mut ids = Vec::new();
+        for k in 0..5 {
+            let mut m = p.s.new_mob(Kind::Villager, [210.5 + 2.0 * f64::from(k), -59.0, 210.5], 0.0);
+            m.persistent = true;
+            p.s.npc_init(&mut m);
+            if let Some(b) = m.npc.as_mut().and_then(|n| n.brain.as_mut()) {
+                b.mem.last_slept = Some(t - 100);
+            }
+            ids.push(m.id);
+            p.s.add_mob(m);
+        }
+        let i = p.s.mob_index(ids[0]).expect("villager added");
+        let mut m = p.s.mobs.list.take(i).expect("villager added");
+        let mut b = m.npc.as_mut().and_then(|n| n.brain.take()).expect("brain");
+        p.s.gossip_with(&mut m, &mut b, ids[1], t);
+        assert_eq!(m.npc.as_ref().map(|n| n.last_gossip), Some(t), "no exchange");
+        assert_eq!(b.mem.golem, Some(599), "no golem after the exchange");
+        if let Some(n) = m.npc.as_mut() {
+            n.brain = Some(b);
+        }
+        p.s.mobs.list.put(i, m);
+        assert_eq!(p.s.mobs.of_kind(Kind::IronGolem).count(), 1, "golems summoned");
+    });
+}
+
+/// A villager with a full inventory refusing the stack at its feet tick after tick allocates
+/// nothing (the code before collected the identifiers and copied the stack at each tick); emptied,
+/// it takes the stack, so the stack was within reach.
+#[test]
+fn refused_stack_allocates_nothing() {
+    on_own_thread(|| {
+        let Some(mut p) = flat_probe("pickup-refused") else { return };
+        FORCED.set(Some(VillagerSwitches::ALL_NEW));
+        let allocations = crate::test_alloc::allocations;
+        let at = [216.5, -59.0, 206.5];
+        let mut m = p.s.new_mob(Kind::Villager, at, 0.0);
+        p.s.npc_init(&mut m);
+        let stone = Stack { id: "minecraft:stone".into(), count: 64, components: None };
+        if let Some(n) = m.npc.as_mut() {
+            n.inv = vec![Some(stone); 8];
+        }
+        p.s.spawn_item(at, [0.0; 3], Stack { id: "minecraft:wheat".into(), count: 3, components: None }, 0);
+        p.s.npc_pickup(&mut m);
+        let before = allocations();
+        for _ in 0..10 {
+            p.s.npc_pickup(&mut m);
+        }
+        assert_eq!(allocations() - before, 0, "allocations of ten refusals");
+        if let Some(n) = m.npc.as_mut() {
+            n.inv = vec![None; 8];
+        }
+        p.s.npc_pickup(&mut m);
+        let inv = &m.npc.as_ref().expect("villager state").inv;
+        assert!(inv.iter().flatten().any(|s| s.id == "minecraft:wheat"), "the stack was out of reach: {inv:?}");
+    });
+}
+
+/// A villager senses a player whose own box enters its range: four times as large, one a block
+/// beyond the reach of an ordinary player. Before: every player had the ordinary size.
+#[test]
+fn a_villager_senses_a_player_by_its_own_box() {
+    let (mut p, _dir) = crate::other_dimension_send_tests::new_world("villager-senses-scale");
+    let mut m = p.s.new_mob(Kind::Villager, [0.5, -60.0, 0.5], 0.0);
+    let reach = m.bbox().max[0] + m.follow_range();
+    p.s.pos = [reach + 1.0, -60.0, 0.5];
+    let mut b = p.s.make_brain(&mut m, Mem::default());
+    let mut sensed = |p: &mut crate::blocks::probe::Probe| {
+        p.s.sense_living(&mut m, &mut b);
+        b.mem.living.as_ref().is_some_and(|l| l.contains(&Ent::Player))
+    };
+    assert!(!sensed(&mut p), "setup: out of reach at the ordinary size");
+    let _ = crate::other_dimension_send_tests::run(&mut p, "attribute @p minecraft:scale base set 4");
+    assert!(sensed(&mut p));
 }

@@ -1,0 +1,13 @@
+{
+    DataVersion: 4881,
+    Entities: [
+        {
+            id: "sulfur_cube",
+            equipment: {body: {id: "swamp_explorer_map", count: 1}},
+            attributes: [
+                {id: "minecraft:nameplate_distance", base: 32.0d},
+                {id: "minecraft:max_health", base: 20.0d}
+            ]
+        }
+    ]
+}

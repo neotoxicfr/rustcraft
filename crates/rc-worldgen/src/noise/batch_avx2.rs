@@ -17,12 +17,21 @@ const LANES: usize = 8;
 /// `v` to the nearest integer.
 const ROUNDING_SHIFT: f64 = 6_755_399_441_055_744.0;
 
+/// Largest offset the registers take: the wrapped coordinate stays below 2^24, so the sum is far from the i32 range.
+const MAX_OFFSET: f64 = 256.0;
+
 /// Adds `amp × noise(point × freq)` to `out` for the whole groups of 8 points and returns how many
 /// points it did (0 without AVX2): the caller computes the rest.
 #[allow(unsafe_code)]
 pub(super) fn add_points(n: &Perlin, pts: Points<'_>, freq: f64, amp: f32, out: &mut [f32], p: Paths) -> usize {
     // `Paths` is public: `p.batch_avx2` proves nothing, the detection is the only guard.
     if !rc_data::cpu::has_avx2() {
+        return 0;
+    }
+    // The registers floor `wrapped + offset` after a range check of the wrapped part alone: the
+    // offsets (drawn in [0, 256)) must keep the sum where the floor is exact in an i32. The fields
+    // are public: any other offset (or NaN) takes the scalar path.
+    if ![n.ox, n.oy, n.oz].iter().all(|o| o.abs() <= MAX_OFFSET) {
         return 0;
     }
     // SAFETY: AVX2 has just been detected on this processor.
@@ -115,7 +124,7 @@ fn axis_of_four(c: &[f64], freq: f64, offset: f64) -> Option<(__m128i, __m128)> 
     let nearest = _mm256_sub_pd(_mm256_add_pd(v, shift), shift);
     let rounded_up = _mm256_and_pd(_mm256_cmp_pd::<_CMP_GT_OQ>(nearest, v), _mm256_set1_pd(1.0));
     let floor = _mm256_sub_pd(nearest, rounded_up);
-    // |v| < 2^24 + 256: the floor is an exact integer of i32, the truncation keeps it as it is.
+    // |v| < 2^24 + `MAX_OFFSET`: the floor is an exact integer of i32, the truncation keeps it as it is.
     Some((_mm256_cvttpd_epi32(floor), _mm256_cvtpd_ps(_mm256_sub_pd(v, floor))))
 }
 
@@ -235,4 +244,31 @@ fn sample(perm: &[u8; PERM_LEN], x: Axis, y: Axis, z: Axis, t: &GradientTables, 
     let near_z = lerp(ay, lerp(ax, d000, d100), lerp(ax, d010, d110));
     let far_z = lerp(ay, lerp(ax, d001, d101), lerp(ax, d011, d111));
     lerp(az, near_z, far_z)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Paths, Perlin, Points};
+    use crate::rng::Rng;
+
+    /// The fields of the offsets are public: an offset the registers cannot floor sends the group to
+    /// the scalar path, which answers like a point at a time (the registers would answer 0).
+    #[test]
+    fn far_offset_takes_the_scalar_path() {
+        let paths = Paths { floor_java: true, perm512: true, batch_avx2: true, ..Paths::OLD };
+        for far in [2f64.powi(54), 3e9, f64::NAN, f64::INFINITY] {
+            let mut n = Perlin::new(&mut Rng::xoroshiro(1));
+            n.ox = far;
+            let (xs, ys, zs) = ([0.0f64; 8], [0.0f64; 8], [0.0f64; 8]);
+            let mut batch = [0.0f32; 8];
+            n.add_points(Points { x: &xs, y: &ys, z: &zs }, 1.0, 1.0, &mut batch, paths);
+            for (i, b) in batch.iter().enumerate() {
+                let one = n.get_with(xs[i], ys[i], zs[i], paths);
+                assert!(
+                    b.to_bits() == one.to_bits() || (b.is_nan() && one.is_nan()),
+                    "offset {far}: lane {i}: {b} against {one}"
+                );
+            }
+        }
+    }
 }

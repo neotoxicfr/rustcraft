@@ -85,13 +85,16 @@ rotation in radians (degrees × π/180), position with y negated (x, −y, z), s
 
 Applying an animation at a time t (seconds) with an intensity factor k:
 1. if `looping`, t = t mod length;
-2. for each channel: i = first index whose timestamp ≥ t; prev = max(0, i − 1);
+2. for each channel (n keyframes): i = first index whose timestamp ≥ t, n if there is none;
+   prev = max(0, i − 1);
    next = min(n − 1, prev + 1); α = clamp((t − t_prev)/(t_next − t_prev), 0, 1) if next ≠ prev, otherwise 0;
 3. interpolation chosen by the **next** keyframe:
    - linear: v = lerp(α, post[prev], pre[next]) × k;
    - Catmull-Rom: with p0 = post[max(0, prev−1)], p1 = post[prev], p2 = post[next],
      p3 = post[min(n−1, next+1)], per component:
      v = 0.5 × (2p1 + (p2 − p0)α + (2p0 − 5p1 + 4p2 − p3)α² + (3p1 − p0 − 3p2 + p3)α³) × k;
+   Past the last keyframe, prev = next = n − 1 and α = 0: both give post[n−1] × k, so an animation
+   that does not loop and is still running holds its last pose;
 4. the result is **added** to the part: position += v (pixels), rotation += v, scale += v.
 
 Two driving modes:

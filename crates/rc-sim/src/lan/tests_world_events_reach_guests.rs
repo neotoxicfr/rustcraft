@@ -1,16 +1,18 @@
 //! What a world does for all its players reaches the guests too: the cat and wandering trader
 //! spawners draw any living player, the dragon fight and the raids register every player of the
 //! world in their bars, the ravager's roar strikes guests and living decorations, every player
-//! near a summoned boss or golem gets the advancement, and a projectile's player owner is known
-//! wherever that player stands.
+//! near a summoned boss or golem gets the advancement, a wither's bar goes to the players it is
+//! shown to, and a projectile's player owner is known wherever that player stands.
 
-use rc_client::Event;
+use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 
 use super::tests_g3f05::{
-    FLOOR, G, T, drain, feet, guest_packets, guest_ready, host_ready, id_of, ids, join, open, publish, server_tick,
-    sound_id, sounds_in,
+    FLOOR, G, T, body, drain, feet, guest_packets, guest_ready, host_ready, id_of, ids, join, open, publish,
+    server_tick, sound_id, sounds_in,
 };
+use rc_proto_v777::play::{BossEvent, BossOp, read_boss_event};
+
 use crate::mobs::end::fight::{Fight, Stage};
 use crate::mobs::jrand::JRand;
 use crate::mobs::species::Kind;
@@ -21,9 +23,28 @@ fn guest(t: &T) -> &super::ctx::PlayerCtx {
     t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap()
 }
 
-/// Boss bar packets among the guest's packets.
-fn boss_packets(t: &T, packets: &[Vec<u8>]) -> usize {
-    packets.iter().filter(|p| id_of(p) == ids(t).boss_event).count()
+/// Boss bar events among the guest's packets, decoded: the bar and the operation of each.
+fn boss_events(t: &T, packets: &[Vec<u8>]) -> Vec<BossEvent> {
+    let wanted = ids(t).boss_event;
+    packets
+        .iter()
+        .filter(|p| id_of(p) == wanted)
+        .map(|p| read_boss_event(&mut rc_proto::Reader::new(body(p))).expect("boss bar packet"))
+        .collect()
+}
+
+/// The one bar the guest was just shown: a single `Add` operation, the bar returned.
+fn bar_shown(t: &T, packets: &[Vec<u8>]) -> u128 {
+    match boss_events(t, packets).as_slice() {
+        [BossEvent { id, op: BossOp::Add { .. } }] => *id,
+        other => panic!("one bar added expected, got {other:?}"),
+    }
+}
+
+/// The guest was just told to drop the bar `bar`: a single `Remove` operation for that same bar
+/// (an update would leave the bar on its screen).
+fn assert_bar_removed(t: &T, packets: &[Vec<u8>], bar: u128) {
+    assert_eq!(boss_events(t, packets), vec![BossEvent { id: bar, op: BossOp::Remove }], "the guest's bar removed");
 }
 
 /// Boss bar events the host's client received.
@@ -148,7 +169,7 @@ fn the_dragon_fight_registers_a_guest_near_the_portal() {
     let f = t.s.mobs.end.fight.as_ref().unwrap();
     assert_eq!(f.viewers.profiles(), &[guest(&t).uuid], "the guest alone registered");
     assert!(f.has_players(), "the fight goes on for the guest");
-    assert_eq!(boss_packets(&t, &guest_packets(&g)), 1, "the guest gets the bar");
+    let fight_bar = bar_shown(&t, &guest_packets(&g));
     assert_eq!(host_bars(&t), 0, "the host far away gets nothing");
     t.s.fight_set_stage(Stage::End);
     assert_eq!(advancement_done(&t, "minecraft:end/respawn_dragon"), (false, true), "summoned for the guest alone");
@@ -158,7 +179,7 @@ fn the_dragon_fight_registers_a_guest_near_the_portal() {
     let _ = (drain(&t), guest_packets(&g));
     t.s.fbar_update_players();
     assert!(!t.s.mobs.end.fight.as_ref().unwrap().has_players(), "nobody left in the fight");
-    assert_eq!(boss_packets(&t, &guest_packets(&g)), 1, "the guest's bar removed");
+    assert_bar_removed(&t, &guest_packets(&g), fight_bar);
     assert_eq!(host_bars(&t), 0);
 }
 
@@ -179,16 +200,19 @@ fn a_raid_reaches_the_guests_in_it() {
     t.s.raid_update_players(id);
     let viewers = t.s.mobs.ill.raids.list[0].viewers.clone();
     assert_eq!(viewers.profiles(), &[guest(&t).uuid], "the guest alone registered");
-    assert_eq!(boss_packets(&t, &guest_packets(&g)), 1, "the guest gets the bar");
+    let _ = bar_shown(&t, &guest_packets(&g));
     assert_eq!(host_bars(&t), 0, "the host far away gets nothing");
     t.s.raid_horn(id, [0, FLOOR + 1, 0]);
     let horn = sound_id(&t, "minecraft:event.raid.horn");
     assert!(sounds_in(&t, &guest_packets(&g)).contains(&horn), "the guest hears the horn");
     assert!(!drain(&t).iter().any(|e| matches!(e, Event::Sound(_))), "the host 300 blocks away does not");
     let heroes = vec![guest(&t).uuid];
+    let wins = |t: &T| (t.s.stat_value("minecraft:custom", "minecraft:raid_win"), guest(t).prog.stats.get("minecraft:custom", "minecraft:raid_win"));
+    assert_eq!(wins(&t), (0, 0), "no raid won yet");
     t.s.reward_raid_heroes(&heroes, 1);
     assert!(guest(&t).fx.has("minecraft:hero_of_the_village"), "hero effect for the guest");
     assert!(!t.s.life.fx.has("minecraft:hero_of_the_village"), "none for the host");
+    assert_eq!(wins(&t), (0, 1), "the `raid_win` statistic goes up by one for the guest alone");
 }
 
 /// The ravager's roar next to the guest, an armor stand and a mannequin: the guest is hurt (not
@@ -272,4 +296,104 @@ fn a_projectile_of_any_player_may_prime_tnt() {
         t.s.block_projectile_hit(&mut a, BlockHit { loc, pos: at, face: 1, inside: false, border: false });
         assert_eq!(t.s.get(at), air, "TNT primed for owner {owner:x}");
     }
+}
+
+/// A warden's darkness (the shrieker's too) reaches every player of the world in survival or
+/// adventure within its radius: the guest by the warden is darkened while the host far away is not;
+/// the host come near is darkened as well. Fails on the code before (the installed player alone
+/// was looked at: the guest got nothing). No particles and no icon: the game hides both.
+#[test]
+fn the_warden_darkness_reaches_the_guests_around_it() {
+    let (mut t, _g) = host_and_guest("darkness-guest", feet([-30, FLOOR + 1, -30]), feet([3, FLOOR + 1, 3]));
+    let warden_at = feet([0, FLOOR + 1, 0]);
+    let dark = |fx: &crate::effects::Effects| fx.get("minecraft:darkness").map(|e| (e.dur, e.visible, e.icon));
+    crate::mobs::recent::warden::apply_darkness_around(&mut t.s, warden_at, None, 20.0);
+    assert_eq!(dark(&guest(&t).fx), Some((260, false, false)), "the guest by the warden is darkened");
+    assert_eq!(dark(t.s.fx()), None, "the host 42 blocks away is not");
+    host_ready(&mut t, feet([-2, FLOOR + 1, -2]));
+    crate::mobs::recent::warden::apply_darkness_around(&mut t.s, warden_at, None, 20.0);
+    assert_eq!(dark(t.s.fx()), Some((260, false, false)), "the host come near is darkened");
+}
+
+/// What a player's client was told about a wither and its bar, in order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum WitherNews {
+    Added,
+    Removed,
+    BarAdded,
+    BarProgress,
+    BarRemoved,
+}
+
+fn bar_news(op: &BossOp) -> Option<WitherNews> {
+    match op {
+        BossOp::Add { .. } => Some(WitherNews::BarAdded),
+        BossOp::Progress(_) => Some(WitherNews::BarProgress),
+        BossOp::Remove => Some(WitherNews::BarRemoved),
+        _ => None,
+    }
+}
+
+fn host_wither_news(t: &T, wither: i32) -> Vec<WitherNews> {
+    let news = |e: &Event| match e {
+        Event::Entity(EntityEvent::Add(add)) if add.id == wither => Some(WitherNews::Added),
+        Event::Entity(EntityEvent::Remove(gone)) if gone.contains(&wither) => Some(WitherNews::Removed),
+        Event::Boss(bar) => bar_news(&bar.op),
+        _ => None,
+    };
+    drain(t).iter().filter_map(news).collect()
+}
+
+fn guest_wither_news(t: &T, g: &G) -> Vec<WitherNews> {
+    let ids = ids(t);
+    let news = |p: &Vec<u8>| {
+        if id_of(p) != ids.boss_event {
+            return None;
+        }
+        let bar = rc_proto_v777::play::read_boss_event(&mut rc_proto::Reader::new(body(p))).expect("bar read back");
+        bar_news(&bar.op)
+    };
+    guest_packets(g).iter().filter_map(news).collect()
+}
+
+/// The bar of a wither goes to the players the wither is shown to, like the game: the host near it
+/// gets it right after the wither, the guest far away nothing; the guest coming near gets it alone,
+/// the host's being left as it is; its progress (a wither being summoned changes it every tick)
+/// goes to both; the host leaving loses it alone, right before the wither; the wither gone from the
+/// world, its last holder loses it. Fails on the code before: one bar for the whole world, sent to
+/// everyone when the first player saw the wither, never to a player joining it later.
+#[test]
+fn a_wither_bar_follows_the_wither_player_by_player() {
+    use WitherNews::*;
+    let near = feet([2, FLOOR + 1, 2]);
+    let far = [-100.5, f64::from(FLOOR + 1), 0.5];
+    let (mut t, g) = host_and_guest("wither-bar", near, far);
+    command(&mut t, &format!("summon minecraft:wither 6.5 {} 6.5 {{Invul:200}}", FLOOR + 1));
+    let wither = t.s.mobs.list.iter().find(|m| m.kind == Kind::Wither).map(|m| m.id).expect("wither");
+    let _ = (drain(&t), guest_packets(&g));
+
+    server_tick(&mut t);
+    assert_eq!(host_wither_news(&t, wither), [Added, BarAdded], "the host near the wither");
+    assert_eq!(guest_wither_news(&t, &g), [], "the guest far away");
+
+    guest_mut(&mut t).pos = near;
+    guest_mut(&mut t).sent.insert((0, 0));
+    server_tick(&mut t);
+    assert_eq!(host_wither_news(&t, wither), [BarProgress], "the host, once the guest came near");
+    assert_eq!(guest_wither_news(&t, &g), [BarAdded], "the guest coming near");
+
+    server_tick(&mut t);
+    assert_eq!(host_wither_news(&t, wither), [BarProgress], "progress for the host");
+    assert_eq!(guest_wither_news(&t, &g), [BarProgress], "progress for the guest");
+
+    host_ready(&mut t, far);
+    server_tick(&mut t);
+    assert_eq!(host_wither_news(&t, wither), [BarProgress, BarRemoved, Removed], "the host leaving");
+    assert_eq!(guest_wither_news(&t, &g), [BarProgress], "the guest staying");
+
+    t.s.mobs.list.iter_mut().filter(|m| m.id == wither).for_each(|m| m.removed = true);
+    server_tick(&mut t);
+    // A mob gone from the world is announced to every client; the bar only to those holding it.
+    assert_eq!(host_wither_news(&t, wither), [Removed], "the host holds no bar any more");
+    assert_eq!(guest_wither_news(&t, &g).last(), Some(&BarRemoved), "the wither gone, the guest's bar goes");
 }

@@ -274,15 +274,23 @@ fn run_scenes(tag: &str, before: impl FnOnce() + Send + 'static) -> Option<Vec<(
         .ok()
 }
 
-/// Digests of the code before the shared walker (recorded on Windows, on `main` 2e768c2f).
+/// Digests of the code before the shared walker (recorded on Windows, on `main` 2e768c2f), then with
+/// the size and the drag of TNT in single precision (all of them the former ones again without it,
+/// measured).
 const FROZEN: &[(&str, &str)] = &[
-    ("primed tnt", "14b14d27de93c87f"),
-    ("cells", "f8f3aca12fd38e89"),
-    ("items", "d4a59b02c01ac18f"),
-    ("mobs", "efe03ced8e874517"),
+    ("primed tnt", "3b0354af9d506a88"),
+    // ECART-M16: a summoned mob faces exactly south, like the game's, and draws nothing for it; with
+    // the former draw put back 2af87e7b2ea293f0, 805529d2f9557a75 and e171a3bd019b21db again, and
+    // 8034538fd1394bb7 for the blocks below (measured).
+    ("cells", "7779fa4e588d8e35"),
+    ("items", "2016e96b2b272cc8"),
+    ("mobs", "e61936f9839672f2"),
     ("decorations", "eb3c7dd8ef42a80d"),
-    ("player", "c57c813a84dd981a"),
-    ("blocks", "8034538fd1394bb7"),
+    // Player boxes in single precision; with the former double sizes c57c813a84dd981a again. Then
+    // ECART-M12: the player's velocity on the server is simulated at each tick; with the former
+    // damping and sending alone put back 7dc2629fbc8f8e6f again (measured).
+    ("player", "5f8fd7391320a3c4"),
+    ("blocks", "611d981c1ebeaa06"),
 ];
 
 /// Median of 3 timings of `n` calls of `f`, in microseconds per call.
@@ -341,6 +349,8 @@ fn bench_round(p: &mut Probe, slow_old_walk: bool) -> Vec<(&'static str, f64)> {
         ("radius 20 on the ground", BENCH_GROUND, 20.0, n20),
     ] {
         out.push((name, micros_per_call(p, n, &|p| harmless_blast(p, center, radius))));
+        // The test record of the cells hit, dropped untimed rather than kept to the thread's end.
+        crate::mobs::explode::BLAST_CELLS.with_borrow_mut(Vec::clear);
     }
     for (name, radius) in [("wind 1.2", 1.2), ("wind 3", 3.0)] {
         let sound = "minecraft:entity.wind_charge.wind_burst";
@@ -348,16 +358,23 @@ fn bench_round(p: &mut Probe, slow_old_walk: bool) -> Vec<(&'static str, f64)> {
             name,
             micros_per_call(p, 30, &|p| p.s.wind_burst_with(None, None, BENCH_GROUND, radius, 1.0, sound, &mut [])),
         ));
+        crate::mobs::explode::BLAST_CELLS.with_borrow_mut(Vec::clear);
     }
     let boxes = bench_boxes();
     let center = [60.5, -59.5, 27.5];
+    // Through the mobs' block clip, the only one that reads the shape switch (the cube per call
+    // always borrows the shapes), like the allocation count.
+    use crate::mobs::visible_part::{FORCED_VISIBLE_PART_PATHS, VisiblePartPaths};
+    FORCED_VISIBLE_PART_PATHS.set(Some(VisiblePartPaths { cube_per_call: false, ..VisiblePartPaths::NEW }));
     let seen = micros_per_call(p, 20, &|p| {
         for b in &boxes {
             std::hint::black_box(p.s.seen_percent(center, b));
         }
     });
+    FORCED_VISIBLE_PART_PATHS.set(None);
     out.push(("visible part of 24 boxes", seen));
     out.push(("destroying 512 blocks", destroy_mix_micros(p)));
+    crate::mobs::explode::BLAST_CELLS.with_borrow_mut(Vec::clear);
     out
 }
 
@@ -716,9 +733,12 @@ fn every_state_reads_like_the_former_reads() {
 }
 
 /// Visible part of boxes half hidden behind a slab, a fence, a pane, stairs and a full block,
-/// frozen on the former code; the same with the shape borrowed or copied.
+/// frozen on the former code; the same through the mobs' block clip with the shape borrowed or
+/// copied, and through a cube of its own per call (which always borrows the shapes: the switch
+/// of the copy is only read by the clip, so both clip variants turn the cube per call off).
 #[test]
 fn seen_percent_of_half_hidden_boxes_is_frozen() {
+    use crate::mobs::visible_part::{FORCED_VISIBLE_PART_PATHS, VisiblePartPaths};
     let (mut p, _dir) = open("blastrays-seen");
     for (x, block) in [(10, "stone_slab"), (14, "oak_fence"), (18, "glass_pane"), (22, "oak_stairs"), (26, "stone")] {
         cmd(&mut p, &format!("setblock {x} -60 0 minecraft:{block}"));
@@ -730,12 +750,15 @@ fn seen_percent_of_half_hidden_boxes_is_frozen() {
             [0.0, 0.3].map(|dz| rc_physics::Aabb { min: [x, -60.0, 0.2 + dz], max: [x + 0.6, -58.2, 0.8 + dz] })
         })
         .collect();
-    let seen = |p: &Probe, borrowed: bool| -> Vec<f32> {
+    let seen = |p: &Probe, borrowed: bool, cube_per_call: bool| -> Vec<f32> {
         FORCED_BLAST_PATHS.set(Some(BlastPaths { sightline_borrowed_shapes: borrowed, ..BlastPaths::NEW }));
+        FORCED_VISIBLE_PART_PATHS.set(Some(VisiblePartPaths { cube_per_call, ..VisiblePartPaths::NEW }));
         boxes.iter().map(|b| p.s.seen_percent([b.min[0] - 2.5, -59.5, 0.5], b)).collect()
     };
     let frozen: [f32; 10] =
         [0.6, 0.6, 0.688_888_9, 0.688_888_9, 0.733_333_35, 0.733_333_35, 0.422_222_23, 0.6, 0.066_666_67, 0.066_666_67];
-    assert_eq!(seen(&p, false), frozen, "copied shapes");
-    assert_eq!(seen(&p, true), frozen, "borrowed shapes");
+    assert_eq!(seen(&p, false, false), frozen, "copied shapes");
+    assert_eq!(seen(&p, true, false), frozen, "borrowed shapes");
+    assert_eq!(seen(&p, true, true), frozen, "cube per call");
+    FORCED_VISIBLE_PART_PATHS.set(None);
 }

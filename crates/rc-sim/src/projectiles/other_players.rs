@@ -3,8 +3,8 @@
 //! "the player" (credit of its hits, the pearl's teleport, the firework's boost). The other
 //! players of the world are among its targets; a hit on one of them is resolved on that
 //! player's side as a hit on the installed player, the shooting player known there as the
-//! author of the damage, then the shooter gets what the game gives it: the hit sound of an
-//! arrow, the `player_hurt_entity` and kill credits.
+//! author of the damage (its last attacker, credited with its death), then the shooter gets
+//! what the game gives it: the hit sound of an arrow, the `player_hurt_entity` credit.
 
 use rc_physics::Aabb;
 
@@ -28,6 +28,8 @@ pub struct OtherPlayerHit {
     pub(crate) hurt: Option<(HurtParts, String)>,
     pub(crate) killed: Option<String>,
     pub(crate) landed: bool,
+    /// Entity id of the victim (the entity `player_hurt_entity` describes).
+    pub(crate) victim: i32,
 }
 
 /// Game event the shooting player's client answers with the arrow's hit sound.
@@ -42,12 +44,14 @@ impl Server {
 
     /// The living players of this world other than the installed one that projectile `p` may
     /// hit in `area`, each given to `visit` with its box and position: not a spectator, not
-    /// pierced already, not its owner before it left them; an arrow of a player passes through a
-    /// player that player may not hurt (`pvp` rule, team without friendly fire).
+    /// pierced already, not carried by `owner_root` (its owner's root vehicle, the owner itself on
+    /// foot; `None` once it left them); an arrow of a player passes through a player that player
+    /// may not hurt (`pvp` rule, team without friendly fire).
     pub(crate) fn for_each_other_player_target(
         &self,
         p: &Proj,
         area: &Aabb,
+        owner_root: Option<i32>,
         mut visit: impl FnMut(Target, Aabb, [f64; 3]),
     ) {
         if self.lan.is_none() {
@@ -59,7 +63,7 @@ impl Server {
             {
                 continue;
             }
-            if (!p.left_owner && p.owner == Some(c.uuid))
+            if owner_root.is_some_and(|r| self.root_of(c.player_id, c.vehicle_id()) == r)
                 || shooter.is_some_and(|s| self.player_refuses_damage_from(&c.name, s))
             {
                 continue;
@@ -131,6 +135,10 @@ impl Server {
         let shot_by_player = author.is_some();
         let (r, report) = self.on_other_player(id, author, |sv| hit(sv, p))?;
         if shot_by_player {
+            // Whatever came of the hit: only these projectiles tell their shooter's last victim.
+            if matches!(p.kind, PKind::Arrow | PKind::SpectralArrow | PKind::WindCharge | PKind::BreezeWindCharge) {
+                self.set_last_hurt_player(id);
+            }
             self.credit_arrow_shooter(p, id, &report);
             self.credit_author(&report);
         }
@@ -146,52 +154,53 @@ impl Server {
         f: impl FnOnce(&mut Server) -> R,
     ) -> Option<(R, OtherPlayerHit)> {
         let (victim, ..) = self.lan_player(id)?;
-        let resolving = OtherPlayerHit { author, ..Default::default() };
+        let resolving = OtherPlayerHit { author, victim: id, ..Default::default() };
         Some(self.as_player(victim, |sv| {
             let outer = sv.proj.other_player_hit.replace(Box::new(resolving));
             let r = f(sv);
             let report = std::mem::replace(&mut sv.proj.other_player_hit, outer);
-            (r, report.map(|b| *b).unwrap_or_default())
+            (r, report.map_or_else(|| OtherPlayerHit { victim: id, ..Default::default() }, |b| *b))
         }))
     }
 
     /// The author's part of a hit on another player, on its own side: the `player_hurt_entity`
-    /// criterion and the kill.
+    /// criterion, the victim given to its `entity` condition. A kill is credited by the victim's
+    /// own death (it records the author as its last attacker).
     pub(crate) fn credit_author(&mut self, report: &OtherPlayerHit) {
         if let Some(((original, taken, blocked), ty)) = &report.hurt {
-            self.s9_player_hurt_living(None, ty, *original, *taken, *blocked);
-        }
-        if let (Some(victim), Some((_, ty))) = (&report.killed, &report.hurt) {
-            self.s9_player_killed_player(victim, ty);
+            let victim = Who::E(E::OtherPlayer(report.victim));
+            self.s9_player_hurt_living(victim, ty, *original, *taken, *blocked);
         }
     }
 
     /// The shooter's part of its arrow's hit on the other player of entity `id`: the hit sound
     /// of an arrow that hurt them (to its own client), and `killed_by_arrow`.
-    fn credit_arrow_shooter(&mut self, p: &Proj, id: i32, report: &OtherPlayerHit) {
+    fn credit_arrow_shooter(&mut self, p: &mut Proj, id: i32, report: &OtherPlayerHit) {
         let arrow = matches!(p.kind, PKind::Arrow | PKind::SpectralArrow);
-        if arrow && report.landed && !p.silent {
+        if arrow && report.landed && !p.kept.silent {
             let _ = self.send(rc_client::Event::GameEvent { kind: ARROW_HIT_PLAYER_EVENT, param: 0.0 });
         }
-        if arrow && report.landed && (p.pierce_killed.is_some() || report.killed.is_some()) {
-            let mut victims: Vec<Who<'_>> = Vec::new();
-            for &e in p.pierce_killed.iter().flatten() {
-                if let Ent::Mob(m) = e
-                    && self.mobs.mob_ref_any(m).is_some()
-                {
-                    victims.push(Who::E(E::Mob(m)));
+        if arrow && report.landed {
+            // A piercing arrow keeps the killed guest among its victims for its next hits.
+            if let Some(k) = &mut p.pierce_killed
+                && report.killed.is_some()
+            {
+                k.push(super::Killed::Player(id));
+            }
+            match &p.pierce_killed {
+                Some(k) => self.s8_pierce_killed(k, p.weapon.as_ref()),
+                None if report.killed.is_some() => {
+                    self.trig_killed_by_arrow(&[Who::E(E::OtherPlayer(id))], p.weapon.as_ref());
                 }
+                None => {}
             }
-            if report.killed.is_some() {
-                victims.push(Who::E(E::OtherPlayer(id)));
-            }
-            self.trig_killed_by_arrow(&victims, p.weapon.as_ref());
         }
     }
 
     /// Damage of a projectile on the installed player while it is another player's victim
     /// (`proj_damage`): refused like a hit from that player (`pvp` rule, team), its author known
-    /// to the death message; what it did is noted for the shooter. `None`: no such hit is being
+    /// to the death message and recorded as the last attacker, credited with the death like the
+    /// author of a melee hit; what it did is noted for the shooter. `None`: no such hit is being
     /// resolved, or no player shot it.
     pub(crate) fn player_hurt_by_other_players_projectile(
         &mut self,
@@ -199,18 +208,13 @@ impl Server {
         amount: f32,
         kb: Option<(f64, f64)>,
     ) -> Option<bool> {
-        let author = self.proj.other_player_hit.as_ref()?.author.as_ref()?;
-        if self.refuses_player_damage(&author.name) {
-            return Some(false);
-        }
-        self.prog.attacker_player = Some((author.display.clone(), author.named_item.clone()));
-        self.prog.hurt_parts = None;
+        let author = self.proj.other_player_hit.as_mut()?.author.take()?;
         let alive = !self.life.vit.dead;
-        let landed = self.player_hurt_kb(ty, amount, kb);
-        self.prog.attacker_player = None;
+        let landed = self.player_hurt_by_author(&author, ty, amount, kb);
         let killed = (alive && self.life.vit.dead).then(|| self.name.clone());
         let hurt = self.prog.hurt_parts.take().map(|parts| (parts, ty.to_owned()));
         if let Some(h) = self.proj.other_player_hit.as_mut() {
+            h.author = Some(author);
             // A second hurt of the same hit (a rocket's blast after its hit) keeps the last report.
             h.landed |= landed;
             if hurt.is_some() {

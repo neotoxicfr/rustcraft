@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use super::{REFERENCE_REACH, ReferencePaths, ReferenceSabotage, References, referenced_starts, referenced_starts_cloned};
+use super::{REFERENCE_REACH, ReferencePaths, ReferenceSabotage, References, Spread, referenced_starts, referenced_starts_cloned};
 use crate::chunkgen::{DimGen, WorldData};
 use crate::structure::tests::{dim, nether, refs_stable, stable, world_data};
 use crate::structure::{Placement, Reducer, Start, StructureGen, WalkCounts};
@@ -196,6 +196,38 @@ fn candidates_by_region_match_per_chunk_on_random_placements() {
     assert!(candidates_met > 0, "no candidate chunk, pointless comparison");
 }
 
+/// The per-region search is used only for a spread that keeps each region's chunk inside the
+/// region (0 <= separation < spacing): a negative separation pushes the chunk into the next
+/// region, whose own draw then refuses it chunk by chunk (spacing 1, separation -1: the region
+/// (0, 0) marks the chunk (1, 1), which the region (1, 1) does not).
+#[test]
+fn spread_by_region_only_when_the_chunk_stays_in_its_region() {
+    assert!(!Spread { spacing: 1, offset_bound: 2, triangular: false, salt: 0 }.is_well_formed());
+    assert!(Spread { spacing: 1, offset_bound: 1, triangular: false, salt: 0 }.is_well_formed());
+    assert!(!Spread { spacing: 0, offset_bound: 1, triangular: false, salt: 0 }.is_well_formed());
+    let mut regions_checked = 0;
+    for spacing in 0..=6 {
+        for separation in -3..=7 {
+            for triangular in [false, true] {
+                let spread = Spread { spacing, offset_bound: spacing - separation, triangular, salt: 0 };
+                if !spread.is_well_formed() {
+                    continue;
+                }
+                for (gx, gz) in chunks_of(square((0, 0), 7)) {
+                    let (x, z) = spread.region_chunk(4, gx, gz);
+                    assert_eq!(
+                        (x.div_euclid(spacing), z.div_euclid(spacing)),
+                        (gx, gz),
+                        "spacing {spacing}, separation {separation}, triangular {triangular}"
+                    );
+                    regions_checked += 1;
+                }
+            }
+        }
+    }
+    assert!(regions_checked > 0);
+}
+
 /// Main world whose second random-spread set avoids the first within 4 chunks: about a third of
 /// its chunks are excluded.
 fn world_with_frequent_exclusion(w: &WorldData) -> DimGen {
@@ -381,7 +413,9 @@ fn start_cache_clears_change_no_reference() {
 }
 
 /// 32 threads asking each chunk of a 48 × 48 square twice, one table or 64: one list per chunk,
-/// one empty list for all, and `starts_if_any` hands out that same list or nothing.
+/// one empty list for all, and `starts_if_any` hands out that same list or nothing. Both
+/// accessors are given the two switches (first inserted wins, shared empty list) explicitly: the
+/// proof holds whatever `RUSTCRAFT_OPT_STARTS_ORINSERT` / `_EMPTYARC` say.
 #[test]
 fn start_cache_tables_share_one_list_per_chunk() {
     use rayon::prelude::*;
@@ -393,7 +427,7 @@ fn start_cache_tables_share_one_list_per_chunk() {
         let dg = WalkLeads { sharded_start_cache: sharded, ..WalkLeads::NEW }.applied_to(dim(w, Some(SEEDS[0])));
         let (sg, t) = parts(&dg);
         let got: Vec<((i32, i32), super::Starts)> =
-            pool.install(|| asked.par_iter().map(|&(x, z)| ((x, z), sg.starts(x, z, t, &dg.blocks))).collect());
+            pool.install(|| asked.par_iter().map(|&(x, z)| ((x, z), sg.starts_with(x, z, t, &dg.blocks, true, true))).collect());
         let mut first: hashbrown::HashMap<(i32, i32), super::Starts> = hashbrown::HashMap::new();
         let mut empty_lists = hashbrown::HashSet::new();
         let mut with_starts = 0;
@@ -403,7 +437,7 @@ fn start_cache_tables_share_one_list_per_chunk() {
             }
             let kept = first.entry(chunk).or_insert_with(|| list.clone());
             assert!(Arc::ptr_eq(kept, &list), "sharded {sharded}: two lists for the chunk {chunk:?}");
-            match sg.starts_if_any(chunk.0, chunk.1, t, &dg.blocks) {
+            match sg.starts_if_any_with(chunk.0, chunk.1, t, &dg.blocks, true, true) {
                 Some(same) => {
                     assert!(Arc::ptr_eq(&same, &list) && !list.is_empty(), "sharded {sharded}, chunk {chunk:?}");
                     with_starts += 1;
@@ -417,7 +451,8 @@ fn start_cache_tables_share_one_list_per_chunk() {
 }
 
 fn start_of(structure: usize, cx: i32) -> Start {
-    Start { structure, cx, cz: 0, pieces: Vec::new(), bbox: BBox::new([cx * 16, 0, 0], [cx * 16 + 5, 5, 5]) }
+    let bbox = BBox::new([cx * 16, 0, 0], [cx * 16 + 5, 5, 5]);
+    Start { structure, cx, cz: 0, pieces: Vec::new(), unread: Vec::new(), bbox }
 }
 
 /// Borrowed lists: only the starts of the referenced structure, in list order, never a copy; a
@@ -510,11 +545,16 @@ fn bench_leads() -> Vec<(&'static str, WalkLeads)> {
     let regions_and_rings =
         ReferencePaths { candidates_by_region: true, ring_window_filter: true, ..ReferencePaths::PER_CHUNK };
     let mut leads = vec![("old (per chunk)", WalkLeads::OLD)];
-    leads.extend(WalkLeads::each_alone_then_all().into_iter().take(5));
+    // The six leads alone; the seventh ("all") is the last line below.
+    leads.extend(WalkLeads::each_alone_then_all().into_iter().take(6));
     leads.extend([
         ("regions + ring filter", WalkLeads { paths: regions_and_rings, ..WalkLeads::OLD }),
         ("  + reducer seed", WalkLeads { paths: regions_and_rings, reducer_seed_drawn_once: true, ..WalkLeads::OLD }),
-        ("  + empty lists not cloned", WalkLeads { sharded_start_cache: false, ..WalkLeads::NEW }),
+        (
+            "  + empty lists not cloned",
+            WalkLeads { sharded_start_cache: false, starts_computed_once: false, ..WalkLeads::NEW },
+        ),
+        ("  + starts computed once", WalkLeads { sharded_start_cache: false, ..WalkLeads::NEW }),
         ("  + sharded cache (all, new)", WalkLeads::NEW),
     ]);
     leads
@@ -709,7 +749,15 @@ fn starts_computed_once_by_32_threads() {
             let got: Vec<String> = pool
                 .install(|| chunks.par_iter().map(|&(cx, cz)| refs_stable(&sg.references(cx, cz, t, &new.blocks))).collect());
             let (computed, held) = (take_counts(sg)[7], sg.starts.chunks().len() as u64);
-            assert_eq!(computed, held, "{}: a start list computed more than once", new.dimension);
+            // Threads wait for one another only while the switches the wait depends on are on
+            // (`RUSTCRAFT_OPT_STARTS_ORINSERT`, `_RINGS_LAZY`, the state tables built across the
+            // pool): with one of them off by the environment, no coalescing is promised and only
+            // the lists that stayed in the cache are counted.
+            if crate::structure::starts_or_insert() && sg.waits_for_a_start_being_computed() {
+                assert_eq!(computed, held, "{}: a start list computed more than once", new.dimension);
+            } else {
+                assert!(computed >= held, "{}: a cached start list never computed", new.dimension);
+            }
             assert!(got == expected, "{}: references differ from the old path", new.dimension);
             assert_eq!(sg.starts.chunks(), old_sg.starts.chunks(), "{}: other chunks in the start cache", new.dimension);
         }

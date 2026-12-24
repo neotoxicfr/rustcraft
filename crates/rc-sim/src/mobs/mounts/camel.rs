@@ -22,6 +22,15 @@ pub struct WalkTarget {
     pub close: i32,
 }
 
+/// A living entity of the last sweep, with its squared distance then.
+#[derive(Debug, Clone, Copy)]
+struct Near {
+    ent: Ent,
+    dist2: f64,
+    /// Seen or not, asked for once until the next sweep.
+    seen: Option<bool>,
+}
+
 /// State of a behavior with a duration.
 #[derive(Debug, Clone, Copy, Default)]
 struct B {
@@ -47,9 +56,9 @@ pub struct Brain {
     hurt_by: Option<String>,
     hurt_by_entity: Option<Ent>,
     pub breed: Option<i32>,
-    nearest: Option<Vec<Ent>>,
-    /// Entities seen (visibility cache valid until the next sweep).
-    visible: Option<Vec<(Ent, Option<bool>)>>,
+    /// Living entities in tracking range, nearest first; `None` before the first sweep. The next
+    /// sweep refills the same list.
+    visible: Option<Vec<Near>>,
     adult: Option<i32>,
     // Behaviors: core 0..5, idle 0..4.
     swim: B,
@@ -93,11 +102,10 @@ impl<const N: usize> OneOf<N> {
 
     /// The shuffle of a weighted list (weight 1): stable sort by −U descending.
     fn shuffle(&mut self) {
-        let mut keyed: Vec<(f64, usize)> = self.order.iter().map(|&i| (-f64::from(self.rng.next_float()), i)).collect();
+        let mut keyed = self.order.map(|i| (-f64::from(self.rng.next_float()), i));
+        // A slice this short is sorted in place, without the merge buffer of long ones.
         keyed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-        for (k, (_, i)) in keyed.into_iter().enumerate() {
-            self.order[k] = i;
-        }
+        self.order = keyed.map(|(_, i)| i);
     }
 }
 
@@ -117,7 +125,6 @@ impl Default for Brain {
             hurt_by: None,
             hurt_by_entity: None,
             breed: None,
-            nearest: None,
             visible: None,
             adult: None,
             swim: B::default(),
@@ -209,7 +216,8 @@ pub fn can_change_pose(s: &Server, m: &Mob) -> bool {
     } else {
         (1.7, 2.375 - 1.43)
     };
-    let b = Mob::bbox_at(m.pos(), w, h);
+    let scale = m.scale as f32;
+    let b = Mob::bbox_at(m.pos(), w * scale, h * scale);
     let b = rc_physics::Aabb { min: b.min.map(|v| v + 1.0e-7), max: b.max.map(|v| v - 1.0e-7) };
     rc_physics::is_free(&s.world(), &b)
 }
@@ -310,26 +318,18 @@ impl Server {
     }
 
     fn visible_contains(&self, m: &mut Mob, b: &mut Brain, e: Ent) -> bool {
-        let Some(v) = b.visible.as_mut() else { return false };
-        let Some(slot) = v.iter_mut().find(|(x, _)| *x == e) else { return false };
-        if let Some(r) = slot.1 {
-            return r;
-        }
+        b.visible.as_mut().and_then(|v| v.iter_mut().find(|n| n.ent == e)).is_some_and(|n| self.sees(m, n))
+    }
+
+    fn sees(&self, m: &mut Mob, n: &mut Near) -> bool {
         // Shared range of the sensors (rewritten by the last sensor that ticked).
         let range = self.mobs.pig.sensor_range;
-        let r = self.targeting_ok(m, e, false, range, true, true);
-        if let Some(v) = b.visible.as_mut()
-            && let Some(slot) = v.iter_mut().find(|(x, _)| *x == e)
-        {
-            slot.1 = Some(r);
-        }
-        r
+        *n.seen.get_or_insert_with(|| self.targeting_ok(m, n.ent, false, range, true, true))
     }
 
     /// Closest seen entity satisfying `f`.
     fn visible_closest(&self, m: &mut Mob, b: &mut Brain, f: &dyn Fn(&Server, Ent) -> bool) -> Option<Ent> {
-        let list: Vec<Ent> = b.visible.as_ref()?.iter().map(|x| x.0).collect();
-        list.into_iter().find(|&e| f(self, e) && self.visible_contains(m, b, e))
+        b.visible.as_mut()?.iter_mut().find_map(|n| (f(self, n.ent) && self.sees(m, n)).then_some(n.ent))
     }
 
     fn camel_sensors(&mut self, m: &mut Mob, b: &mut Brain) {
@@ -344,20 +344,20 @@ impl Server {
             let r = m.follow_range();
             let bb = m.bbox();
             let area = rc_physics::Aabb { min: bb.min.map(|v| v - r), max: bb.max.map(|v| v + r) };
-            let mut list: Vec<(f64, Ent)> = self
-                .mobs
-                .list
-                .iter()
-                .filter(|o| o.id != m.id && o.alive() && o.touches(&area))
-                .map(|o| (dist2(m.pos(), o.pos()), Ent::Mob(o.id)))
-                .collect();
+            let near = |ent, at| Near { ent, dist2: dist2(m.pos(), at), seen: None };
+            let list = b.visible.get_or_insert_default();
+            list.clear();
+            list.extend(
+                self.mobs
+                    .list
+                    .iter()
+                    .filter(|o| o.id != m.id && o.alive() && o.touches(&area))
+                    .map(|o| near(Ent::Mob(o.id), o.pos())),
+            );
             if self.ent_alive(Ent::Player) && self.player_aabb().intersects(&area) {
-                list.push((dist2(m.pos(), self.pos), Ent::Player));
+                list.push(near(Ent::Player, self.pos));
             }
-            list.sort_by(|a, c| a.0.partial_cmp(&c.0).unwrap_or(std::cmp::Ordering::Equal));
-            let ents: Vec<Ent> = list.into_iter().map(|x| x.1).collect();
-            b.visible = Some(ents.iter().map(|e| (*e, None)).collect());
-            b.nearest = Some(ents);
+            list.sort_by(|a, c| a.dist2.partial_cmp(&c.dist2).unwrap_or(std::cmp::Ordering::Equal));
         }
         // Recent hurt (40 ticks).
         b.sensors[1] -= 1;
@@ -439,11 +439,11 @@ impl Server {
             m.nav.stop();
         }
         if !b.love.running && b.visible.is_some() && b.breed.is_none() && !b.panicking && m.in_love > 0 {
-            let me = m.clone();
+            let (me, ready) = (m.id, super::feed::can_parent(m));
             let f = move |s: &Server, e: Ent| match e {
                 Ent::Mob(id) => s.mob_ref(id).is_some_and(|o| {
                     o.kind == Kind::Camel
-                        && camel_can_mate(&me, o)
+                        && camels_can_mate(me, ready, o)
                         && !o.mount.brain.as_ref().is_some_and(|x| x.panicking)
                 }),
                 Ent::Player => false,
@@ -643,13 +643,16 @@ impl Server {
                 self.mob_ref(pid).is_some_and(|p| {
                     p.alive()
                         && p.kind == Kind::Camel
-                        && camel_can_mate(m, p)
+                        && camels_can_mate(m.id, super::feed::can_parent(m), p)
                         && !p.mount.brain.as_ref().is_some_and(|x| x.panicking)
                 })
             }) && b.breed.is_some_and(|pid| self.visible_contains(m, b, Ent::Mob(pid)))
                 && t <= b.love_at
                 && !b.panicking;
             if t > b.love.end || !ok {
+                // Like the game, only the camel that courts forgets: its partner, if it was not
+                // courting too, keeps this camel as its mate (dead or gone included) and neither
+                // courts nor follows food until it is loaded again.
                 b.love.running = false;
                 b.breed = None;
                 b.walk = None;
@@ -872,9 +875,10 @@ impl Server {
     }
 }
 
-/// The camel's possible-mating test: another camel, both ready.
-fn camel_can_mate(m: &Mob, o: &Mob) -> bool {
-    o.id != m.id && super::feed::can_parent(m) && super::feed::can_parent(o)
+/// The possible-mating test of camel `me` (`ready`: it can be a parent) with camel `o`: another
+/// one, both ready.
+fn camels_can_mate(me: i32, ready: bool, o: &Mob) -> bool {
+    o.id != me && ready && super::feed::can_parent(o)
 }
 
 /// The direction vector for a pitch and a yaw.
@@ -884,4 +888,73 @@ fn direction(pitch: f32, yaw: f32) -> [f64; 3] {
     let h = -cos(-pitch * DEG);
     let i = sin(-pitch * DEG);
     [f64::from(g * h), f64::from(i), f64::from(f * h)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_alloc::allocations;
+
+    /// The shuffle as it was written with a list, kept as the reference order.
+    fn shuffled_with_a_list(order: &[usize], rng: &mut JRand) -> Vec<usize> {
+        let mut keyed: Vec<(f64, usize)> = order.iter().map(|&i| (-f64::from(rng.next_float()), i)).collect();
+        keyed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        keyed.into_iter().map(|(_, i)| i).collect()
+    }
+
+    fn check_shuffles<const N: usize>() {
+        let mut one = OneOf::<N>::new(0);
+        one.rng = JRand::new(42);
+        let mut rng = JRand::new(42);
+        for _ in 0..1000 {
+            let expected = shuffled_with_a_list(&one.order, &mut rng);
+            let before = allocations();
+            one.shuffle();
+            assert_eq!(allocations() - before, 0, "allocations of a shuffle of {N}");
+            assert_eq!(one.order[..], expected[..]);
+        }
+    }
+
+    /// Both choices of the brain are shuffled every tick they are idle: same order and same draws
+    /// as with a list, without allocating.
+    #[test]
+    fn shuffle_keeps_its_order_without_allocating() {
+        check_shuffles::<2>();
+        check_shuffles::<4>();
+    }
+
+    /// The sweep lists the living entities in range, nearest first, at equal distance in list
+    /// order with the player last; the next sweeps and the searches in the list do not allocate.
+    #[test]
+    fn sweep_orders_the_neighbours_and_reuses_its_list() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("camel-sweep");
+        let mut cow = |x: f64, z: f64| {
+            let m = p.s.new_mob(Kind::Cow, [x, -60.0, z], 0.0);
+            let id = m.id;
+            p.s.add_mob(m);
+            Ent::Mob(id)
+        };
+        let (far, first_tie, second_tie, near) = (cow(9.5, 0.5), cow(4.5, 0.5), cow(0.5, 4.5), cow(0.5, 2.5));
+        let _out_of_range = cow(60.5, 0.5);
+        p.s.pos = [-3.5, -60.0, 0.5];
+        let mut m = p.s.new_mob(Kind::Camel, [0.5, -60.0, 0.5], 0.0);
+        let mut b = Brain::default();
+        p.s.camel_sensors(&mut m, &mut b);
+        let listed: Vec<Ent> = b.visible.iter().flatten().map(|n| n.ent).collect();
+        assert_eq!(listed, [near, first_tie, second_tie, Ent::Player, far]);
+
+        let before = allocations();
+        for _ in 0..40 {
+            p.s.camel_sensors(&mut m, &mut b);
+            assert_eq!(p.s.visible_closest(&mut m, &mut b, &|_, _| false), None);
+        }
+        assert_eq!(allocations() - before, 0, "allocations of the next sweeps and searches");
+        assert!(b.visible.iter().flatten().all(|n| n.seen.is_none()), "nobody was looked at");
+
+        // The nearest accepted one it sees; the answer is kept until the next sweep.
+        assert_eq!(p.s.visible_closest(&mut m, &mut b, &|_, e| e != near), Some(first_tie));
+        let answered: Vec<Ent> = b.visible.iter().flatten().filter(|n| n.seen.is_some()).map(|n| n.ent).collect();
+        assert_eq!(answered, [first_tie], "only the entity asked about");
+        assert!(p.s.visible_contains(&mut m, &mut b, first_tie) && !p.s.visible_contains(&mut m, &mut b, Ent::Mob(-1)));
+    }
 }

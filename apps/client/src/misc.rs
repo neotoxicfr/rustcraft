@@ -3,17 +3,23 @@
 //! experimental minecarts, disk alert, server data, subtitles.
 
 use hashbrown::HashMap;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use rc_client::misc::{Misc as Packet, MinecartStep};
+use rc_mesh::wire::Sections;
 use rc_proto_v777::entity::Meta;
+use rc_text::Component;
 
 use crate::App;
 use crate::entities::{Entities, Entity, Kind, rot_lerp};
+use crate::pack_shaders::post_chain::PackEffects;
 use crate::post_fx::Effect;
+use crate::servers::{IconUpdate, ServerList};
 
 /// Flying copy of a picked-up entity (§ 2.3).
 struct Pickup {
+    /// Drawn like its entity; its position is the one of the last frame drawn.
     copy: Entity,
     from: [f64; 3],
     collector: i32,
@@ -27,17 +33,24 @@ pub struct Transient {
     pub pos: [i32; 3],
     pub state: u32,
     born: Instant,
+    /// Version of the block's column when the block landed, its own change included: a mesh started
+    /// from this version or a later one holds the block.
+    landed_at: u64,
 }
 
-/// Experimental minecart: queue of steps and batch in progress (§ 5.6).
-#[derive(Default)]
-struct Cart {
+/// Way of a minecart of a world with the improved minecarts experiment: queue of steps and batch in
+/// progress (§ 5.6), kept in its entity.
+#[derive(Clone, Default)]
+pub(crate) struct Cart {
     queue: Vec<MinecartStep>,
     current: Vec<MinecartStep>,
     start: Option<MinecartStep>,
     remaining: i32,
     /// Sum of the batch's weights, in double precision like the game's.
     total: f64,
+    /// Degrees it has turned while moving, and how many of them its rider's view has followed.
+    turned: f32,
+    followed: f32,
 }
 
 /// Starting point of a batch before the first one is set (the game's zero step).
@@ -57,9 +70,6 @@ pub struct Misc {
     camera_seen: Option<(Option<i32>, bool)>,
     /// Received acceleration power of propelled projectiles.
     pub power: HashMap<i32, f64>,
-    carts: HashMap<i32, Cart>,
-    /// "Low disk space" notification: last (re)launch.
-    disk_toast: Option<Instant>,
     pub subtitles: crate::subtitles::Subtitles,
     /// Server list entry of the current connection: (name, address).
     pub server: Option<(String, String)>,
@@ -67,6 +77,66 @@ pub struct Misc {
     /// reconfiguration, reset to false on every new connection, transfer included (the game
     /// restarts from the connection cookie at false).
     pub unsecure_seen: bool,
+}
+
+/// "Low disk space" notification (§ 5.7), 10 s; another alert while it shows starts its time again.
+pub(crate) fn low_disk_toast(toasts: &mut crate::toasts::Toasts, gui: &crate::gui::Gui) {
+    let text = |key: &str| Component::translate(key, vec![]);
+    let message = text("chunk.toast.lowDiskSpace.description");
+    toasts.system_keyed(gui, Some(("low_disk_space", 0)), &text("chunk.toast.lowDiskSpace"), Some(&message), 10_000.0);
+}
+
+/// Icons received in game, on their way to `servers.dat`: the last one of each server list entry
+/// (name, address), and whether a thread is writing them. A server that sends its icon in a burst
+/// costs one waiting icon and one thread, not a thread per packet.
+#[derive(Default)]
+struct WaitingIcons {
+    icons: HashMap<(String, String), Vec<u8>>,
+    writing: bool,
+}
+
+impl WaitingIcons {
+    /// The icon replaces the one waiting for the same entry. True if a writer has to be started.
+    fn put(&mut self, entry: (String, String), icon: Vec<u8>) -> bool {
+        self.icons.insert(entry, icon);
+        !std::mem::replace(&mut self.writing, true)
+    }
+
+    /// Icons for the writer to write now; none left: the writer stops, the next icon starts another.
+    fn take(&mut self) -> HashMap<(String, String), Vec<u8>> {
+        self.writing = !self.icons.is_empty();
+        std::mem::take(&mut self.icons)
+    }
+}
+
+/// The waiting icons, shared by the frame thread and the writer.
+fn waiting_icons() -> MutexGuard<'static, WaitingIcons> {
+    static WAITING: LazyLock<Mutex<WaitingIcons>> = LazyLock::new(Mutex::default);
+    WAITING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Writes a received icon to `servers.dat` in a background task.
+fn store_icon(entry: (String, String), icon: Vec<u8>) {
+    let start_writer = waiting_icons().put(entry, icon);
+    if start_writer && let Err(e) = std::thread::Builder::new().name("servers.dat".into()).spawn(write_waiting_icons) {
+        eprintln!("servers.dat: {e}");
+        waiting_icons().writing = false;
+    }
+}
+
+fn write_waiting_icons() {
+    let dir = crate::servers::game_dir();
+    loop {
+        let icons = waiting_icons().take();
+        if icons.is_empty() {
+            return;
+        }
+        let updates: Vec<IconUpdate<'_>> =
+            icons.iter().map(|((name, ip), icon)| IconUpdate { name, ip, icon: Some(icon) }).collect();
+        if let Err(e) = ServerList::update_icons(&dir, &updates) {
+            eprintln!("servers.dat: {e}");
+        }
+    }
 }
 
 /// Entity by id, local player included.
@@ -86,20 +156,31 @@ fn propelled(kind: &str) -> bool {
     )
 }
 
-/// Valid PNG of at most 1024 × 1024 (signature and IHDR header).
+/// Icon the game keeps: a PNG header (signature, `IHDR` of 13 bytes, known bit depth and colour
+/// type) of at most 1024 × 1024. The picture is not decoded here, like the game: one that turns out
+/// unreadable is dropped by the server list when it draws it. Sides are signed, only their upper
+/// bound is checked; 16 bits per channel also asks for a size in bytes that fits an `int`.
 pub fn valid_icon(png: &[u8]) -> bool {
-    const SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-    if png.len() < 24 || png[..8] != SIG || &png[12..16] != b"IHDR" {
+    const START: [u8; 16] = *b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR";
+    let Some(&[ref start @ .., w0, w1, w2, w3, h0, h1, h2, h3, depth, color]) = png.first_chunk::<26>() else {
         return false;
-    }
-    let w = u32::from_be_bytes([png[16], png[17], png[18], png[19]]);
-    let h = u32::from_be_bytes([png[20], png[21], png[22], png[23]]);
-    (1..=1024).contains(&w) && (1..=1024).contains(&h)
+    };
+    let (w, h) = (i32::from_be_bytes([w0, w1, w2, w3]), i32::from_be_bytes([h0, h1, h2, h3]));
+    let fits = || i32::try_from((i64::from(w) * i64::from(h)).wrapping_mul(8)).is_ok();
+    *start == START
+        && matches!(depth, 1 | 2 | 4 | 8 | 16)
+        && matches!(color, 0 | 2 | 3 | 4 | 6)
+        && w <= 1024
+        && h <= 1024
+        && (depth != 16 || fits())
 }
 
 fn lerp3(t: f64, a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| a[i] + t * (b[i] - a[i]))
 }
+
+/// Screen effect applied before the others on every frame, if a resource pack brings it.
+const EVERY_FRAME: &str = "minecraft:end_of_frame";
 
 /// Flight duration of a pickup: 3 ticks; `RUSTCRAFT_PICKUPTICKS=<n>` lengthens it (check
 /// on screen of the path, too brief for a capture).
@@ -112,7 +193,7 @@ fn pickup_life() -> u32 {
 
 /// Middle of the body: (x, (y + eye y) / 2, z).
 fn mid_body(e: &Entity, table: &[[f32; 4]]) -> [f64; 3] {
-    let eye = f64::from(e.dims(table)[1]);
+    let eye = f64::from(e.size(table).eye);
     [e.pos[0], e.pos[1] + eye / 2.0, e.pos[2]]
 }
 
@@ -123,7 +204,6 @@ impl Misc {
         self.pickups.clear();
         self.transient.clear();
         self.power.clear();
-        self.carts.clear();
         self.camera_seen = None;
         self.entity_effect = None;
     }
@@ -135,72 +215,50 @@ impl Misc {
         }
     }
 
-    /// Screen effects (§ 6.2): server list, then active entity effect. `camera`: observed
-    /// entity (other than the player), `kind`: its kind, `detached`: 3rd-person view.
-    pub fn effects(&mut self, camera: Option<i32>, kind: Option<&str>, detached: bool) -> Vec<Effect> {
+    /// Screen effects (§ 6.2) written over `out`: the one resource packs may add to every frame, the server's
+    /// list, then the active entity effect. `camera`: observed entity (other than the player), `kind`: its kind,
+    /// `detached`: 3rd-person view, `packs`: the effects the packs decide of.
+    pub fn effects(
+        &mut self,
+        camera: Option<i32>,
+        kind: Option<&str>,
+        detached: bool,
+        packs: Option<&PackEffects>,
+        out: &mut Vec<Effect>,
+    ) {
         if self.camera_seen != Some((camera, detached)) {
             self.camera_seen = Some((camera, detached));
             self.entity_effect = if detached { None } else { kind.and_then(Effect::for_camera) };
             self.effect_on = true;
         }
-        let mut out: Vec<Effect> = self.server_effects.iter().filter_map(|id| Effect::from_id(id)).collect();
-        if let Some(e) = self.entity_effect.filter(|_| self.effect_on) {
-            out.push(e);
-        }
-        out
+        out.clear();
+        let entity = self.entity_effect.filter(|_| self.effect_on).map(|effect| effect.id(None));
+        let ids = [EVERY_FRAME].into_iter().chain(self.server_effects.iter().map(String::as_str)).chain(entity);
+        out.extend(ids.filter_map(|id| Effect::with_packs(id, packs)));
     }
 
-    /// Flying copies of the frame, at their interpolated position.
-    pub fn pickup_copies(&self, pt: f32) -> Vec<Entity> {
-        self.pickups
-            .iter()
-            .map(|p| {
-                let t = ((f64::from(p.age) + f64::from(pt)) / f64::from(pickup_life())).powi(2);
-                let target = lerp3(f64::from(pt), p.target_o, p.target);
-                let pos = lerp3(t, p.from, target);
-                let mut e = p.copy.clone();
-                (e.pos, e.pos_o) = (pos, pos);
-                e
-            })
-            .collect()
+    /// Flying copies of the frame, moved to their interpolated position.
+    pub fn pickup_copies(&mut self, pt: f32) -> impl Iterator<Item = &Entity> {
+        for p in &mut self.pickups {
+            let t = ((f64::from(p.age) + f64::from(pt)) / f64::from(pickup_life())).powi(2);
+            let target = lerp3(f64::from(pt), p.target_o, p.target);
+            let pos = lerp3(t, p.from, target);
+            (p.copy.pos, p.copy.pos_o) = (pos, pos);
+        }
+        self.pickups.iter().map(|p| &p.copy)
     }
 
-    /// A column mesh accepted: its transient blocks are now in it.
-    pub fn column_meshed(&mut self, x: i32, z: i32) {
-        self.transient.retain(|t| (t.pos[0] >> 4, t.pos[2] >> 4) != (x, z));
-    }
-
-    /// "Low disk space" notification (§ 5.7), without a notification manager: top
-    /// right, no sliding.
-    pub fn draw_toast(&mut self, gui: &mut crate::gui::Gui, queue: &wgpu::Queue, duration: f64) {
-        let Some(at) = self.disk_toast else { return };
-        if at.elapsed() > Duration::from_secs_f64(10.0 * duration) {
-            self.disk_toast = None;
-            return;
-        }
-        gui.next_layer();
-        let flat = |key: &str, gui: &crate::gui::Gui| {
-            let c = rc_text::Component::translate(key, vec![]);
-            rc_text::styled_chars(&rc_text::flatten(&c, &gui.lang))
-        };
-        let title = flat("chunk.toast.lowDiskSpace", gui);
-        let message = flat("chunk.toast.lowDiskSpace.description", gui);
-        let titles = rc_text::wrap(gui, &title, 200.0);
-        let lines = rc_text::wrap(gui, &message, 200.0);
-        let widest = titles.iter().chain(&lines).map(|l| rc_text::width(gui, l)).max().unwrap_or(0);
-        let w = (widest.max(160) + 30) as f32;
-        let h = (20 + 12 * (titles.len().max(1) as i32 - 1) + 12 * lines.len().max(1) as i32) as f32;
-        let x = gui.width.floor() - w;
-        gui.sprite("toast/system", x, 0.0, w, h, 0xffff_ffff);
-        let mut y = if lines.is_empty() { 12.0 } else { 7.0 };
-        for t in &titles {
-            gui.text(queue, t, x + 18.0, y, 0xffff_ff00, false, 0);
-            y += 12.0;
-        }
-        for l in &lines {
-            gui.text(queue, l, x + 18.0, y, 0xffff_ffff, false, 0);
-            y += 12.0;
-        }
+    /// Mesh accepted for `column`, launched at `version` of the column with the sections `remeshed`
+    /// (from the bottom of the world, `min_y`): the transient blocks it holds are no longer drawn
+    /// apart. A mesh launched before the block landed, or that took the block's section from the
+    /// previous mesh, does not hold it: the block would vanish until the next one.
+    pub fn column_meshed(&mut self, column: (i32, i32), version: u64, remeshed: Sections, min_y: i32) {
+        self.transient.retain(|t| {
+            let section = usize::try_from((t.pos[1] - min_y) >> 4);
+            (t.pos[0] >> 4, t.pos[2] >> 4) != column
+                || version < t.landed_at
+                || !section.is_ok_and(|s| remeshed.contains(s))
+        });
     }
 }
 
@@ -229,26 +287,25 @@ impl App {
                 let p = [pos.x, pos.y, pos.z];
                 self.misc.transient.retain(|t| t.pos != p);
                 let state = u32::try_from(state).unwrap_or(0);
-                self.misc.transient.push(Transient { pos: p, state, born: Instant::now() });
+                // The block's own change came just before and moved the version of its column.
+                let landed_at = self.world.versions.get(&(p[0] >> 4, p[2] >> 4)).copied().unwrap_or(0);
+                self.misc.transient.push(Transient { pos: p, state, born: Instant::now(), landed_at });
             }
             Packet::MinecartSteps { id, steps } => {
-                if self.exact.features.iter().any(|f| f == "minecraft:minecart_improvements")
-                    && self.entities.map.get(&id).is_some_and(|e| e.kind.ends_with("minecart"))
-                {
-                    self.misc.carts.entry(id).or_default().queue.extend(steps);
+                if let Some(way) = self.entities.map.get_mut(&id).and_then(|e| e.way.as_mut()) {
+                    way.receive(steps);
                 }
             }
-            Packet::LowDiskSpace => self.misc.disk_toast = Some(Instant::now()),
+            Packet::LowDiskSpace => {
+                if let Some(r) = &self.renderer {
+                    low_disk_toast(&mut self.toasts, &r.gui);
+                }
+            }
             Packet::ServerData { motd: _, icon } => {
                 // MOTD kept by the in-memory entry only (nothing in game); valid icon written
                 // to `servers.dat` in a background task.
-                if let (Some((name, ip)), Some(icon)) = (self.misc.server.clone(), icon.filter(|i| valid_icon(i))) {
-                    let _ = std::thread::Builder::new().name("servers.dat".into()).spawn(move || {
-                        let dir = crate::servers::game_dir();
-                        if let Err(e) = crate::servers::ServerList::update_icon(&dir, &name, &ip, Some(icon)) {
-                            eprintln!("servers.dat: {e}");
-                        }
-                    });
+                if let (Some(entry), Some(icon)) = (&self.misc.server, icon.filter(|i| valid_icon(i))) {
+                    store_icon(entry.clone(), icon);
                 }
             }
         }
@@ -324,33 +381,51 @@ impl App {
         }
         // Propelled projectiles: received power kept for their tick (`projectile_sim.rs`).
         d.power.retain(|id, _| ents.map.contains_key(id));
-        // Experimental minecarts: batch of 3 ticks shared according to the weights.
-        d.carts.retain(|id, _| ents.map.contains_key(id));
-        for (id, cart) in &mut d.carts {
-            let Some(e) = ents.map.get_mut(id) else { continue };
-            cart.remaining -= 1;
-            if cart.remaining <= 0 {
-                cart.start =
-                    Some(MinecartStep { pos: e.pos, vel: e.velocity, yaw: e.yaw, pitch: e.pitch, weight: 0.0 });
-                cart.current.clear();
-                if !cart.queue.is_empty() {
-                    cart.current = std::mem::take(&mut cart.queue);
-                    cart.total = cart.current.iter().map(|s| f64::from(s.weight)).sum();
-                    cart.remaining = if cart.total == 0.0 { 0 } else { 3 };
-                }
-            }
-            if let Some(s) = cart.at(1.0) {
-                (e.pos, e.velocity, e.yaw, e.pitch) = (s.pos, s.vel, s.yaw, s.pitch);
-            }
-        }
     }
 }
 
 impl Cart {
+    /// Steps received: they wait for the batch in progress to end.
+    pub(crate) fn receive(&mut self, steps: Vec<MinecartStep>) {
+        self.queue.extend(steps);
+    }
+
+    /// One tick of the cart, which stands as `here`: a batch of steps lasts 3 ticks, shared according
+    /// to their weights. Where it goes, if it follows one.
+    pub(crate) fn tick(&mut self, here: MinecartStep) -> Option<MinecartStep> {
+        self.remaining -= 1;
+        if self.remaining <= 0 {
+            self.start = Some(here);
+            self.current.clear();
+            if !self.queue.is_empty() {
+                std::mem::swap(&mut self.current, &mut self.queue);
+                self.total = self.current.iter().map(|s| f64::from(s.weight)).sum();
+                self.remaining = if self.total == 0.0 { 0 } else { 3 };
+            }
+        }
+        self.at(1.0)
+    }
+
+    /// It turned by `degrees` during a tick in which it moved.
+    pub(crate) fn turns(&mut self, degrees: f32) {
+        self.turned = (self.turned + degrees) % 360.0;
+    }
+
+    /// The local player clicks to board it: the turns made so far are not its own.
+    pub(crate) fn boarded(&mut self) {
+        self.followed = self.turned;
+    }
+
+    /// Degrees the view of its rider turns by in a tick to follow it: half of what is left.
+    pub(crate) fn turn_rider(&mut self) -> f32 {
+        let followed = rot_lerp(0.5, self.followed, self.turned);
+        followed - std::mem::replace(&mut self.followed, followed)
+    }
+
     /// State interpolated by steps at fraction `pt`, like the game: the step where the weights
     /// reach the share of the batch due (the last one if none does), interpolated from the step
     /// just before it in the list, whatever its weight (the batch's start for the first one).
-    fn at(&self, pt: f32) -> Option<MinecartStep> {
+    pub(crate) fn at(&self, pt: f32) -> Option<MinecartStep> {
         let last = self.current.len().checked_sub(1)?;
         let alpha = (3.0 - self.remaining as f32 + pt) / 3.0;
         let goal = f64::from(alpha) * self.total;
@@ -383,16 +458,17 @@ fn lerp_step(f: f32, a: &MinecartStep, b: &MinecartStep) -> MinecartStep {
     }
 }
 
-/// Light (block, sky) at the block of an entity's eyes: block 15 if it is burning.
+/// Light (block, sky) at the block of an entity's eyes, the block light being the one its own drawing
+/// uses (15 if it is burning, and the kinds that light themselves).
 fn eye_light(e: &Entity, pt: f32, table: &[[f32; 4]], light: &dyn Fn(i32, i32, i32) -> (u8, u8)) -> (u8, u8) {
     let p = e.render_pos(pt);
-    let y = p[1] + f64::from(e.dims(table)[1]);
+    let y = p[1] + f64::from(e.size(table).eye);
     let (b, s) = light(p[0].floor() as i32, y.floor() as i32, p[2].floor() as i32);
-    (if e.flags() & 1 != 0 { 15 } else { b }, s)
+    (crate::entity_render::block_light(e, b), s)
 }
 
-/// Vertices of the leash ropes of the frame (visible held entities: their box, that of the holder or
-/// their union in the field of view — the union contains both).
+/// Vertices of the leash ropes of the frame, added to `out` (visible held entities: their box, that of
+/// the holder or their union in the field of view — the union contains both).
 #[allow(clippy::too_many_arguments)]
 pub fn leash_vertices(
     d: &Misc,
@@ -402,8 +478,8 @@ pub fn leash_vertices(
     cam: [f64; 3],
     light: &dyn Fn(i32, i32, i32) -> (u8, u8),
     visible: &crate::render::FrameVisibility,
-) -> Vec<crate::leash::Vertex> {
-    let mut out = Vec::new();
+    out: &mut Vec<crate::leash::Vertex>,
+) {
     for (&held, &holder) in &d.leashes {
         let (Some(e), Some(h)) = (ents.map.get(&held), entity(ents, holder)) else { continue };
         let (p, q) = (e.render_pos(ctx.pt), h.render_pos(ctx.pt));
@@ -430,27 +506,151 @@ pub fn leash_vertices(
             continue;
         }
         let lights = [eye_light(e, ctx.pt, ctx.table, light), eye_light(h, ctx.pt, ctx.table, light)];
-        for rope in crate::leash::ropes(e, h, holder, ctx) {
-            crate::leash::geometry(&rope, lights, origin, &mut out);
+        // Drawn with the leashed entity, along the way of the improved minecart it rides.
+        let [x, y, z] = ents.way_offset(e, ctx.pt).unwrap_or_default();
+        for mut rope in crate::leash::ropes(e, h, holder, ctx) {
+            for end in [&mut rope.start, &mut rope.end] {
+                *end = [end[0] + x, end[1] + y, end[2] + z];
+            }
+            crate::leash::geometry(&rope, lights, origin, out);
         }
     }
-    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Header rule of the game: a file cut before its bit depth and colour type, a depth or a colour
+    /// type that does not exist, an `IHDR` of another length and a picture over 1024 are refused.
     #[test]
     fn icon_check() {
-        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
-        png.extend_from_slice(b"IHDR");
-        png.extend_from_slice(&64u32.to_be_bytes());
-        png.extend_from_slice(&64u32.to_be_bytes());
-        assert!(valid_icon(&png));
-        png[16..20].copy_from_slice(&2048u32.to_be_bytes());
-        assert!(!valid_icon(&png));
+        let header = |w: i32, h: i32, depth: u8, color: u8| {
+            let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+            png.extend_from_slice(&w.to_be_bytes());
+            png.extend_from_slice(&h.to_be_bytes());
+            png.extend_from_slice(&[depth, color, 0, 0, 0]);
+            png
+        };
+        assert!(valid_icon(&header(64, 64, 8, 6)));
+        assert!(valid_icon(&header(1024, 1024, 16, 2)));
+        assert!(!valid_icon(&header(64, 64, 8, 6)[..24]), "cut after the sides");
+        assert!(!valid_icon(&header(64, 64, 8, 6)[..25]), "cut before the colour type");
+        assert!(!valid_icon(&header(1025, 64, 8, 6)));
+        assert!(!valid_icon(&header(64, 1025, 8, 6)));
+        assert!(!valid_icon(&header(64, 64, 3, 6)), "bit depth");
+        assert!(!valid_icon(&header(64, 64, 8, 5)), "colour type");
+        let mut long = header(64, 64, 8, 6);
+        long[11] = 14;
+        assert!(!valid_icon(&long), "header length");
         assert!(!valid_icon(b"GIF89a"));
+        // Only the upper bound of the signed sides is checked, and the 16-bit size must fit an int.
+        assert!(valid_icon(&header(-1, 64, 8, 6)));
+        assert!(valid_icon(&header(-1, 64, 16, 6)));
+        assert!(!valid_icon(&header(-1_000_000, 1000, 16, 6)));
+    }
+
+    /// A server that sends its icon again and again: one writer thread, and only the last icon of
+    /// each entry waits. Once everything is written the next icon starts a writer again.
+    #[test]
+    fn a_burst_of_icons_waits_as_one_and_starts_one_writer() {
+        let entry = |name: &str| (name.to_owned(), "icons.example".to_owned());
+        let mut waiting = WaitingIcons::default();
+        assert!(waiting.put(entry("a"), vec![0]));
+        assert_eq!((1..200u8).filter(|&k| waiting.put(entry("a"), vec![k])).count(), 0, "threads started");
+        assert!(!waiting.put(entry("b"), vec![7]));
+        let mut icons: Vec<_> = waiting.take().into_iter().collect();
+        icons.sort();
+        assert_eq!(icons, [(entry("a"), vec![199]), (entry("b"), vec![7])]);
+        // Still writing those two: the writer comes back for this one.
+        assert!(!waiting.put(entry("a"), vec![200]));
+        assert_eq!(waiting.take().len(), 1);
+        assert!(waiting.take().is_empty());
+        assert!(waiting.put(entry("a"), vec![201]), "the writer stopped");
+    }
+
+    /// A block that landed leaves the transient list only with a mesh that holds it: launched since
+    /// its column took the block, and that meshed its section again.
+    #[test]
+    fn transient_block_stays_until_a_mesh_holds_it() {
+        let landed = |pos: [i32; 3]| Transient { pos, state: 1, born: Instant::now(), landed_at: 10 };
+        let only = |section: i32| {
+            let mut s = Sections::default();
+            s.insert(section);
+            s
+        };
+        // y = 5 of a world whose bottom is -64: section 4.
+        let mut d = Misc { transient: vec![landed([-3, 5, 40])], ..Misc::default() };
+        let column = (-1, 2);
+        d.column_meshed(column, 9, Sections::ALL, -64);
+        d.column_meshed(column, 9, only(4), -64);
+        assert_eq!(d.transient.len(), 1, "mesh launched before the block landed");
+        d.column_meshed(column, 10, only(5), -64);
+        assert_eq!(d.transient.len(), 1, "section taken from the previous mesh");
+        d.column_meshed((0, 2), 11, Sections::ALL, -64);
+        assert_eq!(d.transient.len(), 1, "another column");
+        d.column_meshed(column, 10, only(4), -64);
+        assert!(d.transient.is_empty(), "the mesh holds the block");
+    }
+
+    /// Flying copies: the position of the frame without copying the entity again (the same `Entity`
+    /// is handed out on every frame).
+    #[test]
+    fn pickup_copies_move_without_being_cloned() {
+        let copy = crate::debug_render::tests::test_entity("item");
+        let (from, target_o, target) = ([1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [4.5, 5.5, 6.5]);
+        let pickup = Pickup { copy, from, collector: 7, target, target_o, age: 1 };
+        let mut d = Misc { pickups: vec![pickup], ..Misc::default() };
+        let mut places = Vec::new();
+        for pt in [0.25f32, 0.75] {
+            let t = ((1.0 + f64::from(pt)) / f64::from(pickup_life())).powi(2);
+            let want = lerp3(t, from, lerp3(f64::from(pt), target_o, target));
+            for e in d.pickup_copies(pt) {
+                assert_eq!((e.pos, e.render_pos(pt)), (want, want));
+                places.push((std::ptr::from_ref(e), e.kind.as_ptr()));
+            }
+        }
+        assert_eq!(places.len(), 2);
+        assert_eq!(places[0], places[1]);
+    }
+
+    /// Screen effects: server list in its order then the observed entity's, in the list handed in,
+    /// whose storage is kept from one frame to the next.
+    #[test]
+    fn effects_fill_the_same_list_every_frame() {
+        let server = ["minecraft:spider", "unknown:effect", "invert"].map(str::to_owned).to_vec();
+        let mut d = Misc { server_effects: server, ..Misc::default() };
+        let mut out = Vec::new();
+        d.effects(Some(3), Some("creeper"), false, None, &mut out);
+        let want = [Effect::Spider, Effect::Invert, Effect::Creeper];
+        assert_eq!(out, want);
+        let storage = out.as_ptr();
+        d.effects(Some(3), Some("creeper"), false, None, &mut out);
+        assert_eq!((out.as_slice(), out.as_ptr()), (&want[..], storage));
+        d.toggle_effect();
+        d.effects(Some(3), Some("creeper"), false, None, &mut out);
+        assert_eq!(out, want[..2]);
+    }
+
+    /// Each end of a rope takes the block light its entity is drawn with: the kinds that light
+    /// themselves, a burning entity, a glow squid getting its glow back, otherwise the world's.
+    #[test]
+    fn leash_ends_take_the_light_of_their_entity() {
+        let light = |_: i32, _: i32, _: i32| (3u8, 9u8);
+        let at = |e: &Entity| eye_light(e, 1.0, &[], &light);
+        let spawn = crate::debug_render::tests::test_entity;
+        assert_eq!(at(&spawn("cow")), (3, 9));
+        for kind in ["allay", "vex", "magma_cube", "wither", "blaze", "glow_squid"] {
+            assert_eq!(at(&spawn(kind)), (15, 9), "{kind}");
+        }
+        let mut burning = spawn("cow");
+        burning.meta.insert(0, Meta::Byte(1));
+        assert_eq!(at(&burning), (15, 9));
+        let mut squid = spawn("glow_squid");
+        squid.meta.insert(17, Meta::Int(5));
+        assert_eq!(at(&squid), (7, 9), "half dark");
+        squid.meta.insert(17, Meta::Int(100));
+        assert_eq!(at(&squid), (3, 9), "dark: the world's");
     }
 
     #[test]
@@ -462,6 +662,7 @@ mod tests {
             start: Some(s(0.0, 0.0)),
             remaining: 3,
             total: 3.0,
+            ..Cart::default()
         };
         // α = 1/3: end of the first step; α = 2/3: middle of the second.
         assert!((cart.at(1.0).unwrap().pos[0] - 1.0).abs() < 1e-6);
@@ -479,6 +680,7 @@ mod tests {
             start: Some(s(0.0, 0.0)),
             remaining: 3,
             total: 3.0,
+            ..Cart::default()
         };
         // α = 2/3: halfway through the third step, from the second (x = 5) to x = 3.
         assert_eq!(cart.at(2.0).unwrap().pos[0], 4.0);

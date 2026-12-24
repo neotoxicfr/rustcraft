@@ -1,0 +1,10 @@
+# Differences from the official game which are a choice of Rustcraft, not to be corrected. A scene in which
+# nothing else differs comes out "not comparable", with the reason. A difference to correct has no place
+# here: it stays "different" until it is. An entry which no longer covers anything makes `run.py` fail.
+#
+# [[known]]
+# scene = "redstone/clock"
+# fields = ["block"]        # as the report names them: "block", "pig.rot", "pig.present"...
+#                           # a field covers all the scene: "block" also hides the next fault of any block of it
+# reason = "why it was chosen"
+# date = 2026-12-23

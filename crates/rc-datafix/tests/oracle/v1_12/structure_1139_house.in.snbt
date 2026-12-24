@@ -1,0 +1,6 @@
+{
+    DataVersion: 1139, size: [2, 1, 1], author: "x",
+    palette: [{Name: "minecraft:wooden_slab", Properties: {half: "top", variant: "birch"}}, {Name: "minecraft:chest", Properties: {facing: "north"}}, {Name: "minecraft:web"}],
+    blocks: [{pos: [0, 0, 0], state: 0}, {pos: [1, 0, 0], state: 1, nbt: {id: "minecraft:chest", CustomName: "Loot", Items: [{id: "minecraft:diamond_pickaxe", Count: 1b, Slot: 0b, Damage: 9s, tag: {ench: [{id: 35s, lvl: 3s}]}}]}}],
+    entities: [{pos: [0.5d, 0.0d, 0.5d], blockPos: [0, 0, 0], nbt: {id: "minecraft:armor_stand", Pos: [0.5d, 0.0d, 0.5d], UUIDMost: 1L, UUIDLeast: 2L, CustomName: "A", ArmorItems: [{}, {}, {}, {id: "minecraft:skull", Count: 1b, Damage: 4s}], HandItems: [{}, {}]}}]
+}

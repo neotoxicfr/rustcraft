@@ -1,0 +1,45 @@
+{
+    zPos: 0,
+    block_entities: [
+        {
+            profile: {
+                properties: [
+                    {name: "y", value: ""},
+                    {name: "y", value: ""},
+                    {name: "z", value: ""},
+                    {name: "z", value: ""},
+                    {name: "z", value: "", signature: "s"}
+                ]
+            },
+            id: "minecraft:skull"
+        },
+        {profile: {}, id: "minecraft:skull"},
+        {profile: {name: "0123456789abcdef"}, id: "minecraft:skull"},
+        {profile: {}, id: "minecraft:skull"},
+        {profile: {name: ""}, id: "minecraft:skull"},
+        {patterns: [1, 2], id: "minecraft:banner"},
+        {
+            patterns: [{pattern: " b", color: "white"}, {pattern: "b", color: "white"}, {color: "white"}],
+            id: "minecraft:banner"
+        },
+        {id: "minecraft:beehive", bees: []},
+        {
+            id: "minecraft:beehive",
+            bees: [
+                {
+                    entity_data: {item: {id: "minecraft:arrow", Count: 1b}, Color: 1, id: "minecraft:arrow"}
+                },
+                {entity_data: {id: "minecraft:bee"}},
+                {entity_data: {Color: 1, id: "minecraft:arrow"}}
+            ]
+        },
+        {id: "minecraft:beehive", bees: [{entity_data: {Color: 1, id: "minecraft:arrow"}}]},
+        {
+            normal_config: {spawn_range: {}, total_mobs: []},
+            spawn_data: 3,
+            id: "minecraft:trial_spawner"
+        }
+    ],
+    DataVersion: 3817,
+    xPos: 0
+}

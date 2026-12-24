@@ -1,0 +1,90 @@
+{
+    Level: {
+        Status: "carved",
+        TileEntities: [
+            {
+                x: 0,
+                y: 0,
+                z: 0,
+                Items: [
+                    {id: "minecraft:tube_coral_block", Count: 1b},
+                    {id: "minecraft:brain_coral_block", Count: 1b},
+                    {id: "minecraft:bubble_coral_block", Count: 1b},
+                    {id: "minecraft:fire_coral_block", Count: 1b},
+                    {id: "minecraft:horn_coral_block", Count: 1b},
+                    {id: "minecraft:tube_coral", Count: 1b},
+                    {id: "minecraft:brain_coral", Count: 1b},
+                    {id: "minecraft:bubble_coral", Count: 1b},
+                    {id: "minecraft:fire_coral", Count: 1b},
+                    {id: "minecraft:horn_coral", Count: 1b},
+                    {id: "minecraft:tube_coral_fan", Count: 1b},
+                    {id: "minecraft:brain_coral_fan", Count: 1b},
+                    {id: "minecraft:bubble_coral_fan", Count: 1b},
+                    {id: "minecraft:fire_coral_fan", Count: 1b},
+                    {id: "minecraft:horn_coral_fan", Count: 1b},
+                    {id: "minecraft:dead_tube_coral", Count: 1b},
+                    {id: "minecraft:dead_brain_coral", Count: 1b},
+                    {id: "minecraft:dead_bubble_coral", Count: 1b},
+                    {id: "minecraft:dead_fire_coral", Count: 1b},
+                    {id: "minecraft:dead_horn_coral", Count: 1b},
+                    {id: "minecraft:shulker_box", Count: 1b},
+                    {id: "minecraft:flowing_water", Count: 1b},
+                    {
+                        id: "minecraft:pufferfish_spawn_egg",
+                        Count: 1b,
+                        tag: {EntityTag: {CustomName: "\"P\""}}
+                    },
+                    {id: "minecraft:salmon_spawn_egg", Count: 1b},
+                    {id: "minecraft:cod_spawn_egg", Count: 1b},
+                    {id: "minecraft:seagrass", Count: 1b},
+                    {id: "minecraft:tall_seagrass", Count: 1b},
+                    {id: "minecraft:prismarine_brick_slab", Count: 1b},
+                    {id: "minecraft:prismarine_brick_stairs", Count: 1b},
+                    {id: "minecraft:kelp", Count: 1b},
+                    {id: "minecraft:kelp", Count: 1b},
+                    {id: "minecraft:melon", Count: 1b},
+                    {id: "minecraft:melon_slice", Count: 1b},
+                    {id: "minecraft:glistering_melon_slice", Count: 1b},
+                    {id: "minecraft:nether_portal", Count: 1b},
+                    {id: "minecraft:spawner", Count: 1b},
+                    {id: "minecraft:oak_wood", Count: 1b},
+                    {id: "minecraft:spruce_wood", Count: 1b},
+                    {id: "minecraft:birch_wood", Count: 1b},
+                    {id: "minecraft:jungle_wood", Count: 1b},
+                    {id: "minecraft:acacia_wood", Count: 1b},
+                    {id: "minecraft:dark_oak_wood", Count: 1b},
+                    {id: "minecraft:stripped_oak_wood", Count: 1b},
+                    {id: "minecraft:stripped_spruce_wood", Count: 1b},
+                    {id: "minecraft:stripped_birch_wood", Count: 1b},
+                    {id: "minecraft:stripped_jungle_wood", Count: 1b},
+                    {id: "minecraft:stripped_acacia_wood", Count: 1b},
+                    {id: "minecraft:stripped_dark_oak_wood", Count: 1b},
+                    {id: "minecraft:tropical_fish", Count: 1b},
+                    {id: "minecraft:popped_chorus_fruit", Count: 1b},
+                    {id: "minecraft:evoker_spawn_egg", Count: 1b},
+                    {id: "minecraft:vindicator_spawn_egg", Count: 1b},
+                    {
+                        id: "minecraft:tube_coral_fan",
+                        Count: 1b,
+                        tag: {
+                            CanPlaceOn: [
+                                "minecraft:brain_coral_wall_fan",
+                                "minecraft:brain_coral_wall_fan",
+                                "minecraft:kelp",
+                                "minecraft:kelp_plant",
+                                "minecraft:melon",
+                                "minecraft:oak_wood",
+                                "minecraft:spawner",
+                                "minecraft:clownfish"
+                            ],
+                            CanDestroy: [5]
+                        }
+                    }
+                ],
+                id: "minecraft:chest"
+            }
+        ],
+        hasLegacyStructureData: 1b
+    },
+    DataVersion: 1465
+}

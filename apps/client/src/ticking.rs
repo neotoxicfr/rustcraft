@@ -35,6 +35,11 @@ impl TickRate {
         if self.runs { TICK.max(1.0 / f64::from(self.rate)) } else { TICK }
     }
 
+    /// Part of the tick gone by for what the world animates: a world that does not advance is at the end of its tick.
+    pub fn world_partial(&self, partial: f32) -> f32 {
+        if self.runs { partial } else { 1.0 }
+    }
+
     /// Start of a client tick: does the world advance? Consumes a step during the freeze.
     pub fn begin_tick(&mut self) -> bool {
         self.runs = !self.frozen || self.steps > 0;
@@ -115,19 +120,28 @@ fn snap(e: &mut Entity) {
     e.bob_o = e.bob;
 }
 
+thread_local! {
+    /// Ids of the entities kept by the last frozen tick: a frozen world with a remote player
+    /// allocates nothing per tick once this has grown to its size.
+    static KEPT: std::cell::RefCell<Vec<i32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Entity tick: all if the world advances, otherwise only players and their mounts.
 pub fn tick_entities(ents: &mut Entities, runs: bool) {
     if runs {
         ents.tick();
         return;
     }
-    let keep: Vec<i32> = ents.map.iter().filter(|(_, e)| carries_player(ents, e, 0)).map(|(id, _)| *id).collect();
+    let mut keep = KEPT.take();
+    keep.clear();
+    keep.extend(ents.map.iter().filter(|(_, e)| carries_player(ents, e, 0)).map(|(id, _)| *id));
     for (id, e) in ents.map.iter_mut() {
         if !keep.contains(id) {
             snap(e);
         }
     }
     ents.tick_some(&keep);
+    KEPT.set(keep);
 }
 
 #[cfg(test)]
@@ -151,6 +165,33 @@ mod tests {
         assert!(t.begin_tick());
         assert!(!t.begin_tick());
         assert_eq!(t.tick_len(), 0.05);
+    }
+
+    /// `/tick freeze`: the hour given to the effects of the packs stands still; it went from 0 to 1 at every tick. The
+    /// last of the steps asked for still goes by like the others.
+    #[test]
+    fn a_frozen_world_is_at_the_end_of_its_tick() {
+        let mut t = TickRate::default();
+        let mut tick = |frozen, steps| {
+            t.set_state(20.0, frozen);
+            t.steps += steps;
+            t.begin_tick();
+            [0.0, 0.25, 0.75].map(|partial| t.world_partial(partial))
+        };
+        assert_eq!(tick(false, 0), [0.0, 0.25, 0.75]);
+        assert_eq!(tick(true, 0), [1.0; 3]);
+        assert_eq!(tick(true, 2), [0.0, 0.25, 0.75], "first step");
+        assert_eq!(tick(true, 0), [0.0, 0.25, 0.75], "last step");
+        assert_eq!(tick(true, 0), [1.0; 3], "steps done");
+        assert_eq!(tick(false, 0), [0.0, 0.25, 0.75]);
+        // Paused: the fraction held, or the end of the tick in a frozen world.
+        let (mut pause, mut acc) = (Pause::default(), 0.02);
+        pause.update(true, &mut acc);
+        let held = |t: &TickRate| t.world_partial((pause.acc(0.04) / TICK) as f32);
+        assert!((held(&t) - 0.4).abs() < 1e-6);
+        t.set_state(20.0, true);
+        t.begin_tick();
+        assert_eq!(held(&t), 1.0);
     }
 
     #[test]

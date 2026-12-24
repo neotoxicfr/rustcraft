@@ -10,6 +10,10 @@ use glam::Mat4;
 use glam::Vec3;
 use rc_assets::texture::Image;
 
+use crate::pack_shaders::draws::{Layer, Sampling, Texture, Vertices};
+use crate::pack_shaders::pipelines::{Family, PackShaders};
+use crate::pack_shaders::uniforms::{Block, Transforms};
+use crate::pack_shaders::vertices::Vertex as Corner;
 use crate::render::upload::Uploader;
 use crate::render::upload::per_frame::FrameBuffer;
 use crate::small_layers::{READ_BACK, SmallLayerOptions};
@@ -27,18 +31,27 @@ pub struct PanoramaAssets {
 
 impl PanoramaAssets {
     /// Reads the images (the asset index comes before the jar, whose faces are 1 × 1);
-    /// `None` if a face is missing or if their sizes differ.
+    /// `None` if a face is missing or if the faces are unusable ([`faces_problem`]).
     pub fn load(assets: &rc_assets::Assets) -> Option<Self> {
         let read = |p: &str| assets.image(&format!("assets/minecraft/textures/gui/title/background/{p}.png"));
         let faces: Vec<Image> = (0..6).map(|i| read(&format!("panorama_{i}"))).collect::<Option<_>>()?;
-        let (w, h) = (faces[0].width, faces[0].height);
-        if faces.iter().any(|f| f.width != w || f.height != h) {
-            eprintln!("panorama: faces of different sizes");
+        if let Some(why) = faces_problem(&faces) {
+            eprintln!("panorama: {why}");
             return None;
         }
         let overlay = read("panorama_overlay");
         Some(PanoramaAssets { faces, overlay })
     }
+}
+
+/// Why six faces cannot make the cube texture: sizes that differ, or non-square faces (a cube
+/// view needs width = height; the GPU layer refuses it otherwise, which would end the program).
+fn faces_problem(faces: &[Image]) -> Option<&'static str> {
+    let (w, h) = (faces[0].width, faces[0].height);
+    if faces.iter().any(|f| f.width != w || f.height != h) {
+        return Some("faces of different sizes");
+    }
+    (w != h).then_some("faces are not square")
 }
 
 /// Cube layers: faces reordered and flipped vertically, as at the game's copy.
@@ -62,11 +75,17 @@ pub fn advance(spin: f32, dt_ms: f32, speed: f32) -> f32 {
 
 /// Projection × view: 180° then 10° around X, then −spin around Y.
 pub fn view_proj(aspect: f32, spin: f32) -> Mat4 {
-    let proj = crate::render::perspective(FOV_DEG, aspect, 0.05, 10.0);
-    let view = Mat4::from_rotation_x(std::f32::consts::PI)
+    projection(aspect) * view(spin)
+}
+
+fn projection(aspect: f32) -> Mat4 {
+    crate::render::perspective(FOV_DEG, aspect, 0.05, 10.0)
+}
+
+fn view(spin: f32) -> Mat4 {
+    Mat4::from_rotation_x(std::f32::consts::PI)
         * Mat4::from_rotation_x(TILT_DEG.to_radians())
-        * Mat4::from_rotation_y((-spin).to_radians());
-    proj * view
+        * Mat4::from_rotation_y((-spin).to_radians())
 }
 
 /// Look direction at the screen center, in the cube frame (for the tests).
@@ -84,6 +103,7 @@ const UNIFORM_BYTES: u64 = 64;
 
 pub struct Panorama {
     uniform: FrameBuffer,
+    cube: wgpu::TextureView,
     bind: wgpu::BindGroup,
     cube_pipe: wgpu::RenderPipeline,
     overlay_pipe: Option<wgpu::RenderPipeline>,
@@ -253,7 +273,7 @@ impl Panorama {
             .overlay
             .is_some()
             .then(|| make("panorama veil", "vs_overlay", "fs_overlay", Some(wgpu::BlendState::ALPHA_BLENDING)));
-        Panorama { uniform, bind, cube_pipe, overlay_pipe, spin: 0.0, speed: 1.0, last: None }
+        Panorama { uniform, cube: cube_view, bind, cube_pipe, overlay_pipe, spin: 0.0, speed: 1.0, last: None }
     }
 
     /// Advances the rotation in real time and sends the matrix.
@@ -273,16 +293,63 @@ impl Panorama {
         self.uniform.write(up, queue, bytemuck::cast_slice(&m.to_cols_array()));
     }
 
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub fn draw_cube(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_bind_group(0, &self.bind, &[]);
         pass.set_pipeline(&self.cube_pipe);
         pass.draw(0..36, 0..1);
+    }
+
+    pub fn draw_veil(&self, pass: &mut wgpu::RenderPass<'_>) {
         if let Some(p) = &self.overlay_pipe {
+            pass.set_bind_group(0, &self.bind, &[]);
             pass.set_pipeline(p);
             pass.draw(0..6, 0..1);
         }
     }
+
+    /// The cube for the shaders of the packs, seen in a window of `size`.
+    pub fn record(&self, packs: &mut PackShaders, size: (u32, u32)) {
+        let Some(pipeline) = packs.family(Family::Panorama).and_then(|family| family.get("panorama")).cloned() else {
+            return;
+        };
+        let aspect = size.0 as f32 / size.1.max(1) as f32;
+        packs.draws.set(Block::Projection(projection(aspect)));
+        packs.draws.set(Block::Transforms(Transforms { model_view: view(self.spin), ..Default::default() }));
+        packs.draws.set(Block::Fog(None));
+        let sampling = Sampling { smooth_when_small: true, smooth_when_large: true, ..Default::default() };
+        let cube = Texture { name: "Sampler0", view: &self.cube, sampling };
+        let corners = CUBE.map(|corner| Corner { position: corner.map(f32::from), ..Default::default() });
+        packs.draws.push((Family::Panorama, Layer::Front), &pipeline, &[cube], None, Vertices::Own(&corners));
+    }
 }
+
+/// Corners of the six faces, in the order of the game.
+const CUBE: [[i8; 3]; 24] = [
+    [-1, -1, 1],
+    [-1, 1, 1],
+    [1, 1, 1],
+    [1, -1, 1],
+    [1, -1, 1],
+    [1, 1, 1],
+    [1, 1, -1],
+    [1, -1, -1],
+    [1, -1, -1],
+    [1, 1, -1],
+    [-1, 1, -1],
+    [-1, -1, -1],
+    [-1, -1, -1],
+    [-1, 1, -1],
+    [-1, 1, 1],
+    [-1, -1, 1],
+    [-1, -1, -1],
+    [-1, -1, 1],
+    [1, -1, 1],
+    [1, -1, -1],
+    [-1, 1, 1],
+    [-1, 1, -1],
+    [1, 1, -1],
+    [1, 1, 1],
+];
 
 #[cfg(test)]
 mod tests {
@@ -304,6 +371,18 @@ mod tests {
         let l = cube_layers(&faces);
         let firsts: Vec<u8> = l.chunks(8).map(|c| c[0]).collect();
         assert_eq!(firsts, [11, 13, 15, 14, 10, 12]);
+    }
+
+    /// Six 128 × 64 faces of the same size passed the old check, then the cube view made from them
+    /// failed GPU validation; they are now refused before any texture is created.
+    #[test]
+    fn non_square_faces_are_refused() {
+        let face = |w: u32, h: u32| Image { width: w, height: h, rgba: vec![0; (w * h * 4) as usize] };
+        assert_eq!(faces_problem(&vec![face(128, 64); 6]), Some("faces are not square"));
+        let mut mixed = vec![face(64, 64); 6];
+        mixed[3] = face(32, 32);
+        assert_eq!(faces_problem(&mixed), Some("faces of different sizes"));
+        assert_eq!(faces_problem(&vec![face(64, 64); 6]), None);
     }
 
     #[test]

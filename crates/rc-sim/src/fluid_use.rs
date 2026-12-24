@@ -10,6 +10,7 @@ use rc_physics::ray::{FACES, Fluids, RayHit, RayWorld, item_clip};
 use crate::blocks::rules::*;
 use crate::blocks::Dir;
 use crate::blocks::level::Fluid;
+use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::server::Server;
@@ -25,7 +26,11 @@ pub(crate) struct SimRay<'a>(pub &'a Server, pub bool);
 
 impl RayWorld for SimRay<'_> {
     fn outline(&self, p: P) -> &[rc_data::Aabb] {
-        let info = self.0.view().info(self.0.get(p));
+        let state = self.0.get(p);
+        if let Some(lid) = rc_physics::lid::raised_at(&self.0.bs.lids, state, p) {
+            return std::slice::from_ref(&lid.shape);
+        }
+        let info = self.0.view().info(state);
         self.0.data.shape(if self.1 { info.collision } else { info.outline })
     }
 
@@ -77,8 +82,9 @@ impl Server {
             return true;
         }
         match s.id.as_str() {
-            "minecraft:bucket" => self.bucket_fill_use(slot),
+            "minecraft:bucket" => self.bucket_fill_use(slot, &s),
             "minecraft:water_bucket" | "minecraft:lava_bucket" => self.bucket_empty_use(slot, &s),
+            "minecraft:sulfur_cube_bucket" => self.cube_bucket_use(slot, &s),
             "minecraft:glass_bottle" => self.bottle_use(slot),
             "minecraft:lily_pad" | "minecraft:frogspawn" => self.on_water_use(slot, &s.id),
             id if id.ends_with("_spawn_egg") => return self.egg_fluid_use(slot, id),
@@ -87,11 +93,29 @@ impl Server {
         true
     }
 
+    /// Whether the player may use `item` against the block at `p`: always, except in adventure mode,
+    /// where the stack's `can_place_on` must accept that block.
+    pub(crate) fn may_use_at(&mut self, item: &Stack, p: P) -> bool {
+        self.game_mode != 2 || self.adventure_can_place_on(Some(item), p)
+    }
+
+    /// Sulfur cube bucket: the cube comes out on the face touched (no liquid does).
+    fn cube_bucket_use(&mut self, slot: usize, held: &Stack) {
+        let hit = self.item_ray(Fluids::None);
+        if hit.miss || !self.may_interact(hit.pos) || !self.may_use_at(held, hit.pos) {
+            return;
+        }
+        if self.sulfur_bucket_use(slot, hit.pos, i32::from(hit.face)) {
+            self.mobs.interaction_swing = InteractSwing::Predicted;
+            self.broadcast_menus();
+        }
+    }
+
     /// Empty bucket: water or lava source, waterlogged block, powder snow.
-    fn bucket_fill_use(&mut self, slot: usize) {
+    fn bucket_fill_use(&mut self, slot: usize, held: &Stack) {
         let hit = self.item_ray(Fluids::SourceOnly);
-        // Adventure: no block allowed (`can_place_on` component not handled in singleplayer).
-        if hit.miss || self.game_mode == 2 {
+        // A block beyond the world border is out of reach, like for the other buckets.
+        if hit.miss || !self.may_interact(hit.pos) || !self.may_use_at(held, hit.pos) {
             return;
         }
         let p = hit.pos;
@@ -103,6 +127,7 @@ impl Server {
         self.game_event_block("minecraft:fluid_pickup", p, Some(Ent::Player), None);
         let taken = stack(taken);
         self.trig_filled_bucket(&taken);
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.filled_result(slot, taken, true);
     }
 
@@ -145,7 +170,7 @@ impl Server {
     /// Water or lava bucket: in the targeted waterloggable block (water), otherwise in front of the face touched.
     fn bucket_empty_use(&mut self, slot: usize, held: &Stack) {
         let hit = self.item_ray(Fluids::None);
-        if hit.miss || self.game_mode == 2 || !self.may_interact(hit.pos) {
+        if hit.miss || !self.may_interact(hit.pos) || !self.may_use_at(held, hit.pos) {
             return;
         }
         let water = held.id == "minecraft:water_bucket";
@@ -161,6 +186,7 @@ impl Server {
         }
         self.award_stat("minecraft:used", &held.id, 1);
         let result = if self.game_mode == 1 { held.clone() } else { stack("minecraft:bucket") };
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.filled_result(slot, result, true);
     }
 
@@ -201,7 +227,7 @@ impl Server {
         if !inside {
             return retry.is_some_and(|q| self.bucket_empty_at(q, water, None, by));
         }
-        if water && self.dim.name == "minecraft:the_nether" {
+        if water && self.water_evaporates_at(p) {
             self.water_evaporates(p, by.is_some());
             return true;
         }
@@ -230,6 +256,12 @@ impl Server {
         true
     }
 
+    /// Whether water evaporates at `p`: environment attribute of the biome, otherwise of the
+    /// dimension type (the Nether's in the game's data, whatever the dimension is named).
+    pub(crate) fn water_evaporates_at(&self, p: P) -> bool {
+        crate::mobs::piglins::env_bool(self, p, "minecraft:gameplay/water_evaporates", false)
+    }
+
     /// Water that evaporates (dimension that forbids it): extinguish sound (to the others only when
     /// a player empties it: their client plays it) and smoke for everyone.
     pub(crate) fn water_evaporates(&mut self, p: P, by_player: bool) {
@@ -243,8 +275,36 @@ impl Server {
         self.particles_full("minecraft:large_smoke", 0, at, [1.0; 3], [0.0; 3], 8, 1);
     }
 
-    /// Empty bottle on a targeted water source: water bottle.
+    /// Empty bottle within two blocks of the first breath cloud of a living dragon: the cloud
+    /// shrinks by half a block and the bottle becomes dragon's breath. False if there is none.
+    fn bottle_dragon_breath(&mut self, slot: usize) -> bool {
+        use crate::mobs::species::Kind;
+        let near = crate::projectiles::physics::inflate(&self.player_aabb(), 2.0);
+        let of_dragon = |c: &crate::projectiles::cloud::Cloud| {
+            self.mobs.list.iter().any(|m| m.kind == Kind::EnderDragon && !m.removed && Some(m.uuid) == c.owner)
+        };
+        let breath = |c: &crate::projectiles::cloud::Cloud| !c.removed && c.bbox().intersects(&near) && of_dragon(c);
+        let Some(i) = self.proj.clouds.iter().position(breath) else { return false };
+        let cloud = &mut self.proj.clouds[i];
+        cloud.set_radius(cloud.radius - 0.5);
+        let id = cloud.id;
+        let feet = self.pos;
+        self.play_sound("minecraft:item.bottle.fill_dragonbreath", 6, feet, 1.0, 1.0);
+        self.game_event_at("minecraft:fluid_pickup", feet, Some(Ent::Player));
+        let bottle = self.slots[slot].clone();
+        let seen = crate::progress::pred::Who::E(crate::commands::ents::E::Other(id));
+        self.trig_entity_interact(bottle.as_ref(), seen);
+        self.award_stat("minecraft:used", "minecraft:glass_bottle", 1);
+        self.mobs.interaction_swing = InteractSwing::Predicted;
+        self.filled_result(slot, Stack { id: "minecraft:dragon_breath".into(), count: 1, components: None }, true);
+        true
+    }
+
+    /// Empty bottle: dragon's breath first, otherwise a targeted water source makes a water bottle.
     fn bottle_use(&mut self, slot: usize) {
+        if self.bottle_dragon_breath(slot) {
+            return;
+        }
         let hit = self.item_ray(Fluids::SourceOnly);
         if hit.miss || !self.may_interact(hit.pos) || self.fluid_at(hit.pos).kind != 1 {
             return;
@@ -265,6 +325,7 @@ impl Server {
                 )]),
             )])),
         };
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.filled_result(slot, water, true);
     }
 
@@ -281,7 +342,10 @@ impl Server {
             .data
             .block_of(self.get(hit.pos))
             .is_some_and(|b| matches!(b.name.as_str(), "minecraft:water" | "minecraft:lava"));
-        if !liquid || self.game_mode == 2 || !self.may_interact(hit.pos) {
+        // Adventure: the block tested is the one behind the source, on the far side of the face touched.
+        let d = FACES[usize::from(hit.face.min(5))];
+        let behind = [hit.pos[0] - d[0], hit.pos[1] - d[1], hit.pos[2] - d[2]];
+        if !liquid || !self.may_interact(hit.pos) || !self.may_use_at(&egg, behind) {
             return true;
         }
         let p = hit.pos;
@@ -298,6 +362,7 @@ impl Server {
             }
         }
         self.broadcast_menus();
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.game_event_block("minecraft:entity_place", p, Some(Ent::Player), None);
         self.award_stat("minecraft:used", item, 1);
         true
@@ -309,6 +374,65 @@ impl Server {
     fn on_water_use(&mut self, slot: usize, item: &str) {
         let hit = self.item_ray(Fluids::SourceOnly);
         let clicked = [hit.pos[0], hit.pos[1] + 1, hit.pos[2]];
-        self.place_item_from(slot, item, clicked, Dir::from_index(usize::from(hit.face.min(5))), hit.at, true);
+        if self.place_item_from(slot, item, clicked, Dir::from_index(usize::from(hit.face.min(5))), hit.at, true) {
+            self.mobs.interaction_swing = InteractSwing::Predicted;
+        }
+    }
+}
+
+/// Fresh flat world (the 26.3 data cache and the client jar are required).
+#[cfg(test)]
+mod border_and_type_tests {
+    use crate::other_dimension_send_tests::{new_world, run};
+    use crate::player::Stack;
+
+    /// An empty bucket aimed at a water source beyond the world border takes nothing, like the
+    /// other buckets; the same source inside the border is taken. Fails on the code before (the
+    /// border was not checked for an empty bucket).
+    #[test]
+    fn an_empty_bucket_takes_nothing_beyond_the_border() {
+        let (mut p, _dir) = new_world("bucket-border");
+        // Feet on the grass at x 1.5, facing east and down onto the source at (3, -61, 0).
+        (p.s.pos, p.s.yaw, p.s.pitch) = ([1.5, -60.0, 0.5], -90.0, 41.5);
+        let use_bucket = |p: &mut crate::blocks::probe::Probe| {
+            run(p, "setblock 3 -61 0 minecraft:water");
+            let slot = 36 + p.s.held as usize;
+            p.s.slots[slot] = Some(Stack { id: "minecraft:bucket".into(), count: 1, components: None });
+            p.s.ray_item_use(0);
+            p.s.slots[slot].as_ref().map(|s| s.id.clone())
+        };
+        assert_eq!(use_bucket(&mut p).as_deref(), Some("minecraft:water_bucket"), "inside the border: taken");
+        run(&mut p, "worldborder set 5");
+        assert_eq!(use_bucket(&mut p).as_deref(), Some("minecraft:bucket"), "beyond the border: nothing taken");
+        let water = p.s.default_state("minecraft:water");
+        assert_eq!(p.s.get([3, -61, 0]), water, "the source stays");
+    }
+
+    /// In a data pack dimension of the Nether's type, water poured from a bucket or a fish bucket
+    /// evaporates, melting ice leaves nothing and a wet sponge dries; in the overworld the water
+    /// stays. Fails on the code before (only the dimension named `minecraft:the_nether` did).
+    #[test]
+    fn water_evaporates_by_the_dimension_type() {
+        let (mut p, _dir) = new_world("water-evaporates-type");
+        let (air, at) = (p.s.default_state("minecraft:air"), [2, -60, 2]);
+        let (ice, wet) = (p.s.default_state("minecraft:frosted_ice"), p.s.default_state("minecraft:wet_sponge"));
+        p.s.wgs.add_dimension_for_test("test:alias", crate::dims::NETHER);
+        p.s.dim.rename("test:alias");
+        let poured = p.s.bucket_empty_at(at, true, None, None);
+        let evaporated = p.s.get(at) == air;
+        assert!(p.s.empty_water(at, None, "minecraft:item.bucket.empty_fish", true), "fish bucket poured");
+        let fish = p.s.get(at);
+        p.s.set_update(at, ice);
+        p.s.frosted_ice_melt(at);
+        let melted = p.s.get(at);
+        p.s.set_update(at, wet);
+        let sponge = p.s.get(at);
+        p.s.set_update(at, air);
+        p.s.dim.rename(crate::dims::OVERWORLD);
+        assert!(poured && evaporated, "Nether type: the water evaporates");
+        let dry = p.s.default_state("minecraft:sponge");
+        assert_eq!((fish, melted, sponge), (air, air, dry), "Nether type: (fish bucket, melted ice, sponge)");
+        assert!(p.s.bucket_empty_at(at, true, None, None), "poured in the overworld");
+        assert_ne!(p.s.get(at), air, "overworld: the water stays");
     }
 }

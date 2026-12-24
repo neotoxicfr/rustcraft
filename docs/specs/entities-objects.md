@@ -490,8 +490,8 @@ quad (−0.5, −0.5)…(0.5, 0.5) at z = 0, UV: (−0.5, −0.5) ↔ (0, 1), (0
   vertices use the "right" signs, the last two the "left" signs.
 - Units: blocks; total height 128 blocks (8 segments of 16). Colour of each vertex
   (0.45, 0.45, 0.5, 0.3).
-- "Lightning" type: position + colour, additive blending (source × alpha + destination), fog
-  applied, default depth test. With order-independent transparency: additive variant.
+- "Lightning" type: position + colour, additive blending (source × alpha + destination), colour
+  and alpha multiplied by 1 − fog (the fog erases it and adds nothing), default depth test. With order-independent transparency: additive variant.
 - No name tag, no leash; never culled by the view frustum. Side effect outside entity rendering:
   while life ≥ 0, the client world receives a 2-tick "sky flash".
 
@@ -789,8 +789,7 @@ free.
 - Powered (fireballs, wither skull 0.73 if "dangerous", wind charges without
   acceleration or inertia): velocity + direction × 0.1, × 0.95 (0.8 in water), orientation
   "towards the movement" by a fifth, ray then placement.
-- Llama spit: disappears if its box touches anything other than air (for us: a block
-  with a collision shape, known difference for flowers and grass) or if it is in water; otherwise × 0.99,
+- Llama spit: disappears once its box holds no air at all, or if it is in water; otherwise × 0.99,
   gravity 0.06. Shulker bullet: advances by its velocity, orientation by a half. Eye of Ender:
   advances by its velocity. Free rocket: thrust × 1.15 (1.0 after a horizontal impact) and + 0.04
   in Y except shot at an angle, movement with collisions, velocity unchanged.

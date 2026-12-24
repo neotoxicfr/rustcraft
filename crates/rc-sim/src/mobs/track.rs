@@ -5,17 +5,85 @@
 use rc_client::{EntityEvent, Event};
 use rc_proto_v777::entity::{AddEntity, Delta, Move, PositionPath, PositionSync};
 
-use super::mob::Mob;
+use super::mob::{Mob, Passenger};
 use super::mth::pack_degrees;
 use crate::lan::Audience;
 use crate::server::Server;
 
+/// Clients given a tracked entity, one bit each. Bit 0: the host's. Bit k + 1: the LAN guest's of
+/// seat k. One byte holds the host and the 7 guests of an open world.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Observers(u8);
+
+impl Observers {
+    /// The host's client holds the entity.
+    pub(crate) fn host(self) -> bool {
+        self.0 & 1 != 0
+    }
+
+    /// LAN guests holding it, by seat (bit k: the guest of seat k).
+    pub(crate) fn guests(self) -> u8 {
+        self.0 >> 1
+    }
+
+    /// Some client holds it: the host's or a guest's.
+    pub(crate) fn any(self) -> bool {
+        self.0 != 0
+    }
+
+    /// Whether the player of `seat` (`None`: the host) holds it.
+    pub(crate) fn has(self, seat: Option<usize>) -> bool {
+        match seat {
+            None => self.host(),
+            Some(k) => k < crate::lan::GUEST_SEATS && self.guests() & (1 << k) != 0,
+        }
+    }
+
+    /// Notes whether the player of `seat` holds it (a seat beyond `lan::GUEST_SEATS`: nothing).
+    pub(crate) fn set(&mut self, seat: Option<usize>, holds: bool) {
+        let bit = match seat {
+            None => 1u8,
+            Some(k) if k < crate::lan::GUEST_SEATS => 1u8 << (k + 1),
+            Some(_) => return,
+        };
+        self.0 = if holds { self.0 | bit } else { self.0 & !bit };
+    }
+
+    /// Guest seat `seat` was freed: the guests above it move down one seat.
+    pub(crate) fn guest_seat_freed(&mut self, seat: usize) {
+        let guests = crate::lan::without_seat(u32::from(self.guests()), seat) as u8;
+        self.0 = self.0 & 1 | guests << 1;
+    }
+}
+
+/// When the moves of an object are sent as full positions instead of steps of 1/4096 of a block.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Exact {
+    /// As any entity: on a change of ground, and every 400 sends.
+    Never,
+    /// Its last move hit something (primed TNT, falling block).
+    Hit,
+    /// The last move of an item hit something on these axes: a full position if the step would not
+    /// land where the block holds it.
+    HitItem { horizontal: bool, vertical: bool },
+}
+
+impl Exact {
+    /// An item stopped by a block, moving to `pos` by the encoded step `e`: the step is not enough.
+    fn step_too_coarse(self, pos: [f64; 3], e: [i64; 3]) -> bool {
+        let Exact::HitItem { horizontal, vertical } = self else { return false };
+        let lossy = |v: f64| enc(v) as f64 / 4096.0 != v;
+        let (dx, dz) = (e[0] != 0, e[2] != 0);
+        (vertical && (dx && lossy(pos[0]) || dz && lossy(pos[2])))
+            || (horizontal && (dx && lossy(pos[2]) || dz && lossy(pos[0])))
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Tracker {
-    /// Clients given the entity. Bit 0: the host's (for an object not tracked per player: every
-    /// client). Bit k + 1: the LAN guest of seat k (mobs only). One byte holds the host and the 7
-    /// guests of an open world, so the tracker of every item, orb and mob keeps its size.
-    observers: u8,
+    /// Clients given the entity. An object not tracked per player (item, orb, decoration) only
+    /// uses the host's bit, for every client.
+    observers: Observers,
     base: [f64; 3],
     last_yaw: i8,
     last_pitch: i8,
@@ -54,56 +122,81 @@ impl Tracker {
         }
     }
 
+    /// A tick of an entity that is only sent on demand, with nothing to send: counted alone.
+    pub(crate) fn skip_tick(&mut self) {
+        self.tick += 1;
+    }
+
+    /// The entity rides something: its clients seat it themselves, nothing of its place is sent, and
+    /// the first send after it gets off is a full one.
+    pub(crate) fn rides_at(&mut self, pos: [f64; 3], vel: [f64; 3]) {
+        (self.base, self.last_vel, self.teleport_delay) = (pos, vel, 400);
+    }
+
+    /// The entity has just got off its vehicle: its next send is a full one.
+    pub(crate) fn got_off(&mut self) {
+        self.teleport_delay = 400;
+    }
+
+    /// A send on demand of an entity no client holds: no packet, but a newcomer is then given it at
+    /// `pos` with velocity `vel`, as after a real one.
+    pub(crate) fn sent_to_nobody(&mut self, pos: [f64; 3], vel: [f64; 3]) {
+        (self.base, self.last_vel, self.needs_sync) = (pos, vel, false);
+        self.tick += 1;
+    }
+
+    /// A tick of a moving object no client holds, sent every `interval` ticks and on demand: no
+    /// packet, but a newcomer is then given what the others would have been sent.
+    pub(crate) fn unseen(&mut self, pos: [f64; 3], vel: [f64; 3], on_ground: bool, interval: i32) {
+        self.begin(pos, vel, on_ground);
+        self.sync_velocity = false;
+        if self.needs_sync || self.tick % interval == 0 {
+            self.was_on_ground = on_ground;
+            self.sent_to_nobody(pos, vel);
+        } else {
+            self.skip_tick();
+        }
+    }
+
     /// The host's client holds the entity (an object not tracked per player: every client).
     pub(crate) fn seen(&self) -> bool {
-        self.observers & 1 != 0
+        self.observers.host()
     }
 
     pub(crate) fn set_seen(&mut self, seen: bool) {
-        self.observers = self.observers & !1 | u8::from(seen);
+        self.observers.set(None, seen);
     }
 
-    /// LAN guests holding the mob, by seat (bit k: the guest of seat k).
-    pub(crate) fn guests(&self) -> u8 {
-        self.observers >> 1
+    /// The clients holding the entity.
+    pub(crate) fn observers(&self) -> Observers {
+        self.observers
     }
 
     /// Whether the guest of seat `seat` holds the mob.
     pub(crate) fn has_guest(&self, seat: usize) -> bool {
-        seat < crate::lan::GUEST_SEATS && self.guests() & (1 << seat) != 0
-    }
-
-    /// Notes whether the guest of seat `seat` (below `lan::GUEST_SEATS`) holds the mob.
-    pub(crate) fn set_guest(&mut self, seat: usize, holds: bool) {
-        let bit = 1u8 << (seat + 1);
-        self.observers = if holds { self.observers | bit } else { self.observers & !bit };
+        self.observers.has(Some(seat))
     }
 
     /// Some client holds the entity: the host's or a guest's.
     pub(crate) fn paired(&self) -> bool {
-        self.observers != 0
+        self.observers.any()
     }
 
     /// Every client forgot the entity (a world left: they clear their entities); whether one held
     /// it.
     pub(crate) fn forget_observers(&mut self) -> bool {
-        std::mem::take(&mut self.observers) != 0
+        std::mem::take(&mut self.observers).any()
     }
 
     /// One player's client forgot the mob (that player changed world): `None` the host's, else
     /// the guest of that seat; the other players' pairings are kept.
     pub(crate) fn forget_player(&mut self, seat: Option<usize>) {
-        match seat {
-            None => self.set_seen(false),
-            Some(k) if k < crate::lan::GUEST_SEATS => self.set_guest(k, false),
-            Some(_) => {}
-        }
+        self.observers.set(seat, false);
     }
 
     /// Guest seat `seat` was freed: the guests above it move down one seat.
     pub(crate) fn guest_seat_freed(&mut self, seat: usize) {
-        let guests = crate::lan::without_seat(u32::from(self.guests()), seat) as u8;
-        self.observers = self.observers & 1 | guests << 1;
+        self.observers.guest_seat_freed(seat);
     }
 
     /// Position and velocity to announce the entity with, like the game's add packet built from
@@ -114,23 +207,45 @@ impl Tracker {
     }
 }
 
-/// Whether a player standing at `pos`, with view distance `view` and the chunks `sent`, tracks the
-/// mob: its tracking range (`range`, chunks) capped by the view, horizontal distance, its chunk
-/// received.
-fn mob_in_view(m: &Mob, range: i32, pos: [f64; 3], view: i32, sent: &hashbrown::HashSet<(i32, i32)>) -> bool {
-    let range = (f64::from(range) * 16.0).min(f64::from(view) * 16.0);
-    let dx = pos[0] - m.pos()[0];
-    let dz = pos[2] - m.pos()[2];
-    let c = ((m.pos()[0].floor() as i32) >> 4, (m.pos()[2].floor() as i32) >> 4);
-    dx * dx + dz * dz <= range * range && sent.contains(&c) && !m.removed
+/// Where a tracked entity stands and how far it is shown, as the tracking of every kind of entity
+/// (player, mob, vehicle, projectile, crystal) compares it with each player.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ShownFrom {
+    pos: [f64; 3],
+    chunk: (i32, i32),
+    /// Its tracking range in blocks, scaled by the host's entity distance.
+    blocks: i32,
+}
+
+impl ShownFrom {
+    /// An entity at `pos` shown `blocks` blocks away (`Server::shown_blocks`).
+    pub(crate) fn new(pos: [f64; 3], blocks: i32) -> ShownFrom {
+        ShownFrom { pos, chunk: crate::decoration::chunk_of(pos), blocks }
+    }
+
+    /// Whether the player seen as `v` tracks the entity: within its range capped by that player's
+    /// view distance, on the horizontal plane, its chunk received.
+    pub(crate) fn seen_by(&self, v: &ObserverView) -> bool {
+        let range = f64::from(self.blocks.min(v.view * 16));
+        let (dx, dz) = (v.pos[0] - self.pos[0], v.pos[2] - self.pos[2]);
+        dx * dx + dz * dz <= range * range && v.sent.contains(&self.chunk)
+    }
 }
 
 /// What the tracking reads of a player: where it stands, its view distance, the chunks its client
-/// holds.
-struct ObserverView<'a> {
-    pos: [f64; 3],
-    view: i32,
-    sent: &'a hashbrown::HashSet<(i32, i32)>,
+/// holds (none once removed after its death).
+pub(crate) struct ObserverView<'a> {
+    pub pos: [f64; 3],
+    pub view: i32,
+    pub sent: &'a hashbrown::HashSet<(i32, i32)>,
+}
+
+impl ObserverView<'_> {
+    /// Chunk `(x, z)` is held and one of its eight neighbours is not: on the border of the view.
+    fn has_on_border(&self, (x, z): (i32, i32)) -> bool {
+        self.sent.contains(&(x, z))
+            && (-1..=1).any(|dx| (-1..=1).any(|dz| !self.sent.contains(&(x + dx, z + dz))))
+    }
 }
 
 impl Server {
@@ -155,6 +270,126 @@ impl Server {
         }
         let c = l.guests[k].ctx.as_deref()?;
         self.stands_here(&c.client_world).then_some(ObserverView { pos: c.pos, view: c.view, sent: &c.sent })
+    }
+
+    /// The players of this world whose view passes `test`: the host, then each guest in game.
+    fn players_viewing(&self, test: impl Fn(&ObserverView) -> bool) -> Audience {
+        let mut to = Audience { host: self.host_observer_view().is_some_and(|v| test(&v)), guests: 0 };
+        let Some(l) = self.lan.as_deref() else { return to };
+        for (k, g) in l.guests.iter().enumerate() {
+            if g.joined && !g.gone && self.guest_observer_view(l, k).is_some_and(|v| test(&v)) {
+                to.guests |= Audience::guest(k).guests;
+            }
+        }
+        to
+    }
+
+    /// The players holding chunk `chunk` of this world: those a block changed in it, or the data
+    /// of one of its block entities, is sent to.
+    pub(crate) fn holders_of_chunk(&self, chunk: (i32, i32)) -> Audience {
+        self.players_viewing(|v| v.sent.contains(&chunk))
+    }
+
+    /// The players sent the light recomputed in chunk `chunk`: like the game, the guests who have
+    /// it on the border of their view (inside, a client computes the light itself from the blocks
+    /// received); and the host if it holds it, its client linked in memory leaving that work to
+    /// the server.
+    pub(crate) fn told_the_light_of(&self, chunk: (i32, i32)) -> Audience {
+        let host = self.host_observer_view().is_some_and(|v| v.sent.contains(&chunk));
+        Audience { host, ..self.players_viewing(|v| v.has_on_border(chunk)) }
+    }
+
+    /// Blocks away an entity with a tracking range of `chunks` is shown: scaled by the host's
+    /// entity distance setting, then cut to a whole number, like the game's integrated server.
+    pub(crate) fn shown_blocks(&self, chunks: i32) -> i32 {
+        (self.entity_distance * f64::from(chunks * 16)) as i32
+    }
+
+    /// What the tracking reads of an entity standing at `pos` with a range of `chunks`.
+    pub(crate) fn shown_from(&self, pos: [f64; 3], chunks: i32) -> ShownFrom {
+        ShownFrom::new(pos, self.shown_blocks(chunks))
+    }
+
+    /// Players holding an entity (`held`) brought up to date with who sees it now (`at`; `None`:
+    /// it left the world), like the game's entity tracking: the host first, then the guests
+    /// standing in this world, by seat, each by its own range and chunks, read where its state
+    /// lies whichever player is installed. `tell` sends one player the entity (`pair`) or its
+    /// removal; `shared`: another player holds it already, the newcomer is given its shared state.
+    pub(crate) fn update_observers(
+        &self,
+        mut held: Observers,
+        at: Option<ShownFrom>,
+        mut tell: impl FnMut(Audience, bool, bool),
+    ) -> Observers {
+        let sees = |v: ObserverView| at.is_some_and(|at| at.seen_by(&v));
+        let host_sees = self.host_observer_view().is_some_and(sees);
+        if host_sees != held.host() {
+            tell(Audience::HOST, host_sees, held.any());
+            held.set(None, host_sees);
+        }
+        let Some(l) = self.lan.as_deref() else { return held };
+        for (k, g) in l.guests.iter().enumerate().take(crate::lan::GUEST_SEATS) {
+            let in_game = g.joined && !g.gone;
+            let guest_sees = in_game && self.guest_observer_view(l, k).is_some_and(sees);
+            if guest_sees != held.has(Some(k)) {
+                // A guest gone or not yet in game no longer has a client to tell.
+                if in_game {
+                    tell(Audience::guest(k), guest_sees, held.any());
+                }
+                held.set(Some(k), guest_sees);
+            }
+        }
+        held
+    }
+
+    /// The entities of `gone` (removed, or taken to another world) leave each client holding them:
+    /// one packet per player.
+    pub(crate) fn tell_gone(&self, gone: &[(i32, Observers)]) {
+        let seats = std::iter::once(None).chain((0..crate::lan::GUEST_SEATS).map(Some));
+        for seat in seats {
+            let ids: Vec<i32> = gone.iter().filter(|(_, held)| held.has(seat)).map(|&(id, _)| id).collect();
+            if !ids.is_empty() {
+                self.to_audience(seat.map_or(Audience::HOST, Audience::guest), || {
+                    let _ = self.send(Event::Entity(EntityEvent::Remove(ids)));
+                });
+            }
+        }
+    }
+
+    /// The entities tracked by distance (mobs, and those of [`held_by_distance`]) of this world no
+    /// longer count the installed player among those holding them; the other players' pairings are
+    /// kept. Gives the entities and the wither bars that player's client held.
+    pub(crate) fn untrack_installed_player(&mut self) -> (Vec<i32>, Vec<u128>) {
+        let seat = self.installed_seat();
+        let (mut held, mut bars) = (Vec::new(), Vec::new());
+        for m in self.mobs.list.iter_mut().filter(|m| m.track.observers.has(seat)) {
+            bars.extend(super::wither::boss::bar_held_by(m, seat));
+            m.track.forget_player(seat);
+            held.push(m.id);
+        }
+        for (id, observers) in self.held_by_distance().filter(|(_, o)| o.has(seat)) {
+            observers.set(seat, false);
+            held.push(id);
+        }
+        (held, bars)
+    }
+
+    /// The installed player's part of [`Server::update_observers`], pairing only, ahead of the
+    /// end-of-tick pass (a camera change: the game runs a moved player's entity tracking right
+    /// away). The other players keep the end-of-tick pass.
+    pub(crate) fn pair_installed_player(
+        &self,
+        mut held: Observers,
+        at: ShownFrom,
+        mut tell: impl FnMut(Audience, bool, bool),
+    ) -> Observers {
+        let seat = self.installed_seat();
+        let view = ObserverView { pos: self.pos, view: self.view, sent: &self.sent };
+        if !held.has(seat) && self.stands_here(&self.client_world) && at.seen_by(&view) {
+            tell(seat.map_or(Audience::HOST, Audience::guest), true, held.any());
+            held.set(seat, true);
+        }
+        held
     }
 }
 
@@ -251,7 +486,8 @@ impl RefreshAheadRule {
     pub(super) fn runs(&self, mobs: usize) -> Option<usize> {
         let mobs_per_thread = self.mobs_per_thread.max(1);
         let runs = (mobs / mobs_per_thread).clamp(1, self.threads.max(1));
-        let large_crowd = mobs >= 2 * mobs_per_thread;
+        // Divided, not doubled: twice a huge asked count would not fit in the integer.
+        let large_crowd = mobs / mobs_per_thread >= 2;
         if runs == 1 && large_crowd && !self.large_crowd_alone {
             return None;
         }
@@ -259,7 +495,7 @@ impl RefreshAheadRule {
     }
 }
 
-fn unpack(b: i8) -> f32 {
+pub(crate) fn unpack(b: i8) -> f32 {
     f32::from(b) * 360.0 / 256.0
 }
 
@@ -290,65 +526,42 @@ pub fn lp_quantize(v: [f64; 3]) -> [f64; 3] {
 }
 
 impl Server {
-    /// Pairs or unpairs the mob with each player by that player's own range and chunks, like the
-    /// game's entity tracking: the host first, then the guests standing in this world, by seat.
-    /// The pairing and removal packets go to that player alone. Each player is read where its
-    /// state lies, whichever player is installed (a mob spawned by a guest's action is tracked
-    /// in that guest's packet).
+    /// Pairs or unpairs the mob with each player by that player's own range and chunks
+    /// (`update_observers`). The pairing and removal packets go to that player alone.
     fn update_mob_observers(&self, m: &mut Mob) {
-        let range = self.effective_tracking(m);
-        let host_sees = self.host_observer_view().is_some_and(|v| mob_in_view(m, range, v.pos, v.view, v.sent));
-        if host_sees != m.track.seen() {
-            self.pair_or_unpair(m, Audience::HOST, host_sees);
-            m.track.set_seen(host_sees);
-        }
-        let Some(l) = self.lan.as_deref() else { return };
-        for (k, g) in l.guests.iter().enumerate().take(crate::lan::GUEST_SEATS) {
-            let shown = g.joined && !g.gone;
-            let sees = shown
-                && self.guest_observer_view(l, k).is_some_and(|v| mob_in_view(m, range, v.pos, v.view, v.sent));
-            if sees != m.track.has_guest(k) {
-                // A guest gone or not yet in game no longer has a client to tell.
-                if shown {
-                    self.pair_or_unpair(m, Audience::guest(k), sees);
-                }
-                m.track.set_guest(k, sees);
-            }
-        }
+        let at = self.mob_shown_from(m);
+        m.track.observers =
+            self.update_observers(m.track.observers, at, |to, pair, shared| self.pair_or_unpair(m, to, pair, shared));
     }
 
     /// Pairs the mob with the installed player alone once it stands within that player's range
-    /// and chunks, ahead of the end-of-tick pass (a camera change: the game runs a moved
-    /// player's entity tracking right away). The other players keep the end-of-tick pass.
+    /// and chunks, ahead of the end-of-tick pass (a camera change).
     pub(crate) fn pair_mob_with_installed_player(&self, m: &mut Mob) {
-        let range = self.effective_tracking(m);
-        if !self.stands_here(&self.client_world) || !mob_in_view(m, range, self.pos, self.view, &self.sent) {
-            return;
-        }
-        match self.installed_seat() {
-            None if !m.track.seen() => {
-                self.pair_or_unpair(m, Audience::HOST, true);
-                m.track.set_seen(true);
-            }
-            Some(k) if !m.track.has_guest(k) => {
-                self.pair_or_unpair(m, Audience::guest(k), true);
-                m.track.set_guest(k, true);
-            }
-            _ => {}
-        }
+        let Some(at) = self.mob_shown_from(m) else { return };
+        m.track.observers = self
+            .pair_installed_player(m.track.observers, at, |to, pair, shared| self.pair_or_unpair(m, to, pair, shared));
+    }
+
+    fn mob_shown_from(&self, m: &Mob) -> Option<ShownFrom> {
+        (!m.removed).then(|| self.shown_from(m.pos(), self.effective_tracking(m)))
     }
 
     /// Pairs (`pair`) or removes the mob for the players of `to`. The first player given the
-    /// mob starts its shared tracking state; a later one is given that state as it stands.
-    fn pair_or_unpair(&self, m: &mut Mob, to: Audience, pair: bool) {
+    /// mob starts its shared tracking state; a later one (`shared`) is given that state as it
+    /// stands.
+    fn pair_or_unpair(&self, m: &mut Mob, to: Audience, pair: bool, shared: bool) {
         self.to_audience(to, || {
             if !pair {
+                super::wither::boss::bar_hidden(self, m); // F16: boss bar
                 let _ = self.send(Event::Entity(EntityEvent::Remove(vec![m.id])));
-            } else if m.track.paired() {
+                return;
+            }
+            if shared {
                 self.pair_one_more(m);
             } else {
                 self.pair(m);
             }
+            super::wither::boss::bar_shown(self, m); // F16: boss bar
         });
     }
 
@@ -359,31 +572,36 @@ impl Server {
     }
 
     /// `base` range (chunks) raised by direct and indirect passengers (mobs, minecarts).
-    pub(crate) fn tracking_with_passengers(&self, base: i32, passengers: &[super::mob::Passenger]) -> i32 {
-        use super::mob::Passenger;
+    pub(crate) fn tracking_with_passengers(&self, base: i32, passengers: &[Passenger]) -> i32 {
         let mut range = base;
-        // Common case: no passenger, nothing to walk (nor allocation).
-        if passengers.is_empty() {
-            return range;
-        }
-        let mut stack: Vec<Passenger> = passengers.to_vec();
-        let mut guard = 0;
-        while let Some(p) = stack.pop() {
-            guard += 1;
-            if guard > 64 {
-                break;
+        self.raise_to_riders_range(passengers, &mut range, &mut 64);
+        range
+    }
+
+    /// Raises `range` to the tracking range of the riders of `passengers` and of theirs, from the
+    /// last of each list, `left` riders at most (lists that loop). Read where they lie: asked for
+    /// every mount on every tick.
+    fn raise_to_riders_range(&self, passengers: &[Passenger], range: &mut i32, left: &mut u32) {
+        for rider in passengers.iter().rev() {
+            if *left == 0 {
+                return;
             }
-            match p {
-                Passenger::Player(_) => range = range.max(PLAYER_TRACKING),
+            *left -= 1;
+            match *rider {
+                Passenger::Player(_) => *range = (*range).max(PLAYER_TRACKING),
                 Passenger::Mob(id) => {
                     if let Some(o) = self.mob_ref(id) {
-                        range = range.max(o.kind.info().tracking);
-                        stack.extend(o.mount.passengers.iter().copied());
+                        *range = (*range).max(o.kind.info().tracking);
+                        self.raise_to_riders_range(&o.mount.passengers, range, left);
                     }
+                }
+                Passenger::Other(id) => {
+                    let (own, riders) = self.other_rider_range(id);
+                    *range = (*range).max(own);
+                    self.raise_to_riders_range(riders, range, left);
                 }
             }
         }
-        range
     }
 
     /// First pairing: add, non-default data, equipment; the shared tracking state starts from
@@ -415,7 +633,7 @@ impl Server {
         }
         // Active effects: never sent at pairing (only a rider receives them).
         self.pair_mount(m); // F04: passengers, mount attributes
-        self.pair_leash(m); // G4-F07a: held lead
+        self.pair_leash(m.id, m.leash.as_deref()); // G4-F07a: held lead
         let base = m.pos();
         let t = &mut m.track;
         t.base = base;
@@ -461,13 +679,14 @@ impl Server {
         self.pair_mount(m); // F04: passengers, mount attributes
         m.track.attr_hash = attributes_sent;
         m.mount.sent_passengers = passengers_sent;
-        self.pair_leash(m); // G4-F07a: held lead
+        self.pair_leash(m.id, m.leash.as_deref()); // G4-F07a: held lead
     }
 
     /// The mob leaves every client that holds it (it changes world).
     pub(crate) fn unpair(&self, m: &mut Mob) {
         if m.track.paired() {
-            self.to_audience(Audience::observers_of(&m.track), || {
+            self.to_audience(Audience::of(m.track.observers), || {
+                super::wither::boss::bar_hidden(self, m); // F16: boss bar
                 let _ = self.send(Event::Entity(EntityEvent::Remove(vec![m.id])));
             });
             m.track.forget_observers();
@@ -517,7 +736,6 @@ impl Server {
     /// of the tracking already did this tick (`refreshed_ahead`).
     fn send_changes_refreshing_unless(&self, m: &mut Mob, refreshed_ahead: bool) {
         self.update_mob_observers(m);
-        super::wither::boss::bar_track(self, m); // F16: boss bar
         if !refreshed_ahead {
             m.sync_data();
         }
@@ -531,7 +749,7 @@ impl Server {
             return;
         }
         // One set of packets, to the players paired with the mob only (the game's tracked entity).
-        self.to_audience(Audience::observers_of(&m.track), || self.send_mob_changes(m));
+        self.to_audience(Audience::of(m.track.observers), || self.send_mob_changes(m));
     }
 
     /// What changed of a paired mob since the last send: passengers, then on its interval (or when
@@ -645,11 +863,11 @@ impl Server {
         on_ground: bool,
         interval: i32,
     ) {
-        self.track_turned(t, id, pos, vel, on_ground, interval, [0.0; 2]);
+        self.track_turned(t, id, pos, vel, on_ground, interval, [0.0; 2], Exact::Never);
     }
 
-    /// Same tracking for an object rotated once and for all (armour stand, mannequin):
-    /// the full sync carries its rotation (`rot`: yaw, pitch).
+    /// Same tracking for an object rotated once and for all (armour stand, mannequin): the full
+    /// sync carries its rotation (`rot`: yaw, pitch); or for one stopped by blocks (`exact`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn track_turned(
         &self,
@@ -660,8 +878,24 @@ impl Server {
         on_ground: bool,
         interval: i32,
         rot: [f32; 2],
+        exact: Exact,
     ) {
         t.begin(pos, vel, on_ground);
+        if self.rides.carried(id) {
+            // Seated, its place is its vehicle's: only a turn is sent.
+            let (yaw, pitch) = (pack_degrees(rot[0]), pack_degrees(rot[1]));
+            if !std::mem::replace(&mut t.was_riding, true) {
+                (t.last_yaw, t.last_pitch) = (yaw, pitch);
+            } else if (t.tick % interval == 0 || t.needs_sync) && (yaw, pitch) != (t.last_yaw, t.last_pitch) {
+                (t.last_yaw, t.last_pitch) = (yaw, pitch);
+                let mv = Move { id, on_ground, delta: None, rot: Some((unpack(yaw), unpack(pitch))) };
+                let _ = self.send(Event::Entity(EntityEvent::Move(mv)));
+            }
+            t.rides_at(pos, vel);
+            t.tick += 1;
+            return;
+        }
+        t.was_riding = false;
         let tick = t.tick;
         if tick % interval == 0 || t.needs_sync {
             t.needs_sync = false;
@@ -669,7 +903,7 @@ impl Server {
             let d = [pos[0] - t.base[0], pos[1] - t.base[1], pos[2] - t.base[2]];
             let changed = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= f64::from(7.629_394_5e-6f32);
             let send_pos = changed || tick % 60 == 0;
-            let full = t.teleport_delay > 400 || t.was_on_ground != on_ground;
+            let full = t.teleport_delay > 400 || t.was_on_ground != on_ground || matches!(exact, Exact::Hit);
             let sync = |s: &Server| {
                 let p = PositionSync {
                     id,
@@ -687,7 +921,7 @@ impl Server {
                 t.base = pos;
             } else if send_pos {
                 let e = [enc(pos[0]) - enc(t.base[0]), enc(pos[1]) - enc(t.base[1]), enc(pos[2]) - enc(t.base[2])];
-                if e.iter().any(|v| !(-32768..=32767).contains(v)) {
+                if e.iter().any(|v| !(-32768..=32767).contains(v)) || exact.step_too_coarse(pos, e) {
                     sync(self);
                 } else {
                     let mv = Move {
@@ -717,7 +951,7 @@ impl Server {
     pub(crate) fn sync_position_now(&self, m: &mut Mob) {
         if m.track.paired() {
             m.track.base = m.pos();
-            self.to_audience(Audience::observers_of(&m.track), || self.sync_full(m));
+            self.to_audience(Audience::of(m.track.observers), || self.sync_full(m));
         }
     }
 

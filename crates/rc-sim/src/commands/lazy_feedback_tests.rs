@@ -143,6 +143,14 @@ fn drive(p: &mut Probe) -> (Vec<String>, u64) {
         let _ = p.take_events();
         log.push(format!("== operator, feedback {feedback}"));
         run_lines(p, &operator, &mut log, None);
+        // A tag no pass added yet: the first add succeeds, the same add again fails (the
+        // corpus's own adds already failed in this pass when the rule is off).
+        for _ in 0..2 {
+            let c = format!("tag @e[type=minecraft:pig] add fresh_{feedback}");
+            let r = p.s.perform(operator(p), &c);
+            log.push(format!("{c} -> {r:?}"));
+            log_events(p, &mut log);
+        }
         log.push(format!("== silent server function, feedback {feedback}"));
         let src = p.s.server_source();
         let r = p.s.perform(src, "function lf:work");
@@ -232,6 +240,14 @@ fn check_recipients(log: &[String], what: &str) {
     let quiet = section(log, "== operator, feedback false");
     assert!(!quiet.iter().any(|l| l.contains("commands.tag.add.success")), "{what}: feedback off");
     assert!(quiet.iter().any(|l| l.contains("commands.tag.add.failed")), "{what}: a failure is still told");
+    let fresh = "tag @e[type=minecraft:pig] add fresh_false ->";
+    let first = quiet.iter().position(|l| l.starts_with(fresh)).unwrap_or_else(|| panic!("{what}: no fresh tag"));
+    let second = first + 1 + quiet[first + 1..].iter().position(|l| l.starts_with(fresh)).expect("fresh tag again");
+    assert!(quiet[first].contains("-> (true,"), "{what}: the fresh tag was refused: {}", quiet[first]);
+    assert!(quiet[second].contains("-> (false,"), "{what}: the same tag added twice: {}", quiet[second]);
+    let told = |lines: &[&str], key: &str| lines.iter().any(|l| l.contains(key));
+    assert!(!told(&quiet[first + 1..second], "commands.tag.add.success"), "{what}: a success told without feedback");
+    assert!(told(&quiet[second + 1..], "commands.tag.add.failed"), "{what}: the failure of the same add is not told");
     let traced = section(log, "== trace, feedback false").iter().filter(|l| l.contains("[M] ")).count();
     assert!(traced > 20, "{what}: the trace takes the messages even without feedback ({traced})");
     let back = section(log, "== other dimension").join("\n");

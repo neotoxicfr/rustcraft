@@ -16,8 +16,9 @@ pub fn sections_may_hold<'a>(
     sections: impl Fn(i32, i32) -> Option<&'a [Section]>,
     pred: &dyn Fn(u32) -> bool,
 ) -> bool {
-    let bottom = (lo[1] - min_y).max(0);
-    let top = (hi[1] - min_y).min(height - 1);
+    // Saturating: a span may reach the bounds of `i32` (a wrapped height would skip loaded sections).
+    let bottom = lo[1].saturating_sub(min_y).max(0);
+    let top = hi[1].saturating_sub(min_y).min(height - 1);
     if bottom > top {
         return false;
     }
@@ -53,6 +54,30 @@ pub fn states_by_column<C: Copy>(
                     }
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A span past the world on either side, up to the bounds of `i32`, still sees the loaded
+    /// sections it crosses; a span wholly outside the height sees none.
+    #[test]
+    fn unbounded_spans_see_the_sections_they_cross() {
+        let column = [Section::empty(0, 0), Section::empty(7, 0)];
+        for min_y in [-64, 0, 64] {
+            let holds = |y0: i32, y1: i32| {
+                let sections = |cx, cz| (cx == 0 && cz == 0).then_some(&column[..]);
+                sections_may_hold([0, y0, 0], [0, y1, 0], min_y, 32, sections, &|s| s == 7)
+            };
+            assert!(holds(min_y, i32::MAX), "from the bottom of {min_y} up");
+            assert!(holds(i32::MIN, min_y + 16), "from below up to the second section of {min_y}");
+            assert!(holds(i32::MIN, i32::MAX));
+            assert!(!holds(i32::MIN, min_y + 15), "first section only");
+            assert!(!holds(min_y + 32, i32::MAX), "above the world");
+            assert!(!holds(i32::MAX, i32::MAX) && !holds(i32::MIN, i32::MIN), "far outside");
         }
     }
 }

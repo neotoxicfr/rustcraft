@@ -12,11 +12,18 @@ use rc_proto_v777::entity::{Meta, Particle};
 
 use crate::entities::{Entities, Entity};
 use crate::level_events::WorldRandom;
-use crate::particles::{Kind as PKind, Options as POptions};
+use crate::particles::{ItemLook, Kind as PKind, Options as POptions};
 use crate::sky_mesh::{table_cos, table_sin};
 
+mod boat_bubbles;
+mod crumbs;
 mod effect_particles;
 
+pub use crumbs::CountedUse;
+pub(crate) use crumbs::use_of_hand;
+#[cfg(test)]
+pub(crate) use crumbs::{learn_use, use_tick};
+pub(crate) use crumbs::{crumb, emits_crumbs};
 pub(crate) use effect_particles::{EFFECT_PARTICLE_LIST, effect_particle_list};
 
 /// Render options of a protocol particle (same conversion as `level_particles`).
@@ -34,6 +41,8 @@ thread_local! {
     /// Entities that touched the water at the previous tick (id; `LOCAL` for the player): old path
     /// of the splash check (`RUSTCRAFT_OPT_WET_FLAG_IN_ENTITY=0`).
     static WET: std::cell::RefCell<hashbrown::HashMap<i32, bool>> = std::cell::RefCell::new(Default::default());
+    /// Work list of the sprint particles of a tick (taken out and put back, capacity kept).
+    static SPRINT_BODIES: std::cell::Cell<Vec<SprintBody>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
 /// Key of the local player in `WET`.
@@ -98,6 +107,8 @@ impl crate::App {
         };
         let me = (self.player_id, self.player.pos, self.player.dimensions().1);
         let mut sounds: Vec<Sound> = Vec::new();
+        let mut boats: Vec<i32> = Vec::new();
+        let items = ItemLook::new(&self.renderer, &self.data, &self.component_ids);
         for (&id, e) in &ents.map {
             match e.kind.as_str() {
                 "slime" | "magma_cube" | "sulfur_cube" if e.extra[7] != 0.0 => {
@@ -130,7 +141,7 @@ impl crate::App {
                         sounds.push(Sound::At(flop, rc_audio::Category::Hostile, e.pos_o));
                     }
                 }
-                "area_effect_cloud" => cloud(ps, r, e),
+                "area_effect_cloud" => cloud(ps, r, e, &items),
                 "wither" => wither(ps, r, e),
                 "ominous_item_spawner" if game_time % 5 == 0 => ominous_spawner(ps, r, e),
                 // Powered furnace minecart: big smoke one time in four.
@@ -147,15 +158,23 @@ impl crate::App {
                         ps.spawn(PKind::FallingNectar, &POptions::default(), [x, e.pos[1] + half, z], [0.0; 3]);
                     }
                 }
-                "wolf" | "glow_squid" | "panda" => animal(e, &ents.dims, r, &mut |k, o, p, v| {
+                "wolf" | "glow_squid" => animal(e, &ents.dims, r, -1, &mut |k, o, p, v| {
                     ps.spawn(k, o, p, v);
                 }),
+                "panda" => {
+                    let eaten = e.equipment[0].as_ref().filter(|_| e.extra[8] != 0.0);
+                    let eaten = eaten.map_or(-1, |s| ps.item_sprites(s, &items));
+                    animal(e, &ents.dims, r, eaten, &mut |k, o, p, v| {
+                        ps.spawn(k, o, p, v);
+                    });
+                }
                 "dolphin" => dolphin_wake(e, r, &mut |p| {
                     ps.spawn(PKind::Dolphin, &POptions::default(), p, [0.0; 3]);
                 }),
                 "nautilus" | "zombie_nautilus" => nautilus_bubbles(e, r, &mut |p, v| {
                     ps.spawn(PKind::Bubble, &POptions::default(), p, v);
                 }),
+                k if e.facts.vehicle_like && !k.ends_with("minecart") => boats.push(id),
                 _ => {}
             }
         }
@@ -175,6 +194,7 @@ impl crate::App {
             self.play_fx_sounds(&fx_sounds);
         }
         self.water_splashes();
+        self.boat_bubble_splashes(&boats);
     }
 
     /// Plays client effect sounds (hostile category); a sound that follows its entity is handed
@@ -784,7 +804,7 @@ fn iron_golem_throws_dust(velocity: [f64; 3], one_in_five: impl FnOnce() -> bool
 /// The remote entities that throw a sprint particle this tick (`runs`: the world is not frozen;
 /// a frozen world still ticks the players and what carries one, like the game's entity tick).
 /// `is_spectator` and `fluids` (water, lava contact of a box of the given width and height) are
-/// asked only of the entities that need them.
+/// asked only of the entities that need them. They replace the contents of `bodies`.
 fn remote_sprint_bodies(
     ents: &Entities,
     local_id: i32,
@@ -792,12 +812,13 @@ fn remote_sprint_bodies(
     is_spectator: impl Fn(&Entity) -> bool,
     fluids: impl Fn(&Entity, f64, f64) -> (bool, bool),
     r: &mut WorldRandom,
-) -> Vec<SprintBody> {
+    bodies: &mut Vec<SprintBody>,
+) {
     let size_of = |e: &Entity| {
         let size = e.size(&ents.dims);
         (f64::from(size.w), f64::from(size.h))
     };
-    let mut bodies = Vec::new();
+    bodies.clear();
     for e in ents.map.values() {
         if e.id == local_id || !(runs || crate::ticking::carries_player(ents, e, 0)) {
             continue;
@@ -817,7 +838,6 @@ fn remote_sprint_bodies(
             bodies.push(SprintBody { pos: e.pos, vel: e.velocity, width, height, support });
         }
     }
-    bodies
 }
 
 impl crate::App {
@@ -841,13 +861,15 @@ impl crate::App {
             (water, !water && touches_fluid(&w, e.pos, width, height, rc_physics::Fluid::Lava))
         };
         let r = &mut self.world_random;
-        let mut bodies = remote_sprint_bodies(&self.entities, self.player_id, runs, is_spectator, fluids, r);
+        let mut bodies = SPRINT_BODIES.take();
+        remote_sprint_bodies(&self.entities, self.player_id, runs, is_spectator, fluids, r, &mut bodies);
         if let Some(me) = self.local_sprint_body() {
             bodies.push(me);
         }
         for body in &bodies {
             self.spawn_sprint_particle(body);
         }
+        SPRINT_BODIES.set(bodies);
     }
 
     /// The local player's sprint particle body, if it throws one this tick.
@@ -875,7 +897,12 @@ fn local_sprint_state(p: &rc_physics::Player, spectator: bool, alive: bool) -> S
     }
 }
 
-fn cloud(ps: &mut crate::particles::Particles, r: &mut crate::level_events::WorldRandom, e: &crate::entities::Entity) {
+fn cloud(
+    ps: &mut crate::particles::Particles,
+    r: &mut crate::level_events::WorldRandom,
+    e: &crate::entities::Entity,
+    items: &ItemLook<'_>,
+) {
     let waiting = e.meta_bool(9);
     let radius = match e.meta.get(&8) {
         Some(Meta::Float(v)) => *v,
@@ -888,7 +915,10 @@ fn cloud(ps: &mut crate::particles::Particles, r: &mut crate::level_events::Worl
     let default = POptions { argb: 0xffff_ffff, force: true, ..POptions::default() };
     let (kind, own) = match e.meta.get(&10) {
         Some(Meta::Particle(p)) => match ps.kind_of(p.kind) {
-            Some(k) => (k, options(p, true)),
+            Some(k) => {
+                let shards = p.item.as_ref().map_or(-1, |s| ps.item_sprites(s, items));
+                (k, POptions { item: shards, ..options(p, true) })
+            }
             None => return,
         },
         _ => (PKind::EntityEffect, default),
@@ -969,10 +999,12 @@ fn wither(ps: &mut crate::particles::Particles, r: &mut crate::level_events::Wor
 
 /// Tick particles of the wolf, glow squid and panda, emitted through `emit` (kind,
 /// options, position, velocity) after the client tick of the families (`entity_render`).
+/// `eaten`: shards of what the panda eats ([`crate::particles::Particles::item_sprites`]).
 fn animal(
     e: &crate::entities::Entity,
     dims: &[[f32; 4]],
     r: &mut crate::level_events::WorldRandom,
+    eaten: i32,
     emit: &mut impl FnMut(PKind, &POptions, [f64; 3], [f64; 3]),
 ) {
     let s = e.size(dims);
@@ -1015,10 +1047,10 @@ fn animal(
                 let p = [e.pos[0] - d * f64::from(a.sin()), eye - f64::from(0.1f32), e.pos[2] + d * f64::from(a.cos())];
                 emit(PKind::Sneeze, &o, p, [e.velocity[0], 0.0, e.velocity[2]]);
             }
-            let Some(item) = e.equipment[0].as_ref().map(|s| s.item).filter(|_| e.extra[8] != 0.0) else {
+            if e.equipment[0].is_none() || e.extra[8] == 0.0 {
                 return;
-            };
-            let o = POptions { item, ..o };
+            }
+            let o = POptions { item: eaten, ..o };
             let rd = |r: &mut crate::level_events::WorldRandom| f64::from(r.f());
             for _ in 0..6 {
                 let v = [(rd(r) - 0.5) * 0.1, rd(r) * 0.1 + 0.1, (rd(r) - 0.5) * 0.1];
@@ -1377,8 +1409,11 @@ mod creature_tests {
         let mut r = WorldRandom::default();
         let mut dusty = |runs: bool| {
             let (mut from, mut golem_ticks) = (std::collections::BTreeSet::new(), 0);
+            let mut bodies = Vec::new();
             for _ in 0..200 {
-                let bodies = remote_sprint_bodies(&ents, LOCAL, runs, |_| false, |_, _, _| (false, false), &mut r);
+                // The same list every tick: each call replaces its contents.
+                remote_sprint_bodies(&ents, LOCAL, runs, |_| false, |_, _, _| (false, false), &mut r, &mut bodies);
+                assert!(bodies.len() <= 6, "the list of the previous tick was kept: {}", bodies.len());
                 golem_ticks += bodies.iter().filter(|b| b.pos[0] == 1.0).count();
                 from.extend(bodies.iter().map(|b| b.pos[0] as i32));
             }
@@ -1908,7 +1943,7 @@ mod tests {
     /// Tick particles emitted for entity 7 (kind, position, velocity).
     fn emitted(all: &Entities, r: &mut crate::level_events::WorldRandom) -> Vec<(PKind, [f64; 3], [f64; 3])> {
         let mut out = Vec::new();
-        super::animal(&all.map[&7], &all.dims, r, &mut |k, _, p, v| out.push((k, p, v)));
+        super::animal(&all.map[&7], &all.dims, r, -1, &mut |k, _, p, v| out.push((k, p, v)));
         out
     }
 

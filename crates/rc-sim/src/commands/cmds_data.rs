@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use rc_client::Event;
+use rc_commands::reader::Reader;
 use rc_data::java_math::{floor_to_i32, floor_to_i64};
 use rc_proto::nbt::Nbt;
 use rc_text::Component;
@@ -13,7 +14,7 @@ use rc_text::Component;
 use super::cmds_s9b::Holder;
 use super::ents::E;
 use super::src::{Fail, Src};
-use super::{Parsed, R, Seg, args, snbt};
+use super::{Parsed, R, Seg, args, snbt, text};
 use crate::server::Server;
 use crate::tr;
 
@@ -108,9 +109,9 @@ fn parse_path(s: &str) -> ParsedPath<'_> {
                 None
             }
             '"' | '\'' => {
-                let mut p = snbt::P { s: &c, i };
-                let name = p.quoted().unwrap_or_default();
-                i = p.i;
+                let mut r = Reader::new(&c, i);
+                let name = r.read_quoted().unwrap_or_default();
+                i = r.cursor;
                 Some(named(&c, &mut i, name))
             }
             _ => {
@@ -305,6 +306,24 @@ fn coll_clear(v: &mut Nbt) {
 
 fn eq(a: &Nbt, b: &Nbt) -> bool {
     crate::items::nbt_eq(a, b)
+}
+
+/// Levels a value written by `data` may hold, itself included.
+const MAX_LEVELS: usize = 512;
+
+/// Is `v`, written at level `depth`, too nested to be kept? Compounds and lists go one level
+/// down; a number, a string or a typed array counts as the level it stands at.
+fn too_deep(v: &Nbt, depth: usize) -> bool {
+    depth >= MAX_LEVELS
+        || match v {
+            Nbt::Compound(f) => f.iter().any(|(_, x)| too_deep(x, depth + 1)),
+            Nbt::List(l) => l.iter().any(|x| too_deep(x, depth + 1)),
+            _ => false,
+        }
+}
+
+fn check_depth(v: &Nbt, depth: usize) -> Result<(), Fail> {
+    if too_deep(v, depth) { Err(Fail(tr!("arguments.nbtpath.too_deep"))) } else { Ok(()) }
 }
 
 // --- Reading ---
@@ -502,7 +521,9 @@ fn walk(
 
 /// Traversal creating the parents (`nodes[..n-1]`), `nothing_found` error if a level is
 /// empty; `last`: `Some(default)` to also get or create the last node and apply `leaf`
-/// to the tags it designates, `None` to apply `leaf` to the parents.
+/// to the tags it designates, `None` to apply `leaf` to the parents. The game creates every
+/// missing tag before it uses the first one: after an error of `leaf`, the traversal goes on
+/// creating, without calling it again.
 fn walk_created(
     root: &mut Nbt,
     p: &ParsedPath<'_>,
@@ -514,12 +535,24 @@ fn walk_created(
         return Err(Fail(tr!("arguments.nbtpath.node.invalid")));
     }
     let mut counts = vec![0usize; if last.is_some() { n } else { n - 1 }];
-    let r = walk(root, &p.nodes, 0, Some(last), &mut counts, leaf);
+    let mut failed = None;
+    let changed = walk(root, &p.nodes, 0, Some(last), &mut counts, &mut |t| {
+        if failed.is_none() {
+            match leaf(t) {
+                Ok(changed) => return Ok(changed),
+                Err(e) => failed = Some(e),
+            }
+        }
+        Ok(0)
+    });
     // An empty parent level (the last node excepted): nothing reached the leaf.
     if let Some(d) = counts[..n - 1].iter().position(|&c| c == 0) {
         return Err(p.not_found(d));
     }
-    r
+    match failed {
+        Some(e) => Err(e),
+        None => changed,
+    }
 }
 
 /// The last node sets its value in `parent`; number of values changed.
@@ -604,6 +637,8 @@ fn set_tag(last: &Node, parent: &mut Nbt, value: &Nbt) -> usize {
 pub fn path_set(root: &mut Nbt, path: &str, value: Nbt) -> Result<usize, Fail> {
     let p = parse_path(path);
     let Some((last, _)) = p.nodes.last().cloned() else { return Err(Fail(tr!("arguments.nbtpath.node.invalid"))) };
+    // Counted from the length of the path, and before anything is created.
+    check_depth(&value, p.nodes.len())?;
     walk_created(root, &p, None, &mut |parent| Ok(set_tag(&last, parent, &value)))
 }
 
@@ -656,6 +691,7 @@ pub fn path_remove(root: &mut Nbt, path: &str) -> usize {
 /// end); number of collections modified.
 fn path_insert(root: &mut Nbt, path: &str, index: i32, values: &[Nbt]) -> Result<usize, Fail> {
     let p = parse_path(path);
+    values.iter().try_for_each(|v| check_depth(v, p.nodes.len()))?;
     walk_created(root, &p, Some(&Nbt::List(Vec::new())), &mut |t| {
         let Some(len) = coll_len(t) else {
             return Err(Fail(tr!("commands.data.modify.expected_list", snbt::to_snbt(t))));
@@ -686,32 +722,41 @@ pub(crate) fn path_each_created(root: &mut Nbt, path: &str, default: &Nbt, f: &m
     });
 }
 
-/// `merge` of the sub-path: each target (obtained or created as a compound) receives the sources.
-/// `merge_changed`: a single source tells its change from the merged leaves (`merge_all`).
-fn path_merge(root: &mut Nbt, path: &str, values: &[Nbt], merge_changed: bool) -> Result<usize, Fail> {
+/// `merge` of the sub-path: each target (obtained or created as a compound) receives the sources,
+/// merged together first (a later source fills a compound that an earlier one replaced, without
+/// emptying the target's). `leafwise`: the change is read from the merged leaves
+/// (`merge_if_changes`), otherwise from a copy compared whole.
+fn path_merge(root: &mut Nbt, path: &str, values: &[Nbt], leafwise: bool) -> Result<usize, Fail> {
+    for v in values {
+        check_depth(v, 0)?;
+        if !matches!(v, Nbt::Compound(_)) {
+            return Err(Fail(tr!("commands.data.modify.expected_object", snbt::to_snbt(v))));
+        }
+    }
+    let combined;
+    let source = match values {
+        [one] => one,
+        _ => {
+            let mut all = Nbt::Compound(Vec::new());
+            values.iter().for_each(|v| merge(&mut all, v));
+            combined = all;
+            &combined
+        }
+    };
     let p = parse_path(path);
     walk_created(root, &p, Some(&Nbt::Compound(Vec::new())), &mut |t| {
         if !matches!(t, Nbt::Compound(_)) {
             return Err(Fail(tr!("commands.data.modify.expected_object", snbt::to_snbt(t))));
         }
-        Ok(usize::from(merge_all(t, values, merge_changed)))
+        let changed = if leafwise {
+            merge_if_changes(t, source)
+        } else {
+            let before = t.clone();
+            merge(t, source);
+            !eq(&before, t)
+        };
+        Ok(usize::from(changed))
     })
-}
-
-/// Merges `values` into `t` in turn; true if `t` changed. One value (the usual case) is tested
-/// leaf by leaf before the merge when `leafwise`, which spares the copy of `t` and the whole
-/// comparison; several values may undo each other, so they keep the copy.
-fn merge_all(t: &mut Nbt, values: &[Nbt], leafwise: bool) -> bool {
-    if let [one] = values
-        && leafwise
-    {
-        return merge_if_changes(t, one);
-    }
-    let before = t.clone();
-    for v in values {
-        merge(t, v);
-    }
-    !eq(&before, t)
 }
 
 /// Recursive merge of compounds.
@@ -749,16 +794,33 @@ pub fn merge_if_changes(base: &mut Nbt, add: &Nbt) -> bool {
     changes
 }
 
-/// Typed numeric value (`execute store … byte|short|int|long|float|double`).
+/// Typed numeric value (`execute store … byte|short|int|long|float|double`). Narrowed like the
+/// game's cast: a real goes to a saturated 32-bit integer first (NaN gives 0), then a byte or a
+/// short keeps its low bits (5e9 as a short is -1, not the low bits of 5e9).
 pub fn numeric(kind: &str, v: f64) -> Nbt {
     match kind {
-        "byte" => Nbt::Byte(v as i64 as i8),
-        "short" => Nbt::Short(v as i64 as i16),
+        "byte" => Nbt::Byte(v as i32 as i8),
+        "short" => Nbt::Short(v as i32 as i16),
         "long" => Nbt::Long(v as i64),
         "float" => Nbt::Float(v as f32),
         "double" => Nbt::Double(v),
-        _ => Nbt::Int(v as i64 as i32),
+        _ => Nbt::Int(v as i32),
     }
+}
+
+/// `data modify … string <source> [start] [end]`: the part of `t` between the bounds, counted in
+/// UTF-16 units like the game's strings (a negative bound counts from the end). A bound that cuts
+/// a surrogate pair leaves its half as U+FFFD (one unit, like the lone half the game keeps).
+/// `Err((start, end))`: the absolute bounds, out of range.
+fn utf16_substring(t: &str, start: Option<i32>, end: Option<i32>) -> Result<String, (i32, i32)> {
+    let units: Vec<u16> = t.encode_utf16().collect();
+    let len = units.len() as i32;
+    let off = |i: i32| if i >= 0 { i } else { len + i };
+    let (a, b) = (start.map_or(0, off), end.map_or(len, off));
+    if a < 0 || b > len || a > b {
+        return Err((a, b));
+    }
+    Ok(String::from_utf16_lossy(&units[a as usize..b as usize]))
 }
 
 // ---------- Storage ----------
@@ -769,7 +831,8 @@ pub fn read_storage(world: &Path) -> BTreeMap<String, Nbt> {
     let Ok(rd) = std::fs::read_dir(world.join("data")) else { return out };
     for e in rd.flatten() {
         let ns = e.file_name().to_string_lossy().into_owned();
-        let Ok(root) = crate::nbtio::read_dat(&e.path().join("command_storage.dat")) else { continue };
+        let path = e.path().join("command_storage.dat");
+        let Some(root) = crate::saved_data::read(&path, rc_datafix::SavedData::CommandStorage) else { continue };
         if let Some(Nbt::Compound(f)) = root.get("data").and_then(|d| d.get("contents")) {
             for (k, v) in f {
                 out.insert(format!("{ns}:{k}"), v.clone());
@@ -849,6 +912,8 @@ impl Server {
                 crate::nbtio::set(&mut n, k, v.clone());
             }
         }
+        crate::loot::be::settle_read(&mut n);
+        self.resolve_sign(p, &mut n);
         if let Some(be) = self.be_get_mut(p) {
             *be = n;
         }
@@ -918,11 +983,13 @@ impl Server {
     }
 
     /// `data_of_block` read in place when it is the stored block entity itself: no live furnace
-    /// or brewing stand to write in, no `keepPacked` to drop.
+    /// or brewing stand to write in, no field of a sign to add, no `keepPacked` to drop.
     pub(crate) fn block_data_view(&self, p: [i32; 3]) -> Option<Cow<'_, Nbt>> {
         let be = self.be_get(p)?;
-        let rewritten =
-            be.get("keepPacked").is_some() || self.life.furnaces.contains_key(&p) || self.life.brewers.contains_key(&p);
+        let rewritten = be.get("keepPacked").is_some()
+            || self.life.furnaces.contains_key(&p)
+            || self.life.brewers.contains_key(&p)
+            || crate::solo_packets::sign_lacks_fields(be);
         if rewritten { self.data_of_block(p).map(Cow::Owned) } else { Some(Cow::Borrowed(be)) }
     }
 
@@ -987,6 +1054,7 @@ impl Server {
 
     /// `data merge`: a merge that changes nothing fails.
     fn data_merge(&mut self, acc: &Acc, add: &Nbt) -> Result<(), Fail> {
+        check_depth(add, 0)?;
         if !self.cmd.paths.merge_changed {
             // Former path: a merged copy compared whole with the data.
             let old = self.acc_get(acc);
@@ -1200,7 +1268,6 @@ impl Server {
             let name = self.data.block_of(*st).map_or("minecraft:air", |b| b.name.as_str());
             (name, crate::loot::BlockProps::of_state(&self.data, *st))
         });
-        let this_type = s.entity.map(|e| self.ent_type(e));
         let (tags, data) = (&self.block_tags, &self.data);
         let tag_fn = |tag: &str, name: &str| {
             let b = data.block_id(name).unwrap_or(u32::MAX);
@@ -1209,7 +1276,7 @@ impl Server {
         let mut rng = self.life.rng;
         let value = {
             use crate::progress::pred::{Ctx as PCtx, Who};
-            let world = self.loot_world(PCtx {
+            let world = self.loot_world_with_entities(PCtx {
                 this: s.entity.map(Who::E),
                 origin: Some(s.pos),
                 target: target.map(Who::E),
@@ -1220,7 +1287,6 @@ impl Server {
             let ctx = crate::loot::Ctx {
                 block,
                 block_entity: state.as_ref().and_then(|(_, be)| be.as_ref()),
-                this_type,
                 world: Some(&world),
                 ..Default::default()
             };
@@ -1239,11 +1305,10 @@ impl Server {
         let w: Vec<&str> = seg.path.iter().map(String::as_str).collect();
         let op = w.get(1).copied().unwrap_or("");
         let kind = w.get(2).copied().unwrap_or("");
-        let target_arg = match kind {
-            "block" => "target",
-            _ => "target",
-        };
-        let acc = self.acc_of(s, p, seg, kind, target_arg)?;
+        if op == "modify" {
+            return self.data_modify(s, p, seg, kind, &w);
+        }
+        let acc = self.acc_of(s, p, seg, kind, "target")?;
         match op {
             "get" => self.data_get(s, p, seg, &acc),
             "merge" => {
@@ -1259,7 +1324,6 @@ impl Server {
                 self.ok_with(s, |sv| sv.acc_modified(&acc));
                 Ok(n as i32)
             }
-            "modify" => self.data_modify(s, p, seg, &acc, &w),
             _ => Err(Fail(tr!("command.unknown.command"))),
         }
     }
@@ -1295,7 +1359,7 @@ impl Server {
     }
 
     fn acc_scaled_get(&self, a: &Acc, path: String, scale: f64, r: i32) -> Component {
-        let sc = format!("{scale:.2}");
+        let sc = text::f2(scale);
         match a {
             Acc::Block(b) => tr!("commands.data.block.get", path, b[0], b[1], b[2], sc, r),
             Acc::Entity(e) | Acc::OtherPlayer(e, _) => tr!("commands.data.entity.get", path, self.ent_display(*e), sc, r),
@@ -1303,7 +1367,9 @@ impl Server {
         }
     }
 
-    fn data_modify(&mut self, s: &Src, p: &Parsed, seg: &Seg, acc: &Acc, w: &[&str]) -> R {
+    /// `data modify`: the source is read whole (its own target, its path, the text cut from it, the
+    /// draw of a number) before the target of kind `kind` is looked up, so its errors come first.
+    fn data_modify(&mut self, s: &Src, p: &Parsed, seg: &Seg, kind: &str, w: &[&str]) -> R {
         // Path: data modify <kind> <target> <targetPath> <op> [<index>] <source…>
         let opi = w.iter().position(|x| matches!(*x, "set" | "merge" | "append" | "prepend" | "insert")).unwrap_or(0);
         let op = w.get(opi).copied().unwrap_or("set");
@@ -1339,14 +1405,9 @@ impl Server {
                             }
                             n => snbt::to_snbt(n),
                         };
-                        let chars: Vec<char> = t.chars().collect();
-                        let len = chars.len() as i32;
-                        let off = |i: i32| if i >= 0 { i } else { len + i };
-                        let (a, b) = (start.map_or(0, off), end.map_or(len, off));
-                        if a < 0 || b > len || a > b {
-                            return Err(Fail(tr!("commands.data.modify.invalid_substring", a, b)));
-                        }
-                        out.push(Nbt::String(chars[a as usize..b as usize].iter().collect()));
+                        let part = utf16_substring(&t, start, end)
+                            .map_err(|(a, b)| Fail(tr!("commands.data.modify.invalid_substring", a, b)))?;
+                        out.push(Nbt::String(part));
                     }
                     vals = out;
                 }
@@ -1360,15 +1421,11 @@ impl Server {
             }
             _ => return Err(Fail(tr!("command.failed"))),
         };
-        if op == "merge"
-            && let Some(v) = values.iter().find(|v| !matches!(v, Nbt::Compound(_)))
-        {
-            return Err(Fail(tr!("commands.data.modify.expected_object", snbt::to_snbt(v))));
-        }
+        let acc = self.acc_of(s, p, seg, kind, "target")?;
         let path = p.arg(seg, "targetPath").unwrap_or_default();
         let index: i32 = p.arg(seg, "index").and_then(|v| v.parse().ok()).unwrap_or(0);
         let merge_changed = self.cmd.paths.merge_changed;
-        let n = self.data_edit(acc, |data| match op {
+        let n = self.data_edit(&acc, |data| match op {
             "set" => match values.last().cloned() {
                 Some(last) => path_set(data, &path, last),
                 None => Ok(0),
@@ -1378,7 +1435,7 @@ impl Server {
             "prepend" => path_insert(data, &path, 0, &values),
             _ => path_insert(data, &path, index, &values),
         })?;
-        self.ok_with(s, |sv| sv.acc_modified(acc));
+        self.ok_with(s, |sv| sv.acc_modified(&acc));
         Ok(n as i32)
     }
 }
@@ -1447,7 +1504,9 @@ fn provider_direct_ok(v: &serde_json::Value, float: bool, exists: &dyn Fn(&str, 
             }),
             _ => false,
         },
-        "environment_attribute" => string("attribute"),
+        "environment_attribute" if float => {
+            o.get("attribute").and_then(Value::as_str).is_some_and(crate::env_attr::is_number)
+        }
         "enchantment_level" if float => present("amount"),
         "storage" => string("storage") && string("path") && opt("fallback", float),
         "score" if !float => present("target") && string("score") && opt("fallback", false),
@@ -1552,6 +1611,37 @@ mod tests {
 
     fn msg(f: Fail) -> String {
         format!("{:?}", f.0)
+    }
+
+    /// `execute store … byte|short|int` of a real beyond the 32-bit range: saturated to the int
+    /// range first, then narrowed, like the game. Before: the low bits of the 64-bit value
+    /// (5e9 stored as 705032704; 3e9 as a byte, 0 instead of -1).
+    #[test]
+    fn stored_reals_saturate_to_int_before_narrowing() {
+        assert_eq!(numeric("int", 5e9), Nbt::Int(i32::MAX));
+        assert_eq!(numeric("int", -5e9), Nbt::Int(i32::MIN));
+        assert_eq!(numeric("int", f64::NAN), Nbt::Int(0));
+        assert_eq!(numeric("short", 5e9), Nbt::Short(-1));
+        assert_eq!(numeric("byte", 3e9), Nbt::Byte(-1));
+        assert_eq!(numeric("byte", -3e9), Nbt::Byte(0));
+        assert_eq!(numeric("short", 70000.7), Nbt::Short(4464));
+        assert_eq!(numeric("long", 5e9), Nbt::Long(5_000_000_000));
+    }
+
+    /// `data modify … string` bounds count UTF-16 units, like the game's strings: an emoji counts
+    /// two. Before: counted in characters ("a😀b" had 3, `end=4` was refused, `end=2` took the
+    /// whole emoji).
+    #[test]
+    fn substring_bounds_count_utf16_units() {
+        let t = "a😀b";
+        assert_eq!(utf16_substring(t, Some(0), Some(4)).as_deref(), Ok("a😀b"));
+        assert_eq!(utf16_substring(t, Some(1), Some(3)).as_deref(), Ok("😀"));
+        assert_eq!(utf16_substring(t, Some(-1), None).as_deref(), Ok("b"));
+        // A cut pair: its half stays as one replacement unit.
+        assert_eq!(utf16_substring(t, Some(0), Some(2)).as_deref(), Ok("a\u{FFFD}"));
+        assert_eq!(utf16_substring(t, Some(0), Some(5)), Err((0, 5)));
+        assert_eq!(utf16_substring(t, Some(3), Some(2)), Err((3, 2)));
+        assert_eq!(utf16_substring(t, Some(-5), None), Err((-1, 4)));
     }
 
     /// Index and "all" on typed arrays (read, set, remove, insert).

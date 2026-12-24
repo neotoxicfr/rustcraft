@@ -1,0 +1,42 @@
+{
+    DataVersion: 4071,
+    Entities: [
+        {
+            id: "minecraft:zombie",
+            ArmorItems: [
+                {},
+                {},
+                {},
+                {
+                    id: "minecraft:iron_helmet",
+                    count: 1,
+                    components: {"minecraft:custom_model_data": 3}
+                }
+            ],
+            HandItems: [{id: "minecraft:bow", count: 1}, {}]
+        },
+        {id: "minecraft:skeleton", ArmorItems: [{}, {}, {}, {}], HandItems: [{}, {}]},
+        {id: "minecraft:wolf", body_armor_item: {id: "minecraft:wolf_armor", count: 1}},
+        {
+            id: "minecraft:armor_stand",
+            ArmorItems: [
+                {id: "minecraft:air", count: 0},
+                "iron_leggings",
+                {id: 5, count: 1},
+                {count: 1},
+                {id: "minecraft:stone", count: 1}
+            ],
+            HandItems: [{id: "minecraft:stick", count: 1}],
+            equipment: {feet: {id: "minecraft:dirt", count: 1}}
+        },
+        {id: "minecraft:wolf", body_armor_item: {}, saddle: {count: 1}},
+        {
+            id: "minecraft:pig",
+            ArmorItems: 5,
+            HandItems: [{id: "minecraft:stick", count: 1}, 7],
+            body_armor_item: "stone",
+            saddle: 3
+        },
+        {id: "minecraft:cow", ArmorItems: [], equipment: {feet: {id: "dirt", count: 1}}}
+    ]
+}

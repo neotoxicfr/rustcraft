@@ -337,7 +337,9 @@ fn main() {
     for n in 7..=259 {
         let m = u64::MAX / n as u64 + 1;
         let edge = [i32::MIN, i32::MIN + 1, -(1 << 22) - 1, -(1 << 22), (1 << 22) - 1, 1 << 22, i32::MAX];
-        for x in (-70_000..70_000).chain(edge).chain((0..2000).map(|i| i * 2_147_483 - 1_073_741_000)) {
+        // Spread over every i32: the products wrap past the first thousand.
+        let spread = (0..2000i32).map(|i| i.wrapping_mul(2_147_483).wrapping_sub(1_073_741_000));
+        for x in (-70_000..70_000).chain(edge).chain(spread) {
             assert_eq!(fastmod(x, n, m), x.rem_euclid(n) as usize, "x {x} n {n}");
         }
     }

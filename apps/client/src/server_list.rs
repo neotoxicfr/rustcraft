@@ -21,7 +21,19 @@ use crate::widgets::{self, Entry, Event, Kind, List, Panel, TextField, Widget, c
 /// Simultaneous query threads at most.
 const PING_THREADS: usize = 5;
 /// Time the game gives a status query.
+#[cfg_attr(test, expect(dead_code, reason = "the tests give the screen's queries their anti-hang guard"))]
 const PING_TIMEOUT: Duration = Duration::from_secs(5);
+/// Time the screen gives its status queries: the game's; in the tests, the anti-hang guard, so
+/// that a loaded machine holding up a thread cannot fail a query to a server of the machine.
+#[cfg(not(test))]
+const SCREEN_PING_TIMEOUT: Duration = PING_TIMEOUT;
+#[cfg(test)]
+const SCREEN_PING_TIMEOUT: Duration = tests::GUARD;
+
+mod narration;
+#[cfg(test)]
+pub(crate) use narration::tests_support;
+
 const ROW_H: i32 = 36;
 const ROW_W: i32 = 305;
 const GRAY: u32 = 0xff80_8080;
@@ -109,7 +121,7 @@ fn start_status_threads(timeout: Duration) -> Sender<PingJob> {
 }
 
 /// Queue of the session's status threads, started by the first query of the session.
-static SESSION_STATUS_QUEUE: LazyLock<Sender<PingJob>> = LazyLock::new(|| start_status_threads(PING_TIMEOUT));
+static SESSION_STATUS_QUEUE: LazyLock<Sender<PingJob>> = LazyLock::new(|| start_status_threads(SCREEN_PING_TIMEOUT));
 
 /// Threads that answer the queries of a screen.
 enum StatusThreads {
@@ -131,8 +143,11 @@ struct Pinger {
 
 impl Pinger {
     fn start(session_threads: bool) -> Pinger {
-        let threads =
-            if session_threads { StatusThreads::Session } else { StatusThreads::Own(start_status_threads(PING_TIMEOUT)) };
+        let threads = if session_threads {
+            StatusThreads::Session
+        } else {
+            StatusThreads::Own(start_status_threads(SCREEN_PING_TIMEOUT))
+        };
         Pinger::on(threads)
     }
 
@@ -245,6 +260,9 @@ impl Drop for Lan {
 enum Ping {
     Initial,
     Pinging,
+    /// Status received, then no pong: like the game, the row shows the status and stays in
+    /// progress (neither compatible nor incompatible, no players tooltip).
+    NoPong(Box<Status>),
     Done(Box<Status>),
     /// Unreachable: key of the message shown in place of the MOTD.
     Failed(&'static str),
@@ -318,14 +336,15 @@ impl Row {
                     self.icon_known_valid = false;
                     new_icon = true;
                 }
-                Ping::Done(Box::new(Status {
+                let status = Box::new(Status {
                     motd: status::json_component(&reply.description).unwrap_or_else(|| Component::text("")),
                     players: reply.players.as_ref().map(|players| (players.online, players.max)),
                     sample: reply.players.as_ref().map_or_else(Vec::new, sample_lines),
                     version: reply.version.map_or_else(String::new, |version| version.name),
                     compatible: pinged.compatible,
-                    latency: pinged.latency_ms,
-                }))
+                    latency: pinged.latency_ms.unwrap_or(0),
+                });
+                if pinged.latency_ms.is_some() { Ping::Done(status) } else { Ping::NoPong(status) }
             }
             Ok(PingOutcome::Legacy(legacy)) => Ping::Done(Box::new(Status {
                 motd: Component::text(legacy.motd),
@@ -390,6 +409,10 @@ pub struct Multiplayer {
     /// Content written into each icon slot (PNG), to rewrite only on change.
     slots: Vec<Option<Vec<u8>>>,
     title: Vec<StyledChar>,
+    /// LAN worlds just found (address), to be said once their rows are placed.
+    found: Vec<String>,
+    /// Number of this opening of the screen ("Refresh" opens it again).
+    pub(crate) opening: u32,
 }
 
 impl Multiplayer {
@@ -418,6 +441,8 @@ impl Multiplayer {
             next_id: 1,
             slots: vec![None; rc_assets::gui::SERVER_ICON_SLOTS],
             title: Vec::new(),
+            found: Vec::new(),
+            opening: narration::next_opening(),
         }
     }
 
@@ -574,6 +599,7 @@ impl Multiplayer {
                 match self.lan_worlds.iter_mut().find(|w| w.1 == addr) {
                     Some(w) => w.0 = motd,
                     None => {
+                        self.found.push(addr.clone());
                         self.lan_worlds.push((motd, addr));
                         grew = true;
                     }
@@ -592,7 +618,7 @@ impl Multiplayer {
             return Some(Out::Join(self.rows[i].entry.clone()));
         }
         let (motd, addr) = self.lan_worlds.get(i.checked_sub(n + 1)?)?;
-        Some(Out::Join(ServerEntry::new(motd.clone(), addr.clone())))
+        Some(Out::Join(ServerEntry { lan: true, ..ServerEntry::new(motd.clone(), addr.clone()) }))
     }
 
     /// Swaps row `i` with its neighbor (`dir` = ±1) and saves; the selection follows.
@@ -822,6 +848,7 @@ fn draw_hover_icons(gui: &mut Gui, (x, y): (i32, i32), i: usize, last: bool, mou
     let right = (16..32).contains(&rx) && (0..32).contains(&ry);
     let join = if right { "server_list/join_highlighted" } else { "server_list/join" };
     gui.sprite(join, xf, yf, 32.0, 32.0, 0xffff_ffff);
+    widgets::button_cursor(right || left && (top && i > 0 || bottom && !last), true);
     if i > 0 {
         let s = if left && top { "server_list/move_up_highlighted" } else { "server_list/move_up" };
         gui.sprite(s, xf, yf, 32.0, 32.0, 0xffff_ffff);
@@ -1007,7 +1034,7 @@ struct RowTexts {
 impl RowTexts {
     fn new(m: &dyn rc_text::Metrics, lang: &rc_text::Lang, name: &str, ping: &Ping, content_width: i32) -> RowTexts {
         let motd = match ping {
-            Ping::Done(status) => styled(&status.motd, lang),
+            Ping::Done(status) | Ping::NoPong(status) => styled(&status.motd, lang),
             Ping::Failed(key) => styled(&colored(&tr(lang, key, &[]), 0xff_0000), lang),
             Ping::Initial | Ping::Pinging => Vec::new(),
         };
@@ -1015,7 +1042,7 @@ impl RowTexts {
         motd_lines.truncate(2);
         let status = match ping {
             Ping::Done(status) if !status.compatible => styled(&colored(&status.version, 0xff_5555), lang),
-            Ping::Done(status) => player_count(status.players, lang),
+            Ping::Done(status) | Ping::NoPong(status) => player_count(status.players, lang),
             Ping::Initial | Ping::Pinging | Ping::Failed(_) => Vec::new(),
         };
         let status_width = rc_text::width(m, &status);
@@ -1047,7 +1074,7 @@ const PING_SPRITES: [&str; 5] =
 /// the row's rank, then the signal bars of the latency, or the unreachable or incompatible picture.
 fn status_sprite(ping: &Ping, index: usize, ms: u64) -> &'static str {
     match ping {
-        Ping::Initial | Ping::Pinging => {
+        Ping::Initial | Ping::Pinging | Ping::NoPong(_) => {
             let mut step = ((ms / 100) as usize + 2 * index) & 7;
             if step > 4 {
                 step = 8 - step;
@@ -1072,7 +1099,7 @@ fn status_sprite(ping: &Ping, index: usize, ms: u64) -> &'static str {
 /// Tooltip of the status picture.
 fn status_tooltip(ping: &Ping, lang: &rc_text::Lang) -> String {
     match ping {
-        Ping::Initial | Ping::Pinging => tr(lang, "multiplayer.status.pinging", &[]),
+        Ping::Initial | Ping::Pinging | Ping::NoPong(_) => tr(lang, "multiplayer.status.pinging", &[]),
         Ping::Failed(_) => tr(lang, "multiplayer.status.no_connection", &[]),
         Ping::Done(status) if !status.compatible => tr(lang, "multiplayer.status.incompatible", &[]),
         Ping::Done(status) => tr(lang, "multiplayer.status.ping", &[status.latency.to_string()]),
@@ -1151,9 +1178,7 @@ pub enum EditOut {
 fn field(id: u32, x: i32, y: i32, max: usize, hint: Vec<StyledChar>, value: &str) -> Widget {
     let mut t = TextField::new(hint);
     t.max_len = max;
-    t.text = value.chars().take(max).collect();
-    t.cursor = t.text.len();
-    t.anchor = t.cursor;
+    t.replace(value.chars().take(max).collect(), usize::MAX);
     Widget::new(id, Kind::Field(Box::new(t)), x, y, 200, 20, Vec::new())
 }
 
@@ -1168,13 +1193,13 @@ fn label(gui: &Gui, x: i32, y: i32, key: &str) -> Widget {
     Widget::new(0, Kind::Label { color: 0xffa0_a0a0, centered: false }, x, y, 200, 9, chars(&tr(&gui.lang, key, &[])))
 }
 
-fn pack_label(gui: &Gui, s: PackStatus) -> String {
+fn pack_label(lang: &rc_text::Lang, s: PackStatus) -> String {
     let v = match s {
         PackStatus::Enabled => "manageServer.resourcePack.enabled",
         PackStatus::Disabled => "manageServer.resourcePack.disabled",
         PackStatus::Prompt => "manageServer.resourcePack.prompt",
     };
-    tr(&gui.lang, "options.generic_value", &[tr(&gui.lang, "manageServer.resourcePack", &[]), tr(&gui.lang, v, &[])])
+    tr(lang, "options.generic_value", &[tr(lang, "manageServer.resourcePack", &[]), tr(lang, v, &[])])
 }
 
 impl EditServer {
@@ -1200,12 +1225,12 @@ impl EditServer {
         let hint = chars(&tr(&gui.lang, "selectServer.defaultName", &[]));
         let x = w / 2 - 100;
         let pack =
-            Widget::new(PACK, Kind::Cycle, x, h / 4 + 72, 200, 20, chars(&pack_label(gui, self.entry.pack_status)));
+            Widget::new(PACK, Kind::Cycle, x, h / 4 + 72, 200, 20, chars(&pack_label(&gui.lang, self.entry.pack_status)));
         self.panel = Panel::new(vec![
             label(gui, x + 1, 53, "manageServer.enterName"),
-            field(NAME, x, 66, 32, hint, &self.entry.name),
+            field(NAME, x, 66, 32, hint, &self.entry.name).named(tr(&gui.lang, "manageServer.enterName", &[])),
             label(gui, x + 1, 94, "manageServer.enterIp"),
-            field(IP, x, 106, 128, Vec::new(), &self.entry.ip),
+            field(IP, x, 106, 128, Vec::new(), &self.entry.ip).named(tr(&gui.lang, "manageServer.enterIp", &[])),
             pack,
             Widget::button(DONE, x, h / 4 + 114, 200, &tr(&gui.lang, "gui.done", &[])),
             Widget::button(CANCEL, x, h / 4 + 138, 200, &tr(&gui.lang, "gui.cancel", &[])),
@@ -1230,7 +1255,7 @@ impl EditServer {
                     let i = order.iter().position(|s| *s == self.entry.pack_status).unwrap_or(2) as i32;
                     self.entry.pack_status = order[(i + dir).rem_euclid(3) as usize];
                     if let Some(w) = self.panel.get_mut(PACK) {
-                        w.msg = chars(&pack_label(gui, self.entry.pack_status));
+                        w.msg = chars(&pack_label(&gui.lang, self.entry.pack_status));
                     }
                 }
                 Event::Press(DONE) => {
@@ -1295,7 +1320,7 @@ impl DirectJoin {
         let x = w / 2 - 100;
         self.panel = Panel::new(vec![
             label(gui, x + 1, 100, "manageServer.enterIp"),
-            field(D_IP, x, 116, 128, Vec::new(), &self.value),
+            field(D_IP, x, 116, 128, Vec::new(), &self.value).named(tr(&gui.lang, "manageServer.enterIp", &[])),
             Widget::button(SELECT, x, h / 4 + 108, 200, &tr(&gui.lang, "selectServer.select", &[])),
             Widget::button(D_CANCEL, x, h / 4 + 132, 200, &tr(&gui.lang, "gui.cancel", &[])),
         ]);
@@ -1387,6 +1412,19 @@ impl Column {
             alert: false,
             msg_y: 0,
         }
+    }
+
+    /// The game's question screen: 8 between title, message and buttons, these 16 lower still.
+    pub fn question(title: Component, message: Component, buttons: Vec<(u32, String, i32)>) -> Column {
+        Column::new(title, message, buttons, 8, 16)
+    }
+
+    /// Y of the title and of the buttons on a screen of height `h`, for `text_lines` lines of message.
+    #[cfg(test)]
+    pub fn question_rows(&self, h: i32, text_lines: i32) -> (i32, i32) {
+        let above = 9 + self.gap + 9 * text_lines + self.gap + self.pad;
+        let top = (h - above - 20) / 2;
+        (top, top + above)
     }
 
     /// Layout of the game's alert screen (one button).

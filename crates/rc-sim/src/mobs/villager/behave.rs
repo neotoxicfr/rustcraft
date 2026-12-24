@@ -4,7 +4,7 @@
 //! randoms on the mobs' world random, positions and small draws on the own random.
 
 use rc_data::PropKey;
-use super::super::jrand::JRand;
+use super::super::jrand::{JRand, NO_SEED};
 use super::super::mob::{Ent, Mob};
 use super::super::nav::Path as NavPath;
 use super::super::species::Kind;
@@ -1087,7 +1087,7 @@ impl Server {
                     return;
                 }
                 self.lock_gaze(m, b, id, 0.5, 2);
-                self.gossip_with(m, id, t);
+                self.gossip_with(m, b, id, t);
                 let farmer = m.villager[1] == PROF_FARMER;
                 let wants_food = self.other_wants_food(id);
                 if self.npc_food_points(m) >= 24 && (farmer || wants_food) {
@@ -1631,7 +1631,7 @@ impl Server {
                     }
                 }
                 // List shuffle of the game: non-reproducible global random, clock random here.
-                let mut r = JRand::from_time(t ^ i64::from(m.id));
+                let mut r = JRand::from_time(NO_SEED | (t ^ i64::from(m.id)) & (NO_SEED - 1));
                 // The 27 cells fit on the stack; the old path shuffles a vector.
                 let mut copy = Vec::new();
                 let poses: &mut [[i32; 3]] = if switches::no_tick_allocations() {

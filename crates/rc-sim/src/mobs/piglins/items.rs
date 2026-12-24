@@ -35,17 +35,15 @@ pub fn loved_in_offhand(s: &Server, m: &Mob) -> bool {
 
 /// The add-to-container test.
 fn can_add(s: &Server, m: &Mob, st: &Stack) -> bool {
-    if m.pig.inventory.len() < INVENTORY_SIZE {
-        return true;
-    }
     let max = s.life.items.max_stack(st);
-    m.pig.inventory.iter().any(|c| crate::items::same(c, st) && c.count < max)
+    m.pig.inventory.len() < INVENTORY_SIZE
+        || m.pig.inventory.iter().any(|c| c.as_ref().is_none_or(|c| crate::items::same(c, st) && c.count < max))
 }
 
 /// Completes identical stacks then empty slots; remainder returned.
 fn add_to_inventory(s: &Server, m: &mut Mob, mut st: Stack) -> Option<Stack> {
     let max = s.life.items.max_stack(&st);
-    for c in m.pig.inventory.iter_mut() {
+    for c in m.pig.inventory.iter_mut().flatten() {
         if st.count <= 0 {
             break;
         }
@@ -55,12 +53,10 @@ fn add_to_inventory(s: &Server, m: &mut Mob, mut st: Stack) -> Option<Stack> {
             st.count -= n;
         }
     }
-    while st.count > 0 && m.pig.inventory.len() < INVENTORY_SIZE {
-        let n = st.count.min(max);
-        m.pig.inventory.push(Stack { count: n, ..st.clone() });
-        st.count -= n;
+    if st.count <= 0 {
+        return None;
     }
-    (st.count > 0).then_some(st)
+    crate::mobs::gear::bag_put(&mut m.pig.inventory, INVENTORY_SIZE, st)
 }
 
 /// The piglin's pickup wish (mobGriefing rule and pickup checked by the caller).
@@ -106,13 +102,7 @@ pub fn nearest_wanted(s: &Server, m: &Mob, b: &Brain) -> Option<i32> {
 impl Server {
     /// Off-hand gesture.
     fn pig_swing_offhand(&self, m: &mut Mob) {
-        m.swing_time = 6;
-        let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Swing {
-            id: m.id,
-            hand: 1,
-            kind: 1,
-            duration: 6,
-        }));
+        self.mob_swing_arm(m, 1, [1, 6]);
     }
 
     /// Gesture, then each stack thrown toward the target + 1 in height; an

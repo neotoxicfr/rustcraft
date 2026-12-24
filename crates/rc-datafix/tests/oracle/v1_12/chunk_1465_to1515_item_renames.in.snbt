@@ -1,0 +1,18 @@
+{
+    DataVersion: 1465,
+    Level: {TileEntities: [{id: "minecraft:chest", x: 0, y: 0, z: 0, Items: [
+        {id: "minecraft:blue_coral", Count: 1b}, {id: "minecraft:pink_coral", Count: 1b}, {id: "minecraft:purple_coral", Count: 1b}, {id: "minecraft:red_coral", Count: 1b}, {id: "minecraft:yellow_coral", Count: 1b},
+        {id: "minecraft:blue_coral_plant", Count: 1b}, {id: "minecraft:pink_coral_plant", Count: 1b}, {id: "minecraft:purple_coral_plant", Count: 1b}, {id: "minecraft:red_coral_plant", Count: 1b}, {id: "minecraft:yellow_coral_plant", Count: 1b},
+        {id: "minecraft:blue_coral_fan", Count: 1b}, {id: "minecraft:pink_coral_fan", Count: 1b}, {id: "minecraft:purple_coral_fan", Count: 1b}, {id: "minecraft:red_coral_fan", Count: 1b}, {id: "minecraft:yellow_coral_fan", Count: 1b},
+        {id: "minecraft:blue_dead_coral", Count: 1b}, {id: "minecraft:pink_dead_coral", Count: 1b}, {id: "minecraft:purple_dead_coral", Count: 1b}, {id: "minecraft:red_dead_coral", Count: 1b}, {id: "minecraft:yellow_dead_coral", Count: 1b},
+        {id: "minecraft:purple_shulker_box", Count: 1b}, {id: "minecraft:flowing_water", Count: 1b},
+        {id: "minecraft:puffer_fish_spawn_egg", Count: 1b, tag: {EntityTag: {CustomName: "\"P\""}}}, {id: "minecraft:salmon_mob_spawn_egg", Count: 1b}, {id: "minecraft:cod_mob_spawn_egg", Count: 1b},
+        {id: "minecraft:sea_grass", Count: 1b}, {id: "minecraft:tall_sea_grass", Count: 1b}, {id: "minecraft:prismarine_bricks_slab", Count: 1b}, {id: "minecraft:prismarine_bricks_stairs", Count: 1b},
+        {id: "minecraft:kelp_top", Count: 1b}, {id: "minecraft:kelp", Count: 1b}, {id: "minecraft:melon_block", Count: 1b}, {id: "minecraft:melon", Count: 1b}, {id: "minecraft:speckled_melon", Count: 1b},
+        {id: "minecraft:portal", Count: 1b}, {id: "minecraft:mob_spawner", Count: 1b},
+        {id: "minecraft:oak_bark", Count: 1b}, {id: "minecraft:spruce_bark", Count: 1b}, {id: "minecraft:birch_bark", Count: 1b}, {id: "minecraft:jungle_bark", Count: 1b}, {id: "minecraft:acacia_bark", Count: 1b}, {id: "minecraft:dark_oak_bark", Count: 1b},
+        {id: "minecraft:stripped_oak_bark", Count: 1b}, {id: "minecraft:stripped_spruce_bark", Count: 1b}, {id: "minecraft:stripped_birch_bark", Count: 1b}, {id: "minecraft:stripped_jungle_bark", Count: 1b}, {id: "minecraft:stripped_acacia_bark", Count: 1b}, {id: "minecraft:stripped_dark_oak_bark", Count: 1b},
+        {id: "minecraft:clownfish", Count: 1b}, {id: "minecraft:chorus_fruit_popped", Count: 1b}, {id: "minecraft:evocation_illager_spawn_egg", Count: 1b}, {id: "minecraft:vindication_illager_spawn_egg", Count: 1b},
+        {id: "minecraft:tube_coral_fan", Count: 1b, tag: {CanPlaceOn: ["minecraft:brain_coral_fan", "minecraft:pink_coral_fan", "minecraft:kelp_top", "kelp", "minecraft:melon", "minecraft:oak_bark", "minecraft:mob_spawner", "minecraft:clownfish"], CanDestroy: [5]}}
+    ]}]}
+}

@@ -112,7 +112,11 @@ fn flat_non_blocking_layer_filled_last() {
     let cache = rc_worldgen::terrain::BiomeCache::default();
     let mut chunks: Vec<DecoChunk> = (0..9).map(|k| dg.terrain(k % 3 - 1, k / 3 - 1, &cache, None)).collect();
     let c = &chunks[4];
-    assert!(c.blocks[c.index(3, -61, 3)] == b.default_state(b.k.air), "torch absent from the filling");
+    for x in 0..16 {
+        for z in 0..16 {
+            assert!(c.blocks[c.index(x, -61, z)] == b.default_state(b.k.air), "torch absent from the filling ({x}, {z})");
+        }
+    }
     assert_eq!(dg.spawn_height(), -60);
     {
         let mut it = chunks.iter_mut();

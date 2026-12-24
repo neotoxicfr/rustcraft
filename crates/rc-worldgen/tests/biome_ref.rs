@@ -64,7 +64,7 @@ fn check_file(defs: &Arc<Defs>, preset: &str, seed: i64, source: &BiomeSource) -
     let lines = common::read_lines(&format!("biomes_{preset}_{seed}.txt")).unwrap();
     let mut searcher = Searcher::default();
     let mut failures = Vec::new();
-    let mut quarts = 0usize;
+    let (mut quarts, mut chunk_records, mut climate_records) = (0usize, 0usize, 0usize);
     for l in &lines {
         let t: Vec<&str> = l.split(' ').collect();
         let (cx, cz): (i32, i32) = (t[1].parse().unwrap(), t[2].parse().unwrap());
@@ -72,6 +72,7 @@ fn check_file(defs: &Arc<Defs>, preset: &str, seed: i64, source: &BiomeSource) -
         let hq = g.settings.height >> 2;
         match t[0] {
             "chunk" => {
+                chunk_records += 1;
                 let cb = source.chunk(&g, cx, cz, &mut searcher);
                 let mut k = 3;
                 for sec in 0..hq / 4 {
@@ -94,6 +95,7 @@ fn check_file(defs: &Arc<Defs>, preset: &str, seed: i64, source: &BiomeSource) -
                 }
             }
             "climate" => {
+                climate_records += 1;
                 // Same context as the filling: climate volumes computed first.
                 let mut ctx = Ctx::cached();
                 let v = Volume::stepped(4, hq, 4, cx * 16, min_qy << 2, cz * 16, 4, 4, 4);
@@ -120,9 +122,13 @@ fn check_file(defs: &Arc<Defs>, preset: &str, seed: i64, source: &BiomeSource) -
                     }
                 }
             }
-            _ => {}
+            other => panic!("{preset} {seed}: unknown record type {other:?}"),
         }
     }
+    // A file that holds no record of a kind would pass without comparing anything. The End has
+    // no climate records: its biomes do not come from the climate list.
+    assert!(chunk_records > 0, "{preset} {seed}: no chunk record compared");
+    assert!(preset == "end" || climate_records > 0, "{preset} {seed}: no climate record compared");
     eprintln!("{preset} {seed}: {quarts} quarts compared");
     failures
 }

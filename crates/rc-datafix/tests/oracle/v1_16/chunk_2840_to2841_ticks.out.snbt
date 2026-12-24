@@ -1,0 +1,74 @@
+{
+    Level: {
+        zPos: -3,
+        yPos: 0b,
+        xPos: 2,
+        TileTicks: [
+            {p: 0, x: 33, i: "minecraft:water", y: 0, z: -48, t: 0},
+            {p: 0, x: 34, i: "minecraft:water", y: 0, z: -48, t: 0},
+            {p: 0, x: 35, i: "minecraft:lava", y: 0, z: -48, t: 0},
+            {p: 0, x: 36, i: "minecraft:lava", y: 0, z: -48, t: 0},
+            {p: 0, x: 37, i: "minecraft:bubble_column", y: 0, z: -48, t: 0},
+            {p: 0, x: 38, i: "minecraft:kelp", y: 0, z: -48, t: 0},
+            {p: 0, x: 39, i: "minecraft:kelp_plant", y: 0, z: -48, t: 0},
+            {p: 0, x: 40, i: "minecraft:seagrass", y: 0, z: -48, t: 0},
+            {p: 0, x: 41, i: "minecraft:tall_seagrass", y: 0, z: -48, t: 0},
+            {p: 0, x: 42, i: "minecraft:stone", y: 0, z: -48, t: 0},
+            {p: 0, x: 43, i: "minecraft:oak_slab", y: 0, z: -48, t: 0},
+            {p: 0, x: 44, i: "minecraft:oak_slab", y: 0, z: -48, t: 0},
+            {p: 0, x: 45, i: "minecraft:water", y: 0, z: -48, t: 0},
+            {p: 0, x: 46, i: "minecraft:air", y: 0, z: -48, t: 0},
+            {p: 0, x: 47, i: "minecraft:air", y: 0, z: -48, t: 0},
+            {p: 0, x: 33, i: "minecraft:air", y: 18, z: -45, t: 0},
+            {p: 0, x: 47, i: "minecraft:air", y: 31, z: -33, t: 0},
+            {p: 0, x: 33, i: "minecraft:air", y: 16, z: -48, t: 0},
+            {p: 0, x: 36, i: "minecraft:air", y: 21, z: -42, t: 0},
+            {p: 0, x: 33, i: "minecraft:air", y: 48, z: -48, t: 0}
+        ],
+        Sections: [
+            {
+                biomes: {palette: ["minecraft:plains"]},
+                Y: 0b,
+                block_states: {
+                    data: [L; -81985529216486896],
+                    palette: [
+                        {Properties: {level: "0"}, Name: "minecraft:water"},
+                        {Properties: {level: "3"}, Name: "minecraft:water"},
+                        {Properties: {level: 3}, Name: "minecraft:water"},
+                        {Properties: {level: "0"}, Name: "minecraft:lava"},
+                        {Properties: {level: 2}, Name: "minecraft:lava"},
+                        {Name: "minecraft:bubble_column"},
+                        {Name: "minecraft:kelp"},
+                        {Name: "minecraft:kelp_plant"},
+                        {Name: "minecraft:seagrass"},
+                        {Name: "minecraft:tall_seagrass"},
+                        {Name: "minecraft:stone"},
+                        {Properties: {waterlogged: "true"}, Name: "minecraft:oak_slab"},
+                        {Properties: {waterlogged: 1b}, Name: "minecraft:oak_slab"},
+                        {Name: "water"},
+                        {}
+                    ]
+                }
+            }
+        ],
+        fluid_ticks: [
+            {p: 0, t: 0, x: 33, i: "minecraft:water", y: 0, z: -48},
+            {p: 0, t: 0, x: 34, i: "minecraft:flowing_water", y: 0, z: -48},
+            {p: 0, t: 0, x: 35, i: "minecraft:lava", y: 0, z: -48},
+            {p: 0, t: 0, x: 36, i: "minecraft:flowing_lava", y: 0, z: -48},
+            {p: 0, t: 0, x: 37, i: "minecraft:water", y: 0, z: -48},
+            {p: 0, t: 0, x: 38, i: "minecraft:water", y: 0, z: -48},
+            {p: 0, t: 0, x: 39, i: "minecraft:water", y: 0, z: -48},
+            {p: 0, t: 0, x: 40, i: "minecraft:water", y: 0, z: -48},
+            {p: 0, t: 0, x: 41, i: "minecraft:water", y: 0, z: -48},
+            {p: 0, t: 0, x: 42, i: "minecraft:empty", y: 0, z: -48},
+            {p: 0, t: 0, x: 43, i: "minecraft:empty", y: 0, z: -48},
+            {p: 0, t: 0, x: 44, i: "minecraft:water", y: 0, z: -48},
+            {p: 0, t: 0, x: 45, i: "minecraft:empty", y: 0, z: -48},
+            {p: 0, t: 0, x: 46, i: "minecraft:empty", y: 0, z: -48},
+            {p: 0, t: 0, x: 47, i: "minecraft:empty", y: 0, z: -48},
+            {p: 0, t: 0, x: 33, i: "minecraft:empty", y: 18, z: -45}
+        ]
+    },
+    DataVersion: 2840
+}

@@ -4,7 +4,7 @@
 //! the attributes that changed (`update_attributes`).
 //!
 //! Equipment tracking: on every player tick, each slot (main hand, off hand, feet, legs, chest,
-//! head, in that order) is compared with the stack seen on the previous tick; for each changed
+//! head, body, saddle, in that order) is compared with the stack seen on the previous tick; for each changed
 //! slot, the modifiers of the old stack are removed (by identifier), then those of the new stack
 //! (if it is not broken) are applied, replacing the identifier. As in the game, two slots that
 //! apply the same identifier get in each other's way: removing one also removes the other until
@@ -14,6 +14,8 @@ use hashbrown::HashMap;
 
 use rc_proto::nbt::Nbt;
 
+use crate::mobs::mob::Mob;
+use crate::mobs::species::Kind;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -135,6 +137,15 @@ pub(crate) fn type_default(ty: &str, name: &str) -> Option<f64> {
     }
 }
 
+/// Step height of a living entity of type `ty` (`minecraft:…`) that no attribute changes: what the
+/// client counts with for an entity whose server never sent the attribute.
+pub fn default_step_height(ty: &str) -> f64 {
+    match ty {
+        "minecraft:armor_stand" => 0.0,
+        _ => crate::mobs::species::Kind::from_name(ty).map_or(0.6, |k| k.info().step),
+    }
+}
+
 /// Modifiers of an attribute: identifier, amount, operation.
 pub(crate) type Mods = Vec<(String, f64, i32)>;
 
@@ -153,6 +164,156 @@ pub(crate) fn saved_entry(list: &[Nbt], name: &str) -> Option<(Option<f64>, Mods
     Some((a.get("base").and_then(crate::mobs::mob::f64_of), mods))
 }
 
+/// Whether mobs of species `kind` have an attribute outside the table common to every mob (the
+/// one of the living entities and the follow range): `None` when `name` is not such an attribute.
+fn species_attribute(kind: Kind, name: &str) -> Option<bool> {
+    use Kind::*;
+    Some(match name {
+        "minecraft:tempt_range" => (kind.is_animal() && kind != Hoglin) || matches!(kind, Tadpole | SulfurCube),
+        "minecraft:flying_speed" => flying_speed_default(kind).is_some(),
+        "minecraft:spawn_reinforcements" => kind.zombie_like(),
+        "minecraft:attack_damage" => {
+            (kind.is_monster() && !matches!(kind, SulfurCube | Ghast | Shulker | EnderDragon | ZombieHorse | CamelHusk))
+                || matches!(
+                    kind,
+                    Allay
+                        | Axolotl
+                        | Bee
+                        | Dolphin
+                        | Cat
+                        | Ocelot
+                        | Fox
+                        | Frog
+                        | Goat
+                        | IronGolem
+                        | Nautilus
+                        | ZombieNautilus
+                        | Panda
+                        | Parrot
+                        | PolarBear
+                        | Rabbit
+                        | Wolf
+                )
+        }
+        _ => return None,
+    })
+}
+
+/// Base flight speed of the species that have one.
+fn flying_speed_default(kind: Kind) -> Option<f64> {
+    Some(match kind {
+        Kind::Allay => f64::from(0.1f32),
+        Kind::Bee => f64::from(0.6f32),
+        Kind::Wither => crate::mobs::wither::FLYING_SPEED,
+        Kind::Parrot => f64::from(0.4f32),
+        Kind::Ghast => 0.06,
+        Kind::HappyGhast => 0.05,
+        _ => return None,
+    })
+}
+
+/// Base of attribute `name` for a mob of species `kind` without a value of its own: the one a
+/// freshly built mob has for a simulated attribute (before any spawn draw), the table of the
+/// species otherwise. `None`: the species does not have the attribute.
+pub(crate) fn mob_type_default(kind: Kind, name: &str) -> Option<f64> {
+    if species_attribute(kind, name) == Some(false) {
+        return None;
+    }
+    let fresh = Mob::new(kind, 0, 0, [0.0; 3], 0.0, crate::mobs::jrand::JRand::new(0));
+    match fresh.attrs.by_name(name) {
+        Some(a) => Some(a.base),
+        None => kept_default(kind, name),
+    }
+}
+
+/// Base of attribute `name`, which the simulation of the mobs keeps without reading it, for
+/// species `kind`. `None`: the species does not have it.
+fn kept_default(kind: Kind, name: &str) -> Option<f64> {
+    match name {
+        "minecraft:flying_speed" => flying_speed_default(kind),
+        "minecraft:camera_distance" if matches!(kind, Kind::EnderDragon | Kind::Giant) => Some(16.0),
+        "minecraft:camera_distance" if matches!(kind, Kind::Ghast | Kind::HappyGhast) => Some(8.0),
+        _ => LIVING.contains(&name).then(|| def(name).map(|d| d.default)).flatten(),
+    }
+}
+
+/// Entry of attribute `name` among those mob `m` keeps without simulating them, the modifiers of
+/// its worn equipment included. They are kept as they were read: the namespace may be left out, a
+/// missing base counts as 0.
+pub(crate) fn kept_entry(m: &Mob, name: &str) -> Option<(f64, Mods)> {
+    let kept = &m.attrs.extra;
+    let (base, mut mods) =
+        saved_entry(kept, name).or_else(|| saved_entry(kept, name.strip_prefix("minecraft:").unwrap_or(name)))?;
+    for w in m.attrs.worn.iter().flat_map(|w| &w.0).filter(|w| w.attr == name) {
+        mods.retain(|o| o.0 != w.id);
+        mods.push((w.id.clone(), w.amount, w.op));
+    }
+    Some((base.unwrap_or(0.0), mods))
+}
+
+/// Modifiers the worn equipment of a mob gives the attributes it keeps without simulating them
+/// (camera distance…). Never saved, like every modifier of an equipment.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct WornOnKept(Vec<EquipMod>);
+
+impl WornOnKept {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &EquipMod> {
+        self.0.iter()
+    }
+}
+
+/// Puts modifier `md` of a worn stack on an attribute mob `m` keeps without simulating it; nothing
+/// when its species does not have that attribute. Like in the game, the mob holds the attribute
+/// from then on: saved with its base, still told to the clients once the modifier is gone.
+pub(crate) fn wear_on_kept(m: &mut Mob, md: EquipMod) {
+    let Some(base) = kept_default(m.kind, &md.attr) else { return };
+    if kept_entry(m, &md.attr).is_none() {
+        let entry = vec![("id".into(), Nbt::String(md.attr.clone())), ("base".into(), Nbt::Double(base))];
+        m.attrs.extra.push(Nbt::Compound(entry));
+    }
+    take_off_kept(m, &md.attr, &md.id);
+    m.attrs.worn.get_or_insert_default().0.push(md);
+}
+
+/// Takes that modifier off.
+pub(crate) fn take_off_kept(m: &mut Mob, attr: &str, id: &str) {
+    let Some(worn) = &mut m.attrs.worn else { return };
+    worn.0.retain(|w| !(w.attr == attr && w.id == id));
+    if worn.0.is_empty() {
+        m.attrs.worn = None;
+    }
+}
+
+/// `mods`, all the modifiers a command leaves on attribute `name` that mob `m` keeps without
+/// simulating it: the equipment loses those that are missing, the others of its own stay its own;
+/// gives back the rest, which is saved with the mob.
+pub(crate) fn share_kept_mods(m: &mut Mob, name: &str, mods: &[(String, f64, i32)]) -> Mods {
+    let gone: Vec<String> = m
+        .attrs
+        .worn
+        .iter()
+        .flat_map(|w| w.iter())
+        .filter(|w| w.attr == name && !mods.iter().any(|o| o.0 == w.id))
+        .map(|w| w.id.clone())
+        .collect();
+    for id in &gone {
+        take_off_kept(m, name, id);
+    }
+    let worn = |id: &str| m.attrs.worn.iter().flat_map(|w| w.iter()).any(|w| w.attr == name && w.id == id);
+    mods.iter().filter(|o| !worn(&o.0)).cloned().collect()
+}
+
+/// Value of that entry: its base through its modifiers, within the bounds of the attribute.
+pub(crate) fn kept_value(m: &Mob, name: &str) -> Option<f64> {
+    kept_entry(m, name).map(|(base, mods)| sanitize(name, crate::effects::attribute_value(base, &mods)))
+}
+
+/// Flight speed of a mob: the `flying_speed` it carries, otherwise the base of its species (0 for
+/// a species that does not have it).
+pub(crate) fn flying_speed(m: &Mob) -> f64 {
+    kept_value(m, "minecraft:flying_speed").or_else(|| flying_speed_default(m.kind)).unwrap_or(0.0)
+}
+
 /// Equipment slots of an entity compound, in the game's order.
 const ENTITY_SLOTS: [&str; 8] = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"];
 
@@ -166,7 +327,7 @@ pub(crate) fn sanitize(name: &str, v: f64) -> f64 {
 }
 
 /// Player equipment slots in the game's order and their group name.
-pub(crate) const SLOTS: [&str; 6] = ["mainhand", "offhand", "feet", "legs", "chest", "head"];
+pub(crate) const SLOTS: [&str; 8] = ENTITY_SLOTS;
 
 /// Does the slot group `group` (the `slot` field of a modifier, the `slots` of an
 /// enchantment) contain the slot `slot`?
@@ -179,12 +340,39 @@ pub(crate) fn group_has(group: &str, slot: &str) -> bool {
     }
 }
 
-fn op_of(s: Option<&str>) -> i32 {
+pub(crate) fn op_of(s: Option<&str>) -> i32 {
     match s {
         Some("add_multiplied_base") => 1,
         Some("add_multiplied_total") => 2,
         _ => 0,
     }
+}
+
+/// Speed modifiers of a sprint and of the freezing.
+const SPRINTING: &str = "minecraft:sprinting";
+const FREEZING: &str = "minecraft:powder_snow";
+
+/// Modifier `modifier` the stack `worn` gave attribute `attr` of a living decoration (armor stand,
+/// mannequin), taken away by `/attribute`.
+#[derive(Debug, Clone)]
+pub(crate) struct TakenMod {
+    id: i32,
+    uuid: u128,
+    slot: &'static str,
+    worn: Stack,
+    attr: String,
+    modifier: String,
+}
+
+impl TakenMod {
+    fn is(&self, attr: &str, modifier: &str) -> bool {
+        self.attr == attr && self.modifier == modifier
+    }
+}
+
+/// Stack worn in slot `slot` of entity compound `e`.
+fn worn_stack(e: &Nbt, slot: &str) -> Option<Stack> {
+    e.get("equipment")?.get(slot).and_then(Stack::from_nbt)
 }
 
 /// Applied equipment modifier: attribute, identifier, value, operation.
@@ -203,20 +391,32 @@ type Sent = (f64, Vec<(String, f64, i32)>);
 #[derive(Default)]
 pub struct EquipAttrs {
     /// Stack seen on the previous tick, per slot (`SLOTS`).
-    last: [Option<Stack>; 6],
+    last: [Option<Stack>; 8],
     /// Modifiers applied by the equipment (one per attribute/identifier pair).
     pub(crate) mods: Vec<EquipMod>,
     /// Attributes sent to the client: base and modifiers.
     sent: HashMap<i32, Sent>,
+    /// Modifiers of the player's mode or pose `/attribute` removed (their attributes): back at the
+    /// next player tick, which puts them on again.
+    mode_removed: Vec<String>,
+    /// `/attribute` took the speed modifier of the sprint away: back with the next sprint.
+    sprint_removed: bool,
+    /// Speed the freezing takes from the player (0: none), worked out at every player tick.
+    frost: f64,
     /// The player's scale attribute: `None` until the first attribute pass, then the clamped
     /// scale that pass computed, the default 1 included. The boxes of its poses are scaled by it.
     scale: Option<f32>,
+    /// The body whose velocity the server simulates: it takes the attributes as they are sent.
+    pub(crate) motion: crate::mobs::player_velocity::PlayerMotion,
+    /// Enchantments of the worn items tied to where the player stands (Soul Speed, Frost Walker).
+    pub(crate) worn: crate::ench_fx::WornEffects,
 }
 
 impl EquipAttrs {
     /// The client recreated its player (respawn): everything must be sent again.
     pub fn forget_sent(&mut self) {
         self.sent.clear();
+        self.motion = Default::default();
     }
 
     /// A new player entity (after the end credits) spots its worn equipment afresh at its first
@@ -224,6 +424,18 @@ impl EquipAttrs {
     pub(crate) fn forget_worn_equipment(&mut self) {
         self.last = Default::default();
         self.mods.clear();
+        self.frost = 0.0;
+        self.worn = Default::default();
+    }
+
+    /// The client starts a sprint: its speed modifier is put on again.
+    pub(crate) fn sprint_started(&mut self) {
+        self.sprint_removed = false;
+    }
+
+    /// Speed the freezing takes from the player from this tick on (0: none).
+    pub(crate) fn set_frost(&mut self, amount: f64) {
+        self.frost = amount;
     }
 
     /// The player's scale (1 by default).
@@ -239,15 +451,7 @@ impl EquipAttrs {
 impl Server {
     /// Stack worn in an equipment slot (`SLOTS`).
     pub(crate) fn equip_stack(&self, k: usize) -> Option<&Stack> {
-        let i = match k {
-            0 => 36 + self.held as usize,
-            1 => 45,
-            2 => 8,
-            3 => 7,
-            4 => 6,
-            _ => 5,
-        };
-        self.slots.get(i).and_then(Option::as_ref)
+        self.slots.get(crate::player::equipment_slot(self.held, k)).and_then(Option::as_ref)
     }
 
     /// Modifiers of a stack for a slot: the `attribute_modifiers` component (the stack's or the
@@ -325,24 +529,79 @@ impl Server {
         items.damageable(s) && items.damage(s) >= items.max_damage(s)
     }
 
+    /// Removes from player attribute `attr` the modifier `id` its equipment, an effect, its sprint
+    /// or its mode gives it (`/attribute … modifier remove`). The equipment's comes back when the
+    /// slot changes, the effect's when the effect does, the sprint's with the next sprint, the
+    /// mode's (creative ranges, crouching) and the freezing's at the next tick: its clients, told
+    /// once a tick, see nothing of these.
+    pub(crate) fn remove_unsaved_modifier(&mut self, attr: &str, id: &str) {
+        match self.mode_modifiers(attr).into_iter().flatten().find(|m| m.0 == id).map(|m| m.0) {
+            Some(SPRINTING) => self.life.attrs.sprint_removed = true,
+            Some(FREEZING) => return self.life.attrs.frost = 0.0,
+            Some(_) => return self.life.attrs.mode_removed.push(attr.to_owned()),
+            None => {
+                self.life.attrs.remove(attr, id);
+                self.life.fx.remove_modifier(attr, id);
+            }
+        }
+        self.sync_attributes();
+    }
+
+    /// A player back from death keeps the base of its attributes, not the modifiers saved with
+    /// them (`/attribute`).
+    pub(crate) fn drop_saved_modifiers(&mut self) {
+        if let Some(Nbt::List(list)) = crate::nbtio::get_mut(&mut self.pdata.root, "attributes") {
+            for a in list {
+                crate::nbtio::remove(a, "modifiers");
+            }
+        }
+    }
+
+    /// Modifiers the player's sprint, freezing, mode or pose gives attribute `name`: identifier,
+    /// amount, operation.
+    fn mode_modifiers(&self, name: &str) -> [Option<(&'static str, f64, i32)>; 2] {
+        if name == "minecraft:movement_speed" {
+            let state = &self.life.attrs;
+            let sprint = self.life.vit.sprinting && !state.sprint_removed;
+            return [
+                sprint.then_some((SPRINTING, f64::from(0.3f32), 2)),
+                (state.frost != 0.0).then_some((FREEZING, state.frost, 0)),
+            ];
+        }
+        let of_mode = match name {
+            "minecraft:block_interaction_range" if self.game_mode == 1 => {
+                Some(("minecraft:creative_mode_block_range", 0.5, 0))
+            }
+            "minecraft:entity_interaction_range" if self.game_mode == 1 => {
+                Some(("minecraft:creative_mode_entity_range", 2.0, 0))
+            }
+            // Crouching hides the player from the other players' locator bar: the game's transient
+            // modifier (total × 0), kept up to date on every player tick, read from the pose.
+            "minecraft:waypoint_transmit_range" if self.player_pose() == crate::mobs::PlayerPose::Crouching => {
+                Some(("minecraft:waypoint_transmit_range_crouch", -1.0, 2))
+            }
+            _ => None,
+        };
+        [of_mode.filter(|_| !self.life.attrs.mode_removed.iter().any(|a| a == name)), None]
+    }
+
     /// Player tick: equipment changes spotted, modifiers updated.
     pub(crate) fn equipment_tick(&mut self) {
+        self.life.attrs.mode_removed.clear();
         let mut changed: Vec<usize> = Vec::new();
         for (k, slot) in SLOTS.iter().enumerate() {
-            let cur = self.equip_stack(k).cloned();
-            let prev = self.life.attrs.last[k].clone();
-            if crate::items::matches(prev.as_ref(), cur.as_ref()) {
+            let cur = self.equip_stack(k);
+            if crate::items::matches(self.life.attrs.last[k].as_ref(), cur) {
                 continue;
             }
+            let cur = cur.cloned();
             changed.push(k);
-            if let Some(p) = &prev {
-                for m in self.stack_mods(p, slot) {
+            if let Some(p) = std::mem::replace(&mut self.life.attrs.last[k], cur) {
+                for m in self.stack_mods(&p, slot) {
                     self.life.attrs.remove(&m.attr, &m.id);
                 }
             }
-            self.life.attrs.last[k] = cur;
         }
-        let modifiers_changed = !changed.is_empty();
         for k in changed {
             let Some(cur) = self.life.attrs.last[k].clone() else { continue };
             if self.stack_broken(&cur) {
@@ -353,56 +612,105 @@ impl Server {
                 self.life.attrs.mods.push(m);
             }
         }
-        // A lowered maximum absorption caps the reserve at once, like every attribute update of
-        // the game (the health is capped by the vitals' own tick).
-        if modifiers_changed {
-            self.cap_absorption_to_maximum();
-        }
+        // A maximum absorption lowered since the last tick, by the equipment or by `/attribute`,
+        // caps the reserve now, like the game's attribute update of the player's tick: a command
+        // that lowers it and one that raises it again in the same tick cost nothing (the health
+        // is capped by the vitals' own tick).
+        self.cap_absorption_to_maximum();
     }
 
-    /// Modifiers of the worn equipment for an attribute.
-    pub(crate) fn equip_mods(&self, name: &str) -> Vec<(String, f64, i32)> {
-        self.life.attrs.mods.iter().filter(|m| m.attr == name).map(|m| (m.id.clone(), m.amount, m.op)).collect()
+    /// Each modifier of player attribute `name`: registered (`/attribute`), creative mode (ranges),
+    /// crouching, sprint, freezing, worn equipment, then effects. Identifier, amount, operation,
+    /// read in place: the attribute pass of every player tick compares them with what the client
+    /// was told.
+    pub(crate) fn for_each_player_mod(&self, name: &str, mut visit: impl FnMut(&str, f64, i32)) {
+        self.for_each_stored_mod(name, &mut visit);
+        for (id, amount, op) in self.mode_modifiers(name).into_iter().flatten() {
+            visit(id, amount, op);
+        }
+        for m in self.life.attrs.mods.iter().filter(|m| m.attr == name) {
+            visit(&m.id, m.amount, m.op);
+        }
+        self.life.fx.visit_bonuses(name, visit);
     }
 
-    /// Creative mode modifiers (ranges).
-    pub(crate) fn creative_mods(&self, name: &str) -> Vec<(String, f64, i32)> {
-        if self.game_mode != 1 {
-            return Vec::new();
-        }
-        match name {
-            "minecraft:block_interaction_range" => vec![("minecraft:creative_mode_block_range".into(), 0.5, 0)],
-            "minecraft:entity_interaction_range" => vec![("minecraft:creative_mode_entity_range".into(), 2.0, 0)],
-            _ => Vec::new(),
-        }
+    /// Whether the modifiers of player attribute `name` are exactly `mods`, in order.
+    fn player_mods_are(&self, name: &str, mods: &[(String, f64, i32)]) -> bool {
+        let mut expected = mods.iter();
+        let mut same = true;
+        self.for_each_player_mod(name, |id, amount, op| {
+            same = same && expected.next().is_some_and(|m| m.0 == id && m.1 == amount && m.2 == op);
+        });
+        same && expected.next().is_none()
     }
 
-    /// Crouching hides the player from the other players' locator bar: the game's transient
-    /// modifier (total × 0), kept up to date on every player tick, read from the player's pose.
-    pub(crate) fn crouch_mods(&self, name: &str) -> Vec<(String, f64, i32)> {
-        let crouching = self.player_pose() == crate::mobs::PlayerPose::Crouching;
-        if name != "minecraft:waypoint_transmit_range" || !crouching {
-            return Vec::new();
-        }
-        vec![("minecraft:waypoint_transmit_range_crouch".into(), -1.0, 2)]
-    }
-
-    /// Modifiers that the worn equipment of entity compound `e` applies (broken pieces left out;
-    /// a later slot replaces an attribute's identifier, like the game).
+    /// Modifiers that the worn equipment of entity compound `e` applies (broken pieces left out,
+    /// those `/attribute` took away too; a later slot replaces an attribute's identifier, like the
+    /// game).
     pub(crate) fn nbt_equipment_mods(&self, e: &Nbt) -> Vec<EquipMod> {
         let mut out: Vec<EquipMod> = Vec::new();
         let Some(eq) = e.get("equipment") else { return out };
+        let taken = &self.deco.taken_mods;
+        let uuid = if taken.is_empty() { None } else { crate::nbtio::uuid(e.get("UUID")) };
         for slot in ENTITY_SLOTS {
             let Some(s) = eq.get(slot).and_then(Stack::from_nbt) else { continue };
             if self.stack_broken(&s) {
                 continue;
             }
             for m in self.stack_mods(&s, slot) {
+                if uuid.is_some_and(|u| taken.iter().any(|t| t.uuid == u && t.slot == slot && t.is(&m.attr, &m.id))) {
+                    continue;
+                }
                 out.retain(|o| !(o.attr == m.attr && o.id == m.id));
                 out.push(m);
             }
         }
         out
+    }
+
+    /// Takes from living decoration `id` the modifier `modifier` its equipment gives attribute
+    /// `attr` (`/attribute … modifier remove`): it comes back when the stack of that slot changes.
+    pub(crate) fn remove_deco_equipment_modifier(&mut self, id: i32, attr: &str, modifier: &str) {
+        let Some(e) = self.deco_nbt(id) else { return };
+        let Some(uuid) = crate::nbtio::uuid(e.get("UUID")) else { return };
+        let worn = ENTITY_SLOTS.into_iter().filter_map(|slot| Some((slot, worn_stack(e, slot)?)));
+        let taken: Vec<TakenMod> = worn
+            .filter(|(slot, s)| self.stack_mods(s, slot).iter().any(|m| m.attr == attr && m.id == modifier))
+            .map(|(slot, worn)| TakenMod { id, uuid, slot, worn, attr: attr.to_owned(), modifier: modifier.to_owned() })
+            .collect();
+        if !taken.is_empty() {
+            self.deco.taken_mods.extend(taken);
+            self.tell_deco_attribute(id, attr);
+        }
+    }
+
+    /// Once a tick: the modifiers taken from the living decorations whose stack changed since, or
+    /// which left the world, are forgotten; the clients are told those the new stack gives back.
+    pub(crate) fn forget_taken_modifiers(&mut self) {
+        if self.deco.taken_mods.is_empty() {
+            return;
+        }
+        let taken = std::mem::take(&mut self.deco.taken_mods);
+        let (kept, forgotten): (Vec<_>, Vec<_>) = taken.into_iter().partition(|t| {
+            let now = self.deco_nbt(t.id).and_then(|e| worn_stack(e, t.slot));
+            crate::items::matches(now.as_ref(), Some(&t.worn))
+        });
+        self.deco.taken_mods = kept;
+        for t in &forgotten {
+            self.tell_deco_attribute(t.id, &t.attr);
+        }
+    }
+
+    /// Tells the clients the attributes the change of slot `slot` of living decoration `id`
+    /// touches.
+    pub(crate) fn tell_deco_equipment_attributes(&self, id: i32, slot: &str, old: Option<&Stack>, new: Option<&Stack>) {
+        let mods = [old, new].into_iter().flatten().flat_map(|s| self.stack_mods(s, slot));
+        let mut names: Vec<String> = mods.map(|m| m.attr).collect();
+        names.sort_unstable();
+        names.dedup();
+        for name in &names {
+            self.tell_deco_attribute(id, name);
+        }
     }
 
     /// Base and modifiers (saved ones, then those of the worn equipment `eq`) of attribute `name`
@@ -427,7 +735,8 @@ impl Server {
 
     /// Synchronised attributes of a living entity kept as compound `e` of type `ty` for which
     /// the game holds an instance (a saved entry, or a modifier of its equipment): base and every
-    /// modifier, as the spawn of the entity or a change sends them (`only`: that attribute alone).
+    /// modifier, as the spawn of the entity or a change sends them (`only`: that attribute alone,
+    /// whatever it holds).
     pub(crate) fn nbt_synced_attributes(&self, e: &Nbt, ty: &str, only: Option<&str>) -> Vec<rc_proto_v777::play::Attribute> {
         use rc_proto_v777::play::{Attribute, Modifier};
         let Some(reg) = self.data.registry("minecraft:attribute") else { return Vec::new() };
@@ -435,7 +744,7 @@ impl Server {
         let saved = crate::nbtio::list(e.get("attributes"));
         let mut out = Vec::new();
         for d in ATTRS.iter().filter(|d| d.synced && only.is_none_or(|o| o == d.name)) {
-            if saved_entry(saved, d.name).is_none() && !eq.iter().any(|m| m.attr == d.name) {
+            if only.is_none() && saved_entry(saved, d.name).is_none() && !eq.iter().any(|m| m.attr == d.name) {
                 continue;
             }
             let (Some((base, mods)), Some(id)) =
@@ -458,42 +767,41 @@ impl Server {
 
     /// Sends the transmissible attributes that changed since the last send (base or
     /// modifiers); an attribute that went back to its default state is sent without modifiers.
+    /// Compared in place: a tick without a change allocates nothing.
     pub(crate) fn sync_attributes(&mut self) {
         use rc_proto_v777::play::{Attribute, Modifier};
         let Some(reg) = self.data.registry("minecraft:attribute") else { return };
         let mut out: Vec<Attribute> = Vec::new();
-        let mut now: HashMap<i32, Sent> = HashMap::new();
         for d in ATTRS.iter().filter(|d| d.synced) {
             let Some(id) = reg.entries.iter().position(|e| e == d.name).map(|i| i as i32) else { continue };
             let base = self.base_attr(d.name);
-            let mods = self.player_mods(d.name);
+            // What the client holds: the last send, the player's default without modifiers before it.
+            let (told_base, told_mods) = match self.life.attrs.sent.get(&id) {
+                Some((base, mods)) => (*base, mods.as_slice()),
+                None => (crate::effects::player_base_or(d.name, d.default), Default::default()),
+            };
+            let changed = if base == told_base && self.player_mods_are(d.name, told_mods) {
+                None
+            } else {
+                Some(self.player_mods(d.name))
+            };
             // Kept for the pose boxes, read many times a tick: computed here once, where its parts
-            // already are, on every pass and before the skip of unchanged attributes below.
+            // already are, on every pass, the unchanged ones included.
             if d.name == "minecraft:scale" {
-                self.life.attrs.scale = Some(sanitize(d.name, crate::effects::attribute_value(base, &mods)) as f32);
+                let mods = changed.as_deref().unwrap_or(told_mods);
+                self.life.attrs.scale = Some(sanitize(d.name, crate::effects::attribute_value(base, mods)) as f32);
             }
-            let default_base = crate::effects::player_base_or(d.name, d.default);
-            if mods.is_empty() && base == default_base && !self.life.attrs.sent.contains_key(&id) {
-                continue;
-            }
-            now.insert(id, (base, mods));
-        }
-        let mut ids: Vec<i32> = now.keys().copied().collect();
-        ids.sort_unstable();
-        for id in ids {
-            let cur = &now[&id];
-            if self.life.attrs.sent.get(&id) == Some(cur) {
-                continue;
-            }
-            let modifiers = cur
-                .1
+            let Some(mods) = changed else { continue };
+            let modifiers = mods
                 .iter()
                 .map(|(mid, amount, op)| Modifier { id: mid.clone(), amount: *amount, operation: *op })
                 .collect();
-            out.push(Attribute { id, base: cur.0, modifiers });
-            self.life.attrs.sent.insert(id, cur.clone());
+            out.push(Attribute { id, base, modifiers });
+            self.life.attrs.motion.attribute(self.on_ground, d.name, base, &mods);
+            self.life.attrs.sent.insert(id, (base, mods));
         }
         if !out.is_empty() {
+            out.sort_unstable_by_key(|a| a.id);
             self.note_own_attributes(&out);
             let _ = self.send(rc_client::Event::Attributes { entity: self.player_id, attributes: out });
         }
@@ -525,4 +833,94 @@ impl EquipAttrs {
 /// Full identifier (`minecraft:` implicit).
 fn full_id(id: &str) -> String {
     if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::other_dimension_send_tests::new_world;
+    use rc_client::Event;
+
+    /// Attributes told to the client since the last call: name, base, modifier identifiers.
+    fn told(p: &mut crate::blocks::probe::Probe) -> Vec<(String, f64, Vec<String>)> {
+        let names = p.s.data.registry("minecraft:attribute").expect("attributes").entries.clone();
+        let sent = p.take_events().into_iter().filter_map(|e| match e {
+            Event::Attributes { attributes, .. } => Some(attributes),
+            _ => None,
+        });
+        sent.flatten()
+            .map(|a| (names[a.id as usize].clone(), a.base, a.modifiers.into_iter().map(|m| m.id).collect()))
+            .collect()
+    }
+
+    /// A player whose equipment, mode, effects and `/attribute` modifiers do not change costs its
+    /// attribute ticks no allocation and no packet, whatever it holds; what changes is still told,
+    /// in the registry's order, and an attribute back at its default is told without modifiers.
+    /// Before: both compared stacks were copied, and every modifier list rebuilt, at each tick.
+    #[test]
+    fn unchanged_attributes_cost_no_allocation() {
+        let (mut p, _dir) = new_world("attrs-steady");
+        let named = |id: &str| Stack {
+            id: id.to_owned(),
+            count: 1,
+            components: Some(Nbt::Compound(vec![("minecraft:custom_name".into(), Nbt::String("Épée".into()))])),
+        };
+        let hand = 36 + p.s.held as usize;
+        p.s.slots[hand] = Some(named("minecraft:diamond_sword"));
+        p.s.slots[6] = Some(named("minecraft:diamond_chestplate"));
+        p.s.game_mode = 1;
+        p.s.add_effect(crate::effects::Inst::new("minecraft:speed", 600, 1));
+        let _ = crate::other_dimension_send_tests::run(
+            &mut p,
+            "attribute @a[limit=1] minecraft:scale modifier add rc:wide 0.5 add_value",
+        );
+        let attribute_ticks = |p: &mut crate::blocks::probe::Probe| {
+            p.s.equipment_tick();
+            p.s.sync_attributes();
+        };
+        // The world opened in creative mode: its ranges are told already.
+        p.s.life.attrs.forget_sent();
+        attribute_ticks(&mut p);
+        let first = told(&mut p);
+        let modifiers_of = |told: &[(String, f64, Vec<String>)], name: &str| {
+            told.iter().find(|a| a.0 == name).map(|a| a.2.clone())
+        };
+        for (name, id) in [
+            ("minecraft:attack_speed", "minecraft:base_attack_speed"),
+            ("minecraft:armor", "minecraft:armor.chestplate"),
+            ("minecraft:block_interaction_range", "minecraft:creative_mode_block_range"),
+            ("minecraft:movement_speed", "minecraft:effect.speed"),
+            ("minecraft:scale", "rc:wide"),
+        ] {
+            assert_eq!(modifiers_of(&first, name), Some(vec![id.to_owned()]), "{name}");
+        }
+        assert_eq!(p.s.life.attrs.scale(), 1.5);
+
+        let counter_check = crate::test_alloc::allocations();
+        drop(std::hint::black_box(Box::new(0u64)));
+        assert!(crate::test_alloc::allocations() > counter_check, "the test allocator does not count (memstats feature?)");
+        let before = crate::test_alloc::allocations();
+        for _ in 0..10 {
+            attribute_ticks(&mut p);
+        }
+        let allocations = crate::test_alloc::allocations() - before;
+        assert_eq!(allocations, 0, "allocations of 10 ticks without a change");
+        assert!(told(&mut p).is_empty(), "nothing changed: nothing told");
+        assert_eq!(p.s.life.attrs.scale(), 1.5);
+
+        // Empty hand, survival: each attribute back at its default told once, without modifiers.
+        p.s.slots[hand] = None;
+        p.s.game_mode = 0;
+        attribute_ticks(&mut p);
+        let reset = told(&mut p);
+        for name in ["minecraft:attack_speed", "minecraft:block_interaction_range", "minecraft:entity_interaction_range"] {
+            assert_eq!(modifiers_of(&reset, name), Some(Vec::new()), "{name}");
+        }
+        assert_eq!(modifiers_of(&reset, "minecraft:armor"), None, "still worn: not told again");
+        let entries = &p.s.data.registry("minecraft:attribute").expect("attributes").entries;
+        let ranks: Vec<_> = reset.iter().map(|a| entries.iter().position(|e| *e == a.0)).collect();
+        assert!(ranks.is_sorted(), "{ranks:?}");
+        attribute_ticks(&mut p);
+        assert!(told(&mut p).is_empty(), "told once");
+    }
 }

@@ -19,20 +19,23 @@ use crate::widgets::{self, Event, Kind, Panel, Widget, chars, tr};
 /// Version shown at the bottom left of the title screen.
 pub const VERSION_NAME: &str = "26.3";
 
-/// Key of the mode in the window title: private singleplayer, singleplayer open to the LAN, server.
-pub fn title_mode_key(solo: bool, published: bool) -> &'static str {
-    match (solo, published) {
+/// Key of the mode in the window title: private singleplayer, singleplayer open to the LAN, server;
+/// `lan_guest`: server joined from the local network part of the list.
+pub fn title_mode_key(solo: bool, published: bool, lan_guest: bool) -> &'static str {
+    match (solo, if solo { published } else { lan_guest }) {
         (true, false) => "title.singleplayer",
-        (true, true) => "title.multiplayer.lan",
-        (false, _) => "title.multiplayer.other",
+        (_, true) => "title.multiplayer.lan",
+        (false, false) => "title.multiplayer.other",
     }
 }
 
+mod narration;
+
 #[test]
 fn window_title_names_an_open_lan_world() {
-    assert_eq!(title_mode_key(true, false), "title.singleplayer");
-    assert_eq!(title_mode_key(true, true), "title.multiplayer.lan");
-    assert_eq!(title_mode_key(false, false), "title.multiplayer.other");
+    assert_eq!(title_mode_key(true, false, false), "title.singleplayer");
+    assert_eq!(title_mode_key(true, true, false), "title.multiplayer.lan");
+    assert_eq!(title_mode_key(false, false, false), "title.multiplayer.other");
 }
 
 /// Request for a screen to the application.
@@ -48,8 +51,8 @@ pub enum Action {
     SaveOptions,
     /// "Cancel" during the connection.
     CancelConnect,
-    /// Opening a world in singleplayer (folder, world just created).
-    OpenWorld(std::path::PathBuf, bool),
+    /// Opening a world in singleplayer.
+    OpenWorld(std::path::PathBuf, crate::world_list::Opening),
     /// Resource pack of the world to load before opening (`resources.zip`), or to remove.
     WorldPack(std::path::PathBuf),
     DropWorldPack,
@@ -60,6 +63,10 @@ pub enum Action {
     ResetDemo,
     /// System notification (title, message).
     Toast(Box<(Component, Option<Component>)>),
+    /// Text for the narrator, after the others.
+    Say(String),
+    /// Narrator option changed: said, and shown in a notification.
+    Narrator,
     /// Reply to the server's code of conduct: accepted, "do not warn again" box, text.
     Conduct { accepted: bool, remember: bool, text: String },
     /// "Disconnect" on the reconfiguration screen.
@@ -81,6 +88,7 @@ const OPTIONS: u32 = 7;
 const QUIT: u32 = 8;
 const PLAY_DEMO: u32 = 9;
 const RESET_DEMO: u32 = 10;
+const CREDITS: u32 = 11;
 
 /// "Splash" text (§ 1.3): lines of the file, without the line that is never shown.
 pub fn splash_lines(text: &str) -> Vec<String> {
@@ -122,6 +130,8 @@ struct Title {
     /// Text context the buttons were built in: a new language or new fonts rebuild them, like the
     /// game that lays a screen out again when it comes back on top (closing the language menu).
     built_for: Option<TextContext>,
+    /// The buttons were built with the account's answer about multiplayer (see [`Title::layout`]).
+    account_read: bool,
     splash: Option<Vec<StyledChar>>,
     /// Version, copyright and splash width, kept while the language and the fonts stay
     /// (`RUSTCRAFT_OPT_TITLE_TEXT_CACHE`; off: built again on every frame).
@@ -138,6 +148,23 @@ struct Title {
 }
 
 impl Title {
+    /// Buttons for this window size and text context. Until the account is read (`account_read`),
+    /// multiplayer is offered without asking `refusal` (why it is refused), which would hold the
+    /// window until the services answer; the buttons are built again once it is read.
+    fn layout(&mut self, gui: &Gui, size: (i32, i32), account_read: bool, refusal: fn() -> Option<&'static str>) {
+        let context = Some(gui.text_context());
+        if self.size == size && self.built_for == context && self.account_read == account_read {
+            return;
+        }
+        (self.size, self.built_for, self.account_read) = (size, context, account_read);
+        let demo = rc_sim::demo::launch_demo()
+            .then(|| crate::world_list::demo_world_present(&crate::world_list::demo_world_dir()));
+        let refusal = if account_read { refusal() } else { None };
+        let keyboard = self.panel.keyboard;
+        self.panel = Panel::new(title_widgets(gui, size, demo, refusal));
+        self.panel.keyboard = keyboard;
+    }
+
     /// Opacities (logo and edition, rest of the screen) of the opening fade (§ 1.6): nothing before
     /// 1 s, then linear appearance until 2 s.
     fn alphas(&mut self) -> (f32, f32) {
@@ -157,12 +184,6 @@ impl Title {
             1.0
         };
         (if self.keep_logo { 1.0 } else { rest }, rest)
-    }
-
-    /// The kept texts, built again when the language or the fonts changed since.
-    fn texts(&mut self, gui: &Gui) -> &TitleTexts {
-        let splash = self.splash.as_deref();
-        self.texts.get(gui, self.keep_texts, |gui| TitleTexts::new(gui, splash))
     }
 }
 
@@ -305,7 +326,7 @@ fn loading_text_top(height: i32, map: bool) -> i32 {
 }
 
 /// Colour of a chunk map cell (opaque; black without status), like the game.
-fn status_color(s: Option<rc_sim::prep::Status>) -> u32 {
+pub(crate) fn status_color(s: Option<rc_sim::prep::Status>) -> u32 {
     use rc_sim::prep::Status;
     0xff00_0000
         | match s {
@@ -377,6 +398,10 @@ const LOADING_MAX: std::time::Duration = std::time::Duration::from_secs(30);
 /// Stack of the out-of-world screens.
 pub struct Front {
     stack: Vec<Screen>,
+    /// World loading that goes on without its screen, replaced by the demo welcome or a dialog.
+    pub(crate) unseen_loading: Option<Loading>,
+    /// It comes back if the screen that replaced it closes first.
+    loading_returns: bool,
     /// Clicks to sound.
     pub clicks: u32,
     splashes: Vec<String>,
@@ -393,6 +418,9 @@ pub struct Front {
     pub login_finished: bool,
     /// Current connection opened by a server transfer.
     pub transfer_connection: bool,
+    /// Last server joined from the local network part of the list; a transfer keeps the server it
+    /// started from, hence this mark.
+    pub lan_guest: bool,
     /// Current connection started by a multiplayer quick play, its network connection not open
     /// yet: a failure then carries the quick play title, like the game.
     pub quick_play_connection: bool,
@@ -417,6 +445,8 @@ impl Front {
     pub fn new(splashes: Vec<String>, username: String) -> Front {
         Front {
             stack: Vec::new(),
+            unseen_loading: None,
+            loading_returns: false,
             clicks: 0,
             splashes,
             username,
@@ -426,6 +456,7 @@ impl Front {
             kicked: None,
             login_finished: false,
             transfer_connection: false,
+            lan_guest: false,
             quick_play_connection: false,
             direct: false,
             test_next: 60,
@@ -451,6 +482,12 @@ impl Front {
         }
     }
 
+    /// Leaving now leaves a world: back in the configuration, the world is already gone, and what
+    /// was notified since (a pack refused, say) is not of that world.
+    pub fn leaves_a_world(&self) -> bool {
+        self.in_world && !self.is_reconfiguring()
+    }
+
     pub fn is_reconfiguring(&self) -> bool {
         self.stack.iter().any(|s| matches!(s, Screen::Reconfig(_)))
     }
@@ -458,6 +495,14 @@ impl Front {
     /// Connection screen in the foreground (a single attempt at a time).
     pub fn is_connecting(&self) -> bool {
         matches!(self.stack.last(), Some(Screen::Connecting(_)))
+    }
+
+    /// Connection screen of a closed connection removed, with what was opened over it (code of
+    /// conduct): its parent is on top again.
+    pub fn close_connecting(&mut self) {
+        if let Some(i) = self.stack.iter().rposition(|s| matches!(s, Screen::Connecting(_))) {
+            self.stack.truncate(i);
+        }
     }
 
     pub fn open_connecting(&mut self) {
@@ -513,15 +558,10 @@ impl Front {
     ) {
         self.in_world = false;
         self.pending = None;
-        // Multiplayer refused by the launcher or the account: back to the title screen, like the game.
-        let to_title = !solo && !rc_client::session::allows_multiplayer();
-        if self.is_connecting() {
-            self.stack.pop();
-        } else if solo || to_title {
-            self.open_title(o, false);
-        } else {
-            self.back_to_list(o);
-        }
+        // Multiplayer refused by the launcher or the account: a `gui.toTitle` button leading to a new
+        // title screen whatever the session, even from a connection screen, like the game.
+        let to_title = !rc_client::session::allows_multiplayer();
+        self.disconnect_parent(o, solo, to_title);
         // Game order: report to the server, open the report folder, back.
         let mut buttons = Vec::new();
         if info.bug_link.is_some() {
@@ -533,6 +573,21 @@ impl Front {
         buttons.push((TO_MENU, tr(lang, if to_title { "gui.toTitle" } else { "gui.toMenu" }, &[]), 200));
         let col = Column::new(Component::text(tr(lang, title, &[])), reason, buttons, 10, 2).stacked();
         self.stack.push(Screen::Disconnected(Box::new(col), info));
+    }
+
+    /// Screen under the disconnect screen: the title screen when multiplayer is refused
+    /// (`to_title`) or for the integrated server, otherwise the parent of the connection screen,
+    /// otherwise the server list.
+    fn disconnect_parent(&mut self, o: &Options, solo: bool, to_title: bool) {
+        if to_title {
+            self.open_title(o, false);
+        } else if self.is_connecting() {
+            self.stack.pop();
+        } else if solo {
+            self.open_title(o, false);
+        } else {
+            self.back_to_list(o);
+        }
     }
 
     /// Singleplayer quick launch to a missing world: error screen whose button leads to the
@@ -565,6 +620,15 @@ impl Front {
         self.open_multiplayer();
     }
 
+    /// Transfer, the connection left being closed: the new one opens over the screen the first was
+    /// started from, which a cancellation or a failure goes back to. Out of a world, it is still
+    /// there; the screens of a world (loading, reconfiguration, none) replaced it: server list.
+    pub fn ensure_parent(&mut self, o: &Options) {
+        if !matches!(self.stack.first(), Some(Screen::Title(_))) {
+            self.back_to_list(o);
+        }
+    }
+
     /// Opening a singleplayer world: loading screen right away (no connection screen),
     /// with the integrated server's preparation; the out-of-world stack is left.
     pub fn open_solo_loading(&mut self, prep: std::sync::Arc<rc_sim::prep::Prep>) {
@@ -592,7 +656,40 @@ impl Front {
         let mut l = solo.unwrap_or_else(|| Loading::new(LoadReason::Other));
         l.joined = true;
         l.since = Instant::now();
+        self.unseen_loading = None;
         self.stack.push(Screen::Loading(l));
+    }
+
+    /// Another screen takes the place of the loading screen (welcome of the demo, dialog): the loading
+    /// goes on unseen, the server hears of its end as usual ([`Self::loading_done`]). `returns`: it
+    /// comes back if that screen closes first (dialog, not the welcome).
+    pub fn leave_loading(&mut self, returns: bool) {
+        self.loading_returns &= returns;
+        if matches!(self.stack.last(), Some(Screen::Loading(l)) if l.joined)
+            && let Some(Screen::Loading(l)) = self.stack.pop()
+        {
+            self.unseen_loading = Some(l);
+            self.loading_returns = returns;
+        }
+    }
+
+    /// The dialog that replaced the loading screen closes: back to this one if the loading still runs.
+    /// True if it is shown again.
+    pub fn back_to_loading(&mut self) -> bool {
+        if !self.loading_returns {
+            return false;
+        }
+        let Some(l) = self.unseen_loading.take() else { return false };
+        self.stack.push(Screen::Loading(l));
+        true
+    }
+
+    /// Loading in progress, on screen or not.
+    fn loading_mut(&mut self) -> Option<&mut Loading> {
+        match self.stack.last_mut() {
+            Some(Screen::Loading(l)) => Some(l),
+            _ => self.unseen_loading.as_mut(),
+        }
     }
 
     /// Loading screen tick: smoothed progress of the integrated server (0.2 per tick).
@@ -616,19 +713,21 @@ impl Front {
             return;
         }
         self.stack.clear();
+        self.unseen_loading = None;
         self.stack.push(Screen::Loading(Loading::new(reason)));
     }
 
     /// Game event 13: chunk loading started.
     pub fn chunks_started(&mut self) {
-        if let Some(Screen::Loading(l)) = self.stack.last_mut() {
+        if let Some(l) = self.loading_mut() {
             l.started = true;
         }
     }
 
     /// End of the loading screen (§ 4.3): after event 13, player's world ready
     /// (`ready`: camera section meshed and visible, camera outside the world height,
-    /// spectator or dead), instant kept, then `close_delay` more; or 30 s after `login`.
+    /// spectator or dead) or 30 s spent since the login or the respawn, instant kept, then
+    /// `close_delay` more. Without event 13 the screen stays, however long, like the game.
     /// Returns true if the world is loaded (screen closed, or absent and `ready`).
     pub fn loading_done(&mut self, ready: bool) -> bool {
         self.loading_done_at(ready, Instant::now())
@@ -637,8 +736,8 @@ impl Front {
     /// [`Self::loading_done`] at the instant `now` (the tests give it).
     fn loading_done_at(&mut self, ready: bool, now: Instant) -> bool {
         let delay = self.close_delay;
-        match self.stack.last_mut() {
-            Some(Screen::Loading(l)) => {
+        match self.loading_mut() {
+            Some(l) => {
                 // `RUSTCRAFT_LOADHOLD=<ms>`: loading screen kept at least this long (captures).
                 static HOLD: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
                 let hold = *HOLD.get_or_init(|| {
@@ -648,28 +747,59 @@ impl Front {
                 if !l.joined {
                     return false;
                 }
-                if l.started && ready && l.ready_at.is_none() {
+                let open_for = now.saturating_duration_since(l.since);
+                if l.started && l.ready_at.is_none() && (ready || open_for > LOADING_MAX) {
                     l.ready_at = Some(now);
                 }
                 let shown = l.ready_at.is_some_and(|t| now.saturating_duration_since(t) >= delay);
-                let open_for = now.saturating_duration_since(l.since);
-                let done = (shown && open_for >= hold) || open_for >= LOADING_MAX;
+                let done = shown && open_for >= hold;
                 if done && rc_data::env_flag!("RUSTCRAFT_LOADLOG") {
                     eprintln!("loading: finished after {open_for:?} (13 received: {})", l.started);
                 }
                 if done {
-                    self.stack.pop();
+                    if self.unseen_loading.take().is_none() {
+                        self.stack.pop();
+                    }
                     // Delay of a new world: first loading only (respawns without delay).
                     self.close_delay = std::time::Duration::ZERO;
                 }
                 done
             }
-            _ => ready,
+            None => ready,
         }
     }
 
     pub fn is_open(&self) -> bool {
         !self.stack.is_empty() || self.save.is_some()
+    }
+
+    /// A notification sent now would be lost: hidden by a screen of the world (terrain loading), or by the one that a
+    /// connection or a world being prepared is about to open.
+    pub(crate) fn covers_notifications(&self) -> bool {
+        let leads_to_world = |s: &Screen| matches!(s, Screen::Connecting(_) | Screen::Loading(_));
+        self.in_world && self.is_open() || self.stack.iter().any(leads_to_world)
+    }
+
+    /// The top screen gives way to one opened over it (F3+F6): the title screen and those Escape
+    /// closes, neither the questions nor the waits.
+    pub fn gives_way(&self) -> bool {
+        let gives_way = match self.stack.last() {
+            Some(Screen::Title(_)) => !self.title_waits_for_account(),
+            Some(Screen::Multiplayer(_) | Screen::Edit(_) | Screen::Direct(_) | Screen::Onboarding(_)) => true,
+            Some(Screen::Symlink(_)) => true,
+            Some(Screen::Notice(n)) => n.kind == crate::notices::NoticeKind::Multiplayer,
+            Some(Screen::Solo(s)) => s.gives_way(),
+            _ => false,
+        };
+        gives_way && self.save.is_none()
+    }
+
+    /// Whether the panorama shows under the top screen: always, except on a loading screen through
+    /// a portal, whose opaque background covers it (its 24 MB are then not loaded for nothing;
+    /// `RUSTCRAFT_OPT_PORTAL_NO_PANORAMA=0`: loaded, the old path).
+    pub fn shows_panorama(&self) -> bool {
+        let covered = matches!(self.stack.last(), Some(Screen::Loading(l)) if l.reason != LoadReason::Other);
+        self.is_open() && !(covered && self.save.is_none() && rc_data::opt_switch!("RUSTCRAFT_OPT_PORTAL_NO_PANORAMA"))
     }
 
     /// Title screen alone (at startup or on return from a server); `fading`: opening fade.
@@ -687,6 +817,7 @@ impl Front {
             panel: Panel::default(),
             size: (-1, -1),
             built_for: None,
+            account_read: false,
             splash: splash.map(|s| widgets::chars(&s)),
             texts: Kept::default(),
             keep_texts: rc_data::opt_switch!("RUSTCRAFT_OPT_TITLE_TEXT_CACHE"),
@@ -762,16 +893,10 @@ impl Front {
         let size = (gui.width as i32, gui.height as i32);
         let Some(top) = self.stack.last_mut() else { return };
         match top {
-            Screen::Title(t) if t.size != size || t.built_for != Some(gui.text_context()) => {
-                t.size = size;
-                t.built_for = Some(gui.text_context());
-                let keyboard = t.panel.keyboard;
-                let demo = rc_sim::demo::launch_demo()
-                    .then(|| crate::world_list::demo_world_present(&crate::world_list::demo_world_dir()));
-                t.panel = Panel::new(title_widgets(gui, size, demo));
-                t.panel.keyboard = keyboard;
+            Screen::Title(t) => {
+                let account_read = t.account_read || rc_client::session::account_read();
+                t.layout(gui, size, account_read, rc_client::session::multiplayer_disabled_reason);
             }
-            Screen::Title(_) => {}
             Screen::Multiplayer(m) => m.layout(gui),
             Screen::Edit(e) => e.layout(gui),
             Screen::Direct(d) => d.layout(gui),
@@ -836,6 +961,7 @@ impl Front {
                             out.push(Action::Menu(vec![menus::Id::Options, menus::Id::Accessibility]))
                         }
                         Event::Press(QUIT) => out.push(Action::Quit),
+                        Event::Press(CREDITS) => out.push(Action::Menu(vec![menus::Id::Credits])),
                         _ => {}
                     }
                 }
@@ -936,11 +1062,11 @@ impl Front {
                     }
                 }
             }
-            Screen::Onboarding(n) => {
-                if let Some(crate::notices::OnboardOut::Menu(ids)) = n.handle(&events, escape) {
-                    out.push(Action::Menu(ids));
-                }
-            }
+            Screen::Onboarding(n) => match n.handle(o, &events, escape) {
+                Some(crate::notices::OnboardOut::Menu(ids)) => out.push(Action::Menu(ids)),
+                Some(crate::notices::OnboardOut::Narrator) => out.extend([Action::Narrator, Action::SaveOptions]),
+                None => {}
+            },
             Screen::Reconfig(n) => {
                 if n.wants_disconnect(&events) {
                     out.push(Action::LeaveServer);
@@ -1019,8 +1145,10 @@ impl Front {
         }
     }
 
-    /// Out-of-world tick: background jobs of the singleplayer screens (creation, copy, closing).
-    pub fn tick(&mut self, gui: &Gui) -> Vec<Action> {
+    /// What the background jobs of the out-of-world screens finished since the last call (world
+    /// opening steps, creation, copy, closing, account readings). Nothing here counts time: it may
+    /// be called on every frame, and never waits.
+    pub fn poll(&mut self, gui: &Gui) -> Vec<Action> {
         if let Some(s) = &mut self.save {
             let outs = s.tick(&gui.lang);
             if outs.iter().any(|o| matches!(o, crate::world_list::Out::Back)) {
@@ -1030,6 +1158,9 @@ impl Front {
         }
         self.insert_account_notices(&gui.lang);
         let outs = match self.stack.last_mut() {
+            Some(Screen::Multiplayer(m)) => {
+                return m.worlds_found(gui).into_iter().map(Action::Say).collect();
+            }
             Some(Screen::Solo(s)) => {
                 let mut outs = match self.world_pack_result.take() {
                     Some(ok) => s.world_pack_done(gui, ok),
@@ -1037,11 +1168,6 @@ impl Front {
                 };
                 outs.extend(s.tick(&gui.lang));
                 outs
-            }
-            // Singleplayer preparing (before `login`): out-of-world ticks.
-            Some(Screen::Loading(_)) => {
-                self.loading_tick();
-                return Vec::new();
             }
             _ => return Vec::new(),
         };
@@ -1063,16 +1189,11 @@ impl Front {
                         t.size = (-1, -1);
                     }
                 }
-                crate::world_list::Out::Open(_) | crate::world_list::Out::OpenNew(_) => {
-                    let (dir, new) = match o {
-                        crate::world_list::Out::OpenNew(d) => (d, true),
-                        crate::world_list::Out::Open(d) => (d, false),
-                        _ => continue,
-                    };
+                crate::world_list::Out::Open(dir, opening) => {
                     if matches!(self.stack.last(), Some(Screen::Solo(_))) {
                         self.stack.pop();
                     }
-                    out.push(Action::OpenWorld(dir, new));
+                    out.push(Action::OpenWorld(dir, opening));
                 }
                 crate::world_list::Out::Toast(b) => out.push(Action::Toast(b)),
                 crate::world_list::Out::WorldPack(p) => out.push(Action::WorldPack(p)),
@@ -1086,7 +1207,7 @@ impl Front {
     /// (copy of the experimental settings, world pack, disk space), a cancel goes back to
     /// the title screen like the game.
     pub fn open_solo_world(&mut self, gui: &Gui, data: std::sync::Arc<rc_data::VersionData>, dir: std::path::PathBuf) -> Vec<Action> {
-        let (s, outs) = crate::world_list::Solo::opening(gui, data, dir);
+        let (s, outs) = crate::world_list::Solo::opening(&gui.lang, data, dir);
         self.stack.push(Screen::Solo(Box::new(s)));
         self.solo_outs(outs)
     }
@@ -1157,13 +1278,6 @@ impl Front {
             && d.key_confirms(*k)
         {
             return self.handle(gui, o, vec![Event::Press(crate::server_list::DIRECT_SELECT)], false);
-        }
-        // Copyright notice (bottom right): "Credits & Attribution".
-        if let (Some(Screen::Title(t)), Input::Press(m, 0, _)) = (self.stack.last_mut(), &i)
-            && over_credits(gui, t.texts(gui).credits_width, *m)
-        {
-            self.clicks += 1;
-            return vec![Action::Menu(vec![menus::Id::Credits])];
         }
         let mut ev = Vec::new();
         let Some(p) = self.panel() else { return Vec::new() };
@@ -1251,16 +1365,11 @@ impl Front {
                 let (w, h) = (gui.width, gui.height);
                 match l.reason {
                     LoadReason::NetherPortal => {
-                        // Portal texture stretched over the whole screen, animated (one image per tick).
-                        let frame = ((time * 20.0) as usize) % 32;
-                        let name = if frame == 0 {
-                            "tex/block/nether_portal".to_owned()
-                        } else {
-                            format!("tex/block/nether_portal#{frame}")
-                        };
+                        // Portal texture stretched over the whole screen, animated like the blocks.
+                        gui.animate_portal(q, crate::sprite_anim::ticks());
                         // Written without blending: solid colours despite the texture's alpha.
                         gui.stratum(crate::gui::Blend::Opaque);
-                        gui.sprite(&name, 0.0, 0.0, w, h, 0xffff_ffff);
+                        gui.sprite(crate::gui::NETHER_PORTAL, 0.0, 0.0, w, h, 0xffff_ffff);
                         gui.stratum(crate::gui::Blend::Normal);
                     }
                     LoadReason::EndPortal => end_portal_background(gui),
@@ -1305,19 +1414,20 @@ fn end_portal_background(gui: &mut Gui) {
 }
 
 /// Friends button of the title screen, first of the three icons under the buttons: same rule as
-/// the pause menu (active with its tooltip unless the friends list is unavailable).
+/// the pause menu (greyed without a tooltip as long as the friends list is unavailable).
 fn title_friends(m: &dyn rc_text::Metrics, t: &dyn Fn(&str) -> String, (w, h): (i32, i32), available: bool) -> Widget {
     let x = w / 2 - (3 * 20 + 2 * 4) / 2;
     crate::menus::friends_button(m, t, FRIENDS, (x, h / 4 + 48 + 72), available)
 }
 
 /// Play buttons of the title screen from `y0`, 24 apart; returns them and the y of the last one.
-/// `demo`: demo launch, with whether the demo world exists.
+/// `demo`: demo launch, with whether the demo world exists; `refusal`: why multiplayer is refused.
 fn title_play_buttons(
     m: &dyn rc_text::Metrics,
     t: &dyn Fn(&str) -> String,
     (x, y0): (i32, i32),
     demo: Option<bool>,
+    refusal: Option<&str>,
 ) -> (Vec<Widget>, i32) {
     if let Some(present) = demo {
         // "Play Demo" opens or creates the demo world; "Reset Demo" needs one to delete.
@@ -1330,7 +1440,7 @@ fn title_play_buttons(
     let mut realms = Widget::button(REALMS, x, y0 + 48, 200, &t("menu.online")).inactive();
     // Multiplayer refused by the launcher or the account (ban, username to change): buttons
     // greyed out with the reason in a tooltip, like the game (`rc_client::session`).
-    if let Some(k) = rc_client::session::multiplayer_disabled_reason() {
+    if let Some(k) = refusal {
         multiplayer.set_tooltip(m, &t(k));
         multiplayer.active = false;
         realms.set_tooltip(m, &t(k));
@@ -1338,10 +1448,10 @@ fn title_play_buttons(
     (vec![Widget::button(SINGLEPLAYER, x, y0, 200, &t("menu.singleplayer")), multiplayer, realms], y0 + 48)
 }
 
-fn title_widgets(gui: &Gui, (w, h): (i32, i32), demo: Option<bool>) -> Vec<Widget> {
+fn title_widgets(gui: &Gui, (w, h): (i32, i32), demo: Option<bool>, refusal: Option<&str>) -> Vec<Widget> {
     let t = |k: &str| tr(&gui.lang, k, &[]);
     let x = w / 2 - 100;
-    let (mut v, last) = title_play_buttons(gui, &t, (x, h / 4 + 48), demo);
+    let (mut v, last) = title_play_buttons(gui, &t, (x, h / 4 + 48), demo, refusal);
     // Icon row 24 under the last play button, options and quit 24 lower.
     let icons_y = last + 24;
     let icon = |i: i32| w / 2 - (3 * 20 + 2 * 4) / 2 + (i - 1) * 24;
@@ -1367,6 +1477,15 @@ fn title_widgets(gui: &Gui, (w, h): (i32, i32), demo: Option<bool>) -> Vec<Widge
     );
     v.push(Widget::button(OPTIONS, x, icons_y + 24, 98, &t("menu.options")));
     v.push(Widget::button(QUIT, w / 2 + 2, icons_y + 24, 98, &t("menu.quit")));
+    // Copyright notice (bottom right), a button without its frame: "Credits & Attribution".
+    let credits = t("title.credits");
+    let width = rc_text::width(gui, &chars(&credits));
+    let (cx, cy) = credits_corner(gui, width);
+    let area = Kind::Area { sound: true, outline: false, extra: 0 };
+    v.push(Widget::new(CREDITS, area, cx, cy, width, 10, Vec::new()).saying(|s| {
+        s.title = Some(tr(&gui.lang, "gui.narrate.button", &[credits]));
+        s.usage = Some([t("narration.button.usage.focused"), t("narration.button.usage.hovered")]);
+    }));
     v
 }
 
@@ -1411,7 +1530,8 @@ fn draw_title(t: &mut Title, gui: &mut Gui, q: &wgpu::Queue, mouse: Option<(f32,
     }
     // Version (§ 1.5) at the bottom left, copyright at the bottom right.
     gui.text(q, &texts.version, 2.0, (h - 10) as f32, a | 0xff_ffff, true, 0);
-    let hover = mouse.is_some_and(|m| over_credits(gui, texts.credits_width, m));
+    let focus = t.panel.focus.and_then(|i| t.panel.widgets.get(i)).is_some_and(|w| w.id == CREDITS);
+    let hover = focus || mouse.is_some_and(|m| over_credits(gui, texts.credits_width, m));
     let (cx, cy) = credits_corner(gui, texts.credits_width);
     gui.text(q, texts.credits(hover), cx as f32, cy as f32, a | 0xff_ffff, true, 0);
     for wd in &mut t.panel.widgets {
@@ -1419,6 +1539,11 @@ fn draw_title(t: &mut Title, gui: &mut Gui, q: &wgpu::Queue, mouse: Option<(f32,
     }
     t.panel.draw(gui, q, mouse, time);
 }
+
+#[cfg(test)]
+mod joining_tests;
+#[cfg(test)]
+mod waiting_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1429,6 +1554,8 @@ mod tests {
     fn screens_with_kept_texts(o: &Options, keep: bool) -> Vec<Front> {
         let open = |setup: &dyn Fn(&mut Front)| {
             let mut front = Front::new(Vec::new(), "Player".into());
+            // Same draws on both paths (the rare "Minceraft" logo, one title in 10,000).
+            front.rng = JavaRandom::new(1);
             setup(&mut front);
             for screen in &mut front.stack {
                 if let Screen::Title(t) = screen {
@@ -1548,9 +1675,8 @@ mod tests {
         }
     }
 
-    /// Title friends button: active with the game's tooltip like the pause one, first icon of the
-    /// row; inactive without a tooltip when the friends list is unavailable (demo, offline
-    /// developer mode).
+    /// Title friends button, first icon of the row: greyed without a tooltip while the friends list is
+    /// unavailable (always for now), active with the game's tooltip otherwise, like the pause one.
     #[test]
     fn title_friends_button_follows_availability() {
         struct Fixed;
@@ -1653,12 +1779,12 @@ mod tests {
         }
         let t = |k: &str| k.to_owned();
         let ids = |v: &[Widget]| v.iter().map(|w| (w.id, w.y, w.active)).collect::<Vec<_>>();
-        let (absent, last) = title_play_buttons(&Fixed, &t, (60, 108), Some(false));
+        let (absent, last) = title_play_buttons(&Fixed, &t, (60, 108), Some(false), None);
         assert_eq!(ids(&absent), [(PLAY_DEMO, 108, true), (RESET_DEMO, 132, false)]);
         assert_eq!(last, 132);
-        let (present, _) = title_play_buttons(&Fixed, &t, (60, 108), Some(true));
+        let (present, _) = title_play_buttons(&Fixed, &t, (60, 108), Some(true), None);
         assert!(present[1].active);
-        let (normal, last) = title_play_buttons(&Fixed, &t, (60, 108), None);
+        let (normal, last) = title_play_buttons(&Fixed, &t, (60, 108), None, None);
         assert_eq!(normal.iter().map(|w| w.id).collect::<Vec<_>>(), [SINGLEPLAYER, MULTIPLAYER, REALMS]);
         assert_eq!(last, 156);
         assert_eq!(version_line(true), format!("Minecraft {VERSION_NAME} Demo"));
@@ -1726,6 +1852,51 @@ mod tests {
         f.quick_play_connection = true;
         f.open_solo_loading(std::sync::Arc::default());
         assert_eq!(f.disconnect_title(), "connect.failed");
+    }
+
+    /// Transfer during the configuration: the closed connection's screen gives way with what was
+    /// over it (code of conduct), its parent is on top again and the new attempt opens its own
+    /// (the old one stayed on top and the new connection never started).
+    #[test]
+    fn transfer_replaces_the_connection_screen() {
+        let mut f = Front::new(Vec::new(), "x".into());
+        // The reconfiguration screen stands for the parent (server list).
+        f.stack.push(Screen::Reconfig(Box::default()));
+        f.open_connecting();
+        f.open_notice(crate::notices::NoticeKind::Multiplayer);
+        f.close_connecting();
+        assert!(matches!(f.stack.as_slice(), [Screen::Reconfig(_)]) && !f.is_connecting());
+        f.open_connecting();
+        assert!(f.is_connecting() && f.stack.len() == 2);
+        // Without a connection screen (transfer in play): nothing removed.
+        f.stack.pop();
+        f.close_connecting();
+        assert!(matches!(f.stack.as_slice(), [Screen::Reconfig(_)]));
+    }
+
+    /// Disconnection from a connection screen: back to its parent; with multiplayer refused, a new
+    /// title screen, where its `gui.toTitle` button says it goes (it led to the server list).
+    #[test]
+    fn refused_multiplayer_disconnects_to_the_title_screen() {
+        let o = Options::default();
+        let mut f = Front::new(Vec::new(), "x".into());
+        for to_title in [false, true] {
+            f.stack.clear();
+            f.stack.push(Screen::Reconfig(Box::default()));
+            f.open_connecting();
+            f.disconnect_parent(&o, false, to_title);
+            if to_title {
+                assert!(matches!(f.stack.as_slice(), [Screen::Title(_)]));
+            } else {
+                assert!(matches!(f.stack.as_slice(), [Screen::Reconfig(_)]));
+            }
+        }
+        // Integrated server: the title screen in both cases.
+        for to_title in [false, true] {
+            f.stack.clear();
+            f.disconnect_parent(&o, true, to_title);
+            assert!(matches!(f.stack.as_slice(), [Screen::Title(_)]));
+        }
     }
 
     /// Singleplayer: loading screen opened right away (the old code went through the

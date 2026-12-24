@@ -12,7 +12,7 @@ use crate::enchanting::{self, Enchants, TableView};
 use crate::items::{Items, component, remove_component, same, set_component};
 use crate::menus::{Env, Kind, Menu, Role, SlotDef, Src, place_back};
 use crate::player::Stack;
-use crate::recipes::{Ingredient, Recipes, ingredient, json_to_nbt};
+use crate::recipes::{Ingredient, Recipes, ingredient, json_to_nbt, result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum St {
@@ -36,10 +36,10 @@ pub enum Ev {
     AnvilUsed,
     /// Grindstone: experience given back at the block's centre, event 1042.
     Grindstone(i32),
-    /// Smithing: event 1044, recipe used.
-    Smithed(Option<String>),
-    /// Stonecutter: take sound (once per tick).
-    StoneCut(Option<String>),
+    /// Smithing: event 1044, recipe used, inputs as they were before it.
+    Smithed(Option<String>, Vec<Stack>),
+    /// Stonecutter: take sound (once per tick), recipe used, input as it was before it.
+    StoneCut(Option<String>, Vec<Stack>),
     /// Loom: take sound (once per tick).
     LoomTake,
     /// S8: cartography table, take sound (once per tick).
@@ -139,15 +139,11 @@ impl Data {
                     else {
                         continue;
                     };
-                    let o = &v["output"];
+                    let o = result(&v["output"]);
                     brewing.push(Brew {
                         input: (i, potions_of(&v["input"])),
                         reagent: (r, potions_of(&v["reagent"])),
-                        out: (
-                            o["id"].as_str().unwrap_or("").to_owned(),
-                            o["count"].as_i64().unwrap_or(1) as i32,
-                            o.get("components").filter(|c| c.is_object()).map(json_to_nbt),
-                        ),
+                        out: (o.id, o.count, o.components),
                     });
                 }
                 "smithing_transform" | "smithing_trim" => {
@@ -155,11 +151,8 @@ impl Data {
                     let kind = if ty == "smithing_trim" {
                         SmithKind::Trim { pattern: v["pattern"].as_str().unwrap_or("").to_owned() }
                     } else {
-                        SmithKind::Transform {
-                            id: v["result"]["id"].as_str().unwrap_or("").to_owned(),
-                            count: v["result"]["count"].as_i64().unwrap_or(1) as i32,
-                            components: v["result"].get("components").filter(|c| c.is_object()).map(json_to_nbt),
-                        }
+                        let r = result(&v["result"]);
+                        SmithKind::Transform { id: r.id, count: r.count, components: r.components }
                     };
                     smithing.push(Smith {
                         id,
@@ -229,7 +222,9 @@ fn pot_test(items: &Items, p: &(Ingredient, Option<Vec<String>>), s: &Stack) -> 
 
 /// Product of a brewing recipe.
 pub fn brew_output(b: &Brew) -> Stack {
-    Stack { id: b.out.0.clone(), count: b.out.1, components: b.out.2.clone() }
+    let mut out = Stack { id: b.out.0.clone(), count: b.out.1, components: b.out.2.clone() };
+    crate::items::normalize_patch(&mut out);
+    out
 }
 
 pub fn menu_type(st: St) -> i32 {
@@ -612,6 +607,7 @@ pub fn on_take(m: &mut Menu, env: &mut dyn Env, inv: &mut [Option<Stack>], _take
             slots_changed(m, env, inv);
         }
         Some(St::Smithing) => {
+            let inputs = m.own.iter().take(3).flatten().cloned().collect();
             for k in 0..3 {
                 if let Some(s) = &mut m.own[k] {
                     s.count -= 1;
@@ -620,12 +616,13 @@ pub fn on_take(m: &mut Menu, env: &mut dyn Env, inv: &mut [Option<Stack>], _take
                     }
                 }
             }
-            env.station_event(Ev::Smithed(m.st.recipe.clone()));
+            env.station_event(Ev::Smithed(m.st.recipe.clone(), inputs));
             slots_changed(m, env, inv);
         }
         Some(St::Stonecutter) => {
             let recipe = m.st.recipe.clone();
             let had = m.own[0].is_some();
+            let input = m.own[0].iter().cloned().collect();
             if let Some(s) = &mut m.own[0] {
                 s.count -= 1;
                 if s.count <= 0 {
@@ -636,7 +633,7 @@ pub fn on_take(m: &mut Menu, env: &mut dyn Env, inv: &mut [Option<Stack>], _take
             if had {
                 stonecutter_result(m, env);
             }
-            env.station_event(Ev::StoneCut(recipe));
+            env.station_event(Ev::StoneCut(recipe, input));
         }
         Some(St::Loom) => {
             for k in [0, 1] {
@@ -868,9 +865,9 @@ fn set_damage(items: &Items, s: &mut Stack, d: i32) {
     crate::lootfn::set_damage(s, d.clamp(0, max.max(0)));
 }
 
-/// Valid repair material (`repairable` of the item).
+/// Valid repair material (`repairable` component of the stack).
 pub(crate) fn valid_repair(items: &Items, input: &Stack, add: &Stack) -> bool {
-    let Some(r) = items.default_component(input, "minecraft:repairable") else { return false };
+    let Some(r) = items.stack_component(input, "minecraft:repairable") else { return false };
     match &r["items"] {
         Value::String(t) => match t.strip_prefix('#') {
             Some(tag) => items.has_tag(tag, &add.id),
@@ -1169,10 +1166,8 @@ fn smithing_result(m: &mut Menu, env: &mut dyn Env) {
             let out = match &r.kind {
                 SmithKind::Transform { id, count, components } => m.own[1].as_ref().map(|base| {
                     let mut out = Stack { id: id.clone(), count: *count, components: base.components.clone() };
-                    if let Some(Nbt::Compound(f)) = components {
-                        for (k, v) in f {
-                            set_component(&mut out, k, v.clone());
-                        }
+                    if let Some(patch) = components {
+                        crate::items::apply_patch(&mut out, patch);
                     }
                     out
                 }),

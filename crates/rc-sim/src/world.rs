@@ -6,10 +6,14 @@ use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 use rc_data::VersionData;
+use rc_proto::nbt::Nbt;
 
 use crate::chunk::{self, Chunk, Height, Skip};
-use crate::region::{ReadPlan, RegionFile, SharedRegion, SharedRegions, Unreadable, local_index, region_name};
+use crate::region::{
+    ReadPlan, RegionFile, SharedRegion, SharedRegions, Unreadable, if_there, local_index, region_name,
+};
 use crate::states::States;
+use crate::storage_alerts::FailedChunks;
 
 /// How a dimension reads its region folders (`RUSTCRAFT_OPT_REGION_*`, each read once; tests
 /// build their own).
@@ -22,34 +26,80 @@ pub(crate) struct LoadPlan {
     /// Those files kept open by the dimension from one load to the next
     /// (`RUSTCRAFT_OPT_REGION_HANDLE_CACHE`, only with `shared_handle`).
     pub handle_cache: bool,
+    /// Short lists read by the calling thread and a few helpers of its own instead of the shared
+    /// pool, where they wait behind chunk generation; nothing handed to anyone when no region file
+    /// exists; the three folders read together (`RUSTCRAFT_OPT_READS_OFF_POOL`, only with
+    /// `shared_handle`).
+    pub off_pool: bool,
 }
 
 impl LoadPlan {
     /// The old path: every task opens its region file, old read.
     #[cfg(test)]
-    pub(crate) const OLD: LoadPlan = LoadPlan { read: ReadPlan::OLD, shared_handle: false, handle_cache: false };
+    pub(crate) const OLD: LoadPlan =
+        LoadPlan { read: ReadPlan::OLD, shared_handle: false, handle_cache: false, off_pool: false };
 
     pub(crate) fn from_switches() -> LoadPlan {
         LoadPlan {
             read: ReadPlan::from_switches(),
             shared_handle: rc_data::opt_switch!("RUSTCRAFT_OPT_REGION_SHARED_HANDLE"),
             handle_cache: rc_data::opt_switch!("RUSTCRAFT_OPT_REGION_HANDLE_CACHE"),
+            off_pool: rc_data::opt_switch!("RUSTCRAFT_OPT_READS_OFF_POOL"),
         }
     }
 }
 
-/// Region files opened for one load, by region coordinates (`None`: absent or unreadable file).
-type OpenRegions = HashMap<(i32, i32), Option<std::sync::Arc<SharedRegion>>>;
+/// Longest list always kept off the shared pool: a step across a chunk corner brings about 130
+/// chunks into the largest view.
+const SHORT_LIST: usize = 160;
+/// Chunks read by one job off the pool: a single region is shared between the threads too.
+const CHUNKS_PER_JOB: usize = 4;
+
+/// Threads of a read kept off the pool, the calling one included: half the logical cores, at most
+/// four. The helpers run at normal priority, above the pool: more of them would take the cores the
+/// frames need.
+fn own_threads() -> usize {
+    (crate::helper_pool::logical_cores() / 2).clamp(1, 4)
+}
+
+/// Region file opened for reading: `None` when there is none, an error when it does not open.
+type Opened<T> = Result<Option<T>, Unreadable>;
+
+/// Region files opened for one load, by region coordinates.
+type OpenRegions = HashMap<(i32, i32), Opened<std::sync::Arc<SharedRegion>>>;
 
 /// Outcome of loading a chunk.
 #[derive(Debug)]
 pub enum Load {
     Absent,
-    /// Present but not loadable (status, version, corruption): never rewritten.
+    /// Present but not loadable (status, version, corruption).
     Skipped(Skip),
     Unreadable(Unreadable),
     Loaded(Box<Chunk>),
 }
+
+impl Load {
+    /// New terrain is made there, like the game, and saved over what the disk held: nothing was
+    /// saved, the generation was not finished, or the data is damaged. Never over a chunk too old to
+    /// convert or that may be sound; the generation refuses those of a newer version by itself.
+    pub(crate) fn is_made_again(&self) -> bool {
+        match self {
+            Load::Absent | Load::Skipped(Skip::NotFull(_) | Skip::Corrupt(_)) => true,
+            Load::Unreadable(e) => !e.may_be_sound(),
+            Load::Skipped(Skip::OldVersion(_)) | Load::Loaded(_) => false,
+        }
+    }
+}
+
+/// What a world saves of one chunk, in its three region folders.
+pub(crate) struct Saved {
+    pub(crate) chunk: Load,
+    pub(crate) entities: RawRead,
+    pub(crate) poi: RawRead,
+}
+
+/// Raw compound of a chunk of one region folder: `None` when nothing is saved there.
+pub(crate) type RawRead = Result<Option<Nbt>, Unreadable>;
 
 #[derive(Clone)]
 pub struct Dimension {
@@ -57,21 +107,20 @@ pub struct Dimension {
     pub name: String,
     pub dir: PathBuf,
     pub height: Height,
+    /// Type of its chunk generator (`minecraft:noise`…), told to the conversion of its old chunks;
+    /// `None` when the world's settings say nothing of it.
+    pub(crate) generator: Option<String>,
     /// Flags of the dimension type (data extracted from the game, immutable), read at first
     /// use instead of a name lookup at each call (`RUSTCRAFT_OPT_SIMLIGHTMISC`).
     pub(crate) kind: std::sync::OnceLock<DimKind>,
+    /// Sea level of its generator, read at first use (`mobs::surface::sea_level`).
+    pub(crate) sea_level: std::sync::OnceLock<i32>,
     /// Region files kept open for reading between loads (`RUSTCRAFT_OPT_REGION_HANDLE_CACHE`),
     /// shared by the clones; closed with the last clone or by [`Dimension::close_region_files`].
     pub(crate) region_files: std::sync::Arc<SharedRegions>,
-    /// The overworld, by its name, decided once at the creation (`RUSTCRAFT_OPT_DIMFLAGS`).
-    overworld: bool,
-}
-
-/// `RUSTCRAFT_OPT_DIMFLAGS` (default on): the overworld test of the hot mob paths reads a flag
-/// decided when the dimension is created instead of comparing its name at every call. (The
-/// Nether test it also covered is gone: the mobs' light reads the ambient light of the type.)
-fn dimension_flags() -> bool {
-    rc_data::opt_switch!("RUSTCRAFT_OPT_DIMFLAGS")
+    /// Chunks that could not be read, or found in the wrong place, shared by the clones until the
+    /// server tells the player.
+    pub(crate) failed_reads: std::sync::Arc<FailedChunks>,
 }
 
 /// Flags of a dimension type, same rules as the lookups they replace: unknown type
@@ -82,11 +131,21 @@ pub(crate) struct DimKind {
     pub sky: bool,
     /// Ceiling (first type of that name; absent: false).
     pub ceiling: bool,
-    /// Sky without "nether" lighting (first type of that name; absent: true): weather exists.
+    /// Sky without a ceiling (first type of that name; absent: true): weather exists.
     pub weather: bool,
     /// Ambient light (first type of that name; absent: 0): how far the mobs' brightness curve
     /// is raised towards full light.
     pub ambient_light: f32,
+    /// Lava flows and pushes fast (`gameplay/fast_lava` of the type's file; absent: false).
+    pub fast_lava: bool,
+    /// The type applies the game's day timeline (night, what sleeps, burns or wakes with it).
+    pub day: bool,
+    /// The type applies the game's moon timeline.
+    pub moon: bool,
+    /// `has_fixed_time` of the type's file (absent: false): neither bright nor dark outside.
+    pub fixed_time: bool,
+    /// Sky light level the type gives by itself, before the day and the weather (full: 15).
+    pub sky_level: f32,
 }
 
 impl DimKind {
@@ -95,8 +154,17 @@ impl DimKind {
         DimKind {
             sky: t.is_none_or(|t| t.has_skylight),
             ceiling: t.is_some_and(|t| t.has_ceiling),
-            weather: t.is_none_or(|t| t.has_skylight && !t.nether_light),
+            weather: t.is_none_or(|t| t.has_skylight && !t.has_ceiling),
             ambient_light: t.map_or(0.0, |t| t.ambient_light),
+            // Read from the pack stack by `Server::dim_kind`.
+            fast_lava: false,
+            day: false,
+            moon: false,
+            fixed_time: false,
+            sky_level: t.map_or(15.0, |t| {
+                let own = t.attributes.iter().filter(|e| e.attr == "gameplay/sky_light_level");
+                own.fold(15.0, |level, e| rc_env::apply(rc_env::Kind::Float, e.op, [level, 0.0, 0.0, 0.0], e.arg)[0])
+            }),
         }
     }
 }
@@ -113,27 +181,55 @@ impl Dimension {
             name: name.to_owned(),
             dir: dimension_dir(world, name),
             height,
+            generator: None,
             kind: std::sync::OnceLock::new(),
+            sea_level: std::sync::OnceLock::new(),
             region_files: Default::default(),
-            overworld: name == crate::dims::OVERWORLD,
+            failed_reads: Default::default(),
         }
     }
 
-    /// The overworld (flag kept since the creation; old path: name compared).
-    pub(crate) fn is_overworld(&self) -> bool {
-        if !dimension_flags() {
-            return self.name == crate::dims::OVERWORLD;
-        }
-        #[cfg(test)]
-        assert_eq!(self.overworld, self.name == crate::dims::OVERWORLD, "dimension renamed without `rename`");
-        self.overworld
+    /// The same dimension, its chunks made by a generator of type `generator`.
+    pub(crate) fn with_generator(self, generator: Option<&str>) -> Dimension {
+        Dimension { generator: generator.map(str::to_owned), ..self }
     }
 
-    /// Renames the dimension in a test (its flag follows).
+    /// Region file of a chunk in the folder `sub` (`region`, `entities`, `poi`).
+    pub(crate) fn region_path(&self, sub: &str, (x, z): (i32, i32)) -> PathBuf {
+        self.dir.join(sub).join(region_name(x, z))
+    }
+
+    /// A chunk of the folder `sub` that could not be read, noted for the player.
+    pub(crate) fn note_failed_read(&self, sub: &str, chunk: (i32, i32), error: String) {
+        self.failed_reads.note_read(self.region_path(sub, chunk), chunk, error, false);
+    }
+
+    /// The raw compound a read of the folder `sub` gave.
+    fn raw_chunk(&self, sub: &str, p: (i32, i32), read: Result<Option<ParsedRoot>, Unreadable>) -> RawRead {
+        match read {
+            Ok(None) => Ok(None),
+            Ok(Some(Ok(mut root))) => {
+                if sub == "region" {
+                    chunk::settle_at(&mut root, p);
+                }
+                Ok(Some(root))
+            }
+            Ok(Some(Err(e))) => Err(Unreadable::Damaged(e.to_string())),
+            Err(e) => {
+                if e.counts_as_absent() {
+                    eprintln!("chunk {p:?} of {}: {e}, taken as absent", self.dir.join(sub).display());
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Renames the dimension in a test (its flags follow).
     #[cfg(test)]
     pub(crate) fn rename(&mut self, name: &str) {
         self.name = name.to_owned();
-        self.overworld = name == crate::dims::OVERWORLD;
+        self.sea_level = std::sync::OnceLock::new();
+        self.kind = std::sync::OnceLock::new();
     }
 
     /// Closes the region files kept for reading (world closed: its folder may be deleted, renamed
@@ -166,8 +262,8 @@ impl Dimension {
         if !(plan.shared_handle && plan.handle_cache) {
             return self.load(&[(x, z)], data, states).pop().map_or(Load::Absent, |(_, load)| load);
         }
-        let Some(file) = self.region_files.get(&self.region_dir().join(region_name(x, z))) else { return Load::Absent };
-        read_one_shared(&file, x, z, plan.read, data, states, self)
+        let file = self.region_files.get(&self.region_dir().join(region_name(x, z)));
+        read_one_shared(file.as_ref().map(Option::as_deref), x, z, plan.read, data, states, self)
     }
 
     /// Biome of one cell of a chunk as saved complete, read on the calling thread without
@@ -187,29 +283,19 @@ impl Dimension {
             let section = usize::try_from(section_y - self.height.min_section()).ok()?;
             return Some(chunk.sections.get(section)?.biomes.get(cell));
         }
-        let file = self.region_files.get(&self.region_dir().join(region_name(x, z)))?;
+        let file = self.region_files.get(&self.region_dir().join(region_name(x, z))).ok()??;
         let root = file.read_then(local_index(x, z), x, z, plan.read, crate::nbtio::parse_root).ok()??.ok()?;
-        crate::chunk::saved_biome_cell(root, (x, z), section_y, cell, states, self.height, &self.name)
+        crate::chunk::saved_biome_cell(root, section_y, cell, states, self.height, &self.name, self.generator.as_deref())
     }
 
-    /// Loads chunks: grouped by region, one pool task per region.
+    /// Loads chunks: grouped by region, one task per region.
     pub fn load(&self, chunks: &[(i32, i32)], data: &VersionData, states: &States) -> Vec<((i32, i32), Load)> {
-        self.load_split(chunks, data, states, usize::MAX)
+        self.load_split_with(chunks, data, states, usize::MAX, LoadPlan::from_switches())
     }
 
     /// Like [`Dimension::load`], each region split into tasks of at most `per_task` chunks: a
     /// small list taken from one or two regions then occupies several threads instead of one or
     /// two. Same outcomes, in the same order per region.
-    pub fn load_split(
-        &self,
-        chunks: &[(i32, i32)],
-        data: &VersionData,
-        states: &States,
-        per_task: usize,
-    ) -> Vec<((i32, i32), Load)> {
-        self.load_split_with(chunks, data, states, per_task, LoadPlan::from_switches())
-    }
-
     pub(crate) fn load_split_with(
         &self,
         chunks: &[(i32, i32)],
@@ -229,50 +315,125 @@ impl Dimension {
                     let mut file = open_for_reading(&path, plan.read);
                     list.into_iter()
                         .map(|(x, z)| {
-                            let Some(f) = file.as_mut() else { return ((x, z), Load::Absent) };
-                            ((x, z), read_one(f, x, z, data, states, self))
+                            let load = match file.as_mut() {
+                                Ok(Some(f)) => read_one(f, x, z, data, states, self),
+                                Ok(None) => Load::Absent,
+                                Err(e) => Load::Unreadable(e.clone()),
+                            };
+                            ((x, z), load)
                         })
                         .collect::<Vec<_>>()
                 })
                 .collect();
         }
         let files = self.open_regions(&dir, &tasks, plan);
-        tasks
-            .into_par_iter()
-            .flat_map_iter(|(r, list)| {
-                let file = files.get(&r).and_then(Option::as_deref);
-                list.into_iter()
-                    .map(|(x, z)| {
-                        let Some(f) = file else { return ((x, z), Load::Absent) };
-                        ((x, z), read_one_shared(f, x, z, plan.read, data, states, self))
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect()
+        self.read_tasks(tasks, plan, none_open(&files), |r, (x, z)| {
+            read_one_shared(file_of(&files, r), x, z, plan.read, data, states, self)
+        })
     }
 
-    /// Raw compounds of a region folder (`entities`, `poi`), one task per region.
-    pub fn load_raw(&self, sub: &str, chunks: &[(i32, i32)]) -> Vec<((i32, i32), Option<rc_proto::nbt::Nbt>)> {
-        self.load_raw_split(sub, chunks, usize::MAX)
-    }
-
-    /// Like [`Dimension::load_raw`], regions split as in [`Dimension::load_split`].
-    pub fn load_raw_split(
+    /// The three region folders of `chunks` in one pass (`off_pool`): one list of jobs instead of
+    /// three waits, each as long as its fullest region.
+    pub(crate) fn load_saved(
         &self,
-        sub: &str,
         chunks: &[(i32, i32)],
+        data: &VersionData,
+        states: &States,
         per_task: usize,
-    ) -> Vec<((i32, i32), Option<rc_proto::nbt::Nbt>)> {
-        self.load_raw_split_with(sub, chunks, per_task, LoadPlan::from_switches())
+        plan: LoadPlan,
+    ) -> Vec<((i32, i32), Saved)> {
+        let tasks = tasks_by_region(chunks, per_task);
+        let [blocks, entities, poi] =
+            ["region", "entities", "poi"].map(|sub| self.open_regions(&self.dir.join(sub), &tasks, plan));
+        let nothing_saved = none_open(&blocks) && none_open(&entities) && none_open(&poi);
+        let raw = |sub, f, p| self.raw_chunk(sub, p, read_raw_shared(f, p, plan.read));
+        self.read_tasks(tasks, plan, nothing_saved, |r, (x, z)| Saved {
+            entities: raw("entities", file_of(&entities, r), (x, z)),
+            poi: raw("poi", file_of(&poi, r), (x, z)),
+            chunk: read_one_shared(file_of(&blocks, r), x, z, plan.read, data, states, self),
+        })
     }
 
+    /// Runs `read` (region, chunk) over `tasks`, results in task order. On the shared pool, a task
+    /// per piece of work; with `off_pool`, a short list, or one the pool would give no more threads
+    /// than ours, stays with the calling thread and its helpers, and a list without any region file
+    /// (`nothing_saved`) with the calling thread alone.
+    fn read_tasks<T: Send>(
+        &self,
+        tasks: Vec<RegionTask>,
+        plan: LoadPlan,
+        nothing_saved: bool,
+        read: impl Fn((i32, i32), (i32, i32)) -> T + Sync,
+    ) -> Vec<((i32, i32), T)> {
+        let read_list = |r: (i32, i32), list: &[(i32, i32)]| {
+            #[cfg(test)]
+            self.region_files.note_thread();
+            list.iter().map(|&p| (p, read(r, p))).collect::<Vec<_>>()
+        };
+        let threads = if nothing_saved { 1 } else { own_threads() };
+        let short = || tasks.len() <= threads || tasks.iter().map(|t| t.1.len()).sum::<usize>() <= SHORT_LIST;
+        if plan.off_pool && (nothing_saved || short()) {
+            let read_list = &read_list;
+            let jobs: Vec<_> = tasks
+                .iter()
+                .flat_map(|(r, list)| list.chunks(CHUNKS_PER_JOB).map(move |part| move || read_list(*r, part)))
+                .collect();
+            let cores = crate::helper_pool::logical_cores();
+            let read = crate::helper_pool::run_in_order_at_most(cores, threads, jobs);
+            return read.into_iter().flatten().collect();
+        }
+        tasks.into_par_iter().flat_map_iter(|(r, list)| read_list(r, &list)).collect()
+    }
+
+    /// Raw compounds of a region folder, one task per region; `None`: absent or unreadable. For
+    /// those who write over what they do not find: [`Dimension::read_raw`].
+    pub fn load_raw(&self, sub: &str, chunks: &[(i32, i32)]) -> Vec<((i32, i32), Option<rc_proto::nbt::Nbt>)> {
+        self.read_raw(sub, chunks).into_iter().map(|(p, raw)| (p, raw.ok().flatten())).collect()
+    }
+
+    /// The structure starts chunk `chunk` records on disk ([`chunk::stored_starts`]). `None`: no such
+    /// chunk, or not readable.
+    pub(crate) fn stored_starts(&self, chunk: (i32, i32)) -> Option<rc_proto::nbt::Nbt> {
+        let root = self.load_raw("region", &[chunk]).pop()?.1?;
+        chunk::stored_starts(root, &self.name, self.generator.as_deref())
+    }
+
+    /// Like [`Dimension::load_raw`], with why a chunk could not be read. Lists are only read here by
+    /// the generation thread: work of the background, left on the shared pool.
+    pub(crate) fn read_raw(&self, sub: &str, chunks: &[(i32, i32)]) -> Vec<((i32, i32), RawRead)> {
+        let plan = LoadPlan { off_pool: false, ..LoadPlan::from_switches() };
+        self.load_raw_split_with(sub, chunks, usize::MAX, plan)
+    }
+
+    /// The raw compounds of the chunks of `chunks` that an older version may have made, that hold
+    /// structure starts or that `wanted` asks for; the bytes of the others are searched but not
+    /// parsed: they read as absent.
+    pub(crate) fn read_maybe_old(
+        &self,
+        chunks: &[(i32, i32)],
+        wanted: impl Fn((i32, i32)) -> bool + Sync,
+    ) -> Vec<((i32, i32), RawRead)> {
+        let plan = LoadPlan { off_pool: false, ..LoadPlan::from_switches() };
+        let tasks = tasks_by_region(chunks, MAYBE_OLD_PER_TASK);
+        let files = self.open_regions(&self.region_dir(), &tasks, plan);
+        self.read_tasks(tasks, plan, none_open(&files), |r, (x, z)| {
+            let Some(f) = file_of(&files, r).map_err(Unreadable::clone)? else { return Ok(None) };
+            let read = f.read_then(local_index(x, z), x, z, plan.read, |bytes| {
+                let parsed = chunk::may_be_old(bytes) || chunk::holds_starts(bytes) || wanted((x, z));
+                parsed.then(|| crate::nbtio::parse_root(bytes))
+            });
+            self.raw_chunk("region", (x, z), read.map(Option::flatten))
+        })
+    }
+
+    /// Like [`Dimension::read_raw`], regions split as in [`Dimension::load_split_with`].
     pub(crate) fn load_raw_split_with(
         &self,
         sub: &str,
         chunks: &[(i32, i32)],
         per_task: usize,
         plan: LoadPlan,
-    ) -> Vec<((i32, i32), Option<rc_proto::nbt::Nbt>)> {
+    ) -> Vec<((i32, i32), RawRead)> {
         let dir = self.dir.join(sub);
         let tasks = tasks_by_region(chunks, per_task);
         if !plan.shared_handle {
@@ -283,53 +444,68 @@ impl Dimension {
                     let mut file = open_for_reading(&dir.join(format!("r.{rx}.{rz}.mca")), plan.read);
                     list.into_iter()
                         .map(|(x, z)| {
-                            let nbt = file
-                                .as_mut()
-                                .and_then(|f| f.read(local_index(x, z), x, z).ok().flatten())
-                                .and_then(|b| crate::nbtio::parse_root(&b).ok());
-                            ((x, z), nbt)
+                            let read = match file.as_mut() {
+                                Ok(Some(f)) => f.read(local_index(x, z), x, z),
+                                Ok(None) => return ((x, z), Ok(None)),
+                                Err(e) => Err(e.clone()),
+                            };
+                            let read = read.map(|b| b.map(|b| crate::nbtio::parse_root(&b)));
+                            ((x, z), self.raw_chunk(sub, (x, z), read))
                         })
                         .collect::<Vec<_>>()
                 })
                 .collect();
         }
         let files = self.open_regions(&dir, &tasks, plan);
-        tasks
-            .into_par_iter()
-            .flat_map_iter(|(r, list)| {
-                let file = files.get(&r).and_then(Option::as_deref);
-                list.into_iter()
-                    .map(|(x, z)| {
-                        let nbt = file
-                            .and_then(|f| {
-                                f.read_then(local_index(x, z), x, z, plan.read, crate::nbtio::parse_root).ok()
-                            })
-                            .flatten()
-                            .and_then(Result::ok);
-                        ((x, z), nbt)
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect()
+        self.read_tasks(tasks, plan, none_open(&files), |r, p| {
+            self.raw_chunk(sub, p, read_raw_shared(file_of(&files, r), p, plan.read))
+        })
     }
 
-    /// Each region file of `tasks` opened once for this load, side by side on the pool; taken from
-    /// (and left in) the dimension's kept files with `handle_cache`.
+    /// Each region file of `tasks` opened once for this load, side by side on the pool, or one after
+    /// the other on the calling thread (`off_pool`: a missing file, the usual case where the world
+    /// is being generated, costs microseconds); taken from (and left in) the dimension's kept files
+    /// with `handle_cache`.
     fn open_regions(&self, folder: &Path, tasks: &[RegionTask], plan: LoadPlan) -> OpenRegions {
         let mut regions: Vec<(i32, i32)> = tasks.iter().map(|t| t.0).collect();
         regions.sort_unstable();
         regions.dedup();
-        regions
-            .into_par_iter()
-            .map(|(rx, rz)| {
-                let path = folder.join(format!("r.{rx}.{rz}.mca"));
-                let file = if plan.handle_cache {
-                    self.region_files.get(&path)
-                } else {
-                    SharedRegion::open(&path).ok().map(std::sync::Arc::new)
-                };
-                ((rx, rz), file)
-            })
+        let open = |(rx, rz): (i32, i32)| {
+            #[cfg(test)]
+            self.region_files.note_thread();
+            let path = folder.join(format!("r.{rx}.{rz}.mca"));
+            let file = if plan.handle_cache {
+                self.region_files.get(&path)
+            } else {
+                if_there(&path, SharedRegion::open(&path)).map(|f| f.map(std::sync::Arc::new))
+            };
+            ((rx, rz), file)
+        };
+        if plan.off_pool {
+            return regions.into_iter().map(open).collect();
+        }
+        regions.into_par_iter().map(open).collect()
+    }
+
+    /// The chunks `chunks` read whatever their status, as if their generation was finished: for
+    /// their blocks only.
+    pub(crate) fn load_as_finished(
+        &self,
+        chunks: &[(i32, i32)],
+        data: &VersionData,
+        states: &States,
+    ) -> Vec<((i32, i32), Load)> {
+        let read = |root: Option<rc_proto::nbt::Nbt>| {
+            let Some(mut root) = root else { return Load::Absent };
+            if let Err(why) = chunk::upgrade(&mut root, &self.name, self.generator.as_deref()) {
+                return Load::Skipped(why);
+            }
+            crate::nbtio::set(&mut root, "Status", rc_proto::nbt::Nbt::String("minecraft:full".into()));
+            chunk::parse(root, data, states, self.height).map_or_else(Load::Skipped, |c| Load::Loaded(Box::new(c)))
+        };
+        self.read_raw("region", chunks)
+            .into_iter()
+            .map(|(p, root)| (p, root.map_or_else(Load::Unreadable, read)))
             .collect()
     }
 
@@ -352,7 +528,7 @@ impl Dimension {
                 .into_par_iter()
                 .flat_map_iter(|(rx, rz)| {
                     let path = dir.join(format!("r.{rx}.{rz}.mca"));
-                    let Some(mut f) = open_for_reading(&path, plan.read) else { return Vec::new() };
+                    let Ok(Some(mut f)) = open_for_reading(&path, plan.read) else { return Vec::new() };
                     let present: Vec<usize> = f.present().collect();
                     present
                         .into_iter()
@@ -378,8 +554,22 @@ impl Dimension {
                 f.present().map(move |i| (f, ((rx << 5) + (i & 31) as i32, (rz << 5) + (i >> 5) as i32)))
             })
             .collect();
-        work.into_par_iter().map(|(f, (x, z))| ((x, z), read_one_shared(f, x, z, plan.read, data, states, self))).collect()
+        work.into_par_iter()
+            .map(|(f, (x, z))| ((x, z), read_one_shared(Ok(Some(f)), x, z, plan.read, data, states, self)))
+            .collect()
     }
+}
+
+/// Chunks per pool task of [`Dimension::read_maybe_old`]: inflating one costs about 0.1 ms.
+const MAYBE_OLD_PER_TASK: usize = 8;
+
+/// The open file of region `r`, if there is one, or why it does not open.
+fn file_of(files: &OpenRegions, r: (i32, i32)) -> Result<Option<&SharedRegion>, &Unreadable> {
+    files.get(&r).map_or(Ok(None), |f| f.as_ref().map(Option::as_deref))
+}
+
+fn none_open(files: &OpenRegions) -> bool {
+    files.values().all(|f| !matches!(f, Ok(Some(_))))
 }
 
 /// Chunks of one region read by one pool task.
@@ -407,10 +597,12 @@ fn tasks_by_region(chunks: &[(i32, i32)], per_task: usize) -> Vec<RegionTask> {
 }
 
 /// A region file of its own for one task (old path), read the way `plan` says.
-fn open_for_reading(path: &Path, plan: ReadPlan) -> Option<RegionFile> {
-    let mut f = RegionFile::open(path, false).ok()?;
-    f.read_plan = plan;
-    Some(f)
+fn open_for_reading(path: &Path, plan: ReadPlan) -> Opened<RegionFile> {
+    let mut f = if_there(path, RegionFile::open(path, false))?;
+    if let Some(f) = &mut f {
+        f.read_plan = plan;
+    }
+    Ok(f)
 }
 
 fn read_one(f: &mut RegionFile, x: i32, z: i32, data: &VersionData, states: &States, dim: &Dimension) -> Load {
@@ -421,9 +613,9 @@ fn read_one(f: &mut RegionFile, x: i32, z: i32, data: &VersionData, states: &Sta
     }
 }
 
-/// Like `read_one` on a shared file: the NBT is parsed straight from the inflated bytes.
+/// Like `read_one` on a shared file ([`file_of`]): the NBT is parsed straight from the inflated bytes.
 fn read_one_shared(
-    f: &SharedRegion,
+    f: Result<Option<&SharedRegion>, &Unreadable>,
     x: i32,
     z: i32,
     plan: ReadPlan,
@@ -431,11 +623,24 @@ fn read_one_shared(
     states: &States,
     dim: &Dimension,
 ) -> Load {
-    match f.read_then(local_index(x, z), x, z, plan, crate::nbtio::parse_root) {
+    match read_raw_shared(f, (x, z), plan) {
         Ok(Some(root)) => chunk_of(root, x, z, data, states, dim),
         Ok(None) => Load::Absent,
         Err(e) => Load::Unreadable(e),
     }
+}
+
+/// Root compound of a chunk, or why its bytes are not one.
+type ParsedRoot = Result<Nbt, crate::Error>;
+
+/// Raw compound of a chunk in a shared file ([`file_of`], see [`Dimension::raw_chunk`]).
+fn read_raw_shared(
+    f: Result<Option<&SharedRegion>, &Unreadable>,
+    (x, z): (i32, i32),
+    plan: ReadPlan,
+) -> Result<Option<ParsedRoot>, Unreadable> {
+    let Some(f) = f.map_err(Unreadable::clone)? else { return Ok(None) };
+    f.read_then(local_index(x, z), x, z, plan, crate::nbtio::parse_root)
 }
 
 fn chunk_of(
@@ -450,17 +655,19 @@ fn chunk_of(
         Ok(r) => r,
         Err(e) => return Load::Skipped(Skip::Corrupt(e.to_string())),
     };
-    let converted = match chunk::upgrade(&mut root, &dim.name) {
+    let converted = match chunk::upgrade(&mut root, &dim.name, dim.generator.as_deref()) {
         Ok(converted) => converted,
         Err(s) => return Load::Skipped(s),
     };
+    if let Some(stored) = chunk::settle_at(&mut root, (x, z)) {
+        dim.failed_reads.note_misplaced(dim.region_path("region", (x, z)), (x, z), Some(stored));
+    }
     match chunk::parse(root, data, states, dim.height) {
         // A converted chunk is written back at the next save: converted once.
-        Ok(mut c) if (c.x, c.z) == (x, z) => {
+        Ok(mut c) => {
             c.dirty |= converted;
             Load::Loaded(Box::new(c))
         }
-        Ok(c) => Load::Skipped(Skip::Corrupt(format!("position ({}, {}) instead of ({x}, {z})", c.x, c.z))),
         Err(s) => Load::Skipped(s),
     }
 }

@@ -8,13 +8,19 @@
 //! writing it; all before the translucent terrain. Nothing is sent or drawn while the
 //! lists are empty (no active entry: no cost).
 
+mod octree;
+pub(crate) mod server_chunks;
+
 use hashbrown::HashMap;
 use std::time::{Duration, Instant};
 
 use rc_physics::Aabb;
 
-use crate::entities::{Entity, Kind};
+use crate::entities::{Entity, Kind, dragon_parts};
 use crate::nametag::Glyph;
+use crate::pack_shaders::text::{self, Kept, Mode, Part};
+use crate::pack_shaders::draws::Layer as Place;
+use crate::pack_shaders::pipelines::Family;
 use crate::render::FrameVisibility;
 use crate::render::upload::Uploader;
 use crate::render::upload::per_frame::FrameBuffer;
@@ -31,15 +37,16 @@ pub struct Segment {
     pub b: [f32; 3],
     /// RGBA colour (bytes, gamma space).
     pub color: [u8; 4],
+    /// In pixels. Below zero, the width of a line that the game gives with a true direction (`segment_vertex`).
     pub width: f32,
 }
 
 /// Filled face (four corners in outline order).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Face {
-    p: [[f32; 3]; 4],
-    color: [u8; 4],
+pub(crate) struct Face {
+    pub p: [[f32; 3]; 4],
+    pub color: [u8; 4],
 }
 
 /// Floating text glyph: anchor, block per font pixel.
@@ -51,7 +58,7 @@ struct TextInst {
     glyph: Glyph,
 }
 
-/// List to fill: `Depth` depth-tested, `Front` always visible, `Crosshair` after the hand.
+/// List to fill: `Depth` depth-tested, `Front` always visible, `Crosshair` after the hand, which may hide it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Layer {
     Depth,
@@ -60,12 +67,49 @@ pub enum Layer {
 }
 
 /// Segment lists: opaque depth, translucent depth, opaque front, translucent
-/// front, crosshair.
+/// front, crosshair, then fishing lines and opaque points, both of the depth.
 const OPAQUE: usize = 0;
 const TRANSLUCENT: usize = 1;
 const FRONT_OPAQUE: usize = 2;
 const FRONT_TRANSLUCENT: usize = 3;
 const CROSSHAIR: usize = 4;
+const STRINGS: usize = 5;
+const POINTS: usize = 6;
+const LISTS: usize = 7;
+
+/// Nothing is drawn nearer to the eye (also in tech_cells.wgsl).
+const NEAR: f32 = 0.05;
+
+/// Cells beyond which their cubes stay ours when the shaders of packs draw the lines: they take 1.3 kB each there, an
+/// area holds up to 48³ of them, and there may be several areas.
+const MOST_CELLS_FOR_PACKS: usize = 1 << 15;
+
+/// Improved transparency: what the shaders of the packs gather in our place.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct GatheredByPacks {
+    pub faces: bool,
+    pub lines: bool,
+    pub texts: bool,
+}
+
+/// What a frame draws, for whoever draws it another way. Everything is relative to the camera's integer origin but the
+/// crosshair, in the frame of the view.
+pub(crate) struct Traces<'a> {
+    pub opaque: &'a [Segment],
+    pub translucent: &'a [Segment],
+    /// Always in front: opaque, then translucent.
+    pub front: [&'a [Segment]; 2],
+    /// Its black border, then its colours, one per axis of the world.
+    pub crosshair: &'a [Segment],
+    pub strings: &'a [Segment],
+    /// Segments of no length.
+    pub points: &'a [Segment],
+    /// From the farthest to the nearest.
+    pub faces: &'a [Face],
+}
+
+/// Has the shaders of packs draw a part of a family in the pass; `false`, and nothing done, if it is ours to draw.
+pub(crate) type ByPacks<'a> = &'a dyn Fn(Family, Place, &mut wgpu::RenderPass<'_>) -> bool;
 
 /// Floating text: default scale (block per font pixel = scale / 16).
 const TEXT_SCALE: f32 = 0.32;
@@ -79,17 +123,22 @@ struct Caches {
     supported: Option<(Instant, Vec<i32>)>,
     /// Sky light sections: edges and faces (500 ms).
     sections: Option<(Instant, SectionShapes)>,
+    /// Chunks held when the texts over the server's chunks were last refreshed (3 s).
+    chunks: Option<server_chunks::Snapshot>,
     /// Glyphs laid out per text (white), and generation of the sheet.
     glyphs: HashMap<String, Vec<Glyph>>,
     glyph_gen: u32,
+    /// Texts laid out for the shaders of the packs, by colour too.
+    faces: Kept<(String, u32), (), Vec<text::Face>>,
 }
 
 pub struct DebugLines {
-    /// Segments: opaque (write depth), translucent, always in front.
-    line_pipelines: [wgpu::RenderPipeline; 3],
+    /// Segments: opaque (write depth), translucent, always in front, the same writing depth, colours of the crosshair.
+    line_pipelines: [wgpu::RenderPipeline; 5],
     face_pipeline: wgpu::RenderPipeline,
     text_pipeline: wgpu::RenderPipeline,
-    front_text_pipeline: wgpu::RenderPipeline,
+    /// "Always in front" texts, then the same writing depth.
+    front_text_pipelines: [wgpu::RenderPipeline; 2],
     /// "Always in front" glyphs (sent after `texts`, in the same buffer).
     front_texts: Vec<TextInst>,
     front_text_count: u32,
@@ -100,12 +149,12 @@ pub struct DebugLines {
     text_sampler: wgpu::Sampler,
     text_axes: FrameBuffer,
     text_bind: Option<(wgpu::BindGroup, u32)>,
-    /// The five segment lists, one after the other (`ranges`).
+    /// The segment lists, one after the other (`ranges`).
     segment_buffer: FrameBuffer,
     face_buffer: FrameBuffer,
     /// Depth-tested glyphs, then the "always in front" ones.
     text_buffer: FrameBuffer,
-    lists: [Vec<Segment>; 5],
+    lists: [Vec<Segment>; LISTS],
     faces: Vec<Face>,
     texts: Vec<TextInst>,
     /// An opaque face or text exists (draw order, see `draw`).
@@ -116,9 +165,9 @@ pub struct DebugLines {
     /// Invisible blocks of the structure blocks' save areas (one GPU instance per cell).
     pub(crate) show_air: crate::tech_blocks::ShowAirCells,
     /// Axes of the text panel (right, up).
-    right_up: [[f32; 4]; 2],
+    pub(crate) right_up: [[f32; 4]; 2],
     /// Instance ranges sent, per list; number of faces and glyphs sent.
-    ranges: [std::ops::Range<u32>; 5],
+    ranges: [std::ops::Range<u32>; LISTS],
     face_count: u32,
     text_count: u32,
     cache: Caches,
@@ -206,7 +255,7 @@ impl DebugLines {
             [Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })]
         };
         let seg_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Unorm8x4, 3 => Float32];
-        let line = |compare: wgpu::CompareFunction, write: bool, blend: Option<wgpu::BlendState>| {
+        let biased_line = |compare, write, bias, blend: Option<wgpu::BlendState>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("debug lines"),
                 layout: Some(&pl),
@@ -227,12 +276,13 @@ impl DebugLines {
                     targets: &target(blend),
                 }),
                 primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: depth(compare, write),
+                depth_stencil: depth(compare, write).map(|state| wgpu::DepthStencilState { bias, ..state }),
                 multisample: Default::default(),
                 multiview_mask: None,
                 cache: None,
             })
         };
+        let line = |compare, write, blend| biased_line(compare, write, wgpu::DepthBiasState::default(), blend);
         let alpha = Some(wgpu::BlendState::ALPHA_BLENDING);
         let face_attrs = wgpu::vertex_attr_array![
             0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3, 4 => Unorm8x4
@@ -337,7 +387,7 @@ impl DebugLines {
         let text_pipeline = text_pipe(crate::render::DEPTH_NEARER, true);
         // "Always in front" texts: no depth test, drawn from farthest to
         // nearest (the game tests them against each other on a cleared depth).
-        let front_text_pipeline = text_pipe(wgpu::CompareFunction::Always, false);
+        let front_text_pipelines = [false, true].map(|write| text_pipe(wgpu::CompareFunction::Always, write));
         let text_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Nearest,
             min_filter: wgpu::FilterMode::Nearest,
@@ -353,10 +403,12 @@ impl DebugLines {
                 line(crate::render::DEPTH_NEARER, true, None),
                 line(crate::render::DEPTH_NEARER, false, alpha),
                 line(wgpu::CompareFunction::Always, false, alpha),
+                line(wgpu::CompareFunction::Always, true, alpha),
+                biased_line(crate::render::DEPTH_NEARER, true, crate::render::depth_bias(1, 1.0), None),
             ],
             face_pipeline,
             text_pipeline,
-            front_text_pipeline,
+            front_text_pipelines,
             front_texts: Vec::new(),
             front_text_count: 0,
             bind,
@@ -433,24 +485,36 @@ impl DebugLines {
         ]);
     }
 
-    /// Improved transparency: opaque segments of the "depth" layer, with the solids.
-    pub fn draw_solid(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_segments(pass, OPAQUE, 0);
-        self.show_air.draw(pass, &self.bind);
+    /// Improved transparency: opaque segments of the "depth" layer, with the solids. The shaders of the packs draw the
+    /// opaque faces and the texts there too, as in the game.
+    pub fn draw_solid(&self, pass: &mut wgpu::RenderPass<'_>, by_packs: ByPacks<'_>) {
+        by_packs(Family::Debug, Place::Solid, pass);
+        let lines = by_packs(Family::Lines, Place::Traces, pass);
+        if !lines {
+            self.draw_segments(pass, OPAQUE, 0);
+            self.draw_segments(pass, STRINGS, 0);
+        }
+        by_packs(Family::WorldText, Place::Last, pass);
+        if !by_packs(Family::Debug, Place::Traces, pass) {
+            self.draw_segments(pass, POINTS, 0);
+        }
+        if !(lines && self.packs_may_draw_cubes()) {
+            self.show_air.draw(pass, &self.bind);
+        }
     }
 
     /// Improved transparency, stage `f`: faces, translucent segments and texts of the
-    /// "depth" layer (opaque faces and texts included).
-    pub fn draw_oit(&self, pass: &mut wgpu::RenderPass<'_>, f: crate::oit::Frame<'_>) {
+    /// "depth" layer (opaque faces and texts included), less what the shaders of the packs draw.
+    pub fn draw_oit(&self, pass: &mut wgpu::RenderPass<'_>, f: crate::oit::Frame<'_>, by_packs: GatheredByPacks) {
         let Some([seg, face, text]) = &self.oit else { return };
-        if let Some(buf) = self.face_buffer.buffer().filter(|_| self.face_count > 0) {
+        if let Some(buf) = self.face_buffer.buffer().filter(|_| self.face_count > 0 && !by_packs.faces) {
             f.set(pass, face);
             pass.set_bind_group(1, &self.bind, &[]);
             pass.set_vertex_buffer(0, buf.slice(..));
             pass.draw(0..6, 0..self.face_count);
         }
         let r = self.ranges[TRANSLUCENT].clone();
-        if let Some(buf) = self.segment_buffer.buffer().filter(|_| !r.is_empty()) {
+        if let Some(buf) = self.segment_buffer.buffer().filter(|_| !r.is_empty() && !by_packs.lines) {
             f.set(pass, seg);
             pass.set_bind_group(1, &self.bind, &[]);
             pass.set_vertex_buffer(0, buf.slice(..));
@@ -458,6 +522,7 @@ impl DebugLines {
         }
         if let (Some(buf), Some((bind, _))) = (self.text_buffer.buffer(), &self.text_bind)
             && self.text_count > 0
+            && !by_packs.texts
         {
             f.set(pass, text);
             pass.set_bind_group(1, bind, &[]);
@@ -476,6 +541,7 @@ impl DebugLines {
         self.front_texts.clear();
         self.opaque_faces = false;
         self.opaque_texts = false;
+        self.cache.faces.begin();
         self.show_air.begin_frame();
     }
 
@@ -496,14 +562,26 @@ impl DebugLines {
     /// Segment from `a` to `b` (frame relative to the camera's integer origin), filed according to its
     /// opacity.
     pub fn line(&mut self, layer: Layer, a: [f32; 3], b: [f32; 3], color: u32, width: f32) {
-        // Clipping at the plane in front of the camera (0.1 block): an end behind the eye would corrupt the
-        // projection of the quad.
-        let (mut a, mut b) = (a, b);
+        if let Some((a, b)) = self.in_view(a, b) {
+            self.push(layer, Segment { a, b, color: rgba(color), width });
+        }
+    }
+
+    /// Piece of a fishing line, from the hook to the hand: black, with the solids.
+    pub(crate) fn string(&mut self, a: [f32; 3], b: [f32; 3], width: f32) {
+        if let Some((a, b)) = self.in_view(a, b) {
+            self.lists[STRINGS].push(Segment { a, b, color: [0, 0, 0, 255], width: -width });
+        }
+    }
+
+    /// What is left of a segment in front of the camera, if anything.
+    fn in_view(&self, mut a: [f32; 3], mut b: [f32; 3]) -> Option<([f32; 3], [f32; 3])> {
+        // Clipping at the near plane: an end behind the eye would corrupt the projection of the quad.
         if let Some((eye, f)) = self.clip {
-            let d = |p: [f32; 3]| (p[0] - eye[0]) * f[0] + (p[1] - eye[1]) * f[1] + (p[2] - eye[2]) * f[2] - 0.1;
+            let d = |p: [f32; 3]| (p[0] - eye[0]) * f[0] + (p[1] - eye[1]) * f[1] + (p[2] - eye[2]) * f[2] - NEAR;
             let (da, db) = (d(a), d(b));
             if da < 0.0 && db < 0.0 {
-                return;
+                return None;
             }
             let cut = |p: [f32; 3], q: [f32; 3], dp: f32, dq: f32| {
                 let t = dp / (dp - dq);
@@ -515,10 +593,7 @@ impl DebugLines {
                 b = cut(b, a, db, da);
             }
         }
-        if a == b {
-            return;
-        }
-        self.push(layer, Segment { a, b, color: rgba(color), width });
+        (a != b).then_some((a, b))
     }
 
     fn push(&mut self, layer: Layer, s: Segment) {
@@ -536,24 +611,22 @@ impl DebugLines {
     /// Point: square of `size` pixels on screen.
     pub fn point(&mut self, layer: Layer, p: [f32; 3], color: u32, size: f32) {
         if let Some((eye, f)) = self.clip
-            && (p[0] - eye[0]) * f[0] + (p[1] - eye[1]) * f[1] + (p[2] - eye[2]) * f[2] < 0.05
+            && (p[0] - eye[0]) * f[0] + (p[1] - eye[1]) * f[1] + (p[2] - eye[2]) * f[2] < NEAR
         {
             return;
         }
-        self.push(layer, Segment { a: p, b: p, color: rgba(color), width: size });
+        let point = Segment { a: p, b: p, color: rgba(color), width: size };
+        if layer == Layer::Depth && point.color[3] == 255 {
+            self.lists[POINTS].push(point);
+        } else {
+            self.push(layer, point);
+        }
     }
 
     /// Outline of a box (12 edges).
     pub fn cuboid(&mut self, layer: Layer, min: [f32; 3], max: [f32; 3], color: u32, width: f32) {
-        let p = |i: u8| {
-            [
-                if i & 1 != 0 { max[0] } else { min[0] },
-                if i & 2 != 0 { max[1] } else { min[1] },
-                if i & 4 != 0 { max[2] } else { min[2] },
-            ]
-        };
-        for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
-            self.line(layer, p(a), p(b), color, width);
+        for [a, b] in box_edges(min, max) {
+            self.line(layer, a, b, color, width);
         }
     }
 
@@ -587,9 +660,20 @@ impl DebugLines {
 
     /// Text centred on `pos`, growing downwards from it, `scale` = style scale (0.32 by
     /// default: 0.02 block per font pixel).
-    fn text(&mut self, gui: &mut crate::gui::Gui, queue: &wgpu::Queue, pos: [f32; 3], s: &str, color: u32, scale: f32) {
+    pub(crate) fn text(
+        &mut self,
+        gui: &mut crate::gui::Gui,
+        queue: &wgpu::Queue,
+        pos: [f32; 3],
+        s: &str,
+        color: u32,
+        scale: f32,
+    ) {
         let c = rgba(color);
         self.opaque_texts |= c[3] == 255;
+        if gui.world_texts().is_some() {
+            return self.text_to_packs(gui, queue, Part::Traces, pos, s, color, scale);
+        }
         self.texts.extend(text_glyphs(&mut self.cache, gui, queue, pos, s, c, scale));
     }
 
@@ -603,11 +687,39 @@ impl DebugLines {
         color: u32,
         scale: f32,
     ) {
+        if gui.world_texts().is_some() {
+            return self.text_to_packs(gui, queue, Part::OnTop, pos, s, color, scale);
+        }
         if self.cache.glyph_gen != gui.glyph_gen {
             self.cache.glyphs.clear();
             self.cache.glyph_gen = gui.glyph_gen;
         }
         self.front_texts.extend(text_glyphs(&mut self.cache, gui, queue, pos, s, rgba(color), scale));
+    }
+
+    /// Either of them for the shaders of the packs.
+    #[allow(clippy::too_many_arguments)]
+    fn text_to_packs(
+        &mut self,
+        gui: &mut crate::gui::Gui,
+        queue: &wgpu::Queue,
+        part: Part,
+        pos: [f32; 3],
+        s: &str,
+        color: u32,
+        scale: f32,
+    ) {
+        let faces = self.cache.faces.laid(gui.sheets_stamp(), (s.to_owned(), color), |()| true, || {
+            let chars = rc_text::styled_chars(&rc_text::flatten(&rc_text::Component::text(s), &gui.lang));
+            ((), gui.centred_faces(queue, &chars, color, 0), text::is_live(&chars))
+        });
+        let k = scale / 16.0;
+        let [right, up] = self.right_up.map(|[x, y, z, _]| glam::Vec3::new(x, y, z));
+        let axes = [right, -up, right.cross(up)].map(|axis| (axis * k).extend(0.0));
+        let pose = glam::Mat4::from_cols(axes[0], axes[1], axes[2], glam::Vec3::from(pos).extend(1.0));
+        if let Some(texts) = gui.world_texts() {
+            texts.add(part, Mode::Normal, (&pose, text::FULL_LIGHT), faces);
+        }
     }
 
     /// Sends the frame's lists through the uploader (its transit ring under
@@ -646,7 +758,7 @@ impl DebugLines {
         self.upload_faces(queue, up);
     }
 
-    /// The five segment lists, one after the other in their buffer.
+    /// The segment lists, one after the other in their buffer.
     fn upload_segments(&mut self, queue: &wgpu::Queue, up: &mut Uploader) {
         let mut next = 0u32;
         for (range, list) in self.ranges.iter_mut().zip(&self.lists) {
@@ -722,7 +834,10 @@ impl DebugLines {
     }
 
     fn draw_segments(&self, pass: &mut wgpu::RenderPass<'_>, list: usize, pipeline: usize) {
-        let r = self.ranges[list].clone();
+        self.draw_range(pass, self.ranges[list].clone(), pipeline);
+    }
+
+    fn draw_range(&self, pass: &mut wgpu::RenderPass<'_>, r: std::ops::Range<u32>, pipeline: usize) {
         let Some(buf) = self.segment_buffer.buffer() else { return };
         if r.is_empty() {
             return;
@@ -755,60 +870,147 @@ impl DebugLines {
         pass.draw(0..6, 0..self.text_count);
     }
 
-    fn draw_front_texts(&self, pass: &mut wgpu::RenderPass<'_>) {
+    /// Texts of [`Layer::Front`], over its segments; `writes_depth`: see [`Self::draw_front_lines`].
+    pub fn draw_front_texts(&self, pass: &mut wgpu::RenderPass<'_>, writes_depth: bool) {
         let (Some(buf), Some((bind, _))) = (self.text_buffer.buffer(), &self.text_bind) else { return };
         if self.front_text_count == 0 {
             return;
         }
-        pass.set_pipeline(&self.front_text_pipeline);
+        pass.set_pipeline(&self.front_text_pipelines[usize::from(writes_depth)]);
         pass.set_bind_group(1, bind, &[]);
         pass.set_vertex_buffer(0, buf.slice(..));
         pass.draw(0..6, self.text_count..self.text_count + self.front_text_count);
     }
 
-    /// Drawing of a list; group 0 (world camera) must be bound. `Depth` follows the game's
-    /// order: each kind of overlay is drawn at its first appearance in the sequence "opaque
-    /// group (faces, lines, texts), translucent group (faces, lines, texts)", the kinds
-    /// already seen being grouped with their first appearance.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, layer: Layer) {
-        match layer {
-            Layer::Depth => {
-                if self.opaque_faces {
-                    self.draw_faces(pass);
-                }
-                self.draw_segments(pass, OPAQUE, 0);
-                self.show_air.draw(pass, &self.bind);
-                if self.opaque_texts {
-                    self.draw_texts(pass);
-                }
-                if !self.opaque_faces {
-                    self.draw_faces(pass);
-                }
-                self.draw_segments(pass, TRANSLUCENT, 1);
-                if !self.opaque_texts {
-                    self.draw_texts(pass);
-                }
-            }
-            Layer::Front => {
-                self.draw_segments(pass, FRONT_OPAQUE, 2);
-                self.draw_segments(pass, FRONT_TRANSLUCENT, 2);
-                self.draw_front_texts(pass);
-            }
-            Layer::Crosshair => self.draw_segments(pass, CROSSHAIR, 2),
+    /// What the frame draws, for whoever draws it another way.
+    pub(crate) fn traces(&self) -> Traces<'_> {
+        let list = |list: usize| self.lists[list].as_slice();
+        Traces {
+            opaque: list(OPAQUE),
+            translucent: list(TRANSLUCENT),
+            front: [list(FRONT_OPAQUE), list(FRONT_TRANSLUCENT)],
+            crosshair: list(CROSSHAIR),
+            strings: list(STRINGS),
+            points: list(POINTS),
+            faces: &self.faces,
         }
     }
 
-    /// The frame uploaded filled faces: their shader has no fog, so they show at any distance
+    /// Edges of the cubes of the show-air cells, unless there are too many of them for the shaders of packs.
+    pub(crate) fn cubes(&self) -> impl Iterator<Item = Segment> {
+        let edges = self.packs_may_draw_cubes().then(|| self.show_air.edges()).into_iter().flatten();
+        edges.filter_map(|(a, b, color)| {
+            let (a, b) = self.in_view(a, b)?;
+            Some(Segment { a, b, color: rgba(color), width: crate::tech_blocks::MARKER_LINE_WIDTH })
+        })
+    }
+
+    fn packs_may_draw_cubes(&self) -> bool {
+        self.show_air.cells().len() <= MOST_CELLS_FOR_PACKS
+    }
+
+    /// The layer [`Layer::Depth`], less what the shaders of the packs draw; group 0 (world camera) must be bound. Follows
+    /// the game's order: each kind of overlay is drawn at its first appearance in the sequence "opaque group (faces,
+    /// lines, texts, points), translucent group (faces, lines, texts)", the kinds already seen being grouped with their
+    /// first appearance.
+    pub(crate) fn draw_in_the_world(&self, pass: &mut wgpu::RenderPass<'_>, by_packs: ByPacks<'_>) {
+        let faces = |pass: &mut _| {
+            if !by_packs(Family::Debug, Place::Solid, pass) {
+                self.draw_faces(pass);
+            }
+        };
+        let texts = |pass: &mut _| {
+            if !by_packs(Family::WorldText, Place::Last, pass) {
+                self.draw_texts(pass);
+            }
+        };
+        if self.opaque_faces {
+            faces(pass);
+        }
+        let lines = by_packs(Family::Lines, Place::Traces, pass);
+        if !lines {
+            self.draw_segments(pass, OPAQUE, 0);
+            self.draw_segments(pass, STRINGS, 0);
+        }
+        if !(lines && self.packs_may_draw_cubes()) {
+            self.show_air.draw(pass, &self.bind);
+        }
+        if self.opaque_texts {
+            texts(pass);
+        }
+        if !by_packs(Family::Debug, Place::Traces, pass) {
+            self.draw_segments(pass, POINTS, 0);
+        }
+        if !self.opaque_faces {
+            faces(pass);
+        }
+        if !by_packs(Family::Lines, Place::BlendedTraces, pass) {
+            self.draw_segments(pass, TRANSLUCENT, 1);
+        }
+        if !self.opaque_texts {
+            texts(pass);
+        }
+    }
+
+    /// Drawing of a list, whole; group 0 (world camera) must be bound.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, layer: Layer) {
+        match layer {
+            Layer::Depth => self.draw_in_the_world(pass, &|_, _, _| false),
+            Layer::Front => {
+                self.draw_front_lines(pass, false);
+                self.draw_front_texts(pass, false);
+            }
+            Layer::Crosshair => {
+                // Its black border, then its colours a little nearer: both hidden by the hand in front of them.
+                let std::ops::Range { start, end } = self.ranges[CROSSHAIR];
+                let colours = start + (end - start) / 2;
+                self.draw_range(pass, start..colours, 0);
+                self.draw_range(pass, colours..end, 4);
+            }
+        }
+    }
+
+    /// Segments of [`Layer::Front`]. `writes_depth`: over the depth of the world, for the effects that read it.
+    pub fn draw_front_lines(&self, pass: &mut wgpu::RenderPass<'_>, writes_depth: bool) {
+        let pipeline = if writes_depth { 3 } else { 2 };
+        self.draw_segments(pass, FRONT_OPAQUE, pipeline);
+        self.draw_segments(pass, FRONT_TRANSLUCENT, pipeline);
+    }
+
+    /// 3D crosshair, one block in front of the eye and along the axes of the world: its black border, then its colours.
+    /// In the frame of the view, unlike the rest: neither the sway nor the fog of the world has a hold on it.
+    pub(crate) fn add_crosshair(&mut self, yaw: f32, pitch: f32, gui_scale: u32) {
+        let axes = crate::camera::view_rotation(yaw, pitch);
+        let centre = glam::Vec3::NEG_Z;
+        let end = |axis: usize| centre + axes.col(axis).truncate() * (0.01 * gui_scale as f32);
+        let colours = [0xFFFF_0000, 0xFF00_FF00, 0xFF7F_7FFF];
+        let lines = [([0xFF00_0000; 3], 4.0), (colours, 2.0)];
+        for (colours, width) in lines {
+            let axis = |(axis, color)| Segment {
+                a: centre.to_array(),
+                b: end(axis).to_array(),
+                color: rgba(color),
+                width: -width,
+            };
+            self.lists[CROSSHAIR].extend(colours.into_iter().enumerate().map(axis));
+        }
+    }
+
+    /// The frame shows the 3D crosshair (known as soon as the lists are filled).
+    pub fn shows_crosshair(&self) -> bool {
+        !self.lists[CROSSHAIR].is_empty()
+    }
+
+    /// The frame uploaded filled faces or points: they have no fog, so they show at any distance
     /// (`render::fog_cull`).
-    pub fn draws_filled_faces(&self) -> bool {
-        self.face_count > 0
+    pub fn draws_without_fog(&self) -> bool {
+        self.face_count > 0 || !self.ranges[POINTS].is_empty()
     }
 
     pub fn has(&self, layer: Layer) -> bool {
         match layer {
             Layer::Depth => {
-                !self.ranges[OPAQUE].is_empty()
-                    || !self.ranges[TRANSLUCENT].is_empty()
+                [OPAQUE, TRANSLUCENT, STRINGS, POINTS].iter().any(|list| !self.ranges[*list].is_empty())
                     || self.face_count > 0
                     || self.text_count > 0
             }
@@ -822,7 +1024,15 @@ impl DebugLines {
     }
 }
 
-/// Glyphs of a white text laid out once (cache), tinted with `c`, centred on `pos`.
+/// Edges of a box: those along x, then y, then z.
+pub(crate) fn box_edges(min: [f32; 3], max: [f32; 3]) -> [[[f32; 3]; 2]; 12] {
+    let corner = |i: u8| std::array::from_fn(|axis| if i & 1 << axis != 0 { max[axis] } else { min[axis] });
+    [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]]
+        .map(|ends| ends.map(corner))
+}
+
+/// Glyphs of a white text laid out once (cache), tinted with `c`, centred on `pos`; those a `§` code
+/// colours keep that colour, at the opacity of `c`.
 fn text_glyphs<'a>(
     cache: &'a mut Caches,
     gui: &mut crate::gui::Gui,
@@ -839,7 +1049,14 @@ fn text_glyphs<'a>(
     }
     let packed = u32::from_le_bytes(c);
     let k = scale / 16.0;
-    cache.glyphs[s].iter().map(move |&g| TextInst { anchor: pos, scale: k, glyph: Glyph { color: packed, ..g } })
+    let glyphs = cache.glyphs[s].iter();
+    glyphs.map(move |&g| TextInst { anchor: pos, scale: k, glyph: Glyph { color: tinted(g.color, packed), ..g } })
+}
+
+/// Colour of a glyph laid out in white or in the colour `own` of a `§` code, in a text of colour
+/// `tint` (red in the low byte, opacity in the high one).
+fn tinted(own: u32, tint: u32) -> u32 {
+    if own == u32::MAX { tint } else { own & 0x00ff_ffff | tint & 0xff00_0000 }
 }
 
 /// Vertex buffer of at least `bytes` bytes (grown to a power of two).
@@ -882,6 +1099,10 @@ pub struct Scene<'a> {
     pub grid: &'a rc_world::ChunkGrid,
     pub min_y: i32,
     pub height: i32,
+    /// View distance in use, in chunks.
+    pub view_distance: i32,
+    /// Chunks held by the integrated server and dimension shown; `None`: another server.
+    pub server_chunks: Option<(&'a rc_sim::debug_chunks::DebugChunks, &'a str)>,
     pub phys: &'a rc_physics::Tables,
     pub border: &'a rc_physics::WorldBorder,
     pub data: &'a rc_data::VersionData,
@@ -935,8 +1156,9 @@ pub fn fill(r: &mut crate::render::Renderer, s: &Scene<'_>, in_view: &FrameVisib
     let queue = r.queue_handle();
     // Paths and visibility of the sections: nodes of the last occlusion walk.
     let (occ_paths, occ_vis) = (s.debug.is_on("chunk_section_paths"), s.debug.is_on("chunk_section_visibility"));
+    let occ_tree = s.debug.is_on("chunk_section_octree");
     r.occ_debug = false;
-    let occ = (occ_paths || occ_vis).then(|| r.occlusion_debug());
+    let occ = (occ_paths || occ_vis || occ_tree).then(|| r.occlusion_debug());
     let (lines, gui, er) = (&mut r.debug_lines, &mut r.gui, r.entities.as_ref());
     lines.clear();
     if lines.cache.glyph_gen != gui.glyph_gen {
@@ -1025,18 +1247,17 @@ pub fn fill(r: &mut crate::render::Renderer, s: &Scene<'_>, in_view: &FrameVisib
     }
     if let Some(nodes) = &occ {
         section_graph(lines, s, &rel, in_view, nodes, occ_paths, occ_vis);
+        if occ_tree {
+            octree::draw(lines, gui, &queue, s, &rel, in_view, nodes);
+        }
+    }
+    if on("visualize_chunks_on_server") {
+        server_chunks::labels(lines, gui, &queue, s, &rel, now);
+    } else {
+        lines.cache.chunks = None;
     }
     if s.crosshair && on("3d_crosshair") {
-        let c = rel.p(s.eye);
-        let c = [c[0] + f.x, c[1] + f.y, c[2] + f.z];
-        let k = 0.01 * s.gui_scale as f32;
-        let axes = [([k, 0.0, 0.0], 0xFFFF_0000), ([0.0, k, 0.0], 0xFF00_FF00), ([0.0, 0.0, k], 0xFF7F_7FFF)];
-        for (pass, width) in [(0, 4.0), (1, 2.0)] {
-            for (d, color) in axes {
-                let end = [c[0] + d[0], c[1] + d[1], c[2] + d[2]];
-                lines.line(Layer::Crosshair, c, end, if pass == 0 { 0xFF00_0000 } else { color }, width);
-            }
-        }
+        lines.add_crosshair(s.yaw, s.pitch, s.gui_scale);
     }
 }
 
@@ -1071,18 +1292,24 @@ fn shown_by_renderer(
     e: &Entity,
     er: Option<&crate::entity_render::EntityRenderer>,
     bb: &Aabb,
-    rel: &Rel,
     in_view: &FrameVisibility,
 ) -> bool {
     if er.is_some_and(|er| !er.within_view_distance(e, s.pt, s.eye)) {
         return false;
     }
-    box_drawn_with_entity(e, bb, rel, in_view)
+    box_drawn_with_entity(e, bb, s.eye, in_view)
 }
 
-/// The game's entity test on the box inflated by 0.5, the one the entity renderer asks
-/// (`FrameVisibility::entity_shown`): the box shows exactly when its entity is drawn.
-fn box_drawn_with_entity(e: &Entity, bb: &Aabb, rel: &Rel, in_view: &FrameVisibility) -> bool {
+/// The game's entity test on the box `bb` of the entity, widened for some models, then inflated by 0.5: the one the entity renderer asks
+/// (`FrameVisibility::entity_shown`): the box shows exactly when its entity is drawn. `eye`: camera
+/// position, whose integer part is the origin of the frame.
+pub(crate) fn box_drawn_with_entity(e: &Entity, bb: &Aabb, eye: [f64; 3], in_view: &FrameVisibility) -> bool {
+    cull_box_drawn(e, &crate::entity_render::widened_cull_box(e, *bb), eye, in_view)
+}
+
+/// [`box_drawn_with_entity`] from the box already widened.
+pub(crate) fn cull_box_drawn(e: &Entity, bb: &Aabb, eye: [f64; 3], in_view: &FrameVisibility) -> bool {
+    let rel = Rel { origin: [eye[0].floor() as i32, eye[2].floor() as i32] };
     let (lo, hi) = rel.b(&Aabb { min: bb.min.map(|v| v - 0.5), max: bb.max.map(|v| v + 0.5) });
     let always = crate::entity_render::drawn_outside_the_field(e);
     in_view.entity_shown(always, lo, hi, e.pos.map(|v| v.floor() as i32))
@@ -1111,7 +1338,7 @@ fn hitbox(
     let (min, max) = rel.b(&bb);
     // Like the entity renderer: display distance, then the game's entity test (field of view,
     // section of the entity's block compiled and appeared).
-    if !shown_by_renderer(s, e, er, &bb, rel, in_view) {
+    if !shown_by_renderer(s, e, er, &bb, in_view) {
         return;
     }
     lines.cuboid(Layer::Depth, min, max, 0xFFFF_FFFF, 2.5);
@@ -1120,7 +1347,7 @@ fn hitbox(
     if let Some(v) = e.vehicle.and_then(|id| s.entities.map.get(&id)) {
         // Seat: vehicle attachment point = passenger position + its "vehicle" attachment.
         let w = f64::from(v.size(table).w.min(size.w) / 2.0);
-        let y = rp[1] + crate::riding::rider_attach(e, f64::from(e.attribute_scale()));
+        let y = rp[1] + crate::riding::rider_attach_on(e, f64::from(e.attribute_scale()), v, table);
         let (a, b) = rel.b(&Aabb { min: [rp[0] - w, y, rp[2] - w], max: [rp[0] + w, y + 0.0625, rp[2] + w] });
         lines.cuboid(Layer::Depth, a, b, 0xFFFF_FF00, 2.5);
     }
@@ -1131,7 +1358,7 @@ fn hitbox(
         lines.cuboid(Layer::Depth, a, b, 0xFFFF_0000, 2.5);
     }
     if e.kind == "ender_dragon" {
-        for (p, w, h) in dragon_parts(e, s.pt) {
+        for (p, w, h) in dragon_parts::interpolated(e, s.pt) {
             let r = f64::from(w) / 2.0;
             let (a, b) =
                 rel.b(&Aabb { min: [p[0] - r, p[1], p[2] - r], max: [p[0] + r, p[1] + f64::from(h), p[2] + r] });
@@ -1143,72 +1370,6 @@ fn hitbox(
     let eye = [current[0], current[1] + f64::from(size.eye), current[2]];
     let end = [eye[0] + v[0] * 2.0, eye[1] + v[1] * 2.0, eye[2] + v[2] * 2.0];
     arrow(lines, rel.p(eye), rel.p(end), 0xFF00_00FF, 2.5);
-}
-
-/// Ring of the dragon's flight history (`entity_render::dragon`).
-const RING: usize = 64;
-
-/// Dragon parts (head, neck, body, three tails, two wings): position interpolated between
-/// the previous and the current tick, width, height. Placed as the game's client places them on
-/// each tick from the flight history; never placed (no AI from the spawn): at
-/// the world origin.
-fn dragon_parts(e: &Entity, pt: f32) -> [([f64; 3], f32, f32); 8] {
-    const SIZES: [(f32, f32); 8] =
-        [(1.0, 1.0), (3.0, 3.0), (5.0, 3.0), (2.0, 2.0), (2.0, 2.0), (2.0, 2.0), (4.0, 2.0), (4.0, 2.0)];
-    if e.history.len() < RING {
-        return SIZES.map(|(w, h)| ([0.0; 3], w, h));
-    }
-    let head = e.extra[0] as usize;
-    let sitting = matches!(e.meta_int(16), Some(5 | 6 | 7 | 10));
-    let now = place_parts(e, head, 0, e.pos, sitting);
-    let old = place_parts(e, head, 1, e.pos_o, sitting);
-    let t = f64::from(pt);
-    std::array::from_fn(|i| (std::array::from_fn(|a| old[i][a] + (now[i][a] - old[i][a]) * t), SIZES[i].0, SIZES[i].1))
-}
-
-/// Positions of the parts at the tick `shift` ticks before the last (dragon feet `pos`).
-fn place_parts(e: &Entity, head: usize, shift: usize, pos: [f64; 3], sitting: bool) -> [[f64; 3]; 8] {
-    use rc_physics::{cos_t, sin_t};
-    const DEG: f32 = std::f32::consts::PI / 180.0;
-    let get = |k: usize| e.history[(head + RING - ((k + shift) & (RING - 1))) & (RING - 1)];
-    let yaw = get(0)[1] as f32;
-    let tilt = ((get(5)[0] - get(10)[0]) as f32) * 10.0 * DEG;
-    let (cc_tilt, ss_tilt) = (cos_t(tilt), sin_t(tilt));
-    let rot1 = yaw * DEG;
-    let (ss1, cc1) = (sin_t(rot1), cos_t(rot1));
-    let at = |x: f32, y: f64, z: f32| [pos[0] + f64::from(x), pos[1] + y, pos[2] + f64::from(z)];
-    let y_off = if sitting { -1.0 } else { (get(5)[0] - get(0)[0]) as f32 };
-    let mut out = [[0.0; 3]; 8];
-    out[2] = at(ss1 * 0.5, 0.0, -cc1 * 0.5);
-    out[6] = at(cc1 * 4.5, 2.0, ss1 * 4.5);
-    out[7] = at(cc1 * -4.5, 2.0, ss1 * -4.5);
-    out[0] = at(ss1 * 6.5 * cc_tilt, f64::from(y_off + ss_tilt * 6.5), -cc1 * 6.5 * cc_tilt);
-    out[1] = at(ss1 * 5.5 * cc_tilt, f64::from(y_off + ss_tilt * 5.5), -cc1 * 5.5 * cc_tilt);
-    let p1 = get(5);
-    for i in 0..3 {
-        let p0 = get(12 + i * 2);
-        let rot = rot1 + wrap_degrees(p0[1] - p1[1]) * DEG;
-        let (ss, cc) = (sin_t(rot), cos_t(rot));
-        let dd = (i + 1) as f32 * 2.0;
-        out[3 + i] = at(
-            -(ss1 * 1.5 + ss * dd) * cc_tilt,
-            p0[0] - p1[0] - f64::from((dd + 1.5) * ss_tilt) + 1.5,
-            (cc1 * 1.5 + cc * dd) * cc_tilt,
-        );
-    }
-    out
-}
-
-/// Angle brought into [−180, 180[ (degrees).
-fn wrap_degrees(a: f64) -> f32 {
-    let mut v = a % 360.0;
-    if v >= 180.0 {
-        v -= 360.0;
-    }
-    if v < -180.0 {
-        v += 360.0;
-    }
-    v as f32
 }
 
 /// Borders of the camera entity's chunk (§ 8.2).
@@ -1403,7 +1564,7 @@ fn water_levels(
     around(&mut |x, y, z| {
         if let Some((h, amount)) = water(x, y, z) {
             let p = rel.p([f64::from(x) + 0.5, f64::from(y) + h, f64::from(z) + 0.5]);
-            lines.text(gui, queue, p, &amount.to_string(), 0xFF00_0000, TEXT_SCALE);
+            lines.text(gui, queue, p, &level_text(amount), 0xFF00_0000, TEXT_SCALE);
         }
     });
 }
@@ -1481,9 +1642,8 @@ fn heightmaps(lines: &mut DebugLines, s: &Scene<'_>, rel: &Rel, cam: [i32; 3]) {
         for cz in -2..=2 {
             let (bx, bz) = (cam[0] + cx * 16, cam[2] + cz * 16);
             let Some(col) = s.grid.get(bx >> 4, bz >> 4) else { continue };
-            let mut maps: Vec<&(i32, Box<[i64]>)> = col.heightmaps.iter().filter(|m| (0..6).contains(&m.0)).collect();
-            maps.sort_by_key(|m| m.0);
-            for (kind, longs) in maps {
+            // Maps by kind 0..6, received order within a kind (a stable sort, without a list).
+            for (kind, longs) in (0..6).flat_map(|k| col.heightmaps.iter().filter(move |m| m.0 == k)) {
                 for rx in 0..16 {
                     for rz in 0..16 {
                         let (xx, zz) = (col.x * 16 + rx, col.z * 16 + rz);
@@ -1514,13 +1674,16 @@ fn light_levels(
     sky_light: bool,
 ) {
     let view = s.view();
-    let mut seen = hashbrown::HashSet::new();
+    // The 21 blocks of an axis span at most 3 sections: one flag per section of the 3³ box.
+    let low = cam.map(|v| (v - 10) >> 4);
+    let mut seen = [false; 27];
     for x in cam[0] - 10..=cam[0] + 10 {
         for y in cam[1] - 10..=cam[1] + 10 {
             for z in cam[2] - 10..=cam[2] + 10 {
                 let (block, sky) = view.light_pair(x, y, z);
                 let sec = [x >> 4, y >> 4, z >> 4];
-                if seen.insert(sec) {
+                let d = std::array::from_fn::<usize, 3, _>(|i| (sec[i] - low[i]) as usize);
+                if !std::mem::replace(&mut seen[d[0] * 9 + d[1] * 3 + d[2]], true) {
                     let c = rel.p(sec.map(|v| f64::from(v * 16 + 8)));
                     let kind = section_type(s, sec);
                     lines.text(gui, queue, c, kind, 0xFFFF_0000, 4.8);
@@ -1528,16 +1691,23 @@ fn light_levels(
                 if sky != 15 && sky_light {
                     let color = lerp_argb(f32::from(sky) / 15.0, 0xFF00_00FF, 0xFF00_FFFF);
                     let p = rel.p([f64::from(x) + 0.5, f64::from(y) + 0.25, f64::from(z) + 0.5]);
-                    lines.text(gui, queue, p, &sky.to_string(), color, TEXT_SCALE);
+                    lines.text(gui, queue, p, &level_text(sky), color, TEXT_SCALE);
                 }
                 if block_light && block != 0 {
                     let color = lerp_argb(f32::from(block) / 15.0, 0xFFAA_0000, 0xFFFF_FF00);
                     let p = rel.p([f64::from(x) + 0.5, f64::from(y) + 0.5, f64::from(z) + 0.5]);
-                    lines.text(gui, queue, p, &block.to_string(), color, TEXT_SCALE);
+                    lines.text(gui, queue, p, &level_text(block), color, TEXT_SCALE);
                 }
             }
         }
     }
+}
+
+/// Decimal text of a light level or fluid amount, without a string per block and per frame for
+/// the values 0..=15.
+fn level_text(v: u8) -> std::borrow::Cow<'static, str> {
+    const TEXTS: [&str; 16] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"];
+    TEXTS.get(usize::from(v)).map_or_else(|| v.to_string().into(), |s| (*s).into())
 }
 
 /// Loaded section that contains blocks (the light engine holds data there).
@@ -1747,7 +1917,7 @@ pub(crate) mod tests {
     /// compared, in a frame without a glyph).
     fn expected_frame(n: usize, counts: FrameCounts, size: (u32, u32)) -> [Vec<u8>; 5] {
         let segments: Vec<Segment> =
-            (0..5).flat_map(|list| (0..counts.segments[list]).map(move |i| numbered_segment(n, list, i))).collect();
+            (0..LISTS).flat_map(|list| (0..counts.segments[list]).map(move |i| numbered_segment(n, list, i))).collect();
         let faces: Vec<Face> = (0..counts.faces).rev().map(|i| numbered_face(n, i, 1.0 + i as f32)).collect();
         let mut glyphs: Vec<TextInst> = (0..counts.texts).map(|i| numbered_glyph(n, i, 3.0)).collect();
         glyphs.extend((0..counts.front_texts).rev().map(|i| numbered_glyph(n, i, 1.0 + i as f32)));
@@ -1769,7 +1939,7 @@ pub(crate) mod tests {
     /// Elements of a test frame: segments per list, faces, depth-tested and front glyphs.
     #[derive(Clone, Copy)]
     struct FrameCounts {
-        segments: [usize; 5],
+        segments: [usize; LISTS],
         faces: usize,
         texts: usize,
         front_texts: usize,
@@ -1786,11 +1956,11 @@ pub(crate) mod tests {
         let camera = crate::render::camera_layout(&device, false);
         let counts = |segments, faces, texts, front_texts| FrameCounts { segments, faces, texts, front_texts };
         let frames = [
-            (counts([3, 0, 2, 1, 4], 2, 5, 3), (640, 480)),
-            (counts([0, 300, 0, 0, 0], 0, 0, 0), (640, 480)),
-            (counts([40, 7, 0, 90, 1], 200, 0, 60), (800, 600)),
-            (counts([0, 0, 0, 0, 2], 3, 150, 0), (800, 600)),
-            (counts([1, 1, 1, 1, 1], 1, 1, 1), (640, 480)),
+            (counts([3, 0, 2, 1, 4, 16, 2], 2, 5, 3), (640, 480)),
+            (counts([0, 300, 0, 0, 0, 0, 0], 0, 0, 0), (640, 480)),
+            (counts([40, 7, 0, 90, 1, 0, 3], 200, 0, 60), (800, 600)),
+            (counts([0, 0, 0, 0, 2, 0, 0], 3, 150, 0), (800, 600)),
+            (counts([1, 1, 1, 1, 1, 1, 1], 1, 1, 1), (640, 480)),
         ];
         let read_frames = |ring: bool, options: SmallLayerOptions| -> Vec<[Vec<u8>; 5]> {
             let mut lines = DebugLines::with_options(&device, &camera, wgpu::TextureFormat::Rgba8Unorm, options);
@@ -1799,7 +1969,7 @@ pub(crate) mod tests {
             for (n, &(c, size)) in frames.iter().enumerate() {
                 lines.clear();
                 lines.clip = Some(([0.0; 3], [0.0, 0.0, -1.0]));
-                for list in 0..5 {
+                for list in 0..LISTS {
                     lines.lists[list].extend((0..c.segments[list]).map(|i| numbered_segment(n, list, i)));
                 }
                 // Pushed nearest first: the upload must put the farthest first.
@@ -1874,6 +2044,15 @@ pub(crate) mod tests {
         assert_eq!(lerp_argb(7.0 / 15.0, 0xFFAA_0000, 0xFFFF_FF00) >> 16 & 0xff, 209);
     }
 
+    /// The prepared level texts are the decimal ones, for every value.
+    #[test]
+    fn level_text_is_the_decimal_text() {
+        for v in 0..=u8::MAX {
+            assert_eq!(level_text(v), v.to_string());
+        }
+        assert!(matches!(level_text(15), std::borrow::Cow::Borrowed("15")));
+    }
+
     #[test]
     fn support_bias_hashes_the_decimal_text() {
         // "5.132453657": Java hash of the characters, remainder of the division by 1000.
@@ -1918,7 +2097,7 @@ pub(crate) mod tests {
     #[test]
     fn dragon_parts_at_origin_before_any_tick() {
         let e = test_entity("ender_dragon");
-        let parts = dragon_parts(&e, 0.5);
+        let parts = dragon_parts::interpolated(&e, 0.5);
         assert!(parts.iter().all(|p| p.0 == [0.0; 3]));
         assert_eq!(parts[2].1, 5.0);
     }
@@ -1929,9 +2108,9 @@ pub(crate) mod tests {
         e.pos = [10.0, 70.0, -4.0];
         e.pos_o = e.pos;
         // Horizontal flight, yaw 0: constant history.
-        e.history = vec![[70.0, 0.0, 0.0]; RING];
+        e.history = vec![[70.0, 0.0, 0.0]; 64];
         e.extra[0] = 0.0;
-        let parts = dragon_parts(&e, 1.0);
+        let parts = dragon_parts::interpolated(&e, 1.0);
         // Body: (sin 0 × 0.5; 0; −cos 0 × 0.5); head 6.5 in front (−z), same height.
         assert!((parts[2].0[2] - (-4.5)).abs() < 1e-6, "{:?}", parts[2].0);
         assert!((parts[0].0[2] - (-10.5)).abs() < 1e-6 && (parts[0].0[1] - 70.0).abs() < 1e-6);
@@ -1960,7 +2139,7 @@ pub(crate) mod tests {
             let (lo, hi) = rel.b(&Aabb { min: bb.min.map(|v| v - 0.5), max: bb.max.map(|v| v + 0.5) });
             let block = pos.map(|v| v.floor() as i32);
             let entity_drawn = in_view.entity_shown(crate::entity_render::drawn_outside_the_field(&e), lo, hi, block);
-            let box_drawn = box_drawn_with_entity(&e, &bb, &rel, &in_view);
+            let box_drawn = box_drawn_with_entity(&e, &bb, [8.5, 70.0, 8.5], &in_view);
             assert_eq!(box_drawn, entity_drawn, "{kind} at {pos:?}");
             box_drawn
         };

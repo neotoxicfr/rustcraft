@@ -1,0 +1,62 @@
+{
+    size: [1, 1, 1],
+    entities: [
+        {
+            blockPos: [0, 0, 0],
+            nbt: {inBlockState: {Name: "minecraft:polished_granite"}, inTile: 1b, id: "minecraft:arrow"},
+            pos: [0.5d, 0.0d, 0.5d]
+        },
+        {
+            nbt: {
+                carried: "grass",
+                id: "minecraft:enderman",
+                Passengers: [
+                    {
+                        BlockState: {Name: "minecraft:red_sand"},
+                        Block: "sand",
+                        id: "minecraft:falling_block"
+                    }
+                ],
+                carriedBlockState: {Properties: {snowy: "false"}, Name: "minecraft:grass_block"}
+            },
+            pos: [0.5d, 0.0d, 0.5d]
+        },
+        {
+            nbt: {id: "minecraft:nope", HandItems: [{id: "minecraft:web", Count: 1b}]},
+            pos: [0.5d, 0.0d, 0.5d]
+        },
+        {nbt: {inTile: 1b, id: "minecraft:snowball"}, pos: [0.5d, 0.0d, 0.5d]}
+    ],
+    author: "x",
+    blocks: [
+        {pos: [0, 0, 0], state: 0},
+        {pos: [0, 0, 0], state: 0},
+        {
+            nbt: {
+                CustomName: "{\"text\":\"C\"}",
+                Items: [{Slot: 0b, id: "minecraft:cobweb", Count: 1b}],
+                id: "minecraft:chest"
+            },
+            pos: [0, 0, 0],
+            state: 0
+        },
+        {
+            nbt: {
+                CustomName: "T",
+                Items: [{Slot: 0b, id: "minecraft:web", Count: 1b}],
+                id: "minecraft:trapped_chest"
+            },
+            pos: [0, 0, 0],
+            state: 0
+        },
+        {
+            nbt: {blockState: {Name: "minecraft:birch_planks"}, id: "minecraft:piston"},
+            pos: [0, 0, 0],
+            state: 0
+        },
+        {pos: [0, 0, 0], state: 1}
+    ],
+    palettes: [[{Name: "minecraft:stone"}], [{Name: "minecraft:diorite"}]],
+    palette: [{Name: "minecraft:granite"}, {Properties: {unstable: "false"}, Name: "minecraft:tnt"}],
+    DataVersion: 1125
+}

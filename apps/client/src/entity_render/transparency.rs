@@ -179,7 +179,8 @@ impl EntityRenderer {
         let beams = self.free_verts[FREE_BEAM].len() as u32;
         let rays = self.free_verts[FREE_RAYS].len() as u32;
         let gbeams = self.free_verts[FREE_GBEAM].len() as u32;
-        if let Some((fb, _)) = self.free_buf.as_ref().filter(|_| beams + gbeams > 0) {
+        let ours = beams + gbeams > 0 && !self.entities_handed_over();
+        if let Some((fb, _)) = self.free_buf.as_ref().filter(|_| ours) {
             pass.set_vertex_buffer(0, fb.slice(..));
             pass.set_pipeline(&self.free_beam);
             pass.draw(0..beams, 0..1);
@@ -222,6 +223,7 @@ impl EntityRenderer {
                 // culled.
                 PASS_TRANSLUCENT_CULL | PASS_ITEM_TRANSLUCENT => &sets.translucent_cull,
                 2 => &sets.eyes,
+                4 if self.lightning_by_packs => continue,
                 4 => &sets.bolt,
                 7 => &sets.swirl,
                 _ => continue,
@@ -236,7 +238,7 @@ impl EntityRenderer {
         }
         let beams = self.free_verts[FREE_BEAM].len() as u32;
         let rays = self.free_verts[FREE_RAYS].len() as u32;
-        if let Some((fb, _)) = self.free_buf.as_ref().filter(|_| rays > 0) {
+        if let Some((fb, _)) = self.free_buf.as_ref().filter(|_| rays > 0 && !self.lightning_by_packs) {
             f.set(pass, &sets.rays);
             pass.set_vertex_buffer(0, fb.slice(..));
             pass.draw(beams..beams + rays, 0..1);

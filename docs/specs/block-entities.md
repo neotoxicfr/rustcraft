@@ -96,7 +96,7 @@ Packet: position, type 1 (`b0`), parameter (`b1`), block id. Forwarded to the bl
 | block | `b0` | effect |
 |---|---|---|
 | chest, trapped chest, copper chests, ender chest | 1 | `b1 > 0` → lid must open, `0` → close (§ 4.1) |
-| Shulker box | 1 | `b1 = 1` → open, `b1 = 0` → close (§ 4.2) |
+| Shulker box | 1 | `b1 = 1` → open, `b1 = 0` → close (§ 4.2), any other count: nothing; told to open while open, one more opening step, which sweeps a zone without thickness (0.01) |
 | bell | 1 | `b1` = 3D direction of the hit (0 down, 1 up, 2 north, 3 south, 4 west, 5 east); restarts the swing (§ 4.3) |
 | decorated pot | 1 | `b1` = wobble style 0 (positive, 7 ticks) or 1 (negative, 10 ticks) (§ 4.7) |
 | End gateway | 1 | cooldown = 40 ticks (purple beam, § 4.11) |
@@ -131,7 +131,7 @@ Common to all:
 - **Cracks**: if the position has a destroy stage (`interactions.md` § 2, highest stage, **without**
   the 32-block limit of ordinary blocks), the renderers marked "crack" below redraw their model a
   second time with the crack texture (same projected UVs as in `interactions.md` § 2.2, from the
-  block position), drawn right after.
+  block position), once every solid model of the frame is drawn (moments in the same § 2.2).
 - No renderer depends on the graphics quality; only the chunk fade-in difference (§ 5) and the
   ranges (§ 5) hide them.
 
@@ -182,7 +182,7 @@ Angle `a` = `seg × 22.5` (on the ground / on the ceiling) or `rot_y(facing)` (o
   camera entity and the block centre), **or** if the local player is aiming through a spyglass in
   first person. Outline = 8 copies of the text offset by (±1, ±1, and cross) × the glyph's shadow
   offset (1 px for bitmap fonts), colour `d`, without effects (underline…), drawn in "normal" mode,
-  then the text on top.
+  then the text on top (bold text: `text.md` § 6).
 - Text drawing mode (and the text above the outline): "polygon offset" (world text pipeline,
   translucent blending, depth test with write, slope bias 1, constant 10) — `text.md` § 6. Both
   modes keep the pipeline default of back faces culled: a face's text is never seen from behind.
@@ -222,7 +222,14 @@ Angle `a` = `seg × 22.5` (on the ground / on the ceiling) or `rot_y(facing)` (o
 - Animation: `p` = progress, **linear**, +0.1/tick when opening, −0.1/tick when closing
   (10 ticks), interpolated by `pt`. Lid: position `(0, 24 − 8p, 0)` px,
   `rot_y = 270° × p` (it rises by half a block while turning three quarters of a turn).
-- Note: the open box also has a collision that pushes entities (physics, out of scope).
+- Physics (`rc_physics::lid`; server `BlockReader::lid_progress`, client `block_entities/lids.rs`):
+  the collision and outline shape is the unit cube, `0.5 × p` longer on the lid's side; each opening
+  tick then pushes the entities found in the part between the old and the new `p` (a full block over
+  the whole opening) by its thickness + 0.01, closing pushes nothing. From the opening event until
+  `p` is back to 0, the box is "not closed": it suffocates nobody and hides no view, and it only
+  supports (centre, rigid or full support face) on the side opposite its lid. While the lid is
+  raised, its shape is no full cube: it conducts no redstone, and only its two faces on the lid's
+  axis are full. The neighbours are told at the first and at the last step of the lid.
 
 ### 4.3 Bell (`bell`)
 
@@ -248,8 +255,8 @@ Angle `a` = `seg × 22.5` (on the ground / on the ceiling) or `rot_y(facing)` (o
   `entity/banner/base` dyed with the base colour (colour of the **block**) at order 1, then at most
   **16** layers from `patterns` (sprite `entity/banner/<asset_id>`, tint = diffuse colour of the
   layer's dye, table in `items.md` § 1.4) at orders `i + 2`, "banner pattern" render type
-  (translucent, `entities.md` § 3.2). Crack on pole/bar and on the flag at order
-  `layer_count + 2`.
+  (translucent, `entities.md` § 3.2, but drawn with the solid models). Crack on pole/bar and on the
+  flag at order `layer_count + 2`: over the patterns.
 - Footprint: the flag hangs below the block (standing banner: from the top of the pole ≈ 2 blocks).
 
 ### 4.5 Heads and skulls (`skull`)
@@ -329,7 +336,8 @@ Items drawn like item stacks (`items.md`), block light:
     section colour; "opaque beam" pipeline (no blending, depth written).
   - Halo: unrotated square of half-side `0.25 k`; `v` up to `h + (−1 + off)`; same colour with
     alpha 32/255; "translucent beam" pipeline (classic blending, no depth write).
-  - Texture `textures/entity/beacon/beacon_beam.png` repeated; full light; fog applied; no
+  - Texture `textures/entity/beacon/beacon_beam.png` repeated; full light; fog applied, by the
+    depth in front of the camera and not by the distance; no
     diffuse lighting.
 - The beacon block itself: block model.
 
@@ -339,15 +347,17 @@ Items drawn like item stacks (`items.md`), block light:
   S(1, 0.375, 1)` → planes at y = 0.375 and y = 0.75.
 - Effect (dedicated pipeline, vertices = positions only): texture coordinates **projected onto the
   screen** (the texture does not follow the surface: window effect onto a starry sky fixed relative
-  to the view). Colour = `end_sky × C₀` + sum over `i = 1..N` of `end_portal_tex(proj ×
+  to the view), from the bottom left corner: the first row of the two images is at the bottom of the
+  screen. Colour = `end_sky × C₀` + sum over `i = 1..N` of `end_portal_tex(proj ×
   M_i) × C_{i−1}`, with `end_sky` = `textures/environment/end_sky.png`, `end_portal_tex` =
   `textures/entity/end_portal/end_portal.png`, `N = 15`, and 16 constant colours `C`
   (dark blue-greens, from (0.022, 0.098, 0.111) to (0.081, 0.315, 0.661) — exact table in the
   shader `rendertype_end_portal.fsh` of the resources). Each layer `M_i` = uniform scale
   `(4.5 − i/4) × 2`, in-plane rotation by angle `(4321 i² + 9 i) × 2` degrees, translation
   `(17/i, (2 + i/1.5) × 1.5 × G)` where `G = (game_time mod 24000 + pt) / 24000`, applied after
-  a scale of 0.5 and an offset of 0.25 of the projected frame. Result: layers of dots that scroll
-  at different speeds (parallax). Opaque, fog applied, alpha 1.
+  a scale of 0.5 and an offset of 0.25 of the projected frame. The projected frame has its origin at the
+  bottom left of the screen, and the images are read as they are: the top row of an image is at the bottom.
+  Result: layers of dots that scroll at different speeds (parallax). Opaque, fog applied, alpha 1.
 - No light and no crack.
 
 ### 4.11 End gateway (`end_gateway`)
@@ -382,6 +392,8 @@ Items drawn like item stacks (`items.md`), block light:
     `T(0.5, 0.5, 0.5) · S(0.875) · Rxyz(π, 0, π)`; cutout;
   - eye: `T(0.5, 0.3 + 0.2 hh, 0.5) · S(0.5) · camera_orientation · Rz(π) · Ry(π) · S(4/3)`
     (always facing the camera), sprite `open_eye` if hunting, otherwise `closed_eye`, cutout.
+- Particles (`nautilus`), every client tick: each frame block of the last check, active or not,
+  sends one towards the top of the conduit one tick in 50; the known target draws one at its eyes.
 
 ### 4.13 Enchanting table (`enchanting_table`) and lectern (`lectern`): book
 

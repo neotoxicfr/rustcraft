@@ -149,6 +149,10 @@ fn main() {
             .fold(f64::INFINITY, f64::min);
         times.push((best, ms, p));
     }
+    if times.is_empty() {
+        println!("no sound of 2 s or more decoded: no reload time (game sounds not downloaded?)");
+        return;
+    }
     times.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let q = |f: f64| times[((times.len() - 1) as f64 * f) as usize];
     println!(

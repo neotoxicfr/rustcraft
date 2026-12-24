@@ -76,7 +76,7 @@ Exact effects:
      smoothing). The local player, other players and players' mounts continue
      normally (player physics intact, they can walk, fly);
    - if the camera follows a frozen entity, its tick fraction is also 1.0;
-   - stopped: animated textures, random block effects (`animateTick`), particle engine,
+   - stopped: animated textures, random block effects, particle engine,
      block entities, world border, advance of world clocks, weather effects, clearing
      of mining cracks, boss darkening, item activation (totem), minecart rolling sound,
      compass oscillation;
@@ -151,16 +151,21 @@ Fields: `from: varint` (0 feet, 1 eyes), `x, y, z: f64`, `to_entity: bool`, then
 
 Field: `entity: varint`.
 
-- Entity unknown on the client side → ignored. Otherwise the camera follows this entity (position at the eyes,
-  the entity's rotation, interpolated). `entity` = local player → back to normal.
+- Entity unknown on the client side → ignored. Otherwise the camera follows this entity: position at the
+  eyes (at its scale) and its view, interpolated: yaw of the head of a living entity, attachment
+  direction of a frame or painting (seen from the middle of its box), own rotation otherwise.
+  `entity` = local player → back to normal.
 - The server sends it when a spectator enters an entity (click) and to leave it; it also
   teleports the player onto the entity every tick and takes them out when the client signals
   "sneaking" in `player_input` (or on the entity's death).
 - Rendering: image effect in first-person view: creeper → `creeper`, spider → `spider`,
   enderman → `invert` (`post_effect` shaders); other entity or third person → none; re-evaluated on every
-  F5 change. The followed entity is not drawn in first person; the local player is only drawn
-  if they are the camera. Aiming ray cast (aimed block/entity) from the camera. F3
-  (position, biome, light…) reads the camera entity.
+  F5 change. The followed entity is not drawn in first person unless it sleeps (the camera is then
+  over its bed, `hand-camera.md` § 3); the local player is only drawn if they are the camera.
+  Aiming ray cast from the camera entity's eyes (`targeting.md` § 1), which is never its own
+  target; block outline only through the eyes of a player, then on every block. Field of view,
+  bobbing, wounds and death are those of the camera entity (`hand-camera.md` § 4 and 5): no
+  effect of the local player remains. F3 (position, biome, light…) reads the camera entity.
 - Controls when the camera is not the player: movement keys are **not**
   applied to the player (no movement), the player's position sending is **suppressed**;
   `player_input` is still sent on every change (this is how "sneaking" makes them exit);
@@ -225,7 +230,17 @@ Per-server preference (`servers.dat`: `acceptTextures` true = Enabled, false = D
 entry: "Prompt".
 
 On receiving a `push`:
-1. URL not `http`/`https` or malformed → immediate `5`, nothing else.
+1. URL not `http`/`https` or malformed → immediate `5`, nothing else. The game's parse is
+   lenient (measured on its Java runtime): blanks and control characters around the text and a
+   `url:` prefix are dropped, and the URL without them is the one downloaded and written to
+   `downloads/log.json`; the scheme is the text before the first `:` met before any `/`, in any
+   case; fragment, query and path are never checked. Only the authority after `//` (not `////`)
+   can fail: a control character, `\` or DEL anywhere; with exactly one `@`, a bracket in
+   the user part; a host with a blank, control, ``"<>[\]^`{|}`` or a compatibility form of `?`,
+   `/`, `:`, `#`, `@`; a bracketed host that is not an IPv6 literal (optional non-empty `%` zone)
+   or is followed by anything but `:port`; a port that is not a signed integer ≥ -1. Two `@` or
+   more leave no host and pass. An empty host passes (`http://`, `http://?x`): the download fails
+   later instead.
 2. If preference ≠ Prompt **and** (pack not required **or** preference ≠ Disabled) → no prompt:
    - status "declined" → immediate `1`;
    - status "allowed" → pack added and immediate `3`.
@@ -254,7 +269,9 @@ Follow-up for an accepted pack (on every client tick):
   all the other packs not yet active (even successful ones);
 - when no download is in progress any more: resource reload with the server
   packs on top of the stack; success → `0` for each loaded pack; failure → `6` for the packs
-  being activated, `7` for the inactive ones.
+  being activated (nothing for those being removed), `7` for the inactive ones. The player's packs
+  are then removed and the resources loaded once more with the packs already in use, which are told
+  `0` again; if that fails too, the session is left for the title screen.
 - `pop`: removes the pack (or all) and reloads; **no message** sent for a requested removal.
 
 Vanilla server: in configuration, it waits for a **terminal** response before continuing (without a
@@ -274,9 +291,10 @@ Fields: `host: string(32767)`, `port: varint`.
    `connect.failed.transfer`) toward `host:port`, **with the same server entry** (pack
    preferences, code of conduct) and handshake intention **3**. Return after failure: the original
    screen (server list) or the title screen.
-4. Data passed to the new connection: cookies (§8), players already seen (player-list
-   profiles) and "insecure chat warning already seen". Everything else starts from zero:
-   server brand, links, report details, chat state, world.
+4. Data passed to the new connection: cookies (§8) and players already seen (player-list
+   profiles). The "insecure chat warning already seen" mark is put in that data too but never read
+   back: the warning comes again after every transfer, only a reconfiguration keeps the mark.
+   Everything else starts from zero: server brand, links, report details, chat state, world.
 - Vanilla target server: refuses intention 3 if `accepts-transfers=false` (disconnect).
 - Singleplayer game: error (not applicable to Rustcraft).
 
@@ -299,8 +317,12 @@ Fields: `host: string(32767)`, `port: varint`.
 - **`server_links`** (configuration 0x11, play 0x8C): `links: list<{ known: bool, then if true
   type: varint, otherwise label: text; url: string(32767) }>`. Types: 0 `report_bug`,
   1 `community_guidelines`, 2 `support`, 3 `status`, 4 `feedback`, 5 `community`, 6 `website`,
-  7 `forums`, 8 `news`, 9 `announcements` (out of range → 0). Each URL must have an `http`
-  or `https` scheme (otherwise link ignored, warning). Replaces the list. Uses: dialog
+  7 `forums`, 8 `news`, 9 `announcements` (out of range → 0). Each URL must parse as a strict
+  generic URI (RFC 2396 with bracketed IPv6 hosts; nothing trimmed, no `url:` prefix skipped,
+  no blank, control or illegal character in any part, `%` only as a two-hex-digit escape, visible
+  non-ASCII characters admitted, `http://` alone refused but `http://?q` or `http:x` kept) with
+  an `http` or `https` scheme in any case; otherwise the link is ignored with a warning. This is
+  stricter than the pack URL check of § 9. Replaces the list. Uses: dialog
   `minecraft:server_links` (pause menu button, `option-menus.md`), bug report link on
   the disconnect screen after an error.
 - **`code_of_conduct`**: response described in `connection.md`. Full behaviour: second send

@@ -9,10 +9,12 @@ use rc_data::PropKey;
 use rc_client::Event;
 use rc_physics::Aabb;
 use rc_physics::collide;
+use rc_physics::lid::{self, Lid};
 use rc_proto::BlockPos;
 use rc_world::{LightLayer, Section, block_index};
 
 use crate::chunk::Chunk;
+use crate::mobs::brains::InteractSwing;
 use crate::server::Server;
 
 /// "Hat" bit of the skin parts.
@@ -55,6 +57,8 @@ pub(crate) struct SimWorld<'a> {
     /// Moving piston blocks and direction of the push in progress (ignored by them).
     pub movers: &'a HashMap<[i32; 3], crate::blocks::level::Mover>,
     pub noclip: Option<u8>,
+    /// Shulker boxes whose lid is raised.
+    pub lids: &'a [Lid],
     /// Border of the dimension (collision of the server's entities), built at first need.
     pub border_src: &'a crate::commands::Border,
     pub border: std::cell::OnceCell<rc_physics::WorldBorder>,
@@ -93,7 +97,14 @@ impl<'a> SimWorld<'a> {
     /// `collision` of the cell `p` whose state (`state(p)`) the caller already read.
     pub(crate) fn collision_of(&self, state: Option<u32>, p: [i32; 3], out: &mut Vec<Aabb>) -> bool {
         match state {
-            Some(s) => (!self.movers.is_empty() && self.piston_shape(s, p, out)) || self.tables.collision(s, out),
+            Some(s) => {
+                // A raised lid sticks out of its cell, like a fence.
+                if let Some(l) = lid::raised_at(self.lids, s, p) {
+                    out.push(l.collision());
+                    return true;
+                }
+                (!self.movers.is_empty() && self.piston_shape(s, p, out)) || self.tables.collision(s, out)
+            }
             None => false,
         }
     }
@@ -222,8 +233,8 @@ impl rc_physics::World for SimWorld<'_> {
     }
 
     fn shape_reach(&self, lo: [i32; 3], hi: [i32; 3]) -> Aabb {
-        // A moving block's shape follows its progress out of its cell.
-        if self.mover_between(lo, hi) {
+        // The shape of a moving block or of a raised lid follows its progress out of its cell.
+        if self.mover_between(lo, hi) || lid::raised_between(self.lids, lo, hi) {
             return Aabb::EVERYWHERE;
         }
         if self.palette_prefilter {
@@ -324,6 +335,8 @@ pub(crate) struct RelightInput {
     pub sky_local: Option<Vec<[i32; 3]>>,
     /// Layers created: (column x, column z, layer position, sky).
     pub created: Vec<(i32, i32, i32, bool)>,
+    /// Light of the chunks next to one to be lit again ([`Server::light_next_to_unlit`]).
+    pub next_to_unlit: Vec<((i32, i32), rc_light::LightSheets)>,
 }
 
 /// What the engine computed: the columns whose light changed (old path, `sky_list` and
@@ -511,7 +524,7 @@ fn trace_columns(changes: &[[i32; 3]]) -> Vec<(i32, i32)> {
 
 /// Missing sky layer: the one the game reads in its place (lowest plane of the first
 /// stored layer above, otherwise 15 everywhere).
-fn implied_sky(layers: &[LightLayer], i: usize) -> std::sync::Arc<[u8; rc_world::LIGHT_BYTES]> {
+pub(crate) fn implied_sky(layers: &[LightLayer], i: usize) -> std::sync::Arc<[u8; rc_world::LIGHT_BYTES]> {
     implied_sky_with(layers, i, rc_light::uniform_light_interned())
 }
 
@@ -608,6 +621,7 @@ impl Server {
             palette_prefilter: palette_prefilter(),
             movers: &self.bs.movers,
             noclip: self.bs.noclip,
+            lids: &self.bs.lids,
             border_src: &self.cmd.border,
             border: std::cell::OnceCell::new(),
             column_cursor_on: column_cursor(),
@@ -634,6 +648,20 @@ impl Server {
         (h.min_y..h.min_y + h.sections as i32 * 16).contains(&y)
     }
 
+    /// A movement packet no client of the game sends (a place or a rotation that is not a number,
+    /// a guest's second position in the same client tick): its player is sent back; true then.
+    pub(crate) fn kicked_for_movement(&mut self, pos: Option<[f64; 3]>, rot: Option<(f32, f32)>) -> bool {
+        let guest = self.lan.as_mut().and_then(|l| l.active.and_then(|i| l.guests.get_mut(i)));
+        let twice =
+            pos.is_some() && guest.is_some_and(|g| std::mem::replace(&mut g.net.position_this_client_tick, true));
+        let not_a_number = pos.is_some_and(|p| p.iter().any(|v| v.is_nan()))
+            || rot.is_some_and(|(yaw, pitch)| !yaw.is_finite() || !pitch.is_finite());
+        if twice || not_a_number {
+            self.kick_current("multiplayer.disconnect.invalid_player_movement");
+        }
+        twice || not_a_number
+    }
+
     /// `move_player_*` (§ 4.2). The flags (on the ground, bumping horizontally into an obstacle)
     /// are kept with an accepted movement, as the client reports them.
     pub(crate) fn on_move(
@@ -643,6 +671,10 @@ impl Server {
         on_ground: bool,
         horizontal_collision: bool,
     ) {
+        if self.life.vit.sleeping.is_some() && self.teleport.is_none() {
+            self.sleeper_moves(pos, rot);
+            return;
+        }
         if let Some((y, p)) = rot
             && y.is_finite()
             && p.is_finite()
@@ -655,6 +687,7 @@ impl Server {
         }
         let Some(target) = pos else {
             self.on_ground = on_ground;
+            self.life.attrs.motion.told_on_ground(on_ground);
             self.proj_player.horizontal_collision = horizontal_collision;
             // Rotation only: counted by the guests' speed check.
             if self.teleport.is_none() && self.lan_move_too_fast(None) {
@@ -713,7 +746,8 @@ impl Server {
         let reached = [start[0] + m[0], start[1] + m[1], start[2] + m[2]];
         // Vertical difference always ignored (§ 4.2.8).
         let (ex, ez) = (target[0] - reached[0], target[2] - reached[2]);
-        let fail = ex * ex + ez * ez > 0.0625 && self.game_mode != 1;
+        // Thrown by a wind charge or an enchanted weapon, the client is believed for a while.
+        let fail = ex * ex + ez * ez > 0.0625 && self.game_mode != 1 && self.life.vit.impulse_grace == 0;
         // The game tests the old box with the player already moved by the replay.
         let room = self.world_for_room(player.standing_at(reached));
         let was_colliding = !collide::is_free(&room, &old_box);
@@ -736,7 +770,30 @@ impl Server {
                 start[0], start[1], start[2], target[0], target[1], target[2]
             );
             self.teleport_to(start);
+            // Sent back, the player still lands if it said it was on the ground.
+            if on_ground {
+                if self.life.vit.fall != 0.0 && self.player_move_resets_fall(start, m) {
+                    self.life.vit.fall = 0.0;
+                }
+                let was = std::mem::replace(&mut self.on_ground, true);
+                self.fall_after_move(0.0);
+                self.on_ground = was;
+            }
         }
+    }
+
+    /// Movement packet of a player in bed: neither its position nor its look counts. Asking for a
+    /// place more than a block away sends it back to its bed, with the look asked for.
+    fn sleeper_moves(&mut self, pos: Option<[f64; 3]>, rot: Option<(f32, f32)>) {
+        let Some(target) = pos.filter(|p| p.iter().all(|v| v.is_finite()) && self.player_ready()) else { return };
+        if (0..3).map(|k| target[k] - self.pos[k]).map(|d| d * d).sum::<f64>() <= 1.0 {
+            return;
+        }
+        if let Some((yaw, pitch)) = rot.filter(|(y, p)| y.is_finite() && p.is_finite()) {
+            self.yaw = crate::mobs::mth::wrap(yaw);
+            self.pitch = crate::mobs::mth::wrap(pitch).clamp(-90.0, 90.0);
+        }
+        self.teleport_to(self.pos);
     }
 
     /// Player raised by `dy`: fully relative teleport (position,
@@ -756,12 +813,11 @@ impl Server {
     }
 
     fn accept_move(&mut self, target: [f64; 3], on_ground: bool, horizontal_collision: bool) {
-        let from = self.pos;
         self.pos = target;
         self.last_good = target;
         self.on_ground = on_ground;
+        self.life.attrs.motion.told_on_ground(on_ground);
         self.proj_player.horizontal_collision = horizontal_collision;
-        self.player_touch_blocks(from);
     }
 
     /// Interaction reach: distance from the eyes to the block's box < reach + 1.
@@ -844,8 +900,9 @@ impl Server {
         if !self.player_ready() {
             return;
         }
-        self.ensure_around(pos);
         let mut m = self.mining.unwrap_or_default();
+        // Reach first, like the game: a far position never makes the server read or generate
+        // the columns around it.
         if !self.in_reach(pos) {
             if m.active && action == 2 {
                 self.abort_destroy(&mut m, pos);
@@ -853,6 +910,7 @@ impl Server {
             }
             return;
         }
+        self.ensure_around(pos);
         if !self.in_height(pos[1]) {
             self.send_block(pos);
             return;
@@ -879,7 +937,9 @@ impl Server {
                 let air = self.view().is_air(state);
                 let mut progress = 1.0;
                 if !air {
-                    // Hit of the block (egg, note, ore), then progress from the previous state.
+                    // Enchantments of the main hand on the block, its own reaction to the hit (egg,
+                    // note, ore), then progress from the previous state.
+                    self.player_weapon_hits_block(pos, state);
                     self.block_attack(pos, state);
                     progress = self.mine_gain(state);
                 }
@@ -1024,8 +1084,8 @@ impl Server {
         // Loot, wear, experience and container contents (block entity still there), then
         // removal: linked halves, remaining fluid and notifications (`blocks::placement`).
         self.on_block_broken(pos, state);
-        self.player_destroy(pos);
-        if self.game_mode != 1 {
+        let removed = self.player_destroy(pos);
+        if removed && self.game_mode != 1 {
             self.player_destroyed(pos, state, tool.as_ref());
         }
         true
@@ -1043,15 +1103,17 @@ impl Server {
         seq: i32,
     ) {
         self.acknowledge(seq);
-        if !self.player_ready() || !(0..6).contains(&face) {
+        // A point hit that is not a number is near no block: refused like one too far.
+        if !self.player_ready() || !(0..6).contains(&face) || at.iter().any(|v| v.is_nan()) {
             return;
         }
         let face = face as usize;
-        self.ensure_around(pos);
-        // Point hit within 1.0000001 of the block's center on each axis.
+        // Point hit within 1.0000001 of the block's center on each axis. Checked before any
+        // column is loaded, like the game.
         if !self.in_reach(pos) || at.iter().any(|v| (f64::from(*v) - 0.5).abs() >= 1.000_000_1) {
             return;
         }
+        self.ensure_around(pos);
         let d = FACES[face];
         let neighbor = [pos[0] + d[0], pos[1] + d[1], pos[2] + d[2]];
         // Aimed cell out of height: message only.
@@ -1073,29 +1135,70 @@ impl Server {
             self.send_block(neighbor);
             return;
         }
+        let in_hand = self.slots[self.hand_slot(hand)].clone();
+        self.mobs.interaction_swing = InteractSwing::Predicted;
+        // A spectator opens the menu a block offers, whatever they carry and whether they sneak or
+        // not, and goes through a clicked portal; nothing else, and nothing is counted.
+        let spectator = self.game_mode == 3;
         // Menu block or bed first (except when sneaking with an item in hand).
         let s9_before = (self.data.block_of(self.get(pos)).map(|b| b.name.clone()).unwrap_or_default(), self.life.menu.is_some());
-        let used = hand == 0
-            && !(self.sneaking && self.either_hand_holds_something())
+        let mut used = (spectator || hand == 0 && !(self.sneaking && self.either_hand_holds_something()))
             && (self.cmdblock_use(pos) || self.tech_block_use(pos) || self.use_block_or_bed(pos)); // command and technical blocks first
-        if used {
+        let mut swapped = false;
+        if spectator {
+            used = used || self.lectern_open(pos) || self.spectator_portal(pos);
+        } else if used {
             self.s9_block_used(pos, &s9_before.0, !s9_before.1 && self.life.menu.is_some());
             self.piglin_container_opened(&s9_before.0, !s9_before.1 && self.life.menu.is_some());
-        }
-        // Spectator: a clicked portal makes them pass through (without a menu to open).
-        let used = used || (self.game_mode == 3 && self.spectator_portal(pos));
-        let used = used || (self.game_mode != 3 && self.proj_use_on(hand, pos, face, at)); // Rocket placed
-        if !used && self.teleport.is_none() && self.game_mode != 3 {
+        } else if self.teleport.is_none() {
             // W8c: buckets (including mob ones) act on use (`use_item`, server aim),
             // like the game: their use on a block goes through. Either hand: the off hand's
             // item is used when the main hand's did nothing (the client then sends that hand).
+            let dir = crate::blocks::Dir::from_index(face);
+            swapped = self.shelf_takes_click(hand, pos, dir, at);
             self.hit_inside = inside;
-            self.use_hand_on_block(hand, pos, crate::blocks::Dir::from_index(face), at);
+            used = self.use_hand_on_block(hand, pos, dir, at);
             self.hit_inside = false;
+        }
+        if used {
+            // What is left of the clicking stack: none of it once used up, nor the item it became.
+            // A shelf swaps whole stacks: the one that clicked now lies there, still full.
+            let left = if swapped { in_hand.clone() } else { self.slots[self.hand_slot(hand)].clone() };
+            let left = left.filter(|l| in_hand.as_ref().is_some_and(|h| h.id == l.id));
+            self.trig_location("minecraft:any_block_use", pos, left.as_ref());
+            if !spectator {
+                self.swing_after_block_use(hand, in_hand.as_ref());
+            }
+        } else {
+            self.refused_at_build_limit(hand, pos, face);
         }
         // Always: true state of the clicked cell and its neighbor (fixes a prediction).
         self.send_block(pos);
         self.send_block(neighbor);
+    }
+
+    /// A click that did nothing, on the top face of the highest layer or the bottom face of the
+    /// lowest one: the player who tried to put something there (a block, or what a bucket holds)
+    /// is told about the limit. The game looks at the ceiling twice for one click, at the floor
+    /// once.
+    fn refused_at_build_limit(&self, hand: i32, pos: [i32; 3], face: usize) {
+        let too_high = face == 1 && pos[1] >= self.top_y() - 1;
+        let too_low = face == 0 && pos[1] <= self.dim.height.min_y;
+        if !(too_high || too_low) || !self.block_in_hand(hand) {
+            return;
+        }
+        for _ in 0..if too_high { 2 } else { 1 } {
+            self.build_limit_message(too_high);
+        }
+    }
+
+    /// The stack of `hand` puts a block or a liquid into the world, and is not cooling down. The
+    /// sulfur cube bucket holds no liquid: it does not count.
+    fn block_in_hand(&self, hand: i32) -> bool {
+        let Some(held) = &self.slots[self.hand_slot(hand)] else { return false };
+        let bucket = matches!(held.id.as_str(), "minecraft:water_bucket" | "minecraft:lava_bucket")
+            || crate::mobs::sealife::fish::bucket_kind(&held.id).is_some();
+        (bucket || self.bs.t.block_id(rc_data::rules::placed_block(&held.id)) != u16::MAX) && !self.on_cooldown(held)
     }
 
     /// Height limit message (action bar, red): ceiling or floor.
@@ -1119,6 +1222,7 @@ impl Server {
         let Some(mut stack) = self.clone_item(pos, state, with_data) else { return };
         if with_data && let Some(be) = self.be_get(pos) {
             block_data_on_item(&mut stack, be);
+            crate::items::canonicalize(&mut stack);
         }
         // W8a: choice shared with the entities: in survival, the item already carried
         // is selected or brought back to the hotbar; in creative, it is added if missing.
@@ -1210,7 +1314,7 @@ impl Server {
             _ => {}
         }
         let mut st = crate::player::Stack { id, count: 1, components };
-        crate::items::normalize_patch(&mut st);
+        crate::items::canonicalize(&mut st);
         Some(st)
     }
 
@@ -1258,59 +1362,11 @@ impl Server {
     /// `spectator_action`: as a spectator, the camera moves to the targeted entity if it is within
     /// the border, within entity reach + 3 and selectable.
     pub(crate) fn on_spectator_action(&mut self, target: Option<i32>) {
-        use crate::commands::ents::E;
         if !self.player_ready() || self.game_mode != 3 {
             return;
         }
-        let Some(e) = target.and_then(|id| self.e_of_net(id)) else { return };
-        let feet = self.e_pos(e).map(|v| v.floor() as i32);
-        if !Self::block_in_border(self.border_bounds(), feet) {
-            return;
-        }
-        let range = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
-        let bb = self.e_bbox(e);
-        let eye = [self.pos[0], self.pos[1] + self.ent_eye_height(E::Player), self.pos[2]];
-        let d2: f64 = (0..3).map(|a| (eye[a] - eye[a].clamp(bb.min[a], bb.max[a])).powi(2)).sum();
-        if d2 >= range * range {
-            return;
-        }
-        let ty = self.ent_type(e);
-        let short = ty.trim_start_matches("minecraft:");
-        let pickable = match e {
-            // The player themselves (spectator); another player is never found by network
-            // identifier here (`e_of_net` reads the world's lists).
-            E::Player | E::OtherPlayer(_) => false,
-            E::Mob(_) => short != "ender_dragon",
-            E::Item(_) | E::Orb(_) => false,
-            // Armor stand: alive, selectable except as a marker.
-            E::Other(_) if short == "armor_stand" => {
-                self.ent_nbt(e).get("Marker").and_then(rc_proto::nbt::Nbt::as_i64).unwrap_or(0) == 0
-            }
-            // Attached to a block, crystal, interaction, falling block, TNT, shulker bullet,
-            // vehicles, and projectiles of the `redirectable_projectile` tag (fireball, wind
-            // charges); the other projectiles and arrows are not.
-            E::Other(_) => {
-                matches!(
-                    short,
-                    "item_frame"
-                        | "glow_item_frame"
-                        | "painting"
-                        | "leash_knot"
-                        | "end_crystal"
-                        | "falling_block"
-                        | "tnt"
-                        | "shulker_bullet"
-                        | "interaction"
-                        | "fireball"
-                        | "wind_charge"
-                        | "breeze_wind_charge"
-                        | "minecart"
-                ) || short.ends_with("_boat")
-                    || short.ends_with("_raft")
-                    || short.ends_with("_minecart")
-            }
-        };
-        if pickable {
+        let Some(id) = target.filter(|&id| self.click_in_reach(id)) else { return };
+        if let Some(e) = self.aimed_camera_target(id) {
             self.set_camera(Some(e));
         }
     }
@@ -1322,9 +1378,23 @@ impl Server {
     /// Flags of the active dimension's type (read once, see [`LightOpts::misc`]).
     pub(crate) fn dim_kind(&self) -> crate::world::DimKind {
         if self.light_opts.misc {
-            *self.dim.kind.get_or_init(|| crate::world::DimKind::of(&self.data, &self.dim.name))
+            *self.dim.kind.get_or_init(|| self.dim_kind_now())
         } else {
-            crate::world::DimKind::of(&self.data, &self.dim.name)
+            self.dim_kind_now()
+        }
+    }
+
+    fn dim_kind_now(&self) -> crate::world::DimKind {
+        let name = &self.dim.name;
+        let kind = self.wgs.dimension_type(name);
+        // Those in force, a pack's additions to the tags of the timelines included.
+        let applied = self.regs.types.dimension_types.iter().find(|t| t.name == kind).map_or(&[][..], |t| &t.timelines);
+        crate::world::DimKind {
+            day: applied.iter().any(|t| t == "minecraft:day"),
+            moon: applied.iter().any(|t| t == "minecraft:moon"),
+            fixed_time: self.dim_type_field(name, "has_fixed_time").and_then(|v| v.as_bool()).unwrap_or(false),
+            fast_lava: self.dim_rule(name, "minecraft:gameplay/fast_lava", false),
+            ..crate::world::DimKind::of(&self.data, kind)
         }
     }
 
@@ -1345,6 +1415,7 @@ impl Server {
         let height = self.dim.height.sections as i32 * 16;
         let n = self.dim.height.sections + 2;
         let has_sky = self.dim_kind().sky;
+        let next_to_unlit = self.light_next_to_unlit(relight);
         // Missing layers around the changes: those the game would read in their place. Created:
         // (column, layer position, sky), signaled like the game (section and 26 neighbors). A world
         // without sky gets no sky layer: the game has no sky light engine there, so none is sent
@@ -1393,20 +1464,21 @@ impl Server {
         let local: Vec<[i32; 3]> = relight.iter().map(|p| [p[0], p[1] - min_y, p[2]]).collect();
         light_trace(&self.chunks, &self.dim.name, height, has_sky, self.data.state_bits() as u8, self.tick, &local);
         let sky_local: Option<Vec<[i32; 3]>> = o.sky_list.then(|| sky.iter().map(|p| [p[0], p[1] - min_y, p[2]]).collect());
-        RelightInput { o, height, has_sky, n, local, sky_local, created }
+        RelightInput { o, height, has_sky, n, local, sky_local, created, next_to_unlit }
     }
 
     /// Last part of a relight, once its layers are in the server's chunks: touched columns marked
-    /// for the save, `light_update`s queued for the columns present and sent when the engine
-    /// computed (`frozen`: as they stood when the lot left for the light thread; otherwise now).
+    /// for the save, `light_update`s queued for the columns present and held by a player when the
+    /// engine computed (`frozen`: as they stood when the lot left for the light thread; otherwise now).
     pub(crate) fn relight_finish(
         &mut self,
         input: &RelightInput,
         relit: Relit,
         frozen: Option<&crate::light_async::Frozen>,
     ) {
+        self.keep_light_read(&input.next_to_unlit);
         let keeps = |s: &Self, x: i32, z: i32| match frozen {
-            None => s.sent.contains(&(x, z)),
+            None => !s.holders_of_chunk((x, z)).is_empty(),
             Some(f) => f.keeps(x, z),
         };
         let (o, n) = (input.o, input.n);
@@ -1492,6 +1564,19 @@ impl Server {
         let relight = std::mem::take(&mut self.relight);
         let relight_sky = std::mem::take(&mut self.relight_sky);
         self.relight_flush(&relight, &relight_sky);
+        self.reuse_relight_lists(relight, relight_sky);
+    }
+
+    /// The lists of a relight, read, emptied and put back: their capacity serves the next changes.
+    pub(crate) fn reuse_relight_lists(&mut self, mut relight: Vec<[i32; 3]>, mut relight_sky: Vec<[i32; 3]>) {
+        relight.clear();
+        relight_sky.clear();
+        if self.relight.is_empty() {
+            self.relight = relight;
+        }
+        if self.relight_sky.is_empty() {
+            self.relight_sky = relight_sky;
+        }
     }
 
     /// `light_update` of a column, sent with the next broadcast of the changed blocks. A parked
@@ -1541,56 +1626,87 @@ impl Server {
         // The emptied list is put back: its capacity serves the next tick.
         let mut light = std::mem::take(&mut self.pending_light_updates);
         for e in light.drain(..) {
-            // Like the blocks, only to a client that still tracks the column: it may have been
-            // forgotten since the light was computed.
-            if matches!(&e, Event::LightUpdate { x, z, .. } if self.sent.contains(&(*x, *z))) {
-                let _ = self.send(e);
-            }
+            self.send_light_update(e);
         }
         self.pending_light_updates = light;
         if self.changed.is_empty() {
             return;
         }
-        let changed = std::mem::take(&mut self.changed);
+        let mut changed = std::mem::take(&mut self.changed);
         let min_section = self.dim.height.min_y >> 4;
-        let mut by_section: BTreeMap<(i32, i32, i32), Vec<[i32; 3]>> = BTreeMap::new();
-        for p in changed {
-            let v = by_section.entry((p[0] >> 4, p[1] >> 4, p[2] >> 4)).or_default();
-            if !v.contains(&p) {
-                v.push(p);
+        // Grouped by section in place, sections in increasing order, each block once in the
+        // order of its first change: the stable sort keeps that order within a section, and the
+        // list keeps its capacity for the next tick.
+        let section = |p: &[i32; 3]| (p[0] >> 4, p[1] >> 4, p[2] >> 4);
+        changed.sort_by_key(section);
+        let (mut kept, mut start) = (0, 0);
+        for i in 0..changed.len() {
+            let p = changed[i];
+            if kept > start && section(&changed[start]) != section(&p) {
+                start = kept;
+            }
+            if !changed[start..kept].contains(&p) {
+                changed[kept] = p;
+                kept += 1;
             }
         }
+        changed.truncate(kept);
         let ahead_of_light = self.sections_ahead_of_light();
-        for ((sx, sy, sz), list) in by_section {
-            if !self.sent.contains(&(sx, sz)) || sy < min_section {
+        for list in changed.chunk_by(|a, b| section(a) == section(b)) {
+            let (sx, sy, sz) = section(&list[0]);
+            // To the players holding the chunk, each by its own view, whoever is installed.
+            let holders = self.holders_of_chunk((sx, sz));
+            if holders.is_empty() || sy < min_section {
                 continue;
             }
-            if ahead_of_light.binary_search(&(sx, sy, sz)).is_ok() {
-                let _ = self.send(Event::BlocksAheadOfLight { section: [sx, sy, sz] });
+            let ahead_of_light = ahead_of_light.binary_search(&(sx, sy, sz)).is_ok();
+            self.to_audience(holders, || self.send_changed_section([sx, sy, sz], list, ahead_of_light));
+        }
+        changed.clear();
+        if self.changed.is_empty() {
+            self.changed = changed;
+        }
+    }
+
+    /// The blocks `list` that changed in one section, then the data of their block entities.
+    fn send_changed_section(&self, section: [i32; 3], list: &[[i32; 3]], ahead_of_light: bool) {
+        if ahead_of_light {
+            let _ = self.send(Event::BlocksAheadOfLight { section });
+        }
+        if list.len() == 1 {
+            self.send_block(list[0]);
+        } else {
+            let changes = list
+                .iter()
+                .filter_map(|&p| {
+                    let s = self.state_at(p)?;
+                    Some((block_index((p[0] & 15) as usize, (p[1] & 15) as usize, (p[2] & 15) as usize) as u16, s))
+                })
+                .collect();
+            let _ = self.send(Event::SectionUpdate { section, changes });
+        }
+        // Every block entity kind with an update tag (the block table's `update_tag`, see
+        // blocks/block_entity_updates.rs): its tag follows the block's state, like the
+        // game's broadcast. A change only marks the block, so the tag goes once.
+        for &p in list {
+            let Some(s) = self.state_at(p) else { continue };
+            if let Some(nbt) = self.be_update_tag(p, s)
+                && let Some(kind) = self.be_type_index(p)
+            {
+                let _ = self.send(Event::BlockEntityData { pos: p, kind, nbt: Some(nbt) });
             }
-            if list.len() == 1 {
-                self.send_block(list[0]);
-            } else {
-                let changes = list
-                    .iter()
-                    .filter_map(|&p| {
-                        let s = self.state_at(p)?;
-                        Some((block_index((p[0] & 15) as usize, (p[1] & 15) as usize, (p[2] & 15) as usize) as u16, s))
-                    })
-                    .collect();
-                let _ = self.send(Event::SectionUpdate { section: [sx, sy, sz], changes });
-            }
-            // Every block entity kind with an update tag (the block table's `update_tag`, see
-            // blocks/block_entity_updates.rs): its tag follows the block's state, like the
-            // game's broadcast. A change only marks the block, so the tag goes once.
-            for &p in &list {
-                let Some(s) = self.state_at(p) else { continue };
-                if let Some(nbt) = self.be_update_tag(p, s)
-                    && let Some(kind) = self.be_type_index(p)
-                {
-                    let _ = self.send(Event::BlockEntityData { pos: p, kind, nbt: Some(nbt) });
-                }
-            }
+        }
+    }
+
+    /// A computed `light_update` leaves for the players told the light of its column: like the
+    /// blocks, only those who still hold it, some may have forgotten it since the computation.
+    pub(crate) fn send_light_update(&self, e: Event) {
+        let Event::LightUpdate { x, z, .. } = &e else { return };
+        let told = self.told_the_light_of((*x, *z));
+        if !told.is_empty() {
+            self.to_audience(told, || {
+                let _ = self.send(e);
+            });
         }
     }
 }
@@ -1648,6 +1764,89 @@ mod tests {
             }
         }
         assert_eq!(got, want);
+    }
+
+    /// A mining action or a use on a block out of reach is refused before any column is read:
+    /// a client sending far positions makes the server load or generate nothing there (it did
+    /// read the nine columns around each position first).
+    #[test]
+    fn out_of_reach_actions_load_no_column() {
+        let (mut p, _dir) = flat_probe("far-actions");
+        p.s.pos = [0.5, -60.0, 0.5];
+        p.s.loaded = true;
+        p.s.game_mode = 0;
+        let far = [100_000, -60, 100_000];
+        let column = (far[0] >> 4, far[2] >> 4);
+        for (seq, action) in (1..).zip([0, 1, 2, 3]) {
+            p.s.on_action(action, far, 1, seq);
+        }
+        p.s.on_use_item_on(0, far, 1, [0.5, 1.0, 0.5], false, 9);
+        assert!(!p.s.chunks.contains_key(&column), "far column loaded by an out-of-reach action");
+    }
+
+    /// A new flat world (seed 0, no structures) opened by a probe.
+    fn flat_probe(tag: &str) -> (crate::blocks::probe::Probe, std::path::PathBuf) {
+        let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-play-{tag}-{}", std::process::id())));
+        let mut w = crate::newworld::NewWorld::new(tag);
+        w.preset = crate::newworld::Preset::Flat;
+        w.seed = 0;
+        w.generate_structures = false;
+        crate::newworld::create_world(&dir, &data, &w).expect("world creation");
+        (crate::blocks::probe::Probe::open(&dir, data), dir)
+    }
+
+    /// The broadcast groups the changed blocks by section, sections in increasing order, each
+    /// block once in the order of its first change: one block goes alone, several together.
+    #[test]
+    fn changed_blocks_grouped_by_section_in_first_change_order() {
+        use rc_client::Event;
+        let (mut p, _dir) = flat_probe("broadcast-groups");
+        p.run("setblock 1 -60 1 minecraft:stone\nsetblock 0 -40 0 minecraft:stone\n");
+        p.s.flush_block_changes();
+        p.s.sent.insert((0, 0));
+        let _ = p.take_events();
+        let (a, b, c, d) = ([3, -60, 1], [1, -60, 2], [0, -40, 0], [2, -60, 1]);
+        p.s.changed.extend([c, a, b, a, d, b, c]);
+        p.s.broadcast_changed_blocks();
+        let local = |q: [i32; 3]| rc_world::block_index((q[0] & 15) as usize, (q[1] & 15) as usize, (q[2] & 15) as usize) as u16;
+        let got: Vec<Event> = p
+            .take_events()
+            .into_iter()
+            .filter(|e| matches!(e, Event::SectionUpdate { .. } | Event::BlockUpdate { .. }))
+            .collect();
+        assert_eq!(got.len(), 2, "{got:?}");
+        match &got[0] {
+            Event::SectionUpdate { section, changes } => {
+                assert_eq!(*section, [0, -4, 0]);
+                assert_eq!(changes.iter().map(|c| c.0).collect::<Vec<_>>(), [local(a), local(b), local(d)]);
+            }
+            e => panic!("first: {e:?}"),
+        }
+        assert!(matches!(&got[1], Event::BlockUpdate { pos, .. } if [pos.x, pos.y, pos.z] == c), "second: {:?}", got[1]);
+    }
+
+    /// Steady state, grouping the changed blocks allocates nothing: the list sorted in place
+    /// keeps its capacity from one tick to the next (a map of lists was built every tick).
+    #[test]
+    fn broadcast_of_changed_blocks_allocates_nothing_once_grown() {
+        let (mut p, _dir) = flat_probe("broadcast-alloc");
+        p.s.flush_block_changes();
+        for round in 0..3 {
+            // Columns the client does not track: nothing is sent, only the grouping runs.
+            for i in 0..64 {
+                let q = [50_000 + (i % 4) * 16, -60 + i, 50_000];
+                p.s.changed.push(q);
+                p.s.changed.push(q);
+            }
+            let before = crate::test_alloc::allocations();
+            p.s.broadcast_changed_blocks();
+            let n = crate::test_alloc::allocations() - before;
+            assert!(p.s.changed.is_empty());
+            if round > 0 {
+                assert_eq!(n, 0, "round {round}: {n} allocations");
+            }
+        }
     }
 }
 

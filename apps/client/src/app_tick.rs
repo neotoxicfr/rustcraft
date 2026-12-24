@@ -8,6 +8,30 @@ use crate::{
     projectile_sim, stack, ticking, weather, world_list, world_sounds,
 };
 
+/// Feet positions of the players, and the same with their UUID, for the tick of the block entities.
+type PlayerLists = (Vec<[f64; 3]>, Vec<(u128, [f64; 3])>);
+
+thread_local! {
+    /// The two lists of [`App::tick_block_entities`], kept from one tick to the next: refilled on
+    /// every tick, they would otherwise be allocated again each time, even for the local player alone.
+    static PLAYER_LISTS: std::cell::Cell<PlayerLists> = const { std::cell::Cell::new((Vec::new(), Vec::new())) };
+}
+
+/// Empties both lists (keeping their room) and fills them with `others` then `local`, in the same
+/// order in both.
+fn fill_player_lists(
+    (players, named): &mut PlayerLists,
+    others: impl Iterator<Item = (u128, [f64; 3])>,
+    local: Option<(u128, [f64; 3])>,
+) {
+    players.clear();
+    named.clear();
+    for (uuid, pos) in others.chain(local) {
+        players.push(pos);
+        named.push((uuid, pos));
+    }
+}
+
 impl App {
     /// Client tick of the block entities (`block-entities.md` § 1.5).
     fn tick_block_entities(&mut self) {
@@ -23,17 +47,24 @@ impl App {
         // Both lists from one walk, in the same order.
         let by_facts = crate::entities::kind_id_filters_on();
         let is_player = |e: &&crate::entities::Entity| if by_facts { e.facts.player } else { e.kind == "player" };
-        let (mut players, mut named): (Vec<_>, Vec<_>) =
-            self.entities.map.values().filter(is_player).map(|e| (e.pos, (e.uuid, e.pos))).unzip();
-        if self.positioned && self.env.game_mode != 3 {
-            players.push(self.player.pos);
-            named.push((self.local_uuid, self.player.pos));
-        }
+        let mut lists = PLAYER_LISTS.take();
+        let local = (self.positioned && self.env.game_mode != 3).then_some((self.local_uuid, self.player.pos));
+        fill_player_lists(
+            &mut lists,
+            self.entities.map.values().filter(is_player).map(|e| (e.uuid, e.pos)),
+            local,
+        );
         let w = block_entities::TickWorld {
             state: &|x, y, z| view.state(x, y, z),
             surface: &surface,
-            players: &players,
-            named: &named,
+            players: &lists.0,
+            named: &lists.1,
+            living: &|uuid| {
+                let e = self.entities.map.values().find(|e| e.uuid == uuid && e.class != crate::entities::Kind::Other)?;
+                let s = e.size(&self.entities.dims);
+                let (eye, width, height) = (f64::from(s.eye), f64::from(s.w), f64::from(s.h));
+                Some(block_entities::LivingBody { pos: e.pos, eye, width, height })
+            },
             game_time: self.env.env.clocks.game_time,
             min_y: self.world.min_y,
         };
@@ -47,12 +78,14 @@ impl App {
             let water = particles::Options { state: geyser.water_blocks, ..opts };
             self.particles.spawn(particles::Kind::Geyser, &water, geyser.at, [0.0; 3]);
         }
+        self.launch_by_geysers();
         let sounds = std::mem::take(&mut self.block_entities.sounds);
         if let Some(a) = self.audio.get() {
             for (name, pos, volume, pitch) in sounds {
                 a.play(name, rc_audio::Category::Block, Some(pos), volume, pitch, None);
             }
         }
+        PLAYER_LISTS.set(lists);
         self.pistons_due = true;
     }
 
@@ -68,11 +101,19 @@ impl App {
             self.paused_tick();
             return;
         }
+        self.player.fast_lava = self.env.fast_lava();
+        // What this tick's clicks and mining aim at: taken before anything moves, where the last
+        // tick left the player and the entities.
+        let miss = crate::gaze::Aim { hit: crate::pick::Hit::Miss, feet: None };
+        let aimed = if self.positioned { self.aim() } else { miss };
         // Frozen world (`/tick freeze`): entities, textures, particles, weather and clocks stopped.
         let runs = self.exact.rate.begin_tick();
         self.chat.tick();
         if self.positioned {
             self.cooldowns.tick();
+        }
+        if let Some(r) = &self.renderer {
+            crate::commands::set_language(&r.gui.lang);
         }
         self.commands_tick();
         self.hud_extra.tick();
@@ -100,8 +141,7 @@ impl App {
         self.tick_audio();
         entity_render::set_game_time(self.env.env.clocks.game_time);
         // World thunderstorm: world with weather, thunder > 0.9.
-        let weather_ok = self.env.has_sky && !self.dimension.ends_with("the_end");
-        entity_render::set_thundering(weather_ok && self.env.env.weather.thunder() > 0.9);
+        entity_render::set_thundering(self.env.env.thundering());
         profiler::pop_push("entities");
         {
             let view =
@@ -124,6 +164,7 @@ impl App {
             // Projectiles, items, orbs, falling blocks, TNT: also simulated client-side between
             // two server resyncs (`projectile_sim.rs`, `entity_motion.rs`).
             let zones = entity_motion::shulker_peeks(&mut self.entities);
+            zones.iter().for_each(|lid| self.push_tracked_by_lid(lid));
             let pushable = self.positioned && self.env.game_mode != 3 && self.moves_freely();
             let colliders = entity_motion::colliders(&self.entities, None, None);
             let world = GridWorld {
@@ -180,6 +221,7 @@ impl App {
         // Mob effect swirls and sprint dust: in a frozen world, players and their mounts still tick.
         self.tick_mob_effect_particles(runs);
         self.sprint_particles(runs);
+        self.tick_crumbs(runs);
         // Block entities also stopped when the world is frozen.
         profiler::pop_push("blockEntities");
         if runs {
@@ -226,7 +268,7 @@ impl App {
         }
         self.bundle_sound();
         self.social_toast_tick();
-        self.tutorial_tick();
+        self.tutorial_tick(aimed.hit);
         // Animation of the blocks around the player (`block_anim.rs`), before the particles tick.
         profiler::pop_push("animateTick");
         if runs && self.positioned {
@@ -309,7 +351,7 @@ impl App {
             frozen: self.entities.me.as_ref().and_then(|e| e.meta_int(7)),
             in_portal: self.positioned
                 && self.env.game_mode != 3
-                && hud_more::in_portal(&self.data, |x, y, z| view.state(x, y, z), self.player.pos),
+                && hud_more::in_portal(&self.data, |x, y, z| view.state(x, y, z), &self.player.bounding_box()),
             // Keyboard-free test: RUSTCRAFT_JUMPTEST holds the mount jump charge.
             jump: (self.grabbed && self.binds.down(keys::JUMP))
                 || rc_data::env_flag!("RUSTCRAFT_JUMPTEST")
@@ -320,7 +362,7 @@ impl App {
             let _ = self.session.link.send_player_command_data(rc_client::link::action::START_RIDING_JUMP, power);
             self.riding.jump = Some(power);
         }
-        self.sun_angle = self.env.sun_angle();
+        (self.sun_angle, self.moon_phase) = (self.env.sun_angle(), self.env.moon_phase());
         let link = self.session.link.clone();
         if !self.positioned {
             self.tick_pistons();
@@ -347,7 +389,7 @@ impl App {
             }
         }
         // Clicks, mining, use and action keys (`interactions.md`), before the physics.
-        self.act_tick();
+        self.act_tick(aimed);
         let k = |i: usize| self.grabbed && self.binds.down(i);
         let input = Input {
             forward: k(keys::FORWARD),
@@ -401,8 +443,11 @@ impl App {
             let moved = std::array::from_fn(|i| self.player.pos[i] - self.prev_pos[i]);
             self.world_sounds.steps(a, &self.data, &self.phys, &world, &self.player, moved);
             self.world_sounds.tick_elytra(a, &self.player);
-            let landed = sig.landed_on.map(|(q, fall)| (world.state(q[0], q[1], q[2]).unwrap_or(0), fall));
-            self.world_sounds.landing_and_slides(a, &self.phys, landed, sig.honey_slides, self.player.pos);
+            if let Some((q, fall)) = sig.landed_on {
+                let landed = (world.state(q[0], q[1], q[2]).unwrap_or(0), fall);
+                self.world_sounds.landing(a, (&self.data, &self.phys), &world, &self.player, landed, input.shift);
+            }
+            self.world_sounds.slides(a, sig.honey_slides, self.player.pos);
         }
         // Block walked on without sneaking: its step effect runs on this client too.
         if let Some(under) = sig.stepped_on {
@@ -450,5 +495,26 @@ impl App {
             let _ = link.send_move(m, p.on_ground, p.horizontal_collision);
         }
         let _ = link.send_tick_end();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fill_player_lists;
+
+    /// The lists are refilled in the same order, others then the local player, and keep the room they
+    /// had: stale content never leaks into the next tick.
+    #[test]
+    fn player_lists_are_refilled_in_order_and_keep_their_room() {
+        let mut lists = (vec![[9.0; 3]; 8], vec![(9, [9.0; 3]); 8]);
+        let room = (lists.0.capacity(), lists.1.capacity());
+        let others = [(1, [1.0, 2.0, 3.0]), (2, [4.0, 5.0, 6.0])];
+        fill_player_lists(&mut lists, others.into_iter(), Some((3, [7.0, 8.0, 9.0])));
+        assert_eq!(lists.0, vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]]);
+        assert_eq!(lists.1, vec![(1, [1.0, 2.0, 3.0]), (2, [4.0, 5.0, 6.0]), (3, [7.0, 8.0, 9.0])]);
+        assert_eq!((lists.0.capacity(), lists.1.capacity()), room);
+        fill_player_lists(&mut lists, std::iter::empty(), None);
+        assert!(lists.0.is_empty() && lists.1.is_empty());
+        assert_eq!((lists.0.capacity(), lists.1.capacity()), room);
     }
 }

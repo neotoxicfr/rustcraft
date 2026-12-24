@@ -53,7 +53,7 @@ impl Status {
     /// Status of a chunk pulled by a full chunk at `d` chunks (cumulated dependencies of the full
     /// status: light at 1, decorations at 1 from it, terrain, biomes, then structure starts at
     /// 8 from the biomes).
-    fn around_full(d: i32) -> Option<Status> {
+    pub(crate) fn around_full(d: i32) -> Option<Status> {
         match d {
             0 => Some(Status::Full),
             1 => Some(Status::InitializeLight),
@@ -125,6 +125,18 @@ pub struct Prep {
     /// A stage has started (bar displayed).
     started: AtomicBool,
     progress: AtomicU32,
+    /// Tests: tracked until the player enters, however long the generation takes (see
+    /// [`TRACK_WITHOUT_TIME_LIMIT`]).
+    #[cfg(test)]
+    untimed: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the preparations made on this thread (the singleplayer start makes its own on the
+    /// calling thread) are not dropped after the loading screen's 30 s, so that a test waiting
+    /// for the full progress does not depend on how fast a loaded machine generates.
+    pub(crate) static TRACK_WITHOUT_TIME_LIMIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl Default for Prep {
@@ -135,6 +147,8 @@ impl Default for Prep {
             focused: AtomicBool::new(false),
             started: AtomicBool::new(false),
             progress: AtomicU32::new(0),
+            #[cfg(test)]
+            untimed: TRACK_WITHOUT_TIME_LIMIT.get(),
         }
     }
 }
@@ -272,9 +286,9 @@ impl crate::server::Server {
     /// that of the player's 7 × 7 square (chunks not yet loaded); map
     /// passed to the generation.
     /// Known DIFFERENCE: the game counts in the initial stage the chunks awakened by the saved tickets of the
-    /// world (forced loading, portals), all dimensions; our server does not
-    /// load those chunks at startup, so the stage stays empty (bar starting at 10/59 instead
-    /// of 10/(59 + N) on a world with `/forceload`).
+    /// world (forced loading, portals), all dimensions; our server loads the forced ones while the
+    /// world opens, before this tracking begins, so the stage stays empty (bar starting at 10/59
+    /// instead of 10/(59 + N) on a world with `/forceload`).
     pub(crate) fn prep_open(&mut self, shared: Arc<Prep>) {
         let center = self.chunk_pos();
         shared.focus(center);
@@ -310,7 +324,11 @@ impl crate::server::Server {
     /// delay of that screen (30 s).
     pub(crate) fn prep_tick(&mut self) {
         let Some(mut t) = self.prep.take() else { return };
-        if self.loaded || self.tick >= self.joined_tick + 600 {
+        #[cfg(test)]
+        let timed = !t.shared.untimed;
+        #[cfg(not(test))]
+        let timed = true;
+        if self.loaded || (timed && self.tick >= self.joined_tick + 600) {
             return;
         }
         // The loading screen loads the player's chunks.
@@ -419,9 +437,15 @@ mod tests {
             uuid: rc_client::offline_uuid("AgentPrep"),
             info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
             sim_distance: 2,
+            packs: Default::default(),
         };
         crate::tests::solo_slot();
-        let (session, handle) = crate::start(opts, data).expect("solo");
+        // The tracking would stop after 600 server ticks (the loading screen's 30 s): lifted
+        // here, the wait below depends on the progress alone.
+        TRACK_WITHOUT_TIME_LIMIT.set(true);
+        let started = crate::start(opts, data);
+        TRACK_WITHOUT_TIME_LIMIT.set(false);
+        let (session, handle) = started.expect("solo");
         let prep = handle.prep();
         // The generation of the spawn area takes what it takes on a loaded machine: only an
         // anti-hang guard.
@@ -441,6 +465,30 @@ mod tests {
         session.link.disconnect();
         handle.wait();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Past the loading screen's 30 s (600 ticks after joining) the tracking stops, the player
+    /// still outside; a test lifts that limit for the preparations made on its thread only.
+    #[test]
+    fn tracking_stops_after_600_ticks_unless_lifted() {
+        let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-prep-limit-{}", std::process::id())));
+        let mut w = crate::newworld::NewWorld::new("prep-limit");
+        w.preset = crate::newworld::Preset::Flat;
+        w.seed = 0;
+        w.generate_structures = false;
+        crate::newworld::create_world(&dir, &data, &w).expect("world creation");
+        let mut p = crate::blocks::probe::Probe::open(&dir, data);
+        p.s.loaded = false;
+        for untimed in [false, true] {
+            TRACK_WITHOUT_TIME_LIMIT.set(untimed);
+            let shared = Arc::new(Prep::default());
+            TRACK_WITHOUT_TIME_LIMIT.set(false);
+            p.s.prep_open(shared);
+            p.s.tick = p.s.joined_tick + 600;
+            p.s.prep_tick();
+            assert_eq!(p.s.prep.is_some(), untimed, "tracking kept past 600 ticks (limit lifted: {untimed})");
+        }
     }
 
     /// Exact distances against a direct computation on a random grid (fixed seed).

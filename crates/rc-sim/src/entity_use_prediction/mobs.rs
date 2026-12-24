@@ -108,11 +108,19 @@ impl Click<'_> {
         self.effects.push(LocalEffect::StartAgeLockCooldown);
     }
 
-    /// The mob's use of the player's item: one unit, except the axolotl's tropical fish bucket
-    /// that leaves a water bucket.
+    /// The mob's use of the player's item: one unit, except the fish buckets of the axolotl and
+    /// the nautiluses, that leave a water bucket, and a wolf's stew, that leaves its bowl (the
+    /// only food of a mob with something left of it; nothing in creative).
     pub(super) fn use_player_item(&mut self) {
-        if self.kind == Some(Kind::Axolotl) && self.holds("minecraft:tropical_fish_bucket") {
+        let leaves_water = match self.kind {
+            Some(Kind::Axolotl) => self.holds("minecraft:tropical_fish_bucket"),
+            Some(Kind::Nautilus | Kind::ZombieNautilus) => self.in_tag("minecraft:nautilus_bucket_food"),
+            _ => false,
+        };
+        if leaves_water {
             self.fill_held("minecraft:water_bucket", true);
+        } else if self.holds("minecraft:rabbit_stew") && !self.player.infinite_materials {
+            self.fill_held("minecraft:bowl", false);
         } else {
             self.consume_held();
         }

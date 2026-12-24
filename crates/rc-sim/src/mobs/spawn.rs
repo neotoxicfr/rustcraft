@@ -11,6 +11,7 @@ use super::mob::{Ent, Mob};
 use super::mth::dist2;
 use super::species::{Category, Kind};
 use super::structure_spawn::DecodedStarts;
+use crate::blocks::Dir;
 use crate::player::Stack;
 use crate::server::Server;
 use crate::solid_entities::RoomFor;
@@ -104,6 +105,8 @@ pub struct Group {
     pub tropical_variant: Option<i32>,
     /// F10: two axolotl variants drawn for the group.
     pub axolotl: Option<[i32; 2]>,
+    /// Mob placed with a structure: its follow bonus and left hand, already drawn by the generation.
+    pub structure_draws: Option<(f64, bool)>,
 }
 
 const MOON: [f32; 8] = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
@@ -239,6 +242,59 @@ pub struct CustomSpawners {
     pub blocks: super::trial::SpawnerBlocks,
     /// Reason of the spawn rules being evaluated (spawners).
     pub rule_reason: Option<Reason>,
+    /// Monster darkness rule of each dimension that asked for it, by dimension name (read once
+    /// from its dimension type, which a session never changes).
+    pub(crate) monster_light: Vec<(String, MonsterLight)>,
+}
+
+/// Monster darkness rule of a dimension type: the block light above which no monster spawns
+/// (15: none) and the brightness a spawn point may reach. Surface: 0 and a draw from 0 to 7;
+/// Nether: 15 and 7, no draw; End: 0 and 15, no draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MonsterLight {
+    block_limit: i32,
+    level: BrightnessBound,
+}
+
+/// The brightness bound: a fixed value, or drawn between two inclusive bounds (one draw of the
+/// world's random source, equal bounds included).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BrightnessBound {
+    Fixed(i32),
+    Uniform(i32, i32),
+}
+
+impl MonsterLight {
+    /// The surface's rule, also kept for a dimension type that cannot be read and for a level
+    /// given by another kind of integer provider (the game's dimension types use none).
+    const SURFACE: MonsterLight = MonsterLight { block_limit: 0, level: BrightnessBound::Uniform(0, 7) };
+
+    fn of(def: Option<&serde_json::Value>) -> MonsterLight {
+        let Some(def) = def else { return Self::SURFACE };
+        let int = |v: &serde_json::Value| v.as_i64().map(|v| v as i32);
+        let level = &def["monster_spawn_light_level"];
+        let kind = level["type"].as_str().map(|t| t.strip_prefix("minecraft:").unwrap_or(t));
+        let level = match (int(level), kind) {
+            (Some(v), _) => Some(BrightnessBound::Fixed(v)),
+            (None, Some("constant")) => int(&level["value"]).map(BrightnessBound::Fixed),
+            (None, Some("uniform")) => {
+                int(&level["min_inclusive"]).zip(int(&level["max_inclusive"])).map(|(a, b)| BrightnessBound::Uniform(a, b))
+            }
+            _ => None,
+        };
+        MonsterLight {
+            block_limit: int(&def["monster_spawn_block_light_limit"]).unwrap_or(Self::SURFACE.block_limit),
+            level: level.unwrap_or(Self::SURFACE.level),
+        }
+    }
+
+    /// The brightness bound for one spawn test.
+    fn draw_level(self, rng: &mut JRand) -> i32 {
+        match self.level {
+            BrightnessBound::Fixed(v) => v,
+            BrightnessBound::Uniform(a, b) => rng.next_int_bound(b - a + 1) + a,
+        }
+    }
 }
 
 impl Server {
@@ -254,10 +310,10 @@ impl Server {
         let total = self.overworld_clock() as f32;
         let chunk = self.chunks.get(&(p[0] >> 4, p[2] >> 4)).and_then(|c| c.as_ref());
         let inhabited = chunk.map_or(0, |c| c.inhabited_time) as f32;
-        // Moon phase: overworld "moon" timeline; elsewhere full moon (default value).
+        // Moon phase: "moon" timeline of the type; without it full moon (default value).
         let moon = match chunk {
             None => 0.0,
-            Some(_) if self.dim.name == "minecraft:overworld" => MOON[self.day_index().rem_euclid(8) as usize],
+            Some(_) if self.dim_kind().moon => MOON[self.day_index().rem_euclid(8) as usize],
             Some(_) => MOON[0],
         };
         let mut scale = 0.75;
@@ -292,7 +348,10 @@ impl Server {
 
     // ---------- Creation ----------
 
-    /// New mob (next id, own random source), position and yaw.
+    /// New mob (next id, own random source), position and yaw. Its body faces south and its head
+    /// too but for a few degrees: the game draws an angle in radians and reads it as degrees, then
+    /// most of what places a mob gives it a yaw without turning either. The angle comes from bits of
+    /// the UUID, itself random, so that the mob's own draws keep their order.
     pub(crate) fn new_mob(&mut self, kind: Kind, pos: [f64; 3], yaw: f32) -> Mob {
         self.next_entity += 1;
         let id = self.next_entity;
@@ -301,9 +360,20 @@ impl Server {
         // UUID version 4, IETF variant.
         let uuid = (uuid & !(0xF000u128 << 64) | (0x4000u128 << 64)) & !(0xC000_0000_0000_0000u128)
             | 0x8000_0000_0000_0000u128;
-        let mut m = Mob::new(kind, id, uuid, pos, super::mth::wrap(yaw), rng);
+        let mut m = Mob::new(kind, id, uuid, pos, yaw, rng);
+        m.head_yaw = (uuid as u32 >> 8) as f32 / 16_777_216.0 * std::f32::consts::TAU;
+        m.head_yaw_o = 0.0;
+        m.body_yaw = 0.0;
         self.end_reserve_parts(kind); // F15: ids of the dragon's parts
         self.init_mob(&mut m);
+        m
+    }
+
+    /// New mob read from a compound that only names its species: its yaw, its head and its body
+    /// are at 0, exactly south.
+    pub(crate) fn new_mob_facing_south(&mut self, kind: Kind, pos: [f64; 3]) -> Mob {
+        let mut m = self.new_mob(kind, pos, 0.0);
+        m.head_yaw = 0.0;
         m
     }
 
@@ -320,6 +390,7 @@ impl Server {
         super::piglins::init_nav(m); // F13: piglin doors
         super::recent::init(m); // F14
         super::wither::init_nav(m); // F16: wither flight
+        super::wither::boss::refresh_bar_name(self, m); // F16: boss bar (built, or just read)
         if m.kind.base() == Kind::Spider {
             m.nav.climber = true;
         }
@@ -330,9 +401,7 @@ impl Server {
         }
         self.variant_init(m);
         self.npc_init(m); // F05
-        let max = (m.follow_range().max(f64::from(m.nav.required_length)) * 16.0).floor() as i32;
-        m.nav.max_visited = (m.attrs.follow.base * 16.0).floor() as i32;
-        let _ = max;
+        m.nav.max_visited = construction_search_budget(m);
     }
 
     /// Addition to the world.
@@ -447,9 +516,14 @@ impl Server {
             group.size += 1;
         }
         // Tracking bonus, left-handed.
-        let bonus = self.mobs.rng.triangle(0.0, 0.114_850_000_000_000_01);
+        let (bonus, left_handed) = match group.structure_draws.take() {
+            Some(drawn) => drawn,
+            None => {
+                (self.mobs.rng.triangle(0.0, 0.114_850_000_000_000_01), self.mobs.rng.next_float() < 0.05)
+            }
+        };
         m.attrs.follow.set_perm_mod("minecraft:random_spawn_bonus", bonus, 1);
-        m.left_handed = self.mobs.rng.next_float() < 0.05;
+        m.left_handed = left_handed;
         let conversion = reason == Reason::Conversion;
         if conversion {
             // Group imposed by the conversion: never a baby, mount possible.
@@ -628,7 +702,8 @@ impl Server {
         let entries: Vec<String> =
             rc_data::ids::with_key(&["minecraft:", reg, "_variant"], |k| self.regs.entries(k).to_vec());
         let mut unpacked: Vec<(i32, i32, bool)> = Vec::new();
-        let moon = MOON[(self.day_index() % 8) as usize];
+        // Phase of the eight-day cycle, counted from the cycle's start before day 0 as well.
+        let moon = MOON[self.day_index().rem_euclid(8) as usize];
         // Read once: every biome condition of every variant asks for the same block.
         let biome = self.biome_str(p);
         for (i, name) in entries.iter().enumerate() {
@@ -744,6 +819,17 @@ pub(crate) fn villager_type_name(biome: &str) -> &'static str {
 }
 
 impl Server {
+    /// Spawn egg of slot `slot` used on the face `face` of a block; true if it worked.
+    pub(crate) fn egg_use_on(&mut self, slot: usize, egg: &Stack, clicked: [i32; 3], face: Dir) -> bool {
+        if !self.use_spawn_egg(egg, clicked, face as i32) {
+            return false;
+        }
+        self.consume_held(slot);
+        self.award_stat("minecraft:used", &egg.id, 1);
+        self.broadcast_menus();
+        true
+    }
+
     /// Spawn egg used on a block; true if something was placed. What it places is the entity
     /// type of the egg's entity data, whatever the item: a mob, or any other entity.
     pub(crate) fn use_spawn_egg(&mut self, egg: &Stack, clicked: [i32; 3], face: i32) -> bool {
@@ -825,7 +911,8 @@ impl Server {
     /// a boat, a minecart…): facing a random way, never finalised, with the stack's components
     /// (custom name, custom data, the type's own: painting variant, cushion colour…), then its
     /// entity data (only when an operator placed it, for the types that run commands or place
-    /// blocks).
+    /// blocks). Like the game, the entity keeps its own new UUID whatever the data says, and the
+    /// passengers written in the data are not created.
     fn spawn_other_entity_from_stack(
         &mut self,
         type_name: &str,
@@ -847,7 +934,8 @@ impl Server {
         if let Some(Nbt::Compound(fields)) = crate::items::component(stack, "minecraft:entity_data")
             && (!op_only || placed_by_operator)
         {
-            let extra = Nbt::Compound(fields.iter().filter(|(key, _)| key != "id").cloned().collect());
+            let read = |key: &str| !matches!(key, "id" | "UUID" | "Passengers");
+            let extra = Nbt::Compound(fields.iter().filter(|(key, _)| read(key)).cloned().collect());
             crate::commands::cmds_data::merge(&mut entity, &extra);
         }
         let source = self.server_source();
@@ -879,6 +967,7 @@ impl Server {
     pub(crate) fn apply_stack_to_placed_mob(&mut self, m: &mut Mob, stack: &Stack) {
         self.apply_species_components(m, stack);
         Self::apply_stack_name_and_data(m, stack);
+        super::wither::boss::refresh_bar_name(self, m); // F16: boss bar
         let Some(Nbt::Compound(fields)) = crate::items::component(stack, "minecraft:entity_data") else { return };
         let names_another_type = |(key, value): &(String, Nbt)| {
             key == "id" && value.as_str().is_none_or(|id| crate::resource_id::full_id(id) != m.kind.info().name)
@@ -894,6 +983,8 @@ impl Server {
         let mut merged = self.mob_nbt(m);
         crate::commands::cmds_data::merge(&mut merged, &extra);
         let uuid = m.uuid;
+        self.join_team_of_entity(uuid, &merged);
+        crate::nbtio::remove(&mut merged, "Team");
         self.load_mob(m, &merged);
         self.load_portal_cooldown(m.id, &merged);
         m.uuid = uuid;
@@ -903,7 +994,7 @@ impl Server {
     /// Custom name and custom data of a stack, copied to the mob it placed or bred.
     pub(crate) fn apply_stack_name_and_data(m: &mut Mob, stack: &Stack) {
         if let Some(name) = crate::items::component(stack, "minecraft:custom_name") {
-            m.custom_name = Some(name.clone());
+            super::interact::set_custom_name(m, name);
         }
         if let Some(data) = crate::items::component(stack, "minecraft:custom_data") {
             let kept = m.nbt.get_or_insert_with(|| Nbt::Compound(Vec::new()));
@@ -1025,9 +1116,13 @@ impl Server {
             self.spawn_chunks_near_with_set(&players)
         };
         let near = chunk_within_spawn_distance;
-        chunks.retain(|c| players.iter().any(|(pos, spectator)| !spectator && near(pos, *c)));
-        // Game counter: chunks within 8 of a player at most, loaded or not (289 only).
         let centers = self.sim_centers();
+        // Held at the "ticking blocks" level by a loading ticket: with a view under 7, the view + 1.
+        chunks.retain(|&c| {
+            players.iter().any(|(pos, spectator)| !spectator && near(pos, c))
+                && self.held_by_loading(c, &centers, BLOCK_TICKING)
+        });
+        // Game counter: chunks within 8 of a player at most, loaded or not (289 only).
         let spawnable =
             if paths.spawn_census { spawn_chunk_count(&centers) } else { spawn_chunk_count_with_set(&centers) };
         let slot = Category::slot;
@@ -1082,8 +1177,7 @@ impl Server {
             if self.chunk_entity_ticking(c, &centers) {
                 self.thunder_chunk_tick(c.0, c.1);
             }
-            // A chunk that is not wholly inside the world border spawns nothing.
-            if !self.chunk_in_border(c) {
+            if !self.chunk_takes_natural_spawns(c) {
                 continue;
             }
             for &cat in &cats {
@@ -1104,6 +1198,13 @@ impl Server {
     fn world_spawn_in_this_dimension(&self) -> Option<[f64; 3]> {
         let centre = self.level.effective_spawn_pos().map(|v| f64::from(v) + 0.5);
         (self.level.spawn_dimension == self.dim.name).then_some(centre)
+    }
+
+    /// Natural spawns are allowed in chunk `c`: a loading ticket holds its entities ticking (within
+    /// the view, whatever the simulation distance: a mob may appear where it will not move), and
+    /// the chunk is wholly inside the world border.
+    fn chunk_takes_natural_spawns(&self, c: (i32, i32)) -> bool {
+        self.entities_listed_in(c) && self.chunk_in_border(c)
     }
 
     /// Both corner blocks of chunk `c` lie inside the world border.
@@ -1187,9 +1288,10 @@ impl Server {
                 if d <= 576.0 || pass.world_spawn.is_some_and(|centre| dist2(centre, at) < 576.0) {
                     continue;
                 }
-                // Outside the group's own chunk: loaded and wholly inside the world border.
+                // Outside the group's own chunk: loaded, and a chunk that takes natural spawns.
                 let chunk = (x >> 4, z >> 4);
-                if chunk != c && !(self.chunks.get(&chunk).is_some_and(Option::is_some) && self.chunk_in_border(chunk))
+                if chunk != c
+                    && !(self.chunks.get(&chunk).is_some_and(Option::is_some) && self.chunk_takes_natural_spawns(chunk))
                 {
                     continue;
                 }
@@ -1340,8 +1442,9 @@ impl Server {
         if cat == Category::Misc {
             return false;
         }
-        // F07: only the pillager can spawn far from players (outposts).
-        if kind != Kind::Pillager && d > f64::from(cat.despawn_distance().pow(2)) {
+        // F07: the animals, the pillager (outposts) and the shulker can spawn far from players.
+        let spawns_far = cat == Category::Creature || matches!(kind, Kind::Pillager | Kind::Shulker);
+        if !spawns_far && d > f64::from(cat.despawn_distance().pow(2)) {
             return false;
         }
         // F07: the entry must appear in the list of the new position. Structure path: the list
@@ -1364,10 +1467,8 @@ impl Server {
         if !self.spawn_rules(kind, p) {
             return false;
         }
-        let i = kind.info();
         let pos = [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
-        let s = i.spawn_scale;
-        self.room_free(RoomFor::NoEntity, &Mob::bbox_at(pos, i.width * s, i.height * s))
+        self.room_free(RoomFor::NoEntity, &spawn_box(kind, pos))
     }
 
     /// Spawn placement of the type; `None` outside "ground" placement.
@@ -1428,6 +1529,7 @@ impl Server {
             return;
         }
         let prob = self.creature_generation_spawn_probability(corner);
+        let last_before = self.next_entity;
         let total: i32 = list.iter().map(|e| e["weight"].as_i64().unwrap_or(0) as i32).sum();
         let mut g = JRand::new(seed);
         let (a, b) = (g.next_long() | 1, g.next_long() | 1);
@@ -1492,16 +1594,29 @@ impl Server {
                 }
             }
         }
+        // A chunk being generated keeps its entities as saved and reads them once it goes live:
+        // head and body then follow the yaw.
+        if self.next_entity > last_before {
+            for m in self.mobs.list.iter_mut().filter(|m| m.id > last_before) {
+                m.head_yaw = m.yaw;
+                m.body_yaw = m.yaw;
+            }
+        }
     }
 
     /// Chance of one more group of animals placed with a new chunk: an environment attribute,
-    /// read on the stored biome cell of the chunk's corner block, without the block zoom.
+    /// read on the stored biome cell of the chunk's corner block, without the block zoom. A
+    /// biome file may only give 0 to 0.9999999: the game refuses a file with any other value, so
+    /// here such a value (a data pack's 1 would add groups without end) counts as not given, and
+    /// the attribute keeps its default, 0.1.
     pub(super) fn creature_generation_spawn_probability(&self, corner: [i32; 3]) -> f32 {
         self.life
             .pack
             .get("worldgen/biome", self.stored_biome_str(corner))
             .and_then(|def| def["attributes"]["minecraft:gameplay/creature_world_gen_spawn_probability"].as_f64())
-            .unwrap_or(0.1) as f32
+            .map(|read| read as f32)
+            .filter(|chance| (0.0..=0.999_999_9).contains(chance))
+            .unwrap_or(0.1)
     }
 
     /// Biome (registry index) of the corner block of a chunk just generated, read through the
@@ -1552,9 +1667,9 @@ impl Server {
     }
 
     /// Players in the world (connected, not removed after their death): position and spectator
-    /// state.
-    pub(crate) fn spawn_players(&self) -> Vec<([f64; 3], bool)> {
-        let mut out = Vec::with_capacity(1);
+    /// state. Read every tick: up to four players, no allocation.
+    pub(crate) fn spawn_players(&self) -> PerPlayer<([f64; 3], bool)> {
+        let mut out = PerPlayer::new();
         if !self.life.vit.removed_after_death() {
             out.push((self.pos, self.game_mode == 3));
         }
@@ -1577,9 +1692,10 @@ impl Server {
     }
 
     /// Center chunks of the simulation: those of the players (host and guests) holding tickets
-    /// in the world the server works in.
-    pub(crate) fn sim_centers(&self) -> Vec<(i32, i32)> {
-        let mut out = Vec::with_capacity(1);
+    /// in the world the server works in. Read several times a tick: up to four players, no
+    /// allocation.
+    pub(crate) fn sim_centers(&self) -> PerPlayer<(i32, i32)> {
+        let mut out = PerPlayer::new();
         if self.current_player_holds_tickets() && self.player_stands_here() {
             out.push(self.chunk_pos());
         }
@@ -1588,14 +1704,34 @@ impl Server {
         out
     }
 
-    /// "Ticking blocks" chunk (scheduled ticks, events and block entities): players'
-    /// simulation ticket (level 31 − simulation distance) propagated up to level
-    /// 32, i.e. simulation distance + 1 chunks (Chebyshev); a force-loaded chunk
-    /// (level 31) also covers its neighbors.
+    // Two tickets per player (host or guest), one level weaker per chunk away: the loading one, 31
+    // within the view, and the simulation one, 31 − simulation distance at the player's own chunk.
+    // What lives in a chunk asks a level of each. The game drops the chunks no loading ticket
+    // holds; here they stay in memory, so the rules below ask for the view themselves.
+
+    /// View distance of the loading tickets: the server's (the host's), 2 to 32, whoever is
+    /// installed and whatever view a guest asked for.
+    pub(crate) fn ticket_view(&self) -> i32 {
+        self.lan_server_view().clamp(2, 32)
+    }
+
+    /// Simulation distance of the simulation tickets: their level stops at 0, so a distance of 32
+    /// reaches no farther than 31.
+    fn ticket_simulation(&self) -> i32 {
+        self.sim_dist.min(ENTITY_TICKING)
+    }
+
+    /// Chunks (Chebyshev) around a player whose blocks tick: one more than its mobs.
+    pub(crate) fn block_ticking_radius(&self) -> i32 {
+        self.ticket_view().min(self.ticket_simulation()) + 1
+    }
+
+    /// "Ticking blocks" chunk (level 32) for the scheduled ticks and the block entities, on the
+    /// simulation side AND the loading side: min(view, simulation) + 1 chunks (Chebyshev) around
+    /// a player; a force-loaded chunk (level 31) also covers its neighbors.
     pub(crate) fn chunk_simulated(&self, c: (i32, i32), centers: &[(i32, i32)]) -> bool {
-        let r = self.sim_dist + 1;
         self.forced_near(c, 1)
-            || centers.iter().any(|p| (c.0 - p.0).abs() <= r && (c.1 - p.1).abs() <= r)
+            || any_within(centers, c, self.block_ticking_radius())
             || self.ticket_level(c) <= BLOCK_TICKING
     }
 
@@ -1605,7 +1741,8 @@ impl Server {
     /// fight's square around the origin. Keep it in step with `chunk_simulated`, which still
     /// judges every candidate.
     pub(crate) fn simulated_squares(&self, centers: &[(i32, i32)]) -> Vec<((i32, i32), i32)> {
-        let mut squares: Vec<((i32, i32), i32)> = centers.iter().map(|&c| (c, self.sim_dist + 1)).collect();
+        let r = self.block_ticking_radius();
+        let mut squares: Vec<((i32, i32), i32)> = centers.iter().map(|&c| (c, r)).collect();
         squares.extend(self.cmd.forced.iter().map(|&c| (c, 1)));
         // A ticket of level L at its own chunk weakens by one per chunk: it keeps the "ticking
         // blocks" level up to BLOCK_TICKING − L chunks away.
@@ -1620,12 +1757,14 @@ impl Server {
         squares
     }
 
-    /// "Ticking entities" chunk (level 31): random ticks, thunderstorm; simulation
-    /// distance, or the force-loaded chunk itself.
+    /// Random ticks, snow and ice, thunderstorm: "ticking entities" (level 31) on the simulation
+    /// side, but only "ticking blocks" (32) on the loading side. Around a player,
+    /// min(view + 1, simulation): one chunk farther than the mobs when the view is the shorter
+    /// one. A force-loaded chunk or another ticket: the chunks it holds at level 31, and its
+    /// neighbours too where the simulation distance of a player reaches them.
     pub(crate) fn chunk_entity_ticking(&self, c: (i32, i32), centers: &[(i32, i32)]) -> bool {
-        let r = self.sim_dist;
         self.cmd.forced.contains(&c)
-            || centers.iter().any(|p| (c.0 - p.0).abs() <= r && (c.1 - p.1).abs() <= r)
+            || (any_within(centers, c, self.ticket_simulation()) && self.held_by_loading(c, centers, BLOCK_TICKING))
             || self.ticket_level(c) <= ENTITY_TICKING
     }
 
@@ -1647,24 +1786,7 @@ impl Server {
     /// Ticked mob: "ticking entities" chunk on the simulation side AND the loading side
     /// (players' ticket over the view distance), hence min(view, simulation) around a player.
     pub(crate) fn mob_chunk_ticking(&self, c: (i32, i32)) -> bool {
-        let r = self.view.min(self.sim_dist);
-        let near = |p: (i32, i32)| (c.0 - p.0).abs() <= r && (c.1 - p.1).abs() <= r;
-        if self.cmd.forced.contains(&c)
-            || (near(self.chunk_pos()) && self.current_player_holds_tickets() && self.player_stands_here())
-        {
-            return true;
-        }
-        // Each player's ticket holds chunks of its own world only.
-        self.lan.as_ref().is_some_and(|l| {
-            l.guests.iter().any(|g| {
-                g.ctx
-                    .as_ref()
-                    .filter(|ctx| g.joined && !g.gone && self.holds_tickets(ctx.game_mode, &ctx.vit))
-                    .filter(|ctx| near(((ctx.pos[0].floor() as i32) >> 4, (ctx.pos[2].floor() as i32) >> 4)))
-                    // Compared last: the distance rules most guests out for less.
-                    .is_some_and(|ctx| self.stands_here(&ctx.client_world))
-            })
-        })
+        self.cmd.forced.contains(&c) || self.ticket_holder_within(c, self.ticket_view().min(self.ticket_simulation()))
     }
 
     /// An entity other than a player at `pos` ticks this tick (§ 1.2 step 11b): its chunk is
@@ -1685,7 +1807,7 @@ impl Server {
     }
 
     /// A forced chunk lies within `r` chunks (Chebyshev) of `c`.
-    fn forced_near(&self, c: (i32, i32), r: i32) -> bool {
+    pub(crate) fn forced_near(&self, c: (i32, i32), r: i32) -> bool {
         let forced = &self.cmd.forced;
         // Up to a few forced chunks, comparing them all costs less than searching the set.
         if forced.len() <= 8 || !crate::blocks::ticks::BlockTickPaths::current().simulated_candidates {
@@ -1795,20 +1917,52 @@ impl Server {
     }
 
     /// Chunk with loaded entities: players' loading ticket (view, Chebyshev) or
-    /// force-loaded chunk, propagated by two chunks up to the "full" status.
+    /// force-loaded chunk, propagated by two chunks up to the "full" status; any other ticket up
+    /// to that same status.
     pub(crate) fn entities_loaded_at(&self, c: (i32, i32), centers: &[(i32, i32)]) -> bool {
-        let r = self.view.clamp(2, 32) + 2;
-        centers.iter().any(|p| (c.0 - p.0).abs() <= r && (c.1 - p.1).abs() <= r) || self.forced_near(c, 2)
+        self.held_by_loading(c, centers, FULL)
+    }
+
+    /// Loading side alone: the tickets hold chunk `c` loaded at `level` or below (31 "ticking
+    /// entities", 32 "ticking blocks", 33 full), whatever the simulation distance. Around a
+    /// player: the server's view, one chunk more per level.
+    fn held_by_loading(&self, c: (i32, i32), centers: &[(i32, i32)], level: i32) -> bool {
+        let rings = level - ENTITY_TICKING;
+        any_within(centers, c, self.ticket_view() + rings)
+            || self.forced_near(c, rings)
+            || self.ticket_level(c) <= level
     }
 
     /// `chunk_simulated` without a prepared list (hot paths: no allocation).
     pub(crate) fn chunk_simulated_now(&self, c: (i32, i32)) -> bool {
-        let r = self.sim_dist + 1;
-        let near = |p: (i32, i32)| (c.0 - p.0).abs() <= r && (c.1 - p.1).abs() <= r;
-        if (near(self.chunk_pos()) && self.current_player_holds_tickets() && self.player_stands_here())
+        self.ticket_holder_within(c, self.block_ticking_radius())
             || self.forced_near(c, 1)
             || self.ticket_level(c) <= BLOCK_TICKING
-        {
+    }
+
+    /// Simulation side alone: chunk `c` is within block tick range whatever the view, up to
+    /// simulation distance + 1. The game asks no more for the block events and for the chunks
+    /// around a sculk sensor or shrieker.
+    pub(crate) fn chunk_in_block_simulation(&self, c: (i32, i32)) -> bool {
+        self.ticket_holder_within(c, self.ticket_simulation() + 1)
+            || self.forced_near(c, 1)
+            || self.ticket_level(c) <= BLOCK_TICKING
+    }
+
+    /// The game keeps the entities of chunk `c` in its tick list: the loading side alone, up to
+    /// the view. A mob there may despawn even frozen beyond the simulation distance; farther, its
+    /// chunk is unloaded and it waits on disk.
+    pub(crate) fn entities_listed_in(&self, c: (i32, i32)) -> bool {
+        self.ticket_holder_within(c, self.ticket_view())
+            || self.cmd.forced.contains(&c)
+            || self.ticket_level(c) <= ENTITY_TICKING
+    }
+
+    /// A player holding tickets in the world the server works in stands within `r` chunks
+    /// (Chebyshev) of `c`.
+    fn ticket_holder_within(&self, c: (i32, i32), r: i32) -> bool {
+        let near = |p: (i32, i32)| (c.0 - p.0).abs() <= r && (c.1 - p.1).abs() <= r;
+        if near(self.chunk_pos()) && self.current_player_holds_tickets() && self.player_stands_here() {
             return true;
         }
         // Each player's ticket holds chunks of its own world only.
@@ -1827,10 +1981,12 @@ impl Server {
     /// Squared distance from `at` to the nearest player who is not a spectator, dead or alive but
     /// still in the world (host and the joined guests standing in this world; a dead player
     /// leaves it 20 ticks after its death); `None` when there is none. Natural groups and
-    /// despawns measure from that player.
+    /// despawns measure from that player. The installed player counts only while it stands in
+    /// this world: in a world ticked without it (a force-loaded chunk elsewhere), it is out of
+    /// reach and nothing despawns because of it.
     pub(crate) fn nearest_player_distance_sqr(&self, at: [f64; 3]) -> Option<f64> {
         let counted = |game_mode: i32, vit: &crate::vitals::Vitals| game_mode != 3 && !vit.removed_after_death();
-        let host = counted(self.game_mode, &self.life.vit).then(|| dist2(self.pos, at));
+        let host = (counted(self.game_mode, &self.life.vit) && self.player_stands_here()).then(|| dist2(self.pos, at));
         let guests =
             self.joined_guests_here().filter(|(_, c)| counted(c.game_mode, &c.vit)).map(|(_, c)| dist2(c.pos, at));
         host.into_iter().chain(guests).reduce(f64::min)
@@ -1913,16 +2069,16 @@ impl Server {
         let next = st.next.clone().unwrap_or(Nbt::Compound(Vec::new()));
         let compound = next.get("entity").cloned().unwrap_or(Nbt::Compound(Vec::new()));
         // A mob, or any other entity type of the game (primed TNT, item, minecart…): width and
-        // height of its box, `None` for an unknown type.
+        // height of its spawn box, `None` for an unknown type.
         let type_name = compound.get("id").and_then(Nbt::as_str).unwrap_or_default();
         let mob_kind = Kind::from_name(type_name);
-        let mob_size = mob_kind.map(|k| [k.info().width, k.info().height]);
-        let spawned_size = mob_size.or_else(|| self.type_dims(type_name).map(|d| [d[0], d[1]]));
+        let spawned_size = mob_kind.map(spawn_size).or_else(|| self.type_dims(type_name).map(|d| [d[0], d[1]]));
         let spawn = SpawnerEntity {
             spawner: p,
             type_name,
             compound: &compound,
             custom_rules: next.get("custom_spawn_rules"),
+            equipment: next.get("equipment"),
             // Entities of the spawned type are counted in the spawner's block grown by its range.
             area: rc_physics::Aabb {
                 min: p.map(|v| f64::from(v - spawn_range)),
@@ -1937,9 +2093,9 @@ impl Server {
                 draw_new_delay = true;
                 break;
             };
-            let pos = match crate::nbtio::list(compound.get("Pos")) {
-                [Nbt::Double(x), Nbt::Double(y), Nbt::Double(z)] => [*x, *y, *z],
-                _ => {
+            let pos = match crate::nbtio::f64s::<3>(compound.get("Pos")) {
+                Some(at) => at,
+                None => {
                     let r = &mut self.mobs.rng;
                     let x = f64::from(p[0]) + (r.next_double() - r.next_double()) * f64::from(spawn_range) + 0.5;
                     let y = f64::from(p[1] + r.next_int_bound(3) - 1);
@@ -1970,8 +2126,9 @@ impl Server {
     }
 
     /// One attempt of a monster spawner whose entity is a mob: its spawn rules (the spawn data's
-    /// own ones when it has some), the mob read from its compound, the cap on mobs of its species
-    /// around the spawner, then a spot it fits in, facing a random way.
+    /// own ones when it has some), the mob and its riders read from its compound, the cap on mobs of
+    /// its species around the spawner (dying ones count), a spot it fits in, facing a random way,
+    /// the equipment of the spawn data, then the UUIDs it brings, free in the world.
     fn spawner_spawn_mob(&mut self, kind: Kind, spawn: &SpawnerEntity<'_>, pos: [f64; 3]) -> SpawnerAttempt {
         let bp = super::mth::block_of(pos);
         if let Some(rules) = spawn.custom_rules {
@@ -1987,23 +2144,22 @@ impl Server {
         // The species alone (its `id`, which named `kind`): the spawn is finalised like a natural
         // one; anything more: the mob is read as saved.
         let species_only = matches!(spawn.compound, Nbt::Compound(fields) if fields.len() == 1);
-        let mut m = self.new_mob(kind, pos, 0.0);
-        if !species_only {
+        let mut riders = Vec::new();
+        let read = (!species_only).then(|| {
             let mut full = spawn.compound.clone();
-            crate::nbtio::set(&mut full, "Pos", Nbt::List(pos.iter().map(|&v| Nbt::Double(v)).collect()));
-            self.load_mob(&mut m, &full);
-            m.set_pos(pos);
-            m.old = pos;
-            m.sync_data();
-        }
-        let near = self.mobs.of_kind(kind).filter(|o| o.alive() && o.touches(&spawn.area)).count();
+            self.join_teams_of_compound(&mut full);
+            full
+        });
+        let mut m = match &read {
+            None => self.new_mob_facing_south(kind, pos),
+            Some(full) => self.loaded_mob(kind, spawn.type_name, pos, full, LoadedFacing::Read, &mut riders),
+        };
+        let near = self.mobs.of_kind(kind).filter(|o| !o.removed && o.touches(&spawn.area)).count();
         if near as i32 >= spawn.max_near {
             return SpawnerAttempt::GaveUp;
         }
-        let yaw = self.mobs.rng.next_float() * 360.0;
-        m.yaw = yaw;
-        m.head_yaw = yaw;
-        m.body_yaw = yaw;
+        // Its head and its body stay as read.
+        m.yaw = self.mobs.rng.next_float() * 360.0;
         m.pitch = 0.0;
         let walk_ok = spawn.custom_rules.is_some() || self.walk_target_value(&m, bp) >= 0.0;
         if !walk_ok || !self.spawn_obstruction(&m, SpawnRegion::LiveWorld) {
@@ -2013,8 +2169,18 @@ impl Server {
             let mut g = Group::default();
             self.finalize_spawn(&mut m, Reason::Spawner, &mut g);
         }
+        if let Some(equipment) = spawn.equipment {
+            self.equip_from_table(&mut m, equipment);
+        }
+        if read.is_some_and(|full| !self.uuids_free(spawn.type_name, &full)) {
+            return SpawnerAttempt::GaveUp;
+        }
         let id = m.id;
         self.add_mob(m);
+        for rider in riders {
+            self.add_mob(rider);
+        }
+        self.rides_settle(Some(pos));
         self.level_event(2004, spawn.spawner, 0);
         let src = crate::mobs::recent::vibration::Src::Living(Ent::Mob(id));
         self.game_event_src("minecraft:entity_place", bp.map(|v| f64::from(v) + 0.5), Some(src), None);
@@ -2050,27 +2216,16 @@ impl Server {
     }
 
     /// Entities of the class of `type_name`, other than mobs and players, whose box touches
-    /// `area`: projectiles in flight count too (a spawner of arrows reaches its cap).
+    /// `area`: projectiles in flight, primed TNT and falling blocks count too (a spawner of arrows
+    /// reaches its cap).
     fn non_mob_entities_in(&self, type_name: &str, area: &rc_physics::Aabb) -> usize {
-        use crate::blocks::entities::EntKind;
         use crate::commands::ents::E;
-        let listed = self.all_ents().into_iter().filter(|&e| {
+        let counted = |e: E| {
             !matches!(e, E::Player | E::Mob(_))
                 && same_entity_class(&self.ent_type(e), type_name)
                 && self.e_bbox(e).intersects(area)
-        });
-        // Primed TNT and falling blocks live in the block simulation's own list.
-        let simulated = self.bs.entities.list.iter().filter(|e| {
-            let name = match e.kind {
-                EntKind::Tnt(_) => "minecraft:tnt",
-                EntKind::Falling(_) => "minecraft:falling_block",
-            };
-            !e.removed && name == type_name && Self::entity_box(e).intersects(area)
-        });
-        // Projectiles live in their own list; each type has its own class.
-        let projectiles =
-            self.proj.list.iter().filter(|p| !p.removed && p.kind.name() == type_name && p.bbox().intersects(area));
-        listed.count() + simulated.count() + projectiles.count()
+        };
+        self.all_ents().into_iter().filter(|&e| counted(e)).count()
     }
 
     /// A living player within `RequiredPlayerRange` of the spawner, read on its data in place.
@@ -2453,8 +2608,9 @@ impl Server {
         }
     }
 
-    /// The spawn brightness test (pillager: block light at most 8).
-    fn monster_dark_enough(&mut self, kind: Kind, p: [i32; 3]) -> bool {
+    /// The spawn brightness test (pillager: block light at most 8), with the darkness rule of
+    /// the dimension's type.
+    pub(super) fn monster_dark_enough(&mut self, kind: Kind, p: [i32; 3]) -> bool {
         if kind == Kind::Pillager {
             return self.light(p).1 <= 8;
         }
@@ -2462,8 +2618,9 @@ impl Server {
         if i32::from(sky) > self.mobs.rng.next_int_bound(32) {
             return false;
         }
-        // Light limit block (0 at the surface), tested before the brightness draw.
-        if i32::from(block) > 0 {
+        let rule = self.monster_light();
+        // Block light limit (0 at the surface, 15: none), tested before the brightness draw.
+        if rule.block_limit < 15 && i32::from(block) > rule.block_limit {
             return false;
         }
         // Thunderstorm (effective thunderstorm above 0.9): sky light reduced by 10.
@@ -2473,8 +2630,18 @@ impl Server {
         } else {
             self.mob_brightness(p)
         };
-        let limit = self.mobs.rng.next_int_bound(8);
-        raw <= limit
+        raw <= rule.draw_level(&mut self.mobs.rng)
+    }
+
+    /// The monster darkness rule of the dimension the server works in.
+    fn monster_light(&mut self) -> MonsterLight {
+        let known = &self.mobs.spawners.monster_light;
+        if let Some((_, rule)) = known.iter().find(|(dim, _)| *dim == self.dim.name) {
+            return *rule;
+        }
+        let rule = MonsterLight::of(self.dim_type_json(&self.dim.name).as_deref());
+        self.mobs.spawners.monster_light.push((self.dim.name.clone(), rule));
+        rule
     }
 
     /// Last mob and last player who hurt the player (each forgotten after 100 ticks), player's clock.
@@ -2488,19 +2655,7 @@ impl Server {
             self.mobs.player_hurt_by_player = None;
         }
         self.mobs.attack_ticker += 1;
-        // Server-known speed for the player (damped as outside the simulation).
-        let v = &mut self.mobs.player_vel;
-        *v = v.map(|x| x * 0.98);
-        if v[0].abs() < 0.003 {
-            v[0] = 0.0;
-        }
-        if v[1].abs() < 0.003 {
-            v[1] = 0.0;
-        }
-        if v[2].abs() < 0.003 {
-            v[2] = 0.0;
-        }
-        let _ = Ent::Player;
+        self.arm_swing_tick();
     }
 }
 
@@ -2515,6 +2670,29 @@ pub(crate) fn mob_spawn_enchant(
     rng: &mut dyn crate::randsrc::Rand,
 ) -> crate::player::Stack {
     crate::enchanting::enchant_from_provider(pack, items, s, "minecraft:mob_spawn_equipment", special, rng)
+}
+
+/// Width and height a species needs free where it spawns: its box at the size of its large ones
+/// (slime, magma cube: four times the smallest; sulfur cube: twice).
+pub(super) fn spawn_size(kind: Kind) -> [f32; 2] {
+    let i = kind.info();
+    [i.width * i.spawn_scale, i.height * i.spawn_scale]
+}
+
+/// The room a species needs free to spawn at `pos` (`spawn_size`).
+pub(super) fn spawn_box(kind: Kind, pos: [f64; 3]) -> rc_physics::Aabb {
+    let [width, height] = spawn_size(kind);
+    Mob::bbox_at(pos, width, height)
+}
+
+/// Which way a mob read from a compound faces once placed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoadedFacing {
+    /// As its compound says, south when it says nothing (`/summon`, monster spawner).
+    Read,
+    /// The same for its head and its body, but a yaw drawn from the world's random as each is read,
+    /// the vehicle before its riders (trial spawner).
+    Drawn,
 }
 
 /// State of a monster spawner during its tick.
@@ -2535,6 +2713,8 @@ struct SpawnerEntity<'a> {
     /// The `entity` compound of the spawn data.
     compound: &'a Nbt,
     custom_rules: Option<&'a Nbt>,
+    /// The equipment table of the spawn data, worn by the mob spawned (not by its riders).
+    equipment: Option<&'a Nbt>,
     /// Entities of the spawned kind whose box touches this one count towards `max_near`.
     area: rc_physics::Aabb,
     max_near: i32,
@@ -2671,9 +2851,28 @@ struct KnownCost {
     cost: Option<(f64, f64)>,
 }
 
+/// One entry per player in the world, kept inline up to four players (the per-tick lists of
+/// players and simulation centres allocate nothing then).
+pub(crate) type PerPlayer<T> = smallvec::SmallVec<[T; 4]>;
+
+/// Path search budget (nodes visited) of a navigation made for `m`: its follow range base × 16;
+/// a species that sets its own required path length (16 by default) raises it then, from the
+/// larger of that length and the follow range's value, in single precision (a villager: 768).
+pub(crate) fn construction_search_budget(m: &Mob) -> i32 {
+    if m.nav.required_length == 16.0 {
+        return (m.attrs.follow.base * 16.0).floor() as i32;
+    }
+    ((m.follow_range() as f32).max(m.nav.required_length) * 16.0).floor() as i32
+}
+
 /// Chunk `c` lies in the 17 × 17 square around `center`.
 fn within_8(center: (i32, i32), c: (i32, i32)) -> bool {
     (c.0 - center.0).abs() <= 8 && (c.1 - center.1).abs() <= 8
+}
+
+/// Chunk `c` lies within `r` chunks (Chebyshev) of one of `centers`.
+fn any_within(centers: &[(i32, i32)], c: (i32, i32), r: i32) -> bool {
+    centers.iter().any(|p| (c.0 - p.0).abs() <= r && (c.1 - p.1).abs() <= r)
 }
 
 /// Chunks within 8 of a center, loaded or not: the union of the 17 × 17 squares, counted

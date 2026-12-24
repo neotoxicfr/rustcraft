@@ -97,7 +97,9 @@ pub fn travel_in_water(s: &mut Server, m: &mut Mob) {
     }
 }
 
-/// End of the AI step: sand particles and the action event while laying.
+/// End of the AI step: sand particles and the action event while laying. Like the game, they follow
+/// the counter's value, not its progress: laying interrupted on a multiple of five repeats them
+/// every tick.
 pub fn post_ai_step(s: &mut Server, m: &mut Mob) {
     if m.alive() && m.surf.laying && m.surf.lay_counter >= 1 && m.surf.lay_counter % 5 == 0 {
         let p = m.block_pos();
@@ -123,11 +125,12 @@ pub fn breed(s: &mut Server, m: &mut Mob, partner: i32) {
     }
     if s.rule("minecraft:mob_drops", true) {
         let xp = m.rng.next_int_bound(7) + 1;
-        s.spawn_orbs(m.pos(), xp);
+        s.add_orb(m.pos(), xp);
     }
 }
 
-/// End of laying: nest of 1 to 4 eggs above the sand.
+/// End of laying: nest of 1 to 4 eggs above the sand. Like the game, the nest is not checked again
+/// here (the goal checks it every other tick) and the egg is gone even if the block is refused.
 pub fn lay_egg(s: &mut Server, m: &mut Mob, sand: [i32; 3]) {
     let tp = m.block_pos();
     let pitch = 0.9 + s.mobs.rng.next_float() * 0.2;

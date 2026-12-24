@@ -25,14 +25,17 @@ Conventions:
 ### 1.1 Server tick (all worlds)
 
 A server tick (50 ms nominal) does, in this order:
+0. the packets received from players since the previous tick, queued by the network threads, are
+   processed first (`integrated-server.md` § 7): a button click that arrived during tick N or the
+   wait after it is applied at the start of tick N + 1, before the functions and the worlds;
 1. server functions, if the game is running normally: `#minecraft:load` once right after a
    data (re)load, then `#minecraft:tick` (`/schedule` functions run in
    the world tick, § 1.2 step 6);
 2. clocks (time of day); time synchronization to players every 20 ticks;
 3. **each world in registration order**: surface (`overworld`), Nether, End, then the
    others; a world is ticked entirely (§ 1.2) before the next one;
-4. network (packets received from players are processed here: a button click that arrived during tick N
-   is applied at the end of tick N, so its scheduled effects start from that position in the tick);
+4. network: tick of each player's connection (player tick, `integrated-server.md` § 4.3); no
+   received packet is processed in this phase;
 5. player list (latency, etc.).
 
 Freeze/step (`/tick freeze`, `/tick step`): if the world "is not running normally", time,
@@ -117,9 +120,9 @@ Priorities used (the other blocks have 0):
 
 ### 1.4 Ticking chunks
 
-- Scheduled ticks, random ticks, block events and block entities run only
-  in the chunks "within block tick range" (ticket level ≤ 32: full chunk whose 8
-  neighbors are loaded). Entities require the "entities" range (level ≤ 31).
+- Scheduled ticks, random ticks, block events, block entities and entities each ask their own
+  ticket levels, hence their own reach around a player: table of `server-mobs.md`, "Ranges
+  (chunk tickets)".
 - Random ticks: the ticking chunks are walked in the order of the chunk table
   (not shuffled). Spawning and lightning, on the other hand, use a list **shuffled** by `R`.
 - Lightning (thunderstorm): per spawning chunk within entity range, 1 chance in 100,000 per tick; target:
@@ -152,8 +155,9 @@ average once every ~68 s.
 - **Ordered queue without duplicates** (same position, same block, same two parameters = a single
   event). Appended at the end.
 - Execution in phase 10: remove from the head until the queue is empty, including the events
-  added during execution (a piston that triggers another in the same phase). If the chunk
-  is not within tick range, the event is put back for the next tick.
+  added during execution (a piston that triggers another in the same phase). An event whose
+  chunk is not within tick range is set aside; the events set aside go back to the end of the
+  queue, in order, only once it has been emptied, so they are tried again at the next tick.
 - An event runs only if the block present is still the event's block; if it
   returns "done", it is broadcast to the players within 64 blocks (block event packet:
   animation of pistons, chests, bells, enchanting table cries…).
@@ -668,7 +672,7 @@ Each block state exposes four functions (values 0..15):
   **To be extracted by `rc-data` for each state** (the extractor queries the jar), the list
   below is only indicative. Non-conductors although full: glass (normal, stained, 16
   colors), all leaves, ice, frosted ice, glowstone, sea lantern, TNT, redstone
-  block, observer, pistons, Shulker boxes, beacon, chorus flower, scaffolding, powder
+  block, observer, pistons, Shulker boxes while open, beacon, chorus flower, scaffolding, powder
   snow, moving piston, copper grates (to be confirmed), firefly bush. Always
   conductors despite their shape: soul sand, mud.
 

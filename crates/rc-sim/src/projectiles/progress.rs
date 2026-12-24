@@ -13,7 +13,7 @@ use crate::projectiles::Proj;
 use crate::server::Server;
 
 impl Server {
-    fn s8_who(&self, e: Ent) -> Who<'static> {
+    pub(crate) fn s8_who(&self, e: Ent) -> Who<'static> {
         match e {
             Ent::Player => Who::E(E::Player),
             Ent::Mob(id) => Who::E(E::Mob(id)),
@@ -47,7 +47,7 @@ impl Server {
     }
 
     /// `fishing_rod_hooked`: rod, hooked entity, fished items (only one must match).
-    pub(crate) fn s8_rod_hooked(&mut self, rod: &Stack, hooked: Option<Ent>, items: &[Stack]) {
+    pub(crate) fn s8_rod_hooked(&mut self, rod: &Stack, hooked: Option<E>, items: &[Stack]) {
         for s in items {
             if self.life.items.has_tag("minecraft:fishes", &s.id) {
                 self.award_custom("fish_caught", 1);
@@ -57,7 +57,7 @@ impl Server {
             return;
         }
         self.trigger("minecraft:fishing_rod_hooked", &|sv, c| {
-            let who = hooked.map(|e| sv.s8_who(e));
+            let who = hooked.map(Who::E);
             sv.s8_item_ok(c.get("rod"), Some(rod))
                 && sv.s8_entity_ok(c.get("entity"), who)
                 && match c.get("item") {
@@ -75,14 +75,13 @@ impl Server {
     }
 
     /// `channeled_lightning`: each victim condition must target one of the victims.
-    pub(crate) fn s8_channeled(&mut self, victims: &[Ent]) {
+    pub(crate) fn s8_channeled(&mut self, victims: &[E]) {
         if !self.trig_active("minecraft:channeled_lightning") {
             return;
         }
-        let v = victims.to_vec();
         self.trigger("minecraft:channeled_lightning", &|sv, c| {
             c.get("victims").and_then(Value::as_array).is_none_or(|conds| {
-                conds.iter().all(|p| v.iter().any(|&e| sv.s8_entity_ok(Some(p), Some(sv.s8_who(e)))))
+                conds.iter().all(|p| victims.iter().any(|&e| sv.s8_entity_ok(Some(p), Some(Who::E(e)))))
             })
         });
     }
@@ -105,17 +104,23 @@ impl Server {
         self.trig_killed_by_arrow(&who, weapon);
     }
 
+    /// Whether an open criterion may read the direct entity of a damage dealt by `by`:
+    /// `player_hurt_entity` for the player's own, the kill criteria for any (what finishes off a
+    /// creature the player hurt counts as its kill).
+    fn direct_entity_read(&self, by: Option<Ent>) -> bool {
+        (by == Some(Ent::Player) && self.trig_active("minecraft:player_hurt_entity"))
+            || self.trig_active("minecraft:player_killed_entity")
+            || self.trig_active("minecraft:kill_mob_near_sculk_catalyst")
+    }
+
     /// Runs the impact `f` of projectile `p` with `p` kept as the direct entity of the damage it
-    /// deals; copied only for a player's projectile while a `player_hurt_entity` criterion is
-    /// open (nested impacts keep the outer copy).
+    /// deals; copied only while an open criterion may read it (nested impacts keep the outer copy).
     pub(crate) fn as_direct_hit<T>(&mut self, p: &mut Proj, f: impl FnOnce(&mut Server, &mut Proj) -> T) -> T {
-        let set = self.proj.direct_hit.is_none()
-            && self.proj_owner(p) == Some(Ent::Player)
-            && self.trig_active("minecraft:player_hurt_entity");
+        let set = self.proj.direct_hit.is_none() && self.direct_entity_read(self.proj_owner(p));
         if set {
             self.proj.direct_hit = Some(Box::new(p.clone()));
         }
-        let r = f(self, p);
+        let r = self.proj_shown_to_commands(p, f);
         if set {
             self.proj.direct_hit = None;
         }
@@ -123,12 +128,24 @@ impl Server {
     }
 
     /// The entity `id` about to explode (crystal, primed TNT, TNT minecart: not a projectile)
-    /// becomes the direct entity of its explosion's damage; its compound is only built when the
-    /// player is behind the blast and a `player_hurt_entity` criterion may read it.
+    /// becomes the direct entity of its explosion's damage; its compound is only built when an open
+    /// criterion may read it.
     pub(crate) fn blast_direct_next(&mut self, by: Option<Ent>, id: i32, nbt: impl FnOnce(&Server) -> rc_proto::nbt::Nbt) {
-        if by == Some(Ent::Player) && self.trig_active("minecraft:player_hurt_entity") {
+        if self.direct_entity_read(by) {
             self.proj.blast_next = Some((id, nbt(self)));
         }
+    }
+
+    /// Direct entity of a damage of type `ty` dealt by `by`, when it is known: the author for a hit
+    /// of its own, otherwise its projectile being resolved (`hit`), otherwise the entity exploding
+    /// (an explosion it set off hides the projectile).
+    pub(crate) fn direct_entity_of<'a>(&self, ty: &str, by: Option<Ent>, hit: Option<&'a Proj>) -> Option<Who<'a>> {
+        if crate::loot::direct_of(ty) == Some(None) {
+            return by.map(|e| self.s8_who(e));
+        }
+        hit.filter(|p| self.proj_owner(p) == by)
+            .map(Who::Proj)
+            .or_else(|| self.proj.blast_ent.as_ref().map(|(id, _)| Who::E(E::Other(*id))))
     }
 
     /// `player_hurt_entity` for a hurt mob whose source is the player (`original`: the damage
@@ -136,26 +153,22 @@ impl Server {
     /// entity: the player for a hit of its own, otherwise the projectile being resolved, otherwise
     /// the entity exploding (an explosion it set off hides the projectile).
     pub(crate) fn s9_player_hurt_mob(&mut self, m: &crate::mobs::mob::Mob, ty: &str, original: f32, taken: f32) {
-        self.s9_player_hurt_living(Some(Who::Mob(m)), ty, original, taken, false);
+        self.s9_player_hurt_living(Who::Mob(m), ty, original, taken, false);
     }
 
-    /// `player_hurt_entity` for any hurt living entity `victim` (mob, mannequin, player; `None`:
-    /// another player of the local network) whose source is the player, as
-    /// [`Self::s9_player_hurt_mob`] describes it (`blocked`: parried by a shield).
-    pub(crate) fn s9_player_hurt_living(&mut self, victim: Option<Who<'_>>, ty: &str, original: f32, taken: f32, blocked: bool) {
+    /// `player_hurt_entity` for any hurt living entity `victim` (mob, mannequin, player) whose
+    /// source is the player, as [`Self::s9_player_hurt_mob`] describes it (`blocked`: parried by a
+    /// shield).
+    pub(crate) fn s9_player_hurt_living(&mut self, victim: Who<'_>, ty: &str, original: f32, taken: f32, blocked: bool) {
         if !self.trig_active("minecraft:player_hurt_entity") {
             return;
         }
         let proj = self.proj.direct_hit.take();
-        let blast = self.proj.blast_ent.as_ref().map(|(id, n)| (*id, crate::nbtio::f64s::<3>(n.get("Pos")).unwrap_or(self.pos)));
-        let direct = if crate::loot::direct_of(ty) == Some(None) {
-            Some(Who::E(E::Player))
-        } else {
-            proj.as_deref().map(Who::Proj).or_else(|| blast.map(|(id, _)| Who::E(E::Other(id))))
-        };
-        let pos = proj.as_ref().map(|p| p.pos).or_else(|| blast.map(|b| b.1)).unwrap_or(self.pos);
+        let blast = self.proj.blast_ent.as_ref().map(|(_, n)| crate::nbtio::f64s::<3>(n.get("Pos")).unwrap_or(self.pos));
+        let direct = self.direct_entity_of(ty, Some(Ent::Player), proj.as_deref());
+        let pos = proj.as_ref().map(|p| p.pos).or(blast).unwrap_or(self.pos);
         let dmg = Dmg { ty: ty.to_owned(), source: Some(Who::E(E::Player)), direct, pos: Some(pos) };
-        self.trig_player_hurt_entity(victim, &dmg, original, taken, blocked);
+        self.trig_player_hurt_entity(Some(victim), &dmg, original, taken, blocked);
         self.proj.direct_hit = proj;
     }
 }

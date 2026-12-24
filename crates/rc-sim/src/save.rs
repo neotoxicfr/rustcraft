@@ -73,14 +73,21 @@ impl Job {
 }
 
 pub(crate) struct Writer {
+    /// Chunks this writer could not write, until the server reports them.
+    pub(crate) failed: std::sync::Arc<crate::storage_alerts::FailedChunks>,
     tx: Option<crossbeam_channel::Sender<Vec<Job>>>,
     thread: Option<JoinHandle<()>>,
+    /// The write thread could not be started: the batches are written here, on the sending
+    /// thread, in the same order (never dropped).
+    inline: Option<std::sync::Mutex<WriteThread>>,
 }
 
 #[cfg(test)]
 thread_local! {
     /// Tests: latency (ms) added before each batch by the writer created from this thread.
     pub(crate) static TEST_WRITER_DELAY_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Tests: the writer created from this thread behaves as if its thread could not be started.
+    pub(crate) static TEST_WRITER_NO_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Latency injected before each write batch (`RUSTCRAFT_TEST_WRITER_DELAY_MS`, read once;
@@ -102,26 +109,47 @@ impl Writer {
     pub(crate) fn with_plan(plan: WriterPlan) -> Writer {
         let (tx, rx) = crossbeam_channel::unbounded::<Vec<Job>>();
         let delay = writer_delay();
-        let thread = std::thread::Builder::new()
-            .name("solo-write".into())
-            .spawn(move || {
-                let mut state = WriteThread::new(plan);
-                for jobs in rx {
-                    if !delay.is_zero() {
-                        std::thread::sleep(delay);
-                    }
-                    state.run_batch(jobs);
+        let failed: std::sync::Arc<crate::storage_alerts::FailedChunks> = Default::default();
+        let noted = failed.clone();
+        let run = move || {
+            let mut state = WriteThread::new(plan);
+            state.failed = noted;
+            for jobs in rx {
+                if !delay.is_zero() {
+                    std::thread::sleep(delay);
                 }
-                // Closing: regions padded and forced to disk.
-                state.finish();
-            })
-            .ok();
-        Writer { tx: Some(tx), thread }
+                state.run_batch(jobs);
+            }
+            // Closing: regions padded and forced to disk.
+            state.finish();
+        };
+        let builder = std::thread::Builder::new().name("solo-write".into());
+        #[cfg(test)]
+        let spawned = if TEST_WRITER_NO_THREAD.get() {
+            drop(run);
+            Err(std::io::Error::other("test: thread refused"))
+        } else {
+            builder.spawn(run)
+        };
+        #[cfg(not(test))]
+        let spawned = builder.spawn(run);
+        match spawned {
+            Ok(thread) => Writer { failed, tx: Some(tx), thread: Some(thread), inline: None },
+            Err(e) => {
+                // The receiver went with the closure: a send would be lost. Written here instead.
+                eprintln!("singleplayer: write thread not started ({e}), saves written on the server thread");
+                let mut state = WriteThread::new(plan);
+                state.failed = failed.clone();
+                Writer { failed, tx: None, thread: None, inline: Some(std::sync::Mutex::new(state)) }
+            }
+        }
     }
 
     pub(crate) fn send(&self, jobs: Vec<Job>) {
         if let Some(tx) = &self.tx {
             let _ = tx.send(jobs);
+        } else if let Some(state) = &self.inline {
+            state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).run_batch(jobs);
         }
     }
 
@@ -144,6 +172,9 @@ impl Drop for Writer {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        if let Some(state) = self.inline.take() {
+            state.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner).finish();
+        }
     }
 }
 
@@ -156,6 +187,7 @@ impl Server {
     pub(crate) fn player_nbt(&self) -> Nbt {
         let mut root = self.pdata.root.clone();
         set(&mut root, "DataVersion", Nbt::Int(crate::chunk::DATA_VERSION));
+        set(&mut root, "UUID", nbtio::uuid_nbt(self.uuid));
         set(&mut root, "Pos", doubles(self.pos));
         set(&mut root, "Rotation", Nbt::List(vec![Nbt::Float(self.yaw), Nbt::Float(self.pitch)]));
         set(&mut root, "OnGround", Nbt::Byte(i8::from(self.on_ground)));
@@ -172,7 +204,7 @@ impl Server {
         }
         set(&mut root, "Inventory", Nbt::List(inv));
         let mut eq = root.get("equipment").cloned().unwrap_or(Nbt::Compound(Vec::new()));
-        for (k, i) in [("head", 5), ("chest", 6), ("legs", 7), ("feet", 8), ("offhand", 45)] {
+        for (k, i) in crate::player::EQUIPMENT {
             match &self.slots[i] {
                 Some(s) => set(&mut eq, k, s.to_nbt(None)),
                 None => nbtio::remove(&mut eq, k),
@@ -206,19 +238,19 @@ impl Server {
         if root.get("post_effects").is_none() {
             set(&mut root, "post_effects", Nbt::List(Vec::new()));
         }
+        crate::waypoints::Icon::rewrite(&mut root);
         root
     }
 
     /// `level.dat`: compound read, then what the game rewrites at every save: `Time`,
-    /// `LastPlayed`, `singleplayer_uuid` and the version fields ([`write_level_version`], § 2).
+    /// `singleplayer_uuid`, and the rest of [`refresh_level_root`] (§ 2).
     fn level_nbt(&self) -> Nbt {
         let mut root = self.level.root.clone();
-        let Some(d) = nbtio::get_mut(&mut root, "Data") else { return root };
-        set(d, "Time", Nbt::Long(self.time));
-        let now = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as i64);
-        set(d, "LastPlayed", Nbt::Long(now));
-        set(d, "singleplayer_uuid", nbtio::uuid_nbt(self.uuid));
-        write_level_version(d);
+        if let Some(d) = nbtio::get_mut(&mut root, "Data") {
+            set(d, "Time", Nbt::Long(self.time));
+            set(d, "singleplayer_uuid", nbtio::uuid_nbt(self.uuid));
+        }
+        refresh_level_root(&mut root, Some(SERVER_BRAND));
         root
     }
 
@@ -344,6 +376,8 @@ impl Server {
 
     /// Full save (§ 8). `wait`: closing, writes awaited and regions closed.
     pub(crate) fn save(&mut self, wait: bool) {
+        // Told now: the closing save is the last chance to.
+        self.report_storage_failures();
         // Layers and dirty marks go to disk.
         self.join_light(crate::light_async::Site::Save);
         #[cfg(test)]
@@ -354,8 +388,12 @@ impl Server {
         let snapshot = t.elapsed();
         let writer = self.writer.get_or_insert_with(Writer::new);
         writer.send(jobs);
-        if wait && let Some(w) = self.writer.take() {
+        let failed = writer.failed.clone();
+        if !wait {
+            self.warn_on_low_disk();
+        } else if let Some(w) = self.writer.take() {
             w.finish();
+            self.tell_storage_failures(failed.take());
         }
         eprintln!(
             "singleplayer: {}save: {written} chunks, snapshot {:.2} ms{}",
@@ -378,18 +416,24 @@ impl Server {
         // Proto-chunks of the generator not yet written: in the queue before everything else.
         self.flush_gen(wait);
         phases.lap("generator");
+        // Snapshots taken in the same order as before; the players' files are queued first, like
+        // the game, which writes them before any world file: a stop during the save never leaves
+        // on disk items thrown to the ground (entities) still in the old inventory.
+        let mut players = Vec::new();
         let mut jobs = Vec::new();
         self.life_save_jobs(&mut jobs); // S2: furnaces, random sequences, weather
         self.commands_save_jobs(&mut jobs); // S5: rules, scores, storage, forced chunks
         jobs.extend(self.cmd.scheduled.save_job(&self.world)); // `/schedule` entries
         self.maps_save_jobs(&mut jobs); // S8: maps
-        self.progress_save_jobs(&mut jobs); // S9: advancements, statistics (including "time since rest")
-        self.lan_save_jobs(&mut jobs); // S9: LAN players
+        self.progress_save_jobs(&mut players); // S9: advancements, statistics (including "time since rest")
+        self.lan_save_jobs(&mut players); // S9: LAN players
         self.raids_save_jobs(&mut jobs); // F07: raids.dat
         self.end_save_jobs(&mut jobs); // F15: dragon fight
         phases.lap("data files");
         let player_path = self.pdata.path.clone();
-        jobs.push(Job::Dat { path: player_path, nbt: nbtio::encode_root(&self.player_nbt()), backup: true });
+        players.insert(0, Job::Dat { path: player_path, nbt: nbtio::encode_root(&self.player_nbt()), backup: true });
+        players.append(&mut jobs);
+        let mut jobs = players;
         phases.lap("player");
         let mut written = self.chunk_jobs(&mut jobs);
         phases.lap("chunks");
@@ -424,12 +468,55 @@ fn region_sync_only_at_closing() -> bool {
 /// Brand this server adds to `ServerBrands` (the client and the server say `vanilla`).
 const SERVER_BRAND: &str = "vanilla";
 
+/// The fields of `level.dat`'s `Data` the game knows. It writes them anew at every save, so that
+/// anything else a file holds (another tool's, a mod's, an older version's) goes with the first
+/// one. `removed_features` is only written with something in it.
+const LEVEL_KEYS: [&str; 18] = [
+    "ServerBrands",
+    "WasModded",
+    "removed_features",
+    "Version",
+    "version_history",
+    "DataVersion",
+    "GameType",
+    "spawn",
+    "Time",
+    "LastPlayed",
+    "LevelName",
+    "version",
+    "allowCommands",
+    "initialized",
+    "difficulty_settings",
+    "singleplayer_uuid",
+    "DataPacks",
+    "enabled_features",
+];
+
+/// `level.dat` as the game writes it back, at a save or before an optimisation: `Data` alone with
+/// the fields it knows alone, played now, version fields up to date ([`write_level_version`]).
+pub(crate) fn refresh_level_root(root: &mut Nbt, brand: Option<&str>) {
+    let Some(d) = nbtio::get_mut(root, "Data") else { return };
+    if let Nbt::Compound(fields) = d {
+        fields.retain(|(key, value)| {
+            LEVEL_KEYS.contains(&key.as_str())
+                && !(key == "removed_features" && matches!(value, Nbt::List(l) if l.is_empty()))
+        });
+    }
+    let now = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as i64);
+    set(d, "LastPlayed", Nbt::Long(now));
+    write_level_version(d, brand);
+    if let Nbt::Compound(fields) = root {
+        fields.retain(|(key, _)| key == "Data");
+    }
+}
+
 /// The version fields the game writes into `level.dat`'s `Data` at every save, whatever the file
 /// said: `Version` (name, data version, snapshot flag, series), `DataVersion`, `version` (19133),
-/// `ServerBrands` (the strings read, once each in first-seen order, this server's added last if
-/// new), `WasModded` (read as a flag, never set by this server), and `version_history` (the
-/// numbers read, the current version appended unless it is already the last one).
-pub(crate) fn write_level_version(d: &mut Nbt) {
+/// `ServerBrands` (the strings read, once each in first-seen order, `brand` added last if new: a
+/// server adds its own, an optimisation none), `WasModded` (read as a flag, never set by this
+/// server), and `version_history` (the numbers read, the current version appended unless it is
+/// already the last one).
+pub(crate) fn write_level_version(d: &mut Nbt, brand: Option<&str>) {
     let current = crate::chunk::DATA_VERSION;
     let text = |t: &str| Nbt::String(t.to_owned());
     set(
@@ -443,7 +530,7 @@ pub(crate) fn write_level_version(d: &mut Nbt) {
         ]),
     );
     set(d, "DataVersion", Nbt::Int(current));
-    set(d, "version", Nbt::Int(19133));
+    set(d, "version", Nbt::Int(crate::level::STORAGE));
     let mut brands: Vec<&str> = Vec::new();
     if let Some(Nbt::List(read)) = d.get("ServerBrands") {
         for b in read.iter().filter_map(Nbt::as_str) {
@@ -452,8 +539,8 @@ pub(crate) fn write_level_version(d: &mut Nbt) {
             }
         }
     }
-    if !brands.contains(&SERVER_BRAND) {
-        brands.push(SERVER_BRAND);
+    if let Some(brand) = brand.filter(|b| !brands.contains(b)) {
+        brands.push(brand);
     }
     let brands = Nbt::List(brands.into_iter().map(text).collect());
     set(d, "ServerBrands", brands);
@@ -597,5 +684,48 @@ mod writer_tests {
         w.send(vec![Job::Ack(n.clone(), 7)]);
         drop(w);
         assert_eq!(n.load(std::sync::atomic::Ordering::Acquire), 7, "writes still in progress after the drop");
+    }
+
+    /// Write thread impossible to start: each batch is written on the sending thread, in its
+    /// order, instead of going to a channel nobody reads (every save was silently lost, its
+    /// chunks already counted as saved).
+    #[test]
+    fn writes_on_the_sending_thread_when_the_thread_cannot_start() {
+        TEST_WRITER_NO_THREAD.with(|t| t.set(true));
+        let w = Writer::new();
+        TEST_WRITER_NO_THREAD.with(|t| t.set(false));
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-writer-inline-{}", std::process::id())));
+        let path = dir.join("one.dat");
+        let n = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let nbt = nbtio::encode_root(&Nbt::Compound(vec![("a".into(), Nbt::Int(1))]));
+        w.send(vec![Job::Dat { path: path.clone(), nbt, backup: false }, Job::Ack(n.clone(), 3)]);
+        assert!(path.is_file(), "file not written by the send");
+        assert_eq!(n.load(std::sync::atomic::Ordering::Acquire), 3, "acknowledgement not given");
+        assert_eq!(w.queued(), 0);
+        w.finish();
+    }
+
+    /// The players' files are queued before every world file, like the game: a ground item and
+    /// its thrower's inventory never land on disk in the wrong order (the entities went first).
+    #[test]
+    fn player_file_queued_before_the_entities() {
+        let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-save-order-{}", std::process::id())));
+        let mut nw = crate::newworld::NewWorld::new("order");
+        nw.preset = crate::newworld::Preset::Flat;
+        nw.seed = 0;
+        nw.generate_structures = false;
+        crate::newworld::create_world(&dir, &data, &nw).expect("world creation");
+        let mut p = crate::blocks::probe::Probe::open(&dir, data);
+        let src = p.s.server_source();
+        let (ok, _) = p.s.perform(src, "summon minecraft:item 0.5 -60 0.5 {Item:{id:\"minecraft:diamond\",count:5}}");
+        assert!(ok, "item not summoned");
+        let mut phases = SnapshotPhases::starting_at(Instant::now());
+        let (jobs, _) = p.s.save_jobs(false, true, &mut phases);
+        let player = p.s.pdata.path.clone();
+        let at = jobs.iter().position(|j| matches!(j, Job::Dat { path, .. } if *path == player));
+        let entities = jobs.iter().position(|j| matches!(j, Job::Chunk { path, .. } if path.components().any(|c| c.as_os_str() == "entities")));
+        let entities = entities.expect("no entity chunk saved");
+        assert_eq!(at, Some(0), "player file at {at:?}, entities at {entities}");
     }
 }

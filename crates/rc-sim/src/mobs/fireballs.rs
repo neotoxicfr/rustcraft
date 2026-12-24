@@ -72,13 +72,6 @@ impl Server {
         if self.game_mode == 3 || self.life.vit.dead {
             return true;
         }
-        // Interaction range (3 + margin 3), as for mobs.
-        let b = self.proj.list[i].bbox();
-        let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
-        let c: [f64; 3] = std::array::from_fn(|k| eye[k].clamp(b.min[k], b.max[k]));
-        if dist2(eye, c) >= 36.0 {
-            return true;
-        }
         self.mobs.attack_ticker = 0;
         // A projectile that cannot be redirected takes the hit without any effect.
         if !self.deflect_by_player_hit(i) {
@@ -125,7 +118,7 @@ impl Server {
     /// the hurting projectiles and the eyes of ender, which take none, and the shulker bullets,
     /// destroyed by the explosion elsewhere. Those of the tag `redirectable_projectile` (large
     /// fireball, wind charges) then belong to the author of the explosion's damage (none if
-    /// anonymous). The bobber and the llama spits are pushed and hurt too.
+    /// anonymous). The bobber is pushed and hurt too.
     pub(crate) fn explosion_projectiles(&mut self, center: [f64; 3], radius: f32, uuid: Option<u128>, kb_mult: f64, hurt: bool) {
         let double = f64::from(radius * 2.0);
         // Push of an entity at `pos`, eyes `eye` above, box `b`, if in range.
@@ -146,9 +139,9 @@ impl Server {
                 continue;
             }
             let Some(kb) = push(self, p.pos, p.kind.name(), &p.bbox()) else { continue };
+            let hurt = hurt && self.blast_may_hurt_object(p.uuid);
             let p = &mut self.proj.list[i];
-            p.vel = [p.vel[0] + kb[0], p.vel[1] + kb[1], p.vel[2] + kb[2]];
-            p.needs_sync = true;
+            p.push(kb);
             p.sync_velocity |= hurt && !p.kind.hurting() && p.kind != PKind::EyeOfEnder;
             if matches!(p.kind, PKind::LargeFireball | PKind::WindCharge | PKind::BreezeWindCharge) {
                 p.owner = uuid;
@@ -157,25 +150,10 @@ impl Server {
         for i in 0..self.proj.hooks.len() {
             let Some(h) = &self.proj.hooks[i] else { continue };
             let Some(kb) = push(self, h.p.pos, "minecraft:fishing_bobber", &h.p.bbox()) else { continue };
+            let hurt = hurt && self.blast_may_hurt_object(h.p.uuid);
             let Some(h) = self.proj.hooks[i].as_mut() else { continue };
-            h.p.vel = [h.p.vel[0] + kb[0], h.p.vel[1] + kb[1], h.p.vel[2] + kb[2]];
-            h.p.needs_sync = true;
+            h.p.push(kb);
             h.p.sync_velocity |= hurt;
-        }
-        // Llama spits (no tracking of their own: the pushed velocity goes out at once, and so
-        // does the velocity of a hurt one, pushed or not).
-        for i in 0..self.mobs.mounts.spits.len() {
-            let s = &self.mobs.mounts.spits[i];
-            if s.removed {
-                continue;
-            }
-            let Some(kb) = push(self, s.pos, "minecraft:llama_spit", &super::mounts::llama::spit_box(s.pos)) else { continue };
-            let s = &mut self.mobs.mounts.spits[i];
-            s.vel = [s.vel[0] + kb[0], s.vel[1] + kb[1], s.vel[2] + kb[2]];
-            let (id, velocity) = (s.id, crate::mobs::track::lp_quantize(s.vel));
-            if hurt || kb.iter().any(|&v| v != 0.0) {
-                let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Motion { id, velocity }));
-            }
         }
     }
 }

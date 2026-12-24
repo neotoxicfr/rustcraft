@@ -20,6 +20,14 @@ use crate::options::Options;
 use crate::server_list::Column;
 use crate::widgets::{self, Entry, Event, Kind, List, Panel, TextField, Widget, chars, tr};
 
+mod narration;
+#[cfg(test)]
+pub(crate) use narration::{long_date, world_info};
+mod load_failure;
+use load_failure::LoadFailure;
+mod upgrade;
+use upgrade::Upgrading;
+
 // ---------- Global singleplayer state ----------
 
 static SOLO_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -115,11 +123,6 @@ pub(crate) fn italic(mut v: Vec<StyledChar>) -> Vec<StyledChar> {
     v
 }
 
-/// Text cut to `max` wide, ending with "..." if it overflows.
-pub(crate) fn clamp_text(gui: &Gui, s: &[StyledChar], max: i32) -> Vec<StyledChar> {
-    rc_text::clamp(gui, s, max)
-}
-
 /// Animated dots of the waiting screens (`O o o`…), every 300 ms.
 pub(crate) fn loading_dots() -> &'static str {
     let ms = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis());
@@ -168,7 +171,12 @@ pub struct Summary {
     pub experimental: bool,
     pub version_name: Option<String>,
     pub series: String,
+    /// Version its data were written with (-1 unknown): says whether its files must be moved.
     pub data_version: i32,
+    /// Version of the game that last played it (0 unknown): says whether a copy is offered first.
+    pub played_version: i32,
+    /// Last saved before 1.2: neither the game nor we convert it any more.
+    pub before_anvil: bool,
     pub locked: bool,
     /// Unreadable `level.dat`: recovery offered.
     pub corrupted: bool,
@@ -176,6 +184,15 @@ pub struct Summary {
     pub icon: Option<Vec<u8>>,
     /// `level.dat` is a symbolic link not allowed: warning entry ("More info").
     pub symlink: bool,
+}
+
+/// Why a copy is offered before a world is opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CopyOffer {
+    /// Last played by a later version of the game.
+    Downgrade,
+    /// Its files are to be moved.
+    FileFixing,
 }
 
 /// Symbolic link `p` refused by `allowed_symlinks.txt` (logged); not a link: no.
@@ -237,6 +254,15 @@ impl Summary {
     /// What `level.dat` says (name, last played, mode, version…), without the icon or the lock:
     /// enough to place the world in the list.
     fn read_level_data(dir: &Path) -> Summary {
+        Summary::of(dir, rc_sim::storage::read_level_summary)
+    }
+
+    /// [`Summary::read_level_data`] of a world being opened: the whole file must read.
+    fn read_whole_level(dir: &Path) -> Summary {
+        Summary::of(dir, |dir| level_data(dir, false))
+    }
+
+    fn of(dir: &Path, read: impl FnOnce(&Path) -> Result<Nbt, rc_sim::Error>) -> Summary {
         let id = dir.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let mut s = Summary {
             dir: dir.to_owned(),
@@ -249,7 +275,9 @@ impl Summary {
             experimental: false,
             version_name: None,
             series: "main".into(),
-            data_version: 0,
+            data_version: -1,
+            played_version: 0,
+            before_anvil: false,
             locked: false,
             corrupted: false,
             icon: None,
@@ -260,8 +288,8 @@ impl Summary {
             s.symlink = true;
             return s;
         }
-        let root = match rc_sim::storage::read_level_summary(dir) {
-            Ok(r) => r,
+        let d = &match read(dir) {
+            Ok(data) => data,
             Err(_) => {
                 // Unreadable (or only `level.dat_old`): dated by the file, like the game.
                 s.corrupted = true;
@@ -270,28 +298,25 @@ impl Summary {
                 return s;
             }
         };
-        let Some(d) = root.get("Data") else {
-            s.corrupted = true;
-            return s;
-        };
         let int = |v: &Nbt, k: &str| rc_sim::nbtio::int(v, k);
         if let Some(n) = d.get("LevelName").and_then(Nbt::as_str).filter(|n| !n.is_empty()) {
             s.name = n.to_owned();
         }
-        s.last_played = int(d, "LastPlayed").unwrap_or(-1);
-        s.game_mode = int(d, "GameType").unwrap_or(0) as i32;
+        s.last_played = int(d, "LastPlayed").unwrap_or(0);
+        s.game_mode = int(d, "GameType").filter(|mode| (0..=3).contains(mode)).unwrap_or(0) as i32;
         let diff = d.get("difficulty_settings");
         s.hardcore = diff.and_then(|x| int(x, "hardcore")) == Some(1);
-        s.commands = int(d, "allowCommands") == Some(1);
-        s.data_version = int(d, "DataVersion").unwrap_or(0) as i32;
+        s.commands = rc_sim::level::allows_commands(d, s.game_mode);
+        s.data_version = rc_datafix::data_version(d, rc_datafix::FileKind::LevelSummary);
+        s.before_anvil = rc_sim::level::is_before_anvil(d);
+        // Written since 1.9; what is missing in it is what this version would write.
         if let Some(v) = d.get("Version") {
-            s.version_name = v.get("Name").and_then(Nbt::as_str).filter(|n| !n.is_empty()).map(str::to_owned);
+            let name = v.get("Name").and_then(Nbt::as_str).unwrap_or(crate::front::VERSION_NAME);
+            s.version_name = Some(name.to_owned()).filter(|n| !n.is_empty());
             if let Some(series) = v.get("Series").and_then(Nbt::as_str) {
                 series.clone_into(&mut s.series);
             }
-            if let Some(id) = int(v, "Id") {
-                s.data_version = id as i32;
-            }
+            s.played_version = int(v, "Id").map_or(rc_sim::chunk::DATA_VERSION, |id| id as i32);
         }
         s.experimental = rc_sim::nbtio::list(d.get("enabled_features"))
             .iter()
@@ -305,26 +330,37 @@ impl Summary {
         self.corrupted || self.series == "main"
     }
 
-    /// World of a more recent version than the game (backup copy offered, in red).
-    pub fn downgrade(&self) -> bool {
-        !self.corrupted && self.data_version > rc_sim::chunk::DATA_VERSION
+    /// The copy offered before opening it, by the version that last played it. A world of an older
+    /// version whose files are where they should be plays like a current one: its data are converted
+    /// as it opens.
+    pub(crate) fn copy_offer(&self) -> Option<CopyOffer> {
+        if self.corrupted || self.symlink {
+            None
+        } else if rc_datafix::requires_file_fixing(self.played_version) {
+            Some(CopyOffer::FileFixing)
+        } else {
+            (self.played_version > rc_sim::chunk::DATA_VERSION).then_some(CopyOffer::Downgrade)
+        }
     }
 
-    /// World written before the game's last file moves ("upgrade and play", backup offered, version
-    /// in italics). A world of an older version past them plays like a current one: its data are
-    /// converted as it opens. Rustcraft does not move the files yet: play stays off for it.
+    /// World of a more recent version than the game (backup copy offered, in red).
+    pub fn downgrade(&self) -> bool {
+        self.copy_offer() == Some(CopyOffer::Downgrade)
+    }
+
+    /// World written before the game's last file moves ("upgrade and play").
     pub fn requires_file_fixing(&self) -> bool {
-        !self.corrupted && rc_datafix::requires_file_fixing(self.data_version)
+        !self.corrupted && !self.symlink && rc_datafix::requires_file_fixing(self.data_version)
     }
 
     fn disabled(&self) -> bool {
-        !self.symlink && !self.corrupted && (self.locked || !self.compatible())
+        !self.symlink && !self.corrupted && (self.locked || self.before_anvil || !self.compatible())
     }
 
     /// "Play" active (recovery for an unreadable world, "More info" for a refused
     /// link).
     pub fn can_play(&self) -> bool {
-        self.symlink || (!self.disabled() && !self.requires_file_fixing())
+        self.symlink || !self.disabled()
     }
 
     pub fn can_edit(&self) -> bool {
@@ -348,6 +384,9 @@ impl Summary {
         if self.locked {
             return colored(&t("selectWorld.locked"), 0xff_5555);
         }
+        if self.before_anvil {
+            return colored(&t("selectWorld.conversion"), 0xff_5555);
+        }
         if !self.compatible() {
             return colored(&tr(lang, "selectWorld.incompatible.info", &[self.version_text(lang)]), 0xff_5555);
         }
@@ -366,15 +405,19 @@ impl Summary {
         }
         v.extend(colored(&format!(", {} ", t("selectWorld.version")), GRAY));
         let name = self.version_text(lang);
-        if self.downgrade() {
-            v.extend(colored(&name, 0xff_5555));
-        } else if self.requires_file_fixing() {
-            v.extend(italic(colored(&name, GRAY)));
-        } else {
-            v.extend(colored(&name, GRAY));
-        }
+        v.extend(match self.copy_offer() {
+            Some(CopyOffer::Downgrade) => colored(&name, 0xff_5555),
+            Some(CopyOffer::FileFixing) => italic(colored(&name, GRAY)),
+            None => colored(&name, GRAY),
+        });
         v
     }
+}
+
+/// `Data` of `level.dat` or of its copy (`old`), read whole: an error is what the recovery screen
+/// says of it.
+fn level_data(dir: &Path, old: bool) -> Result<Nbt, rc_sim::Error> {
+    rc_sim::storage::read_level(dir, old).and_then(rc_sim::storage::level_summary)
 }
 
 /// Folders of `saves` the list shows, like the game: a folder holding `level.dat`, or failing that
@@ -431,24 +474,36 @@ pub enum Out {
     /// Stack empty: back to the title screen.
     Back,
     /// Opening of the world by the integrated server.
-    Open(PathBuf),
-    /// Opening of a world that has just been created (loading screen kept 500 ms longer).
-    OpenNew(PathBuf),
+    Open(PathBuf, Opening),
     /// System notification (title, message).
     Toast(Box<(Component, Option<Component>)>),
-    /// Resource pack of the world (`resources.zip`) to load before opening; the result
-    /// comes back through `Solo::world_pack_done`.
+    /// Resource pack of the world (`resourcepacks/resources.zip`) to load before opening; the
+    /// result comes back through `Solo::world_pack_done`.
     WorldPack(PathBuf),
     /// Opening abandoned: world pack removed.
     DropWorldPack,
 }
 
-/// Step of the opening of a world, in the game's order (after the reading and the copy offered
-/// for another version): copy offered for experimental settings, world pack,
-/// disk space, opening.
+/// How a world opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Opening {
+    Normal,
+    /// Without the data packs of its folder.
+    SafeMode,
+    /// Just created (loading screen kept 500 ms longer).
+    New,
+}
+
+/// Step of the opening of a world, in the game's order: links, lock, `level.dat` read (recovery,
+/// version refused, copy offered for another version), files of an old world moved, data packs
+/// checked and copy offered for experimental settings, world pack, disk space, opening.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stage {
+    Read,
+    Upgrade,
     Experimental,
+    /// The first step again, without the data packs of the world's folder.
+    SafeMode,
     Pack,
     Disk,
     Load,
@@ -477,10 +532,13 @@ pub(crate) enum Msg {
     Open(PathBuf, Stage),
     /// Title screen (singleplayer stack closed).
     Title,
-    /// Recovery: `level.dat_old` put back in place (after the copy).
-    Restore(PathBuf),
+    /// Recovery: `level.dat_old` put back in place (after the copy), under the world's lock taken
+    /// by the recovery screen.
+    Restore(PathBuf, Option<rc_sim::lock::SessionLock>),
     Out(Out),
     Job(Job),
+    /// Question before an address is opened, over the top screen.
+    AskLink(&'static str),
 }
 
 /// Background work (separate thread, waiting screen above).
@@ -498,8 +556,8 @@ pub(crate) enum After {
     Open(PathBuf, Stage),
     /// Optimisation (clearing of the caches).
     Optimize(PathBuf, bool),
-    /// Recovery of `level.dat_old`.
-    Restore(PathBuf),
+    /// Recovery of `level.dat_old`, the world's lock held during the copy.
+    Restore(PathBuf, Option<rc_sim::lock::SessionLock>),
 }
 
 pub(crate) enum Scr {
@@ -508,6 +566,8 @@ pub(crate) enum Scr {
     Edit(Box<crate::edit_world::EditWorld>),
     Optimize(Box<crate::edit_world::Optimizing>),
     Backup(Box<BackupConfirm>),
+    LoadFailure(Box<LoadFailure>),
+    Upgrade(Box<Upgrading>),
     Recover(Box<Recover>),
     /// Confirmation: buttons → continuation (Escape: the last one).
     Ask(Box<Column>, Vec<(u32, ConfirmAction)>),
@@ -533,15 +593,23 @@ pub(crate) enum ConfirmAction {
     /// Address opened in the browser / copied; the screen stays.
     OpenUrl(&'static str),
     CopyUrl(&'static str),
+    /// See [`Msg::AskLink`]; then its answers, which close the question.
+    AskLink(&'static str),
+    FollowLink(&'static str),
+    CopyLink(&'static str),
 }
 
 enum Running {
-    Create(JoinHandle<Result<(), String>>, PathBuf),
+    /// Creation: thread, folder, folder created by this attempt (removed after a failure).
+    Create(JoinHandle<Result<(), CreateError>>, PathBuf, bool),
     Backup(JoinHandle<Result<(PathBuf, u64), String>>, String, Option<After>),
     Save(JoinHandle<()>),
-    /// Opening: copy offered for unstable settings? (world)
-    Question(JoinHandle<Option<rc_sim::packs::Unstable>>, PathBuf),
+    /// Opening: do the data packs load, is a copy offered for unstable settings? (world)
+    Question(JoinHandle<PacksRead>, PathBuf),
 }
+
+/// Copy offered before the opening of a world, or why its data packs cannot be loaded.
+type PacksRead = Result<Option<rc_sim::packs::Unstable>, String>;
 
 pub struct Solo {
     stack: Vec<Scr>,
@@ -549,10 +617,16 @@ pub struct Solo {
     running: Option<Running>,
     /// Outputs pending (end of a background job), handed back on the tick.
     pending: Vec<Out>,
-    /// World whose pack (`resources.zip`) is loading.
+    /// World whose pack (`resourcepacks/resources.zip`) is loading.
     world_pack: Option<PathBuf>,
     /// Direct opening (quick launch): an abandon goes back to the title screen, not to the list.
     direct: bool,
+    /// The world being opened leaves out the data packs of its folder.
+    safe_mode: bool,
+    /// Lock of a world just upgraded, kept while the player is asked whether to enter it.
+    upgraded: Option<rc_sim::lock::SessionLock>,
+    /// What moves the files of an old world (the tests have their own).
+    upgrade: upgrade::Upgrade,
 }
 
 impl Solo {
@@ -566,22 +640,26 @@ impl Solo {
     }
 
     fn empty(data: Arc<VersionData>) -> Solo {
-        Solo { stack: Vec::new(), data, running: None, pending: Vec::new(), world_pack: None, direct: false }
+        Solo {
+            stack: Vec::new(),
+            data,
+            running: None,
+            pending: Vec::new(),
+            world_pack: None,
+            direct: false,
+            safe_mode: false,
+            upgraded: None,
+            upgrade: rc_sim::world_upgrade::upgrade,
+        }
     }
 
     /// Direct opening of a world (quick launch): opening steps without the list
     /// underneath; an abandon goes back to the title screen.
-    pub fn opening(gui: &Gui, data: Arc<VersionData>, dir: PathBuf) -> (Solo, Vec<Out>) {
+    pub fn opening(lang: &rc_text::Lang, data: Arc<VersionData>, dir: PathBuf) -> (Solo, Vec<Out>) {
         crate::create_world::set_shared_data(data.clone());
         let mut s = Solo::empty(data);
         s.direct = true;
-        // Links in the folder checked first, as from the list.
-        let first = if world_refused(&dir) {
-            Msg::Push(symlink_refused(&gui.lang))
-        } else {
-            Msg::Open(dir, Stage::Experimental)
-        };
-        let out = s.apply(&gui.lang, vec![first]);
+        let out = s.apply(lang, vec![Msg::Open(dir, Stage::Read)]);
         (s, out)
     }
 
@@ -593,11 +671,16 @@ impl Solo {
     }
 
     /// "Play Demo" without a demo world: created at once (waiting screen) with the game's demo
-    /// settings, then opened; a failure goes back to the title screen.
+    /// settings, then opened; a failure goes back to the title screen. Not when an upgrade of that
+    /// world was cut: it is in the folder the player is told of, and no empty one takes its place.
     pub fn creating_demo(lang: &rc_text::Lang, data: Arc<VersionData>, dir: PathBuf) -> Solo {
         crate::create_world::set_shared_data(data.clone());
         let mut s = Solo::empty(data);
         s.direct = true;
+        if let Some(upgraded) = rc_sim::world_upgrade::cut_upgrade_of(&dir) {
+            s.stack.push(upgrade::left_beside(lang, upgraded));
+            return s;
+        }
         let packs = crate::create_world::default_packs();
         s.start(lang, Job::Create(dir, Box::new(demo_world_settings()), Box::new(packs)));
         s
@@ -650,11 +733,21 @@ impl Solo {
 
     /// "Saving world…" screen during the closing of the integrated server.
     pub fn saving(data: Arc<VersionData>, h: rc_sim::Handle) -> Solo {
-        let th = std::thread::Builder::new().name("singleplayer-closing".into()).spawn(move || h.wait()).ok();
         let mut s = Solo::empty(data);
-        s.stack.push(Scr::Message(Box::new(Message::new("menu.savingLevel", None))));
-        if let Some(th) = th {
-            s.running = Some(Running::Save(th));
+        // Handed to the waiting thread through a slot: a refused thread leaves it here.
+        let slot = Arc::new(std::sync::Mutex::new(Some(h)));
+        let waited = slot.clone();
+        match spawn("singleplayer-closing", move || wait_for_closing(&waited)) {
+            Ok(th) => {
+                s.stack.push(Scr::Message(Box::new(Message::new("menu.savingLevel", None))));
+                s.running = Some(Running::Save(th));
+            }
+            Err(e) => {
+                // No thread: the save is awaited right here, then the closing is over.
+                eprintln!("closing of the world: {e}");
+                wait_for_closing(&slot);
+                set_solo_open(false);
+            }
         }
         s
     }
@@ -667,6 +760,19 @@ impl Solo {
         }
     }
 
+    /// The top screen gives way to one opened over it: nothing running, neither a question nor a
+    /// wait.
+    pub(crate) fn gives_way(&self) -> bool {
+        let screen = match self.stack.last() {
+            Some(Scr::List(_) | Scr::Edit(_) | Scr::Recover(_) | Scr::Alert(..)) => true,
+            Some(Scr::Create(c)) => c.gives_way(),
+            // The warning about a symbolic link is no question.
+            Some(Scr::Ask(_, answers)) => answers.iter().any(|(id, _)| *id == crate::symlink_notice::BACK),
+            _ => false,
+        };
+        screen && self.running.is_none() && self.pending.is_empty() && self.world_pack.is_none()
+    }
+
     pub fn panel_mut(&mut self) -> Option<&mut Panel> {
         Some(match self.stack.last_mut()? {
             Scr::List(s) => &mut s.panel,
@@ -674,6 +780,8 @@ impl Solo {
             Scr::Edit(s) => &mut s.panel,
             Scr::Optimize(s) => &mut s.panel,
             Scr::Backup(s) => &mut s.panel,
+            Scr::LoadFailure(s) => &mut s.panel,
+            Scr::Upgrade(s) => &mut s.panel,
             Scr::Recover(s) => &mut s.panel,
             Scr::Ask(c, _) | Scr::Alert(c, _) => &mut c.panel,
             Scr::Message(m) => &mut m.panel,
@@ -689,7 +797,12 @@ impl Solo {
             Some(Scr::Edit(s)) => s.input(gui, i),
             Some(Scr::Optimize(s)) => s.input(gui, i),
             Some(Scr::Backup(s)) => s.input(gui, i),
-            Some(Scr::Recover(s)) => s.input(gui, i),
+            Some(Scr::LoadFailure(s)) => s.input(gui, i),
+            Some(Scr::Upgrade(s)) => {
+                s.input(gui, i);
+                Vec::new()
+            }
+            Some(Scr::Recover(s)) => s.input(i),
             Some(Scr::Ask(c, answers)) => {
                 let (ev, escape) = feed(&mut c.panel, i);
                 let mut m = Vec::new();
@@ -740,40 +853,55 @@ impl Solo {
     }
 
     /// Steps of the opening from `stage`, in the game's order; each confirmation
-    /// resumes at the next step.
-    fn open_step(&mut self, lang: &rc_text::Lang, dir: PathBuf, mut stage: Stage, out: &mut Vec<Out>) {
+    /// resumes at the next step. Returns what the first ones lead to.
+    fn open_step(&mut self, lang: &rc_text::Lang, dir: PathBuf, mut stage: Stage, out: &mut Vec<Out>) -> Vec<Msg> {
         loop {
             match stage {
+                Stage::Read => return open_read(lang, &dir),
+                Stage::Upgrade => {
+                    if !Summary::read_level_data(&dir).requires_file_fixing() {
+                        stage = Stage::Experimental;
+                        continue;
+                    }
+                    // Held until the end of the upgrade, and of the question that follows it.
+                    let lock = match take_world(&dir) {
+                        Ok(lock) => lock,
+                        Err(failure) => return failure,
+                    };
+                    return vec![Msg::Push(match Upgrading::start(dir.clone(), lock, self.upgrade) {
+                        Ok(screen) => Scr::Upgrade(Box::new(screen)),
+                        Err(e) => upgrade::after(lang, &dir, Err(e)),
+                    })];
+                }
                 // World settings and packs read in a thread (two .dat files, walk of the packs),
                 // under the "Loading resources" screen that the game shows during this work;
                 // the continuation resumes on the tick (`Running::Question`).
-                Stage::Experimental => {
-                    let d = dir.clone();
-                    let th = std::thread::Builder::new()
-                        .name("world-settings".into())
-                        .spawn(move || rc_sim::packs::backup_question(&d));
-                    match th {
+                Stage::Experimental | Stage::SafeMode => {
+                    self.safe_mode = stage == Stage::SafeMode;
+                    let (data, d, safe_mode) = (self.data.clone(), dir.clone(), self.safe_mode);
+                    match spawn("world-settings", move || read_world_packs(&data, &d, safe_mode)) {
                         Ok(th) => {
                             self.stack.push(Scr::Message(Box::new(Message::new("selectWorld.resource_load", None))));
                             self.running = Some(Running::Question(th, dir));
-                            return;
+                            return Vec::new();
                         }
                         Err(_) => {
-                            if let Some(kind) = rc_sim::packs::backup_question(&dir) {
-                                self.stack.push(Scr::Backup(Box::new(BackupConfirm::unstable(lang, &dir, kind))));
-                                return;
+                            let read = read_world_packs(&self.data, &dir, safe_mode);
+                            if let Some(screen) = after_packs_read(lang, &dir, read, safe_mode) {
+                                self.stack.push(screen);
+                                return Vec::new();
                             }
                             stage = Stage::Pack;
                         }
                     }
                 }
                 Stage::Pack => {
-                    let zip = dir.join("resources.zip");
+                    let zip = dir.join("resourcepacks").join("resources.zip");
                     if zip.is_file() {
                         self.stack.push(Scr::Message(Box::new(Message::new("selectWorld.resource_load", None))));
                         self.world_pack = Some(dir);
                         out.push(Out::WorldPack(zip));
-                        return;
+                        return Vec::new();
                     }
                     stage = Stage::Disk;
                 }
@@ -788,13 +916,13 @@ impl Solo {
                             ("gui.continue", ConfirmAction::Open(dir, Stage::Load)),
                             ("gui.back", ConfirmAction::CancelOpen),
                         ));
-                        return;
+                        return Vec::new();
                     }
                     stage = Stage::Load;
                 }
                 Stage::Load => {
-                    out.push(Out::Open(dir));
-                    return;
+                    out.push(Out::Open(dir, if self.safe_mode { Opening::SafeMode } else { Opening::Normal }));
+                    return Vec::new();
                 }
             }
         }
@@ -802,7 +930,12 @@ impl Solo {
 
     fn apply(&mut self, lang: &rc_text::Lang, msgs: Vec<Msg>) -> Vec<Out> {
         let mut out = Vec::new();
-        for m in msgs {
+        let mut msgs = std::collections::VecDeque::from(msgs);
+        while let Some(m) = msgs.pop_front() {
+            if matches!(m, Msg::Open(..) | Msg::ToList | Msg::Title) {
+                // The question after an upgrade is answered: whoever opens the world takes its lock.
+                self.upgraded = None;
+            }
             match m {
                 Msg::Pop => {
                     self.stack.pop();
@@ -831,11 +964,13 @@ impl Solo {
                     }
                     self.list_or_create();
                 }
-                Msg::Open(dir, stage) => self.open_step(lang, dir, stage, &mut out),
+                Msg::Open(dir, stage) => msgs.extend(self.open_step(lang, dir, stage, &mut out)),
+                Msg::AskLink(url) => self.stack.push(link_question(lang, url)),
                 Msg::Title => self.stack.clear(),
-                Msg::Restore(dir) => self.stack.push(restore(lang, &dir)),
+                Msg::Restore(dir, lock) => self.stack.push(restore(lang, &dir, lock)),
                 Msg::Out(o) => out.push(o),
-                Msg::Job(j) => self.start(lang, j),
+                // A job that could not start hands its continuation back at once.
+                Msg::Job(j) => msgs.extend(self.start(lang, j)),
             }
         }
         if self.stack.is_empty() && self.running.is_none() {
@@ -844,65 +979,101 @@ impl Solo {
         out
     }
 
-    fn start(&mut self, lang: &rc_text::Lang, j: Job) {
+    /// Background job started under its waiting screen. A thread the system refuses ends the job
+    /// at once (creation: alert; copy: failed copy, then its continuation, handed back) instead of
+    /// leaving a waiting screen that nothing ends.
+    fn start(&mut self, lang: &rc_text::Lang, j: Job) -> Vec<Msg> {
         match j {
             Job::Create(dir, w, packs) => {
+                // Folder reserved by this attempt: a failure removes only a folder it created,
+                // never one already there (a world may have appeared since its name was chosen).
+                let reserved = reserve_folder(&dir);
                 let data = self.data.clone();
                 let d = dir.clone();
-                let th = std::thread::Builder::new()
-                    .name("world-creation".into())
-                    .spawn(move || {
-                        let created = create_with_packs(&d, &data, &w, &packs);
-                        // The creation screen's pack folder goes away once used, whatever the outcome.
-                        if let Some(folder) = &packs.folder {
+                let pack_folder = packs.folder.clone();
+                let th = spawn("world-creation", move || {
+                    let created = create_with_packs(&d, &data, &w, &packs);
+                    // The creation screen's pack folder goes away once used, whatever the outcome.
+                    if let Some(folder) = &packs.folder {
+                        let _ = std::fs::remove_dir_all(folder);
+                    }
+                    created
+                });
+                match th {
+                    Ok(th) => {
+                        self.stack.push(Scr::Message(Box::new(Message::new("createWorld.preparing", None))));
+                        self.running = Some(Running::Create(th, dir, reserved));
+                    }
+                    Err(e) => {
+                        eprintln!("world creation: {e}");
+                        if reserved {
+                            let _ = std::fs::remove_dir_all(&dir);
+                        }
+                        if let Some(folder) = &pack_folder {
                             let _ = std::fs::remove_dir_all(folder);
                         }
-                        created
-                    })
-                    .ok();
-                self.stack.push(Scr::Message(Box::new(Message::new("createWorld.preparing", None))));
-                if let Some(th) = th {
-                    self.running = Some(Running::Create(th, dir));
+                        self.stack.push(alert(lang, "selectWorld.create", Component::text(e.to_string()), ConfirmAction::Pop));
+                    }
                 }
+                Vec::new()
             }
             Job::Backup(dir, after) => {
                 let id = dir.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                 let backups = crate::servers::game_dir().join("backups");
-                let th = std::thread::Builder::new()
-                    .name("world-copy".into())
-                    .spawn(move || rc_sim::storage::backup(&dir, &backups).map_err(|e| e.to_string()))
-                    .ok();
-                let msg = italic_gray(&tr(lang, "selectWorld.waitingForBackup.message", &[]));
-                self.stack.push(Scr::Message(Box::new(Message::new("selectWorld.waitingForBackup.title", Some(msg)))));
-                if let Some(th) = th {
-                    self.running = Some(Running::Backup(th, id, Some(after)));
+                match spawn("world-copy", move || rc_sim::storage::backup(&dir, &backups).map_err(|e| e.to_string())) {
+                    Ok(th) => {
+                        let msg = italic_gray(&tr(lang, "selectWorld.waitingForBackup.message", &[]));
+                        let wait = Message::new("selectWorld.waitingForBackup.title", Some(msg));
+                        self.stack.push(Scr::Message(Box::new(wait)));
+                        self.running = Some(Running::Backup(th, id, Some(after)));
+                        Vec::new()
+                    }
+                    Err(e) => vec![
+                        Msg::Out(Out::toast(
+                            Component::translate("selectWorld.edit.backupFailed", vec![]),
+                            Some(Component::text(e.to_string())),
+                        )),
+                        after_backup(after, false),
+                    ],
                 }
             }
         }
     }
 
-    /// Out-of-world tick: end of the background jobs, screens that advance by themselves.
+    /// End of the background jobs, screens that advance by themselves: called on every frame, so
+    /// nothing here may count time.
     pub fn tick(&mut self, lang: &rc_text::Lang) -> Vec<Out> {
         self.show_finished_reading();
         let mut msgs = Vec::new();
         if self.running.as_ref().is_some_and(|r| match r {
-            Running::Create(th, _) => th.is_finished(),
+            Running::Create(th, ..) => th.is_finished(),
             Running::Backup(th, ..) => th.is_finished(),
             Running::Save(th) => th.is_finished(),
             Running::Question(th, _) => th.is_finished(),
         }) {
             match self.running.take() {
-                Some(Running::Create(th, dir)) => {
+                Some(Running::Create(th, dir, reserved)) => {
                     self.stack.pop();
-                    match th.join().unwrap_or_else(|_| Err("creation thread stopped".into())) {
+                    let failed = |e: String| {
+                        eprintln!("world creation: {e}");
+                        if reserved {
+                            let _ = std::fs::remove_dir_all(&dir);
+                        }
+                    };
+                    match th.join().unwrap_or_else(|_| Err(CreateError::Other("creation thread stopped".into()))) {
                         Ok(()) => {
                             // The world opens: the singleplayer stack is left.
                             self.stack.clear();
-                            self.pending.push(Out::OpenNew(dir));
+                            self.pending.push(Out::Open(dir, Opening::New));
                         }
-                        Err(e) => {
-                            eprintln!("world creation: {e}");
-                            let _ = std::fs::remove_dir_all(&dir);
+                        // The game leaves the creation with a notification.
+                        Err(CreateError::Folder(e)) => {
+                            failed(e);
+                            let (title, message) = crate::pack_screen::copy_failure(folder_name(&dir));
+                            msgs.extend([Msg::Out(Out::toast(title, Some(message))), Msg::Pop]);
+                        }
+                        Err(CreateError::Other(e)) => {
+                            failed(e.clone());
                             msgs.push(Msg::Push(alert(
                                 lang,
                                 "selectWorld.create",
@@ -945,12 +1116,11 @@ impl Solo {
                 }
                 Some(Running::Question(th, dir)) => {
                     self.stack.pop();
-                    match th.join().ok().flatten() {
-                        Some(kind) => {
-                            msgs.push(Msg::Push(Scr::Backup(Box::new(BackupConfirm::unstable(lang, &dir, kind)))))
-                        }
-                        None => msgs.push(Msg::Open(dir, Stage::Pack)),
-                    }
+                    let read = th.join().unwrap_or(Ok(None));
+                    msgs.push(match after_packs_read(lang, &dir, read, self.safe_mode) {
+                        Some(screen) => Msg::Push(screen),
+                        None => Msg::Open(dir, Stage::Pack),
+                    });
                 }
                 None => {}
             }
@@ -959,7 +1129,14 @@ impl Solo {
             msgs.extend(o.tick());
         }
         if let Some(Scr::Create(c)) = self.stack.last_mut() {
-            msgs.extend(c.tick());
+            msgs.extend(c.tick(lang));
+        }
+        if let Some(Scr::Upgrade(u)) = self.stack.last_mut()
+            && let Some((dir, outcome)) = u.finished()
+        {
+            self.stack.pop();
+            let outcome = outcome.map(|lock| self.upgraded = Some(lock));
+            msgs.push(Msg::Push(upgrade::after(lang, &dir, outcome)));
         }
         let mut out = std::mem::take(&mut self.pending);
         out.extend(self.apply(lang, msgs));
@@ -978,6 +1155,8 @@ impl Solo {
             Some(Scr::Edit(s)) => s.draw(gui, q, o, mouse, time),
             Some(Scr::Optimize(s)) => s.draw(gui, q, o, mouse, time),
             Some(Scr::Backup(s)) => s.draw(gui, q, o, mouse, time),
+            Some(Scr::LoadFailure(s)) => s.draw(gui, q, o, mouse, time),
+            Some(Scr::Upgrade(s)) => s.draw(gui, q, o, mouse, time),
             Some(Scr::Recover(s)) => s.draw(gui, q, o, mouse, time),
             Some(Scr::Ask(c, _) | Scr::Alert(c, _)) => c.draw(gui, q, o, mouse, time),
             Some(Scr::Message(m)) => m.draw(gui, q, o),
@@ -1005,6 +1184,15 @@ fn action_msgs(a: ConfirmAction) -> Vec<Msg> {
         ConfirmAction::CopyUrl(u) => {
             crate::links::set_clipboard(u);
             Vec::new()
+        }
+        ConfirmAction::AskLink(u) => vec![Msg::AskLink(u)],
+        ConfirmAction::FollowLink(u) => {
+            crate::links::open_url(u);
+            vec![Msg::Close]
+        }
+        ConfirmAction::CopyLink(u) => {
+            crate::links::set_clipboard(u);
+            vec![Msg::Close]
         }
         ConfirmAction::Delete(dir) => match rc_sim::storage::delete(&dir) {
             Ok(()) => vec![Msg::ToList],
@@ -1050,21 +1238,122 @@ fn world_refused(dir: &Path) -> bool {
     }
 }
 
+fn folder_name(dir: &Path) -> String {
+    dir.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Notification (title, message) of a world whose folder cannot be taken.
+pub(crate) fn access_failure(dir: &Path) -> (Component, Component) {
+    (Component::translate("selectWorld.access_failure", vec![]), Component::text(folder_name(dir)))
+}
+
+/// Lock of a world the player opens, which the game takes before reading it. A world open
+/// elsewhere, or a folder that cannot be written: notification and title screen, files untouched.
+fn take_world(dir: &Path) -> Result<rc_sim::lock::SessionLock, Vec<Msg>> {
+    rc_sim::lock::SessionLock::take(dir).map_err(|e| {
+        eprintln!("opening of {}: {e}", dir.display());
+        let (title, message) = access_failure(dir);
+        vec![Msg::Out(Out::toast(title, Some(message))), Msg::Title]
+    })
+}
+
+/// First step of an opening, whoever asked for it: the links of the whole folder and its lock before
+/// anything is read, then `level.dat`, which may have changed since the list showed it, and what its
+/// version calls for.
+fn open_read(lang: &rc_text::Lang, dir: &Path) -> Vec<Msg> {
+    if world_refused(dir) {
+        return vec![Msg::Push(symlink_refused(lang))];
+    }
+    let lock = match take_world(dir) {
+        Ok(lock) => lock,
+        Err(failure) => return failure,
+    };
+    let world = Summary::read_whole_level(dir);
+    if world.corrupted {
+        return vec![Msg::Push(Scr::Recover(Box::new(Recover::new(dir, lock))))];
+    }
+    // The upgrade or the server takes it again.
+    lock.release();
+    if world.before_anvil {
+        // Not reached from the list, whose buttons are off. The game goes on from a quick launch, and
+        // finds no chunk in the world.
+        let message = Component::translate("selectWorld.conversion.tooltip", vec![]);
+        return vec![Msg::Push(alert(lang, "selectWorld.conversion", message, ConfirmAction::ToList))];
+    }
+    if !world.compatible() {
+        let mut title = Component::translate("selectWorld.incompatible.title", vec![]);
+        title.style.color = Some(0xff_0000);
+        let version = vec![rc_text::Arg::Text(world.version_text(lang))];
+        let message = Component::translate("selectWorld.incompatible.description", version);
+        return vec![Msg::Push(alert_with(lang, title, message, ("gui.back", ConfirmAction::ToList)))];
+    }
+    vec![match world.copy_offer() {
+        Some(offer) => Msg::Push(Scr::Backup(Box::new(BackupConfirm::other_version(lang, &world, offer)))),
+        None => Msg::Open(dir.to_owned(), Stage::Upgrade),
+    }]
+}
+
+/// Data packs of a world to open, read before anything is loaded.
+fn read_world_packs(data: &VersionData, dir: &Path, safe_mode: bool) -> PacksRead {
+    let rules = rc_sim::packs::OpenRules { links: Some(crate::servers::allowed_symlinks()), safe_mode };
+    rc_sim::packs::check_world(data, dir, rules)
+}
+
+/// Screen that the reading of a world's data packs calls for (`None`: the opening goes on).
+fn after_packs_read(lang: &rc_text::Lang, dir: &Path, read: PacksRead, safe_mode: bool) -> Option<Scr> {
+    match read {
+        Ok(None) => None,
+        Ok(Some(kind)) => Some(Scr::Backup(Box::new(BackupConfirm::unstable(lang, dir, kind)))),
+        Err(e) => {
+            eprintln!("opening of {}: data packs not loaded: {e}", dir.display());
+            Some(if safe_mode {
+                let message = Component::translate("datapackFailure.safeMode.failed.description", vec![]);
+                alert(lang, "datapackFailure.safeMode.failed.title", message, ConfirmAction::CancelOpen)
+            } else {
+                Scr::LoadFailure(Box::new(LoadFailure::new(dir.to_owned())))
+            })
+        }
+    }
+}
+
 /// Single button of an alert.
 const ALERT_BUTTON: u32 = 1;
 
 /// Game alert (title at 70, message at 90, a single "Back" button) → continuation; Escape goes back to
 /// the title screen (see `Scr::Alert`).
 pub(crate) fn alert(lang: &rc_text::Lang, title: &str, message: Component, then: ConfirmAction) -> Scr {
-    let col = Column::new(
-        Component::translate(title, vec![]),
-        message,
-        vec![(ALERT_BUTTON, tr(lang, "gui.back", &[]), 150)],
-        20,
-        20,
-    )
-    .alert();
+    alert_with(lang, Component::translate(title, vec![]), message, ("gui.back", then))
+}
+
+/// [`alert`] with a title and a button of its own.
+fn alert_with(
+    lang: &rc_text::Lang,
+    title: Component,
+    message: Component,
+    (button, then): (&str, ConfirmAction),
+) -> Scr {
+    let col = Column::new(title, message, vec![(ALERT_BUTTON, tr(lang, button, &[]), 150)], 20, 20).alert();
     Scr::Alert(Box::new(col), then)
+}
+
+/// "Do you want to open this link…": opened in the browser, copied, or neither.
+fn link_question(lang: &rc_text::Lang, url: &'static str) -> Scr {
+    let button = |id: u32, key: &str| (id, tr(lang, key, &[]), 100);
+    let col = Column::question(
+        Component::translate("chat.link.confirmTrusted", vec![]),
+        Component::text(url),
+        vec![button(1, "chat.link.open"), button(2, "chat.copy"), button(3, "gui.cancel")],
+    );
+    let answers =
+        vec![(1, ConfirmAction::FollowLink(url)), (2, ConfirmAction::CopyLink(url)), (3, ConfirmAction::Close)];
+    Scr::Ask(Box::new(col), answers)
+}
+
+/// Why a world is not created.
+enum CreateError {
+    /// Its folder cannot be made, or the data packs cannot be copied into it.
+    Folder(String),
+    Other(String),
 }
 
 /// New world `dir`: level written, data pack choice recorded, packs of the creation screen's
@@ -1074,13 +1363,48 @@ fn create_with_packs(
     data: &Arc<VersionData>,
     w: &rc_sim::newworld::NewWorld,
     packs: &crate::create_world::Packs,
-) -> Result<(), String> {
-    rc_sim::newworld::create_world(dir, data, w).map_err(|e| e.to_string())?;
-    rc_sim::storage::set_data_config(dir, &packs.enabled, &packs.disabled, &packs.features).map_err(|e| e.to_string())?;
+) -> Result<(), CreateError> {
+    std::fs::create_dir_all(dir).map_err(|e| CreateError::Folder(e.to_string()))?;
+    let other = |e: rc_sim::Error| CreateError::Other(e.to_string());
+    // First: the packs shape the terrain the spawn point is searched on.
     if let Some(folder) = &packs.folder {
-        crate::create_world::copy_folder(folder, &dir.join("datapacks")).map_err(|e| format!("data packs: {e}"))?;
+        crate::create_world::copy_folder(folder, &dir.join("datapacks"))
+            .map_err(|e| CreateError::Folder(format!("data packs: {e}")))?;
     }
-    Ok(())
+    let chosen = rc_sim::newworld::ChosenPacks {
+        enabled: packs.enabled.clone(),
+        disabled: packs.disabled.clone(),
+        features: packs.features.clone(),
+    };
+    rc_sim::newworld::create_world_with_packs(dir, data, w, chosen).map_err(other)?;
+    rc_sim::storage::set_data_config(dir, &packs.enabled, &packs.disabled, &packs.features).map_err(other)
+}
+
+/// Named thread of a background job. Tests can have it refused, as a system out of threads does
+/// (`tests::REFUSE_THREADS`).
+pub(crate) fn spawn<T: Send + 'static>(name: &str, f: impl FnOnce() -> T + Send + 'static) -> std::io::Result<JoinHandle<T>> {
+    #[cfg(test)]
+    if tests::REFUSE_THREADS.get() {
+        return Err(std::io::Error::other("thread refused (test)"));
+    }
+    std::thread::Builder::new().name(name.into()).spawn(f)
+}
+
+/// End of the integrated server awaited (writing done, lock released), once.
+fn wait_for_closing(slot: &std::sync::Mutex<Option<rc_sim::Handle>>) {
+    let h = slot.lock().ok().and_then(|mut h| h.take());
+    if let Some(h) = h {
+        h.wait();
+    }
+}
+
+/// The new world's folder created by this attempt: false if it was already there (or cannot be
+/// made, the creation then reports why).
+fn reserve_folder(dir: &Path) -> bool {
+    if let Some(parent) = dir.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::create_dir(dir).is_ok()
 }
 
 /// Folder (`saves/Demo_World`) and displayed name of the demo world.
@@ -1113,19 +1437,22 @@ pub(crate) fn confirm(
     (yes, yes_then): (&str, ConfirmAction),
     (no, no_then): (&str, ConfirmAction),
 ) -> Scr {
-    let col = Column::new(title, message, vec![(1, tr(lang, yes, &[]), 150), (2, tr(lang, no, &[]), 150)], 20, 20);
+    let col = Column::question(title, message, vec![(1, tr(lang, yes, &[]), 150), (2, tr(lang, no, &[]), 150)]);
     Scr::Ask(Box::new(col), vec![(1, yes_then), (2, no_then)])
 }
 
-/// After the copy: `level.dat_old` put back in place, then confirmation or failure.
-fn restore(lang: &rc_text::Lang, dir: &Path) -> Scr {
-    if rc_sim::storage::restore_old(dir) {
+/// After the copy: `level.dat_old` put back in place, then confirmation or failure. The files move
+/// only under the world's lock, released afterwards: "Continue" opens the world, which takes it again.
+fn restore(lang: &rc_text::Lang, dir: &Path, lock: Option<rc_sim::lock::SessionLock>) -> Scr {
+    let restored = lock.is_some() && rc_sim::storage::restore_old(dir);
+    drop(lock);
+    if restored {
         confirm(
             lang,
             Component::translate("recover_world.done.title", vec![]),
             Component::translate("recover_world.done.success", vec![]),
             // "Continue": opening resumed (the game re-reads the world).
-            ("gui.continue", ConfirmAction::Open(dir.to_owned(), Stage::Experimental)),
+            ("gui.continue", ConfirmAction::Open(dir.to_owned(), Stage::Read)),
             ("gui.back", ConfirmAction::ToList),
         )
     } else {
@@ -1168,10 +1495,20 @@ fn after_backup(after: After, _ok: bool) -> Msg {
     match after {
         After::ToList => Msg::ToList,
         After::Open(dir, stage) => Msg::Open(dir, stage),
-        After::Optimize(dir, erase) => {
-            Msg::Push(Scr::Optimize(Box::new(crate::edit_world::Optimizing::new(&dir, erase))))
+        After::Optimize(dir, erase) => optimize(&dir, erase),
+        After::Restore(dir, lock) => Msg::Restore(dir, lock),
+    }
+}
+
+/// The optimisation of a world: its screen, or the title screen when its `level.dat` cannot be
+/// brought up to date (damaged, or from before 1.13 without the tables of the game), like the game.
+fn optimize(dir: &Path, erase: bool) -> Msg {
+    match crate::edit_world::Optimizing::new(dir, erase) {
+        Ok(screen) => Msg::Push(Scr::Optimize(Box::new(screen))),
+        Err(e) => {
+            eprintln!("world optimisation: {}: {e}", dir.display());
+            Msg::Title
         }
-        After::Restore(dir) => Msg::Restore(dir),
     }
 }
 
@@ -1190,7 +1527,7 @@ impl Message {
         Message { panel: Panel::default(), key, detail }
     }
 
-    fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, o: &Options) {
+    pub fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, o: &Options) {
         background(gui, o);
         let (w, h) = (gui.width as i32, gui.height as i32);
         let title = chars(&t(gui, self.key));
@@ -1267,12 +1604,18 @@ pub(crate) struct BackupConfirm {
 }
 
 impl BackupConfirm {
-    pub fn open_newer(lang: &rc_text::Lang, w: &Summary) -> BackupConfirm {
-        let question = colored(&tr(lang, "selectWorld.backupQuestion.downgrade", &[]), 0xdf_5050);
-        let version = w.version_name.clone().unwrap_or_else(|| tr(lang, "selectWorld.versionUnknown", &[]));
+    /// World last played by another version, whose files are to be moved or which is more recent (the
+    /// question is then in red).
+    pub fn other_version(lang: &rc_text::Lang, w: &Summary, offer: CopyOffer) -> BackupConfirm {
+        let k = match offer {
+            CopyOffer::Downgrade => "downgrade",
+            CopyOffer::FileFixing => "file_fixing_required",
+        };
+        let question = tr(lang, &format!("selectWorld.backupQuestion.{k}"), &[]);
+        let question = if offer == CopyOffer::Downgrade { colored(&question, 0xdf_5050) } else { chars(&question) };
         let warning = Component::translate(
-            "selectWorld.backupWarning.downgrade",
-            vec![rc_text::Arg::Text(version), rc_text::Arg::Text(crate::front::VERSION_NAME.into())],
+            format!("selectWorld.backupWarning.{k}"),
+            vec![rc_text::Arg::Text(w.version_text(lang)), rc_text::Arg::Text(crate::front::VERSION_NAME.into())],
         );
         BackupConfirm {
             panel: Panel::default(),
@@ -1284,7 +1627,7 @@ impl BackupConfirm {
             erase: false,
             lines: Vec::new(),
             dir: w.dir.clone(),
-            next: Some(Stage::Experimental),
+            next: Some(Stage::Upgrade),
         }
     }
 
@@ -1368,9 +1711,7 @@ impl BackupConfirm {
                         out.push(Msg::Job(Job::Backup(self.dir.clone(), after)));
                     } else {
                         match after {
-                            After::Optimize(d, e) => {
-                                out.push(Msg::Push(Scr::Optimize(Box::new(crate::edit_world::Optimizing::new(&d, e)))))
-                            }
+                            After::Optimize(d, e) => out.push(optimize(&d, e)),
                             After::Open(d, stage) => out.push(Msg::Open(d, stage)),
                             _ => {}
                         }
@@ -1410,12 +1751,15 @@ pub(crate) struct Recover {
     message: Vec<Vec<StyledChar>>,
     top: i32,
     can: bool,
+    /// The world's lock, taken before the screen opens (like the game's world access), handed on
+    /// to the copy and the restoration; released when the screen closes otherwise.
+    lock: Option<rc_sim::lock::SessionLock>,
 }
 
 impl Recover {
-    fn new(dir: &Path) -> Recover {
+    fn new(dir: &Path, lock: rc_sim::lock::SessionLock) -> Recover {
         let id = dir.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let can = rc_sim::storage::read_level(dir, false).is_err() && rc_sim::storage::read_level(dir, true).is_ok();
+        let can = level_data(dir, false).is_err() && level_data(dir, true).is_ok();
         Recover {
             panel: Panel::default(),
             size: (-1, -1),
@@ -1425,6 +1769,7 @@ impl Recover {
             message: Vec::new(),
             top: 0,
             can,
+            lock: Some(lock),
         }
     }
 
@@ -1432,7 +1777,7 @@ impl Recover {
     /// missing" or the read error.
     fn state(&self, gui: &Gui, old: bool, lang: &str) -> Option<Vec<StyledChar>> {
         let path = self.dir.join(if old { "level.dat_old" } else { "level.dat" });
-        let err = rc_sim::storage::read_level(&self.dir, old).err();
+        let err = level_data(&self.dir, old).err();
         let missing = !path.is_file();
         if old && missing {
             return None;
@@ -1500,8 +1845,12 @@ impl Recover {
         self.panel.keyboard = keyboard;
     }
 
-    fn input(&mut self, gui: &Gui, i: &In<'_>) -> Vec<Msg> {
+    fn input(&mut self, i: &In<'_>) -> Vec<Msg> {
         let (ev, escape) = feed(&mut self.panel, i);
+        self.answer(ev, escape)
+    }
+
+    fn answer(&mut self, ev: Vec<Event>, escape: bool) -> Vec<Msg> {
         let mut out = Vec::new();
         if escape {
             out.push(Msg::ToList);
@@ -1509,12 +1858,11 @@ impl Recover {
         for e in ev {
             match e {
                 Event::Press(R_BACK) => out.push(Msg::ToList),
-                Event::Press(R_BUGS) => crate::links::open_url(BUGS_URL),
+                Event::Press(R_BUGS) => out.push(Msg::AskLink(BUGS_URL)),
                 Event::Press(R_RESTORE) if self.can => {
-                    let _ = gui;
                     // Replaced by the copy then the restoration: the list is not shown again here.
                     out.push(Msg::Close);
-                    out.push(Msg::Job(Job::Backup(self.dir.clone(), After::Restore(self.dir.clone()))));
+                    out.push(Msg::Job(Job::Backup(self.dir.clone(), After::Restore(self.dir.clone(), self.lock.take()))));
                 }
                 _ => {}
             }
@@ -1598,6 +1946,8 @@ pub struct SelectWorld {
     row_texts: Vec<Option<RowText>>,
     /// Keep the row texts between frames (see [`row_text_cache_on`]).
     cache_row_texts: bool,
+    /// The rows changed since the narrator was told so.
+    rows_changed: bool,
 }
 
 impl SelectWorld {
@@ -1614,6 +1964,7 @@ impl SelectWorld {
             loaded: false,
             row_texts: Vec::new(),
             cache_row_texts: row_text_cache_on(),
+            rows_changed: false,
         };
         list.reload();
         list
@@ -1666,6 +2017,7 @@ impl SelectWorld {
     }
 
     fn refilter(&mut self) {
+        self.rows_changed = true;
         let f = self.filter.to_lowercase();
         self.shown = (0..self.worlds.len())
             .filter(|&i| {
@@ -1704,10 +2056,9 @@ impl SelectWorld {
         let x0 = (w - 308) / 2;
         let (y1, y2) = (h - 52, h - 28);
         let mut field = TextField::new(chars(&format!("§7§o{}", t(gui, "gui.selectWorld.search"))));
-        field.text = self.filter.chars().collect();
-        field.cursor = field.text.len();
-        field.anchor = field.cursor;
-        let search = Widget::new(SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, 21, 200, 20, Vec::new());
+        field.replace(self.filter.chars().collect(), usize::MAX);
+        let search = Widget::new(SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, 21, 200, 20, Vec::new())
+            .named(t(gui, "selectWorld.search"));
         let focus = self.panel.focus.and_then(|i| self.panel.widgets.get(i)).map(|wd| wd.id);
         let keyboard = self.panel.keyboard;
         self.panel = Panel::new(vec![
@@ -1743,7 +2094,7 @@ impl SelectWorld {
             }
             if let Some(p) = self.panel.get_mut(PLAY) {
                 p.msg = chars(&t(gui, "selectWorld.select"));
-                p.tooltip.clear();
+                p.set_tooltip(gui, "");
             }
             return;
         };
@@ -1760,7 +2111,7 @@ impl SelectWorld {
         set(&mut self.panel, EDIT, s.can_edit());
         set(&mut self.panel, RECREATE, s.can_edit());
         set(&mut self.panel, DELETE, true);
-        let file_fixing = s.requires_file_fixing() && !s.disabled();
+        let file_fixing = s.requires_file_fixing();
         for (id, key) in [
             (PLAY, "selectWorld.requiresFileFixingTooltip.play"),
             (EDIT, "selectWorld.requiresFileFixingTooltip.edit"),
@@ -1768,14 +2119,10 @@ impl SelectWorld {
         ] {
             if let Some(wd) = self.panel.get_mut(id) {
                 if file_fixing {
-                    let mut tip = t(gui, key);
-                    if id == PLAY {
-                        // Rustcraft does not move the files of such worlds yet.
-                        tip.push_str("\n(Rustcraft: upgrading worlds this old is not supported yet)");
-                    }
+                    let tip = t(gui, key);
                     wd.set_tooltip(gui, &tip);
                 } else {
-                    wd.tooltip.clear();
+                    wd.set_tooltip(gui, "");
                 }
             }
         }
@@ -1784,7 +2131,7 @@ impl SelectWorld {
         }
     }
 
-    /// Opening of the chosen world: recovery, copy offered (more recent version), otherwise play.
+    /// Opening of the chosen world.
     fn join(lang: &rc_text::Lang, s: &Summary) -> Vec<Msg> {
         if !s.can_play() {
             return Vec::new();
@@ -1792,18 +2139,7 @@ impl SelectWorld {
         if s.symlink {
             return vec![Msg::Push(symlink_notice(lang))];
         }
-        // The game checks the links of the whole folder when opening access to the world, before any
-        // reading (recovery, copy offered, settings, world pack).
-        if world_refused(&s.dir) {
-            return vec![Msg::Push(symlink_refused(lang))];
-        }
-        if s.corrupted {
-            return vec![Msg::Push(Scr::Recover(Box::new(Recover::new(&s.dir))))];
-        }
-        if s.downgrade() {
-            return vec![Msg::Push(Scr::Backup(Box::new(BackupConfirm::open_newer(lang, s))))];
-        }
-        vec![Msg::Open(s.dir.clone(), Stage::Experimental)]
+        open_read(lang, &s.dir)
     }
 
     fn input(&mut self, gui: &Gui, i: &In<'_>) -> Vec<Msg> {
@@ -1842,8 +2178,14 @@ impl SelectWorld {
                             let sel = self.selected().map(|w| w.dir.clone());
                             self.filter = v;
                             self.refilter();
+                            // The game keeps its search box while it filters: the field survives
+                            // the new layout (cursor, selection, scroll), the list alone changes.
+                            let field = self.panel.get_mut(SEARCH).map(|wd| std::mem::replace(&mut wd.kind, Kind::Button));
                             self.size = (-2, -2);
                             self.layout(gui);
+                            if let (Some(kind), Some(wd)) = (field, self.panel.get_mut(SEARCH)) {
+                                wd.kind = kind;
+                            }
                             if let Some(l) = &mut self.panel.list {
                                 l.selected = sel.and_then(|d| self.shown.iter().position(|&i| self.worlds[i].dir == d));
                                 l.set_scroll(l.scroll);
@@ -1905,8 +2247,11 @@ impl SelectWorld {
                             out.push(Msg::Push(symlink_notice(&gui.lang)));
                             continue;
                         }
-                        match crate::create_world::CreateWorld::recreate(data, &s.dir) {
-                            Ok(c) => out.push(Msg::Push(Scr::Create(Box::new(c)))),
+                        match crate::create_world::CreateWorld::recreate(&gui.lang, data, &s.dir) {
+                            Ok(mut c) => {
+                                out.append(&mut c.notices);
+                                out.push(Msg::Push(Scr::Create(Box::new(c))));
+                            }
                             Err(e) => {
                                 eprintln!("re-creation of {}: {e}", s.id);
                                 out.push(Msg::Push(recreate_error(&gui.lang)));
@@ -1926,7 +2271,7 @@ impl SelectWorld {
         background(gui, o);
         let w = gui.width as i32;
         widgets::centered(gui, q, &self.title, w / 2, 8, 0xffff_ffff);
-        let lang = o.s("lang").to_owned();
+        let lang = o.s("lang");
         let focused = self.panel.focus.is_none();
         let selected = self.panel.list.as_ref().and_then(|l| l.selected);
         let SelectWorld { panel, worlds, shown, slots, loaded, row_texts, cache_row_texts, .. } = self;
@@ -1951,12 +2296,12 @@ impl SelectWorld {
                     gui.fill(f(left), f(top), f(left + rw), f(top + rh), c);
                     gui.fill(f(left + 1), f(top + 1), f(left + rw - 1), f(top + rh - 1), 0xff00_0000);
                 }
-                let build = |i: usize| RowText::new(gui, &gui.lang, &lang, &worlds[i]);
+                let build = |i: usize| RowText::new(gui, &gui.lang, lang, &worlds[i]);
                 let fresh;
                 let text = match row_text_at(row_texts, shown, k).filter(|_| *cache_row_texts) {
                     Some((i, kept)) => kept.get_or_insert_with(|| build(i)),
                     None => {
-                        fresh = RowText::new(gui, &gui.lang, &lang, s);
+                        fresh = RowText::new(gui, &gui.lang, lang, s);
                         &fresh
                     }
                 };
@@ -2081,19 +2426,24 @@ fn draw_row_lines(gui: &mut Gui, q: &wgpu::Queue, text: &RowText, spot: &RowSpot
 /// The world's icon, its atlas slot rewritten when the world shown in that slot changes; the
 /// "unknown" icon otherwise.
 fn draw_row_icon(gui: &mut Gui, q: &wgpu::Queue, s: &Summary, slots: &mut [Option<PathBuf>], spot: &RowSpot) {
-    let mut icon = "tex/misc/unknown_server".to_owned();
+    let mut icon = "tex/misc/unknown_server";
     if let Some(rgba) = &s.icon {
         let slot = spot.rank % slots.len().max(1);
-        let name = format!("dyn/server_icon/{slot}");
-        if slots[slot].as_deref() != Some(s.dir.as_path()) && gui.write_sprite(q, &name, (64, 64), rgba) {
+        let name = ICON_SLOT_SPRITES.get(slot).map_or("", String::as_str);
+        if slots[slot].as_deref() != Some(s.dir.as_path()) && gui.write_sprite(q, name, (64, 64), rgba) {
             slots[slot] = Some(s.dir.clone());
         }
         if slots[slot].as_deref() == Some(s.dir.as_path()) {
             icon = name;
         }
     }
-    gui.sprite(&icon, spot.x as f32, spot.y as f32, 32.0, 32.0, 0xffff_ffff);
+    gui.sprite(icon, spot.x as f32, spot.y as f32, 32.0, 32.0, 0xffff_ffff);
 }
+
+/// Atlas sprites reserved for the world icons, by slot (named once, not per row and frame).
+static ICON_SLOT_SPRITES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+    (0..rc_assets::gui::SERVER_ICON_SLOTS).map(|slot| format!("dyn/server_icon/{slot}")).collect()
+});
 
 /// Hovered row: veil over the icon and the pictogram of what "Play" does there (highlighted under
 /// the mouse); the icon's tooltip when the mouse is on it.
@@ -2115,6 +2465,9 @@ fn draw_row_hover(gui: &mut Gui, s: &Summary, spot: &RowSpot) -> Tip {
     } else if s.locked {
         draw(gui, &["error"]);
         icon_tip = Some(wrapped_tooltip(gui, "selectWorld.locked"));
+    } else if s.before_anvil {
+        draw(gui, &["error"]);
+        icon_tip = Some(wrapped_tooltip(gui, "selectWorld.conversion.tooltip"));
     } else if !s.compatible() {
         draw(gui, &["error"]);
         icon_tip = Some(wrapped_tooltip(gui, "selectWorld.incompatible.tooltip"));
@@ -2129,8 +2482,11 @@ fn draw_row_hover(gui: &mut Gui, s: &Summary, spot: &RowSpot) -> Tip {
         if over {
             widgets::request_cursor(widgets::Cursor::Hand);
         }
-    } else if s.requires_file_fixing() {
+    } else if s.copy_offer().is_some() {
         draw(gui, &["marked_join"]);
+        if over {
+            widgets::request_cursor(widgets::Cursor::Hand);
+        }
     } else {
         draw(gui, &["join"]);
         if over {
@@ -2141,21 +2497,40 @@ fn draw_row_hover(gui: &mut Gui, s: &Summary, spot: &RowSpot) -> Tip {
 }
 
 #[cfg(test)]
+mod ecarts_am2_tests;
+#[cfg(test)]
+mod ecarts_am4_tests;
+#[cfg(test)]
+pub(crate) use ecarts_am4_tests::write_world;
+#[cfg(test)]
+mod ecarts_am5_tests;
+#[cfg(test)]
+mod ecarts_m31_tests;
+#[cfg(test)]
+#[path = "tests_ecarts_m29/world_list.rs"]
+mod tests_ecarts_m29;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// The background jobs' threads refused on this test's thread (see [`spawn`]).
+        pub(super) static REFUSE_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
 
     fn lang() -> rc_text::Lang {
         rc_text::Lang::default()
     }
 
-    fn solo() -> Solo {
+    pub(super) fn solo() -> Solo {
         Solo::empty(Arc::new(VersionData::default()))
     }
 
     /// Background work finished, then a tick.
-    fn settle(s: &mut Solo) -> Vec<Out> {
+    pub(super) fn settle(s: &mut Solo) -> Vec<Out> {
         while s.running.as_ref().is_some_and(|r| match r {
-            Running::Create(th, _) => !th.is_finished(),
+            Running::Create(th, ..) => !th.is_finished(),
             Running::Backup(th, ..) => !th.is_finished(),
             Running::Save(th) => !th.is_finished(),
             Running::Question(th, _) => !th.is_finished(),
@@ -2189,14 +2564,15 @@ mod tests {
             reading: None,
             loaded: true,
             cache_row_texts: true,
+            rows_changed: false,
         }
     }
 
-    fn list(worlds: Vec<Summary>) -> Scr {
+    pub(super) fn list(worlds: Vec<Summary>) -> Scr {
         Scr::List(Box::new(select_world(worlds)))
     }
 
-    fn summary(dir: &Path) -> Summary {
+    pub(super) fn summary(dir: &Path) -> Summary {
         Summary {
             dir: dir.to_owned(),
             id: "w".into(),
@@ -2209,6 +2585,8 @@ mod tests {
             version_name: None,
             series: "main".into(),
             data_version: 0,
+            played_version: 0,
+            before_anvil: false,
             locked: false,
             corrupted: false,
             icon: None,
@@ -2216,10 +2594,35 @@ mod tests {
         }
     }
 
-    fn tmp(name: &str) -> PathBuf {
+    pub(super) fn tmp(name: &str) -> PathBuf {
         let d = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-solo-{name}-{}", std::process::id())));
         std::fs::create_dir_all(&d).expect("folder");
         d
+    }
+
+    /// Generation settings of a world with the game's dimensions, and the overworld again as each of
+    /// `others`.
+    pub(super) fn write_settings(dir: &Path, others: &[&str]) {
+        let compound = |m: Vec<(&str, Nbt)>| Nbt::Compound(m.into_iter().map(|(k, v)| (k.to_owned(), v)).collect());
+        let s = |v: &str| Nbt::String(v.into());
+        let dimension = |ty: &str, settings: &str, source: Vec<(&str, Nbt)>| {
+            let generator =
+                compound(vec![("type", s("minecraft:noise")), ("settings", s(settings)), ("biome_source", compound(source))]);
+            compound(vec![("type", s(ty)), ("generator", generator)])
+        };
+        let multi = |preset: &str| vec![("type", s("minecraft:multi_noise")), ("preset", s(preset))];
+        let overworld = dimension("minecraft:overworld", "minecraft:overworld", multi("minecraft:overworld"));
+        let mut dimensions = vec![
+            ("minecraft:overworld", overworld.clone()),
+            ("minecraft:the_nether", dimension("minecraft:the_nether", "minecraft:nether", multi("minecraft:nether"))),
+            ("minecraft:the_end", dimension("minecraft:the_end", "minecraft:end", vec![("type", s("minecraft:the_end"))])),
+        ];
+        dimensions.extend(others.iter().map(|name| (*name, overworld.clone())));
+        let settings = compound(vec![("seed", Nbt::Long(1)), ("dimensions", compound(dimensions))]);
+        let file = dir.join("data").join("minecraft").join("world_gen_settings.dat");
+        std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+        let root = compound(vec![("data", settings)]);
+        std::fs::write(file, rc_sim::nbtio::gzip(&rc_sim::nbtio::encode_root(&root))).expect("settings");
     }
 
     /// The game's box of a lone message: text width plus 12 on each side, 33 high, centred, top at
@@ -2455,7 +2858,14 @@ mod tests {
                 ("LastPlayed".into(), Nbt::Long(last)),
                 ("GameType".into(), Nbt::Int(1)),
                 ("DataVersion".into(), Nbt::Int(version)),
-                ("Version".into(), Nbt::Compound(vec![("Name".into(), Nbt::String("26.3".into()))])),
+                ("version".into(), Nbt::Int(19133)),
+                (
+                    "Version".into(),
+                    Nbt::Compound(vec![
+                        ("Name".into(), Nbt::String("26.3".into())),
+                        ("Id".into(), Nbt::Int(version)),
+                    ]),
+                ),
             ]);
             let path = root.join("saves").join(dir);
             std::fs::create_dir_all(&path).expect("folder");
@@ -2648,16 +3058,20 @@ mod tests {
         assert!(s.stack.is_empty() && matches!(out.as_slice(), [Out::Back]), "title screen");
     }
 
-    /// Opening of a world with `resources.zip`: wait, pack requested; failure: confirmation
+    /// Opening of a world with `resourcepacks/resources.zip`: wait, pack requested; failure: confirmation
     /// "Continue" / "Cancel" (abandon: pack removed, list); success: continuation (disk space).
     #[test]
     fn world_pack_is_loaded_before_opening() {
         let dir = tmp("pack");
+        // Where the worlds from before 26.1 have it: the upgrade of a world moves it.
         std::fs::write(dir.join("resources.zip"), b"zip").expect("file");
+        let zip = dir.join("resourcepacks").join("resources.zip");
+        std::fs::create_dir(dir.join("resourcepacks")).expect("folder");
+        std::fs::write(&zip, b"zip").expect("file");
         let mut s = solo();
         s.stack.push(list(vec![summary(&dir)]));
         let out = s.apply(&lang(), vec![Msg::Open(dir.clone(), Stage::Pack)]);
-        assert!(matches!(out.as_slice(), [Out::WorldPack(p)] if *p == dir.join("resources.zip")));
+        assert!(matches!(out.as_slice(), [Out::WorldPack(p)] if *p == zip));
         assert!(matches!(s.stack.last(), Some(Scr::Message(_))));
         let m = s.world_pack_msgs(&lang(), false);
         assert!(matches!(s.stack.last(), Some(Scr::List(_))), "wait closed");
@@ -2674,13 +3088,14 @@ mod tests {
     #[test]
     fn plain_world_opens_and_direct_cancel_goes_to_title() {
         let dir = tmp("plain");
+        write_settings(&dir, &[]);
         let mut s = solo();
         s.stack.push(list(vec![summary(&dir)]));
         let out = s.apply(&lang(), vec![Msg::Open(dir.clone(), Stage::Experimental)]);
         assert!(out.is_empty(), "settings read in a thread");
         assert!(matches!(s.stack.last(), Some(Scr::Message(_))), "'Loading resources'");
         let out = settle(&mut s);
-        assert!(matches!(out.as_slice(), [Out::Open(d)] if *d == dir));
+        assert!(matches!(out.as_slice(), [Out::Open(d, Opening::Normal)] if *d == dir));
         assert!(matches!(s.stack.last(), Some(Scr::List(_))), "wait closed");
         let mut d = solo();
         d.direct = true;
@@ -2693,19 +3108,7 @@ mod tests {
     #[test]
     fn experimental_world_asks_for_a_backup() {
         let dir = tmp("exp");
-        let settings = Nbt::Compound(vec![(
-            "data".into(),
-            Nbt::Compound(vec![(
-                "dimensions".into(),
-                Nbt::Compound(vec![("mod:mine".into(), Nbt::Compound(Vec::new()))]),
-            )]),
-        )]);
-        std::fs::create_dir_all(dir.join("data").join("minecraft")).expect("folder");
-        std::fs::write(
-            dir.join("data/minecraft/world_gen_settings.dat"),
-            rc_sim::nbtio::gzip(&rc_sim::nbtio::encode_root(&settings)),
-        )
-        .expect("dat");
+        write_settings(&dir, &["mod:mine"]);
         let mut s = solo();
         s.stack.push(list(vec![summary(&dir)]));
         let out = s.apply(&lang(), vec![Msg::Open(dir.clone(), Stage::Experimental)]);
@@ -2757,11 +3160,11 @@ mod tests {
         for (version, upgrade) in [(now, false), (now - 1, false), (4899, false), (4898, true), (3700, true), (-1, true)] {
             w.data_version = version;
             assert_eq!(w.requires_file_fixing(), upgrade, "version {version}");
-            assert_eq!((w.can_play(), w.can_edit()), (!upgrade, !upgrade), "version {version}");
+            assert_eq!((w.can_play(), w.can_edit()), (true, !upgrade), "version {version}");
         }
     }
 
-    /// World with `resources.zip` one of whose inner links is refused: warning right at "Play"
+    /// World with a pack of its own, one of whose inner links is refused: warning right at "Play"
     /// ("Back" towards the title screen), with no copy offered or world pack requested; the old
     /// code loaded the pack then refused the world, pack left active.
     #[test]
@@ -2772,7 +3175,8 @@ mod tests {
         let outside = root.join("elsewhere");
         std::fs::create_dir_all(&world).expect("folder");
         std::fs::create_dir_all(&outside).expect("folder");
-        std::fs::write(world.join("resources.zip"), b"zip").expect("file");
+        std::fs::create_dir(world.join("resourcepacks")).expect("folder");
+        std::fs::write(world.join("resourcepacks").join("resources.zip"), b"zip").expect("file");
         std::fs::write(outside.join("note.txt"), b"x").expect("file");
         #[cfg(windows)]
         let made = std::os::windows::fs::symlink_file(outside.join("note.txt"), world.join("note.txt")).is_ok();
@@ -2793,10 +3197,132 @@ mod tests {
         let mut s = solo();
         s.stack.push(list(vec![summary(&world)]));
         let out = s.apply(&lang(), msgs);
-        assert!(out.iter().all(|o| !matches!(o, Out::WorldPack(_) | Out::Open(_))), "nothing loaded");
+        assert!(out.iter().all(|o| !matches!(o, Out::WorldPack(_) | Out::Open(..))), "nothing loaded");
         assert!(s.world_pack.is_none());
         let out = s.apply(&lang(), action_msgs(back.expect("back")));
         assert!(s.stack.is_empty() && matches!(out.as_slice(), [Out::Back]));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    pub(super) fn is_toast(o: &Out, key: &str) -> bool {
+        matches!(o, Out::Toast(b) if matches!(&b.0.content, rc_text::Content::Translate { key: k, .. } if k == key))
+    }
+
+    /// Unreadable `level.dat`, readable `level.dat_old`.
+    fn damaged_world(name: &str) -> PathBuf {
+        let dir = tmp(name);
+        std::fs::write(dir.join("level.dat"), b"not nbt").expect("level.dat");
+        let data = vec![("version".into(), Nbt::Int(19133)), ("LevelName".into(), Nbt::String("old".into()))];
+        let root = Nbt::Compound(vec![("Data".into(), Nbt::Compound(data))]);
+        std::fs::write(dir.join("level.dat_old"), rc_sim::nbtio::gzip(&rc_sim::nbtio::encode_root(&root)))
+            .expect("level.dat_old");
+        dir
+    }
+
+    /// A damaged world open elsewhere (its lock held): "Recover" is refused like the game's world
+    /// access, with the access failure notice and the title screen, its files untouched; the old
+    /// code opened the recovery, whose restoration then moved the files of the open world. Free,
+    /// the recovery holds the lock until the files are moved, and a restoration without it moves
+    /// nothing.
+    #[test]
+    fn recovery_needs_the_world_lock() {
+        use rc_sim::lock::SessionLock;
+        let dir = damaged_world("recover-lock");
+        let mut w = summary(&dir);
+        w.corrupted = true;
+        assert!(w.can_play());
+        let held = SessionLock::take(&dir).expect("lock");
+        let msgs = SelectWorld::join(&lang(), &w);
+        assert!(
+            matches!(msgs.as_slice(), [Msg::Out(o), Msg::Title] if is_toast(o, "selectWorld.access_failure")),
+            "world open elsewhere: refused"
+        );
+        let mut s = solo();
+        s.stack.push(list(vec![w.clone()]));
+        let out = s.apply(&lang(), msgs);
+        assert!(s.stack.is_empty() && out.iter().any(|o| matches!(o, Out::Back)), "title screen");
+        held.release();
+        let msgs = SelectWorld::join(&lang(), &w);
+        let [Msg::Push(Scr::Recover(r))] = msgs.as_slice() else { panic!("recovery expected") };
+        assert!(r.can && SessionLock::is_locked(&dir), "the recovery holds the lock");
+        drop(msgs);
+        assert!(!SessionLock::is_locked(&dir), "released when the recovery closes");
+        // Without the lock nothing moves; with it, `level.dat_old` takes the place of `level.dat`.
+        assert!(matches!(restore(&lang(), &dir, None), Scr::Alert(..)));
+        assert_eq!(std::fs::read(dir.join("level.dat")).expect("level.dat"), b"not nbt");
+        let lock = SessionLock::take(&dir).expect("lock");
+        assert!(matches!(restore(&lang(), &dir, Some(lock)), Scr::Ask(..)), "restored");
+        assert!(rc_sim::storage::read_level(&dir, false).is_ok() && !dir.join("level.dat_old").exists());
+        assert!(!SessionLock::is_locked(&dir), "released after the restoration");
+    }
+
+    /// A thread the system refuses ends the job instead of a waiting screen that nothing ends (the
+    /// old code kept "Preparing" / "Waiting for backup" with no job): the creation gives an alert
+    /// back to where it came from, its reserved folder removed; the copy fails like a failed copy
+    /// and its continuation follows.
+    #[test]
+    fn refused_threads_do_not_leave_a_waiting_screen() {
+        REFUSE_THREADS.set(true);
+        let root = tmp("refused-threads");
+        let dir = root.join("new world");
+        let mut s = solo();
+        s.stack.push(list(vec![summary(Path::new("w"))]));
+        let packs = crate::create_world::default_packs();
+        let job = Job::Create(dir.clone(), Box::new(demo_world_settings()), Box::new(packs));
+        let _ = s.apply(&lang(), vec![Msg::Job(job)]);
+        assert!(s.running.is_none(), "no creation running");
+        assert!(matches!(s.stack.last(), Some(Scr::Alert(_, ConfirmAction::Pop))), "creation: alert, back to the list");
+        assert!(!dir.exists(), "the folder reserved by the attempt is removed");
+        s.stack.pop();
+        let world = damaged_world("refused-threads-copy");
+        let lock = rc_sim::lock::SessionLock::take(&world).expect("lock");
+        let out = s.apply(&lang(), vec![Msg::Job(Job::Backup(world.clone(), After::Restore(world.clone(), Some(lock))))]);
+        assert!(s.running.is_none(), "no copy running");
+        assert!(out.iter().any(|o| is_toast(o, "selectWorld.edit.backupFailed")), "failed copy notice");
+        assert!(matches!(s.stack.last(), Some(Scr::Ask(..))), "the restoration followed");
+        assert!(rc_sim::storage::read_level(&world, false).is_ok());
+        REFUSE_THREADS.set(false);
+    }
+
+    /// A failed creation removes the folder it created, never a folder that was already there
+    /// (the old code erased it whole: a world that appeared since its name was chosen, or a demo
+    /// folder left without its `level.dat`). Here the creation fails at once: no game jar.
+    #[test]
+    fn failed_creation_keeps_a_folder_it_did_not_create() {
+        let root = tmp("creation-folder");
+        let existing = root.join("existing");
+        std::fs::create_dir_all(existing.join("region")).expect("folder");
+        std::fs::write(existing.join("region/r.0.0.mca"), b"chunks").expect("file");
+        for (dir, kept) in [(existing.clone(), true), (root.join("fresh"), false)] {
+            let mut s = solo();
+            s.stack.push(list(vec![summary(Path::new("w"))]));
+            let packs = crate::create_world::default_packs();
+            let job = Job::Create(dir.clone(), Box::new(demo_world_settings()), Box::new(packs));
+            let _ = s.apply(&lang(), vec![Msg::Job(job)]);
+            let _ = settle(&mut s);
+            assert!(matches!(s.stack.last(), Some(Scr::Alert(..))), "creation failed");
+            assert_eq!(dir.exists(), kept, "{}", dir.display());
+        }
+        assert_eq!(std::fs::read(existing.join("region/r.0.0.mca")).expect("kept"), b"chunks");
+    }
+
+    /// Typing in the middle of the search keeps the cursor where it is, like the game's box that
+    /// stays while the list is filtered: "abc", cursor after "a", then "X" and "Y" give "aXYbc" (the
+    /// field rebuilt by each filtering put the cursor at the end: "aXbcY"). Without a GPU: skipped.
+    #[test]
+    fn search_keeps_its_cursor_while_filtering() {
+        use crate::gui::tests_opt;
+        let Some(e) = tests_opt::env() else { return };
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        gui.begin(tests_opt::W, tests_opt::H);
+        let mut l = select_world(vec![summary(Path::new("w"))]);
+        l.layout(&gui);
+        let _ = l.input(&gui, &In::Typed("abc"));
+        let left = In::Key(KeyCode::ArrowLeft, ModifiersState::empty());
+        let _ = l.input(&gui, &left);
+        let _ = l.input(&gui, &left);
+        let _ = l.input(&gui, &In::Typed("X"));
+        let _ = l.input(&gui, &In::Typed("Y"));
+        assert_eq!(l.filter, "aXYbc");
     }
 }

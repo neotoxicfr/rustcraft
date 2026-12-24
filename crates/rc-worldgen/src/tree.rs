@@ -4,7 +4,9 @@
 use crate::Error;
 use crate::decor::Ctx;
 use crate::decor_blocks::{Blocks, Dir, State};
-use crate::decor_pred::{Blockset, IntP, ParseCtx, Provider, get_f32, get_i32, opt_bool, opt_f32, opt_i32};
+use crate::decor_pred::{
+    Blockset, IntP, ParseCtx, Provider, chance, i32_in, opt_i32, within,
+};
 use crate::decor_region::{BeData, Hm, Region, add, add_n};
 use crate::decor_rng::DecoRng;
 use crate::feature::Registry;
@@ -28,6 +30,13 @@ pub struct Scratch {
     pub ore_data: Vec<f64>,
     pub ore_tested: Vec<u64>,
     pub attach: Vec<Attachment>,
+    /// Limb ends of the large oak (position, base height).
+    coords: Vec<([i32; 3], i32)>,
+    /// Mangrove roots: the whole list, and the one of the direction being simulated.
+    root_all: Vec<[i32; 3]>,
+    root_dir: Vec<[i32; 3]>,
+    /// Beehive candidate positions.
+    hive_cand: Vec<[i32; 3]>,
     /// Reused list copies (`RUSTCRAFT_OPT_TREE_TAKE`).
     pool: Vec<Vec<[i32; 3]>>,
     black: hashbrown::HashSet<[i32; 3]>,
@@ -176,49 +185,76 @@ fn provider(j: &Json, k: &str, c: &mut ParseCtx) -> Result<Provider, Error> {
     Provider::parse(j.get(k).ok_or_else(|| bad(k.to_owned()))?, c)
 }
 
+/// The list of attachment directions; an empty list is refused (the decorators draw an index in it).
 fn dirs(j: &Json) -> Result<Vec<Dir>, Error> {
-    j.as_array()
+    let v: Vec<Dir> = j
+        .as_array()
         .ok_or_else(|| bad("directions"))?
         .iter()
         .map(|d| d.as_str().and_then(Dir::from_name).ok_or_else(|| bad("direction")))
-        .collect()
+        .collect::<Result<_, _>>()?;
+    if v.is_empty() {
+        return Err(bad("empty directions"));
+    }
+    Ok(v)
+}
+
+/// Layer count or size of `minimum_size`, optional.
+fn size_field(j: &Json, k: &str, d: i32, max: i32) -> Result<i32, Error> {
+    within(k, opt_i32(j, k, d), 0..=max)
 }
 
 fn parse_decorator(j: &Json, c: &mut ParseCtx) -> Result<TreeDecorator, Error> {
     Ok(match ty(j)? {
         "trunk_vine" => TreeDecorator::TrunkVine,
-        "leave_vine" => TreeDecorator::LeaveVine(get_f32(j, "probability")?),
-        "cocoa" => TreeDecorator::Cocoa(get_f32(j, "probability")?),
-        "beehive" => TreeDecorator::Beehive(get_f32(j, "probability")?),
+        "leave_vine" => TreeDecorator::LeaveVine(chance(j, "probability")?),
+        "cocoa" => TreeDecorator::Cocoa(chance(j, "probability")?),
+        "beehive" => TreeDecorator::Beehive(chance(j, "probability")?),
         "alter_ground" => TreeDecorator::AlterGround(provider(j, "provider", c)?),
         "attached_to_leaves" => TreeDecorator::AttachedToLeaves {
-            prob: get_f32(j, "probability")?,
-            ex_xz: get_i32(j, "exclusion_radius_xz")?,
-            ex_y: get_i32(j, "exclusion_radius_y")?,
+            prob: chance(j, "probability")?,
+            ex_xz: i32_in(j, "exclusion_radius_xz", 0, 16)?,
+            ex_y: i32_in(j, "exclusion_radius_y", 0, 16)?,
             provider: provider(j, "block_provider", c)?,
-            required: get_i32(j, "required_empty_blocks")?,
+            required: i32_in(j, "required_empty_blocks", 1, 16)?,
             dirs: dirs(j.get("directions").ok_or_else(|| bad("directions"))?)?,
         },
         "attached_to_logs" => TreeDecorator::AttachedToLogs {
-            prob: get_f32(j, "probability")?,
+            prob: chance(j, "probability")?,
             provider: provider(j, "block_provider", c)?,
             dirs: dirs(j.get("directions").ok_or_else(|| bad("directions"))?)?,
         },
         "place_on_ground" => TreeDecorator::PlaceOnGround {
-            tries: opt_i32(j, "tries", 128),
-            radius: opt_i32(j, "radius", 2),
-            height: opt_i32(j, "height", 1),
+            tries: within("tries", opt_i32(j, "tries", 128), 1..=i32::MAX)?,
+            radius: within("radius", opt_i32(j, "radius", 2), 0..=i32::MAX)?,
+            height: within("height", opt_i32(j, "height", 1), 0..=i32::MAX)?,
             provider: provider(j, "block_state_provider", c)?,
         },
         "pale_moss" => TreeDecorator::PaleMoss {
-            leaves: get_f32(j, "leaves_probability")?,
-            trunk: get_f32(j, "trunk_probability")?,
-            ground: get_f32(j, "ground_probability")?,
+            leaves: chance(j, "leaves_probability")?,
+            trunk: chance(j, "trunk_probability")?,
+            ground: chance(j, "ground_probability")?,
         },
-        "creaking_heart" => TreeDecorator::CreakingHeart(get_f32(j, "probability")?),
-        "shelf_mushroom" => TreeDecorator::ShelfMushroom(get_f32(j, "probability")?),
+        "creaking_heart" => TreeDecorator::CreakingHeart(chance(j, "probability")?),
+        "shelf_mushroom" => TreeDecorator::ShelfMushroom(chance(j, "probability")?),
         t => return Err(bad(format!("decorator {t}"))),
     })
+}
+
+/// `base_height` (0..=32), `height_rand_a` and `height_rand_b` (0..=24): outside, the height draw
+/// would take a bound below 1.
+fn trunk_heights(tp: &Json) -> Result<(i32, i32, i32), Error> {
+    Ok((i32_in(tp, "base_height", 0, 32)?, i32_in(tp, "height_rand_a", 0, 24)?, i32_in(tp, "height_rand_b", 0, 24)?))
+}
+
+/// Start range of the cherry branches: two distinct values are needed, the two branches draw their
+/// starts apart, at most 16 blocks below the top.
+fn cherry_start(s: &Json) -> Result<(i32, i32), Error> {
+    let start = (i32_in(s, "min_inclusive", -16, 0)?, i32_in(s, "max_inclusive", -16, 0)?);
+    if start.1 <= start.0 {
+        return Err(bad("branch_start_offset_from_top needs max_inclusive > min_inclusive"));
+    }
+    Ok(start)
 }
 
 pub fn parse_tree(j: &Json, c: &mut ParseCtx, _reg: &mut Registry) -> Result<Tree, Error> {
@@ -231,68 +267,69 @@ pub fn parse_tree(j: &Json, c: &mut ParseCtx, _reg: &mut Registry) -> Result<Tre
         "dark_oak_trunk_placer" => TrunkKind::DarkOak,
         "fancy_trunk_placer" => TrunkKind::Fancy,
         "bending_trunk_placer" => {
-            TrunkKind::Bending { min_leaves: opt_i32(tp, "min_height_for_leaves", 1), bend: int(tp, "bend_length")? }
+            let min_leaves = within("min_height_for_leaves", opt_i32(tp, "min_height_for_leaves", 1), 1..=i32::MAX)?;
+            TrunkKind::Bending { min_leaves, bend: IntP::field(tp, "bend_length", 1, 64)? }
         }
         "upwards_branching_trunk_placer" => TrunkKind::Upwards {
-            steps: int(tp, "extra_branch_steps")?,
-            prob: get_f32(tp, "place_branch_per_log_probability")?,
-            len: int(tp, "extra_branch_length")?,
+            steps: IntP::field(tp, "extra_branch_steps", 1, i32::MAX)?,
+            prob: chance(tp, "place_branch_per_log_probability")?,
+            len: IntP::field(tp, "extra_branch_length", 0, i32::MAX)?,
             through: Blockset::parse(tp.get("can_grow_through").ok_or_else(|| bad("can_grow_through"))?, c.b)?,
         },
         "cherry_trunk_placer" => {
             let s = tp.get("branch_start_offset_from_top").ok_or_else(|| bad("branch_start_offset_from_top"))?;
+            let start = cherry_start(s)?;
             TrunkKind::Cherry {
-                count: int(tp, "branch_count")?,
-                hlen: int(tp, "branch_horizontal_length")?,
-                start: (get_i32(s, "min_inclusive")?, get_i32(s, "max_inclusive")?),
-                end: int(tp, "branch_end_offset_from_top")?,
+                count: IntP::field(tp, "branch_count", 1, 3)?,
+                hlen: IntP::field(tp, "branch_horizontal_length", 2, 16)?,
+                start,
+                end: IntP::field(tp, "branch_end_offset_from_top", -16, 16)?,
             }
         }
         "poplar_trunk_placer" => {
-            TrunkKind::Poplar { above: int(tp, "trunk_height_above_branches")?, amount: int(tp, "branch_amount")? }
+            TrunkKind::Poplar { above: IntP::field(tp, "trunk_height_above_branches", 0, 8)?, amount: IntP::field(tp, "branch_amount", 1, 4)? }
         }
         t => return Err(bad(format!("trunk placer {t}"))),
     };
-    let trunk = Trunk {
-        kind,
-        base: get_i32(tp, "base_height")?,
-        a: get_i32(tp, "height_rand_a")?,
-        b: get_i32(tp, "height_rand_b")?,
-    };
+    let (base, a, b) = trunk_heights(tp)?;
+    let trunk = Trunk { kind, base, a, b };
     let fp = j.get("foliage_placer").ok_or_else(|| bad("foliage_placer"))?;
     let fkind = match ty(fp)? {
-        "blob_foliage_placer" => FoliageKind::Blob(get_i32(fp, "height")?),
-        "bush_foliage_placer" => FoliageKind::Bush(get_i32(fp, "height")?),
-        "fancy_foliage_placer" => FoliageKind::Fancy(get_i32(fp, "height")?),
-        "spruce_foliage_placer" => FoliageKind::Spruce(int(fp, "trunk_height")?),
-        "pine_foliage_placer" => FoliageKind::Pine(int(fp, "height")?),
-        "mega_pine_foliage_placer" => FoliageKind::MegaPine(int(fp, "crown_height")?),
-        "jungle_foliage_placer" => FoliageKind::Jungle(get_i32(fp, "height")?),
+        "blob_foliage_placer" => FoliageKind::Blob(i32_in(fp, "height", 0, 16)?),
+        "bush_foliage_placer" => FoliageKind::Bush(i32_in(fp, "height", 0, 16)?),
+        "fancy_foliage_placer" => FoliageKind::Fancy(i32_in(fp, "height", 0, 16)?),
+        "spruce_foliage_placer" => FoliageKind::Spruce(IntP::field(fp, "trunk_height", 0, 24)?),
+        "pine_foliage_placer" => FoliageKind::Pine(IntP::field(fp, "height", 0, 24)?),
+        "mega_pine_foliage_placer" => FoliageKind::MegaPine(IntP::field(fp, "crown_height", 0, 24)?),
+        "jungle_foliage_placer" => FoliageKind::Jungle(i32_in(fp, "height", 0, 16)?),
         "acacia_foliage_placer" => FoliageKind::Acacia,
         "dark_oak_foliage_placer" => FoliageKind::DarkOak,
         "cherry_foliage_placer" => FoliageKind::Cherry {
-            height: int(fp, "height")?,
-            wide_hole: get_f32(fp, "wide_bottom_layer_hole_chance")?,
-            corner_hole: get_f32(fp, "corner_hole_chance")?,
-            hanging: get_f32(fp, "hanging_leaves_chance")?,
-            hanging_ext: get_f32(fp, "hanging_leaves_extension_chance")?,
+            height: IntP::field(fp, "height", 4, 16)?,
+            wide_hole: chance(fp, "wide_bottom_layer_hole_chance")?,
+            corner_hole: chance(fp, "corner_hole_chance")?,
+            hanging: chance(fp, "hanging_leaves_chance")?,
+            hanging_ext: chance(fp, "hanging_leaves_extension_chance")?,
         },
         "random_spread_foliage_placer" => FoliageKind::RandomSpread {
-            height: int(fp, "foliage_height")?,
-            attempts: get_i32(fp, "leaf_placement_attempts")?,
+            height: IntP::field(fp, "foliage_height", 1, 512)?,
+            attempts: i32_in(fp, "leaf_placement_attempts", 0, 256)?,
         },
         "poplar_foliage_placer" => {
-            FoliageKind::Poplar { height: int(fp, "height")?, side_hole: get_f32(fp, "side_hole_chance")? }
+            FoliageKind::Poplar { height: IntP::field(fp, "height", 5, 16)?, side_hole: chance(fp, "side_hole_chance")? }
         }
         t => return Err(bad(format!("foliage placer {t}"))),
     };
-    let foliage = Foliage { kind: fkind, radius: int(fp, "radius")?, offset: int(fp, "offset")? };
+    let foliage = Foliage { kind: fkind, radius: IntP::field(fp, "radius", 0, 16)?, offset: IntP::field(fp, "offset", 0, 16)? };
     let roots = match j.get("root_placer") {
         None => None,
         Some(rp) => {
+            if ty(rp)? != "mangrove_root_placer" {
+                return Err(bad("root placer"));
+            }
             let m = rp.get("mangrove_root_placement").ok_or_else(|| bad("mangrove_root_placement"))?;
             let above = match rp.get("above_root_placement") {
-                Some(a) => Some((provider(a, "above_root_provider", c)?, get_f32(a, "above_root_placement_chance")?)),
+                Some(a) => Some((provider(a, "above_root_provider", c)?, chance(a, "above_root_placement_chance")?)),
                 None => None,
             };
             Some(MangroveRoots {
@@ -305,28 +342,32 @@ pub fn parse_tree(j: &Json, c: &mut ParseCtx, _reg: &mut Registry) -> Result<Tre
                 )?,
                 muddy_in: Blockset::parse(m.get("muddy_roots_in").ok_or_else(|| bad("muddy_roots_in"))?, c.b)?,
                 muddy_provider: provider(m, "muddy_roots_provider", c)?,
-                max_width: get_i32(m, "max_root_width")?,
-                max_length: get_i32(m, "max_root_length")?,
-                skew: get_f32(m, "random_skew_chance")?,
+                max_width: i32_in(m, "max_root_width", 1, 12)?,
+                max_length: i32_in(m, "max_root_length", 1, 64)?,
+                skew: chance(m, "random_skew_chance")?,
             })
         }
     };
     let ms = j.get("minimum_size").ok_or_else(|| bad("minimum_size"))?;
-    let three = ty(ms)? == "three_layers_feature_size";
-    let size = if three {
-        (
-            opt_i32(ms, "limit", 1),
-            opt_i32(ms, "lower_size", 0),
-            opt_i32(ms, "middle_size", 1),
-            opt_i32(ms, "upper_size", 1),
-            opt_i32(ms, "upper_limit", 1),
+    let (lower, upper) = (size_field(ms, "lower_size", 0, 16)?, size_field(ms, "upper_size", 1, 16)?);
+    let size = match ty(ms)? {
+        "three_layers_feature_size" => (
+            size_field(ms, "limit", 1, 80)?,
+            lower,
+            size_field(ms, "middle_size", 1, 16)?,
+            upper,
+            size_field(ms, "upper_limit", 1, 80)?,
             true,
-        )
-    } else {
-        (opt_i32(ms, "limit", 1), opt_i32(ms, "lower_size", 0), 0, opt_i32(ms, "upper_size", 1), 0, false)
+        ),
+        "two_layers_feature_size" => (size_field(ms, "limit", 1, 81)?, lower, 0, upper, 0, false),
+        t => return Err(bad(format!("feature size {t}"))),
+    };
+    let min_clipped = match ms.get("min_clipped_height") {
+        Some(_) => Some(i32_in(ms, "min_clipped_height", 0, 80)?),
+        None => None,
     };
     let mut decorators = Vec::new();
-    for d in j.get("decorators").and_then(Json::as_array).unwrap_or(&[]) {
+    for d in j.get("decorators").and_then(Json::as_array).ok_or_else(|| bad("decorators"))? {
         decorators.push(parse_decorator(d, c)?);
     }
     Ok(Tree {
@@ -336,20 +377,22 @@ pub fn parse_tree(j: &Json, c: &mut ParseCtx, _reg: &mut Registry) -> Result<Tre
         foliage,
         roots,
         size,
-        min_clipped: ms.get("min_clipped_height").and_then(Json::as_i32),
+        min_clipped,
         decorators,
-        ignore_vines: opt_bool(j, "ignore_vines", false),
+        // The one field the game forgives: written wrong, it is false.
+        ignore_vines: j.get("ignore_vines").and_then(Json::as_bool).unwrap_or(false),
         below_trunk: provider(j, "below_trunk_provider", c)?,
     })
 }
 
 pub fn parse_fallen(j: &Json, c: &mut ParseCtx) -> Result<FallenTree, Error> {
     let list = |k: &str, c: &mut ParseCtx| -> Result<Vec<TreeDecorator>, Error> {
-        j.get(k).and_then(Json::as_array).unwrap_or(&[]).iter().map(|d| parse_decorator(d, c)).collect()
+        let written = j.get(k).and_then(Json::as_array).ok_or_else(|| bad(k.to_owned()))?;
+        written.iter().map(|d| parse_decorator(d, c)).collect()
     };
     Ok(FallenTree {
         trunk_provider: provider(j, "trunk_provider", c)?,
-        log_length: int(j, "log_length")?,
+        log_length: IntP::field(j, "log_length", 0, 16)?,
         stump_decorators: list("stump_decorators", c)?,
         log_decorators: list("log_decorators", c)?,
     })
@@ -797,8 +840,7 @@ fn place_trunk(cx: &mut Ctx, pl: &Placer, rng: &mut DecoRng, h: i32, o: [i32; 3]
                 let dirs = shuffled_dirs(rng);
                 if hb - 1 == y {
                     let n = amount.sample(rng);
-                    let horiz: Vec<Dir> = dirs.iter().copied().filter(|d| d.is_horizontal()).collect();
-                    for &d in horiz.iter().take(n as usize) {
+                    for d in dirs.iter().copied().filter(|d| d.is_horizontal()).take(n as usize) {
                         pl.log(cx, rng, add(above(o, y), d), Some(d.axis()));
                     }
                 }
@@ -851,8 +893,10 @@ fn fancy_trunk(cx: &mut Ctx, pl: &Placer, rng: &mut DecoRng, tree_h: i32, o: [i3
     let clusters = 1.min((1.382 + (f64::from(height) / 13.0).powf(2.0)).floor() as i32);
     let trunk_top = o[1] + trunk_h;
     let mut rel_y = height - 5;
-    // (pos, base)
-    let mut coords: Vec<([i32; 3], i32)> = vec![(above(o, rel_y), trunk_top)];
+    // (pos, base), in a buffer reused from one tree to the next.
+    let mut coords = std::mem::take(&mut cx.tree.coords);
+    coords.clear();
+    coords.push((above(o, rel_y), trunk_top));
     while rel_y >= 0 {
         let shape = tree_shape(height, rel_y);
         if shape >= 0.0 {
@@ -889,6 +933,7 @@ fn fancy_trunk(cx: &mut Ctx, pl: &Placer, rng: &mut DecoRng, tree_h: i32, o: [i3
             att.push(Attachment { pos, radius_offset: 0, double: false });
         }
     }
+    cx.tree.coords = coords;
 }
 
 fn tree_shape(height: i32, y: i32) -> f32 {
@@ -1283,18 +1328,25 @@ fn place_mangrove_roots(cx: &mut Ctx, rp: &MangroveRoots, rng: &mut DecoRng, ori
         }
         y += 1;
     }
-    let mut list = vec![above(t, -1)];
+    let mut list = std::mem::take(&mut cx.tree.root_all);
+    let mut l = std::mem::take(&mut cx.tree.root_dir);
+    list.clear();
+    list.push(above(t, -1));
     for d in Dir::NESW {
         let p = add(t, d);
-        let mut l = Vec::new();
+        // Cleared for each direction: its length bounds the branch.
+        l.clear();
         if !simulate_roots(cx.r, rp, rng, p, d, t, &mut l, 0) {
+            cx.tree.root_all = list;
+            cx.tree.root_dir = l;
             return false;
         }
         list.extend_from_slice(&l);
         list.push(add(t, d));
     }
+    cx.tree.root_dir = l;
     let b = cx.r.b;
-    for p in list {
+    for &p in &list {
         let cur = cx.r.get_p(p);
         if rp.muddy_in.contains(b.block(cur)) {
             let s = rp.muddy_provider.get(cx.r, rng, p);
@@ -1317,6 +1369,7 @@ fn place_mangrove_roots(cx: &mut Ctx, rp: &MangroveRoots, rng: &mut DecoRng, ori
             }
         }
     }
+    cx.tree.root_all = list;
     true
 }
 
@@ -1442,10 +1495,10 @@ fn run_decorator(cx: &mut Ctx, d: &TreeDecorator, rng: &mut DecoRng) {
             if rng.next_float() >= *prob {
                 return;
             }
-            let logs = copy_list(&mut cx.tree, logs_of);
-            if logs.is_empty() {
+            if cx.tree.logs.is_empty() {
                 return;
             }
+            let logs = copy_list(&mut cx.tree, logs_of);
             let ty = logs[0][1];
             for p in logs.iter().filter(|p| p[1] - ty <= 2) {
                 for d in Dir::NESW {
@@ -1465,31 +1518,32 @@ fn run_decorator(cx: &mut Ctx, d: &TreeDecorator, rng: &mut DecoRng) {
             recycle(&mut cx.tree, logs);
         }
         TreeDecorator::Beehive(prob) => {
-            let logs = copy_list(&mut cx.tree, logs_of);
-            if logs.is_empty() {
+            // The logs are only read to list the candidates: no copy.
+            if cx.tree.logs.is_empty() || rng.next_float() >= *prob {
                 return;
             }
-            if rng.next_float() >= *prob {
-                return;
-            }
+            let logs = &cx.tree.logs;
             let leaves = &cx.tree.leaves;
             let hive_y = if !leaves.is_empty() {
                 (leaves[0][1] - 1).max(logs[0][1] + 1)
             } else {
                 (logs[0][1] + 1 + rng.next_int_bounded(3)).min(logs[logs.len() - 1][1])
             };
-            let mut cand: Vec<[i32; 3]> = Vec::new();
+            let mut cand = std::mem::take(&mut cx.tree.hive_cand);
+            cand.clear();
             for p in logs.iter().filter(|p| p[1] == hive_y) {
                 for d in [Dir::East, Dir::South, Dir::West] {
                     cand.push(add(*p, d));
                 }
             }
             if cand.is_empty() {
+                cx.tree.hive_cand = cand;
                 return;
             }
             rng.shuffle(&mut cand);
             let found =
                 cand.iter().copied().find(|q| b.is_air(cx.r.get_p(*q)) && b.is_air(cx.r.get_p(add(*q, Dir::South))));
+            cx.tree.hive_cand = cand;
             if let Some(q) = found {
                 let s = b.with_dir(b.default_state(b.k.bee_nest), b.p.facing, Dir::South);
                 set_decoration(cx, q, s);
@@ -1499,7 +1553,6 @@ fn run_decorator(cx: &mut Ctx, d: &TreeDecorator, rng: &mut DecoRng) {
                     cx.r.note_block_entity(q, BeData::Bees(ticks));
                 }
             }
-            recycle(&mut cx.tree, logs);
         }
         TreeDecorator::AlterGround(prov) => {
             let mut low = std::mem::take(&mut cx.tree.tmp);
@@ -1605,6 +1658,7 @@ fn run_decorator(cx: &mut Ctx, d: &TreeDecorator, rng: &mut DecoRng) {
             let mut logs = copy_list(&mut cx.tree, logs_of);
             rng.shuffle(&mut logs);
             if logs.is_empty() {
+                recycle(&mut cx.tree, logs);
                 return;
             }
             let mut origin = logs[0];
@@ -1639,11 +1693,10 @@ fn run_decorator(cx: &mut Ctx, d: &TreeDecorator, rng: &mut DecoRng) {
             recycle(&mut cx.tree, lv);
         }
         TreeDecorator::CreakingHeart(prob) => {
-            let logs = copy_list(&mut cx.tree, logs_of);
-            if logs.is_empty() || rng.next_float() >= *prob {
+            if cx.tree.logs.is_empty() || rng.next_float() >= *prob {
                 return;
             }
-            let mut list = logs;
+            let mut list = copy_list(&mut cx.tree, logs_of);
             rng.shuffle(&mut list);
             let logs_tag = b.rules.logs;
             let found =
@@ -1660,10 +1713,10 @@ fn run_decorator(cx: &mut Ctx, d: &TreeDecorator, rng: &mut DecoRng) {
             if rng.next_float() >= *prob {
                 return;
             }
-            let logs = copy_list(&mut cx.tree, logs_of);
-            if logs.is_empty() {
+            if cx.tree.logs.is_empty() {
                 return;
             }
+            let logs = copy_list(&mut cx.tree, logs_of);
             shelf_mushrooms(cx, rng, &logs);
             recycle(&mut cx.tree, logs);
         }
@@ -1972,22 +2025,24 @@ pub fn place_fallen(cx: &mut Ctx, t: &FallenTree, rng: &mut DecoRng, origin: [i3
         }
     }
     if ok {
-        let mut placed = Vec::new();
+        // The positions are only collected for the decorators, in the (cleared) reused set.
+        let decorated = !t.log_decorators.is_empty();
+        if decorated {
+            cx.tree.trunks.clear();
+        }
         for i in 0..len {
             let p = add_n(start, dir, i);
             let s = t.trunk_provider.get(cx.r, rng, p);
             let s = b.with_axis(s, b.p.axis, dir.axis());
             cx.r.set_p(p, s, 3);
             cx.r.mark_above(p);
-            placed.push(p);
-        }
-        if !t.log_decorators.is_empty() {
-            let mut set = JSet::default();
-            for p in &placed {
-                set.insert(*p);
+            if decorated {
+                cx.tree.trunks.insert(p);
             }
+        }
+        if decorated {
             let s = &mut cx.tree;
-            set.sorted_by_y(&mut s.logs);
+            s.trunks.sorted_by_y(&mut s.logs);
             s.leaves.clear();
             s.root_list.clear();
             for d in &t.log_decorators {
@@ -2008,7 +2063,38 @@ fn run_fallen_decorator(cx: &mut Ctx, d: &TreeDecorator, rng: &mut DecoRng) {
     run_decorator(cx, d, rng);
 }
 
-#[allow(dead_code)]
-fn unused(_: f32) -> f32 {
-    opt_f32(&Json::Null, "", 0.0)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn json(t: &str) -> Json {
+        crate::json::parse(t).expect("json")
+    }
+
+    #[test]
+    fn empty_directions_are_refused_at_load() {
+        assert!(dirs(&json("[]")).is_err());
+        assert_eq!(dirs(&json(r#"["up","north"]"#)).expect("two directions").len(), 2);
+        assert!(dirs(&json(r#"["sideways"]"#)).is_err());
+    }
+
+    #[test]
+    fn trunk_heights_stay_in_the_ranges_of_the_height_draw() {
+        let ok = |t: &str| trunk_heights(&json(t)).is_ok();
+        assert!(ok(r#"{"base_height":5,"height_rand_a":0,"height_rand_b":0}"#));
+        assert!(ok(r#"{"base_height":32,"height_rand_a":24,"height_rand_b":24}"#));
+        assert!(!ok(r#"{"base_height":5,"height_rand_a":-1,"height_rand_b":0}"#));
+        assert!(!ok(r#"{"base_height":5,"height_rand_a":0,"height_rand_b":-1}"#));
+        assert!(!ok(r#"{"base_height":33,"height_rand_a":0,"height_rand_b":0}"#));
+        assert!(!ok(r#"{"base_height":-1,"height_rand_a":0,"height_rand_b":0}"#));
+        assert!(!ok(r#"{"base_height":5,"height_rand_a":25,"height_rand_b":0}"#));
+    }
+
+    #[test]
+    fn cherry_start_needs_two_distinct_values() {
+        let start = |t: &str| cherry_start(&json(t));
+        assert_eq!(start(r#"{"min_inclusive":-3,"max_inclusive":-2}"#).expect("valid"), (-3, -2));
+        assert!(start(r#"{"min_inclusive":-2,"max_inclusive":-2}"#).is_err());
+        assert!(start(r#"{"min_inclusive":-1,"max_inclusive":-2}"#).is_err());
+    }
 }

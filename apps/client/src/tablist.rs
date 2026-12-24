@@ -57,6 +57,8 @@ pub struct TabList {
     /// Content written into each `dyn/tab_face/<i>` slot: player, hat, flipped,
     /// generation of its skin.
     slots: Vec<Option<(u128, bool, bool, u32)>>,
+    /// Interface whose atlas the slots were written in.
+    slots_interface: Option<usize>,
     generation: u32,
     shown: bool,
     /// Rows of the last frame, kept while their inputs do not change.
@@ -157,12 +159,32 @@ fn chars(c: &Component, lang: &Lang) -> Vec<StyledChar> {
     rc_text::styled_chars(&rc_text::flatten(c, lang))
 }
 
+/// Text of hearts that have no room as sprites: the long form ("10.0 hp" in English) and the
+/// bare number, with their widths.
+struct HpText {
+    long: (Vec<StyledChar>, i32),
+    short: (Vec<StyledChar>, i32),
+}
+
+impl HpText {
+    fn of(gui: &Gui, v: i32) -> HpText {
+        let hp = format!("{:?}", v as f32 / 2.0);
+        let long = Component::translate("multiplayer.player.list.hp", vec![rc_text::Arg::Text(hp.clone())]);
+        let long = chars(&long, &gui.lang);
+        let short = chars(&Component::text(hp.as_str()), &gui.lang);
+        HpText { long: (long.clone(), rc_text::width(gui, &long)), short: (short.clone(), rc_text::width(gui, &short)) }
+    }
+}
+
 /// Hearts of a slot (`scoreboard-teams.md` § 6.1) between `score_left` and `score_right`:
-/// sprites, or "10.0hp" text colored from red to green if there is no room.
+/// sprites, or "10.0hp" text colored from red to green if there is no room. `hp`: the text of
+/// the row, made the first time it is needed (the row is rebuilt when the value, the language
+/// or the fonts change).
 #[allow(clippy::too_many_arguments)]
 fn hearts_row(
     gui: &mut Gui,
     queue: &wgpu::Queue,
+    hp: &std::cell::OnceCell<HpText>,
     v: i32,
     shown: i32,
     blink: bool,
@@ -179,14 +201,9 @@ fn hearts_row(
     if step <= 3.0 {
         let p = (v as f32 / 20.0).clamp(0.0, 1.0);
         let color = 0xff00_0000 | (((1.0 - p) * 255.0) as u32) << 16 | ((p * 255.0) as u32) << 8;
-        let hp = format!("{:?}", v as f32 / 2.0);
-        let long = Component::translate("multiplayer.player.list.hp", vec![rc_text::Arg::Text(hp.clone())]);
-        let mut text = chars(&long, &gui.lang);
-        if rc_text::width(gui, &text) > score_right - score_left {
-            text = chars(&Component::text(hp.as_str()), &gui.lang);
-        }
-        let w = rc_text::width(gui, &text);
-        gui.text(queue, &text, ((score_right + score_left - w) / 2) as f32, y as f32, color, true, 0);
+        let hp = hp.get_or_init(|| HpText::of(gui, v));
+        let (text, w) = if hp.long.1 > score_right - score_left { &hp.short } else { &hp.long };
+        gui.text(queue, text, ((score_right + score_left - w) / 2) as f32, y as f32, color, true, 0);
         return;
     }
     let at = |k: i32| score_left as f32 + k as f32 * step;
@@ -278,6 +295,8 @@ struct RowScore {
     value: i32,
     text: Vec<StyledChar>,
     text_width: i32,
+    /// Text of hearts without room, once needed (see [`hearts_row`]).
+    hp: std::cell::OnceCell<HpText>,
 }
 
 /// A listed player as the list shows it.
@@ -292,13 +311,29 @@ struct TabRow {
     score: Option<RowScore>,
 }
 
+/// Own display name (not formatted), otherwise profile name formatted by the team.
+fn display_name(scores: &Scoreboard, p: &PlayerEntry) -> Component {
+    match p.display_name.as_ref().and_then(rc_text::from_nbt) {
+        Some(c) => c,
+        None => scores.decorate(&p.name, Component::text(p.name.as_str())),
+    }
+}
+
+/// What the narrator says when the list shows up: the names in the order of the list.
+pub fn told(players: &PlayerList, scores: &Scoreboard) -> Component {
+    let mut names = Component::text("");
+    for (_, p) in sorted_entries(players, scores, true) {
+        if !names.extra.is_empty() {
+            names.extra.push(Component::text(", "));
+        }
+        names.extra.push(display_name(scores, p));
+    }
+    Component::translate("multiplayer.player.list.narration", vec![rc_text::Arg::Component(names)])
+}
+
 impl TabRow {
     fn build(gui: &Gui, scores: &Scoreboard, uuid: u128, p: &PlayerEntry) -> TabRow {
-        // Own display name (not formatted), otherwise profile name formatted by the team.
-        let display = match p.display_name.as_ref().and_then(rc_text::from_nbt) {
-            Some(c) => c,
-            None => scores.decorate(&p.name, Component::text(p.name.as_str())),
-        };
+        let display = display_name(scores, p);
         let spectator = p.game_mode == 3;
         let mut name = chars(&display, &gui.lang);
         if spectator {
@@ -308,7 +343,7 @@ impl TabRow {
         }
         let score = scores.list_score(&p.name).map(|(hearts, value, text)| {
             let text = text.map(|c| chars(&c, &gui.lang)).unwrap_or_default();
-            RowScore { hearts, value, text_width: rc_text::width(gui, &text), text }
+            RowScore { hearts, value, text_width: rc_text::width(gui, &text), text, hp: Default::default() }
         });
         TabRow {
             uuid,
@@ -498,13 +533,67 @@ impl TabList {
         }
     }
 
-    /// Show or hide (each frame): the hearts and the kept rows are forgotten on every change.
-    pub fn set_visible(&mut self, visible: bool) {
-        if self.shown != visible {
+    /// Step of each frame: whether the list has just appeared, so is to be said. With the interface
+    /// hidden (F1) the game skips it whole: nothing changes until the interface comes back.
+    pub fn appears(&mut self, hud_hidden: bool, visible: bool) -> bool {
+        !hud_hidden && self.set_visible(visible) && visible
+    }
+
+    /// Show or hide: the hearts and the kept rows are forgotten on every change. Returns whether it
+    /// changed.
+    pub fn set_visible(&mut self, visible: bool) -> bool {
+        let changed = self.shown != visible;
+        if changed {
             self.hearts.clear();
             self.kept = None;
             self.shown = visible;
         }
+        changed
+    }
+
+    /// Content of head slot `slot`; everything forgotten when the interface was rebuilt (new atlas).
+    fn slot(&mut self, gui: &Gui, slot: usize) -> &mut Option<(u128, bool, bool, u32)> {
+        if self.slots_interface != Some(gui.font_generation()) {
+            self.slots_interface = Some(gui.font_generation());
+            self.slots.clear();
+        }
+        if self.slots.len() <= slot {
+            self.slots.resize(slot + 1, None);
+        }
+        &mut self.slots[slot]
+    }
+
+    /// Head of a player in a row of the social interactions, `size` pixels wide: same slots as the
+    /// Tab list, never shown at the same time. `skin`: face received, otherwise `default` gives it.
+    pub(crate) fn social_head(
+        &mut self,
+        gui: &mut Gui,
+        queue: &wgpu::Queue,
+        (row, uuid): (usize, u128),
+        skin: Option<&Vec<u8>>,
+        default: &dyn Fn(u128) -> Option<Vec<u8>>,
+        (x, y, size): (i32, i32, i32),
+    ) {
+        let slot = row % MAX_SHOWN;
+        // No head of the Tab list is flipped with this generation.
+        let key = Some((uuid, skin.is_some(), true, u32::MAX));
+        let name = face_sprite(slot);
+        if *self.slot(gui, slot) != key {
+            let made;
+            let rgba = match skin {
+                Some(face) => face,
+                None => {
+                    let Some(face) = default(uuid) else { return };
+                    made = face;
+                    &made
+                }
+            };
+            if !gui.write_sprite(queue, name, (8, 8), rgba) {
+                return;
+            }
+            *self.slot(gui, slot) = key;
+        }
+        gui.sprite(name, x as f32, y as f32, size as f32, size as f32, 0xffff_ffff);
     }
 
     /// 8 × 8 head of a player in slot `slot`, rewritten if its content changes.
@@ -520,6 +609,7 @@ impl TabList {
         y: f32,
     ) {
         let (uuid, hat, flip) = p;
+        let written = *self.slot(gui, slot);
         let s = match self.skins.entry(uuid) {
             hashbrown::hash_map::Entry::Occupied(e) => e.into_mut(),
             hashbrown::hash_map::Entry::Vacant(e) => {
@@ -530,11 +620,8 @@ impl TabList {
             }
         };
         let key = (uuid, hat, flip, s.generation);
-        if self.slots.len() <= slot {
-            self.slots.resize(slot + 1, None);
-        }
         let name = face_sprite(slot);
-        if self.slots[slot] != Some(key) {
+        if written != Some(key) {
             if !gui.write_sprite(queue, name, (8, 8), &compose(&s.face, &s.hat, hat, flip)) {
                 return;
             }
@@ -660,7 +747,7 @@ impl TabList {
                     blink_end: 0,
                 });
                 let blink = hearts_state.update(v, ctx.tick);
-                hearts_row(gui, queue, v, hearts_state.shown, blink, score_left, score_right, top);
+                hearts_row(gui, queue, &score.hp, v, hearts_state.shown, blink, score_left, score_right, top);
             } else {
                 let x = score_right - score.text_width;
                 gui.text(queue, &score.text, x as f32, top as f32, 0xffff_ffff, true, 0);

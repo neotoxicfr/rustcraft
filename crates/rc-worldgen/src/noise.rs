@@ -140,8 +140,9 @@ fn wrap(x: f64, java: bool) -> f64 {
         x
     } else {
         let q = x / ROUND_OFF + 0.5;
-        // Identical for |q| < 2^63 (exact integer in both cases).
-        let k = if java { rc_data::java_math::floor_to_i64(q) as f64 } else { q.floor() };
+        // Kept as a float on both paths, like the game: past 2^63 an integer quotient saturates and
+        // leaves a coordinate as large as x, which the smoothing turns into NaN.
+        let k = if java { rc_data::java_math::floor(q) } else { q.floor() };
         x - k * ROUND_OFF
     }
 }
@@ -982,15 +983,31 @@ fn kahan_sum(values: impl Iterator<Item = f64>) -> f64 {
 impl NormalNoise {
     pub fn from_json(j: &Json) -> Result<Self, Error> {
         let bad = |w: &str| Error::Format(format!("noise: {w}"));
-        let base_octave = j.get("base_octave").and_then(Json::as_i32).ok_or_else(|| bad("base_octave"))?;
-        let octave_count = j.get("octave_count").map_or(Some(1), Json::as_i32).ok_or_else(|| bad("octave_count"))?;
-        let base_amplitude =
-            j.get("base_amplitude").map_or(Some(1.0), Json::as_f64).ok_or_else(|| bad("base_amplitude"))?;
+        // Bounds of the format, checked before any octave is built (their indices could overflow, a
+        // negative count would size the Nether's amplitudes).
+        let base_octave = j
+            .get("base_octave")
+            .and_then(Json::as_i32)
+            .filter(|o| (-32..=32).contains(o))
+            .ok_or_else(|| bad("base_octave (integer from -32 to 32)"))?;
+        let octave_count = j
+            .get("octave_count")
+            .map_or(Some(1), Json::as_i32)
+            .filter(|n| (1..=32).contains(n))
+            .ok_or_else(|| bad("octave_count (integer from 1 to 32)"))?;
+        const LARGEST: f64 = 1_000_000.0;
+        let base_amplitude = j
+            .get("base_amplitude")
+            .map_or(Some(1.0), Json::as_f64)
+            .filter(|a| (f64::from(1.0e-5f32)..=LARGEST).contains(a))
+            .ok_or_else(|| bad("base_amplitude (from 0.00001 to 1000000)"))?;
         let normalize = match j.get("normalize") {
-            None | Some(Json::Bool(true)) => Normalize::Enabled,
-            Some(Json::Bool(false)) => Normalize::Disabled,
+            None => Normalize::Enabled,
             Some(Json::Str(s)) if s == "legacy" => Normalize::Legacy,
-            Some(_) => return Err(bad("normalize")),
+            Some(v) => match v.as_bool().ok_or_else(|| bad("normalize"))? {
+                true => Normalize::Enabled,
+                false => Normalize::Disabled,
+            },
         };
         let modifiers: Vec<f64> = match j.get("amplitude_modifiers") {
             None => Vec::new(),
@@ -998,7 +1015,10 @@ impl NormalNoise {
                 .as_array()
                 .ok_or_else(|| bad("amplitude_modifiers"))?
                 .iter()
-                .map(|v| v.as_f64().ok_or_else(|| bad("amplitude_modifiers")))
+                .map(|v| {
+                    let modifier = v.as_f64().filter(|a| (0.0..=LARGEST).contains(a));
+                    modifier.ok_or_else(|| bad("amplitude_modifiers (each from 0 to 1000000)"))
+                })
                 .collect::<Result<_, _>>()?,
         };
         if !modifiers.is_empty() && modifiers.len() != octave_count as usize {
@@ -1063,8 +1083,13 @@ impl NormalNoise {
         s
     }
 
-    /// Legacy initialisation of the Nether climate (§ 2.6).
-    pub fn create_legacy_nether(&self, r: &mut Rng) -> NoiseStack {
+    /// Legacy initialisation of the Nether climate (§ 2.6). It has no octave above 0: parameters
+    /// that ask for one are an error here, although they make a valid noise anywhere else.
+    pub fn create_legacy_nether(&self, r: &mut Rng) -> Result<NoiseStack, Error> {
+        let last_octave = self.base_octave + self.octave_count - 1;
+        if last_octave > 0 {
+            return Err(Error::Format(format!("noise: octave {last_octave} in a Nether climate noise (0 at most)")));
+        }
         let amps: Vec<f64> =
             if self.modifiers.is_empty() { vec![1.0; self.octave_count as usize] } else { self.modifiers.clone() };
         let first = legacy_fbm(r, self.base_octave, &amps);
@@ -1073,7 +1098,7 @@ impl NormalNoise {
         let mut s = NoiseStack::default();
         s.push_stack(first, 1.0, k);
         s.push_stack(second, INPUT_FACTOR, k);
-        s
+        Ok(s)
     }
 }
 
@@ -1152,5 +1177,85 @@ mod tests {
     #[test]
     fn wrap_bound_is_next_down_of_2_pow_24() {
         assert_eq!(HALF_ROUND_OFF, f64::from_bits(16_777_216f64.to_bits() - 1));
+    }
+
+    /// Both floors of the wrap give the same coordinate whatever the magnitude, past the range of a
+    /// 64-bit quotient too: the top layer of the format (2^63) with a scale of a few units reaches it.
+    #[test]
+    fn wrap_agrees_beyond_a_64_bit_quotient() {
+        for exponent in 24..1024 {
+            let power = 2f64.powi(exponent);
+            for magnitude in [power, power.next_up(), power.next_down(), power * 1.3] {
+                for x in [magnitude, -magnitude] {
+                    let (library, java) = (wrap(x, false), wrap(x, true));
+                    assert_eq!(java.to_bits(), library.to_bits(), "x = {x:e}: {library:e}, then {java:e}");
+                    assert!(library.abs() <= ROUND_OFF, "x = {x:e} left at {library:e}");
+                }
+            }
+        }
+        let noise = Perlin::new(&mut Rng::legacy(20_261_011));
+        for java in [false, true] {
+            let v = noise.get_with(2f64.powi(89), 0.0, -2f64.powi(90), Paths { floor_java: java, ..Paths::OLD });
+            assert_eq!(v.to_bits(), noise.get_with(0.0, 0.0, 0.0, Paths::OLD).to_bits(), "java floor {java}: {v}");
+        }
+    }
+
+    fn parsed(text: &str) -> Result<NormalNoise, Error> {
+        let mut pack = crate::data::DataPack::default();
+        pack.insert("noise/test:noise", text.to_owned());
+        NormalNoise::from_json(&pack.json("noise", "test:noise").expect("valid JSON"))
+    }
+
+    /// Octave bounds of the format (§ 2.5), refused while reading: an octave index that overflows, a
+    /// negative or huge count never reach the construction of the octaves.
+    #[test]
+    fn octave_bounds_are_refused_while_reading() {
+        for (base, count) in [(-32, 1), (32, 1), (32, 32), (-32, 32), (0, 32)] {
+            let n = parsed(&format!(r#"{{"base_octave": {base}, "octave_count": {count}}}"#));
+            let n = n.unwrap_or_else(|e| panic!("base {base}, count {count}: {e}"));
+            assert_eq!(n.octaves.len(), count as usize);
+            assert_eq!(n.octaves.last().map(|o| o.0), Some(base + count - 1));
+        }
+        assert_eq!(parsed(r#"{"base_octave": -3}"#).expect("count left out").octave_count, 1);
+        for (base, count) in [(-33, 1), (33, 1), (i32::MIN, 1), (i32::MAX, 1), (0, 0), (0, -1), (0, i32::MIN), (0, 33)]
+        {
+            let n = parsed(&format!(r#"{{"base_octave": {base}, "octave_count": {count}}}"#));
+            assert!(n.is_err(), "base {base}, count {count} accepted");
+        }
+    }
+
+    /// The two climate noises of the Nether refuse an octave above 0 (§ 2.6), on both lookups of the
+    /// generator; the same parameters stay valid for any other noise.
+    #[test]
+    fn legacy_nether_noise_refuses_positive_octaves() {
+        use crate::generator::Generator;
+        let generator = |id: &str, base: i32, count: i32| {
+            let mut pack = crate::data::DataPack::default();
+            pack.insert(&format!("noise/{id}"), format!(r#"{{"base_octave": {base}, "octave_count": {count}}}"#));
+            let constants: String =
+                crate::generator::ROUTER_FIELDS[1..].iter().map(|f| format!(r#", "{f}": 0.0"#)).collect();
+            let settings = format!(
+                r#"{{"noise": {{"min_y": 0, "height": 128}}, "sea_level": 32, "noise_router": {{"temperature":
+                {{"type": "minecraft:noise", "noise": "{id}", "xz_scale": 1.0, "y_scale": 0.0}}{constants}}}}}"#
+            );
+            pack.insert("noise_settings/test:settings", settings);
+            Generator::new(&pack, "test:settings", 1)
+        };
+        for lookup_first in [false, true] {
+            crate::opt::force(&["NOISE_LOOKUP_BEFORE_CLONE"], Some(lookup_first));
+            for id in ["minecraft:nether/temperature", "minecraft:nether/vegetation"] {
+                for (base, count) in [(-2, 3), (0, 1), (-32, 32)] {
+                    let g =
+                        generator(id, base, count).unwrap_or_else(|e| panic!("{id} base {base}, count {count}: {e}"));
+                    assert_eq!(g.program.noises[0].layers.len(), 2 * count as usize);
+                }
+                for (base, count) in [(-1, 3), (1, 1), (-30, 32)] {
+                    let g = generator(id, base, count);
+                    assert!(g.is_err(), "{id} base {base}, count {count} accepted (lookup first: {lookup_first})");
+                }
+            }
+            assert!(generator("test:ordinary", -1, 3).is_ok(), "ordinary noise refused");
+        }
+        crate::opt::force(&["NOISE_LOOKUP_BEFORE_CLONE"], None);
     }
 }

@@ -5,9 +5,10 @@
 //!   Worn texture: `trims/entity/<layer type>/<pattern>` recolored by the material's palette,
 //!   unless overridden by the equipment (`trim_overrides`: other texture, other palette, or
 //!   no palette at all).
-//! - Enchantments: `crossbow_charge_time` effect (crossbow charge duration).
+//! - Enchantments: `crossbow_charge_time` effect (crossbow charge duration) and
+//!   `trident_spin_attack_strength` (push of a trident).
 
-use hashbrown::HashMap;
+use hashbrown::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, RwLock};
 
 use rc_assets::palette::{self, Palette};
@@ -47,23 +48,28 @@ struct Override {
     palette: Option<String>,
 }
 
+/// Effects of the enchantments read on the client: charge of a crossbow, push of a trident.
+const VALUE_EFFECTS: [&str; 2] = ["minecraft:crossbow_charge_time", "minecraft:trident_spin_attack_strength"];
+
 #[derive(Default)]
 struct Regs {
     assets: Option<Arc<Assets>>,
     def_materials: HashMap<String, TrimMaterial>,
     def_patterns: HashMap<String, TrimPattern>,
-    /// `crossbow_charge_time` effect of the jar's enchantments.
-    def_charge: HashMap<String, Value>,
+    /// Value effects ([`VALUE_EFFECTS`]) of the jar's enchantments.
+    def_enchants: HashMap<String, [Option<Value>; 2]>,
     materials: Vec<TrimMaterial>,
     patterns: Vec<TrimPattern>,
-    /// Enchantments in network order: possible charge effect.
-    enchants: Vec<Option<Value>>,
+    /// Enchantments in network order: their value effects, when they have them.
+    enchants: Vec<[Option<Value>; 2]>,
     overrides: HashMap<String, Vec<Override>>,
     palettes: HashMap<String, Palette>,
-    /// Base palette of the trim textures (`.png.mcmeta`), by texture path.
+    /// Base palette of the trim textures of every namespace (`.png.mcmeta`), by texture path.
     bases: HashMap<String, String>,
     /// Worn textures already resolved: fingerprint → name in the atlas (`None`: not found).
     worn: HashMap<u64, Option<String>>,
+    /// Names in the atlas of the worn textures whose pattern is a decal.
+    decals: HashSet<String>,
 }
 
 static REGS: LazyLock<RwLock<Regs>> = LazyLock::new(|| RwLock::new(Regs::default()));
@@ -80,15 +86,34 @@ fn json(assets: &Assets, path: &str) -> Option<Value> {
     serde_json::from_slice(&assets.read(path)?).ok()
 }
 
+/// Files `assets/<namespace>/<dir><name><suffix>` of every namespace: (`<namespace>:<name>`, file).
+fn files_of_every_namespace(assets: &Assets, dir: &str, suffix: &str) -> Vec<(String, String)> {
+    let id_of = |file: &str| {
+        let (namespace, rest) = file.strip_prefix("assets/")?.split_once('/')?;
+        let name = rest.strip_prefix(dir)?.strip_suffix(suffix)?;
+        Some(format!("{namespace}:{name}"))
+    };
+    assets.list(&format!("assets/*/{dir}"), suffix).into_iter().filter_map(|f| Some((id_of(&f)?, f))).collect()
+}
+
 /// Equipment definitions of every namespace, as the game lists them: (`<namespace>:<name>`, file)
 /// for each `assets/<namespace>/equipment/<name>.json`.
 pub(crate) fn equipment_files(assets: &Assets) -> Vec<(String, String)> {
-    let id_of = |file: &str| {
-        let (namespace, rest) = file.strip_prefix("assets/")?.split_once('/')?;
-        let name = rest.strip_prefix("equipment/")?.strip_suffix(".json")?;
-        Some(format!("{namespace}:{name}"))
-    };
-    assets.list("assets/*/equipment/", ".json").into_iter().filter_map(|f| Some((id_of(&f)?, f))).collect()
+    files_of_every_namespace(assets, "equipment/", ".json")
+}
+
+/// Palettes by id and base palette of each worn trim texture by path, of every namespace: a
+/// pattern or a material registered by a server may name the resources of any pack.
+fn trim_palettes(assets: &Assets) -> (HashMap<String, Palette>, HashMap<String, String>) {
+    let palettes = files_of_every_namespace(assets, "textures/palettes/", ".png")
+        .into_iter()
+        .filter_map(|(id, _)| palette::load_palette(assets, &id).map(|p| (id, p)))
+        .collect();
+    let bases = files_of_every_namespace(assets, "textures/trims/entity/", ".png")
+        .into_iter()
+        .filter_map(|(_, file)| palette::base_palette(assets, &file).map(|b| (file, b)))
+        .collect();
+    (palettes, bases)
 }
 
 /// Data from the jar and the packs (at startup and on every resource reload).
@@ -113,8 +138,9 @@ pub fn load(assets: &Arc<Assets>) {
     let dir = "data/minecraft/enchantment/";
     for f in assets.list(dir, ".json") {
         let (Some(id), Some(v)) = (name_of(&f, dir), json(assets, &f)) else { continue };
-        if let Some(e) = v["effects"].get("minecraft:crossbow_charge_time") {
-            g.def_charge.insert(id, e.clone());
+        let effects = VALUE_EFFECTS.map(|name| v["effects"].get(name).cloned());
+        if effects.iter().any(Option::is_some) {
+            g.def_enchants.insert(id, effects);
         }
     }
     for (id, f) in equipment_files(assets) {
@@ -135,19 +161,7 @@ pub fn load(assets: &Arc<Assets>) {
             g.overrides.insert(id, list);
         }
     }
-    let dir = "assets/minecraft/textures/palettes/";
-    for f in assets.list(dir, ".png") {
-        let Some(path) = f.strip_prefix(dir).and_then(|n| n.strip_suffix(".png")) else { continue };
-        let id = format!("minecraft:{path}");
-        if let Some(p) = palette::load_palette(assets, &id) {
-            g.palettes.insert(id, p);
-        }
-    }
-    for f in assets.list("assets/minecraft/textures/trims/entity/", ".png") {
-        if let Some(b) = palette::base_palette(assets, &f) {
-            g.bases.insert(f, b);
-        }
-    }
+    (g.palettes, g.bases) = trim_palettes(assets);
     // Received registries stay (reload during play): data recomputed.
     let old = REGS.read().unwrap_or_else(|p| p.into_inner());
     g.materials = old.materials.clone();
@@ -155,23 +169,6 @@ pub fn load(assets: &Arc<Assets>) {
     g.enchants = old.enchants.clone();
     drop(old);
     *REGS.write().unwrap_or_else(|p| p.into_inner()) = g;
-}
-
-fn nbt_json(n: &Nbt) -> Value {
-    match n {
-        Nbt::Byte(v) => Value::from(*v),
-        Nbt::Short(v) => Value::from(*v),
-        Nbt::Int(v) => Value::from(*v),
-        Nbt::Long(v) => Value::from(*v),
-        Nbt::Float(v) => Value::from(*v),
-        Nbt::Double(v) => Value::from(*v),
-        Nbt::String(s) => Value::from(s.as_str()),
-        Nbt::List(l) => Value::Array(l.iter().map(nbt_json).collect()),
-        Nbt::Compound(c) => Value::Object(c.iter().map(|(k, v)| (k.clone(), nbt_json(v))).collect()),
-        Nbt::ByteArray(a) => Value::Array(a.iter().map(|&b| Value::from(b as i8)).collect()),
-        Nbt::IntArray(a) => Value::Array(a.iter().map(|&b| Value::from(b)).collect()),
-        Nbt::LongArray(a) => Value::Array(a.iter().map(|&b| Value::from(b)).collect()),
-    }
 }
 
 /// Synchronized registry received from the server.
@@ -215,8 +212,8 @@ pub fn set_registry(name: &str, entries: &rc_client::RegistryEntries) {
             g.enchants = entries
                 .iter()
                 .map(|(id, n)| match n {
-                    Some(n) => n.get("effects").and_then(|e| e.get("minecraft:crossbow_charge_time")).map(nbt_json),
-                    None => g.def_charge.get(id).cloned(),
+                    Some(n) => VALUE_EFFECTS.map(|name| n.get("effects").and_then(|e| e.get(name)).map(rc_client::world_types::nbt_json)),
+                    None => g.def_enchants.get(id).cloned().unwrap_or_default(),
                 })
                 .collect();
         }
@@ -272,6 +269,11 @@ fn worn_source(g: &Regs, trim: &Trim, equip_asset: &str, layer_type: &str) -> (S
     (format!("assets/{ns}/textures/trims/entity/{layer_type}/{path}.png"), pal)
 }
 
+/// The trim whose worn texture has this name in the atlas only colours the armour under it (`decal` of its pattern).
+pub fn is_decal(name: &str) -> bool {
+    REGS.read().unwrap_or_else(|p| p.into_inner()).decals.contains(name)
+}
+
 /// Atlas name of the worn texture of a trim, and the image to place there if `known` says
 /// it is not there yet. `None`: no texture (base not found).
 pub fn worn_texture(
@@ -295,25 +297,31 @@ pub fn worn_texture(
     };
     let (base, pal) = worn_source(&g, &trim, equip_asset, layer_type);
     let name = format!("#trim:{base}@{}", pal.as_deref().unwrap_or(""));
+    if trim.pattern.decal {
+        g.decals.insert(name.clone());
+    }
     if known(&name) {
         g.worn.insert(key, Some(name.clone()));
         return Some((name, None));
     }
-    // Recoloured whole, like the game's palette permutations.
     let img = g.assets.as_ref().and_then(|a| a.image(&base));
     let Some(img) = img else {
         g.worn.insert(key, None);
         return None;
     };
-    let mapped = match (&pal, g.bases.get(&base)) {
-        (Some(p), Some(b)) => match (g.palettes.get(b), g.palettes.get(p)) {
-            (Some(bp), Some(tp)) => palette::apply(&img, &palette::mapping(bp, tp)),
-            _ => img,
-        },
-        _ => img,
-    };
+    let mapped = recolored(&g, img, &base, pal.as_deref());
     g.worn.insert(key, Some(name.clone()));
     Some((name, Some(mapped)))
+}
+
+/// Trim texture `base` recoloured whole by the palette `pal`, like the game's palette permutations;
+/// as is without a palette, or when either palette is missing.
+fn recolored(g: &Regs, img: Image, base: &str, pal: Option<&str>) -> Image {
+    let base_palette = g.bases.get(base).and_then(|b| g.palettes.get(b));
+    match (base_palette, pal.and_then(|p| g.palettes.get(p))) {
+        (Some(from), Some(to)) => palette::apply(&img, &palette::mapping(from, to)),
+        _ => img,
+    }
 }
 
 /// Id of the material of a `trim` component (model property `trim_material`).
@@ -358,22 +366,36 @@ fn value_effect(e: &Value, lvl: i32, v: f32) -> f32 {
     }
 }
 
+/// Value `start` changed by effect `which` of [`VALUE_EFFECTS`] of every enchantment of the
+/// `enchantments` component `ench` (network bytes).
+fn enchanted(which: usize, ench: Option<&[u8]>, start: f32) -> f32 {
+    enchanted_with(&REGS.read().unwrap_or_else(|p| p.into_inner()).enchants, which, ench, start)
+}
+
+fn enchanted_with(enchants: &[[Option<Value>; 2]], which: usize, ench: Option<&[u8]>, start: f32) -> f32 {
+    let Some(b) = ench else { return start };
+    let r = &mut Reader::new(b);
+    let mut value = start;
+    for _ in 0..read_varint(r).unwrap_or(0).max(0) {
+        let (Ok(id), Ok(lvl)) = (read_varint(r), read_varint(r)) else { break };
+        let effects = usize::try_from(id).ok().and_then(|i| enchants.get(i));
+        if let Some(e) = effects.and_then(|e| e[which].as_ref()) {
+            value = value_effect(e, lvl, value);
+        }
+    }
+    value
+}
+
 /// Charge duration of a crossbow carrying the `enchantments` component `ench` (network bytes):
 /// ⌊max(0, 1.25 s modified) × 20⌋.
 pub fn crossbow_charge(ench: Option<&[u8]>) -> i32 {
-    let mut secs = 1.25f32;
-    if let Some(b) = ench {
-        let g = REGS.read().unwrap_or_else(|p| p.into_inner());
-        let r = &mut Reader::new(b);
-        let n = read_varint(r).unwrap_or(0).max(0);
-        for _ in 0..n {
-            let (Ok(id), Ok(lvl)) = (read_varint(r), read_varint(r)) else { break };
-            if let Some(Some(e)) = usize::try_from(id).ok().and_then(|i| g.enchants.get(i)) {
-                secs = value_effect(e, lvl, secs);
-            }
-        }
-    }
-    (secs.max(0.0) * 20.0).floor() as i32
+    (enchanted(0, ench, 1.25).max(0.0) * 20.0).floor() as i32
+}
+
+/// Strength of the push a trident carrying the `enchantments` component `ench` gives its holder,
+/// 0 for a trident that is thrown.
+pub fn spin_attack_strength(ench: Option<&[u8]>) -> f32 {
+    enchanted(1, ench, 0.0)
 }
 
 #[cfg(test)]
@@ -385,6 +407,53 @@ mod tests {
         let qc = serde_json::json!({"type": "minecraft:add", "value": {"type": "minecraft:linear", "base": -0.25, "per_level_above_first": -0.25}});
         let secs = |lvl| (value_effect(&qc, lvl, 1.25).max(0.0) * 20.0).floor() as i32;
         assert_eq!([secs(1), secs(2), secs(3), secs(5), secs(6)], [20, 15, 10, 0, 0]);
+    }
+
+    /// Riptide pushes at 1.5, then 0.75 more per level; a trident without it is thrown (0), and the
+    /// charge time of a crossbow does not count for it.
+    #[test]
+    fn riptide_levels() {
+        let line = |base: f32, more: f32| serde_json::json!({"type": "minecraft:linear", "base": base, "per_level_above_first": more});
+        let add = |value| Some(serde_json::json!({"type": "minecraft:add", "value": value}));
+        let enchants = [[add(line(-0.25, -0.25)), None], [None, add(line(1.5, 0.75))]];
+        // One enchantment: id, level.
+        let strength = |id: u8, level: u8| enchanted_with(&enchants, 1, Some(&[1, id, level]), 0.0);
+        assert_eq!([strength(1, 1), strength(1, 2), strength(1, 3), strength(0, 3)], [1.5, 2.25, 3.0, 0.0]);
+        assert_eq!(enchanted_with(&enchants, 1, None, 0.0), 0.0);
+    }
+
+    /// A pattern of a pack's own namespace, whose texture declares a base palette and whose material
+    /// has a palette of that namespace too, is recoloured like the game's.
+    #[test]
+    fn trim_of_every_namespace_is_recolored() {
+        let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-trims-{}", std::process::id())));
+        let png = |path: &str, pixels: [[u8; 4]; 2]| {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("folder");
+            let mut e = png::Encoder::new(std::fs::File::create(file).expect("file"), 2, 1);
+            e.set_color(png::ColorType::Rgba);
+            e.write_header().expect("header").write_image_data(pixels.as_flattened()).expect("pixels");
+        };
+        let (from, to) = ([[1, 2, 3, 255], [4, 5, 6, 255]], [[10, 20, 30, 255], [40, 50, 60, 255]]);
+        let texture = "assets/myserver/textures/trims/entity/humanoid/wave.png";
+        png("assets/minecraft/textures/palettes/trim/base.png", from);
+        png("assets/myserver/textures/palettes/ruby.png", to);
+        png(texture, from);
+        let meta = r#"{"palette": {"base_palette": "trim/base"}}"#;
+        std::fs::write(root.join(format!("{texture}.mcmeta")), meta).expect("metadata");
+
+        let assets = Assets::new(vec![rc_assets::Source::dir(&root)]);
+        let (palettes, bases) = trim_palettes(&assets);
+        let g = Regs { palettes, bases, ..Regs::default() };
+        let trim = Trim {
+            material: TrimMaterial { id: "myserver:ruby".into(), palette: "myserver:ruby".into() },
+            pattern: TrimPattern { id: "myserver:wave".into(), asset: "myserver:wave".into(), decal: false },
+        };
+        let (base, pal) = worn_source(&g, &trim, "minecraft:iron", "humanoid");
+        assert_eq!((base.as_str(), pal.as_deref()), (texture, Some("myserver:ruby")));
+        let img = assets.image(&base).expect("texture of the pattern");
+        assert_eq!(recolored(&g, img.clone(), &base, pal.as_deref()).rgba, to.as_flattened());
+        assert_eq!(recolored(&g, img, &base, None).rgba, from.as_flattened(), "no palette: as is");
     }
 
     #[test]

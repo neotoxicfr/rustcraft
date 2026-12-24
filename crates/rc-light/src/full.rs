@@ -128,6 +128,14 @@ pub(crate) fn light_chunk_inner(
             for y in from..height {
                 level[g.index(x, y, z)] = 15;
             }
+            if from == height {
+                let i = g.index(x, height - 1, z);
+                let v = sky_from_above(t, g.state_at(x, height - 1, z).unwrap_or(0));
+                level[i] = v;
+                if v > 1 {
+                    buckets[v as usize].push(i as u32);
+                }
+            }
             let mut top = from;
             for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
                 let (nx, nz) = (x + dx, z + dz);
@@ -161,6 +169,15 @@ fn source_height(g: &Grid, t: &LightTables, x: i32, z: i32) -> i32 {
         above = below;
     }
     i32::MIN
+}
+
+/// Sky light that the open sky above the top of the world gives the top cell `state` of a stack
+/// whose source height is the height of the world (no cell of the stack is a source: the first
+/// edge down from the sky is already closed). The sky above the world is full (15) and spreads down
+/// like any other level: through the cell's opacity, unless the faces close the passage.
+/// 0 when the cell lets nothing in (opaque, or closed by its faces).
+pub(crate) fn sky_from_above(t: &LightTables, state: u32) -> u8 {
+    if t.occluded(0, state, 0) { 0 } else { 15u8.saturating_sub(t.opacity(state)) }
 }
 
 fn propagate(g: &Grid, t: &LightTables, level: &mut [u8], buckets: &mut [Vec<u32>]) {
@@ -440,7 +457,7 @@ pub fn raw_light_at_least(
 
 /// Lowest height of stack `(x, z)` of `col` from which every cell up to the top has sky 15 (`height`:
 /// none), same rule as the resolution.
-fn sky_source_height(t: &LightTables, col: &[u32], height: i32, x: i32, z: i32) -> i32 {
+pub(crate) fn sky_source_height(t: &LightTables, col: &[u32], height: i32, x: i32, z: i32) -> i32 {
     stack(t, col, height, x, z, true).1.max(0)
 }
 
@@ -472,7 +489,9 @@ fn sources_within_reach(
                 continue;
             };
             let vertical = reach - flat;
-            if has_sky && sky_source_height(t, col, height, sx, sz) <= (y + vertical).min(height - 1) {
+            // A stack whose source height is the top of the world counts through the open sky
+            // above it (a source at `height`, within reach like any other).
+            if has_sky && sky_source_height(t, col, height, sx, sz) <= y + vertical {
                 return true;
             }
             for dy in -vertical..=vertical {
@@ -524,6 +543,10 @@ fn nearby_light_reaches(
                 let s = col[((cy << 8) | (sz << 4) | sx) as usize];
                 state[at(dx, dy, dz)] = Some(s);
                 level[at(dx, dy, dz)] = if cy >= sky_from { 15 } else { i32::from(t.emission_of(s)) };
+                if cy == height - 1 && sky_from == height {
+                    // The open sky above the world lights the top cell of a stack with no source.
+                    level[at(dx, dy, dz)] = i32::from(sky_from_above(t, s)).max(level[at(dx, dy, dz)]);
+                }
             }
         }
     }
@@ -747,6 +770,17 @@ fn light_chunk_fast(
             for y in from..top {
                 level[g.index(x, y, z)] = 15;
             }
+            if from == height {
+                // Only possible with `top == height`: `top` is above every non-neutral cell, so a
+                // source height at the top of the world means the world's top cell is one.
+                debug_assert_eq!(top, height);
+                let i = g.index(x, height - 1, z);
+                let v = sky_from_above(t, g.state_at(x, height - 1, z).unwrap_or(0));
+                level[i] = v;
+                if v > 1 {
+                    buckets[v as usize].push(i as u32);
+                }
+            }
             let mut highest = from;
             for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
                 let (nx, nz) = (x + dx, z + dz);
@@ -867,3 +901,7 @@ fn stored_sheet(a: [u8; LIGHT_BYTES], or: u8, and: u8, intern_uniform: bool) -> 
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "full/tests/sky_above_the_world.rs"]
+mod sky_above_the_world;

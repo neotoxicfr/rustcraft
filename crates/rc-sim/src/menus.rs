@@ -3,7 +3,7 @@
 //! swap, clone, throw, drag, gather), remote copy per slot and state number.
 //! The menu only knows the rest of the server through `Env` (recipes, thrown items, experience).
 
-use rc_proto_v777::container::HashedStack;
+use rc_proto_v777::container::FingerprintedStack;
 
 use crate::items::{Items, matches, same};
 use crate::player::Stack;
@@ -91,7 +91,7 @@ pub enum Kind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Remote {
     Exact(Option<Stack>),
-    Hashed(Option<HashedStack>),
+    Hashed(Option<FingerprintedStack>),
 }
 
 /// Menu packet to send (stacks in disk form, translated by the server).
@@ -166,10 +166,19 @@ pub trait Env {
     fn items(&self) -> &Items;
     /// Infinite materials (creative).
     fn creative(&self) -> bool;
+    /// An enchantment of this armor piece keeps it on whoever wears it (curse of binding).
+    fn locks_armor(&self, _: &Stack) -> bool {
+        false
+    }
     /// Held slot of the hotbar (0..9).
     fn selected(&self) -> usize;
     /// Item thrown by the player (`thrown`: thrown in front of them).
     fn drop_item(&mut self, s: Stack, thrown: bool);
+    /// What a click leaves without a slot, dropped by the client too (unlike what a closing menu
+    /// gives back).
+    fn drop_rest(&mut self, s: Stack) {
+        self.drop_item(s, false);
+    }
     /// Result of the square grid (`w`×`w`), `None` without a recipe.
     fn craft(&mut self, grid: &[Option<Stack>], w: usize) -> Option<Stack>;
     /// Leftovers of the recipe per grid slot.
@@ -187,7 +196,7 @@ pub trait Env {
     fn is_fuel(&self, s: &Stack) -> bool;
     fn can_smelt(&self, s: &Stack, kind: u8) -> bool;
     /// Network fingerprint of a stack.
-    fn hashed(&self, s: Option<&Stack>) -> Option<HashedStack>;
+    fn hashed(&self, s: Option<&Stack>) -> Option<FingerprintedStack>;
     /// S7: station data (brewing, smithing, stonecutter recipes; enchantments).
     fn st_data(&self) -> Option<&crate::stations::Data> {
         None
@@ -295,8 +304,8 @@ fn add_resource(inv: &mut [Option<Stack>], items: &Items, slot: usize, s: &Stack
     s.count - add
 }
 
-/// Storing in the inventory. Returns the stack only if NOTHING could be
-/// stored (as in the game, a partial remainder is lost for the caller, which only throws in that case).
+/// Storing in the inventory: returns what did not fit, which the caller throws (in creative mode
+/// the rest is destroyed instead).
 pub fn inventory_add(
     inv: &mut [Option<Stack>],
     items: &Items,
@@ -317,7 +326,6 @@ pub fn inventory_add(
             None => Some(s),
         };
     }
-    let first = s.count;
     loop {
         let last = s.count;
         let rest = match slot_with_space(inv, items, selected, &s).or_else(|| free_slot(inv)) {
@@ -329,7 +337,7 @@ pub fn inventory_add(
             break;
         }
     }
-    if s.count == first && !creative { Some(s) } else { None }
+    (s.count > 0 && !creative).then_some(s)
 }
 
 /// Given back to the player: stored, otherwise thrown.
@@ -598,7 +606,7 @@ impl Menu {
         if let Role::Armor(_) | Role::MountEquip(_) = self.slots[i].role
             && let Some(s) = self.get(inv, i)
             && !env.creative()
-            && env.items().enchantment(s, "minecraft:binding_curse") > 0
+            && env.locks_armor(s)
         {
             return false;
         }
@@ -725,7 +733,7 @@ impl Menu {
                             let creative = env.creative();
                             let selected = env.selected();
                             if let Some(rest) = inventory_add(inv, env.items(), selected, rem, creative) {
-                                env.drop_item(rest, false);
+                                env.drop_rest(rest);
                             }
                         }
                     }
@@ -1493,10 +1501,10 @@ impl Menu {
         let moved = Stack { count: clicked.count - stack.count, ..clicked.clone() };
         self.on_take(env, inv, i, &moved);
         if role == Role::CraftResult && stack.count > 0 {
-            env.drop_item(stack, false);
+            env.drop_rest(stack);
         } else if role == Role::StationResult && stack.count > 0 && crate::stations::drops_rest(self) {
             // S7: stonecutter, rest of the quick move thrown.
-            env.drop_item(stack, false);
+            env.drop_rest(stack);
         }
         Some(clicked)
     }
@@ -1621,13 +1629,13 @@ impl Menu {
     }
 
     /// What the client announces after its click (the remote memory of the held item).
-    pub fn set_remote(&mut self, slot: i16, h: Option<HashedStack>) {
+    pub fn set_remote(&mut self, slot: i16, h: Option<FingerprintedStack>) {
         if let Some(r) = usize::try_from(slot).ok().and_then(|i| self.remote.get_mut(i)) {
             *r = Remote::Hashed(h);
         }
     }
 
-    pub fn set_remote_carried(&mut self, h: Option<HashedStack>) {
+    pub fn set_remote_carried(&mut self, h: Option<FingerprintedStack>) {
         self.remote_carried = Remote::Hashed(h);
     }
 

@@ -63,6 +63,11 @@ pub struct CommandPaths {
     pub slot_view: bool,
     /// `RUSTCRAFT_OPT_BOSSBARDIRTY`: a boss bar `set` that changes nothing marks nothing to save.
     pub bossbar_dirty: bool,
+    /// `RUSTCRAFT_OPT_OWN_RECORD_IN_PLACE`: the position and the score holder name of a source's
+    /// entity standing in another open world (`at @s`, a plain `@s` score holder) are read from
+    /// that world's lists, instead of in a visit of that world (two world exchanges); the
+    /// search across worlds itself does not depend on it.
+    pub own_record_in_place: bool,
 }
 
 #[cfg(test)]
@@ -96,6 +101,7 @@ impl CommandPaths {
             fill_predicate: rc_data::opt_switch!("RUSTCRAFT_OPT_FILLPREDICATE"),
             slot_view: rc_data::opt_switch!("RUSTCRAFT_OPT_SLOTVIEW"),
             bossbar_dirty: rc_data::opt_switch!("RUSTCRAFT_OPT_BOSSBARDIRTY"),
+            own_record_in_place: rc_data::opt_switch!("RUSTCRAFT_OPT_OWN_RECORD_IN_PLACE"),
         }
     }
 
@@ -119,6 +125,7 @@ impl CommandPaths {
         fill_predicate: false,
         slot_view: false,
         bossbar_dirty: false,
+        own_record_in_place: false,
     };
 
     /// Every path on: the defaults.
@@ -141,6 +148,7 @@ impl CommandPaths {
         fill_predicate: true,
         slot_view: true,
         bossbar_dirty: true,
+        own_record_in_place: true,
     };
 
     /// Runs `f` with the worlds it opens on `paths`.

@@ -1,0 +1,21 @@
+{
+    Level: {
+        yPos: -4b,
+        TileTicks: [
+            {p: 0, x: 5, i: "minecraft:water", y: -64, z: 0, t: 0},
+            {p: 0, x: 6, i: "minecraft:air", y: -48, z: 0, t: 0}
+        ],
+        Sections: [
+            {biomes: {}, Y: 3b},
+            {biomes: {}, Y: -4b, block_states: {palette: [{Name: "minecraft:lava"}]}},
+            {biomes: {}, Y: -4b, block_states: {palette: [{Name: "minecraft:water"}]}},
+            {Y: -5b},
+            {biomes: 5, Y: -6b}
+        ],
+        fluid_ticks: [
+            {p: 0, t: 0, x: 5, i: "minecraft:water", y: -64, z: 0},
+            {p: 0, t: 0, x: 6, i: "minecraft:empty", y: -48, z: 0}
+        ]
+    },
+    DataVersion: 2840
+}

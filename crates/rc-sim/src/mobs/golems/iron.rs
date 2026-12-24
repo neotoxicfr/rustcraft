@@ -2,8 +2,6 @@
 //! hard by throwing the target into the air, holds out a poppy, repairs with an iron ingot,
 //! cracks according to its HP; spawned by villagers (`summon_for_villager`).
 
-use rc_client::{EntityEvent, Event};
-
 use super::super::mob::{Ent, Mob};
 use super::super::mth::dist2;
 use super::super::species::Kind;
@@ -83,14 +81,11 @@ impl Server {
             Ent::Player => {
                 let kb = (m.pos()[0] - self.pos[0], m.pos()[2] - self.pos[2]);
                 let r = self.player_hurt_by_mob(m, ty, dmg, Some(kb));
+                self.forgive_player_it_killed(m);
                 if r {
                     // `0.4 × max(0, 1 − knockback resistance)` (player attribute).
                     let scale = (1.0 - self.player_attribute("minecraft:knockback_resistance")).max(0.0);
-                    let v = self.mobs.player_vel;
-                    let nv = [v[0], v[1] + f64::from(0.4f32) * scale, v[2]];
-                    self.mobs.player_vel = nv;
-                    let velocity = super::super::track::lp_quantize(nv);
-                    let _ = self.send(Event::Entity(EntityEvent::Motion { id: self.player_id, velocity }));
+                    self.player_add_velocity([0.0, f64::from(0.4f32) * scale, 0.0]);
                     self.player_thorns(m, ty); // G5-F02d
                 }
                 r
@@ -128,9 +123,63 @@ impl Server {
         }
     }
 
-    /// Player's reputation with a villager (gossip from F05).
-    pub(crate) fn villager_reputation(&self, villager: &Mob) -> i32 {
-        villager.npc.as_ref().map_or(0, |n| n.gossips.reputation(self.uuid))
+    /// Reputation of the player of profile `player` with a villager (gossip from F05).
+    fn villager_reputation(villager: &Mob, player: u128) -> i32 {
+        villager.npc.as_ref().map_or(0, |n| n.gossips.reputation(player))
+    }
+
+    /// Entity id of the player golem `m` defends its village against: one of this world with
+    /// their feet in `area`, whom a villager of `area` resents (reputation of -100 or less).
+    /// Combat conditions at 64 blocks, line of sight included, for the players and the
+    /// villagers. The last match wins: the villagers in the walk's order and, for each, the host
+    /// then the guests by seat. The installed player is the same afterwards.
+    fn player_villagers_resent(&mut self, m: &mut Mob, area: &rc_physics::Aabb) -> Option<i32> {
+        let before = self.installed_seat();
+        let mut near = self.players_standing_here();
+        near.retain(|p| (0..3).all(|i| area.min[i] <= p.pos[i] && p.pos[i] < area.max[i]));
+        near.sort_by_key(|p| p.seat);
+        near.retain(|p| {
+            self.install_player_for_mob(m, p.seat);
+            self.targeting_ok(m, Ent::Player, true, 64.0, true, true)
+        });
+        self.install_player_for_mob(m, before);
+        // Without a valid player no villager can change anything: their scan is skipped (the
+        // sight rays have no observable effect).
+        if near.is_empty() {
+            return None;
+        }
+        let mut resented = None;
+        // Villagers only, through the per-species index; the checks read the server without
+        // changing it, so they run during the walk (no list collected).
+        for o in self.mobs.of_kind(Kind::Villager).filter(|o| o.touches(area)) {
+            for p in &near {
+                if Self::villager_reputation(o, p.uuid) <= -100
+                    && self.targeting_ok(m, Ent::Mob(o.id), true, 64.0, true, true)
+                {
+                    resented = Some(p.id);
+                }
+            }
+        }
+        resented
+    }
+
+    /// Whether golem `m` can turn on the player of entity `id`, whom it never forgets: any but a
+    /// creative or spectator one, dead or away included (it then has nobody to chase). Standing
+    /// in this world, that player becomes the one the golem deals with.
+    fn golem_turns_on(&mut self, m: &mut Mob, id: i32) -> bool {
+        let game_mode = if id == self.player_id {
+            self.game_mode
+        } else {
+            self.kept_players().find(|(_, c)| c.player_id == id).map_or(0, |(_, c)| c.game_mode)
+        };
+        if game_mode == 1 || game_mode == 3 {
+            return false;
+        }
+        if let Some(seat) = self.seat_of_player_here(id) {
+            self.install_player_for_mob(m, seat);
+            self.bind_mob_to_installed_player(m);
+        }
+        true
     }
 
     /// Distance in sections from a SECTION to the nearest village (POI registry from F05).
@@ -239,24 +288,11 @@ impl Server {
                     min: [bb.min[0] - 10.0, bb.min[1] - 8.0, bb.min[2] - 10.0],
                     max: [bb.max[0] + 10.0, bb.max[1] + 8.0, bb.max[2] + 10.0],
                 };
-                // Combat conditions at 64 blocks, line of sight included (villagers and player).
-                // Without a valid player no villager can change anything: their scan is skipped
-                // (the sight rays have no observable effect).
-                let player_near =
-                    self.player_feet_in(&area) && self.targeting_ok(m, Ent::Player, true, 64.0, true, true);
-                if player_near {
-                    // Villagers only, through the per-species index; the checks read the server
-                    // without changing it, so they run during the walk (no list collected).
-                    for o in self.mobs.of_kind(Kind::Villager).filter(|o| o.touches(&area)) {
-                        if self.villager_reputation(o) <= -100
-                            && self.targeting_ok(m, Ent::Mob(o.id), true, 64.0, true, true)
-                        {
-                            *potential = Some(Ent::Player);
-                        }
-                    }
+                if let Some(id) = self.player_villagers_resent(m, &area) {
+                    *potential = Some(id);
                 }
                 // The potential target is never forgotten (goal always valid afterward).
-                potential.is_some() && !(self.game_mode == 1 || self.game_mode == 3)
+                potential.is_some_and(|id| self.golem_turns_on(m, id))
             }
             GolemGoal::Ranged { .. } => false,
         }
@@ -289,7 +325,9 @@ impl Server {
                 self.offer_flower(m, true);
             }
             GolemGoal::DefendVillage { potential, .. } => {
-                m.target = *potential;
+                // A player away from this world is not the installed one: the golem has no target
+                // rather than the wrong one.
+                m.target = potential.filter(|&id| id == self.player_id).map(|_| Ent::Player);
             }
             GolemGoal::Ranged { .. } => {}
         }
@@ -311,7 +349,10 @@ impl Server {
                         min: [bb.min[0] - 6.0, bb.min[1] - 2.0, bb.min[2] - 6.0],
                         max: [bb.max[0] + 6.0, bb.max[1] + 2.0, bb.max[2] + 6.0],
                     };
-                    if o.kind == Kind::CopperGolem && o.equipment[7].is_none() && area.intersects(&o.bbox()) {
+                    if self.bz_etag(o.kind, "minecraft:accepts_iron_golem_gift")
+                        && o.equipment[7].is_none()
+                        && area.intersects(&o.bbox())
+                    {
                         super::give_antenna_poppy(self, &mut o);
                     }
                     if let Err(o) = self.mobs.list.try_put(i, o) {
@@ -335,7 +376,8 @@ impl Server {
         }
     }
 
-    /// Closest villager or copper golem (6 blocks, box ±6/±2/±6, no combat).
+    /// Closest mob a flower may be offered to: a villager or a copper golem, unless a pack changes
+    /// the tag (6 blocks, box ±6/±2/±6, no combat).
     pub(crate) fn flower_candidate(&self, m: &mut Mob) -> Option<Ent> {
         let bb = m.bbox();
         let area = rc_physics::Aabb {
@@ -343,7 +385,10 @@ impl Server {
             max: [bb.max[0] + 6.0, bb.max[1] + 2.0, bb.max[2] + 6.0],
         };
         let mut best: Option<(f64, Ent)> = None;
-        for o in self.mobs.of_kinds([Kind::Villager, Kind::CopperGolem]).filter(|o| o.touches(&area)) {
+        for o in self.mobs.list.iter().filter(|o| o.touches(&area)) {
+            if !self.bz_etag(o.kind, "minecraft:candidate_for_iron_golem_gift") {
+                continue;
+            }
             // Non-combat conditions at 6 blocks, line of sight included.
             if !self.targeting_ok(m, Ent::Mob(o.id), false, 6.0, true, true) {
                 continue;
@@ -377,23 +422,25 @@ impl Server {
         target.or_else(|| self.land_random_pos(m, 10, 7))
     }
 
+    /// Villagers touching `area` who want a golem, in the walk's order.
+    fn villagers_wanting_golem<'a>(&'a self, area: &'a rc_physics::Aabb) -> impl Iterator<Item = &'a Mob> {
+        self.mobs.of_kind(Kind::Villager).filter(move |o| o.touches(area) && self.villager_wants_golem(o))
+    }
+
     /// Toward a villager (box widened by 32) who wants a golem, drawn on the world random.
-    fn golem_towards_villager(&mut self, m: &mut Mob) -> Option<[f64; 3]> {
+    pub(super) fn golem_towards_villager(&mut self, m: &mut Mob) -> Option<[f64; 3]> {
         let b = m.bbox();
         let area = rc_physics::Aabb {
             min: [b.min[0] - 32.0, b.min[1] - 32.0, b.min[2] - 32.0],
             max: [b.max[0] + 32.0, b.max[1] + 32.0, b.max[2] + 32.0],
         };
-        let wants: Vec<[f64; 3]> = self
-            .mobs
-            .of_kind(Kind::Villager)
-            .filter(|o| o.touches(&area) && self.villager_wants_golem(o))
-            .map(|o| o.pos())
-            .collect();
-        if wants.is_empty() {
+        // Counted, then walked again up to the one drawn: no list to allocate.
+        let wanting = self.villagers_wanting_golem(&area).count();
+        if wanting == 0 {
             return None;
         }
-        let to = wants[self.mobs.rng.next_int_bound(wants.len() as i32) as usize];
+        let drawn = self.mobs.rng.next_int_bound(wanting as i32) as usize;
+        let to = self.villagers_wanting_golem(&area).nth(drawn)?.pos();
         self.rpos_land_towards(m, None, 10, 7, to)
     }
 
@@ -408,7 +455,8 @@ impl Server {
             // order, each column once), then read each section alone.
             self.poi_prepare_village_batch((-2..=2).flat_map(|z| (-2..=2).map(move |x| (c[0] + x, c[2] + z))));
         }
-        let mut secs = Vec::new();
+        // The cube's 125 sections at most: the list stays on the stack.
+        let mut secs: smallvec::SmallVec<[[i32; 3]; 128]> = smallvec::SmallVec::new();
         // Traversal order of a cube of sections: x fastest, then y, then z.
         for z in -2..=2 {
             for y in -2..=2 {

@@ -49,6 +49,7 @@ fn open(tag: &str) -> T {
         uuid,
         info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
+        packs: Default::default(),
     };
     let mut s = match Server::open(opts, uuid, data, peer, Arc::new(AtomicBool::new(false))) {
         Ok(s) => s,
@@ -165,9 +166,11 @@ fn compute_values_errors_and_messages() {
     f.eq("abs min", (r, m.1), ((false, 0), vec!["Overflow to represent absolute value of Integer.MIN_VALUE".to_owned()]));
     let (r, m) = c(&mut t, "compute default integer {type:\"minecraft:from_float\",input:3.0e9}");
     f.eq("float too big", (r, m.1), ((false, 0), vec!["Value 3000000000 can't be safely converted to int".to_owned()]));
-    // A bare number reads as an identifier first (like the game): unknown provider.
-    let (r, m) = c(&mut t, "compute default float 2.5");
-    f.eq("bare number", (r, m.0), ((false, 0), "argument.resource_or_id.no_such_element".into()));
+    // A bare number reads as an identifier first (like the game): unknown provider, refused while
+    // the command is read, so the text typed up to there follows the message.
+    let r = run(&mut t.s, "compute default float 2.5");
+    let keys: Vec<String> = chats(&t).iter().map(|c| key(c).to_owned()).collect();
+    f.eq("bare number", (r, keys), ((false, 0), vec!["argument.resource_or_id.no_such_element".into(), String::new()]));
     let k = |v: &str| format!("{{type:\"minecraft:constant\",value:{v}}}");
     let (r, m) = c(&mut t, &format!("compute default float {}", k("2.5")));
     f.eq("rounded", (r, m), ((true, 2), ("command.compute.result.unnamed.rounded".into(), vec!["2.5".into(), "2".into()])));
@@ -315,13 +318,9 @@ fn fetchprofile_and_join_use_the_name_cache() {
     let file = t.dir.parent().and_then(std::path::Path::parent).expect("game folder").join("usercache.json");
     let uuid = t.s.uuid;
     t.s.user_cache().lock().unwrap().add(uuid, "OldName");
-    let _ = chats(&t);
-    t.s.join();
-    let joined = chats(&t)
-        .iter()
-        .find(|c| key(c).starts_with("multiplayer.player.joined"))
-        .map(|c| (key(c).to_owned(), args(c).iter().map(arg_text).collect::<Vec<_>>()));
-    f.eq("join recalls the old name", joined, Some(("multiplayer.player.joined.renamed".into(), vec!["G3F08".into(), "OldName".into()])));
+    let joined = t.s.arrival_message();
+    let joined = (key(&joined).to_owned(), args(&joined).iter().map(arg_text).collect::<Vec<_>>());
+    f.eq("join recalls the old name", joined, ("multiplayer.player.joined.renamed".into(), vec!["G3F08".into(), "OldName".into()]));
     let read = || -> Vec<serde_json::Value> {
         serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&file).unwrap_or_default())
             .ok()

@@ -10,7 +10,7 @@ use crate::Error;
 use crate::json::{self, Json};
 
 /// Folders kept under `data/<ns>/`.
-const KINDS: [&str; 12] = [
+const KINDS: [&str; 13] = [
     "worldgen/feature/",
     "worldgen/placed_feature/",
     "worldgen/biome/",
@@ -22,17 +22,35 @@ const KINDS: [&str; 12] = [
     "tags/block/",
     "tags/fluid/",
     "tags/worldgen/biome/",
+    "tags/worldgen/structure_set/",
     "structure/",
 ];
 
 /// Raw files indexed by `<type>/<ns>:<path without extension>` (type = `feature`,
 /// `placed_feature`, `biome`, `block_state_provider`, `structure`, `structure_set`,
-/// `template_pool`, `processor_list`, `tags_block`, `tags_fluid`, `tags_worldgen_biome`, and
-/// `template` for the `structure/*.nbt` templates).
+/// `template_pool`, `processor_list`, `tags_block`, `tags_fluid`, `tags_worldgen_biome`,
+/// `tags_worldgen_structure_set`, and `template` for the `structure/*.nbt` templates).
 #[derive(Debug, Default, Clone)]
 pub struct DecorData {
     /// Bytes borrowed from the process's jar index (`rc_data::jar`), without copy.
     files: HashMap<String, Arc<[u8]>>,
+}
+
+/// Type under which the files of a folder of [`KINDS`] are indexed.
+fn type_of(folder: &str) -> String {
+    match folder {
+        "structure/" => "template".to_owned(),
+        k => k.trim_end_matches('/').trim_start_matches("worldgen/").replace('/', "_"),
+    }
+}
+
+/// Entry of the jar behind a key of [`classify`].
+fn entry_of(key: &str) -> Option<String> {
+    let (kind, name) = key.split_once(':')?;
+    let (kind, ns) = kind.split_once('/')?;
+    let folder = KINDS.into_iter().find(|k| type_of(k) == kind)?;
+    let extension = if folder == "structure/" { "nbt" } else { "json" };
+    Some(format!("data/{ns}/{folder}{name}.{extension}"))
 }
 
 fn classify(entry: &str) -> Option<String> {
@@ -40,12 +58,8 @@ fn classify(entry: &str) -> Option<String> {
     let (ns, rest) = rest.split_once('/')?;
     for k in KINDS {
         if let Some(name) = rest.strip_prefix(k) {
-            if k == "structure/" {
-                return Some(format!("template/{ns}:{}", name.strip_suffix(".nbt")?));
-            }
-            let name = name.strip_suffix(".json")?;
-            let kind = k.trim_end_matches('/').trim_start_matches("worldgen/").replace('/', "_");
-            return Some(format!("{kind}/{ns}:{name}"));
+            let name = name.strip_suffix(if k == "structure/" { ".nbt" } else { ".json" })?;
+            return Some(format!("{}/{ns}:{name}", type_of(k)));
         }
     }
     None
@@ -112,6 +126,10 @@ impl DecorData {
                 }
             }
         }
+        // Same refusal as the jar readers: a folder without any feature is not decoration data.
+        if !files.keys().any(|k| k.starts_with("feature/")) {
+            return Err(Error::Missing(format!("no decoration feature in {}", root.display())));
+        }
         Ok(DecorData { files })
     }
 
@@ -119,6 +137,18 @@ impl DecorData {
     #[cfg(test)]
     pub(crate) fn entries(&self) -> std::collections::BTreeMap<&str, &[u8]> {
         self.files.iter().map(|(k, v)| (k.as_str(), &**v)).collect()
+    }
+
+    /// These data under a world's data packs ([`crate::data::DataPack::apply`]).
+    pub fn apply(&mut self, packs: &crate::PackOverlay) {
+        if !packs.filters.is_empty() {
+            self.files.retain(|key, _| entry_of(key).is_none_or(|entry| !packs.hides(&entry)));
+        }
+        for (entry, bytes) in &packs.files {
+            if let Some(key) = classify(entry) {
+                self.files.insert(key, bytes.clone());
+            }
+        }
     }
 
     pub fn insert(&mut self, key: &str, text: String) {
@@ -134,8 +164,8 @@ impl DecorData {
         self.files
             .iter()
             .filter_map(|(k, v)| {
-                let v = if share { v.clone() } else { Arc::from(v.to_vec()) };
-                Some((k.strip_prefix(&prefix)?.to_owned(), v))
+                let name = k.strip_prefix(&prefix)?.to_owned();
+                Some((name, if share { v.clone() } else { Arc::from(v.to_vec()) }))
             })
             .collect()
     }
@@ -167,6 +197,26 @@ impl DecorData {
         self.tags("tags_fluid")
     }
 
+    /// Biomes of the tag `name` (no `#`), nested tags included; `None`: no such tag.
+    pub fn biomes_tagged(&self, name: &str) -> Option<Vec<String>> {
+        let tags = self.tags("tags_worldgen_biome");
+        let mut wanted = vec![crate::data::full_id(name)];
+        tags.get(&wanted[0])?;
+        let mut biomes = Vec::new();
+        let mut next = 0;
+        while let Some(tag) = wanted.get(next).cloned() {
+            next += 1;
+            for (entry, _) in tags.get(&tag).into_iter().flatten() {
+                match entry.strip_prefix('#') {
+                    Some(nested) if !wanted.iter().any(|w| w == nested) => wanted.push(nested.to_owned()),
+                    Some(_) => {}
+                    None => biomes.push(entry.clone()),
+                }
+            }
+        }
+        Some(biomes)
+    }
+
     fn tags(&self, kind: &str) -> HashMap<String, Vec<(String, bool)>> {
         let mut out = HashMap::new();
         for id in self.ids(kind) {
@@ -193,5 +243,42 @@ fn full(s: &str) -> String {
     match s.strip_prefix('#') {
         Some(t) => format!("#{}", crate::data::full_id(t)),
         None => crate::data::full_id(s),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(root: &Path, rel: &str, bytes: &[u8]) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, bytes).unwrap();
+    }
+
+    /// A folder is refused without any feature, as the two jar readers do.
+    #[test]
+    fn folder_without_feature_is_refused() {
+        let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-decor-dir-{}", std::process::id())));
+        write(&root, "data/minecraft/worldgen/biome/plains.json", b"{}");
+        assert!(matches!(DecorData::from_dir(&root), Err(Error::Missing(_))));
+        write(&root, "data/minecraft/worldgen/feature/oak.json", b"{}");
+        let d = DecorData::from_dir(&root).expect("folder with a feature");
+        assert_eq!(d.ids("feature"), ["minecraft:oak"]);
+        assert_eq!(d.ids("biome"), ["minecraft:plains"]);
+    }
+
+    /// `files_of` gives the files of its kind only, on the shared and on the copying path alike.
+    #[test]
+    fn files_of_keeps_the_kind() {
+        let mut d = DecorData::default();
+        d.insert("template/minecraft:a", "x".to_owned());
+        d.insert("template/minecraft:b", "y".to_owned());
+        d.insert("feature/minecraft:a", "z".to_owned());
+        let t = d.files_of("template");
+        let mut names: Vec<_> = t.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["minecraft:a", "minecraft:b"]);
+        assert_eq!(&*t["minecraft:a"], b"x");
     }
 }

@@ -26,19 +26,24 @@ fn host_beside_guest(tag: &str, blocks: &[([i32; 3], &str)]) -> (T, G) {
     (t, g)
 }
 
-/// Break effects (position, broken state) among packets `ps` received by a guest.
-fn break_effects_in(t: &T, ps: &[Vec<u8>]) -> Vec<([i32; 3], i32)> {
+/// World events of `kind` (position, data) among packets `ps` received by a guest.
+fn level_events_in(t: &T, ps: &[Vec<u8>], kind: i32) -> Vec<([i32; 3], i32)> {
     let level_event = ids(t).level_event;
     ps.iter()
         .filter(|p| id_of(p) == level_event)
         .filter_map(|p| {
             let mut r = rc_proto::Reader::new(body(p));
-            let kind = i32::decode(&mut r).ok()?;
+            let event = i32::decode(&mut r).ok()?;
             let pos = rc_proto::BlockPos::decode(&mut r).ok()?;
             let data = i32::decode(&mut r).ok()?;
-            (kind == 2001).then_some(([pos.x, pos.y, pos.z], data))
+            (event == kind).then_some(([pos.x, pos.y, pos.z], data))
         })
         .collect()
+}
+
+/// Break effects (position, broken state) among packets `ps` received by a guest.
+fn break_effects_in(t: &T, ps: &[Vec<u8>]) -> Vec<([i32; 3], i32)> {
+    level_events_in(t, ps, 2001)
 }
 
 /// Break effects (position, broken state) the host received.
@@ -81,7 +86,9 @@ fn fire_put_out_by_hand_shows_no_pieces() {
     let fire = [1, FLOOR + 1, 1];
     let (mut t, g) = host_beside_guest("break-fire", &[(fire, "minecraft:fire")]);
     assert!(t.s.player_destroy_block(fire), "fire put out");
-    assert!(break_effects_in(&t, &guest_packets(&g)).is_empty(), "no pieces for fire");
+    let seen = guest_packets(&g);
+    assert!(break_effects_in(&t, &seen).is_empty(), "no pieces for fire");
+    assert_eq!(level_events_in(&t, &seen, 1009), [(fire, 0)], "the guest hears the fire go out");
 }
 
 /// In creative, the upper half of a door broken takes the lower one without loot. Like the game:

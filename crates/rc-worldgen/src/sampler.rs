@@ -1,6 +1,8 @@
 //! Compiled samplers and their evaluation (spec § 3.4–3.8), point path and volume
 //! path, as the game uses them (they are not always bit-for-bit equal).
 
+use std::sync::Arc;
+
 use crate::density::{Axis, Metric, RoundKind, Unary, round_to_integer, squeeze};
 use crate::math::{clamp, floor_div, floor_mod, jmax, jmin, lerp, lerp3, signum};
 use crate::noise::{NoiseStack, Simplex};
@@ -9,7 +11,7 @@ use crate::volume::Volume;
 mod eval_counts;
 
 use eval_counts::count;
-pub use eval_counts::{EvalCounts, count_evaluations, take_eval_counts};
+pub use eval_counts::{CountingGuard, EvalCounts, count_evaluations, counting_evaluations, take_eval_counts};
 
 /// Index of a sampler in the generator's table.
 pub type Sid = u32;
@@ -127,6 +129,11 @@ pub enum S {
         thresholds: Vec<f32>,
         functions: Vec<Sid>,
     },
+    /// Weight of the new terrain and offset of the old one ([`crate::blend`]), read from the
+    /// context; without old terrain there, 1 and 0. Only a generator that blends has these nodes.
+    BlendAlpha,
+    BlendOffset,
+    BlendDensity(Sid),
     Cache {
         id: u32,
         input: Sid,
@@ -262,6 +269,8 @@ pub struct Ctx {
     /// Bytes held by `pool` (sum of the capacities).
     pool_bytes: usize,
     opts: Opts,
+    /// Old terrain the chunk blends into; belongs to one chunk like the caches.
+    pub blend: Option<Arc<crate::blend::Blend>>,
     /// Test hook: every taken buffer is filled with NaN (see [`Ctx::poison_taken_buffers`]).
     poison: bool,
 }
@@ -313,6 +322,7 @@ impl Ctx {
     /// interpolation or a noise whose scale is not a power of 2. Once reset, the context can
     /// also serve another program (another dimension or seed).
     pub fn reset_for_reuse(&mut self) {
+        self.blend = None;
         let Some(mut cells) = self.cells.take() else { return };
         for c in &mut cells {
             c.volume = None;
@@ -453,20 +463,27 @@ pub fn rows_hull(v: &Volume, buf: &[f32], need: impl Fn(f32) -> bool) -> Option<
     (lo < hi).then_some((lo as i32, hi as i32))
 }
 
-/// Rows to compute for a branch whose interpolated nodes have the mesh `cell` (0: none):
-/// the start is brought back to a cell boundary (or to the bottom of the volume) so that interpolation there
-/// restarts from the same corner as in the whole volume; a single row of a taller volume would take
-/// another interpolation path, hence the whole volume in that case.
-pub fn snap_rows(v: &Volume, cell: i32, (mut r0, r1): (i32, i32)) -> (i32, i32) {
+/// Rows to compute for a branch whose interpolated nodes have the mesh `cell` (0: none; −1: unknown,
+/// hence the whole volume). The start is brought back to a cell boundary (or to the bottom of the
+/// volume) so that interpolation there restarts from the same corner as in the whole volume. Block by
+/// block, one row more is taken above the last one: if that last row is on a cell boundary, the whole
+/// volume interpolates it towards the corner above, which can make it NaN (infinite corner) or change
+/// the sign of a zero, and a volume ending on it has no such corner. A single row of a taller volume
+/// would take another interpolation path, hence the whole volume in that case.
+pub fn snap_rows(v: &Volume, cell: i32, (mut r0, mut r1): (i32, i32)) -> (i32, i32) {
+    if cell == 0 {
+        return (r0, r1);
+    }
     if cell < 0 {
-        r0 = 0;
+        return (0, v.sy);
     }
-    if cell > 1 {
-        while r0 > 0 && floor_mod(v.by(r0), cell) != 0 {
-            r0 -= 1;
-        }
+    while r0 > 0 && floor_mod(v.by(r0), cell) != 0 {
+        r0 -= 1;
     }
-    if cell != 0 && r1 - r0 == 1 && v.sy > 1 {
+    if v.sty == 1 && r1 < v.sy {
+        r1 += 1;
+    }
+    if r1 - r0 == 1 && v.sy > 1 {
         return (0, v.sy);
     }
     (r0, r1)
@@ -488,11 +505,16 @@ fn rows_of(full: &Volume, sub: &Volume, cell: i32) -> Option<usize> {
     if k + sub.sy > full.sy {
         return None;
     }
-    if cell != 0 && sub.sy == 1 && full.sy > 1 {
-        return None;
-    }
-    if k > 0 && (cell < 0 || cell > 1 && floor_mod(sub.y0, cell) != 0) {
-        return None;
+    if cell != 0 && sub.sy < full.sy {
+        // Unknown mesh, another interpolation path, or no corner above the last row (see
+        // [`snap_rows`]).
+        let last_row_cut = sub.sty == 1 && k + sub.sy < full.sy;
+        if cell < 0 || sub.sy == 1 || last_row_cut {
+            return None;
+        }
+        if k > 0 && floor_mod(sub.y0, cell) != 0 {
+            return None;
+        }
     }
     Some(k as usize)
 }
@@ -554,8 +576,8 @@ fn lattice_axis((w0, wst, wn): (i32, i32, i32), (v0, vst, vn): (i32, i32, i32)) 
     (last < i64::from(wn)).then_some((first as i32, stride as i32))
 }
 
-/// Common mesh (lcm) of two branches: 0 = no interpolation, -1 = too large (the
-/// sub-volume then keeps the bottom of the volume).
+/// Common mesh (lcm) of two branches: 0 = no interpolation, -1 = too large (the volume is then
+/// never cut).
 fn cell_join(a: i32, b: i32) -> i32 {
     if a < 0 || b < 0 {
         return -1;
@@ -588,7 +610,7 @@ fn reads_y_itself(s: &S) -> bool {
     match s {
         S::Noise { y, .. } | S::ShiftedXz { y, .. } | S::ShiftedXyz { y, .. } => *y != 0.0,
         S::GradClamp { axis, .. } | S::GradRepeat { axis, .. } | S::GradMirror { axis, .. } => *axis == Axis::Y,
-        S::Distance { .. } | S::Interpolated { .. } => true,
+        S::Distance { .. } | S::Interpolated { .. } | S::BlendDensity(_) => true,
         _ => false,
     }
 }
@@ -620,6 +642,8 @@ impl S {
     pub fn children(&self, mut f: impl FnMut(Sid)) {
         match self {
             S::Const(_)
+            | S::BlendAlpha
+            | S::BlendOffset
             | S::Noise { .. }
             | S::ShiftB { .. }
             | S::EndIslands { .. }
@@ -650,6 +674,7 @@ impl S {
                 f(*b);
             }
             S::ConstAdd(a, _)
+            | S::BlendDensity(a)
             | S::ConstSub(_, a)
             | S::ConstMul(a, _)
             | S::ConstDiv(_, a)
@@ -889,6 +914,9 @@ impl Program {
     /// Adds a node (its children are already in the table) and notes its interpolation mesh.
     pub fn push(&mut self, s: S) -> Sid {
         let mut cell = match s {
+            // Mesh of one row over another interpolation: its last row but one already reads the row
+            // cut by the volume. No 26.3 function does it: never cut.
+            S::Interpolated { cy, input, .. } if cy <= 1 && self.cell_of(input) != 0 => -1,
             S::Interpolated { cy, .. } => cy.max(1),
             _ => 0,
         };
@@ -897,6 +925,8 @@ impl Program {
         let pow2 = |k: f64| k == 0.0 || (k.is_normal() && k.to_bits() & ((1 << 52) - 1) == 0);
         let mut flags = match s {
             S::Interpolated { .. } => 0,
+            // The value belongs to the chunk that blends, not to the position alone.
+            S::BlendAlpha | S::BlendOffset | S::BlendDensity(_) => 0,
             S::Noise { xz, y, .. } if !(pow2(xz) && pow2(y)) => 0,
             // At a point, a zero left side skips the right one and the comparisons go through the
             // Java min and max; over a volume, the sides are multiplied and compared: −0, +0 and NaN
@@ -1095,6 +1125,12 @@ impl Program {
             S::EndIslands { simplex } => {
                 count(|c| c.point_noises += 1);
                 (island_height(&self.simplex[*simplex as usize], x / 8, z / 8) - 8.0) / 128.0
+            }
+            S::BlendAlpha => ctx.blend.as_ref().map_or(1.0, |b| b.alpha(x, z)),
+            S::BlendOffset => ctx.blend.as_ref().map_or(0.0, |b| b.offset(x, z)),
+            S::BlendDensity(a) => {
+                let noise = self.value(*a, ctx, x, y, z);
+                ctx.blend.as_ref().map_or(noise, |b| b.density(x, y, z, noise))
             }
             S::Distance { p, metric: m } => metric(*m, (p[0] - x) as f32, (p[1] - y) as f32, (p[2] - z) as f32),
             S::GradClamp { axis, from, min, max, from_v, factor } => {
@@ -1340,12 +1376,22 @@ impl Program {
                 out.copy_from_slice(b);
                 return;
             }
-            // Rows of a volume already in cache (sub-volume of a choice restricted in y).
+            // Rows of a volume already in cache (sub-volume of a choice restricted in y). Not above a
+            // cache with a non-exact entry: computing `v` would make that one hold `v` too.
             if opts.range_yvol
+                && self.restrictable(input)
                 && let Some(k) = rows_of(w, v, self.cell_of(input))
             {
                 count(|n| n.cache_volume_rows += 1);
                 copy_rows(b, w, k, out, v);
+                // An exact input gives its points the values of the rows left out too: the taller
+                // volume stays, for the next choices. Otherwise the cache holds `v`, as if it had
+                // computed it.
+                if self.flags_of(input) & EXACT == 0 {
+                    let mut held = self.retarget_cache_to_volume(id, ctx, v);
+                    held.copy_from_slice(out);
+                    self.keep_in_cache(id, ctx, held);
+                }
                 return;
             }
             // An exact input gives each point the same value whatever the volume around it, so the
@@ -1493,6 +1539,33 @@ impl Program {
                         let val = (island_height(n, bx / 8, bz / 8) - 8.0) / 128.0;
                         let at = v.index(ix, 0, iz);
                         out[at..at + v.sy as usize].fill(val);
+                    }
+                }
+            }
+            S::BlendAlpha | S::BlendOffset => {
+                let Some(b) = ctx.blend.clone() else {
+                    out.fill(if matches!(self.node(s), S::BlendAlpha) { 1.0 } else { 0.0 });
+                    return;
+                };
+                let alpha = matches!(self.node(s), S::BlendAlpha);
+                for iz in 0..v.sz {
+                    for ix in 0..v.sx {
+                        let (bx, bz) = (v.bx(ix), v.bz(iz));
+                        let at = v.index(ix, 0, iz);
+                        out[at..at + v.sy as usize].fill(if alpha { b.alpha(bx, bz) } else { b.offset(bx, bz) });
+                    }
+                }
+            }
+            S::BlendDensity(a) => {
+                self.volume(*a, ctx, out, v);
+                let Some(b) = ctx.blend.clone() else { return };
+                let mut i = 0;
+                for iz in 0..v.sz {
+                    for ix in 0..v.sx {
+                        for iy in 0..v.sy {
+                            out[i] = b.density(v.bx(ix), v.by(iy), v.bz(iz), out[i]);
+                            i += 1;
+                        }
                     }
                 }
             }
@@ -2050,7 +2123,144 @@ impl Program {
 
 #[cfg(test)]
 mod tests {
-    use super::size_class;
+    use super::{Ctx, Opts, Program, S, Sid, size_class};
+    use crate::density::{Axis, Unary};
+    use crate::volume::Volume;
+
+    /// Paths compared with `Opts::OLD`.
+    const NEW_PATHS: [(&str, Opts); 2] = [("range_yvol", Opts { range_yvol: true, ..Opts::OLD }), ("all", Opts::NEW)];
+
+    /// `from_v + factor × (y held in 0..=max)`.
+    fn y_gradient(p: &mut Program, max: i32, from_v: f32, factor: f32) -> Sid {
+        p.push(S::GradClamp { axis: Axis::Y, from: 0, min: 0, max, from_v, factor })
+    }
+
+    /// Reciprocal of a gradient that reaches 0 at y = 4: +∞ from there up, finite below.
+    fn infinite_from_4(p: &mut Program) -> Sid {
+        let gradient = y_gradient(p, 4, 4.0, -1.0);
+        p.push(S::Unary(Unary::Reciprocal, gradient))
+    }
+
+    fn interpolated(p: &mut Program, input: Sid, cy: i32) -> Sid {
+        p.push(S::Interpolated { input, cxz: 4, cy, ixz: 0.25, iy: 1.0 / cy as f32 })
+    }
+
+    fn volume(p: &Program, s: Sid, ctx: &mut Ctx, v: &Volume) -> Vec<f32> {
+        let mut out = vec![0.0; v.size()];
+        p.volume(s, ctx, &mut out, v);
+        out
+    }
+
+    /// Bits, every NaN counted as the same value.
+    fn bits(values: &[f32]) -> Vec<u32> {
+        values.iter().map(|x| if x.is_nan() { u32::MAX } else { x.to_bits() }).collect()
+    }
+
+    /// The last row a choice reads can sit on a cell boundary: over the whole volume it still goes
+    /// through the upper corner of its cell, and an infinite corner there makes it NaN. Cutting the
+    /// volume right after that row must not lose the corner, whatever the meshes under the branch.
+    #[test]
+    fn last_row_read_by_a_choice_keeps_the_corner_above_it() {
+        type Branch = fn(&mut Program) -> Sid;
+        let one_mesh: Branch = |p| {
+            let input = infinite_from_4(p);
+            interpolated(p, input, 2)
+        };
+        let mesh_of_one_row: Branch = |p| {
+            let input = infinite_from_4(p);
+            interpolated(p, input, 1)
+        };
+        let two_meshes: Branch = |p| {
+            let input = infinite_from_4(p);
+            let finite = y_gradient(p, 64, 0.0, 1.0);
+            let (a, b) = (interpolated(p, input, 2), interpolated(p, finite, 5));
+            p.push(S::Add(a, b))
+        };
+        // Row 1 reads the corner at row 2, itself interpolated towards the corner at row 4.
+        let mesh_over_a_mesh: Branch = |p| {
+            let input = infinite_from_4(p);
+            let inner = interpolated(p, input, 2);
+            interpolated(p, inner, 1)
+        };
+        for (label, branch, last_y, (height, step)) in [
+            ("mesh of 2", one_mesh, 2, (4, 1)),
+            ("mesh of 2, one row out of two", one_mesh, 2, (4, 2)),
+            ("mesh of 1", mesh_of_one_row, 3, (8, 1)),
+            ("meshes of 2 and 5", two_meshes, 2, (8, 1)),
+            ("mesh of 1 over a mesh of 2", mesh_over_a_mesh, 1, (8, 1)),
+        ] {
+            let mut p = Program::default();
+            let inside = branch(&mut p);
+            let y = y_gradient(&mut p, 64, 0.0, 1.0);
+            let outside = p.push(S::Const(0.0));
+            let choice = p.push(S::Range { input: y, min: 0.0, max: last_y as f32 + 1.0, inside, outside });
+            let v = Volume::stepped(4, height, 4, 0, 0, 0, 1, step, 1);
+            let want = volume(&p, choice, &mut Ctx::uncached_with(Opts::OLD), &v);
+            assert!(
+                want[v.index(0, last_y / step, 0)].is_nan(),
+                "{label}: the corner above does not show, nothing is proved"
+            );
+            for (path, opts) in NEW_PATHS {
+                let got = volume(&p, choice, &mut Ctx::uncached_with(opts), &v);
+                assert_eq!(bits(&got), bits(&want), "{label}, {path}");
+            }
+        }
+    }
+
+    /// Rows asked straight from a cache that holds a taller volume: when its input gives a volume and
+    /// a point different values, the cache must then hold the rows asked, as if it had computed them,
+    /// and so must the caches below it. A point left out of these rows goes through the point path.
+    #[test]
+    fn rows_read_from_a_taller_cached_volume_leave_the_cache_on_these_rows() {
+        let mut p = Program::default();
+        // 0 × −1 at y = 0: −0 over a volume, +0 at a point.
+        let (y, minus_one) = (y_gradient(&mut p, 64, 0.0, 1.0), p.push(S::Const(-1.0)));
+        let product = p.push(S::Mul(y, minus_one));
+        let inner = p.push(S::Cache { id: 0, input: product });
+        let shifted = p.push(S::ConstAdd(inner, 1.0));
+        let outer = p.push(S::Cache { id: 1, input: shifted });
+        let (tall, rows) = (Volume::new(4, 4, 4, 0, 0, 0), Volume::new(4, 3, 4, 0, 1, 0));
+        for (label, root) in [("the cache itself", inner), ("a cache above it", outer)] {
+            let read = |opts: Opts| {
+                let mut ctx = Ctx::cached_with(opts);
+                let whole = volume(&p, root, &mut ctx, &tall);
+                let held = p.value(inner, &mut ctx, 0, 0, 0);
+                let part = volume(&p, root, &mut ctx, &rows);
+                let left_out = p.value(inner, &mut ctx, 0, 0, 0);
+                (bits(&whole), held.to_bits(), bits(&part), left_out.to_bits())
+            };
+            let want = read(Opts::OLD);
+            assert_eq!(
+                (want.1, want.3),
+                ((-0.0f32).to_bits(), 0.0f32.to_bits()),
+                "{label}: the two paths agree, nothing is proved"
+            );
+            for (path, opts) in NEW_PATHS {
+                assert_eq!(read(opts), want, "{label}, {path}");
+            }
+        }
+    }
+
+    /// Rows asked straight from a cache over an interpolation: the last one, on a cell boundary, has
+    /// no corner above it when these rows are computed alone, and has one in the taller volume held.
+    #[test]
+    fn rows_cut_on_a_cell_boundary_are_not_read_from_a_taller_cached_volume() {
+        let mut p = Program::default();
+        let input = infinite_from_4(&mut p);
+        let interpolation = interpolated(&mut p, input, 2);
+        let cache = p.push(S::Cache { id: 0, input: interpolation });
+        let (tall, rows) = (Volume::new(4, 4, 4, 0, 0, 0), Volume::new(4, 3, 4, 0, 0, 0));
+        let read = |opts: Opts| {
+            let mut ctx = Ctx::cached_with(opts);
+            let whole = volume(&p, cache, &mut ctx, &tall);
+            (whole[tall.index(0, 2, 0)], bits(&volume(&p, cache, &mut ctx, &rows)))
+        };
+        let (in_tall, want) = read(Opts::OLD);
+        assert!(in_tall.is_nan() && want.iter().all(|x| *x != u32::MAX), "same values in both, nothing is proved");
+        for (path, opts) in NEW_PATHS {
+            assert_eq!(read(opts).1, want, "{path}");
+        }
+    }
 
     #[test]
     fn size_classes_cover_the_request_and_keep_a_chunk_volume_exact() {

@@ -25,10 +25,12 @@
 //! the light, created at first use ([`light_threads`] threads), so as not to wait behind the
 //! meshing of the common pool.
 
-use std::sync::OnceLock;
+use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use rayon::iter::Either;
 use rayon::prelude::*;
 
 use super::change_scan::Changes;
@@ -72,6 +74,59 @@ fn pool() -> &'static rayon::ThreadPool {
 /// `f` in a thread pool (the current one, otherwise the light one).
 pub(super) fn install<R: Send>(f: impl FnOnce() -> R + Send) -> R {
     if rayon::current_thread_index().is_some() { f() } else { pool().install(f) }
+}
+
+/// Values the tasks of a parallel loop take and give back, kept from one loop to the next: a loop
+/// run again on the same zone allocates none once the pool is warm. A value comes back as it was
+/// left, so a task resets what it reads before it reads it.
+pub(super) struct Pool<T>(Mutex<Vec<T>>);
+
+impl<T> Default for Pool<T> {
+    fn default() -> Self {
+        Pool(Mutex::new(Vec::new()))
+    }
+}
+
+impl<T: Default> Pool<T> {
+    /// A value of the pool (a new one when it is empty) until the lease ends.
+    pub(super) fn lease(&self) -> Lease<'_, T> {
+        let kept = self.0.lock().ok().and_then(|mut parked| parked.pop());
+        Lease { value: Some(kept.unwrap_or_default()), pool: self }
+    }
+}
+
+impl<T> Pool<T> {
+    /// Sum of `size` over the values parked in the pool (not those on lease).
+    pub(super) fn parked_bytes(&self, size: impl Fn(&T) -> usize) -> usize {
+        self.0.lock().map_or(0, |parked| parked.iter().map(size).sum())
+    }
+}
+
+/// A value taken from a [`Pool`], parked again when dropped.
+pub(super) struct Lease<'a, T> {
+    value: Option<T>,
+    pool: &'a Pool<T>,
+}
+
+impl<T> Deref for Lease<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.value.as_ref().expect("leased value")
+    }
+}
+
+impl<T> DerefMut for Lease<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.value.as_mut().expect("leased value")
+    }
+}
+
+impl<T> Drop for Lease<'_, T> {
+    fn drop(&mut self) {
+        if let (Some(value), Ok(mut parked)) = (self.value.take(), self.pool.0.lock()) {
+            parked.push(value);
+        }
+    }
 }
 
 /// `a` and `b` at the same time; outside a pool, the caller does `a` while a thread of the light
@@ -195,14 +250,21 @@ pub(super) fn par_compute(
 ) -> bool {
     install(|| {
         let mut aux = aux;
+        // The heights go in a buffer the lane keeps (taken out for the seeding, which borrows the lane).
         let pre = match aux.as_deref_mut() {
             Some(a) if sky && known.is_none() => {
                 let columns = SkyColumns::when_cached(grid, c, a, g);
-                Some(sources(grid, c, z, a.sec_geo, columns.as_ref(), g, r0, ny))
+                let mut heights = std::mem::take(&mut lane.sources);
+                sources_into(grid, c, z, a.sec_geo, &a.task_caches, columns.as_ref(), g, r0, ny, &mut heights);
+                Some(heights)
             }
             _ => None,
         };
-        if !seed(grid, c, z, lay, lane, aux, known.or(pre.as_deref()), g, r0, ny, sky) {
+        let ready = seed(grid, c, z, lay, lane, aux, known.or(pre.as_deref()), g, r0, ny, sky);
+        if let Some(heights) = pre {
+            lane.sources = heights;
+        }
+        if !ready {
             return false;
         }
         let seeded = queue_lengths(&lane.buckets);
@@ -216,19 +278,20 @@ pub(super) fn par_compute(
     })
 }
 
-/// Cuts off the first `k` cells of `v` (empty: stays empty).
-fn cut<'a, T>(v: &mut &'a mut [T], k: usize) -> &'a mut [T] {
-    if v.is_empty() {
-        return &mut [];
+/// The `nb` bands of `s` (`band` cells each, the last one shorter); the empty array of a sheet that
+/// is not wanted gives `nb` empty bands.
+fn bands<'a>(s: &'a mut [u8], band: usize, nb: usize) -> impl IndexedParallelIterator<Item = &'a mut [u8]> {
+    if s.is_empty() {
+        Either::Left((0..nb).into_par_iter().map(|_| -> &'a mut [u8] { &mut [] }))
+    } else {
+        Either::Right(s.par_chunks_mut(band))
     }
-    let (a, b) = std::mem::take(v).split_at_mut(k);
-    *v = b;
-    a
 }
 
 /// `LIGHTPARSOLVE`: zone read ([`read_sections`]) in slices of 16 rows in parallel,
 /// each slice writing its contiguous share of the arrays (and listing its emitters, the lists
-/// then put end to end in slice order).
+/// then put end to end in slice order). The emitter lists and the row buffers of the tasks are
+/// kept in `w` from one read to the next.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn read_par(
     grid: &impl LightGrid,
@@ -241,71 +304,77 @@ pub(super) fn read_par(
 ) {
     let n = g.cells();
     let band = g.plane * 16;
-    let mut face = &mut w.face[..n];
-    let mut prop = &mut w.prop[..n];
-    let mut emit: &mut [u8] = if want_blk { &mut w.emit[..n] } else { &mut [] };
-    let mut sky: &mut [u8] = if want_sky { &mut w.sky[..n] } else { &mut [] };
-    let mut blk: &mut [u8] = if want_blk { &mut w.blk[..n] } else { &mut [] };
-    let mut emitter_lists: Vec<Vec<u32>> = (0..n.div_ceil(band)).map(|_| Vec::new()).collect();
-    let mut lists = emitter_lists.iter_mut();
-    let mut parts = Vec::new();
-    let mut base = 0;
-    while base < n {
-        let k = band.min(n - base);
-        let b = ZoneSlice {
-            base,
-            face: cut(&mut face, k),
-            prop: cut(&mut prop, k),
-            emit: cut(&mut emit, k),
-            sky: cut(&mut sky, k),
-            blk: cut(&mut blk, k),
-            want_sky,
-            want_blk,
-            plan,
-            emitters: lists.next().expect("one emitter list per slice"),
-        };
-        parts.push((base, k, b));
-        base += k;
+    let nb = n.div_ceil(band);
+    let Work { face, prop, emit, sky, blk, emitters, emitter_bands, raw_pool, .. } = w;
+    if emitter_bands.len() < nb {
+        emitter_bands.resize_with(nb, Vec::new);
     }
-    if sabotage(11) {
-        parts.pop();
-    }
+    emitter_bands[..nb].iter_mut().for_each(Vec::clear);
+    let emit: &mut [u8] = if want_blk { &mut emit[..n] } else { &mut [] };
+    let sky: &mut [u8] = if want_sky { &mut sky[..n] } else { &mut [] };
+    let blk: &mut [u8] = if want_blk { &mut blk[..n] } else { &mut [] };
+    // The last band left unread when the test asks for it.
+    let read = if sabotage(11) { nb - 1 } else { nb };
     let (y0, y1) = (g.lo[1], g.lo[1] + g.size[1]);
     install(|| {
-        parts.into_par_iter().for_each_init(Vec::new, |raw, (base, k, b)| {
-            // Array rows -> world y (the ring takes one row on each side).
-            let r = (base / g.plane) as i32;
-            let ya = (y0 + r - g.ring).max(y0);
-            let yb = (y0 + r + (k / g.plane) as i32 - g.ring).min(y1);
-            if ya < yb {
-                read_rows(grid, c, g, ya, yb, b, raw);
-            }
-        })
+        face[..n]
+            .par_chunks_mut(band)
+            .zip(prop[..n].par_chunks_mut(band))
+            .zip(bands(emit, band, nb))
+            .zip(bands(sky, band, nb))
+            .zip(bands(blk, band, nb))
+            .zip(emitter_bands[..nb].par_iter_mut())
+            .enumerate()
+            .take(read)
+            .for_each_init(
+                || raw_pool.lease(),
+                |raw, (k, (((((face, prop), emit), sky), blk), emitters))| {
+                    let (base, len) = (k * band, face.len());
+                    let b = ZoneSlice { base, face, prop, emit, sky, blk, want_sky, want_blk, plan, emitters };
+                    // Array rows -> world y (the ring takes one row on each side).
+                    let r = (base / g.plane) as i32;
+                    let ya = (y0 + r - g.ring).max(y0);
+                    let yb = (y0 + r + (len / g.plane) as i32 - g.ring).min(y1);
+                    if ya < yb {
+                        read_rows(grid, c, g, ya, yb, b, raw);
+                    }
+                },
+            )
     });
-    for list in &emitter_lists {
-        w.emitters.extend_from_slice(list);
+    for list in &emitter_bands[..nb] {
+        emitters.extend_from_slice(list);
     }
 }
 
-/// Source heights of the interior stacks (`column_source`), row by row in parallel;
-/// each task has its own caches (they only depend on the states). `columns`: the zone's columns
-/// fetched once for every task (`LIGHTSKYCOLUMNCACHE`).
+/// Source heights of the interior stacks (`column_source`), row by row in parallel, into `heights`
+/// (index `dz · sx + dx`, `i32::MAX` for the margin); each task has its own caches, taken from `caches`
+/// and given back (they only depend on the states). `columns`: the zone's columns fetched once for
+/// every task (`LIGHTSKYCOLUMNCACHE`).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn sources(
+pub(super) fn sources_into(
     grid: &impl LightGrid,
     c: &Ctx,
     z: &Cells,
     sg: SecGeo,
+    caches: &Pool<Aux>,
     columns: Option<&SkyColumns>,
     g: Geo,
     r0: i32,
     ny: i32,
-) -> Vec<i32> {
+    heights: &mut Vec<i32>,
+) {
     let (sx, sz) = (g.size[0], g.size[2]);
-    let mut v = vec![i32::MAX; (sx * sz) as usize];
+    heights.clear();
+    heights.resize((sx * sz) as usize, i32::MAX);
     let nsec = (sg.ncx * sg.ncz * sg.nsec) as usize;
-    v.par_chunks_mut(sx as usize).enumerate().with_min_len(2).for_each_init(
-        || Aux { secs: vec![0; nsec], sec_geo: sg, memo: HashMap::new() },
+    heights.par_chunks_mut(sx as usize).enumerate().with_min_len(2).for_each_init(
+        || {
+            let mut aux = caches.lease();
+            aux.sec_geo = sg;
+            reset(&mut aux.secs, nsec, true);
+            aux.memo.clear();
+            aux
+        },
         |aux, (dz, row)| {
             let dz = dz as i32;
             if !(1..sz - 1).contains(&dz) {
@@ -316,7 +385,6 @@ pub(super) fn sources(
             }
         },
     );
-    v
 }
 
 /// Propagation by synchronous levels (same fixed point as `propagate`): the entries of level
@@ -504,11 +572,9 @@ impl Step<'_> {
     }
 }
 
-/// Changed cells of a resolution computed on `lane` (its levels), kept for a later write.
-fn scan_all(c: &Ctx, lay: &[u8], lane: &mut Lane, g: Geo, r0: i32, ny: i32) -> Changes {
-    let mut ch = Changes::default();
-    change_scan::find_changes(&c.o, lay, &lane.level, &mut lane.plane_scan, g, r0, ny, &mut ch);
-    ch
+/// Changed cells of a resolution computed on `lane` (its levels), into `ch`, kept for a later write.
+fn scan_all(c: &Ctx, lay: &[u8], lane: &mut Lane, g: Geo, r0: i32, ny: i32, ch: &mut Changes) {
+    change_scan::find_changes(&c.o, lay, &lane.level, &mut lane.plane_scan, g, r0, ny, ch);
 }
 
 fn apply(grid: &mut impl LightGrid, c: &Ctx, ch: &Changes, sky: bool, out: &mut [Touched]) {
@@ -516,18 +582,43 @@ fn apply(grid: &mut impl LightGrid, c: &Ctx, ch: &Changes, sky: bool, out: &mut 
     change_scan::apply_changes(grid, &c.o, ch, sky, &mut out[k]);
 }
 
-/// Result of a group computed outside the grid: cells to write for the block and the sky.
+/// Result of a group computed outside the grid: cells to write for the block and the sky (those
+/// of a sheet the group did not resolve are not to be written: `block` / `sky` false). Kept by
+/// the caller from one call to the next, with the capacity of its lists.
 #[derive(Default)]
 struct Rec {
-    block: Option<Changes>,
-    sky: Option<Changes>,
+    block: Changes,
+    sky: Changes,
+    has_block: bool,
+    has_sky: bool,
+}
+
+/// Scratch of [`run_groups`], kept between relights: the boxes read by each resolution, their levels,
+/// the resolutions of the level being run and their results.
+#[derive(Default)]
+pub(super) struct GroupsScratch {
+    boxes: Vec<Boxes>,
+    levels: Vec<usize>,
+    level_members: Vec<usize>,
+    recs: Vec<Rec>,
+}
+
+impl GroupsScratch {
+    pub(super) fn bytes(&self) -> usize {
+        self.boxes.capacity() * size_of::<Boxes>()
+            + self.levels.capacity() * size_of::<usize>()
+            + self.level_members.capacity() * size_of::<usize>()
+            + self.recs.capacity() * size_of::<Rec>()
+            + self.recs.iter().map(|r| r.block.bytes() + r.sky.bytes()).sum::<usize>()
+    }
 }
 
 /// A group computed on the read-only grid (one zone read shared by the block and the
-/// sky with `ZONEONCE`, two otherwise).
-fn record(grid: &impl LightGrid, c: &Ctx, w: &mut Work, cs: &[[i32; 3]], block: bool, sky: bool) -> Rec {
+/// sky with `ZONEONCE`, two otherwise), into `rec`.
+fn record(grid: &impl LightGrid, c: &Ctx, w: &mut Work, cs: &[[i32; 3]], block: bool, sky: bool, rec: &mut Rec) {
     w.aux.memo.clear();
-    let mut rec = Rec::default();
+    rec.has_block = false;
+    rec.has_sky = false;
     let bg = block_zone(c, cs);
     if !sky {
         if block {
@@ -536,16 +627,17 @@ fn record(grid: &impl LightGrid, c: &Ctx, w: &mut Work, cs: &[[i32; 3]], block: 
             let Work { face, prop, emit, emitters, blk, lane2, .. } = w;
             let z = Cells { face, prop, emit, emitters };
             if compute(grid, c, &z, blk, lane2, None, None, bg, 0, bg.size[1], false) {
-                rec.block = Some(scan_all(c, blk, lane2, bg, 0, bg.size[1]));
+                scan_all(c, blk, lane2, bg, 0, bg.size[1], &mut rec.block);
+                rec.has_block = true;
             }
             count_solve(false, t0.elapsed());
         }
-        return rec;
+        return;
     }
     let mut block = block;
     if block && !c.o.zone_once {
         // `ZONEONCE=0`: the block on its own read (like `solve_group`), then the sky alone.
-        rec.block = record(grid, c, w, cs, true, false).block;
+        record(grid, c, w, cs, true, false, rec);
         block = false;
     }
     let (sg, slo) = sky_zone(grid, c, &mut w.aux, cs, bg);
@@ -556,25 +648,30 @@ fn record(grid: &impl LightGrid, c: &Ctx, w: &mut Work, cs: &[[i32; 3]], block: 
     if block && c.o.join && sg.cells() >= c.o.join_min {
         let (go_b, db, ds) = pair(grid, c, &z, lsky, lane, aux, blk, lane2, sg, r0b, nyb);
         let t0 = Instant::now();
-        rec.block = go_b.then(|| scan_all(c, blk, lane2, sg, r0b, nyb));
+        if go_b {
+            scan_all(c, blk, lane2, sg, r0b, nyb, &mut rec.block);
+        }
+        rec.has_block = go_b;
         let t1 = Instant::now();
-        rec.sky = Some(scan_all(c, lsky, lane, sg, 0, ny));
+        scan_all(c, lsky, lane, sg, 0, ny, &mut rec.sky);
+        rec.has_sky = true;
         count_solve(false, db + (t1 - t0));
         count_solve(true, ds + t1.elapsed());
-        return rec;
+        return;
     }
     if block {
         let t0 = Instant::now();
         if compute(grid, c, &z, blk, lane2, None, None, sg, r0b, nyb, false) {
-            rec.block = Some(scan_all(c, blk, lane2, sg, r0b, nyb));
+            scan_all(c, blk, lane2, sg, r0b, nyb, &mut rec.block);
+            rec.has_block = true;
         }
         count_solve(false, t0.elapsed());
     }
     let t0 = Instant::now();
     compute(grid, c, &z, lsky, lane, Some(aux), None, sg, 0, ny, true);
-    rec.sky = Some(scan_all(c, lsky, lane, sg, 0, ny));
+    scan_all(c, lsky, lane, sg, 0, ny, &mut rec.sky);
+    rec.has_sky = true;
     count_solve(true, t0.elapsed());
-    rec
 }
 
 /// Box read (bounds included); the written box is the same without its one-cell margin.
@@ -603,9 +700,10 @@ fn conflict(u: &Boxes, v: &Boxes) -> bool {
     two(&u.0, &v.0) || two(&u.1, &v.1)
 }
 
-/// Level of each resolution: 1 + the highest level of the earlier conflicting resolutions.
-fn schedule(boxes: &[Boxes]) -> Vec<usize> {
-    let mut lv = vec![0usize; boxes.len()];
+/// Level of each resolution, into `lv`: 1 + the highest level of the earlier conflicting resolutions.
+fn schedule(boxes: &[Boxes], lv: &mut Vec<usize>) {
+    lv.clear();
+    lv.resize(boxes.len(), 0);
     for v in 0..boxes.len() {
         for u in 0..v {
             if lv[u] >= lv[v] && conflict(&boxes[u], &boxes[v]) {
@@ -613,34 +711,49 @@ fn schedule(boxes: &[Boxes]) -> Vec<usize> {
             }
         }
     }
-    lv
+}
+
+/// Levels of the resolutions `(changes, block, sky)`, into `levels`, the boxes they read going through
+/// `boxes`.
+fn unit_levels_into(c: &Ctx, units: &[(Vec<[i32; 3]>, bool, bool)], boxes: &mut Vec<Boxes>, levels: &mut Vec<usize>) {
+    boxes.clear();
+    boxes.extend(units.iter().map(|(cs, block, sky)| {
+        let g = block_zone(c, cs);
+        let lo = g.lo;
+        let hi = [lo[0] + g.size[0] - 1, lo[1] + g.size[1] - 1, lo[2] + g.size[2] - 1];
+        (block.then_some(Bx { lo, hi }), sky.then_some(Bx { lo: [lo[0], -1, lo[2]], hi }))
+    }));
+    schedule(boxes, levels);
 }
 
 /// Levels of the resolutions `(changes, block, sky)`.
+#[cfg(test)]
 pub(super) fn unit_levels(c: &Ctx, units: &[(Vec<[i32; 3]>, bool, bool)]) -> Vec<usize> {
-    let boxes: Vec<Boxes> = units
-        .iter()
-        .map(|(cs, block, sky)| {
-            let g = block_zone(c, cs);
-            let lo = g.lo;
-            let hi = [lo[0] + g.size[0] - 1, lo[1] + g.size[1] - 1, lo[2] + g.size[2] - 1];
-            (block.then_some(Bx { lo, hi }), sky.then_some(Bx { lo: [lo[0], -1, lo[2]], hi }))
-        })
-        .collect();
-    schedule(&boxes)
+    let (mut boxes, mut levels) = (Vec::new(), Vec::new());
+    unit_levels_into(c, units, &mut boxes, &mut levels);
+    levels
 }
 
-/// `LIGHTGROUPS`: resolutions `(changes, block, sky)` scheduled by levels.
-pub(super) fn run_groups(grid: &mut impl LightGrid, c: &Ctx, units: &[(Vec<[i32; 3]>, bool, bool)], out: &mut [Touched]) {
-    let lv = unit_levels(c, units);
-    let top = lv.iter().copied().max().unwrap_or(0);
+/// `LIGHTGROUPS`: resolutions `(changes, block, sky)` scheduled by levels. `scratch` is kept by the
+/// caller between relights.
+pub(super) fn run_groups(
+    grid: &mut impl LightGrid,
+    c: &Ctx,
+    units: &[(Vec<[i32; 3]>, bool, bool)],
+    scratch: &mut GroupsScratch,
+    out: &mut [Touched],
+) {
+    let GroupsScratch { boxes, levels, level_members, recs } = scratch;
+    unit_levels_into(c, units, boxes, levels);
+    let top = levels.iter().copied().max().unwrap_or(0);
     for level in 0..=top {
-        let idx: Vec<usize> = (0..units.len()).filter(|&k| lv[k] == level).collect();
-        let cells: usize = idx.iter().map(|&k| block_zone(c, &units[k].0).cells()).sum();
-        if idx.len() < 2 || cells < c.o.join_min {
+        level_members.clear();
+        level_members.extend((0..units.len()).filter(|&k| levels[k] == level));
+        let cells: usize = level_members.iter().map(|&k| block_zone(c, &units[k].0).cells()).sum();
+        if level_members.len() < 2 || cells < c.o.join_min {
             with_work(c.o.zone_buf, |w| {
                 w.aux.memo.clear();
-                for &k in &idx {
+                for &k in level_members.iter() {
                     let (cs, block, sky) = &units[k];
                     solve_group(grid, c, w, cs, *block, *sky, out);
                 }
@@ -648,20 +761,22 @@ pub(super) fn run_groups(grid: &mut impl LightGrid, c: &Ctx, units: &[(Vec<[i32;
             continue;
         }
         let gr = &*grid;
-        let recs: Vec<Rec> = install(|| {
-            idx.par_iter()
-                .map(|&k| {
-                    let (cs, block, sky) = &units[k];
-                    with_work(c.o.zone_buf, |w| record(gr, c, w, cs, *block, *sky))
-                })
-                .collect()
+        if recs.len() < level_members.len() {
+            recs.resize_with(level_members.len(), Rec::default);
+        }
+        let recs = &mut recs[..level_members.len()];
+        install(|| {
+            recs.par_iter_mut().zip(level_members.par_iter()).for_each(|(rec, &k)| {
+                let (cs, block, sky) = &units[k];
+                with_work(c.o.zone_buf, |w| record(gr, c, w, cs, *block, *sky, rec))
+            })
         });
-        for r in &recs {
-            if let Some(b) = &r.block {
-                apply(grid, c, b, false, out);
+        for r in recs.iter() {
+            if r.has_block {
+                apply(grid, c, &r.block, false, out);
             }
-            if let Some(s) = &r.sky {
-                apply(grid, c, s, true, out);
+            if r.has_sky {
+                apply(grid, c, &r.sky, true, out);
             }
         }
     }

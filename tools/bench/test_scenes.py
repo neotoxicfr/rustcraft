@@ -7,9 +7,12 @@ import json
 import math
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -163,33 +166,61 @@ class Scenes(unittest.TestCase):
     def test_tnt_explodes_in_the_window(self):
         sc = scenes.SCENES["tnt"]
         wait = int(sc["cmd"].split("|")[0][1:])
-        for load in (0.9, 1.5):  # entering the game, measured in game
-            boom = load + wait / 20 + 4  # 80-tick fuse
-            self.assertGreater(boom, sc["from"], load)
-            self.assertLess(boom, sc["from"] + 5, load)  # at least 3 volleys in the window
         f = scenes.pack_functions({"crowd": (740, 64, 200), "redstone": (740, 64, 840)})
-        self.assertIn("schedule function perf:tnt 100t", f["tnt"])
+        # Fuse and period are read from the generated pack, not repeated here.
+        fuses = set(re.findall(r"summon minecraft:tnt .*\{fuse:(\d+)s\}", f["tnt"]))
+        self.assertEqual(len(fuses), 1, fuses)
+        fuse = int(fuses.pop()) / 20
+        period = int(re.search(r"schedule function perf:tnt (\d+)t", f["tnt"]).group(1)) / 20
+        self.assertGreater(fuse, 0)
+        self.assertGreater(period, 0)
+        for load in (0.9, 1.5):  # entering the game, measured in game
+            boom = load + wait / 20 + fuse
+            self.assertGreaterEqual(boom, sc["from"], load)
+            self.assertLess(boom, sc["from"] + period, load)  # the first volley opens the window
+            # The window is `from` to `secs - 1` seconds (see `analyse`).
+            volleys = [boom + k * period for k in range(int(sc["secs"] / period) + 1)]
+            inside = [t for t in volleys if sc["from"] <= t <= sc["secs"] - 1]
+            self.assertGreaterEqual(len(inside), 3, (load, volleys))
 
     def test_rotation_alone_in_the_window(self):
-        self.assertNotIn("perf_walk", scenes.SCENES["plains32-rotation"]["cmd"])
-        self.assertNotIn("remove perf_turn", scenes.SCENES["plains32-rotation"]["cmd"])
+        sc = scenes.SCENES["plains32-rotation"]
+        self.assertNotIn("perf_walk", sc["cmd"])
+        self.assertNotIn("remove perf_turn", sc["cmd"])
+        # The rotation must be switched on before the window, or the scene measures a fixed view.
+        steps, ticks = sc["cmd"].split("|"), 0
+        at = next(i for i, s in enumerate(steps) if s == "ttag @s add perf_turn")
+        ticks = sum(int(s[1:]) for s in steps[:at] if re.fullmatch(r"w\d+", s))
+        self.assertLess(1.5 + ticks / 20, sc["from"])  # 1.5 s: entering the game, measured in game
 
     def test_radius_covers_the_distance(self):
         for n, sc in scenes.SCENES.items():
+            if n == "place-blocks-generating":
+                continue  # goes past it on purpose (`test_waits.py`)
             if sc.get("world") != "fresh" and sc.get("at", sc.get("site")) != "plains":
                 self.assertGreaterEqual(16, sc["rd"] + 2, n)
 
     def test_consistent_scenes(self):
         funcs = scenes.pack_functions({"crowd": (740, 64, 200), "redstone": (740, 64, 840)})
-        views = {"plains", "forest", "village", "ocean", "cave", "nether", "crowd", "redstone", "trial", "fortress"}
+        views = {"plains", "forest", "village", "ocean", "cave", "nether", "crowd", "redstone", "trial", "fortress",
+                 "basalt", "portal"}
         steps = {"/", "o", "tab", "stab", "up", "down", "left", "right", "esc", "enter", "bs"}
         located = set(scenes.LOCATED_FRESH_BIOMES) | {"nether"}
+
+        def valid(s):
+            # A key, a wait in ticks (`w17`, digits only) or typed text (`t` + a non-empty text).
+            return s in steps or bool(re.fullmatch(r"w\d+", s) or re.fullmatch(r"t.+", s))
+
+        for bad in ("", "w", "w17x", "wt", "t", "ent", "Enter"):
+            self.assertFalse(valid(bad), bad)
+        for good in ("w17", "enter", "tgive @s ", "t~ ~1 ~"):
+            self.assertTrue(valid(good), good)
         for n, sc in scenes.SCENES.items():
             self.assertTrue(sc.get("at") in views or sc.get("site") in ("crowd", "redstone") or "pos" in sc
                             or sc.get("fresh_path") in located, n)
             self.assertLess(sc["from"], sc["secs"] - 5, n)
             for s in sc.get("cmd", "").split("|") if sc.get("cmd") else []:
-                self.assertTrue(s in steps or s[:1] in "wt", f"{n}: step {s}")
+                self.assertTrue(valid(s), f"{n}: step {s!r}")
                 if s.startswith("tfunction perf:"):
                     self.assertIn(s[len("tfunction perf:"):], funcs, n)
         self.assertEqual(scenes.COLD_SCENES, {"cold-resources", "first-launch", "fresh-install"})
@@ -502,6 +533,16 @@ class LoadingLandmarks(unittest.TestCase):
         title = self.analysed(self.journal(world=False))
         self.assertEqual((title["light_chunks_total"], title["receive_load_ms"]), (210, 55.0))
 
+    def test_generation_request_landmarks(self):
+        m = self.analysed(self.journal() + [
+            "singleplayer: first chunk sent 150 ms after a far move",
+            "singleplayer: 3x3 around the player sent 300 ms after a far move",
+            "singleplayer: generation stopped in 41 ms, 3100 chunks left in the queue"])
+        self.assertEqual((m["far_move_first_chunk_ms"], m["far_move_around_ms"]), (150.0, 300.0))
+        self.assertEqual((m["generation_stop_ms"], m["generation_left"]), (41.0, 3100.0))
+        # The opening's own landmark is another line.
+        self.assertEqual(m["server_first_chunk_ms"], 610.0)
+
     def test_absent_landmarks_stay_empty(self):
         m = analyse("plains12-warm.log")
         for k in ("first_chunk_ms", "caught_up_ms", "meshing_after_last_column_ms", "server_first_chunk_ms"):
@@ -560,12 +601,23 @@ class Launch(unittest.TestCase):
 
     def test_clicks_inside_the_interface(self):
         # 1600 × 900 at scale 3: 533 × 300 interface units.
-        point = re.compile(r"(?:^|:)(\d+):(\d+)$")
+        point = re.compile(r"(?:^|:)(-?\d+):(-?\d+)$")
+
+        def outside(step):
+            m = point.search(step)
+            if not m or step.split(":")[-3:-2] == ["t"]:
+                return False  # no coordinates (`quit`) or a typing step
+            return not (0 <= int(m.group(1)) < 533 and 0 <= int(m.group(2)) < 300)
+
         for n, sc in scenes.SCENES.items():
             for step in sc.get("env", {}).get("RUSTCRAFT_MENUCLICKS", "").split(","):
-                m = point.search(step)
-                if m and not step.split(":")[-3:-2] == ["t"]:
-                    self.assertTrue(0 <= int(m.group(1)) < 533 and 0 <= int(m.group(2)) < 300, f"{n}: {step}")
+                self.assertFalse(outside(step), f"{n}: {step}")
+        # The check itself: signed coordinates count, a step without any is left alone.
+        self.assertFalse(outside("319:117"))
+        self.assertTrue(outside("-1:117"))
+        self.assertTrue(outside("~560:m:0:-3"))
+        self.assertTrue(outside("533:10"))
+        self.assertFalse(outside("quit"))
 
     def test_folders_of_new_scenes(self):
         self.assertEqual(scenes.parse_run_dir("tab-20-1"), ("tab-20", 1, None))
@@ -593,6 +645,52 @@ class Launch(unittest.TestCase):
                 self.assertEqual(scenes.parse_run_dir(f"{n}-{p}"), (n, p, None), n)
                 for e in range(10):
                     self.assertEqual(scenes.parse_run_dir(f"{n}-{p}-{e}"), (n, p, e), n)
+
+    def test_run_folders_that_read_both_ways(self):
+        # `run --passes 1000` is accepted: with two exes, pass 1000 of `crowd` on exe 1 is `crowd-1000-1`,
+        # the folder name of pass 1 of the scene `crowd-1000` in a single-exe bench.
+        pairs = [(m.group(1), int(m.group(2)), n) for n in scenes.SCENES
+                 if (m := re.fullmatch(r"(.+)-(\d+)", n)) and m.group(1) in scenes.SCENES]
+        self.assertIn(("crowd", 1000, "crowd-1000"), pairs)
+        for scene, p, whole in pairs:
+            # The pass before must itself read one way only.
+            self.assertNotIn(f"{scene}-{p - 1}", scenes.SCENES)
+            for e in range(10):
+                d = f"{scene}-{p}-{e}"
+                self.assertEqual(scenes.parse_run_dir(d, {d, f"{scene}-{p - 1}-{e}"}), (scene, p, e), whole)
+                self.assertEqual(scenes.parse_run_dir(d, {d, f"{scene}-1-{e}"}), (whole, e, None), whole)
+
+    def reanalysed(self, folders, exes=None):
+        """Columns and number of passes that `reanalyse` finds in a bench made of `folders`, with the
+        `resultats.json` of a bench of `exes`."""
+        with bench_dir() as t:
+            for d in folders:
+                run = os.path.join(t, "bench", d)
+                os.makedirs(run)
+                for src, dst in (("new.log", "client.log"), ("images.txt", "images.txt")):
+                    shutil.copy(data(src), os.path.join(run, dst))
+            if exes:
+                with open(os.path.join(t, "bench", "resultats.json"), "w", encoding="utf-8") as f:
+                    json.dump({"exe": exes}, f)
+            saved, scenes.PERF = scenes.PERF, t
+            try:
+                return {k: len(v) for k, v in scenes.reanalyse("bench").items()}
+            finally:
+                scenes.PERF = saved
+
+    def test_reanalyse_tells_pass_1000_from_the_scene_crowd_1000(self):
+        self.assertEqual(self.reanalysed(["crowd-1000-1"]), {"crowd-1000": 1})
+        self.assertEqual(self.reanalysed(["crowd-999-1", "crowd-1000-1"]), {"crowd#1": 2})
+
+    def test_reanalyse_ignores_the_results_of_an_earlier_bench(self):
+        # `resultats.json` is written at the end of a bench only: after an interrupted one it still
+        # describes the bench run before it in the same label.
+        self.assertEqual(self.reanalysed(["plains12-1-0", "plains12-1-1"], ["a.exe"]),
+                         {"plains12#0": 1, "plains12#1": 1})
+        self.assertEqual(self.reanalysed(["plains12-1", "plains12-1-0", "plains12-1-1"], ["a.exe"]),
+                         {"plains12#None": 1, "plains12#0": 1, "plains12#1": 1})
+        self.assertEqual(self.reanalysed(["plains12-1", "crowd-1000-1"], ["a.exe", "b.exe"]),
+                         {"plains12": 1, "crowd-1000": 1})
 
 
 class Micro(unittest.TestCase):
@@ -659,6 +757,176 @@ class Window(unittest.TestCase):
         th2 = {"processStartupTime": 0.0, "samples": {"length": 2, "timeDeltas": [1000.0, 25500.0], "threadCPUDelta": [3, 4]}}
         self.assertEqual(window.weights(th2, (25000.0, 44000.0)), [0, 4])
         self.assertEqual(window.strip_flag(["x", "--whole-profile", "y"]), (["x", "y"], True))
+
+
+class FakeRcon:
+    """Answers `execute … if loaded` as the server would: a chunk listed in `late` fails its
+    first `late[chunk]` questions."""
+
+    def __init__(self, late):
+        self.late, self.asked = dict(late), {}
+
+    def cmd(self, c):
+        x, z = (int(v) // 16 for v in re.search(r"if loaded (-?\d+) 0 (-?\d+)", c).groups())
+        self.asked[(x, z)] = self.asked.get((x, z), 0) + 1
+        return "Test passed" if self.asked[(x, z)] > self.late.get((x, z), 0) else "Test failed"
+
+
+class ModelPreparation(unittest.TestCase):
+    def test_every_chunk_of_the_square_is_waited_for(self):
+        # An inside chunk still generating when its corners are done: it must be waited for,
+        # or the tickets go and the model keeps a half-generated chunk.
+        r = FakeRcon({(11, 20): 3})
+        with mock.patch.object(scenes.time, "sleep"):
+            scenes.wait_loaded(r, "minecraft:overworld", 10, 20, 2)
+        self.assertEqual(set(r.asked), {(x, z) for x in range(8, 13) for z in range(18, 23)})
+        self.assertEqual(r.asked[(11, 20)], 4)
+        self.assertEqual(max(n for c, n in r.asked.items() if c != (11, 20)), 1)  # a loaded chunk is asked once
+
+    def test_server_folder_needs_the_users_eula_and_draws_its_password(self):
+        with bench_dir() as t:
+            jar = os.path.join(t, "server.jar")
+            with open(jar, "wb") as f:
+                f.write(b"jar")
+            srv = os.path.join(t, "srv")
+            a = argparse.Namespace(server_jar=jar, accept_eula=False)
+            with self.assertRaises(SystemExit) as refused:
+                scenes.server_folder(srv, a, {"enable-rcon": "true"})
+            self.assertIn("--accept-eula", str(refused.exception.code))
+            self.assertFalse(os.path.exists(srv))
+            a.accept_eula = True
+            passwords = []
+            for _ in range(2):
+                passwords.append(scenes.server_folder(srv, a, {"enable-rcon": "true"}))
+                with open(os.path.join(srv, "server.properties"), encoding="utf-8") as f:
+                    props = dict(line.rstrip("\n").split("=", 1) for line in f)
+                self.assertEqual(props, {"enable-rcon": "true", "rcon.password": passwords[-1]})
+                with open(os.path.join(srv, "eula.txt"), encoding="utf-8") as f:
+                    self.assertEqual(f.read(), "eula=true\n")
+            self.assertNotEqual(passwords[0], passwords[1])
+            self.assertGreaterEqual(min(len(p) for p in passwords), 20)
+
+
+class FakeProcess:
+    def __init__(self, running=True, stdout=None):
+        self.running, self.killed, self.stdout = running, False, stdout
+
+    def poll(self):
+        return None if self.running else 0
+
+    def kill(self):
+        self.killed, self.running = True, False
+
+    def wait(self, timeout=None):
+        if self.running:
+            raise subprocess.TimeoutExpired("fake", timeout)
+        return 0
+
+
+class LanLaunch(unittest.TestCase):
+    SCENE = {"secs": 300, "from": 25, "guests": 1, "guests_after": 0}
+
+    def guests(self, host, on_sleep=lambda n: None):
+        launched, sleeps = [], []
+
+        def popen(cmd, **kw):
+            with open(os.path.join(self.out, "client.log"), encoding="utf-8") as f:
+                launched.append(scenes.LAN_OPEN in f.read())
+            return FakeProcess(stdout=kw["stdout"])
+
+        def sleep(_):
+            sleeps.append(1)
+            on_sleep(len(sleeps))
+
+        procs = []
+        with mock.patch.object(scenes.subprocess, "Popen", popen), mock.patch.object(scenes.time, "sleep", sleep):
+            scenes.start_guests(argparse.Namespace(connect="connect.exe"), self.SCENE, self.out, {}, host, procs)
+        for _, f in procs:
+            f.close()
+        return launched
+
+    def test_guests_wait_for_the_host_to_publish(self):
+        with bench_dir() as self.out:
+            log = os.path.join(self.out, "client.log")
+            with open(log, "w", encoding="utf-8") as f:
+                f.write("[perf] in game at 9000 ms\n")
+            # The host quits without ever publishing: no guest is launched.
+            self.assertEqual(self.guests(FakeProcess(running=False)), [])
+
+            def publish(n):
+                if n == 3:
+                    with open(log, "a", encoding="utf-8") as f:
+                        f.write(f"singleplayer: {scenes.LAN_OPEN} 25599\n")
+            self.assertEqual(self.guests(FakeProcess(), publish), [True])
+
+    def run_one(self, t, sc, popen, name="lan-2"):
+        a = argparse.Namespace(exe=["rustcraft.exe"], label="lbl", samply=False, dry_run=False, size="10x10",
+                               connect="connect.exe", env=[])
+        seen = {}
+
+        def analyse(log, frames, frm, secs):
+            seen["stale"] = os.path.exists(frames)
+            return {"cpu_ms": 1.0}
+
+        with mock.patch.multiple(scenes, PERF=t, stage_scene=mock.DEFAULT, seed_cache=mock.DEFAULT,
+                                 exe_cache_dir=mock.DEFAULT, cache_source=mock.DEFAULT, analyse=analyse,
+                                 scene_with_positions=lambda sc, info: sc, launch_env=lambda *_: {}), \
+                mock.patch.object(scenes, "wait_published", lambda *_: True, create=True), \
+                mock.patch.object(scenes.subprocess, "Popen", popen), mock.patch.object(scenes.time, "sleep"):
+            return scenes.run_one(a, name, sc, {}, 1), seen
+
+    def test_a_launch_never_reads_an_earlier_launchs_files(self):
+        with bench_dir() as t:
+            out = os.path.join(t, "lbl", "plains12-1")
+            os.makedirs(out)
+            for name in ("images.txt", "invite-0.log"):
+                with open(os.path.join(out, name), "w", encoding="utf-8") as f:
+                    f.write("earlier launch\n")
+            m, seen = self.run_one(t, {"secs": 45, "from": 25}, lambda cmd, **kw: FakeProcess(running=False), "plains12")
+            self.assertEqual(m, {"cpu_ms": 1.0})
+            self.assertFalse(seen["stale"])
+            self.assertFalse(os.path.exists(os.path.join(out, "invite-0.log")))
+            self.assertTrue(os.path.exists(os.path.join(out, "window.json")))
+
+    def test_a_guest_that_cannot_start_stops_everything_already_running(self):
+        started = []
+
+        def popen(cmd, **kw):
+            if len(started) == 2:
+                raise OSError("no more processes")
+            started.append(FakeProcess(stdout=kw["stdout"]))
+            return started[-1]
+
+        with bench_dir() as t:
+            with self.assertRaises(OSError):
+                self.run_one(t, {**self.SCENE, "guests": 2}, popen)
+        host, guest = started
+        self.assertTrue(host.killed and guest.killed)
+        self.assertTrue(guest.stdout.closed)
+
+    def test_a_pass_whose_guests_did_not_all_join_is_left_out(self):
+        with bench_dir() as t:
+            m, _ = self.run_one(t, {**self.SCENE, "guests": 2}, lambda cmd, **kw: FakeProcess(running=False))
+        self.assertEqual(m, {})
+        # More guests than seats (tab-80): the refused ones are expected.
+        self.assertEqual(scenes.guests_missing({"guests": 79}, {"guests_joined": scenes.LAN_GUEST_SEATS}), 0)
+        self.assertEqual(scenes.guests_missing({"guests": 2}, {"guests_joined": 1}), 1)
+        self.assertEqual(scenes.guests_missing({}, {}), 0)
+
+    def test_reanalysis_rereads_the_guest_logs(self):
+        with bench_dir() as t:
+            for run_dir, joined in (("lan-1-1", 1), ("lan-2-1", 1)):
+                d = os.path.join(t, "lbl", run_dir)
+                os.makedirs(d)
+                with open(os.path.join(d, "client.log"), "w", encoding="utf-8") as f:
+                    f.write("[perf] in game at 9000 ms\n")
+                for k in range(joined):
+                    with open(os.path.join(d, f"invite-{k}.log"), "w", encoding="utf-8") as f:
+                        f.write("in game (1234 ms): minecraft:overworld , height None, view 12\n")
+            with mock.patch.multiple(scenes, PERF=t, analyse=lambda *_: {"cpu_ms": 1.0}):
+                res = scenes.reanalyse("lbl")
+        # lan-2 had one guest of two: left out, as by `run`.
+        self.assertEqual(res, {"lan-1": [{"cpu_ms": 1.0, "guests_joined": 1, "guest_join_ms": 1234.0}]})
 
 
 if __name__ == "__main__":

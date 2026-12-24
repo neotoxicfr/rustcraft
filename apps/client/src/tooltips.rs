@@ -41,9 +41,19 @@ pub(crate) fn world_inputs_revision() -> u64 {
 struct Known {
     order: Vec<i32>,
     curses: Vec<i32>,
+    /// The enchantment tags were received: the `curse` tag is then the only judge, even empty.
+    received: bool,
 }
 
-static KNOWN: RwLock<Known> = RwLock::new(Known { order: Vec::new(), curses: Vec::new() });
+impl Known {
+    /// Curse: member of the `curse` tag once the tags are known, otherwise (before they arrive)
+    /// an enchantment named `*_curse`.
+    fn is_curse(&self, id: i32, path: &str) -> bool {
+        if self.received { self.curses.contains(&id) } else { path.ends_with("_curse") }
+    }
+}
+
+static KNOWN: RwLock<Known> = RwLock::new(Known { order: Vec::new(), curses: Vec::new(), received: false });
 
 /// Tags of the `minecraft:enchantment` registry (`tooltip_order`, `curse`).
 pub fn set_tags(tags: &rc_proto_v777::play::Tags) {
@@ -54,6 +64,7 @@ pub fn set_tags(tags: &rc_proto_v777::play::Tags) {
     let mut g = KNOWN.write().unwrap_or_else(|p| p.into_inner());
     g.order = find("tooltip_order").unwrap_or_default();
     g.curses = find("curse").unwrap_or_default();
+    g.received = true;
     world_inputs_changed();
 }
 
@@ -132,13 +143,29 @@ pub fn set_context(peaceful: bool, operator: bool, tick_rate: f32) {
     }
 }
 
-fn tick_rate() -> f32 {
-    f32::from_bits(TICK_RATE.load(std::sync::atomic::Ordering::Relaxed))
+/// Who the lines of a tooltip are made for: a player in their world, or nobody.
+#[derive(Clone, Copy)]
+pub(crate) struct Audience {
+    /// A player reads the lines: the attack lines count their base values.
+    player: bool,
+    peaceful: bool,
+    operator: bool,
+    /// Ticks per second of the world.
+    pub(crate) tick_rate: f32,
 }
 
-fn context() -> (bool, bool) {
-    let c = CONTEXT.load(std::sync::atomic::Ordering::Relaxed);
-    (c & 1 != 0, c & 2 != 0)
+impl Audience {
+    /// The game makes the lines of its search indexes without player nor world: base values left
+    /// out, no operator warning, 20 ticks per second, not peaceful, whatever the current world.
+    pub(crate) const NOBODY: Audience = Audience { player: false, peaceful: false, operator: false, tick_rate: 20.0 };
+
+    /// The local player in the current world.
+    pub(crate) fn current() -> Audience {
+        use std::sync::atomic::Ordering::Relaxed;
+        let c = CONTEXT.load(Relaxed);
+        let tick_rate = f32::from_bits(TICK_RATE.load(Relaxed));
+        Audience { player: true, peaceful: c & 1 != 0, operator: c & 2 != 0, tick_rate }
+    }
 }
 
 /// Name of the type of typed data (`entity_data`, `block_entity_data`): rank in `registry`.
@@ -188,9 +215,9 @@ pub fn op_warning(view: &StackRef<'_>, operator: bool, out: &mut Vec<Component>)
 }
 
 /// Lines of a hidden tooltip (outside creative): only the operator warning.
-pub fn hidden_lines(view: &StackRef<'_>) -> Vec<Component> {
+pub(crate) fn hidden_lines(view: &StackRef<'_>, audience: Audience) -> Vec<Component> {
     let mut out = Vec::new();
-    op_warning(view, context().1, &mut out);
+    op_warning(view, audience.operator, &mut out);
     out
 }
 
@@ -220,15 +247,12 @@ fn pairs(b: &[u8]) -> Vec<(i32, i32)> {
     (0..n).map_while(|_| Some((read_varint(&mut r).ok()?, read_varint(&mut r).ok()?))).collect()
 }
 
-/// Full name of an enchantment: description, red for a curse (`curse` tag,
-/// otherwise `_curse` suffix), otherwise grey; level in Roman numerals except a single level.
+/// Full name of an enchantment: description, red for a curse (`curse` tag, or `_curse` suffix
+/// until the tags are received), otherwise grey; level in Roman numerals except a single level.
 pub(crate) fn enchantment_line(id: i32, level: i32, names: &[String], single: &[&str]) -> Option<Component> {
     let e = names.get(usize::try_from(id).ok()?)?;
     let path = e.strip_prefix("minecraft:").unwrap_or(e);
-    let curse = {
-        let g = KNOWN.read().unwrap_or_else(|p| p.into_inner());
-        if g.curses.is_empty() { path.ends_with("_curse") } else { g.curses.contains(&id) }
-    };
+    let curse = KNOWN.read().unwrap_or_else(|p| p.into_inner()).is_curse(id, path);
     let mut line = Component::text("");
     line.style.color = Some(if curse { 0xff_5555 } else { 0xaa_aaaa });
     line.extra.push(Component::translate(format!("enchantment.{}", e.replace(':', ".")), vec![]));
@@ -295,7 +319,12 @@ fn potion_effects(view: &StackRef<'_>, b: &[u8]) -> Option<Vec<(usize, i32, i32)
 }
 
 /// A potion effect line: name, strength, duration, tint of the category.
-fn effect_line(view: &StackRef<'_>, (effect, amp, dur): (usize, i32, i32), scale: f32) -> Option<Component> {
+fn effect_line(
+    view: &StackRef<'_>,
+    (effect, amp, dur): (usize, i32, i32),
+    scale: f32,
+    tick_rate: f32,
+) -> Option<Component> {
     let name = view.data.registry("minecraft:mob_effect")?.entries.get(effect)?;
     let mut line = Component::translate(format!("effect.{}", name.replace(':', ".")), vec![]);
     if amp > 0 {
@@ -308,7 +337,7 @@ fn effect_line(view: &StackRef<'_>, (effect, amp, dur): (usize, i32, i32), scale
         let text = if dur == -1 {
             Component::translate("effect.duration.infinite", vec![])
         } else {
-            Component::text(tick_duration((dur as f32 * scale).floor() as i32, tick_rate()))
+            Component::text(tick_duration((dur as f32 * scale).floor() as i32, tick_rate))
         };
         line = Component::translate("potion.withDuration", vec![arg(line), arg(text)]);
     }
@@ -335,13 +364,19 @@ const EFFECT_MODS: [(&str, &str, f32, u8); 12] = [
 
 /// Lines of an effect list: one per effect, "No Effects" if empty, then the
 /// "When Applied" block of the attribute modifiers (effect order).
-pub fn potion_lines(view: &StackRef<'_>, effects: &[(usize, i32, i32)], scale: f32, out: &mut Vec<Component>) {
+fn potion_lines(
+    view: &StackRef<'_>,
+    effects: &[(usize, i32, i32)],
+    scale: f32,
+    tick_rate: f32,
+    out: &mut Vec<Component>,
+) {
     if effects.is_empty() {
         out.push(colored(Component::translate("effect.none", vec![]), 0xaa_aaaa));
     }
     let mut mods: Vec<(&str, f64, u8)> = Vec::new();
     for &e in effects {
-        out.extend(effect_line(view, e, scale));
+        out.extend(effect_line(view, e, scale, tick_rate));
         let name = view.data.registry("minecraft:mob_effect").and_then(|r| r.entries.get(e.0));
         let path = name.map_or("", |n| n.strip_prefix("minecraft:").unwrap_or(n));
         for &(n, attr, amount, op) in &EFFECT_MODS {
@@ -401,8 +436,9 @@ fn attribute_mods(b: &[u8]) -> Option<(Vec<NetMod>, Vec<Option<Component>>)> {
 /// forced text.
 type ModLine = (String, String, f64, u8, u8, u8, Option<Component>);
 
-/// Lines of the attribute modifiers by slot group ("When in Main Hand: …").
-fn attributes(view: &StackRef<'_>, hidden: &[u16], out: &mut Vec<Component>) {
+/// Lines of the attribute modifiers by slot group ("When in Main Hand: …"), the base values of the
+/// `player` who reads them counted in the attack lines.
+fn attributes(view: &StackRef<'_>, hidden: &[u16], player: bool, out: &mut Vec<Component>) {
     if view.ids.id(DataComponent::AttributeModifiers).is_some_and(|i| hidden.contains(&i)) {
         return;
     }
@@ -455,11 +491,11 @@ fn attributes(view: &StackRef<'_>, hidden: &[u16], out: &mut Vec<Component>) {
             // Base attack: added to the player's base value, displayed "=".
             let mut value = *amount;
             let base = match id.as_str() {
-                "minecraft:base_attack_damage" => {
+                "minecraft:base_attack_damage" if player => {
                     value += 1.0;
                     true
                 }
-                "minecraft:base_attack_speed" => {
+                "minecraft:base_attack_speed" if player => {
                     value += 4.0;
                     true
                 }
@@ -510,8 +546,22 @@ fn attributes(view: &StackRef<'_>, hidden: &[u16], out: &mut Vec<Component>) {
     }
 }
 
+/// The item has `component` by default and the stack does not remove it (the stack's own value
+/// is read separately). Without item information, the item is assumed to have it.
+fn default_component(view: &StackRef<'_>, component: DataComponent) -> bool {
+    let Some(id) = view.ids.id(component) else { return true };
+    !view.stack.removed.contains(&id) && view.info.is_none_or(|i| i.components.contains(&id))
+}
+
 /// Lines of the tooltip after the name (excluded), in the game's order.
-pub fn details(view: &StackRef<'_>, names: &[String], single: &[&str], advanced: bool, out: &mut Vec<Component>) {
+pub(crate) fn details(
+    view: &StackRef<'_>,
+    names: &[String],
+    single: &[&str],
+    advanced: bool,
+    audience: Audience,
+    out: &mut Vec<Component>,
+) {
     use crate::tooltips_items as ti;
     use crate::tooltips_more as tm;
     let (_, hidden) = display(view);
@@ -562,7 +612,9 @@ pub fn details(view: &StackRef<'_>, names: &[String], single: &[&str], advanced:
         ti::written_book(b, out);
     }
     if let Some(b) = comp(DataComponent::ChargedProjectiles, None) {
-        let sub = |nv: &StackRef<'_>, o: &mut Vec<Component>| details(nv, names, single, false, o);
+        // The game has no player at hand for the projectiles.
+        let nobody = Audience { player: false, operator: false, ..audience };
+        let sub = |nv: &StackRef<'_>, o: &mut Vec<Component>| details(nv, names, single, false, nobody, o);
         ti::charged_projectiles(view, b, &sub, out);
     }
     if let Some(b) = comp(DataComponent::Fireworks, Some(&[1, 0])) {
@@ -584,13 +636,14 @@ pub fn details(view: &StackRef<'_>, names: &[String], single: &[&str], advanced:
             },
             f32::from_be_bytes,
         );
-        potion_lines(view, &effects, scale, out);
+        potion_lines(view, &effects, scale, audience.tick_rate, out);
     }
     let song = item.strip_prefix("minecraft:music_disc_");
     if let Some(b) = comp(DataComponent::JukeboxPlayable, None) {
         ti::jukebox_playable(b, out);
     } else if let Some(s) = song
         && shows(DataComponent::JukeboxPlayable)
+        && default_component(view, DataComponent::JukeboxPlayable)
     {
         ti::disc_song(s, out);
     }
@@ -649,7 +702,7 @@ pub fn details(view: &StackRef<'_>, names: &[String], single: &[&str], advanced:
         line.style.italic = Some(true);
         out.push(colored(line, 0xaa_aaaa));
     }
-    attributes(view, &hidden, out);
+    attributes(view, &hidden, audience.player, out);
     if comp(DataComponent::IntangibleProjectile, None).is_some() {
         out.push(colored(Component::translate("item.intangible", vec![]), 0xaa_aaaa));
     }
@@ -668,19 +721,18 @@ pub fn details(view: &StackRef<'_>, names: &[String], single: &[&str], advanced:
             .registry("minecraft:mob_effect")
             .and_then(|r| r.entries.iter().position(|n| n.strip_prefix("minecraft:").unwrap_or(n) == "bad_omen"))
     {
-        potion_lines(view, &[(bad_omen, amp, 120_000)], 1.0, out);
+        potion_lines(view, &[(bad_omen, amp, 120_000)], 1.0, audience.tick_rate, out);
     }
     if let Some(b) = comp(DataComponent::SuspiciousStewEffects, None) {
         let effects = tm::stew_effects(b);
         if !effects.is_empty() {
-            potion_lines(view, &effects, 1.0, out);
+            potion_lines(view, &effects, 1.0, audience.tick_rate, out);
         }
     }
     if let Some(b) = comp(DataComponent::BlockState, None) {
         ti::block_state(b, out);
     }
-    let (peaceful, operator) = context();
-    peaceful_line(view, peaceful, shows(DataComponent::EntityData), out);
+    peaceful_line(view, audience.peaceful, shows(DataComponent::EntityData), out);
     if shows(DataComponent::BlockEntityData) {
         tm::spawner(&item, view.patch_of(DataComponent::BlockEntityData), out);
     }
@@ -715,7 +767,7 @@ pub fn details(view: &StackRef<'_>, names: &[String], single: &[&str], advanced:
     }
     // "item.disabled": no item of game 26.3 requires an experimental feature, the
     // line never appears (conforming without code).
-    op_warning(view, operator, out);
+    op_warning(view, audience.operator, out);
 }
 
 #[cfg(test)]
@@ -796,6 +848,41 @@ mod tests {
         let mut out = Vec::new();
         op_warning(&v, false, &mut out);
         assert!(out.is_empty(), "non-operator player");
+    }
+
+    /// Curses follow the `curse` tag once the tags are received, empty included; the `_curse`
+    /// suffix is only the answer before they arrive.
+    #[test]
+    fn curse_tag_decides_once_received() {
+        let mut known = Known::default();
+        assert!(known.is_curse(1, "vanishing_curse"), "tags not received: suffix");
+        assert!(!known.is_curse(1, "sharpness"));
+        known.received = true;
+        assert!(!known.is_curse(1, "vanishing_curse"), "empty tag received: no curse");
+        known.curses = vec![2];
+        assert!(known.is_curse(2, "sharpness") && !known.is_curse(1, "vanishing_curse"));
+    }
+
+    /// A music disc shows its song; not when the stack removes `jukebox_playable`.
+    #[test]
+    fn disc_description_follows_the_jukebox_component() {
+        use rc_proto_v777::item::ItemStack;
+        let data = rc_testdata::version_data().expect("version data missing (extraction)");
+        let ids = crate::stack::ComponentIds::new(&data);
+        let item = data
+            .registry("minecraft:item")
+            .and_then(|r| r.entries.iter().position(|e| e == "minecraft:music_disc_13"))
+            .expect("music_disc_13");
+        let jukebox = ids.of("minecraft:jukebox_playable").expect("jukebox_playable");
+        let lines = |removed: Vec<u16>| {
+            let stack = ItemStack { item: item as i32, count: 1, added: Vec::new(), removed };
+            let v = StackRef { stack: &stack, info: data.items.get(item), ids: &ids, data: &data, hold: crate::stack::Hold::NONE };
+            let mut out = Vec::new();
+            details(&v, &[], &[], false, Audience::NOBODY, &mut out);
+            out.len()
+        };
+        assert_eq!(lines(Vec::new()), 1, "default component: the song");
+        assert_eq!(lines(vec![jukebox]), 0, "component removed by the stack: nothing");
     }
 
     #[test]

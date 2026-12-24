@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use rc_worldgen::chunkgen::{DimGen, WorldData};
+use rc_worldgen::chunkgen::DimGen;
 use rc_worldgen::decor_rng::DecoRng;
 use rc_worldgen::structure::Placement;
 
@@ -202,11 +202,9 @@ impl Server {
         {
             return Some(g.clone());
         }
-        let (spec, seed) = crate::generation::read_spec(&self.world, &self.dim.name)?;
-        let jar = crate::registries::client_jar(&self.data)?;
-        let reports = crate::generation::reports_dir(&self.data);
-        let wd = WorldData::shared(&jar, reports.is_dir().then_some(reports.as_path()), &self.data).ok()?;
-        let mut dg = DimGen::new(&wd, &spec, &self.dim.name, seed).ok()?;
+        let (spec, seed) = self.wgs.spec(&self.dim.name)?;
+        let wd = crate::generation::world_data(&self.data, &self.wgs.packs).ok()?;
+        let mut dg = DimGen::with_height(&wd, &spec, &self.dim.name, self.dim.height.bottom_and_blocks(), seed).ok()?;
         if crate::generation::structures_enabled(&self.world) {
             dg.enable_structures(&wd).ok()?;
         }
@@ -246,6 +244,7 @@ impl Server {
                 None => return Err(Fail(tr!("argument.resource.not_found", id, REG))),
             }
         };
+        self.poi_read_unloaded(origin, 256);
         let Some(found) = self.poi_closest(|t| types.contains(&t), origin, 256, Occupancy::Any) else {
             return Err(Fail(tr!("commands.locate.poi.not_found", printable)));
         };
@@ -486,8 +485,7 @@ impl Server {
         if !regions.contains(&(cx >> 5, cz >> 5)) {
             return None;
         }
-        let root = self.dim.load_raw("region", &[(cx, cz)]).pop().and_then(|(_, n)| n)?;
-        recorded_start_ids(&root)
+        recorded_start_ids(&self.dim.stored_starts((cx, cz))?)
     }
 
     /// Current references of a start: session, loaded chunk, otherwise disk (0 if nothing).
@@ -498,12 +496,7 @@ impl Server {
         }
         match self.chunks.get(&(cx, cz)) {
             Some(Some(c)) => saved_references(&c.root, id),
-            _ => self
-                .dim
-                .load_raw("region", &[(cx, cz)])
-                .pop()
-                .and_then(|(_, n)| n)
-                .and_then(|r| saved_references(&r, id)),
+            _ => self.dim.stored_starts((cx, cz)).and_then(|r| saved_references(&r, id)),
         }
         .unwrap_or(0)
     }
@@ -525,7 +518,18 @@ impl Server {
             return true;
         }
         use rc_proto::nbt::Nbt;
-        let disk = self.dim.load_raw("region", &[(cx, cz)]).pop().and_then(|(_, n)| n);
+        let Some((_, Ok(mut disk))) = self.dim.read_raw("region", &[(cx, cz)]).pop() else {
+            // Something is saved there that could not be read: never written over, the reference
+            // holds for the session.
+            return true;
+        };
+        // Written back whole: it is brought to this version first. Not converted: as above.
+        let (dimension, generator) = (&self.dim.name, self.dim.generator.as_deref());
+        if let Some(root) = &mut disk
+            && crate::chunk::upgrade(root, dimension, generator).is_err()
+        {
+            return true;
+        }
         let status = disk.as_ref().and_then(|r| r.get("Status")).and_then(Nbt::as_str).map(str::to_owned);
         let root = match disk {
             Some(mut r) if saved_references(&r, id).is_some() => {
@@ -563,18 +567,8 @@ impl Server {
 
     /// Proto-chunk at the "structure starts" status (nothing else generated).
     fn structure_starts_proto(&self, g: &DimGen, cx: i32, cz: i32) -> rc_proto::nbt::Nbt {
-        use rc_proto::nbt::Nbt;
-        Nbt::Compound(vec![
-            ("DataVersion".into(), Nbt::Int(crate::chunk::DATA_VERSION)),
-            ("xPos".into(), Nbt::Int(cx)),
-            ("yPos".into(), Nbt::Int(self.dim.height.min_section())),
-            ("zPos".into(), Nbt::Int(cz)),
-            ("LastUpdate".into(), Nbt::Long(self.time)),
-            ("InhabitedTime".into(), Nbt::Long(0)),
-            ("Status".into(), Nbt::String("minecraft:structure_starts".into())),
-            ("structures".into(), g.structures_nbt(cx, cz)),
-            ("sections".into(), Nbt::List(Vec::new())),
-        ])
+        let min_section = self.dim.height.min_section();
+        crate::generation_nbt::structure_starts_proto((cx, cz), min_section, self.time, g.structures_nbt(cx, cz))
     }
 
     /// Session references rewritten into a full chunk arrived from the generator.

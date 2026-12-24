@@ -3,6 +3,7 @@
 
 use crate::debug_screen::{Chart, DebugScreen, RING, Ring};
 use crate::gui::Gui;
+use crate::gui::aside::Slice;
 
 const BG: u32 = 0x9050_5050;
 const TEXT: u32 = 0xFFE0_E0E0;
@@ -37,21 +38,23 @@ fn hline(gui: &mut Gui, x0: f32, x1: f32, y: f32, color: u32) {
     gui.fill(x0, y, x1 + 1.0, y + 1.0, color);
 }
 
-/// A graph: background, bars (`bars(i)` = list of (bottom, top, color) in pixels above the
-/// bottom), frame, min / average / max (`agg(i)`, formatted by `fmt`).
+/// A graph: background, bars (`bars(i)` = the `BARS` (bottom, top, color) of a sample, in pixels
+/// above the bottom), frame, min / average / max (`agg(i)`, formatted by `fmt`).
 #[allow(clippy::too_many_arguments)]
-fn chart(
+fn chart<const BARS: usize>(
     gui: &mut Gui,
     q: &wgpu::Queue,
     left: f32,
     width: f32,
     bottom: f32,
     len: usize,
-    bars: &dyn Fn(usize) -> Vec<(i32, i32, u32)>,
+    bars: &dyn Fn(usize) -> [(i32, i32, u32); BARS],
     agg: &dyn Fn(usize) -> i64,
     fmt: &dyn Fn(f64) -> String,
 ) {
     gui.fill(left, bottom - 60.0, left + width, bottom, BG);
+    // Like the game: counted from the capacity, not from the samples present. On a window too
+    // narrow for the full width, the graph stays empty until the samples pass this first column.
     let start = RING.saturating_sub(width as usize - 2);
     let count = len.saturating_sub(start);
     let (mut min, mut max, mut sum) = (i64::MAX, i64::MIN, 0i64);
@@ -118,6 +121,8 @@ pub struct ChartLogs {
     pub mspt: f32,
     /// Integrated server (singleplayer, open to the LAN or not): no bandwidth graph.
     pub local: bool,
+    /// Connected to a server: no network graph otherwise (title screen).
+    pub connected: bool,
     /// Last light map sent to the GPU (16 × 16 RGBA, row = sky), for F3+4.
     pub lightmap: Option<Vec<u8>>,
     /// Pie chart node shown (profiler path, `root` at the start), and results ready
@@ -176,26 +181,42 @@ fn shade(c: u32) -> u32 {
     ch(24) << 24 | ch(16) << 16 | ch(8) << 8 | ch(0)
 }
 
-/// Fills a quadrilateral clipped to the vertical band `[ymin, ymax]` (the game draws the disc
-/// into a texture of this height: what overflows is lost).
-fn fill_quad_banded(gui: &mut Gui, p: [[f32; 2]; 4], ymin: f32, ymax: f32, color: u32) {
-    let mut poly: Vec<[f32; 2]> = p.to_vec();
+/// Corners a clipped quadrilateral can have: cutting `n` corners along one edge keeps at most
+/// `n + n / 2` (every other corner cut, two crossings in its place), so 4, then 6, then 9.
+const CLIPPED_CORNERS: usize = 9;
+
+/// Quadrilateral clipped to the vertical band `[ymin, ymax]`: its corners and their number.
+fn clip_to_band(quad: [[f32; 2]; 4], ymin: f32, ymax: f32) -> ([[f32; 2]; CLIPPED_CORNERS], usize) {
+    let mut corners = [[0.0; 2]; CLIPPED_CORNERS];
+    corners[..4].copy_from_slice(&quad);
+    let mut count = 4;
     for (keep, edge) in [(true, ymin), (false, ymax)] {
         let inside = |q: [f32; 2]| if keep { q[1] >= edge } else { q[1] <= edge };
-        let mut out = Vec::with_capacity(poly.len() + 2);
-        for i in 0..poly.len() {
-            let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        let (before, len) = (corners, count);
+        count = 0;
+        let mut push = |q: [f32; 2]| {
+            corners[count] = q;
+            count += 1;
+        };
+        for i in 0..len {
+            let (a, b) = (before[i], before[(i + 1) % len]);
             if inside(a) {
-                out.push(a);
+                push(a);
             }
             if inside(a) != inside(b) {
                 let t = (edge - a[1]) / (b[1] - a[1]);
-                out.push([a[0] + (b[0] - a[0]) * t, edge]);
+                push([a[0] + (b[0] - a[0]) * t, edge]);
             }
         }
-        poly = out;
     }
-    for i in 1..poly.len().saturating_sub(1) {
+    (corners, count)
+}
+
+/// Fills a quadrilateral clipped to the vertical band `[ymin, ymax]` (the game draws the disc
+/// into a texture of this height: what overflows is lost).
+fn fill_quad_banded(gui: &mut Gui, p: [[f32; 2]; 4], ymin: f32, ymax: f32, color: u32) {
+    let (poly, count) = clip_to_band(p, ymin, ymax);
+    for i in 1..count.saturating_sub(1) {
         gui.fill_quad([poly[0], poly[i], poly[i + 1], poly[i + 1]], color);
     }
 }
@@ -206,35 +227,37 @@ fn pie_center_y(top: f32, bottom: f32) -> f32 {
     (top + bottom) / 2.0 - 5.0
 }
 
-/// Pie chart disc in the band `[top, bottom]`: centered by `pie_center_y`, parts in
-/// a fan (radius 105, flattened by half, one subdivision per 4% slice), then a 10 px slice
-/// darkened on the front half, clipped to the band.
-fn draw_pie_disc(gui: &mut Gui, fields: &[crate::profiler::Field], cx: f32, top: f32, bottom: f32) {
-    let cy = pie_center_y(top, bottom);
+/// Slices of the pie chart: a fan (radius 105, flattened by half, one subdivision per 4%), then an edge of 10 units,
+/// darkened, on the front half.
+pub(crate) fn pie_slices(fields: &[crate::profiler::Field]) -> Vec<Slice> {
     let mut total = 0.0f64;
-    for f in fields {
+    let slice = |f: &crate::profiler::Field| {
         let (pct, cur) = (f.percentage, total);
         total += pct;
         let steps = (pct / 4.0).floor() as i32 + 1;
         let color = f.color() | 0xFF00_0000;
-        let dark = shade(color);
         let at = |j: i32| {
             let dir = ((cur + pct * f64::from(j) / f64::from(steps)) * f64::from(std::f32::consts::TAU) / 100.0) as f32;
-            (dir.sin() * 105.0, dir.cos() * 105.0 * 0.5)
+            [dir.sin() * 105.0, dir.cos() * 105.0 * 0.5]
         };
-        for j in (1..=steps).rev() {
-            let (x0, y0) = at(j);
-            let (x1, y1) = at(j - 1);
-            let q = [[cx, cy], [cx + x0, cy + y0], [cx + x1, cy + y1], [cx + x1, cy + y1]];
-            fill_quad_banded(gui, q, top, bottom, color);
+        let rim: Vec<[f32; 2]> = (0..=steps).rev().map(at).collect();
+        let front = rim.array_windows().filter(|[a, b]| (a[1] + b[1]) / 2.0 >= 0.0);
+        let edge = front.flat_map(|&[a, b]| [a, [a[0], a[1] + 10.0], [b[0], b[1] + 10.0], b]).collect();
+        Slice { fan: std::iter::once([0.0; 2]).chain(rim).collect(), edge, colors: [color, shade(color)] }
+    };
+    fields.iter().map(slice).collect()
+}
+
+/// Pie chart in the band `[top, bottom]`, which cuts it, centered by `pie_center_y`.
+pub(crate) fn draw_pie_disc(gui: &mut Gui, slices: &[Slice], cx: f32, top: f32, bottom: f32) {
+    let cy = pie_center_y(top, bottom);
+    let place = |[x, y]: [f32; 2]| [cx + x, cy + y];
+    for Slice { fan, edge, colors: [color, dark] } in slices {
+        for &[a, b] in fan[1..].array_windows() {
+            fill_quad_banded(gui, [fan[0], a, b, b].map(place), top, bottom, *color);
         }
-        for j in (1..=steps).rev() {
-            let (x0, y0) = at(j);
-            let (x1, y1) = at(j - 1);
-            if (y0 + y1) / 2.0 >= 0.0 {
-                let q = [[cx + x0, cy + y0], [cx + x0, cy + y0 + 10.0], [cx + x1, cy + y1 + 10.0], [cx + x1, cy + y1]];
-                fill_quad_banded(gui, q, top, bottom, dark);
-            }
+        for corners in edge.as_chunks().0 {
+            fill_quad_banded(gui, corners.map(place), top, bottom, *dark);
         }
     }
 }
@@ -269,7 +292,7 @@ impl DebugScreen {
                 r.len(),
                 &|i| {
                     let v = ms(i);
-                    vec![(0, height(v), gradient(v, 0.0, 0xFF00_FF00, 28.0, 0xFFFF_FF00, 56.0, 0xFFFF_0000))]
+                    [(0, height(v), gradient(v, 0.0, 0xFF00_FF00, 28.0, 0xFFFF_FF00, 56.0, 0xFFFF_0000))]
                 },
                 &|i| r.get(i) as i64,
                 &|ns| ms_text(ns / 1e6),
@@ -299,7 +322,7 @@ impl DebugScreen {
                         let c = gradient(full, mspt, 0xFF00_FF00, mspt * 1.125, 0xFFFF_FF00, mspt * 1.25, 0xFFFF_0000);
                         let (m, k) = (hgt(s[1]), hgt(s[2]));
                         let o = hgt(s[0] - s[3] - s[1] - s[2]);
-                        vec![
+                        [
                             (0, hgt(s[0]), c),
                             (0, m, 0xFF99_1111),
                             (m, m + k, 0xFFBA_995F),
@@ -315,7 +338,8 @@ impl DebugScreen {
                 label(gui, q, &format!("{:.1} tps", 1000.0 / mspt), x + 1.0, h - 60.0 + 1.0);
             }
         }
-        if self.chart(Chart::Network) {
+        let network = self.chart(Chart::Network) && self.logs.connected;
+        if network {
             if !self.logs.local {
                 self.draw_bandwidth(gui, q, width, h);
             }
@@ -330,7 +354,7 @@ impl DebugScreen {
                 p.len(),
                 &|i| {
                     let ms = p.get(i) as f64;
-                    vec![(
+                    [(
                         0,
                         (ms * 60.0 / 500.0).round() as i32,
                         gradient(ms, 0.0, 0xFF00_FF00, 250.0, 0xFFFF_FF00, 500.0, 0xFFFF_0000),
@@ -344,9 +368,12 @@ impl DebugScreen {
         if self.chart(Chart::Lightmap) {
             self.draw_lightmap(gui, l, h);
         }
+        if let Some(map) = &self.chunk_map {
+            crate::debug_render::server_chunks::draw_map(gui, l, h, map);
+        }
         if self.chart(Chart::Profiler) && self.logs.pie_ready {
             // Block placed above the bottom graphs (full height of a graph: 69).
-            let offset = if self.chart(Chart::Fps) || self.chart(Chart::Network) { 69.0 } else { 10.0 };
+            let offset = if self.chart(Chart::Fps) || network { 69.0 } else { 10.0 };
             self.draw_pie(gui, q, l, h, offset);
         }
     }
@@ -370,7 +397,10 @@ impl DebugScreen {
         let lines = split_node_name(gui, &name, top_max, top_max - 10.0);
         let top = cy - 62.0 - (lines.len().max(1) - 1) as f32 * 9.0;
         gui.fill(left - 5.0, top - 5.0, right + 5.0, bottom + 5.0, BG);
-        draw_pie_disc(gui, &list, cx, cy - 52.0, cy + 62.0);
+        let (disc_top, disc_bottom) = (cy - 52.0, cy + 62.0);
+        gui.draw_pie_aside([left, disc_top, right, disc_bottom], pie_slices(&list), |gui, slices| {
+            draw_pie_disc(gui, slices, cx, disc_top, disc_bottom);
+        });
         let prefix = if name != "unspecified" && name != "root" { "[0] " } else { "" };
         let first = format!("{prefix}{}", lines.first().map_or("", String::as_str));
         let text = |gui: &mut Gui, s: &str, x: f32, y: f32, color: u32| {
@@ -424,7 +454,7 @@ impl DebugScreen {
                 b.len(),
                 &|i| {
                     let bps = b.get(i) as f64 * 20.0;
-                    vec![(
+                    [(
                         0,
                         bw_height(bps),
                         gradient(bps, 0.0, 0xFF00_FFFF, 8192.0, 0xFFA0_A0FF, 10_485_760.0, 0xFFFF_0000),
@@ -507,15 +537,13 @@ impl crate::App {
         // F3+L in singleplayer: the integrated server's full ticks, for `server/`.
         let solo = self.solo.is_some();
         let mut recording = self.debug.profiling.as_mut().filter(|_| solo).map(|p| &mut p.server_ticks);
-        for s in st.take_samples() {
-            if s.len() >= 4 {
-                if let Some(r) = &mut recording {
-                    r.push((s[0], rc_sim::progress::now_ms()));
-                }
-                logs.tick.push([s[0], s[1], s[2], s[3]]);
-                logs.smoothed_tick_ms = logs.smoothed_tick_ms * 0.8 + s[1] as f32 / 1e6 * 0.199_999_99;
+        st.drain_samples(|s| {
+            if let Some(r) = &mut recording {
+                r.push((s[0], rc_sim::progress::now_ms()));
             }
-        }
+            logs.tick.push(s);
+            logs.smoothed_tick_ms = logs.smoothed_tick_ms * 0.8 + s[1] as f32 / 1e6 * 0.199_999_99;
+        });
         // Like the game: every tick of the play phase, from entry (no waiting for the
         // position); the subscription follows the frames graph.
         if !self.session.link.in_play() {
@@ -550,6 +578,47 @@ mod tests {
     fn pie_disc_raised_by_five() {
         let cy = 300.0 - 62.0 - 5.0;
         assert_eq!(pie_center_y(cy - 52.0, cy + 62.0), 233.0);
+    }
+
+    /// The former clipping, on growing lists.
+    fn clipped_on_lists(quad: [[f32; 2]; 4], ymin: f32, ymax: f32) -> Vec<[f32; 2]> {
+        let mut poly = quad.to_vec();
+        for (keep, edge) in [(true, ymin), (false, ymax)] {
+            let inside = |q: [f32; 2]| if keep { q[1] >= edge } else { q[1] <= edge };
+            let mut out = Vec::new();
+            for i in 0..poly.len() {
+                let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+                if inside(a) {
+                    out.push(a);
+                }
+                if inside(a) != inside(b) {
+                    let t = (edge - a[1]) / (b[1] - a[1]);
+                    out.push([a[0] + (b[0] - a[0]) * t, edge]);
+                }
+            }
+            poly = out;
+        }
+        poly
+    }
+
+    /// Clipping in fixed buffers gives the corners of the former lists, bit for bit and in the same
+    /// order: every quadrilateral with corners at seven heights around the band (crossed ones
+    /// included, which reach the most corners); each one is also cut out entirely by a band it misses.
+    #[test]
+    fn clipping_in_fixed_buffers_gives_the_same_corners() {
+        const HEIGHTS: [f32; 7] = [-3.7, 0.0, 0.3, 4.1, 9.9, 10.0, 17.2];
+        let (mut cut, mut most) = (0, 0);
+        for k in 0..HEIGHTS.len().pow(4) {
+            let y = |corner: u32| HEIGHTS[k / HEIGHTS.len().pow(corner) % HEIGHTS.len()];
+            let quad = [[1.3, y(0)], [8.9, y(1)], [6.1, y(2)], [-2.7, y(3)]];
+            let (corners, count) = clip_to_band(quad, 0.0, 10.0);
+            assert_eq!(corners[..count], clipped_on_lists(quad, 0.0, 10.0), "{quad:?}");
+            cut += usize::from(corners[..count] != quad);
+            most = most.max(count);
+            assert_eq!(clip_to_band(quad, 50.0, 60.0).1, 0, "{quad:?} misses the band");
+        }
+        assert!(cut > 1_000, "only {cut} quadrilaterals cut");
+        assert!((6..=CLIPPED_CORNERS).contains(&most), "{most} corners at most");
     }
 
     #[test]

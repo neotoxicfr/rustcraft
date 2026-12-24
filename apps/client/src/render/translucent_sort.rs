@@ -13,7 +13,7 @@ use super::{ORDER_BYTES, Renderer};
 
 /// Centre of a quad for the translucent order: middle of the diagonal vertex 0 – vertex 2,
 /// like the game (differs from the mean of the 4 vertices for a non-planar quad or a trapezoid).
-pub(super) fn quad_center<const N: usize>(p: &[[f32; N]; 4]) -> [f32; 3] {
+pub(crate) fn quad_center<const N: usize>(p: &[[f32; N]; 4]) -> [f32; 3] {
     std::array::from_fn(|a| (p[0][a] + p[2][a]) * 0.5)
 }
 
@@ -217,7 +217,7 @@ fn sweep_picks<'a>(
 /// each section (`starts` = first quad of each section), all in a single axis plane
 /// (surface of a lake, single-plane pane), each contained in a unit cell, never two of the
 /// same orientation in the same cell. Back faces removed: from any viewpoint, the quads
-/// drawn of such a section do not overlap.
+/// drawn of such a section do not overlap. Only for our own shaders: those of packs may move the corners.
 pub(super) fn order_free(quads: &[rc_mesh::fluid::FluidQuad], starts: &[u32]) -> bool {
     const EPS: f32 = 1e-4;
     let mut keys: Vec<(i32, i32, bool)> = Vec::new();
@@ -516,6 +516,12 @@ impl TranslucentSweep {
     ) -> usize {
         let n = self.translucent_columns.len();
         if camera.improved_transparency || n == 0 {
+            // Nothing is sorted under improved transparency, so the block the camera was in is
+            // forgotten: the first frame sorted again counts as a move, and the sections whose
+            // order follows the camera's block are sorted for where it is now.
+            if camera.improved_transparency {
+                self.camera_block = None;
+            }
             return 0;
         }
         let start = self.cursor % n;
@@ -673,8 +679,10 @@ impl Renderer {
         self.sort_min_y = min_y;
         let camera = SweepCamera { eye, min_y, column: cam_col, improved_transparency: oit_on };
         let (up, queue, order_buffer) = (&mut self.up, &self.queue, &self.trans.order);
-        let write = |_: (i32, i32), at: u32, order: &[u32]| {
-            up.write(queue, order_buffer, u64::from(at) * ORDER_BYTES, bytemuck::cast_slice(order));
+        let in_pack = self.pack_shaders.as_ref().and_then(|packs| packs.terrain.as_ref());
+        let write = |_: (i32, i32), at: u32, order: &[u32]| match in_pack {
+            Some(terrain) => terrain.send_order((queue, up), at, order),
+            None => up.write(queue, order_buffer, u64::from(at) * ORDER_BYTES, bytemuck::cast_slice(order)),
         };
         self.translucent_sweep.run(&mut self.columns, self.columns_rev, camera, write);
         if crate::remesh::checking() {

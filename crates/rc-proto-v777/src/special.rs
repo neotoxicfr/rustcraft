@@ -68,7 +68,7 @@ pub fn read_merchant_offers(items: &ItemCodec, r: &mut Reader<'_>) -> Result<Mer
     })
 }
 
-/// Network item set (`HolderSet`): tag or list of items.
+/// Network item set: tag or list of items.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Holders {
     Tag(String),
@@ -80,10 +80,11 @@ fn read_holders(r: &mut Reader<'_>) -> Result<Holders> {
     if n == 0 {
         return Ok(Holders::Tag(rc_proto::read_str(r, 32767)?.to_owned()));
     }
-    let n = usize::try_from(n - 1).map_err(|_| rc_proto::Error::InvalidValue { what: "set", value: n.into() })?;
-    if n > r.remaining() {
-        return Err(rc_proto::Error::InvalidValue { what: "set", value: n as i64 });
-    }
+    let n = n
+        .checked_sub(1)
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|&n| n <= r.remaining())
+        .ok_or_else(|| rc_proto::Error::InvalidValue { what: "set", value: n.into() })?;
     (0..n).map(|_| read_varint(r)).collect::<Result<_>>().map(Holders::Items)
 }
 
@@ -359,5 +360,21 @@ mod tests {
         let mut w = Vec::new();
         write_set_beacon(&mut w, Some(1), None);
         assert_eq!(w, [1, 1, 0]);
+    }
+
+    #[test]
+    fn stonecutter_ingredient_sizes() {
+        let read = |set: &[u8]| {
+            // No item set, one stonecutter recipe: ingredient, then an empty display.
+            let body = [&[0, 1], set, &[0]].concat();
+            read_update_recipes(&ItemCodec::default(), &mut Reader::new(&body)).map(|r| r.stonecutter)
+        };
+        assert_eq!(read(&[0, 1, b'a']).unwrap(), [(Holders::Tag("a".to_owned()), None)]);
+        assert_eq!(read(&[1]).unwrap(), [(Holders::Items(Vec::new()), None)]);
+        assert_eq!(read(&[3, 7, 8]).unwrap(), [(Holders::Items(vec![7, 8]), None)]);
+        // Negative sizes (-1, then the smallest integer) and one larger than the packet.
+        for set in [&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F][..], &[0x80, 0x80, 0x80, 0x80, 0x08], &[100]] {
+            assert!(read(set).is_err(), "{set:?}");
+        }
     }
 }

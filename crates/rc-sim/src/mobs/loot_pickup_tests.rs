@@ -4,7 +4,7 @@
 //! are required (absent: FAILURE, never a silent pass). Mobs are frozen (no AI): they stay put,
 //! and the game still runs their pickup.
 
-use rc_client::Event;
+use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 
 use crate::blocks::probe::Probe;
@@ -288,9 +288,14 @@ fn items_refused_by_the_comparison_cost_no_allocation() {
         }
     };
     pick_up(&mut p); // lazily built tables and switches
-    let counter_check = crate::test_alloc::allocations();
-    drop(std::hint::black_box(Box::new(0u64)));
-    assert!(crate::test_alloc::allocations() > counter_check, "the test allocator does not count (memstats feature?)");
+    // The `memstats` build installs the whole-binary counter instead of the per-thread one: the
+    // allocation count is then not this test's, only the refusals are checked.
+    let per_thread_count = !cfg!(feature = "memstats");
+    if per_thread_count {
+        let counter_check = crate::test_alloc::allocations();
+        drop(std::hint::black_box(Box::new(0u64)));
+        assert!(crate::test_alloc::allocations() > counter_check, "the per-thread allocation counter does not count");
+    }
     let before = crate::test_alloc::allocations();
     for _ in 0..10 {
         pick_up(&mut p);
@@ -298,7 +303,9 @@ fn items_refused_by_the_comparison_cost_no_allocation() {
     let allocations = crate::test_alloc::allocations() - before;
     assert_eq!((on_ground(&p, flesh), on_ground(&p, leather)), (Some(3), Some(1)), "both refused");
     assert_eq!(held(&p, helmeted, HEAD).as_deref(), Some("minecraft:diamond_helmet"));
-    assert_eq!(allocations, 0, "allocations of 10 pickups of two mobs by refused items");
+    if per_thread_count {
+        assert_eq!(allocations, 0, "allocations of 10 pickups of two mobs by refused items");
+    }
     finish(p, dir);
 }
 
@@ -393,12 +400,168 @@ fn summoned_lightning_strikes_and_vanishes() {
     finish(p, dir);
 }
 
+/// Runs a command that summons one lightning bolt: its id, its score holder name, and how many
+/// removals of it the command sent.
+fn summon_bolt(p: &mut Probe, command: &str) -> (i32, String, usize) {
+    // Told to the players holding its chunk.
+    p.s.sent.extend((-2..=9).map(|x| (x, 0)));
+    let _ = p.take_events();
+    cmd(p, command);
+    let told = p.take_events();
+    let added: Vec<(i32, u128)> = told
+        .iter()
+        .filter_map(|e| match e {
+            Event::Entity(EntityEvent::Add(a)) => Some((a.id, a.uuid)),
+            _ => None,
+        })
+        .collect();
+    let [(id, uuid)] = added[..] else { panic!("one bolt announced expected by `{command}`: {added:?}") };
+    (id, crate::nbtio::uuid_text(uuid), removals(&told, id))
+}
+
+/// Removals of entity `id` among these events.
+fn removals(events: &[Event], id: i32) -> usize {
+    events.iter().filter(|e| matches!(e, Event::Entity(EntityEvent::Remove(ids)) if ids.contains(&id))).count()
+}
+
+/// Whether fire burns in a cell a bolt striking at `x` may set on fire.
+fn fire_around(p: &Probe, x: i32) -> bool {
+    let near = |c: i32| c - 1..=c + 1;
+    near(x).any(|x| near(FEET_Y as i32).any(|y| near(0).any(|z| p.s.bname([x, y, z]) == "minecraft:fire")))
+}
+
+/// `tick freeze` or `tick unfreeze`, with the level they require (above that of `cmd`).
+fn tick_command(p: &mut Probe, word: &str) {
+    let mut src = p.s.server_source();
+    src.level = 4;
+    let _ = p.s.perform(src, &format!("tick {word}"));
+    assert_eq!(p.s.cmd.ticking.frozen(), word == "freeze", "tick {word}");
+}
+
+/// A bolt killed by the chain that summoned it, named `@s` or not, in a frozen world or not:
+/// the clients are told once, at once, and it never strikes. Before: the clients forgot it, but
+/// it set fire and charged the creeper unseen.
+#[test]
+fn a_killed_bolt_strikes_nothing() {
+    let (mut p, dir) = night_world("bolt-kill");
+    assert!(p.s.level.difficulty_id() >= 2, "test setup: a difficulty where lightning sets fire");
+    let creeper = frozen_mob(&mut p, Kind::Creeper, 40.5, |m| m.persistent = true);
+    for (kill, world) in [("kill @s", "unfreeze"), ("kill", "unfreeze"), ("kill @s", "freeze")] {
+        tick_command(&mut p, world);
+        let (id, _, removed) =
+            summon_bolt(&mut p, &format!("execute positioned 40.5 -60 0.5 summon minecraft:lightning_bolt run {kill}"));
+        assert_eq!(removed, 1, "{kill}, {world}: removals sent by the command");
+        tick_command(&mut p, "unfreeze");
+        for _ in 0..40 {
+            p.s.game_tick();
+            p.s.tick += 1;
+            assert!(!fire_around(&p, 40), "{kill}, {world}: the killed bolt set fire");
+        }
+        assert!(!mob(&p, creeper).powered, "{kill}, {world}: the killed bolt charged the creeper");
+        assert_eq!(removals(&p.take_events(), id), 0, "{kill}, {world}: removed again");
+    }
+    finish(p, dir);
+}
+
+/// A bolt killed during the entity walk (a command block minecart's command, a function an
+/// advancement runs) keeps its slot, unknown to the commands, and leaves with the walk's
+/// removals, in a frozen world too.
+#[test]
+fn a_bolt_killed_during_the_entity_walk_leaves_after_it() {
+    let (mut p, dir) = night_world("bolt-kill-walk");
+    for world in ["unfreeze", "freeze"] {
+        tick_command(&mut p, world);
+        let own = p.s.walk_begin();
+        assert!(own, "a walk was already in progress");
+        let (id, _, removed) =
+            summon_bolt(&mut p, "execute positioned 40.5 -60 0.5 summon minecraft:lightning_bolt run kill @s");
+        assert_eq!((removed, p.s.mobs.mounts.bolts.len()), (0, 1), "{world}: its slot is kept during the walk");
+        assert!(p.s.live_bolt(id).is_none(), "{world}: still named by the commands");
+        p.s.walk_end(own);
+        p.s.game_tick();
+        p.s.tick += 1;
+        assert_eq!(removals(&p.take_events(), id), 1, "{world}: removals sent after the walk");
+        assert!(p.s.mobs.mounts.bolts.is_empty(), "{world}: the bolt is still there");
+    }
+    finish(p, dir);
+}
+
+/// A bolt teleported by the chain that summoned it strikes where it arrives. Before: the clients
+/// saw it move, and it struck where it was summoned.
+#[test]
+fn a_teleported_bolt_strikes_where_it_arrives() {
+    let (mut p, dir) = night_world("bolt-tp");
+    assert!(p.s.level.difficulty_id() >= 2, "test setup: a difficulty where lightning sets fire");
+    let left = frozen_mob(&mut p, Kind::Creeper, 20.5, |m| m.persistent = true);
+    let reached = frozen_mob(&mut p, Kind::Creeper, 40.5, |m| m.persistent = true);
+    summon_bolt(&mut p, "execute positioned 20.5 -60 0.5 summon minecraft:lightning_bolt run tp @s 40.5 -60 0.5");
+    p.s.game_tick();
+    p.s.tick += 1;
+    assert_eq!((fire_around(&p, 20), fire_around(&p, 40)), (false, true), "fire where it was, where it arrived");
+    assert_eq!((mob(&p, left).powered, mob(&p, reached).powered), (false, true), "creepers struck");
+    finish(p, dir);
+}
+
+/// Tags and rotation a function gives the bolt it runs as are read back by its next lines, by
+/// both searches; its scores go with it, killed or spent. Before: `tag` and `tp` announced a
+/// success and changed nothing, and the scores stayed.
+#[test]
+fn a_bolt_keeps_its_tags_and_rotation_and_leaves_no_score() {
+    let (mut p, dir) = night_world("bolt-tags");
+    let pack = dir.join("datapacks").join("t");
+    let functions = pack.join("data").join("t").join("function");
+    std::fs::create_dir_all(&functions).expect("pack folder");
+    std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"min_format":121,"max_format":121,"description":"t"}}"#)
+        .expect("pack");
+    let lines = [
+        "tag @s add x",
+        "execute store success score #tagged o if entity @s[tag=x]",
+        "execute store success score #again o run tag @s add x",
+        "execute store success score #removed o run tag @s remove x",
+        "execute store success score #untagged o if entity @s[tag=]",
+        "tp @s ~ ~ ~ 90 30",
+        "execute store success score #turned o if entity @s[y_rotation=90,x_rotation=30]",
+        "scoreboard players set @s o 1",
+        "return 1",
+    ];
+    std::fs::write(functions.join("bolt.mcfunction"), lines.join("\n")).expect("pack");
+    std::fs::write(functions.join("killed.mcfunction"), "function t:bolt\nkill @s\nreturn 1\n").expect("pack");
+    cmd(&mut p, "reload");
+    cmd(&mut p, "scoreboard objectives add o dummy");
+    let score = |p: &Probe, holder: &str| p.s.cmd.scores.get(holder, "o");
+    for candidate_view in [true, false] {
+        p.s.cmd.paths.selector_candidate_view = candidate_view;
+        for (function, kept) in [("bolt", Some(1)), ("killed", None)] {
+            for holder in ["#tagged", "#again", "#removed", "#untagged", "#turned"] {
+                cmd(&mut p, &format!("scoreboard players set {holder} o 5"));
+            }
+            let (_, holder, _) = summon_bolt(
+                &mut p,
+                &format!("execute positioned 40.5 -60 0.5 summon minecraft:lightning_bolt run function t:{function}"),
+            );
+            let read = ["#tagged", "#again", "#removed", "#untagged", "#turned"].map(|h| score(&p, h));
+            assert_eq!(read, [1, 0, 1, 1, 1].map(Some), "candidate view {candidate_view}, t:{function}");
+            assert_eq!(score(&p, &holder), kept, "score of the bolt after t:{function}");
+            for _ in 0..200 {
+                if p.s.mobs.mounts.bolts.is_empty() {
+                    break;
+                }
+                p.s.game_tick();
+                p.s.tick += 1;
+            }
+            assert!(p.s.mobs.mounts.bolts.is_empty(), "the bolt is spent");
+            assert_eq!(score(&p, &holder), None, "score of a bolt that is gone, t:{function}");
+        }
+    }
+    finish(p, dir);
+}
+
 /// Micro-bench (quiet machine; `--ignored --nocapture`): the common pickup of 100 mobs allowed to
 /// pick up, per tick, with no item in the world, with 500 items out of everyone's reach, with 500
 /// items of which a hundred lie in the mobs' reach but are refused by the species (glow ink sacs),
 /// and with a hundred in reach wanted but refused by the comparison (rotten flesh by zombies holding
-/// an iron sword). The count of reach tests (mobs × items listed) and of allocations per tick are
-/// printed too (deterministic).
+/// an iron sword). The count of reach tests (mobs × items listed) and of allocations per tick
+/// (without the `memstats` feature) are printed too (deterministic).
 #[test]
 #[ignore]
 fn bench_common_pickup_scan() {
@@ -422,7 +585,10 @@ fn bench_common_pickup_scan() {
             allocations = (crate::test_alloc::allocations() - before) / u64::from(rounds);
         }
         let tests = mobs.len() * p.s.life.drops.len();
-        println!("{label}: best {best:.1} µs per tick for {} mobs, {tests} reach tests, {allocations} allocations per tick", mobs.len());
+        // Per-thread count only: the `memstats` build replaces that counter (it would read 0).
+        let allocations =
+            if cfg!(feature = "memstats") { String::new() } else { format!(", {allocations} allocations per tick") };
+        println!("{label}: best {best:.1} µs per tick for {} mobs, {tests} reach tests{allocations}", mobs.len());
     };
     measure(&mut p, "no item");
     for k in 0..500 {

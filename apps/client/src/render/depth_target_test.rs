@@ -146,17 +146,17 @@ fn red_pixels(image: &[u8]) -> usize {
 #[test]
 fn depth_paths_draw_the_same_frames_on_gpu() {
     let Some((device, queue)) = gpu() else { return };
-    let new = DepthPaths { discard_unread: true, sampled_only_for_transparency: true };
+    let new = DepthPaths { discard_unread: true, sampled_only_when_read: true };
     for improved_transparency in [false, true] {
         let old = frame(
             &device,
             &queue,
-            DepthPaths::OLD.world_pass_store(improved_transparency),
+            DepthPaths::OLD.store(improved_transparency),
             improved_transparency,
             true,
         );
         let sampled = new.depth_sampled(improved_transparency);
-        let got = frame(&device, &queue, new.world_pass_store(improved_transparency), improved_transparency, sampled);
+        let got = frame(&device, &queue, new.store(improved_transparency), improved_transparency, sampled);
         assert!(got == old, "improved transparency {improved_transparency}: the frame changed");
         // The reader sees the world's depth: its triangle stays in front; cleared, it is drawn over.
         let red = red_pixels(&old);
@@ -180,7 +180,7 @@ fn improved_transparency_gets_a_depth_it_can_read() {
     if !device.features().contains(wgpu::Features::FLOAT32_BLENDABLE) {
         return;
     }
-    let new = DepthPaths { discard_unread: true, sampled_only_for_transparency: true };
+    let new = DepthPaths { discard_unread: true, sampled_only_when_read: true };
     let binds = |sampled: bool| {
         let depth = depth_view(&device, SIZE, SIZE, sampled);
         let mut oit = crate::oit::Oit::new(&device, FORMAT);

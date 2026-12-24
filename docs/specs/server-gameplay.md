@@ -279,8 +279,9 @@ the cause is a mob and `mob_griefing` is false, or if the stack resists the type
 ### 2.3 Full computation (living mob hit)
 
 Input: source, amount `d`.
-1. Immunities (§ 2.2); dead or dying → fail. Player: `invulnerable` → fail;
-   shoulders emptied; difficulty scaling (§ 2.1), 0 → fail.
+1. Immunities (§ 2.2); dead or dying → fail. Player: `invulnerable` → fail, except
+   `bypasses_invulnerability` (`/kill` of a creative player goes through); shoulders emptied;
+   difficulty scaling (§ 2.1), 0 → fail.
 2. `is_fire` and effect `fire_resistance` → fail. Wake up if asleep. `d < 0` → 0.
 3. **Blocking** (§ 2.6): `blocked = result`; `d −= blocked`.
 4. `is_freezing` on `freeze_hurts_extra_types` → `d × 5`.
@@ -538,7 +539,8 @@ server does with them.
     each effect;
   - `remove_effects` (list of effects); `clear_all_effects` (milk);
   - `teleport_randomly` (`diameter` default 16): 16 attempts, `x, y, z ± diameter/2` (y clamped to
-    the logical height), valid random teleport (floor under the feet, not in
+    the logical height), `x, z` brought back inside the world border (a point drawn outside is
+    not refused), valid random teleport (floor under the feet, not in
     `consumable_does_not_teleport_to`), dismounts; sound and game event if it succeeds;
     cooldown of 20 ticks (player);
   - `play_sound`.

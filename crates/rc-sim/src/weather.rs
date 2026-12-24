@@ -10,7 +10,8 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
 use crate::blocks::{Dir, P, rel};
-use crate::nbtio::{int, set};
+use crate::mobs::brains::InteractSwing;
+use crate::nbtio::int;
 use crate::respawn::SleepRule;
 use crate::server::Server;
 
@@ -35,8 +36,8 @@ fn path(world: &Path) -> PathBuf {
 
 impl Weather {
     pub fn read(world: &Path) -> Weather {
-        let d = crate::nbtio::read_dat(&path(world)).ok().and_then(|v| v.get("data").cloned());
-        let i = |k: &str| d.as_ref().and_then(|d| int(d, k)).unwrap_or(0);
+        let root = crate::saved_data::read(&path(world), rc_datafix::SavedData::Weather);
+        let i = |k: &str| root.as_ref().and_then(|r| int(r.get("data")?, k)).unwrap_or(0);
         let raining = i("raining") != 0;
         let thundering = i("thundering") != 0;
         let (rain_time, thunder_time, clear_time) =
@@ -63,29 +64,28 @@ impl Weather {
         (self.raining, self.thundering, self.rain_time, self.thunder_time, self.clear_time)
     }
 
-    /// `weather.dat` to write if it changed.
+    /// `weather.dat` to write if it changed: these fields and the data version, whatever else the
+    /// file held, like the game, which never reads it again.
     pub fn to_nbt(&mut self, world: &Path) -> Option<(PathBuf, Nbt)> {
         if self.state() == self.loaded {
             return None;
         }
         self.loaded = self.state();
-        let p = path(world);
-        let mut root = crate::nbtio::read_dat(&p).unwrap_or(Nbt::Compound(Vec::new()));
-        let mut d = root.get("data").cloned().unwrap_or(Nbt::Compound(Vec::new()));
-        set(&mut d, "raining", Nbt::Byte(i8::from(self.raining)));
-        set(&mut d, "thundering", Nbt::Byte(i8::from(self.thundering)));
-        set(&mut d, "rain_time", Nbt::Int(self.rain_time));
-        set(&mut d, "thunder_time", Nbt::Int(self.thunder_time));
-        set(&mut d, "clear_weather_time", Nbt::Int(self.clear_time));
-        set(&mut root, "data", d);
-        set(&mut root, "DataVersion", Nbt::Int(crate::chunk::DATA_VERSION));
-        Some((p, root))
+        let data = Nbt::Compound(vec![
+            ("raining".into(), Nbt::Byte(i8::from(self.raining))),
+            ("thundering".into(), Nbt::Byte(i8::from(self.thundering))),
+            ("rain_time".into(), Nbt::Int(self.rain_time)),
+            ("thunder_time".into(), Nbt::Int(self.thunder_time)),
+            ("clear_weather_time".into(), Nbt::Int(self.clear_time)),
+        ]);
+        let version = Nbt::Int(crate::chunk::DATA_VERSION);
+        Some((path(world), Nbt::Compound(vec![("data".into(), data), ("DataVersion".into(), version)])))
     }
 }
 
 impl Server {
-    fn has_weather(&self) -> bool {
-        // Dimensions with a sky (Overworld): rain exists there.
+    pub(crate) fn has_weather(&self) -> bool {
+        // Types with a sky and no ceiling: rain exists there.
         self.dim_kind().weather && self.dim.name != "minecraft:the_end"
     }
 
@@ -164,7 +164,7 @@ impl Server {
     /// It is dark outside (bed rule "when it is dark"): sky darkening of at least 4
     /// (time, rain and thunder included), never in a dimension with a fixed time.
     pub(crate) fn is_dark_outside(&self) -> bool {
-        self.has_weather() && self.mob_sky_darken() >= 4
+        !self.dim_kind().fixed_time && self.mob_sky_darken() >= 4
     }
 
     /// Clicked bed half: (head, orientation) if the other half is the same block, of the other
@@ -212,7 +212,9 @@ impl Server {
     /// Right click on a bed: dimension bed rule (destruction on use), occupied bed,
     /// then lying down.
     pub(crate) fn use_bed(&mut self, pos: P) -> bool {
+        self.mobs.interaction_swing = InteractSwing::None;
         let Some((head, facing)) = self.bed_head(pos) else { return true };
+        self.mobs.interaction_swing = InteractSwing::ServerOnly;
         let straw = self.bname(head) == "minecraft:straw_bed";
         let dim = self.dim.name.clone();
         let rule = self.bed_rule(&dim, straw);
@@ -255,7 +257,7 @@ impl Server {
         // Obstruction: the two cells above the bed must not suffocate.
         let blocked = [head, foot_pos].iter().any(|b| {
             let above = [b[0], b[1] + 1, b[2]];
-            self.state_at(above).is_some_and(|s| self.suffocating(s))
+            self.state_at(above).is_some() && self.suffocating_at(above)
         });
         if blocked {
             self.overlay_key("block.minecraft.bed.obstructed");
@@ -447,7 +449,27 @@ impl Server {
         let dim = self.dim.name.clone();
         if !self.bed_when(self.bed_rule(&dim, straw).can_sleep) {
             self.wake_up();
+        } else if self.game_mode == 3 {
+            // A spectator does not act on the world: nobody stays in bed that way.
+            self.stop_sleep_in_bed(true, true);
+        } else {
+            self.pitch = 0.0; // the head lies straight in the bed
         }
+    }
+
+    /// Bed of a player whose file says it was asleep, a guest in bed when the world closed or a
+    /// night save before a cut: freed as on any forced waking, before that player enters the game.
+    /// The player itself comes back standing where its file puts it, on the bed. `pos`: that
+    /// place, around which the game loads three chunks first; a bed further away stays as it is
+    /// unless something else loaded it.
+    pub(crate) fn free_bed_of_saved_sleeper(&mut self, bed: P, pos: [f64; 3], yaw: f32) {
+        let chunk = |x: i32| x >> 4;
+        let (bx, bz) = (chunk(bed[0]), chunk(bed[2]));
+        let near = |b: i32, p: f64| (b - chunk(p.floor() as i32)).abs() <= 3;
+        if near(bx, pos[0]) && near(bz, pos[2]) {
+            self.load_now(&[(bx, bz)]);
+        }
+        let _ = self.leave_bed(bed, yaw, crate::respawn::PLAYER_DIMS, true);
     }
 
     /// Players standing in the world the server works in, like the game's per-world sleep status:
@@ -540,7 +562,7 @@ impl Server {
         let clock = "minecraft:overworld";
         // The wake-up marker belongs to the overworld clock's day: a world whose default clock is
         // another one (the End's) or none (the Nether's) moves no clock.
-        if self.rule("minecraft:advance_time", true) && self.default_clock_of_this_world_is(clock) {
+        if self.rule("minecraft:advance_time", true) && self.default_clock_of(&self.dim.name) == Some(clock) {
             // A move to the wake-up marker, like `time set`: the fraction of a tick restarts and
             // the overworld clock alone is sent, also when it already stands on the marker.
             let since_wake_up = self.clock_total(clock).rem_euclid(24000);
@@ -561,12 +583,6 @@ impl Server {
             w.thunder_time = 0;
             w.thundering = false;
         }
-    }
-
-    /// Whether the dimension type of the world the server works in has `clock` for default clock.
-    fn default_clock_of_this_world_is(&self, clock: &str) -> bool {
-        let kind = self.dimension_type_of(&self.dim.name);
-        self.data.dimension_types.iter().any(|t| t.name == kind && t.default_clock == clock)
     }
 
     /// The players in bed standing in the world the server works in, as `as_player` seats (`None`:

@@ -1,0 +1,1 @@
+{RandomSeed: 1L, generatorName: "buffet", generatorOptions: {biome_source: {type: "fixed", options: {biomes: ["a"]}}}}

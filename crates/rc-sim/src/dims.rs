@@ -14,9 +14,9 @@ use rc_proto::nbt::Nbt;
 
 use crate::blocks::P;
 use crate::chunk::Chunk;
-use crate::nbtio;
 use crate::server::Server;
 use crate::world::Dimension;
+use crate::{Error, nbtio};
 
 pub(crate) const OVERWORLD: &str = "minecraft:overworld";
 pub(crate) const NETHER: &str = "minecraft:the_nether";
@@ -62,8 +62,9 @@ pub(crate) struct World {
     /// Hints into `entities`, parked with them (one index for two dimensions' lists kept the
     /// entries of both and rebuilt for each).
     pub kept_index: crate::commands::kept_entity_index::KeptEntityIndex,
-    /// Entity chunks too old to convert, parked with the entities.
+    /// Entity chunks too old to convert, or damaged, parked with the entities.
     pub too_old_entity_chunks: hashbrown::HashSet<(i32, i32)>,
+    pub(crate) unread: crate::unread_chunks::UnreadChunks,
     pub bs: crate::blocks::level::Sim,
     pub generator: Option<crate::generation::Gen>,
     /// Mobs (only the list, the arrows, the chunks read and the world's random draw are used).
@@ -83,10 +84,14 @@ pub(crate) struct World {
     pub relight_sky: Vec<P>,
     /// Portal tickets of the dimension (the chunks around a portal arrival, 300 ticks).
     pub(crate) portal_tickets: PortalTickets,
+    /// Locator bar waypoints of the dimension.
+    pub(crate) waypoints: Box<crate::waypoints::Waypoints>,
     /// S8: projectiles and clouds of the dimension.
     pub proj: Box<crate::projectiles::Projs>,
     /// G5-F06: minecarts of the dimension.
     pub carts: Box<crate::minecart::Carts>,
+    /// Riders and vehicles that are neither mobs nor minecarts.
+    pub(crate) rides: crate::rides::Rides,
     /// L9-TICK: evoker fangs of the dimension (before, they followed the player and bit at the
     /// same coordinates in the arrival dimension).
     pub fangs: Vec<crate::mobs::illagers::spells::Fangs>,
@@ -113,48 +118,122 @@ pub(crate) struct World {
 /// answer is the same as if it were re-read.
 #[derive(Default)]
 pub(crate) struct GenSettings {
-    root: Option<Nbt>,
+    data: Option<Nbt>,
+    /// Why the world's file gave nothing: its settings are then a random seed and the dimensions of
+    /// its data packs, like in the game.
+    unread: Option<Error>,
     /// Hashed seed of the biome zoom (the one the client receives), computed once.
     pub zoom_seed: i64,
+    /// Generation files of the world's data packs, as read at the opening (`/reload` changes the
+    /// structure templates and the block tags alone).
+    pub packs: std::sync::Arc<rc_worldgen::PackOverlay>,
+}
+
+/// Definition of a dimension from its file `text` (`None`: unreadable). The numbers keep the
+/// double precision the terrain is computed with.
+fn declared_dimension(text: &[u8]) -> Option<Nbt> {
+    let json = rc_worldgen::json::parse(std::str::from_utf8(text).ok()?).ok()?;
+    Some(with_full_names(crate::newworld::json_to_nbt(&json)))
+}
+
+/// Dimension `definition`, the names of its type and of its generator given the namespace a file
+/// may leave out.
+pub(crate) fn with_full_names(mut definition: Nbt) -> Nbt {
+    let complete = |n: &mut Nbt| {
+        if let Some(name) = n.get("type").and_then(Nbt::as_str).map(crate::commands::args::id) {
+            nbtio::set(n, "type", Nbt::String(name));
+        }
+    };
+    complete(&mut definition);
+    if let Some(generator) = nbtio::get_mut(&mut definition, "generator") {
+        complete(generator);
+    }
+    definition
+}
+
+/// Attribute `key` (`minecraft:<name>`) of a dimension type or biome file, whose namespace the
+/// file may leave out.
+pub(crate) fn attribute<'a>(file: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    let attributes = file.get("attributes")?;
+    attributes.get(key).or_else(|| attributes.get(key.strip_prefix("minecraft:")?))
 }
 
 impl GenSettings {
     pub fn read(world: &std::path::Path) -> GenSettings {
-        let mut g = GenSettings {
-            root: nbtio::read_dat(&world.join("data").join("minecraft").join("world_gen_settings.dat")).ok(),
-            zoom_seed: 0,
+        Self::of(crate::saved_data::world_gen_settings(world))
+    }
+
+    /// [`Self::read`] of a world about to open under the pack stack `jar`: settings naming what no
+    /// pack holds are as good as unreadable.
+    pub fn read_under(world: &std::path::Path, jar: &crate::registries::Jar, data: &rc_data::VersionData) -> GenSettings {
+        let named = |settings: &Nbt| crate::world_presets::check_settings(jar, data, settings);
+        Self::of(crate::saved_data::world_gen_settings_under(world, named))
+    }
+
+    fn of(read: Result<Nbt, Error>) -> GenSettings {
+        let (settings, unread) = match read {
+            Ok(settings) => (settings, None),
+            Err(e) => {
+                let seed = Nbt::Long(crate::rng::Rng::from_time().next_long());
+                (Nbt::Compound(vec![("seed".into(), seed)]), Some(e))
+            }
         };
+        let mut g = GenSettings { data: Some(settings), unread, ..GenSettings::default() };
         g.zoom_seed = crate::server::sha256_seed(g.seed());
         g
+    }
+
+    /// Refuses a world whose settings could not be read, unless the overworld of a data pack stands in
+    /// for them ([`crate::saved_data::refuses_the_world`]).
+    pub fn check(&self) -> Result<(), Error> {
+        match &self.unread {
+            Some(why) if crate::saved_data::refuses_the_world(why, || self.dimension(OVERWORLD).is_some()) => {
+                Err(Error::Refused(format!("world generation settings: {why}")))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// [`Self::check`] at the opening of `world`. Settings made in the place of those that could not
+    /// be read become the world's, as at the game's first save.
+    pub fn settle(&self, world: &std::path::Path) -> Result<(), Error> {
+        self.check()?;
+        let (Some(why), Some(settings)) = (&self.unread, &self.data) else { return Ok(()) };
+        eprintln!("singleplayer: world generation settings unreadable, made anew with a random seed: {why}");
+        crate::newworld::write_generation_settings(world, settings.clone())
     }
 
     /// These settings with the dimensions the data packs declare (`data/<ns>/dimension/`) merged
     /// in, as the game builds a world's dimensions when it opens: a pack's definition replaces the
     /// saved one of the same name, a new one adds a dimension.
     pub fn with_pack_dimensions(mut self, pack: &crate::datapack::DataPack) -> GenSettings {
-        let declared = pack.all("dimension");
+        let declared = pack.texts("dimension");
         if declared.is_empty() {
             return self;
         }
-        let root = self.root.get_or_insert_with(|| Nbt::Compound(Vec::new()));
-        if root.get("data").is_none() {
-            nbtio::set(root, "data", Nbt::Compound(Vec::new()));
-        }
-        let Some(data) = nbtio::get_mut(root, "data") else { return self };
+        let data = self.data.get_or_insert_with(|| Nbt::Compound(Vec::new()));
         if data.get("dimensions").is_none() {
             nbtio::set(data, "dimensions", Nbt::Compound(Vec::new()));
         }
         if let Some(dimensions) = nbtio::get_mut(data, "dimensions") {
-            for (name, definition) in declared {
-                nbtio::set(dimensions, &name, crate::recipes::json_to_nbt(&definition));
+            for (name, text) in declared {
+                if let Some(definition) = declared_dimension(text) {
+                    nbtio::set(dimensions, &name, definition);
+                }
             }
         }
         self
     }
 
+    /// Generator of dimension `name` and the seed (`None`: none the settings describe).
+    pub fn spec(&self, name: &str) -> Option<(rc_worldgen::chunkgen::GenSpec, i64)> {
+        let spec = crate::generation::spec_from_nbt(self.dimension(name)?.get("generator")?)?;
+        Some((spec, self.data()?.get("seed")?.as_i64()?))
+    }
+
     /// `data` compound.
     pub fn data(&self) -> Option<&Nbt> {
-        self.root.as_ref()?.get("data")
+        self.data.as_ref()
     }
 
     /// World seed (0 if unreadable).
@@ -174,7 +253,7 @@ impl GenSettings {
     }
 
     /// Compound of a dimension (`dimensions.<name>`).
-    fn dimension(&self, name: &str) -> Option<&Nbt> {
+    pub(crate) fn dimension(&self, name: &str) -> Option<&Nbt> {
         self.data()?.get("dimensions")?.get(name)
     }
 
@@ -183,14 +262,34 @@ impl GenSettings {
         self.dimension(name).and_then(|d| d.get("type")?.as_str()).unwrap_or(name)
     }
 
+    /// Height of the world `name`: its declared type's, read from the pack stack's file of that
+    /// type (`pack`: a data pack may change a type of the game or declare its own), otherwise from
+    /// the version's types. The world and its generator both take this one.
+    pub fn height(
+        &self,
+        data: &rc_data::VersionData,
+        pack: &crate::datapack::DataPack,
+        name: &str,
+    ) -> crate::chunk::Height {
+        let ty = self.dimension_type(name);
+        let declared = pack.get("dimension_type", ty).and_then(|t| {
+            let field = |key: &str| t.get(key)?.as_i64();
+            let (min_y, blocks) = (field("min_y")?, field("height")?);
+            // The bounds the game puts on a type (it refuses the others).
+            let valid = min_y % 16 == 0
+                && blocks % 16 == 0
+                && (-2032..2032).contains(&min_y)
+                && (16..=4064).contains(&blocks)
+                && min_y + blocks <= 2032;
+            valid.then_some(crate::chunk::Height { min_y: min_y as i32, sections: (blocks / 16) as usize })
+        });
+        declared.unwrap_or_else(|| crate::dimension_height(data, ty))
+    }
+
     /// Tests: a data pack dimension `name` of type `ty` added to the settings.
     #[cfg(test)]
     pub(crate) fn add_dimension_for_test(&mut self, name: &str, ty: &str) {
-        let root = self.root.get_or_insert_with(|| Nbt::Compound(Vec::new()));
-        if root.get("data").is_none() {
-            nbtio::set(root, "data", Nbt::Compound(Vec::new()));
-        }
-        let data = nbtio::get_mut(root, "data").expect("data compound");
+        let data = self.data.get_or_insert_with(|| Nbt::Compound(Vec::new()));
         if data.get("dimensions").is_none() {
             nbtio::set(data, "dimensions", Nbt::Compound(Vec::new()));
         }
@@ -200,7 +299,17 @@ impl GenSettings {
 
     /// Flat generator (`minecraft:flat`).
     pub fn is_flat(&self, name: &str) -> bool {
-        self.dimension(name).and_then(|d| d.get("generator")?.get("type")?.as_str()) == Some("minecraft:flat")
+        self.generator_type(name) == Some("minecraft:flat")
+    }
+
+    /// Debug generator (every block state on a grid).
+    pub fn is_debug(&self, name: &str) -> bool {
+        self.generator_type(name) == Some("minecraft:debug")
+    }
+
+    /// Type of the chunk generator of the dimension `name` (`minecraft:noise`…).
+    pub fn generator_type(&self, name: &str) -> Option<&str> {
+        self.dimension(name).and_then(|d| d.get("generator")?.get("type")?.as_str())
     }
 }
 
@@ -214,6 +323,8 @@ pub(crate) struct PortalTickets {
     list: Vec<PortalTicket>,
     /// Game time of the last purge: a world purges once per tick.
     purged: Option<i64>,
+    /// The world's `chunk_tickets.dat` holds some, to be rewritten even once none is left.
+    on_disk: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -253,12 +364,16 @@ impl PortalTickets {
     }
 
     /// Purge of the chunk source (once per ticking tick of the world, `now`: game time): one tick
-    /// less, expired ones removed.
-    pub(crate) fn purge(&mut self, now: i64) {
+    /// less, except where generation still works around the ticket's chunk (`busy`), expired ones
+    /// removed.
+    pub(crate) fn purge(&mut self, now: i64, busy: impl Fn((i32, i32)) -> bool) {
         if self.purged.replace(now) == Some(now) {
             return;
         }
         self.list.retain_mut(|t| {
+            if busy(t.chunk) {
+                return true;
+            }
             t.left -= 1;
             t.left >= 0
         });
@@ -274,9 +389,36 @@ impl PortalTickets {
         lvl
     }
 
+    /// A ticket keeps chunk `c` loaded, one placed this very tick (not applied yet) included.
+    pub(crate) fn keeps_loaded(&self, c: (i32, i32)) -> bool {
+        let r = PORTAL_TICKET_LOADED_RADIUS;
+        self.list.iter().any(|t| (c.0 - t.chunk.0).abs() <= r && (c.1 - t.chunk.1).abs() <= r)
+    }
+
     /// Chunks of the applied tickets.
     pub(crate) fn live_chunks(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
         self.list.iter().filter(|t| t.live).map(|t| t.chunk)
+    }
+}
+
+/// Portal tickets kept with the world.
+impl PortalTickets {
+    /// The tickets of a saved world (chunk, purges left), applied before its first tick.
+    pub(crate) fn from_saved(saved: Vec<((i32, i32), i32)>) -> PortalTickets {
+        let list: Vec<_> = saved.into_iter().map(|(chunk, left)| PortalTicket { chunk, left, live: true }).collect();
+        PortalTickets { on_disk: !list.is_empty(), list, purged: None }
+    }
+
+    /// Chunk and purges left of each ticket.
+    pub(crate) fn to_save(&self) -> impl Iterator<Item = ((i32, i32), i32)> + '_ {
+        self.list.iter().map(|t| (t.chunk, t.left))
+    }
+
+    /// At a save: whether the file must be written for them (they count down at every tick; once
+    /// gone, they leave the file).
+    pub(crate) fn take_unsaved(&mut self) -> bool {
+        let holds_some = !self.list.is_empty();
+        std::mem::replace(&mut self.on_disk, holds_some) || holds_some
     }
 }
 
@@ -386,29 +528,32 @@ impl Transition {
     }
 }
 
+impl World {
+    /// Who holds each entity of this parked world tracked by distance (the mobs' own tracking keeps
+    /// theirs).
+    pub(crate) fn observers_by_distance(&mut self) -> impl Iterator<Item = &mut crate::mobs::track::Observers> {
+        let mobs = &mut *self.mobs;
+        crate::loose_tracking::held_by_distance(
+            &mut self.carts,
+            &mut self.proj,
+            &mut mobs.end,
+            &mut mobs.mounts,
+            &mut mobs.spawners.blocks,
+            &mut self.fangs,
+            &mut self.bs.entities,
+        )
+        .map(|(_, observers)| observers)
+    }
+}
+
 /// Tracking of a world nobody stands in any more forgotten: its entities announced again to
-/// whoever enters it, its wither bars (shown no longer) added to `bars`, and its entities leave
-/// the list on its next tick (`walk_park_sweep`).
-fn forget_parked_world_tracking(w: &mut World, bars: &mut Vec<u128>) {
+/// whoever enters it, and its entities leave the list on its next tick (`walk_park_sweep`).
+fn forget_parked_world_tracking(w: &mut World) {
     for m in w.mobs.list.iter_mut() {
         m.track.forget_observers();
-        if std::mem::take(&mut m.wither.bar_shown) {
-            bars.push(m.wither.bar);
-        }
     }
-    // S8: projectiles and clouds; L9-TICK: fangs (`enter_world` already swapped them out).
-    for p in &mut w.proj.list {
-        p.track.seen = false;
-    }
-    for c in &mut w.proj.clouds {
-        c.seen = false;
-    }
-    for f in &mut w.fangs {
-        f.seen = false;
-    }
-    // G5-F06: minecarts.
-    for c in w.carts.list.iter_mut().flatten() {
-        c.track.seen = false;
+    for held in w.observers_by_distance() {
+        *held = Default::default();
     }
     // L10-ORDER.
     w.swept = 0;
@@ -465,10 +610,24 @@ pub(crate) struct PlayerLeftDuringTick {
 
 /// The installed player's fields that [`Server::hide_player`] changes, to put back.
 pub(crate) struct HiddenPlayer {
-    pos: [f64; 3],
+    pub(crate) pos: [f64; 3],
     loaded: bool,
     joined_tick: u64,
 }
+
+/// A player's pearl that landed in another dimension than the one its player stands in.
+pub(crate) struct PearlJump {
+    /// Profile of the player who threw it: the host or a guest of the local network.
+    pub owner: u128,
+    pub dim: String,
+    /// Arrival point.
+    pub pos: [f64; 3],
+    /// The pearl was on portal return delay.
+    pub cooling: bool,
+}
+
+/// Nether portal blocks of each chunk read from disk by a portal search (none: an empty list).
+pub(crate) type SavedPortals = HashMap<(i32, i32), Box<[P]>>;
 
 /// Dimensions and "portals" state of the player.
 #[derive(Default)]
@@ -479,27 +638,37 @@ pub(crate) struct Dims {
     pub seen_credits: bool,
     pub won_game: bool,
     pub entered_nether: Option<[f64; 3]>,
+    /// Click the dispensers of every dimension keep from one shot to the next.
+    pub dispenser_clicks: crate::blocks::dispense_behaviors::KeptClicks,
     /// Other entities (items, falling blocks, mobs) by identifier.
     pub ents: HashMap<i32, EntPortal>,
     /// End gateway delays: (dimension, position) → remaining ticks.
     pub gateways: HashMap<(String, P), i32>,
+    /// Chunks that a portal search read from disk, by dimension ([`Server::find_closest_portal_with`]).
+    pub saved_portals: HashMap<String, SavedPortals>,
     /// Player fields read.
     pub read: bool,
     /// During the tick of a parked dimension: real dimension and position of the player.
     pub home: Option<String>,
     pub home_pos: [f64; 3],
+    /// Buffers of [`Server::parked_tick`], reused from tick to tick: the parked worlds of the tick
+    /// (name, portal ticket held, families swept) and the name lent to `home`.
+    parked_names: Vec<(String, bool, u16)>,
+    home_name: String,
     /// While a command run in another world hurts the player ([`Server::hurt_player_from_command`]):
     /// that world, which the game hands to the hit.
     pub hit_from_world: Option<String>,
-    /// Player pearls that fell into a parked dimension: (dimension, arrival point, pearl on
-    /// return delay), teleportations done on return to its dimension.
-    pub pearl_jumps: Vec<(String, [f64; 3], bool)>,
+    /// Pearls that landed away from their player: teleportations done once the worlds have ticked.
+    pub pearl_jumps: Vec<PearlJump>,
     /// The world `game_tick` simulated this tick (noted where its world part starts; empty before
     /// the first tick): once the host left it during the tick (portal, teleport), `dims_tick` must
     /// not tick it again, and must tick the world the host reached.
     pub world_ticked_by_game_tick: String,
     /// The world whose tick runs now, and the current player if it left that world meanwhile.
     pub running_tick: RunningWorldTick,
+    /// Players aboard an entity that went to another world during its own tick: they follow right
+    /// after it ([`Server::players_follow`]).
+    pub following: Vec<crate::portal::PlayerAboard>,
     /// Whether the host left its world by a command during that world's tick, this tick: the
     /// world it reached then ticks with the host present ([`WorldTicker::HostArrived`]).
     pub host_left_during_world_tick: bool,
@@ -522,14 +691,14 @@ impl Server {
         swap(&mut self.entities, &mut w.entities);
         swap(&mut self.kept_index, &mut w.kept_index);
         swap(&mut self.too_old_entity_chunks, &mut w.too_old_entity_chunks);
+        swap(&mut self.unread, &mut w.unread);
         swap(&mut self.bs, &mut w.bs);
         swap(&mut self.generator, &mut w.generator);
         swap(&mut self.mobs.list, &mut w.mobs.list);
         swap(&mut self.mobs.index, &mut w.mobs.index);
         swap(&mut self.mobs.adopted, &mut w.mobs.adopted);
         swap(&mut self.mobs.rng, &mut w.mobs.rng);
-        // Mobs (F04-F06): projectiles and lightning bolts specific to the world, points of interest.
-        swap(&mut self.mobs.mounts.spits, &mut w.mobs.mounts.spits);
+        // Mobs (F04-F06): lightning bolts specific to the world, points of interest.
         swap(&mut self.mobs.mounts.bolts, &mut w.mobs.mounts.bolts);
         swap(&mut self.mobs.poi, &mut w.mobs.poi);
         swap(&mut self.mobs.end, &mut w.mobs.end); // F15: crystals, dragon fight
@@ -549,7 +718,9 @@ impl Server {
         swap(&mut self.relight_sky, &mut w.relight_sky);
         swap(&mut self.proj, &mut w.proj); // S8: projectiles
         swap(&mut self.carts, &mut w.carts); // G5-F06: minecarts
+        swap(&mut self.rides, &mut w.rides);
         swap(&mut self.deco, &mut w.deco); // decorations
+        swap(&mut self.deco.seat, &mut w.deco.seat); // the player's, like its other vehicles
         swap(&mut self.mobs.ill.fangs, &mut w.fangs); // L9-TICK
         swap(&mut self.life.sign_editors, &mut w.sign_editors); // L9-TICK
         swap(&mut self.walk.left, &mut w.left); // L10-ORDER
@@ -557,7 +728,11 @@ impl Server {
         swap(&mut self.cmd.forced, &mut w.forced);
         swap(&mut self.cmd.forced_dirty, &mut w.forced_dirty);
         swap(&mut self.portal_tickets, &mut w.portal_tickets);
+        swap(&mut self.waypoints, &mut w.waypoints);
         swap(&mut self.life.weather.sleep, &mut w.sleep);
+        // What `life` draws comes from the level worked in, as in the game.
+        #[cfg(test)]
+        self.life.rng.follow(crate::compare_probe::level_of(&self.dim.name));
     }
 
     pub(crate) fn world_seed(&self) -> i64 {
@@ -574,6 +749,13 @@ impl Server {
         self.wgs.dimension_type(name).to_owned()
     }
 
+    /// Default clock of dimension `name`: its type's (`None`: a type without one).
+    pub(crate) fn default_clock_of(&self, name: &str) -> Option<&str> {
+        let kind = self.wgs.dimension_type(name);
+        let clock = self.data.dimension_types.iter().find(|t| t.name == kind)?.default_clock.as_str();
+        Some(clock).filter(|c| !c.is_empty())
+    }
+
     /// Dimension type file (jar pack).
     pub(crate) fn dim_type_json(&self, name: &str) -> Option<std::sync::Arc<serde_json::Value>> {
         self.life.pack.get("dimension_type", self.wgs.dimension_type(name))
@@ -584,9 +766,20 @@ impl Server {
         self.dim_type_json(name).and_then(|v| v.get(key).cloned())
     }
 
+    /// The day timeline applies here and is within `ticks` of the day.
+    pub(crate) fn day_is_within(&self, ticks: std::ops::Range<i64>) -> bool {
+        self.dim_kind().day && ticks.contains(&self.day_time())
+    }
+
     /// Game attribute of a dimension (`attributes`), e.g. `minecraft:gameplay/respawn_anchor_works`.
     pub(crate) fn dim_attribute(&self, name: &str, key: &str) -> Option<serde_json::Value> {
-        self.dim_type_json(name).and_then(|v| v.get("attributes")?.get(key).cloned())
+        self.dim_type_json(name).and_then(|v| attribute(&v, key).cloned())
+    }
+
+    /// Boolean game attribute of a dimension: `default`, then what its type makes of it.
+    pub(crate) fn dim_rule(&self, name: &str, key: &str, default: bool) -> bool {
+        let layer = crate::mobs::illagers::patrol::bool_attribute_layer;
+        self.dim_attribute(name, key).map_or(default, |v| layer(&v, default))
     }
 
     /// `coordinate_scale` of the dimension type.
@@ -609,17 +802,20 @@ impl Server {
     }
 
     fn new_world(&self, name: &str) -> World {
-        let dim = Dimension::new(&self.world, name, crate::dimension_height(&self.data, name));
+        let height = self.wgs.height(&self.data, &self.life.pack, name);
+        let dim = Dimension::new(&self.world, name, height).with_generator(self.wgs.generator_type(name));
         let forced = crate::commands::cmds_world::read_forced(&dim.dir);
+        let portal_tickets = crate::commands::cmds_world::read_portal_tickets(&dim.dir);
         World {
             forced,
             forced_dirty: false,
             sleep: (0, 0),
-            generator: crate::generation::start_for(&self.data, &self.world, name, &self.regs),
+            generator: crate::generation::start_for(&self.data, &self.world, &self.wgs, name, height, &self.regs),
             chunks: HashMap::new(),
             entities: HashMap::new(),
             kept_index: Default::default(),
             too_old_entity_chunks: Default::default(),
+            unread: Default::default(),
             bs: crate::blocks::level::Sim::new(&self.data),
             mobs: Box::default(),
             deco: Box::default(),
@@ -632,10 +828,12 @@ impl Server {
             pending_light_updates: Vec::new(),
             relight: Vec::new(),
             relight_sky: Vec::new(),
-            portal_tickets: PortalTickets::default(),
+            portal_tickets,
+            waypoints: Box::default(),
             dim,
             proj: Box::default(),
             carts: Box::default(),
+            rides: Default::default(),
             fangs: Vec::new(),
             sign_editors: HashMap::new(),
             left: Vec::new(),
@@ -662,10 +860,10 @@ impl Server {
     /// player stands (a LAN guest's, or a nested `execute in overworld` coming back to the host's)
     /// sends open, like a command run there.
     pub(crate) fn in_world<R>(&mut self, name: &str, f: impl FnOnce(&mut Server) -> R) -> R {
-        let home = self.dim.name.clone();
-        if home == name {
+        if self.dim.name == name {
             return f(self);
         }
+        let home = self.dim.name.clone();
         let muted = self.muted;
         // Muted during both exchanges: they must not take the players out of their world's boss
         // bars (`end_on_park`, `raids_on_park`).
@@ -777,6 +975,26 @@ impl Server {
     pub(crate) fn load_portal_cooldown(&mut self, id: i32, e: &Nbt) {
         if let Some(cd) = nbtio::int(e, "PortalCooldown").filter(|&v| v > 0) {
             self.dims.ents.insert(id, EntPortal { cooldown: cd as i32, proc: None });
+        } else if let Some(p) = self.dims.ents.get_mut(&id) {
+            // Read back by `/data` without a delay any more.
+            p.cooldown = 0;
+        }
+    }
+
+    /// `PortalCooldown` of entity `id` rewritten by a command: absent, none is left.
+    pub(crate) fn reread_portal_cooldown(&mut self, id: i32, e: &Nbt) {
+        let cooldown = nbtio::int(e, "PortalCooldown").unwrap_or(0) as i32;
+        if cooldown != self.portal_cooldown(id) {
+            self.dims.ents.entry(id).or_default().cooldown = cooldown;
+        }
+    }
+
+    /// The portal return delay of mob `from` handed to `to`, its new form (conversion) or a cube
+    /// born of its death.
+    pub(crate) fn copy_portal_cooldown(&mut self, from: i32, to: i32) {
+        let cooldown = self.portal_cooldown(from);
+        if cooldown > 0 {
+            self.dims.ents.insert(to, EntPortal { cooldown, proc: None });
         }
     }
 
@@ -825,11 +1043,17 @@ impl Server {
     pub(crate) fn dims_tick(&mut self) {
         self.dims_read_player();
         let runs = self.cmd.ticking.runs(); // frozen (`tick freeze`): only the player ticks
+        let others_tick = runs || self.others_carry_player();
         if runs {
             self.gateways_tick();
+        }
+        if others_tick {
             self.drops_portal_tick();
-            self.mobs_portal_tick();
-            self.carts_portal_tick(); // G5-F06
+        }
+        self.mobs_portal_tick(); // frozen too: a vehicle that carries a player still ticks
+        self.carts_portal_tick(); // G5-F06
+        if others_tick {
+            self.crystals_portal_tick();
         }
         self.player_portal_tick();
         // Like the game, which ticks every world: the worlds where a guest stands, chunks are
@@ -984,10 +1208,15 @@ impl Server {
 
     /// The server back in the current player's world, if it works elsewhere.
     fn return_to_players_world(&mut self) {
-        if self.client_world != self.dim.name {
+        let world = self.client_world.clone();
+        self.go_back_to_world(&world);
+    }
+
+    /// The server back in world `world`, if it works elsewhere, without a word to the players.
+    pub(crate) fn go_back_to_world(&mut self, world: &str) {
+        if self.dim.name != world {
             let muted = std::mem::replace(&mut self.muted, true);
-            let world = self.client_world.clone();
-            self.enter_world(&world);
+            self.enter_world(world);
             self.muted = muted;
         }
     }
@@ -1002,6 +1231,7 @@ impl Server {
         // The host's world moved its entities through portals at the head of `dims_tick`.
         let portals_already_ticked = ticker == WorldTicker::HostArrived;
         self.poll_gen();
+        self.wake_chunks();
         let blocks_at_tick_end = Self::blocks_sent_at_tick_end();
         if !blocks_at_tick_end {
             self.relight_changed_blocks();
@@ -1023,10 +1253,16 @@ impl Server {
         if runs {
             self.tick_block_entities();
         }
-        if runs && !portals_already_ticked {
-            self.drops_portal_tick();
-            self.mobs_portal_tick();
+        if !portals_already_ticked {
+            let others_tick = runs || self.others_carry_player();
+            if others_tick {
+                self.drops_portal_tick();
+            }
+            self.mobs_portal_tick(); // frozen too, like the walk above
             self.carts_portal_tick();
+            if others_tick {
+                self.crystals_portal_tick();
+            }
         }
         // Every family walked: when the world goes back to a parked tick, what no longer ticks
         // there leaves the list again (`walk_park_sweep`).
@@ -1044,7 +1280,7 @@ impl Server {
     /// Runs `f` with the installed player absent from the world the server works in: moved out
     /// of reach, not loaded, just joined (nothing of that world targets, loads around or reaches
     /// it), restored afterwards.
-    fn with_player_absent(&mut self, f: impl FnOnce(&mut Server)) {
+    pub(crate) fn with_player_absent(&mut self, f: impl FnOnce(&mut Server)) {
         let hid_the_player = self.hide_player();
         f(self);
         if hid_the_player {
@@ -1112,27 +1348,37 @@ impl Server {
         // L9-TICK: a pearl ticket (of the host or of a guest, still flying or expiring) keeps
         // the world active like the game's.
         // A world under a portal ticket ticks in full (`worlds_simulated_away_from_host`).
-        let names: Vec<(String, bool, u16)> =
-            self.dims.parked.iter().map(|w| (w.dim.name.clone(), !w.proj.tickets.is_empty(), w.swept)).collect();
-        let home = self.dim.name.clone();
-        for (name, pearl, swept) in names {
-            if away.iter().any(|w| w.name == name) {
+        let mut names = std::mem::take(&mut self.dims.parked_names);
+        names.resize_with(self.dims.parked.len(), Default::default);
+        for ((name, pearl, swept), w) in names.iter_mut().zip(&self.dims.parked) {
+            name.clone_from(&w.dim.name);
+            (*pearl, *swept) = (!w.proj.tickets.is_empty(), w.swept);
+        }
+        for &(ref name, pearl, swept) in &names {
+            if away.iter().any(|w| w.name == *name) {
                 continue;
             }
-            let has_gen = self.dims.parked.iter().any(|w| w.dim.name == name && w.generator.is_some());
+            let has_gen = self.dims.parked.iter().any(|w| w.dim.name == *name && w.generator.is_some());
             // L10-ORDER: the families its own walk does not visit leave the list where their
             // chunk no longer ticks, once until that walk visits them again. The world the host
             // left during this tick already ticked in full (`game_tick`).
-            let active = pearl && runs && !self.ticked_by_game_tick(&name);
+            let active = pearl && runs && !self.ticked_by_game_tick(name);
             let walked = if active { crate::walk::PARKED_WALK } else { 0 };
             let sweep = crate::walk::SWEPT & !walked & !swept;
             if !has_gen && !pearl && sweep == 0 {
                 continue;
             }
-            self.dims.home = Some(home.clone());
+            // The server comes back to this world after each visit: its name is copied only for
+            // a visit (none parked: no copy at every tick).
+            let mut home = std::mem::take(&mut self.dims.home_name);
+            home.clone_from(&self.dim.name);
+            self.dims.home = Some(home);
             self.dims.home_pos = self.pos;
-            self.in_world(&name, |s| {
+            self.in_world(name, |s| {
                 s.poll_gen();
+                if s.wake_chunks() && !active {
+                    s.flush_block_changes();
+                }
                 if !active && sweep == 0 {
                     return;
                 }
@@ -1140,7 +1386,7 @@ impl Server {
                     if active {
                         // Tickets of the previous tick applied, then the chunk source's purge.
                         s.proj.pearl_tickets_apply();
-                        s.proj.pearl_tickets_purge(s.time);
+                        s.purge_tickets(s.time);
                     }
                     s.walk.swept = (s.walk.swept & !walked) | sweep;
                     s.walk_park_sweep(sweep);
@@ -1152,43 +1398,52 @@ impl Server {
                     }
                 });
             });
-            self.dims.home = None;
+            self.dims.home_name = self.dims.home.take().unwrap_or_default();
         }
+        self.dims.parked_names = names;
         self.pearl_jumps();
     }
 
-    /// Player pearls that fell into another dimension: if the player can
-    /// still go through a portal (alive, awake), they are taken there, their fall forgotten, then
-    /// hurt by 5 (pearl); return delay set if the pearl itself was on delay.
+    /// Pearls that landed away from their player: each player still in the game, host or guest,
+    /// goes alone to its pearl.
     fn pearl_jumps(&mut self) {
-        for (dim, pos, cooling) in std::mem::take(&mut self.dims.pearl_jumps) {
-            if self.life.vit.dead || self.life.vit.sleeping.is_some() {
-                continue;
+        for jump in std::mem::take(&mut self.dims.pearl_jumps) {
+            if let Some(seat) = self.seat_of_uuid(jump.owner) {
+                self.as_player(seat, |s| s.pearl_jump(jump));
             }
-            if cooling {
-                self.dims.player.cooldown = crate::portal::PLAYER_COOLDOWN;
-            }
-            let t = Transition {
-                dim,
-                pos,
-                yaw: 0.0,
-                pitch: 0.0,
-                relative: rel::ROTATION,
-                sound: false,
-                ticket: None,
-                missing_respawn: false,
-            };
-            self.teleport_player(t);
-            self.life.vit.fall = 0.0;
-            self.life.vit.impulse_reset();
-            self.mobs.player_vel = [0.0; 3];
-            // Player in the middle of a dimension change (not yet "loaded"): the game lets
-            // only the pearl's damage through.
-            let loaded = std::mem::replace(&mut self.loaded, true);
-            self.hurt("minecraft:ender_pearl", 5.0);
-            self.loaded = loaded;
-            self.play_sound("minecraft:entity.player.teleport", 7, pos, 1.0, 1.0);
         }
+    }
+
+    /// The installed player, if it can still go through a portal (alive, awake), is taken to its
+    /// pearl, its fall forgotten, then hurt by 5 (pearl); return delay set if the pearl itself was
+    /// on delay.
+    fn pearl_jump(&mut self, PearlJump { dim, pos, cooling, .. }: PearlJump) {
+        if self.life.vit.dead || self.life.vit.sleeping.is_some() {
+            return;
+        }
+        if cooling {
+            self.dims.player.cooldown = crate::portal::PLAYER_COOLDOWN;
+        }
+        let t = Transition {
+            dim,
+            pos,
+            yaw: 0.0,
+            pitch: 0.0,
+            relative: rel::ROTATION,
+            sound: false,
+            ticket: None,
+            missing_respawn: false,
+        };
+        self.teleport_player(t);
+        self.life.vit.fall = 0.0;
+        self.life.vit.impulse_reset();
+        self.mobs.player_vel = [0.0; 3];
+        // Player in the middle of a dimension change (not yet "loaded"): the game lets
+        // only the pearl's damage through.
+        let loaded = std::mem::replace(&mut self.loaded, true);
+        self.hurt("minecraft:ender_pearl", 5.0);
+        self.loaded = loaded;
+        self.play_sound("minecraft:entity.player.teleport", 7, pos, 1.0, 1.0);
     }
 
     /// The portal ticket of passage `t`, if it places one, in its arrival dimension.
@@ -1207,17 +1462,42 @@ impl Server {
             (-r..=r).flat_map(|dx| (-r..=r).map(move |dz| (chunk.0 + dx, chunk.1 + dz))).collect();
         self.in_world(name, |s| {
             s.portal_tickets.place(chunk);
+            s.generation_follows_tickets();
             s.ensure_loaded(&around);
         });
     }
 
-    /// Height and flags of the active dimension type (`login`/`respawn` packets).
+    /// Loads what the portal tickets saved with the active world keep loaded, read or generated.
+    pub(crate) fn load_portal_ticket_chunks(&mut self) {
+        let r = PORTAL_TICKET_LOADED_RADIUS;
+        let mut around: Vec<(i32, i32)> = self
+            .portal_tickets
+            .live_chunks()
+            .flat_map(|(x, z)| (-r..=r).flat_map(move |dx| (-r..=r).map(move |dz| (x + dx, z + dz))))
+            .collect();
+        if around.is_empty() {
+            return;
+        }
+        around.sort_unstable();
+        around.dedup();
+        self.ensure_loaded(&around);
+    }
+
+    /// Height and flags of the active dimension type (`login`/`respawn` packets). The shading is
+    /// read like the height, from the pack stack's file of the type (none named there: the default
+    /// one), from the version's types only without such a file.
     pub(crate) fn current_height(&self) -> rc_proto_v777::config::DimensionHeight {
-        let t = self.dimension_type_of(&self.dim.name);
+        let nether_light = match self.dim_type_json(&self.dim.name) {
+            Some(t) => t.get("cardinal_light").and_then(|v| v.as_str()) == Some("nether"),
+            None => {
+                let t = self.dimension_type_of(&self.dim.name);
+                self.data.dimension_types.iter().any(|d| d.name == t && d.nether_light)
+            }
+        };
         rc_proto_v777::config::DimensionHeight {
             min_y: self.dim.height.min_y,
             height: self.dim.height.sections as i32 * 16,
-            nether_light: self.data.dimension_types.iter().any(|d| d.name == t && d.nether_light),
+            nether_light,
         }
     }
 
@@ -1238,7 +1518,13 @@ impl Server {
     /// the leaving player's client drops them.
     pub(crate) fn move_current_player_to_world(&mut self, to: &str) {
         let from = self.dim.name.clone();
+        // L9-TICK: the bobber left behind no longer finds its player: the game discards it at its
+        // next tick, before the rod can be used again. The other players' bobbers stay.
+        self.drop_own_hook();
         let others_stay = from != to && self.others_stand_in(&from);
+        if from != to {
+            self.waypoints_player_leaves();
+        }
         if others_stay {
             self.world_bars_removed_for_current_player();
             let muted = std::mem::replace(&mut self.muted, true);
@@ -1255,6 +1541,9 @@ impl Server {
         if others_stay {
             self.in_world(&from, Server::update_sleeping_list);
         }
+        if from != to {
+            self.generation_follows_players_left_in(&from);
+        }
     }
 
     /// The dragon fight's and the raids' bars of the world the server works in: the current
@@ -1265,48 +1554,36 @@ impl Server {
     }
 
     /// Entities of the world left (`name`) forgotten by the player's client (it clears its
-    /// entities at `respawn`), those of the arrival world announced again. While other players
-    /// stay in the world left (`others_stay`), its entities keep their tracking for them and only
-    /// the leaving player's client drops its wither bars.
+    /// entities at a `respawn` in another world; in the same one it was told before), those of the
+    /// arrival world announced again. While other players stay in the world left (`others_stay`),
+    /// its entities keep their tracking for them and only the leaving player's client drops its
+    /// wither bars.
     pub(crate) fn forget_world_entities(&mut self, name: &str, others_stay: bool) {
-        // The mobs are tracked per player: the one moving (`None`: the host) is paired afresh
+        // The entities are tracked per player: the one moving (`None`: the host) is paired afresh
         // in the world it reaches and is no longer paired in the world it left; the other
         // players' pairings stay as they are.
         let seat = self.installed_seat();
-        let mine = Some(self.uuid);
+        // F16: the wither bars the player moving holds go with their withers, for that player alone.
         let mut bars = Vec::new();
-        let mut bars_of_the_leaving_player = Vec::new();
         if let Some(w) = self.dims.parked.iter_mut().find(|w| w.dim.name == name) {
-            // L9-TICK: the bobber left behind no longer finds its player in its world: the game
-            // discards it at its next tick, before the rod can be used again. The other players'
-            // bobbers stay with the world.
-            w.proj.hooks.retain(|h| h.as_ref().is_some_and(|h| h.p.owner != mine));
+            w.proj.hooks.retain(Option::is_some); // the slot of the bobber left behind
+            bars.extend(w.mobs.list.iter().filter_map(|m| crate::mobs::wither::boss::bar_held_by(m, seat)));
             if others_stay {
                 for m in w.mobs.list.iter_mut() {
                     m.track.forget_player(seat);
                 }
-                let shown = w.mobs.list.iter().filter(|m| m.wither.bar_shown).map(|m| m.wither.bar);
-                bars_of_the_leaving_player.extend(shown);
+                for held in w.observers_by_distance() {
+                    held.set(seat, false);
+                }
             } else {
-                forget_parked_world_tracking(w, &mut bars);
+                forget_parked_world_tracking(w);
             }
         }
-        for m in self.mobs.list.iter_mut() {
-            m.track.forget_player(seat);
-            // F16: the arrival world's wither bars shown again to everyone standing there.
-            if std::mem::take(&mut m.wither.bar_shown) {
-                bars.push(m.wither.bar);
-            }
-        }
-        for b in bars {
-            crate::mobs::wither::boss::bar_removed(self, b);
-        }
-        for bar in bars_of_the_leaving_player {
+        bars.extend(self.untrack_installed_player().1);
+        for bar in bars {
             let remove = rc_proto_v777::play::BossOp::Remove;
             self.send_personal(Event::Boss(rc_proto_v777::play::BossEvent { id: bar, op: remove }));
         }
-        self.proj_forget_tracking();
-        self.carts_forget_tracking(); // G5-F06
     }
 
     /// Player passage to `t` (same dimension: simple teleportation).
@@ -1341,11 +1618,25 @@ impl Server {
 
     /// Player dimension change (other dimension): its client keeps all of its player's data.
     pub(crate) fn change_dimension(&mut self, t: Transition) {
+        self.change_dimension_then(t, |_| {});
+    }
+
+    /// The same, then `arrived` with the player in the world it reached.
+    pub(crate) fn change_dimension_then(&mut self, t: Transition, arrived: impl FnOnce(&mut Server)) {
+        let (from, to) = (self.dim.name.clone(), t.dim.clone());
         self.change_dimension_keeping(t, KEEP_ALL_DATA);
+        self.s9_dimension(&from, &to); // S9: `changed_dimension`, `nether_travel`
+        // Nether entry forgotten only after `nether_travel`, which reads it.
+        if to != NETHER {
+            self.dims.entered_nether = None;
+        }
+        arrived(self);
+        self.finish_the_tick_of_the_world_left();
     }
 
     /// Player dimension change, its client keeping of its player what `keep` says
-    /// (`KEEP_ATTRIBUTE_MODIFIERS`, `KEEP_ALL_DATA`).
+    /// (`KEEP_ATTRIBUTE_MODIFIERS`, `KEEP_ALL_DATA`). What the passage counts for is the caller's
+    /// business, then [`Server::finish_the_tick_of_the_world_left`].
     pub(crate) fn change_dimension_keeping(&mut self, t: Transition, keep: u8) {
         let from = self.dim.name.clone();
         // Before the worlds are swapped: the mount and the cushion stay in the old one.
@@ -1362,10 +1653,7 @@ impl Server {
         if t.missing_respawn {
             let _ = self.send(Event::GameEvent { kind: 0, param: 0.0 });
         }
-        let flat = self.is_flat();
-        let height = self.current_height();
-        let dimension = self.dimension_type_of(&self.dim.name);
-        let _ = self.send(Event::Respawn { height, dimension, flat, keep, last_death: self.life.vit.last_death.clone() });
+        self.send_respawn(keep);
         let _ = self.send(Event::Difficulty { id: self.level.difficulty_id(), locked: self.level.difficulty_locked });
         let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: crate::lan::op_event(self.cmd.op) }));
         if from == OVERWORLD && t.dim == NETHER {
@@ -1388,13 +1676,7 @@ impl Server {
         // Client entities cleared by the respawn packet: items and orbs announced again.
         self.reannounce_items_to_current_client();
         self.reannounce_orbs();
-        self.s9_dimension(&from, &t.dim); // S9: `changed_dimension`, `nether_travel`
-        // Nether entry forgotten only after `nether_travel`, which reads it.
-        if t.dim != NETHER {
-            self.dims.entered_nether = None;
-        }
         eprintln!("singleplayer: {} → {} at {:.1} {:.1} {:.1}", from, self.dim.name, t.pos[0], t.pos[1], t.pos[2]);
-        self.finish_the_tick_of_the_world_left();
     }
 
     /// Border, clocks, spawn point, rain, chunk wait.
@@ -1409,5 +1691,23 @@ impl Server {
         let _ = self.send(Event::GameEvent { kind: 13, param: 0.0 });
         self.send_ticking_state(); // current rate (`tick`)
         self.send_ticking_step();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A data pack dimension named apart from its type (the Nether's) takes that type's height,
+    /// sent to the client too. Fails on the code before (its name was looked up among the types:
+    /// the surface's -64 and 384 blocks). Fresh flat world: the 26.3 data cache and the client
+    /// jar are required.
+    #[test]
+    fn a_data_pack_dimension_takes_its_types_height() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("dimension-type-height");
+        p.s.wgs.add_dimension_for_test("test:alias", super::NETHER);
+        p.s.enter_world("test:alias");
+        let (height, sent) = (p.s.dim.height, p.s.current_height());
+        p.s.enter_world(super::OVERWORLD);
+        assert_eq!(height, crate::dimension_height(&p.s.data, super::NETHER), "the Nether type's height");
+        assert_eq!((sent.min_y, sent.height), (0, 256), "height sent to the client");
     }
 }

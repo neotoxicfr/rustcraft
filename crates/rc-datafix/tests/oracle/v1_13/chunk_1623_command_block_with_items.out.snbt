@@ -1,0 +1,109 @@
+{
+    Status: "minecraft:empty",
+    block_entities: [
+        {
+            CustomName: {text: "o"},
+            Items: [{count: 1, id: "minecraft:rose_red"}],
+            id: "minecraft:trapped_chest",
+            LastOutput: "{\"text\":\"o\"}"
+        }
+    ],
+    block_ticks: [],
+    DataVersion: 1623,
+    CarvingMasks: {},
+    fluid_ticks: [],
+    sections: [
+        {
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {
+                data: [L; 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                palette: [
+                    {id: "minecraft:air"},
+                    {id: "minecraft:trapped_chest"},
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"},
+                    {id: "minecraft:air"}
+                ]
+            }
+        },
+        {
+            Y: 1,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 2,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 3,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 4,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 5,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 6,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 7,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 8,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 9,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 10,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 11,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 12,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 13,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 14,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        },
+        {
+            Y: 15,
+            biomes: {palette: ["minecraft:plains"]},
+            block_states: {palette: [{id: "minecraft:air"}]}
+        }
+    ]
+}

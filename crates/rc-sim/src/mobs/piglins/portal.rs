@@ -5,9 +5,14 @@
 
 use super::super::spawn::{Group, Reason};
 use super::super::species::Kind;
+use crate::dims::EntPortal;
+use crate::portal::ENTITY_COOLDOWN;
 use crate::server::Server;
 
 const KEY: &str = "minecraft:gameplay/nether_portal_spawns_piglin";
+
+/// Chunks (Chebyshev) around a player holding tickets that count as close whoever it is.
+const CLOSE_CHUNKS: i32 = 5;
 
 impl Server {
     /// Random tick of a Nether portal block; false if the state is not one.
@@ -34,18 +39,27 @@ impl Server {
         true
     }
 
-    /// Non-spectator player within 128 blocks (horizontal) of the chunk center.
+    /// A player of this world (the host when it stands here, the guests who entered it; not one
+    /// removed after its death) is close enough to the chunk of `p`: within 5 chunks of it for any
+    /// player holding tickets, a spectator too under the rule `spectators_generate_chunks`;
+    /// farther, a non-spectator within 128 blocks (horizontal) of the chunk center.
     pub(crate) fn player_close_for_spawning(&self, p: [i32; 3]) -> bool {
-        if self.game_mode == 3 {
-            return false;
+        let chunk = (p[0] >> 4, p[2] >> 4);
+        let holder_close = |c: &(i32, i32)| (c.0 - chunk.0).abs().max((c.1 - chunk.1).abs()) <= CLOSE_CHUNKS;
+        if self.sim_centers().iter().any(holder_close) {
+            return true;
         }
-        let cx = f64::from(p[0].div_euclid(16) * 16 + 8) - self.pos[0];
-        let cz = f64::from(p[2].div_euclid(16) * 16 + 8) - self.pos[2];
-        cx * cx + cz * cz < 128.0 * 128.0
+        let center = [f64::from(p[0].div_euclid(16) * 16 + 8), f64::from(p[2].div_euclid(16) * 16 + 8)];
+        let close = |game_mode: i32, vit: &crate::vitals::Vitals, pos: [f64; 3]| {
+            let (dx, dz) = (center[0] - pos[0], center[1] - pos[2]);
+            game_mode != 3 && !vit.removed_after_death() && dx * dx + dz * dz < 128.0 * 128.0
+        };
+        (self.player_stands_here() && close(self.game_mode, &self.life.vit, self.pos))
+            || self.joined_guests_here().any(|(_, c)| close(c.game_mode, &c.vit, c.pos))
     }
 
     /// "Structure" spawn of a type at a block position, without ground search: block center,
-    /// drawn orientation (world random), finalization, addition, ambient sound.
+    /// drawn orientation (world random), finalization, portal return delay, addition, ambient sound.
     pub(crate) fn pig_spawn_structure(&mut self, kind: Kind, p: [i32; 3]) {
         let yaw = super::super::mth::wrap(self.mobs.rng.next_float() * 360.0);
         let pos = [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
@@ -54,8 +68,11 @@ impl Server {
         m.body_yaw = m.yaw;
         let mut g = Group::default();
         self.finalize_spawn(&mut m, Reason::Structure, &mut g);
-        // The portal delay set on the mob (and its mount) has no effect: mobs
-        // do not cross portals yet in singleplayer.
+        // Born in the portal: like something that has just come out of it, it stays on this side as
+        // long as it stands there, and so does the chicken a baby rides.
+        for id in std::iter::once(m.id).chain(m.mount.vehicle) {
+            self.dims.ents.insert(id, EntPortal { cooldown: ENTITY_COOLDOWN, proc: None });
+        }
         if let Some(a) = kind.info().ambient {
             let a = a.to_owned();
             self.make_sound(&mut m, &a);

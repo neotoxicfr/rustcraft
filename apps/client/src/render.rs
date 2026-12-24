@@ -23,6 +23,8 @@ use winit::window::Window;
 
 use rc_assets::BlockModels;
 
+use crate::pack_shaders::terrain::{Place, Terrain};
+
 mod capture;
 mod column_upload;
 mod compiled_sections;
@@ -36,6 +38,7 @@ mod pipelines;
 mod regions;
 mod surface;
 mod terrain_draw;
+mod texture_dump;
 mod translucent_sort;
 mod unmeshed_columns;
 pub(crate) mod upload;
@@ -48,6 +51,7 @@ pub use column_upload::{Prepared, in_place_gaps, prepare, prepare_from_base, pre
 pub use frame_visibility::FrameVisibility;
 pub use frustum::{BoxVerdict, ParticleFrustum};
 pub(crate) use pipelines::camera_layout;
+pub(crate) use translucent_sort::quad_center;
 
 use column_upload::ColumnGpu;
 use pipelines::{TerrainPipelines, baked_faces_buffer, block_texture_array, terrain_pipelines, uniform_layout};
@@ -112,6 +116,8 @@ struct WalkResult {
     launch: u64,
     /// Sections per column of the walked world.
     sections: i32,
+    /// Eye the walk started from.
+    eye: [f64; 3],
 }
 
 /// What a walk is redone for: camera cell of 8 blocks, connectivity version, occlusion rules,
@@ -236,7 +242,8 @@ pub(crate) fn face_indices(faces: u32) -> Vec<u16> {
 /// Connectivity of the sections of each column, input of the visibility walk.
 type VisSnapshot = Arc<HashMap<(i32, i32), Arc<[rc_mesh::visibility::Vis]>>>;
 
-/// GPU formats of the explicit quads, chosen once at startup (same image; `docs/perf.md`).
+/// GPU formats of the explicit quads, chosen from the mesh tables at startup and again with those of
+/// each resource reload (same image; `docs/perf.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GpuFormats {
     /// `RUSTCRAFT_OPT_FLUID96`: region fluids (lava, layers 0 and 1) in 96 bytes, a
@@ -256,6 +263,13 @@ const TRANS_WORDS: usize = 27;
 const TRANS_SLOTS: usize = 1 << 16;
 
 impl GpuFormats {
+    /// Formats the tables' models and textures fit in.
+    fn of_tables(t: &rc_mesh::blocks::Tables) -> Self {
+        let f = GpuFormats::decide(t.offsets_all_compact(), t.models.texture_names.len());
+        eprintln!("[opt] GPU formats: {f:?}");
+        f
+    }
+
     fn decide(all_compact: bool, textures: usize) -> Self {
         let on = |n: &str| rc_data::env_flags::read_os(n).is_none_or(|v| v != "0");
         GpuFormats {
@@ -289,54 +303,69 @@ impl GpuFormats {
     }
 }
 
-/// Formats fixed once per launch. A read before they are set from the mesh tables fixes the
-/// environment's defaults for the whole session (a meshing task started too early would do it):
-/// the setting then reports it.
-struct FormatsOnce {
-    formats: std::sync::OnceLock<GpuFormats>,
+/// Formats fixed from one resource load to the next. A read before they are set from the mesh tables
+/// fixes the environment's defaults until the next load (a meshing task started too early would do
+/// it): the setting then reports it.
+struct FormatsInForce {
+    formats: std::sync::RwLock<Option<GpuFormats>>,
     read_before_set: std::sync::atomic::AtomicBool,
 }
 
-impl FormatsOnce {
+impl FormatsInForce {
     const fn new() -> Self {
-        FormatsOnce {
-            formats: std::sync::OnceLock::new(),
+        FormatsInForce {
+            formats: std::sync::RwLock::new(None),
             read_before_set: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
     fn read(&self) -> GpuFormats {
-        *self.formats.get_or_init(|| {
+        if let Some(f) = *self.formats.read().expect("GPU formats") {
+            return f;
+        }
+        self.get_or_init(|| {
             self.read_before_set.store(true, std::sync::atomic::Ordering::Relaxed);
             GpuFormats::decide(true, 0)
         })
     }
 
+    fn get_or_init(&self, decide: impl FnOnce() -> GpuFormats) -> GpuFormats {
+        *self.formats.write().expect("GPU formats").get_or_insert_with(decide)
+    }
+
     /// Formats in force; `Err` when a read already fixed the defaults before this setting.
     fn set(&self, decide: impl FnOnce() -> GpuFormats) -> Result<GpuFormats, GpuFormats> {
-        let f = *self.formats.get_or_init(decide);
+        let f = self.get_or_init(decide);
         if self.read_before_set.load(std::sync::atomic::Ordering::Relaxed) { Err(f) } else { Ok(f) }
+    }
+
+    /// Formats of other tables, whatever those in force.
+    fn replace(&self, f: GpuFormats) {
+        *self.formats.write().expect("GPU formats") = Some(f);
     }
 }
 
-static GPU_FORMATS: FormatsOnce = FormatsOnce::new();
+static GPU_FORMATS: FormatsInForce = FormatsInForce::new();
 
-/// Formats in force (set at startup from the mesh tables; without it, from the environment).
+/// Formats in force (set from the mesh tables of the last resource load; without it, from the
+/// environment).
 pub fn gpu_formats() -> GpuFormats {
     GPU_FORMATS.read()
 }
 
-/// Sets the formats from the mesh tables (once per launch, before the first meshing task).
+/// Sets the formats from the mesh tables (at startup, before the first meshing task).
 pub fn init_gpu_formats(t: &rc_mesh::blocks::Tables) -> GpuFormats {
-    let set = GPU_FORMATS.set(|| {
-        let f = GpuFormats::decide(t.offsets_all_compact(), t.models.texture_names.len());
-        eprintln!("[opt] GPU formats: {f:?}");
-        f
-    });
-    set.unwrap_or_else(|f| {
-        eprintln!("GPU formats read before the mesh tables were known: {f:?} kept for the session");
+    GPU_FORMATS.set(|| GpuFormats::of_tables(t)).unwrap_or_else(|f| {
+        eprintln!("GPU formats read before the mesh tables were known: {f:?} kept until the next reload");
         f
     })
+}
+
+/// Sets the formats from the mesh tables of reloaded resources: a pack with more textures or models
+/// than the compact quads can name needs the wide ones. To be called before the renderer is built
+/// again, with every mesh made until then thrown away: it carries the former formats.
+pub fn renew_gpu_formats(t: &rc_mesh::blocks::Tables) {
+    GPU_FORMATS.replace(GpuFormats::of_tables(t));
 }
 
 /// Everything the renderer is built from besides the GPU context.
@@ -345,7 +374,8 @@ pub struct RendererAssets<'a> {
     pub textures: &'a [Vec<rc_assets::texture::Image>],
     pub sky: &'a crate::sky::SkyAssets,
     pub gui: crate::gui::GuiAssets,
-    pub entities: Option<(Arc<rc_data::VersionData>, crate::entity_render::EntityTextures)>,
+    /// Version data, textures, and what the app receives from the server for the item definitions.
+    pub entities: Option<(Arc<rc_data::VersionData>, crate::entity_render::EntityTextures, crate::stack::Received)>,
     pub tables: &'a rc_mesh::blocks::Tables,
 }
 
@@ -365,8 +395,11 @@ pub struct Renderer {
     pub(crate) queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     depth: wgpu::TextureView,
-    /// The depth target has the texture usage (improved transparency reads it).
+    /// The depth target has the texture usage (improved transparency or an effect of a pack reads it).
     depth_sampled: bool,
+    /// Depth of the hand and of what is drawn with it, apart from the world's, while an effect of a pack
+    /// reads the depth of the frame.
+    hand_depth: Option<wgpu::TextureView>,
     depth_paths: surface::DepthPaths,
     pipelines: [wgpu::RenderPipeline; 3],
     fluid_pipelines: [wgpu::RenderPipeline; 3],
@@ -417,7 +450,15 @@ pub struct Renderer {
     pub leash: crate::leash::LeashRenderer,
     post_fx: crate::post_fx::PostFx,
     pub post_effects: Vec<crate::post_fx::Effect>,
+    /// Effects applied to the last frame drawn (F3, `post_effects` entry).
+    pub applied_effects: Vec<crate::post_fx::Effect>,
     pub post_blur: i32,
+    /// Age of the world and part of its current tick, for the effects of the packs.
+    pub post_time: (i64, f32),
+    /// `None`: the packs in use have no screen effect.
+    pub pack_effects: Option<crate::pack_shaders::post_chain::PackEffects>,
+    /// `None`: the packs in use replace no shader of what is drawn their way.
+    pack_shaders: Option<crate::pack_shaders::pipelines::PackShaders>,
     /// Writes of the render buffers (shared staging, `upload.rs`).
     up: Uploader,
     /// End-of-frame `device.poll` removed (`RUSTCRAFT_OPT_NOPOLL`, default 1): the read
@@ -551,11 +592,15 @@ pub struct Renderer {
     /// Bumped each time a frame's meshing view differs from the previous one.
     meshing_view_rev: u64,
     reached_key: Option<WalkKey>,
-    /// Sight limit of the walk in use: a frame whose fog shows farther redoes the walk on the spot.
+    /// Sight limit of the walk in use: a frame whose fog shows farther redoes the walk on the spot,
+    /// and so does one whose eye got too far from `reached_eye`, where that walk started.
     reached_sight_limit: f64,
+    reached_eye: [f64; 3],
     /// Walks launched so far, and the rank of the one in use.
     walk_launches: u64,
     applied_walk_launch: u64,
+    /// Age of the walk in use (perf log only).
+    visible_set_age: crate::display_delay::VisibleSetAge<WalkKey>,
     /// Reached sections the terrain draw lists read: without those the fog hides whole.
     drawn_sections: fog_cull::DrawnSections,
     /// Every reached section is drawn whatever the fog cull's switches say
@@ -575,7 +620,9 @@ pub struct Renderer {
     timer: Option<crate::gpu_time::GpuTimer>,
     pub adapter_name: String,
     pub wireframe: bool,
-    capture: Option<std::path::PathBuf>,
+    /// Captures asked for the next frame, then the screenshots the GPU has not finished copying.
+    capture: Vec<capture::CaptureTo>,
+    screenshots: capture::ScreenshotsInFlight,
     /// World icon asked for the next frame (`world_icon.rs`), then its copy waiting for the GPU.
     world_icon_request: Option<std::path::PathBuf>,
     world_icon: Option<capture::PendingWorldIcon>,
@@ -584,6 +631,8 @@ pub struct Renderer {
     pub drawn: (usize, u64),
     /// Improved transparency requested (option); effective if the GPU blends RGBA32F.
     pub improved_transparency: bool,
+    /// The shaders of the packs take part in it.
+    packs_draw_stages: bool,
     oit_ok: bool,
     oit: Option<crate::oit::Oit>,
     /// Translucent terrain in improved transparency: block faces, sorted fluids.
@@ -802,8 +851,8 @@ impl Renderer {
         let particles =
             crate::particles::ParticleRenderer::new(&device, &camera_layout, config.format, particle_layers);
         crate::boot::mark("renderer: particles");
-        let entities = entity_assets.map(|(data, tex)| {
-            crate::entity_render::EntityRenderer::new(&device, &camera_layout, config.format, data, tex)
+        let entities = entity_assets.map(|(data, tex, received)| {
+            crate::entity_render::EntityRenderer::new(&device, &camera_layout, config.format, data, tex, received)
         });
         crate::boot::mark("renderer: entities");
         between_phases();
@@ -875,8 +924,10 @@ impl Renderer {
             meshing_view_rev: 0,
             reached_key: None,
             reached_sight_limit: f64::INFINITY,
+            reached_eye: [0.0; 3],
             walk_launches: 0,
             applied_walk_launch: 0,
+            visible_set_age: Default::default(),
             drawn_sections: Default::default(),
             fog_cull_suspended: false,
             columns_rev: 0,
@@ -888,6 +939,7 @@ impl Renderer {
             // Made for a frame without improved transparency; `keep_depth_usage` follows the option.
             depth: depth_view(&device, config.width, config.height, depth_paths.depth_sampled(false)),
             depth_sampled: depth_paths.depth_sampled(false),
+            hand_depth: None,
             depth_paths,
             window,
             surface: surface::PresentationSurface::new(surface),
@@ -923,7 +975,11 @@ impl Renderer {
             leash,
             post_fx,
             post_effects: Vec::new(),
+            applied_effects: Vec::new(),
             post_blur: 5,
+            post_time: (0, 0.0),
+            pack_effects: None,
+            pack_shaders: None,
             particles,
             up,
             no_poll: rc_data::env_str!("RUSTCRAFT_OPT_NOPOLL") != Some("0"),
@@ -945,12 +1001,14 @@ impl Renderer {
             timer,
             adapter_name: format!("{} ({:?})", info.name, info.backend),
             wireframe,
-            capture: None,
+            capture: Vec::new(),
+            screenshots: Default::default(),
             world_icon_request: None,
             world_icon: None,
             can_capture,
             drawn: (0, 0),
             improved_transparency: false,
+            packs_draw_stages: false,
             oit_ok,
             oit: None,
             terrain_oit: None,
@@ -969,6 +1027,9 @@ impl Renderer {
     /// (1 = none); the three camera bindings are redone if the key changes.
     pub fn set_atlas_sampler(&mut self, mips: u32, aniso: u16) {
         let aniso = aniso.clamp(1, 16);
+        if let Some(terrain) = self.pack_shaders.as_mut().and_then(|packs| packs.terrain.as_mut()) {
+            terrain.anisotropy = aniso.ilog2() as u8;
+        }
         if self.terrain_res.key == (mips, aniso) {
             return;
         }
@@ -1030,10 +1091,13 @@ impl Renderer {
     }
 
     /// Vertices of the frame's overlays (current layers of the animated block textures).
-    pub fn prepare_overlays(&mut self, f: &crate::overlays::Frame<'_>) {
+    pub fn prepare_overlays(&mut self, mut f: crate::overlays::Frame<'_>) {
+        if self.gui.records_game_faces() {
+            self.gui.game_overlays(&self.queue, crate::sprite_anim::ticks(), &std::mem::take(&mut f.gui));
+        }
         let (frames, size, scale) = (&self.frames, (self.config.width, self.config.height), self.gui.scale);
         if let Some(o) = &mut self.overlays {
-            o.prepare(&self.queue, &mut self.up, f, size, scale, |t| {
+            o.prepare(&self.queue, &mut self.up, &f, size, scale, |t| {
                 frames.get(t as usize).map(|v| v[0] & 0xffff)
             });
         }
@@ -1042,19 +1106,8 @@ impl Renderer {
     /// Textures of the beams and End portals: whole images, however tall (the game draws them as
     /// plain textures, never cut into frames).
     pub fn load_block_fx(&mut self, assets: &rc_assets::Assets) {
-        let load = |p: &str| {
-            assets
-                .read(&format!("assets/minecraft/textures/{p}.png"))
-                .and_then(|b| rc_assets::texture::Image::decode_png(&b))
-                .unwrap_or_else(|| rc_assets::texture::Image { width: 1, height: 1, rgba: vec![255; 4] })
-        };
-        let imgs = [
-            load("entity/beacon/beacon_beam"),
-            load("entity/end_portal/end_gateway_beam"),
-            load("entity/end_portal/end_sky"),
-            load("entity/end_portal/end_portal"),
-        ];
-        self.block_fx.set_textures(&self.device, &self.queue, [&imgs[0], &imgs[1], &imgs[2], &imgs[3]]);
+        let images = crate::block_fx::images(assets);
+        self.block_fx.set_textures(&self.device, &self.queue, images.each_ref());
     }
 
     /// Check (`RUSTCRAFT_MESHCHECK`): fingerprint of each column uploaded, and the last
@@ -1113,7 +1166,8 @@ impl Renderer {
 
     /// Number of columns in GPU memory and the corresponding faces.
     pub fn stats(&self) -> (usize, u64) {
-        (self.columns.len(), self.columns.values().map(|c| u64::from(c.face_alloc.1)).sum())
+        let faces = |c: &ColumnGpu| u64::from(c.face_alloc.1 + c.in_pack.map_or(0, Place::faces));
+        (self.columns.len(), self.columns.values().map(faces).sum())
     }
 
     /// Columns having translucent quads, and among them those never re-sorted.
@@ -1149,6 +1203,9 @@ impl Renderer {
                     + u64::from(c.order_alloc.1) * ORDER_BYTES
             })
             .sum();
+        let of_packs = self.pack_shaders.as_ref().and_then(|packs| packs.terrain.as_ref());
+        let [used_by_packs, held_by_packs] = of_packs.map_or([0; 2], Terrain::bytes);
+        let (alloc, used) = (alloc + held_by_packs, used + used_by_packs);
         let depth = u64::from(self.config.width) * u64::from(self.config.height) * 4;
         // Indexed faces (`FACEIDX`): shared indices, indexed commands, identity buffer.
         let faceidx = self.face_index.size() + self.indirect_idx.size() + self.face_ids.0.size();
@@ -1157,17 +1214,9 @@ impl Renderer {
 
     /// Average GPU time of a frame since the last call (ms), if measured.
     /// Average CPU duration per frame since the last call (ms).
-    /// Replaces the lightmap (16 × 16 RGBA8, row = sky level).
-    pub fn set_lightmap(&self, rgba: &[u8]) {
-        self.queue.write_texture(
-            self.lightmap.as_image_copy(),
-            rgba,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(64), rows_per_image: Some(16) },
-            wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 },
-        );
-        if let Some(colors) = &self.lightmap_colors {
-            self.queue.write_buffer(colors, 0, rgba);
-        }
+    /// Longest side of an image on this card.
+    pub fn largest_image(&self) -> u32 {
+        self.device.limits().max_texture_dimension_2d
     }
 
     /// Command queue (for sending the glyphs from the app).
@@ -1225,13 +1274,28 @@ mod tests {
     #[test]
     fn formats_read_before_being_set_are_reported() {
         let tables = GpuFormats { fluid96: false, trans_compact: false };
-        let early = FormatsOnce::new();
+        let early = FormatsInForce::new();
         let defaults = early.read();
         assert_eq!(early.set(|| tables), Err(defaults), "early read not reported");
-        let in_order = FormatsOnce::new();
+        let in_order = FormatsInForce::new();
         assert_eq!(in_order.set(|| tables), Ok(tables));
         assert_eq!(in_order.read(), tables);
         assert_eq!(in_order.set(|| unreachable!("set twice")), Ok(tables), "second setting keeps the first");
+    }
+
+    /// Resources reloaded with more textures than 15 bits can name, or with offset models that do
+    /// not fit in a compact face: the formats in force follow, in both directions. Before, those of
+    /// the launch stayed and the translucents drew textures 32,768 places too low.
+    #[test]
+    fn formats_follow_the_reloaded_tables() {
+        let in_force = FormatsInForce::new();
+        let launch = GpuFormats::decide(true, 1_000);
+        assert_eq!(in_force.set(|| launch), Ok(launch));
+        for reloaded in [GpuFormats::decide(true, 0x8001), GpuFormats::decide(false, 1_000), launch] {
+            in_force.replace(reloaded);
+            assert_eq!(in_force.read(), reloaded);
+        }
+        assert!(!GpuFormats::decide(true, 0x8001).trans_compact && !GpuFormats::decide(false, 1_000).fluid96);
     }
 
     /// Totem and interface do not read the fade clock: their cameras do not change

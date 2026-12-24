@@ -35,7 +35,18 @@ box), `text.md` (font), `chat.md` § 3.1 (chat settings), `sounds.md`.
   (88). Esc = 41, Tab = 43.
 - **System cursor** (option "change the cursor"): pointing hand when hovering an
   active component, "forbidden" when hovering an inactive one; horizontal arrows while dragging a
-  slider; insertion bar on a text field.
+  slider; insertion bar on a text field ("forbidden" if it cannot be edited). The last request of
+  the frame wins, and the shape is applied on every frame. The in-game screens ask for it too:
+  - scroll bars (creative inventory, loom, stonecutter): hand, vertical arrows while dragging,
+    "forbidden" when there is nothing to scroll; merchant: on the handle alone, nothing when the
+    list does not scroll;
+  - hand on the zones to click: creative and recipe book tabs not chosen, buttons and arrows of
+    the recipe book (not its recipes), crafter cells even full or switched off, stonecutter
+    recipes even chosen, loom patterns not chosen, enchantments within reach, trade offers, the
+    whole suggestion list; buttons of the beacon, the book, the sign, the bed and the death
+    screen like any button;
+  - advancements: hand on a tab not chosen; while dragging, arrows in the directions the content
+    can go, nothing when it stands still.
 
 ### 1.2 Nine-slice sprites
 
@@ -143,8 +154,11 @@ Drawing a nine-slice of reference `Rw × Rh`, borders `(bl, bt, br, bb)`, into `
 - Text wrapped to **170** wide. Box height = `10 × lines − 2` (no extra space
   after the 1st line, unlike items); box and text: `inventories.md`
   § 4.7. Drawn last, in a separate layer.
-- Shown if hovered, or if focused and the last input was the keyboard. Appearance delay: 0 by
-  default.
+- Shown if hovered, or if focused and the last input was the keyboard, that is Tab or an arrow: any
+  other key (a letter typed in a field, Enter, Shift) leaves the last input as it was. Each component
+  decides for itself, and the focused one wins if two are to be shown. A hidden component, or one whose list
+  row is entirely out of the list area (§ 1.9), is not drawn and shows none; the scrolling pane of a
+  dialog has no rows and draws all its components. Appearance delay: 0 by default.
 - Position (mouse `(sx, sy)`, component rectangle `R`, box `w × h`):
   - **hover (normal case)**: `x = sx + 12`; if `x + w > W − 5`: `x = max(sx − 12 − w, 9)`.
     `y = sy + 3`. With `ofs(a, b, hR) = round(lerp(min(|a − b|, hR) / hR, hR − 3, 5))`: if
@@ -198,7 +212,8 @@ Drawing a nine-slice of reference `Rw × Rh`, borders `(bl, bt, br, bb)`, into `
   (white, or 0xFFA0A0A0 if inactive) of width `min(text width, w − 4)`, centered, at
   `y + h − 2`. Scrolling label in `[x + 1, x + w − 1]`, top = `y` (selected) or `y + 3`.
 - No click sound of its own. Ctrl + digit 1–9/0: the matching tab; Ctrl + Tab (Shift:
-  backward): next active tab.
+  backward): next active tab. The focus moves to it only if a tab has it.
+- The bar is one stop of Tab, on the tab shown; Left and Right then show the neighbouring active tab.
 
 ### 1.11 Focus and keyboard navigation
 
@@ -251,7 +266,11 @@ Drawing a nine-slice of reference `Rw × Rh`, borders `(bl, bt, br, bb)`, into `
 - Esc with no screen open (and no input in progress) opens the pause menu. Also: window that
   lost focus for more than 500 ms if `pauseOnLostFocus` (true by default; F3+P toggles it).
 - In multiplayer (our case), the full menu is **always** shown; F3+Esc (pause without a
-  menu, title `menu.paused`) exists only in singleplayer not opened to LAN.
+  menu, title `menu.paused` alone at y = 10, neither blur nor veil) exists only in singleplayer not
+  opened to LAN.
+- Key "social interactions" (P): opens the screen (§ 3.15) on a server or in a world open to the LAN,
+  otherwise the action bar says `multiplayer.socialInteractions.not_available`; the same key closes
+  it, unless the search field has the focus.
 - The mouse is released as long as a screen is open. **No packet** is sent on
   opening or closing; the world keeps running (no pause in multiplayer).
 
@@ -363,7 +382,12 @@ Dialog rendering: out of scope for this document.
   `y_content + top_margin`; entry height = `top_margin + 18`, `top_margin` = 0 for the
   first entry of the list, 18 otherwise.
 - Closing (Done or Esc): applies the pending deferred sliders, goes back to the previous
-  screen, **writes `options.txt`** (and therefore sends the client information if changed).
+  screen, **writes `options.txt`** (and therefore sends the client information if changed). Language:
+  Esc leaves without applying the highlighted one, only Done (or a double click) applies it.
+- A screen built again in place (value changed, list updated, resize) keeps its focus. Leaving a
+  screen, for another one or for good, takes its focus off: once the one above closes, it comes back
+  without any. The pause menu is made anew on return and on resize: its first button has the focus if
+  the last input is the keyboard, none otherwise.
 
 ### 3.4 Video (`options.videoTitle`)
 
@@ -466,7 +490,7 @@ An out-of-range value (distance 32 with the bound 16) falls back to the raw defa
 | Volume per category `soundCategory.<name>` | `soundCategory_<name>` for `master`, `music`, `record`, `weather`, `block`, `hostile`, `neutral`, `player`, `ambient`, `voice`, `ui` | unit (0 = OFF) | 1.0 | final volume = category × master (master alone for itself); `sounds.md`; out of a world, a preview sound of the category is played |
 | L Device `options.audioDevice` | `soundDevice` | `""` = system default, otherwise device name (prefix "OpenAL Soft on" hidden in the display) | `""` | reloads the sound engine + click |
 | Show Subtitles `options.showSubtitles` | `showSubtitles` | bool | false | subtitles overlay (duration × notification setting) |
-| Directional Audio `options.directionalAudio` | `directionalAudio` | bool | false | HRTF (`sounds.md`); reloads the engine |
+| Directional Audio `options.directionalAudio` | `directionalAudio` | bool | false | HRTF (`sounds.md`); reloads the engine + click; tooltip `….on.tooltip` / `….off.tooltip`. Here: the setting and the reload only, the sound stays plain stereo |
 | Music Frequency `options.music_frequency` | `musicFrequency` | `"DEFAULT"` (20 min max), `"FREQUENT"` (10), `"CONSTANT"` (5 s) | DEFAULT | `sounds.md` |
 | Music Notification `options.musicToast` | `musicToast` | `"never"`, `"pause"`, `"pause_and_toast"` | never | current track on the pause menu, and as a toast |
 
@@ -653,7 +677,8 @@ of 220, rows of 24: by category (`gamerule.category.minecraft.<id>`, yellow bold
 categories sorted by id), rules sorted by id; label
 `gamerule.minecraft.<id>` wrapped to 170 (1 line at y + 5, 2 lines at y and y + 10); on the right
 (x = right − 45) an ON/OFF button 44 wide or a 44 × 20 field (red if invalid: integer out of
-bounds; "Done" is then inactive). Tooltip: id in yellow, description wrapped to
+bounds; "Done" is then inactive). Tooltip of the hovered row, button or field included, never on
+focus (these have none of their own): id in yellow, description wrapped to
 150, `editGamerule.default` in gray. Filter: case-insensitive substring of the id, name,
 category or description. Done: `set_game_rule` (list of (full id,
 text value)) for the changed rules only. Cancel / Esc with changes: confirmation
@@ -702,9 +727,14 @@ Title `gui.socialInteractions.title`; window `social_interactions/background` (2
 x = (W − 238)/2 + 3, y = 64, height max(52, H − 144) + 16); tabs All / Hidden / Blocked
 (width 220/3, y 45, current tab underlined); search 200 × 15 at (margin + 28, 74), icon
 `icon/search`; server and player count at (margin + 8, 35); list of 220, rows of 36
-(background 0xFF4A4A4A, 0xFF303030 offline or hidden; name in white; status in italics). Buttons
-20 × 20: hide / show (`social_interactions/mute_button` / `unmute_button`) at right − 48,
-report (inactive offline, `…tooltip.report.disabled`) at right − 24. Hide: the chat messages
+(background 216 × 32 at (+2, +2), 0xFF4A4A4A, 0xFF303030 with a status; head of 24 at (+6, +6), under
+a veil 0xBE000000 offline; name in white at (+34, +13); with a status, name at +9 and status in
+italics at +21). The first 4 pixels of the list are clipped. Buttons 20 × 20 at +8, tooltip after
+500 ms: hide / show (`social_interactions/mute_button` / `unmute_button`) at right − 50,
+report (inactive offline, `…tooltip.report.disabled`) at right − 26. The rows are chosen and sorted
+when a tab or a search is asked for; until then they stay in place: who leaves is greyed, who comes
+back is online again, who arrives is added at the end ("All", or a hidden or blocked player, if the
+search accepts the name). Hide: the chat messages
 of that player are no longer displayed for the rest of this launch; message
 `gui.socialInteractions.hidden_in_chat` / `shown_in_chat`. Opened by the icon
 `pause_menu/player_reporting` of the pause menu.
@@ -753,6 +783,13 @@ of that player are no longer displayed for the rest of this launch; message
   `startedCleanly`, `modelPart_*` (booleans: only the exact text `true` is true);
   `overrideWidth`, `overrideHeight`, `glDebugVerbosity` (integers). `resourcePacks` and
   `incompatibleResourcePacks`: JSON list of strings.
+- Stepped values (`entityDistanceScaling` 1/4, `chunkSectionFadeInTime` 1/20, `chatDelay` and
+  `notificationDisplayTime` 1/10, `maxFps` 10, `mouseWheelSensitivity` 1/100 of its logarithm): read
+  or set between two steps, they are brought back to the step below.
+- `overrideWidth` and `overrideHeight` both above 0: size of the window at launch, before the one
+  given by the launcher (`--width`, `--height`). `--fullscreenWidth` and `--fullscreenHeight`: mode of
+  the fullscreen, at 60 Hz, when `fullscreenResolution` is absent or unreadable; it then becomes that
+  setting ("current", chosen later, replaces it).
 
 ### 4.2 Encoding pitfalls
 
@@ -856,7 +893,7 @@ translation of the name, otherwise the `key.mouse` fallback "Button %s".
 6. Language list: built from the packs' metadata (the jar contains only
    `en_us.json`, the others come from the asset index) — to be confirmed at implementation.
 7. "Friends" button and screens tied to the Microsoft account (friends, presence, Xbox, Realms, telemetry):
-   exact behavior not followed; to be hidden on the Rustcraft side.
+   exact behavior not followed; the button is shown inactive, its key does nothing.
 8. Repetition of the background textures (`menu_background`, `menu_list_background`, separators)
    beyond their size: assumed to use the sampler's "repeat" mode (UV > 1).
 9. `title-screen-servers.md` § 1.1 describes **two** blur passes; `post_effect/blur.json`

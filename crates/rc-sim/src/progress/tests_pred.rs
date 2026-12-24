@@ -112,7 +112,7 @@ fn looking_at_needs_line_of_sight() {
     p.s.yaw = 0.0;
     p.s.pitch = 13.0;
     let pred = json!({"minecraft:type_specific/player": {"looking_at": {"type": "minecraft:pig"}}});
-    assert_eq!(p.s.adv_looking_at(), Some(E::Mob(pig)), "the ray must hit the pig");
+    assert_eq!(p.s.adv_looking_at(E::Player), Some(E::Mob(pig)), "the ray must hit the pig");
     assert!(ent(&p, pred.clone(), E::Player), "clear view");
     p.run("fill 0 -60 3 0 -58 3 minecraft:glass");
     assert!(!ent(&p, pred, E::Player), "behind the glass: no line of sight");
@@ -181,7 +181,7 @@ fn player_flags_swimming_and_fall_flying() {
 fn player_swimming_is_per_player() {
     let (mut p, dir) = open("swim2");
     p.run("fill 9 -60 9 13 -58 13 minecraft:water\n");
-    let mut b = p.s.new_player_ctx("B", 0xB, 8, 0, Some(0));
+    let mut b = p.s.new_player_ctx("B", 0xB, 8, 0, Some(0)).expect("player entered");
     // A (host): sprint, eyes and feet in water.
     p.s.pos = [11.5, -60.0, 11.5];
     p.s.life.vit.sprinting = true;
@@ -244,4 +244,77 @@ fn nbt_partial_components_movement_and_hook() {
     }
     finish(p, dir);
     assert!(fails.is_empty(), "{fails:?}");
+}
+
+/// A predicate, a provider, an item modifier or a slot source reaching itself (the game refuses to load
+/// its pack) is cut there instead of overflowing the server's stack, read by the criteria and
+/// commands or by the loot tables; the same definition named twice in a row is no loop. The old key
+/// of a condition on a value check looped the same way between the two evaluators.
+#[test]
+fn definitions_that_reach_themselves_do_not_overflow_the_stack() {
+    let (mut p, dir) = open("cycles");
+    for (key, json) in [
+        ("t:predicate/itself", json!({"type": "minecraft:any_of", "terms": ["t:itself", "t:itself"]})),
+        ("t:predicate/left", json!({"type": "minecraft:all_of", "terms": ["t:yes", "t:right"]})),
+        ("t:predicate/right", json!(["t:left"])),
+        ("t:predicate/yes", json!({"type": "minecraft:all_of", "terms": []})),
+        ("t:predicate/yes_twice", json!(["t:yes", "t:yes"])),
+        ("t:context_int_provider/int", json!({"type": "minecraft:add", "inputs": ["t:int", 2]})),
+        ("t:context_float_provider/float", json!({"type": "minecraft:add", "inputs": "t:float"})),
+        ("t:item_modifier/modifier", json!(["t:modifier"])),
+        ("t:slot_source/slots", json!({"type": "minecraft:group", "terms": ["t:slots", "t:slots"]})),
+    ] {
+        p.s.life.pack.insert_test_file(key, &json.to_string());
+    }
+    let (s, ctx) = (&p.s, super::Ctx { origin: Some(p.s.pos), ..super::Ctx::default() });
+    let no_tag = |_: &str, _: &str| false;
+    let loot = crate::loot::Loot { pack: &s.life.pack, items: &s.life.items, block_tag: &no_tag };
+    let (lctx, rng) = (crate::loot::Ctx::default(), &mut crate::rng::Rng::new(1));
+    for (id, answer) in [("t:itself", false), ("t:left", false), ("t:right", false), ("t:yes_twice", true)] {
+        assert_eq!(s.p_condition(&json!(id), &ctx), answer, "{id}");
+        assert_eq!(loot.cond(&json!(id), &lctx, rng), answer, "{id} in a loot table");
+        assert!(s.answers_about_this(&json!(id), &ctx).is_empty(), "{id}: nothing reads the entity");
+    }
+    assert_eq!(loot.int(&json!("t:int"), &lctx, rng), 2, "int provider");
+    assert_eq!(loot.float(&json!("t:float"), &lctx, rng), 0.0, "float provider");
+    let stick = Stack { id: "minecraft:stick".into(), count: 3, components: None };
+    assert_eq!(loot.apply(&json!("t:modifier"), stick, &lctx, rng).count, 3, "item modifier");
+    let slots = json!({"pools": [{"rolls": 1, "entries": [{"type": "minecraft:slots", "slot_source": "t:slots"}]}]});
+    assert!(loot.run(&slots, &lctx, rng).is_empty(), "slot source");
+    for check in ["minecraft:int_value_check", "minecraft:float_value_check"] {
+        let old_key = |test: i32| json!({"condition": check, "value": 3, "test": test});
+        assert!(s.p_condition(&old_key(3), &ctx) && !s.p_condition(&old_key(4), &ctx), "{check} under the old key");
+    }
+    finish(p, dir);
+}
+
+/// The first draw of the conditions read outside loot tables follows the clock's seed (old code: the
+/// process number, which never reached the bits read: 0.4977 at every launch).
+#[test]
+fn the_first_random_chance_changes_from_one_launch_to_the_next() {
+    use crate::randsrc::Rand;
+    // Each launch: a thread of its own, whose clock (a sequence in tests) is further on.
+    let launch = |n: usize| {
+        let run = move || {
+            (0..n).for_each(|_| _ = crate::rng::test_seed());
+            super::LocalRand::default().next_float()
+        };
+        std::thread::spawn(run).join().expect("launch")
+    };
+    let first: Vec<f32> = (0..32).map(launch).collect();
+    let low = first.iter().filter(|&&x| x < 0.5).count();
+    assert!((8..=24).contains(&low), "first draws not spread: {first:?}");
+}
+
+/// The chance of `random_chance` is a number provider (old code: 0 unless a plain number).
+#[test]
+fn random_chance_reads_a_provider() {
+    let (mut p, dir) = open("chance");
+    p.s.life.pack.insert_test_file("t:context_float_provider/always", r#"{"type": "minecraft:constant", "value": 1.0}"#);
+    let ctx = super::Ctx::default();
+    let chance = |c: Value| p.s.p_condition(&json!({"type": "minecraft:random_chance", "chance": c}), &ctx);
+    assert!(chance(json!({"type": "minecraft:constant", "value": 1.0})), "inline provider");
+    assert!(chance(json!("t:always")), "named provider");
+    assert!(chance(json!(1.0)) && !chance(json!(0.0)), "plain numbers");
+    finish(p, dir);
 }

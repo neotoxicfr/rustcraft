@@ -386,6 +386,20 @@ pub fn cloud_faces(
     cloud_codes(map, cx, cz, cells, side, flat, |i, k, code| out.push(pack_face(i, k, code)));
 }
 
+/// Cloud faces as the programs of the game read them, same order as [`cloud_mesh`]: three signed bytes a face, the cell
+/// halved along x then z, then the direction (bits 0 to 2), a face seen from inside (4), the tint of the top (5) and what
+/// the halves leave of z (6) and x (7).
+pub fn cloud_bytes(map: &CloudMap, key: &CloudKey) -> Vec<i8> {
+    let mut out = Vec::new();
+    cloud_codes(map, key.cx, key.cz, CloudCells::Scan(key.radius), key.side, key.flat, |i, k, code| {
+        let flag = |flag: u32, bit: u32| u32::from(code & flag != 0) << bit;
+        let odd = (k & 1) << 6 | (i & 1) << 7;
+        let flags = code & 7 | flag(FACE_INSIDE, 4) | flag(FACE_TOP, 5) | odd as u32;
+        out.extend([(i >> 1) as i8, (k >> 1) as i8, flags as u8 as i8]);
+    });
+    out
+}
+
 /// Code of an empty slot of a cell instance.
 #[cfg(test)]
 pub const CELL_EMPTY: u32 = 0xff;
@@ -701,6 +715,27 @@ pub(crate) mod tests {
         rgba
     }
 
+    /// Best and mean time (ms) of each of `variants` over 20 rounds, after a run that does not
+    /// count. A round runs them all once, in the given order then in the opposite one the next
+    /// time: a drift of the machine (caches, clock, heat, load) weighs on all of them alike.
+    fn time_in_turn<F: FnMut()>(variants: &mut [F]) -> Vec<(f64, f64)> {
+        const ROUNDS: usize = 20;
+        variants.iter_mut().for_each(|run| run());
+        let mut times = vec![(f64::MAX, 0.0); variants.len()];
+        for round in 0..ROUNDS {
+            for step in 0..variants.len() {
+                let v = if round % 2 == 0 { step } else { variants.len() - 1 - step };
+                let t = std::time::Instant::now();
+                variants[v]();
+                let ms = t.elapsed().as_secs_f64() * 1e3;
+                let (best, mean) = &mut times[v];
+                *best = best.min(ms);
+                *mean += ms / ROUNDS as f64;
+            }
+        }
+        times
+    }
+
     /// Micro-bench (loaded machine possible):
     /// `cargo test --release -p rc-app cloud_bench -- --ignored --nocapture`.
     /// 256 × 256 map in 8 × 8 patches (≈ 45% full, irregular edges), range 128 and
@@ -708,21 +743,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore]
     fn cloud_bench() {
-        use std::time::Instant;
         let map = Arc::new(CloudMap::from_rgba(256, 256, &patchy_map_rgba()));
-        let time = |f: &mut dyn FnMut()| {
-            f();
-            let mut best = f64::MAX;
-            let mut sum = 0.0;
-            for _ in 0..20 {
-                let t = Instant::now();
-                f();
-                let e = t.elapsed().as_secs_f64() * 1e3;
-                best = best.min(e);
-                sum += e;
-            }
-            (best, sum / 20.0)
-        };
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
         for range in [128, 64] {
             let radius = ((range * 16) as f32 / 12.0).ceil() as i32;
@@ -730,17 +751,17 @@ pub(crate) mod tests {
             for (side, flat) in [(CloudSide::Below, false), (CloudSide::Inside, false), (CloudSide::Below, true)] {
                 let (cx, cz) = (100, 37);
                 let mut n_mesh = 0;
-                let old =
-                    time(&mut || n_mesh = std::hint::black_box(cloud_mesh(&map, cx, cz, radius, side, flat)).len());
-                let mut faces = Vec::new();
-                let mut cells = Vec::new();
-                let fs = time(&mut || cloud_faces(&map, cx, cz, CloudCells::Scan(radius), side, flat, &mut faces));
-                let fp = time(&mut || cloud_faces(&map, cx, cz, CloudCells::Spiral(&spiral), side, flat, &mut faces));
-                let cs =
-                    time(&mut || cloud_cell_instances(&map, cx, cz, CloudCells::Scan(radius), side, flat, &mut cells));
-                let cp = time(&mut || {
-                    cloud_cell_instances(&map, cx, cz, CloudCells::Spiral(&spiral), side, flat, &mut cells)
-                });
+                let (mut faces, mut swept_faces) = (Vec::new(), Vec::new());
+                let (mut cells, mut swept_cells) = (Vec::new(), Vec::new());
+                let (sweep, by_spiral) = (CloudCells::Scan(radius), CloudCells::Spiral(&spiral));
+                let times = time_in_turn::<&mut dyn FnMut()>(&mut [
+                    &mut || n_mesh = std::hint::black_box(cloud_mesh(&map, cx, cz, radius, side, flat)).len(),
+                    &mut || cloud_faces(&map, cx, cz, sweep, side, flat, &mut swept_faces),
+                    &mut || cloud_faces(&map, cx, cz, by_spiral, side, flat, &mut faces),
+                    &mut || cloud_cell_instances(&map, cx, cz, sweep, side, flat, &mut swept_cells),
+                    &mut || cloud_cell_instances(&map, cx, cz, by_spiral, side, flat, &mut cells),
+                ]);
+                let [old, fs, fp, cs, cp] = times[..] else { unreachable!("five variants") };
                 let per = if flat { 6 } else { 24 };
                 println!(
                     "range {range} r{radius} {side:?} flat={flat} | ms best/mean: mesh {:.3}/{:.3}, faces sweep {:.3}/{:.3}, faces spiral {:.3}/{:.3}, cells sweep {:.3}/{:.3}, cells spiral {:.3}/{:.3}",
@@ -757,19 +778,28 @@ pub(crate) mod tests {
                 );
                 // Multi-core: spiral cut into slices built in parallel then laid
                 // end to end (same order). 1 thread then powers of 2.
-                let mut t = 1;
+                let counts: Vec<usize> =
+                    std::iter::successors(Some(1), |t| Some(t * 2)).take_while(|&t| t <= threads).collect();
+                let pool = |&t: &usize| rayon::ThreadPoolBuilder::new().num_threads(t).build().expect("pool");
+                let pools: Vec<_> = counts.iter().map(pool).collect();
+                let mut built = vec![(Vec::new(), Vec::new()); counts.len()];
+                let mut variants: Vec<_> = pools
+                    .iter()
+                    .zip(&mut built)
+                    .map(|(pool, (par, parts))| {
+                        let (map, spiral) = (&map, &spiral);
+                        move || {
+                            let out = (&mut *par, &mut *parts);
+                            pool.install(|| cloud_par(cloud_faces, map, (cx, cz), spiral, side, flat, out))
+                        }
+                    })
+                    .collect();
+                let times = time_in_turn(&mut variants);
+                drop(variants);
                 let mut line = String::from("    faces in parallel (threads: best ms):");
-                while t <= threads {
-                    let pool = rayon::ThreadPoolBuilder::new().num_threads(t).build().expect("pool");
-                    let (mut par, mut parts) = (Vec::new(), Vec::new());
-                    let r = time(&mut || {
-                        pool.install(|| {
-                            cloud_par(cloud_faces, &map, (cx, cz), &spiral, side, flat, (&mut par, &mut parts))
-                        })
-                    });
-                    assert_eq!(par, faces_of(&map, cx, cz, &spiral, side, flat));
-                    line += &format!(" {t}: {:.3}", r.0);
-                    t *= 2;
+                for ((t, (best, _)), (par, _)) in counts.iter().zip(times).zip(&built) {
+                    assert_eq!(*par, faces_of(&map, cx, cz, &spiral, side, flat));
+                    line += &format!(" {t}: {best:.3}");
                 }
                 println!("{line}");
                 if range == 128 && side == CloudSide::Below && !flat {
@@ -805,22 +835,30 @@ pub(crate) mod tests {
         let (side, flat) = (CloudSide::Below, false);
         let spiral = &cloud_spiral(radius);
         let threads = pool.current_num_threads();
-        let under_load = |label: &str, build: &mut dyn FnMut(usize)| {
+        let timed = |build: &mut dyn FnMut()| {
+            let t = Instant::now();
+            build();
+            t.elapsed()
+        };
+        // `wait` runs one build on the loaded machine and says how long it took.
+        let under_load = |label: &str, wait: &mut dyn FnMut(usize) -> Duration| {
             let mut waits = Vec::new();
             for pass in 0..10 {
+                let (running, load_over) = std::sync::mpsc::channel::<()>();
                 for _ in 0..threads * 8 {
-                    pool.spawn(|| {
+                    let running = running.clone();
+                    pool.spawn(move || {
                         let t = Instant::now();
                         while t.elapsed().as_micros() < 1000 {
                             std::hint::spin_loop();
                         }
+                        drop(running);
                     });
                 }
-                let t = Instant::now();
-                build(pass);
-                waits.push(t.elapsed().as_secs_f64() * 1e3);
-                // Drain before the next pass.
-                std::thread::sleep(Duration::from_millis(20));
+                drop(running);
+                waits.push(wait(pass).as_secs_f64() * 1e3);
+                // The next pass starts on a free pool: the channel closes with the last task.
+                assert!(load_over.recv().is_err(), "the load sends nothing");
             }
             waits.sort_by(f64::total_cmp);
             println!(
@@ -833,23 +871,28 @@ pub(crate) mod tests {
         };
         let (mut out, mut parts) = (Vec::new(), Vec::new());
         under_load("faces in slices on the busy pool", &mut |_| {
-            pool.install(|| cloud_par(cloud_faces, map, (cx, cz), spiral, side, flat, (&mut out, &mut parts)))
+            timed(&mut || {
+                pool.install(|| cloud_par(cloud_faces, map, (cx, cz), spiral, side, flat, (&mut out, &mut parts)))
+            })
         });
         under_load("faces on the main thread alone", &mut |_| {
-            cloud_faces(map, cx, cz, CloudCells::Spiral(spiral), side, flat, &mut out)
+            timed(&mut || cloud_faces(map, cx, cz, CloudCells::Spiral(spiral), side, flat, &mut out))
         });
-        // Speculation: each crossing finds the faces built ahead (the background thread had 20 ms).
+        // Speculation: each crossing finds the faces built ahead; the background thread finishes the
+        // next ones outside the time measured.
         let spiral = cloud_builder::Spiral::from(spiral.as_slice());
         let mut builder = cloud_builder::FaceBuilder::new(cloud_builder::Speculation::start(Arc::clone(map)));
         let main_thread = cloud_builder::ParallelBuild::CallingThread;
         let key = |pass: usize| CloudKey { cx: cx + pass as i32, cz, side, radius, flat };
         builder.build(map, key(0), Some(&spiral), key(1), &main_thread);
-        std::thread::sleep(Duration::from_millis(20));
+        builder.settle();
         under_load("faces taken from the speculation", &mut |pass| {
-            assert!(
-                builder.build(map, key(pass + 1), Some(&spiral), key(pass + 2), &main_thread),
-                "speculation missed"
-            );
+            let mut hit = false;
+            let wait =
+                timed(&mut || hit = builder.build(map, key(pass + 1), Some(&spiral), key(pass + 2), &main_thread));
+            assert!(hit, "speculation missed");
+            builder.settle();
+            wait
         });
     }
 

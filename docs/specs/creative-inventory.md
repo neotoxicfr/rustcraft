@@ -123,6 +123,10 @@ Parts depending on data (to be generated on the client):
 The other families (wood, copper in 4 oxidation states then waxed, lanterns, etc.) are fixed and
 come from the extraction.
 
+Known gap: the game's `enchantment` registry accepts a `max_level` of 1 to 255 only, and a value
+outside that range fails the connection. We keep the connection and ignore that value (the
+extracted maximum is used, else 1): the per-level books stay bounded whatever a server sends.
+
 ### 3.3 "Operator" tab
 
 Content only if the **permission** is true, otherwise empty list → tab hidden.
@@ -163,7 +167,8 @@ Two indexes are built on this list (in the background in the game; free here):
 - **by tag**: the identifiers of the item tags carried by each stack.
 
 Rebuilt when the lists are rebuilt (§ 3.1), on every `update_tags` (tag index) and on language
-change (all indexes).
+change (all indexes). The tooltip lines are made without a world, like those of the recipe book's
+index: 20 ticks per second and no peaceful difficulty, whatever the current ones.
 
 ### 4.2 Query
 
@@ -190,7 +195,9 @@ without duplicates. Any modification of the text resets the scroll to the top.
 
 - Field at `(gx + 82, gy + 6)`, 80 × 9, **borderless**, white text, non-inverted selection,
   visible only in the search tab. In this tab it always has focus and cannot lose it; switching
-  to the tab → text kept if we were already in it, otherwise cleared.
+  to the tab → text kept if we were already in it, otherwise cleared. Empty at each opening of the
+  screen, even on this tab; kept when the lists are rebuilt (§ 3.1), whose results it filters
+  again at once, from the same row.
 - Outside the search tab: the "chat" key (T) switches to the search tab, and the character of
   this keystroke is ignored (it does not reach the field).
 - In the search tab: if a number key is pressed while the hovered slot is not a creative grid
@@ -198,8 +205,8 @@ without duplicates. Any modification of the text resets the scroll to the top.
   requires a hovered slot); if it happens, the keystroke does not reach the field. Otherwise the
   field receives the key; the field captures the keyboard (the inventory key is not a close),
   only Escape closes.
-- A click on a grid slot places the field's cursor at the end of the text and removes the
-  selection.
+- Any click on a grid slot (press, release, swap or drop key) places the field's cursor at the end
+  of the text and selects **all of it**: the next character typed replaces the search.
 
 ---
 
@@ -292,7 +299,9 @@ Base: `inventories.md` § 4.7. Differences:
 ### 6.5 Carried item and dragging
 
 As `inventories.md` § 4.5–4.6. Dragging (mode 5) cannot drop into creative grid slots;
-double-click (mode 6) picks nothing up there.
+double-click (mode 6) picks nothing up there. On the hotbar of these tabs a double-click gathers from
+the hotbar alone, and with Shift it clears every hotbar slot holding the stack last Shift-clicked; the
+inventory tab does as the survival inventory (`inventories.md` § 2.8).
 
 ---
 
@@ -331,10 +340,10 @@ Inputs are translated into (slot, button, mode) as in `inventories.md` § 2.9; t
   item; button 1 → removes 1 from the carried item and drops it (packet −1).
 - Slot refusing pickup (locked paper, non-enabled item) → nothing.
 - **Creative grid slot** (outside a drag) — local prediction, no packet except drops:
-  - swap (keys 1–9, F): if the slot is not empty, the inventory slot `button` (0..8 hotbar, 40
+  - swap (keys 1–9, F, or the mouse button assigned to them): if the slot is not empty, the inventory slot `button` (0..8 hotbar, 40
     off-hand) receives a copy at **max size**; broadcast → packet for the corresponding slot of
     menu 0 (36 + n, or 45);
-  - clone (middle click): if carried is empty and the slot not empty → carried = copy at max
+  - clone ("pick block" mouse button or key): if carried is empty and the slot not empty → carried = copy at max
     size;
   - drop (Q / Ctrl+Q on hover): copy of 1 (Q) or of the max size (Ctrl+Q) dropped (packet −1);
   - pickup, carried and slot of the same stack (item + components): button 0 → carried +1
@@ -385,7 +394,8 @@ materials**, on pressing a hotbar slot key 1–9 (index i):
   empty ones included;
 - otherwise if C is held: **save** — hotbar i receives the 9 current hotbar slots; action
   message (action bar, no rainbow animation) `inventory.hotbarSaved` with arguments (name of the
-  X key, name of the key of slot i); the file is rewritten.
+  X key, name of the key of slot i); the file is rewritten, after the message: a write that fails
+  is only logged.
 - otherwise: normal slot selection (`hud.md`).
 
 Outside creative, or if a screen is open, or as a spectator: normal key behaviour.
@@ -551,8 +561,12 @@ egg: the exact query `excitedze` switches the language to `en_pt` if it exists �
 Screens with a book: survival inventory (crafting table type, 2 × 2 grid), crafting table
 (3 × 3), furnace, blast furnace, smoker. Book button: `inventories.md` § 5.1, 5.5, 5.6 (20 × 18,
 sprites `recipe_book/button` / `button_highlighted`); a click toggles the book and repositions
-the screen (`gx`, § 4.1 of `inventories.md`) and the button. Inventory: the release following
-this click is swallowed.
+the screen (`gx`, § 4.1 of `inventories.md`) and the button. The button clicked keeps the focus
+(highlighted, pressed again by Enter or Space) until the book takes a click. Inventory of the player
+only: the next release of the mouse, of any button, is swallowed once the book button was used, by a
+click or from the keyboard (the screen moved under the mouse: an item held would be thrown away).
+Crafting table and furnaces: the release goes to the slots like any other (nothing in hand: nothing
+happens; slot −1 when the button comes up on the background).
 
 - "Narrow" if `W < 379`. Offset `d = 0` if narrow, otherwise 86.
 - Book origin: `bx = (W − 147)/2 − d`, `by = (H − 166)/2`. Background `textures/gui/recipe_book.png`,
@@ -565,7 +579,12 @@ this click is swallowed.
   (the book opens/closes if the server changes the state).
 - "Outside the screen" for container clicks: outside the image **and** outside the book
   rectangle `(gx − 147, gx) × (gy, gy + height)` (bounds excluded) **and** not on the selected
-  tab.
+  tab. The rest of the tab column is outside: an item is thrown there.
+- Order of a press while the book is visible (not a spectator): variants menu (every button, §
+  11.5); page arrows (left), recipe buttons (left, right), both without touching the focus of the
+  search; magnifier (any button) or field (left), otherwise the search loses the focus; filter
+  (left); tabs (left). Then a narrow book swallows the press; otherwise book button of the screen
+  (left), then the slots. A spectator's press goes straight to that last part.
 
 ### 11.2 Elements
 
@@ -581,7 +600,7 @@ this click is swallowed.
   (blast furnace), `…smokable` (smoker); inactive → `gui.recipebook.toggleRecipes.all`.
 - **Tabs** (35 × 27, sprites `recipe_book/tab` / `tab_selected`) to the left of the book,
   `x = bx − 30`, `y = by + 3 + 27·i` (i = rank among the visible tabs). The selected tab is
-  drawn 2 px further left (icons too). Icons ("dummy" stacks, no decoration) at `y + 5`: one icon
+  drawn 2 px further left (icons too), its click area stays in place. Icons ("dummy" stacks, no decoration) at `y + 5`: one icon
   at `x + 9`, two icons at `x + 3` and `x + 14`.
   - crafting table: search (compass); equipment (iron axe + gold sword); building
     (bricks); misc (lava bucket + apple); redstone (redstone dust);
@@ -600,7 +619,8 @@ this click is swallowed.
   `recipe_book/page_backward[_highlighted]`, visible if there is more than one page and a page
   in that direction; tooltips `gui.recipebook.next_page` / `previous_page`. If more than one
   page: text `gui.recipebook.page` (page, total) white, centred at `x = bx + 73`, `y = by + 141`.
-  Changing tab → page 1; otherwise the page is kept as long as it exists.
+  Changing tab → page 1; otherwise (search typed, filter, new recipes) the page is kept as long as
+  it exists, and page 1 comes back when it no longer does.
 
 ### 11.3 Recipe button
 
@@ -719,6 +739,6 @@ this click is swallowed.
    `inventories.md` § 6.7).
 7. **Trim demonstrations** (`smithing_trim`): random draw; the exact order cannot be
    reproduced, no gameplay consequence.
-8. **Narration** (screen reader) of the buttons and tabs: out of scope.
+8. **Narration** (screen reader) of the buttons and tabs: `narrator.md` § 6 and § 7.
 9. `update_recipes` (property sets, stonecutter recipes): out of this spec; needed for
    "smeltable / fuel" (`inventories.md` § 6.2), not for the book.

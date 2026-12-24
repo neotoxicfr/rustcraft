@@ -30,7 +30,7 @@ struct FarCorridor {
     chunks: Vec<(i32, i32)>,
 }
 
-fn world(tag: &str) -> Option<(Server, std::path::PathBuf)> {
+pub(super) fn world(tag: &str) -> Option<(Server, std::path::PathBuf)> {
     let data = std::sync::Arc::new(rc_testdata::version_data()?);
     crate::registries::client_jar(&data)?;
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-far-pieces-{tag}-{}", std::process::id())));
@@ -51,7 +51,7 @@ fn far_chest_corridor(dg: &DimGen) -> Option<FarCorridor> {
         st.pieces.iter().enumerate().find_map(|(index, p)| {
             let Piece::Coded { data, .. } = p else { return None };
             let CodedPiece::Stronghold(sp) = &**data else { return None };
-            if !matches!(sp.kind, ShKind::ChestCorridor) {
+            if !matches!(sp.kind, ShKind::ChestHall) {
                 return None;
             }
             let b = p.bbox();
@@ -98,16 +98,16 @@ fn far_chest_corridor_reaches_the_saved_starting_chunk() {
 }
 
 /// The generation thread's worker (without its thread) on the world in `dir`.
-fn worker_on(dir: &std::path::Path) -> (super::Worker, crossbeam_channel::Receiver<super::Out>) {
+pub(super) fn worker_on(dir: &std::path::Path) -> (super::Worker, crossbeam_channel::Receiver<super::Out>) {
     const DIM: &str = crate::dims::OVERWORLD;
     let data = std::sync::Arc::new(rc_testdata::version_data().expect("26.3 data"));
     let jar = crate::registries::client_jar(&data).expect("client jar");
     let regs = crate::registries::load(&jar, &data).expect("registries");
-    let (spec, seed) = super::read_spec(dir, DIM).expect("generation settings");
     let (tx, rx) = crossbeam_channel::unbounded();
     let biome_registry = regs.entries("minecraft:worldgen/biome").to_vec();
     let height = crate::dimension_height(&data, DIM);
-    let setup = super::Setup { data, world: dir.to_owned(), dimension: DIM.into(), height, biome_registry, spec, seed };
+    let wgs = crate::dims::GenSettings::read(dir);
+    let setup = super::setup_for(&data, dir, &wgs, DIM, height, biome_registry).expect("generation settings");
     (super::Worker::new(setup, tx).expect("generator"), rx)
 }
 

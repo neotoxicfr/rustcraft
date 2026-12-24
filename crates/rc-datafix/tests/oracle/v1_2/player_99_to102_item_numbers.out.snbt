@@ -1,0 +1,61 @@
+{
+    EnderItems: [
+        {id: "minecraft:stone"},
+        {id: "minecraft:noteblock"},
+        {id: "minecraft:command_block_minecart"},
+        {id: "minecraft:air"},
+        {id: "minecraft:record_wait"},
+        {id: "minecraft:air"},
+        {id: "minecraft:air"},
+        {id: "minecraft:air"},
+        {id: "minecraft:air"},
+        {id: "minecraft:chest"},
+        {id: "minecraft:chest"},
+        {id: "minecraft:54"},
+        {id: "minecraft:stone"},
+        {id: "Bad Name"},
+        {id: "minecraft:"},
+        {Count: 1b},
+        {id: [1]},
+        {id: {a: 1b}},
+        {}
+    ],
+    Inventory: [
+        {Slot: 0b, id: "minecraft:diamond_sword", Count: 1b, Damage: 12s},
+        {Slot: 1b, id: "minecraft:air", Count: 1b, Damage: 0s},
+        {Slot: 2b, id: "minecraft:stone", Count: 64b, Damage: 1s},
+        {
+            Slot: 3b,
+            id: "minecraft:chest",
+            Count: 1b,
+            tag: {BlockEntityTag: {Items: [{Slot: 0b, id: 350s, Count: 1b, Damage: 0s}]}},
+            Damage: 0s
+        },
+        {
+            Slot: 4b,
+            id: "minecraft:chest",
+            Count: 1b,
+            tag: {
+                BlockEntityTag: {
+                    Items: [{Slot: 0b, id: "minecraft:cooked_fished", Count: 1b, Damage: 0s}],
+                    id: "Chest"
+                }
+            }
+        },
+        {
+            Slot: 5b,
+            id: "minecraft:potion",
+            Count: 1b,
+            tag: {Potion: "minecraft:healing"},
+            Damage: 0s
+        },
+        {
+            Slot: 6b,
+            id: "minecraft:splash_potion",
+            Count: 1b,
+            tag: {Potion: "minecraft:healing"},
+            Damage: 0s
+        }
+    ],
+    DataVersion: 99
+}

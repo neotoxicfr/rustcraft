@@ -59,8 +59,18 @@ fn odd_pack() -> Vec<(&'static str, Value)> {
             "t:loot_list",
             one("minecraft:player_generates_container_loot", json!({ "loot_tables": ["chests/igloo_chest"] })),
         ),
+        ("t:recipe_pack_tag", one("minecraft:recipe_unlocked", json!({ "recipes": "#t:wood" }))),
+        ("t:crafted_pack_tag", one("minecraft:recipe_crafted", json!({ "recipes": "#t:wood" }))),
+        ("t:recipe_pack_tag_missed", one("minecraft:recipe_unlocked", json!({ "recipes": "#t:unknown" }))),
+        ("t:loot_pack_tag", one("minecraft:player_generates_container_loot", json!({ "loot_tables": "#t:chests" }))),
     ]
 }
+
+/// Tags the odd pack's criteria name.
+const PACK_TAGS: [(&str, &str); 2] = [
+    ("t:tags/recipe/wood", r#"{ "values": ["minecraft:stick"] }"#),
+    ("t:tags/loot_table/chests", r#"{ "values": ["minecraft:chests/igloo_chest"] }"#),
+];
 
 /// The 26.3 tree with the odd pack.
 fn tree_with_pack(p: &Probe) -> std::sync::Arc<super::Tree> {
@@ -114,6 +124,9 @@ fn open(tag: &str, paths: ProgressPaths, half_done: bool) -> (Probe, std::path::
     assert_eq!(p.s.prog.paths, paths);
     let tree = tree_with_pack(&p);
     p.s.prog.reload(tree);
+    for (file, json) in PACK_TAGS {
+        p.s.life.pack.insert_test_file(file, json);
+    }
     if half_done {
         for a in (0..p.s.prog.tree.list.len()).step_by(2) {
             for c in 0..p.s.prog.tree.list[a].criteria.len() {
@@ -243,10 +256,22 @@ fn odd_criteria_are_reached() {
         "t:recipe_list",
         "t:crafted_short",
         "t:loot_list",
+        "t:recipe_pack_tag",
+        "t:crafted_pack_tag",
+        "t:loot_pack_tag",
     ] {
         assert!(done(id), "{id} not reached");
     }
-    for id in ["t:tag_in_list", "t:bad_key", "t:empty_list", "t:recipe_tag", "t:recipe_number", "t:air"] {
+    let never = [
+        "t:tag_in_list",
+        "t:bad_key",
+        "t:empty_list",
+        "t:recipe_tag",
+        "t:recipe_number",
+        "t:recipe_pack_tag_missed",
+        "t:air",
+    ];
+    for id in never {
         assert!(!done(id), "{id} reached (never in the game)");
     }
     crate::tests_g3f13::finish(p, dir);

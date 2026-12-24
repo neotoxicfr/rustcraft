@@ -1,0 +1,4 @@
+{DataVersion: 3447, block_entities: [
+ {id: "minecraft:decorated_pot", sherds: ["minecraft:scute"]},
+ {id: "minecraft:decorated_pot", shards: ["minecraft:scute"], sherds: ["minecraft:brick"]},
+ {id: "minecraft:decorated_pot", shards: 5, sherds: ["minecraft:scute"]}]}

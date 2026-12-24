@@ -4,7 +4,7 @@
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
 
-use super::{DKind, DYES, Use, base_fields, flag, named};
+use super::{DKind, DYES, Use, base_fields, kind_of, named};
 use crate::blocks::rules::*;
 use crate::blocks::{Dir, P};
 use crate::mobs::mob::Ent;
@@ -18,12 +18,6 @@ const SLICE: f64 = 0.015625;
 /// Colour (dye index) of a cushion, white by default.
 pub(super) fn color(e: &Nbt) -> u8 {
     e.get("color").and_then(Nbt::as_str).and_then(|c| DYES.iter().position(|d| *d == c)).unwrap_or(0) as u8
-}
-
-/// Seat of the sitting player: attachment point of the passenger (top of the cushion) minus that of the
-/// player as a passenger (0.6).
-fn cushion_seat(p: [f64; 3]) -> [f64; 3] {
-    [p[0], p[1] + 0.25 - 0.6, p[2]]
 }
 
 /// Box of a cushion placed at `p` (1 × 0.25).
@@ -48,12 +42,12 @@ fn next_up(x: f64) -> f64 {
 }
 
 /// The next shrunk box.
-fn next_deflated(b: &Aabb) -> Aabb {
+pub(crate) fn next_deflated(b: &Aabb) -> Aabb {
     Aabb { min: b.min.map(next_up), max: b.max.map(next_down) }
 }
 
 /// Cells of a box (floors of the bounds, inclusive).
-fn cells(b: &Aabb) -> impl Iterator<Item = P> {
+pub(crate) fn cells(b: &Aabb) -> impl Iterator<Item = P> {
     let lo = b.min.map(|v| v.floor() as i32);
     let hi = b.max.map(|v| v.floor() as i32);
     (lo[1]..=hi[1]).flat_map(move |y| (lo[2]..=hi[2]).flat_map(move |z| (lo[0]..=hi[0]).map(move |x| [x, y, z])))
@@ -88,7 +82,26 @@ fn covered(b: &Aabb, boxes: &[Aabb]) -> bool {
     true
 }
 
-impl Server {
+/// The low slice of the cushion of box `b`.
+pub(crate) fn low_slice(b: &Aabb) -> Aabb {
+    next_deflated(&Aabb { min: b.min, max: [b.max[0], b.min[1] + SLICE, b.max[2]] })
+}
+
+/// `slice` entirely taken up by the collision `boxes`.
+pub(crate) fn buried(slice: &Aabb, boxes: &[Aabb]) -> bool {
+    let clipped: Vec<Aabb> = boxes
+        .iter()
+        .filter(|o| o.intersects(slice))
+        .map(|o| Aabb {
+            min: std::array::from_fn(|a| o.min[a].max(slice.min[a])),
+            max: std::array::from_fn(|a| o.max[a].min(slice.max[a])),
+        })
+        .collect();
+    !clipped.is_empty() && covered(slice, &clipped)
+}
+
+/// What holds a cushion, shared by the server and the client's prediction.
+pub(crate) trait CushionRules: BlockReader {
     /// A block with a non-empty outline whose envelope touches the 1/64 slice
     /// under the cushion (search down to 1/8 lower).
     fn anchor_below(&self, b: &Aabb) -> bool {
@@ -99,7 +112,7 @@ impl Server {
         let search = anchor.expand_towards([0.0, -0.125, 0.0]);
         let v = self.view();
         for p in cells(&search) {
-            let shape = self.data.shape(v.info(self.get(p)).outline);
+            let shape = self.data().shape(v.info(self.get(p)).outline);
             if shape.is_empty() {
                 continue;
             }
@@ -119,26 +132,50 @@ impl Server {
         false
     }
 
+    /// Touched point recomputed on the collision shape for blocks of the tag
+    /// `cushion_uses_collision_shape` (cauldrons, hopper, composter): (block, face, point). `from`: the eyes.
+    fn cushion_hit(&self, from: [f64; 3], clicked: P, face: Dir, at: [f64; 3]) -> (P, Dir, [f64; 3]) {
+        if !self.tag_id(crate::tag_bits::TagId::CushionUsesCollisionShape, self.view().block(self.get(clicked))) {
+            return (clicked, face, at);
+        }
+        // Unit ray (zero when the eye is on the point), 0.001 past the touched point.
+        let n = crate::mobs::mth::normalize([at[0] - from[0], at[1] - from[1], at[2] - from[2]]);
+        let to = std::array::from_fn(|i| at[i] + n[i] * 0.001);
+        let shape = self.data().shape(self.view().info(self.get(clicked)).collision);
+        let mut best: Option<(f64, Dir)> = None;
+        for s in shape {
+            let b = Aabb { min: s.min, max: s.max }.offset(
+                f64::from(clicked[0]),
+                f64::from(clicked[1]),
+                f64::from(clicked[2]),
+            );
+            if let Some(h) = clip_box(&b, from, to)
+                && best.is_none_or(|x| h.0 < x.0)
+            {
+                best = Some(h);
+            }
+        }
+        match best {
+            Some((t, d)) => (clicked, d, std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t)),
+            None => (clicked, face, at),
+        }
+    }
+}
+
+impl<R: BlockReader + ?Sized> CushionRules for R {}
+
+impl Server {
     /// All cells of the box suffocating.
     fn covered_by_suffocating(&self, b: &Aabb) -> bool {
-        cells(&next_deflated(b)).all(|p| self.suffocating(self.get(p)))
+        cells(&next_deflated(b)).all(|p| self.suffocating_at(p))
     }
 
     /// The low slice of the cushion entirely taken up by collisions.
     fn anchor_buried(&self, b: &Aabb) -> bool {
-        let slice =
-            next_deflated(&Aabb { min: b.min, max: [b.max[0], b.min[1] + SLICE, b.max[2]] });
+        let slice = low_slice(b);
         let mut boxes = Vec::new();
         rc_physics::collide::collect(&self.world(), &slice, &mut boxes);
-        let clipped: Vec<Aabb> = boxes
-            .iter()
-            .filter(|o| o.intersects(&slice))
-            .map(|o| Aabb {
-                min: std::array::from_fn(|a| o.min[a].max(slice.min[a])),
-                max: std::array::from_fn(|a| o.max[a].min(slice.max[a])),
-            })
-            .collect();
-        !clipped.is_empty() && covered(&slice, &clipped)
+        buried(&slice, &boxes)
     }
 
     /// The survival test at a spot.
@@ -165,40 +202,10 @@ impl Server {
         DYES.iter().position(|d| *d == c).map(|i| i as u8)
     }
 
-    /// Touched point recomputed on the collision shape for blocks of the tag
-    /// `cushion_uses_collision_shape` (cauldrons, hopper, composter): (block, face, point).
-    fn cushion_hit(&self, clicked: P, face: Dir, at: [f64; 3]) -> (P, Dir, [f64; 3]) {
-        if !self.btag_id(clicked, crate::tag_bits::TagId::CushionUsesCollisionShape) {
-            return (clicked, face, at);
-        }
-        let from = [self.pos[0], self.player_eye_y(), self.pos[2]];
-        // Unit ray (zero when the eye is on the point), 0.001 past the touched point.
-        let n = crate::mobs::mth::normalize([at[0] - from[0], at[1] - from[1], at[2] - from[2]]);
-        let to = std::array::from_fn(|i| at[i] + n[i] * 0.001);
-        let shape = self.data.shape(self.view().info(self.get(clicked)).collision);
-        let mut best: Option<(f64, Dir)> = None;
-        for s in shape {
-            let b = Aabb { min: s.min, max: s.max }.offset(
-                f64::from(clicked[0]),
-                f64::from(clicked[1]),
-                f64::from(clicked[2]),
-            );
-            if let Some(h) = clip_box(&b, from, to)
-                && best.is_none_or(|x| h.0 < x.0)
-            {
-                best = Some(h);
-            }
-        }
-        match best {
-            Some((t, d)) => (clicked, d, std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t)),
-            None => (clicked, face, at),
-        }
-    }
-
     /// Placing a cushion; `None` if the item is not a cushion. `at`: absolute touched point.
     pub(crate) fn cushion_use_on(&mut self, slot: usize, st: &Stack, clicked: P, face: Dir, at: [f64; 3]) -> Option<Use> {
         let col = self.cushion_color_of(st)?;
-        let (hit_pos, hit_face, hit) = self.cushion_hit(clicked, face, at);
+        let (hit_pos, hit_face, hit) = self.cushion_hit([self.pos[0], self.player_eye_y(), self.pos[2]], clicked, face, at);
         if hit_face != Dir::Up {
             return Some(Use::Fail);
         }
@@ -246,8 +253,10 @@ impl Server {
     /// Fire in its box (on placement and at each check); `lava`:
     /// also the lava of its block. Cushion destroyed, item dropped.
     pub(super) fn cushion_fire_check(&mut self, id: i32, lava: bool) {
-        let Some(e) = self.deco_nbt(id).cloned() else { return };
-        if flag(&e, "Invulnerable") {
+        // Read by borrow: the usual check (nothing burns) copies nothing; the compound is copied
+        // only once the cushion is to go, for its sound and its item.
+        let Some(e) = self.deco_nbt(id) else { return };
+        if super::invulnerable(e) {
             return;
         }
         let p = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
@@ -259,6 +268,11 @@ impl Server {
             let top = f64::from(cell[1]) + if full { 1.0 } else { f64::from(f.own_height()) };
             b.min[1] < top && b.max[1] > f64::from(cell[1])
         };
+        let in_fire = !in_lava && cells(&next_deflated(&b)).any(|q| self.btag_id(q, crate::tag_bits::TagId::Fire));
+        if !in_lava && !in_fire {
+            return;
+        }
+        let e = e.clone();
         if in_lava {
             // Hit of 4, then burn sound (0.4; 2 + random × 0.4).
             self.deco_remove(id);
@@ -268,11 +282,9 @@ impl Server {
             self.deco_sound(&e, "minecraft:entity.generic.burn", 6, 0.4, pitch);
             return;
         }
-        if cells(&next_deflated(&b)).any(|q| self.btag_id(q, crate::tag_bits::TagId::Fire)) {
-            self.deco_remove(id);
-            self.game_event_at("minecraft:entity_die", p, None);
-            self.cushion_dropped(&e, None);
-        }
+        self.deco_remove(id);
+        self.game_event_at("minecraft:entity_die", p, None);
+        self.cushion_dropped(&e, None);
     }
 
     /// Lightning on cushion `id`: destroyed at once, even if invulnerable, then broken like by
@@ -307,74 +319,70 @@ impl Server {
     }
 
     /// Right click on a cushion: the player sits on it, unless sneaking,
-    /// cushion free and remount delay elapsed.
+    /// cushion free (nobody on it, a LAN player either) and remount delay elapsed.
     pub(super) fn cushion_interact(&mut self, id: i32, secondary: bool) -> bool {
-        if secondary || self.deco.seat == Some(id) || self.mobs.mounts.riding.boarding_cooldown > 0 {
+        if secondary
+            || self.deco.seat == Some(id)
+            || self.lan_others().any(|c| c.seat == Some(id))
+            || !self.rides.riders(id).is_empty()
+            || self.mobs.mounts.riding.boarding_cooldown > 0
+        {
             return false;
         }
         let Some(e) = self.deco_nbt(id).cloned() else { return false };
-        // The previous mount is left first.
-        self.player_stop_riding();
-        self.cushion_stand_up();
-        self.deco.seat = Some(id);
-        self.player_stands_up_to_ride();
-        let p = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-        self.game_event_at("minecraft:entity_mount", p, Some(Ent::Player));
-        let seat = cushion_seat(p);
-        self.teleport_to(seat);
-        self.last_good = seat;
-        let player = self.player_id;
-        let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Passengers {
-            vehicle: id,
-            passengers: vec![player],
-        }));
+        self.player_boards_other(id, true);
         self.deco_sound(&e, "minecraft:entity.cushion.sit", 6, 1.0, 1.0);
         true
     }
 
-    /// Tick of the sitting player: sneaking, they stand up; otherwise they stay on the cushion.
+    /// Tick of the player sitting on a cushion or on any entity but a mob, a minecart and a boat:
+    /// sneaking, they stand up; otherwise they stay on it.
     pub(crate) fn cushion_seat_tick(&mut self) {
         let Some(id) = self.deco.seat else { return };
-        let Some(p) = self.deco_nbt(id).and_then(|e| nbtio::f64s::<3>(e.get("Pos"))) else {
+        let Some((seat, _)) = self.player_seat_on(id) else {
             self.cushion_ejected(id, None);
             return;
         };
         if self.sneaking {
             self.cushion_stand_up();
         } else if self.teleport.is_none() {
-            let seat = cushion_seat(p);
             self.pos = seat;
             self.last_good = seat;
         }
     }
 
-    /// The player leaves their cushion: placed above, standing-up sound.
+    /// The player leaves their cushion (or other seat): placed on top of its box, standing-up sound.
     pub(crate) fn cushion_stand_up(&mut self) {
-        let Some(p) = self.cushion_unseat() else { return };
-        // On top of the cushion's box.
-        let target = [p[0], p[1] + 0.25, p[2]];
-        self.teleport_to(target);
-        self.last_good = target;
+        if let Some(top) = self.cushion_unseat() {
+            self.set_down_from_vehicle(top);
+        }
     }
 
-    /// The player leaves their cushion without being put back: passengers emptied, standing-up
-    /// sound, event; returns the cushion position.
+    /// The player leaves their cushion (or other seat) without being put back: passengers told,
+    /// event; returns the top of the seat.
     pub(crate) fn cushion_unseat(&mut self) -> Option<[f64; 3]> {
         let id = self.deco.seat.take()?;
         self.mobs.mounts.riding.boarding_cooldown = 0; // The player's forced dismount from their vehicle resets the delay to 0
-        let e = self.deco_nbt(id).cloned()?;
-        let p = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-        let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Passengers {
-            vehicle: id,
-            passengers: Vec::new(),
-        }));
-        self.deco_sound(&e, "minecraft:entity.cushion.get_up", 6, 1.0, 1.0);
+        self.player_leaves_other();
+        let (_, top) = self.player_seat_on(id)?;
+        let p = self.other_pos(id)?;
         self.game_event_at("minecraft:entity_dismount", p, Some(Ent::Player));
-        Some(p)
+        if self.btag_id(crate::mobs::mth::block_of(p), crate::tag_bits::TagId::Portals) {
+            let (w, h, _) = self.player_dims();
+            return Some(self.dismount_free(p[1], self.pos, w, h));
+        }
+        Some(top)
     }
 
-    /// Cushion removed under the player: they get down without sound, in its place (at least at the height
-    /// of the cushion).
+    /// Whatever rode `id` has just left it: a cushion that is still there makes its standing-up sound.
+    pub(crate) fn cushion_left(&mut self, id: i32) {
+        if let Some(e) = self.deco_nbt(id).filter(|e| kind_of(e) == Some(DKind::Cushion)).cloned() {
+            self.deco_sound(&e, "minecraft:entity.cushion.get_up", 6, 1.0, 1.0);
+        }
+    }
+
+    /// Cushion removed under the player: they get down without sound, in the free room nearest to
+    /// their place (at least at the height of the cushion).
     pub(super) fn cushion_ejected(&mut self, id: i32, at: Option<[f64; 3]>) {
         if self.deco.seat != Some(id) {
             return;
@@ -382,9 +390,13 @@ impl Server {
         self.deco.seat = None;
         self.mobs.mounts.riding.boarding_cooldown = 0; // The player's forced dismount from their vehicle resets the delay to 0
         let y = at.map_or(self.pos[1], |p| self.pos[1].max(p[1]));
-        let target = [self.pos[0], y, self.pos[2]];
-        self.teleport_to(target);
-        self.last_good = target;
+        // Still known to the clients: told gone right after.
+        self.player_leaves_other();
+        if let Some(p) = at {
+            self.game_event_at("minecraft:entity_dismount", p, Some(Ent::Player));
+        }
+        let (w, h, _) = self.player_dims();
+        self.set_down_from_vehicle(self.dismount_free(y, self.pos, w, h));
     }
 }
 

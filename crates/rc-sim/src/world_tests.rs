@@ -52,7 +52,7 @@ fn plans() -> Vec<(&'static str, LoadPlan)> {
         libdeflate,
         ..ReadPlan::OLD
     };
-    let plan = |read, shared_handle, handle_cache| LoadPlan { read, shared_handle, handle_cache };
+    let plan = |read, shared_handle, handle_cache| LoadPlan { read, shared_handle, handle_cache, off_pool: false };
     vec![
         ("old", LoadPlan::OLD),
         ("positioned reads", plan(read(true, false, false), false, false)),
@@ -62,6 +62,7 @@ fn plans() -> Vec<(&'static str, LoadPlan)> {
         ("handle cache", plan(ReadPlan::OLD, true, true)),
         ("all but the cache", plan(ALL_READS, true, false)),
         ("all", plan(ALL_READS, true, true)),
+        ("all, off the pool", LoadPlan { off_pool: true, ..plan(ALL_READS, true, true) }),
     ]
 }
 
@@ -169,17 +170,17 @@ fn kept_files_see_rewritten_chunks() {
         w.write(i, i as i32, 0, &crate::nbtio::encode_root(&compound(1))).unwrap();
     }
     let list: Vec<(i32, i32)> = (0..8).map(|i| (i, 0)).collect();
-    let kept = LoadPlan { read: ALL_READS, shared_handle: true, handle_cache: true };
+    let kept = LoadPlan { read: ALL_READS, shared_handle: true, handle_cache: true, off_pool: true };
     let stale = LoadPlan { read: ReadPlan { sabotage: ReadSabotage::StaleSlot, ..ALL_READS }, ..kept };
     let read = |plan| dim.load_raw_split_with("entities", &list, 4, plan);
-    assert!(read(kept).iter().all(|(_, n)| n.as_ref() == Some(&compound(1))));
+    assert!(read(kept).iter().all(|(_, n)| *n == Ok(Some(compound(1)))));
     assert_eq!(dim.region_files.open_count(), 1, "file kept after the first load");
     // Rewritten larger (moved), then a neighbour written over the freed sectors.
     w.write(3, 3, 0, &crate::nbtio::encode_root(&compound(2))).unwrap();
     w.write(9, 9, 0, &crate::nbtio::encode_root(&compound(9))).unwrap();
     let after = read(kept);
-    assert_eq!(after[3].1.as_ref(), Some(&compound(2)), "kept file missed the rewrite");
-    assert!(read(stale)[3].1.as_ref() != Some(&compound(2)), "slot of the opening (sabotage) not seen");
+    assert_eq!(after[3].1, Ok(Some(compound(2))), "kept file missed the rewrite");
+    assert!(read(stale)[3].1 != Ok(Some(compound(2))), "slot of the opening (sabotage) not seen");
     dim.close_region_files();
     assert_eq!(dim.region_files.open_count(), 0);
     w.close().unwrap();
@@ -400,7 +401,7 @@ fn bench_section_count() {
     let dim = Dimension::new(&world, crate::dims::OVERWORLD, crate::dimension_height(&data, crate::dims::OVERWORLD));
     let mut sections: Vec<Nbt> = Vec::new();
     for (_, nbt) in dim.load_raw_split_with("region", &all_positions(&dim), usize::MAX, LoadPlan::OLD) {
-        let Some(root) = nbt else { continue };
+        let Ok(Some(root)) = nbt else { continue };
         if root.get("Status").and_then(Nbt::as_str) != Some("minecraft:full") {
             continue;
         }

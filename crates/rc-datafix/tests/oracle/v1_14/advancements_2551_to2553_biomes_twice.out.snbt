@@ -1,0 +1,3 @@
+{
+    "minecraft:adventure/adventuring_time": {criteria: {"minecraft:nether_wastes": "third", "minecraft:swamp": "last"}, done: false}
+}

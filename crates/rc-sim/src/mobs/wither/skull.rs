@@ -1,5 +1,5 @@
-//! Wither skulls (`WitherSkull`, "hurting" projectile): flight and tracking by the common
-//! projectile engine (kind `WitherSkull`); here the shot, the hit (8 with an author, heal of 5
+//! Wither skulls (`minecraft:wither_skull`, self-propelled projectile): flight and tracking by the common
+//! projectile engine (`PKind`); here the shot, the hit (8 with an author, heal of 5
 //! if it kills; magic 5 otherwise; wither effect depending on difficulty) and the power-1 explosion
 //! (blue skull: destructible blocks of resistance 0.8 at most).
 
@@ -13,8 +13,8 @@ use crate::server::Server;
 use crate::mobs::mth::normalize;
 
 impl Server {
-    /// Throws a skull (`new WitherSkull(level, owner, direction)` then the placement): velocity =
-    /// normalized direction × 0.1, rotation of the author.
+    /// Throws a skull from `pos` (the head that shoots): it leaves along `dir` at its acceleration
+    /// (0.1 block per tick), turned like its author (`rot`: yaw, pitch).
     pub(crate) fn shoot_wither_skull(
         &mut self,
         owner: u128,
@@ -38,7 +38,7 @@ impl Server {
     }
 
     /// The impact of a wither head against an entity.
-    pub(crate) fn wither_skull_hit_entity(&mut self, t: Ent, owner: Option<Ent>, kb: (f64, f64)) {
+    pub(crate) fn wither_skull_hit_entity(&mut self, p: &mut Proj, t: Ent, owner: Option<Ent>, kb: (f64, f64)) {
         let hurt = match owner {
             Some(o) => {
                 let hurt = self.proj_damage(t, "minecraft:wither_skull", 8.0, Some(o), kb);
@@ -47,7 +47,7 @@ impl Server {
                     self.heal_ent(o, 5.0);
                 } else if hurt {
                     // G5-F04: thorns of a struck mob too.
-                    self.post_attack_by(t, Some(o), "minecraft:wither_skull");
+                    self.post_attack_by(t, Some(o), "minecraft:wither_skull", Some(p));
                 }
                 hurt
             }
@@ -64,7 +64,7 @@ impl Server {
         if secs > 0 {
             match t {
                 Ent::Player => {
-                    self.give_player_effect("minecraft:wither", 20 * secs, 1);
+                    self.give_player_effect_by("minecraft:wither", 20 * secs, 1, Some(self.effect_source(p)));
                 }
                 Ent::Mob(id) => {
                     if let Some(i) = self.mob_index(id)
@@ -88,6 +88,7 @@ impl Server {
         self.prog.expl_cause_next = Some("minecraft:wither_skull"); // W8c
         self.carts.blast_direct = Some(false); // G5-F06: the skull does not burn
         self.deco.blast_wet = p.in_water; // direct source: the skull
+        self.proj.blast_by_next = Some(p.uuid);
         self.explode_core(None, by, None, p.pos, 1.0, false, ty);
         self.prog.expl_cause_next = None;
         self.mobs.wither.dangerous_blast = false;

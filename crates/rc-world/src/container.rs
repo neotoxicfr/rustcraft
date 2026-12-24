@@ -210,6 +210,14 @@ fn map_palette(palette: &Option<Box<[u32]>>, raw: u32) -> u32 {
     }
 }
 
+/// Number of cells of the container whose palettes are at most `max_palette_bits` wide: the format
+/// has two shapes, the 64 biomes of a section (palettes of 1 to 3 bits) and its 4096 blocks (4 to 8).
+/// Neither a single value nor a word count (padding) tells them apart.
+#[inline]
+const fn entries_of(max_palette_bits: u8) -> usize {
+    if max_palette_bits <= 3 { crate::SECTION_BIOMES } else { SECTION_BLOCKS }
+}
+
 thread_local! {
     /// Reverse table of `pack`: `value → index + 1` (0 = absent), reset to zero after each
     /// call on the entries set only.
@@ -694,7 +702,7 @@ impl Container {
                     }
                     write(data, *bits, raw as u64);
                 } else if widen && *bits < max_palette_bits {
-                    self.widen(index, value, min_palette_bits);
+                    self.widen(index, value, min_palette_bits, max_palette_bits);
                 } else {
                     self.repack(index, value, min_palette_bits, max_palette_bits, direct_bits, cap);
                 }
@@ -712,13 +720,15 @@ impl Container {
         direct_bits: u8,
         cap: bool,
     ) {
+        let entries = entries_of(max_palette_bits);
         if cap {
-            let mut values = [0u32; SECTION_BLOCKS];
-            self.unpack_into(&mut values);
+            let mut buffer = [0u32; SECTION_BLOCKS];
+            let values = &mut buffer[..entries];
+            self.unpack_into(values);
             values[index] = value;
-            *self = Container::pack(&values, min_palette_bits, max_palette_bits, direct_bits);
+            *self = Container::pack(values, min_palette_bits, max_palette_bits, direct_bits);
         } else {
-            let mut values = vec![0u32; SECTION_BLOCKS];
+            let mut values = vec![0u32; entries];
             self.unpack_into(&mut values);
             values[index] = value;
             *self = Container::pack(&values, min_palette_bits, max_palette_bits, direct_bits);
@@ -727,12 +737,10 @@ impl Container {
 
     /// Palette full under the maximum width: raw indices copied one bit wider, value
     /// added at the end of the palette (non-canonical in-memory palette: unused entries kept).
-    fn widen(&mut self, index: usize, value: u32, min_palette_bits: u8) {
+    fn widen(&mut self, index: usize, value: u32, min_palette_bits: u8, max_palette_bits: u8) {
         let Container::Packed { bits, palette: Some(p), data } = self else { unreachable!() };
         let old = *bits;
-        let slots = data.len() * values_per_long(old);
-        // Number of entries deduced from the words: section (4096) or biomes (64).
-        let entries = if slots >= SECTION_BLOCKS { SECTION_BLOCKS } else { crate::SECTION_BIOMES.min(slots) };
+        let entries = entries_of(max_palette_bits);
         let new = (old + 1).max(min_palette_bits);
         // Raw indices by whole words (width < 8: full palette ≤ 128 entries).
         let mut raw = [0u8; SECTION_BLOCKS];
@@ -1344,6 +1352,29 @@ mod tests {
             c.set_with(i, v, 1, 3, 7, true, true);
             want[i] = v;
             assert_eq!((0..64).map(|j| c.get(j)).collect::<Vec<_>>(), want);
+        }
+    }
+
+    /// Biomes written one by one from a uniform section (`/fillbiome`) stay a container of 64
+    /// cells: one word at the first change, then what packing the 64 values gives, never 4096.
+    #[test]
+    fn biome_writes_keep_64_cells() {
+        for (cap, widen) in [(true, false), (false, false), (true, true)] {
+            let mut c = Container::Single(9);
+            let mut want = vec![9u32; crate::SECTION_BIOMES];
+            c.set_with(5, 2, 1, 3, 7, cap, widen);
+            want[5] = 2;
+            assert_eq!(c, Container::Packed { bits: 1, palette: Some([9, 2].into()), data: [1 << 5].into() });
+            // Up to 12 biomes: past the 3-bit palettes, down to direct identifiers.
+            for i in 0..crate::SECTION_BIOMES {
+                let v = (i % 12) as u32 + 20;
+                c.set_with(i, v, 1, 3, 7, cap, widen);
+                want[i] = v;
+                let Container::Packed { bits, data, .. } = &c else { panic!("single value after a change") };
+                assert_eq!(data.len(), longs_for(crate::SECTION_BIOMES, *bits), "cap {cap}, widen {widen}, cell {i}");
+                assert!(want.iter().enumerate().all(|(j, &w)| c.get(j) == w));
+            }
+            assert!(matches!(c, Container::Packed { bits: 7, palette: None, .. }));
         }
     }
 

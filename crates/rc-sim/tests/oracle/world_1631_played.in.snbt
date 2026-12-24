@@ -1,0 +1,735 @@
+{
+    level.dat: {
+        Data: {
+            DataVersion: 1631,
+            version: 19133,
+            Version: {Id: 1631, Name: "1.13.2", Snapshot: 0b},
+            LevelName: "Old 1.13",
+            LastPlayed: 1540000000000L,
+            GameType: 0,
+            Time: 100000L,
+            DayTime: 54000L,
+            allowCommands: 1b,
+            initialized: 1b,
+            RandomSeed: 1234L,
+            generatorName: "default",
+            generatorVersion: 1,
+            generatorOptions: {},
+            MapFeatures: 0b,
+            SizeOnDisk: 0L,
+            Difficulty: 1b,
+            DifficultyLocked: 0b,
+            hardcore: 0b,
+            SpawnX: 8,
+            SpawnY: 4,
+            SpawnZ: 8,
+            clearWeatherTime: 0,
+            raining: 0b,
+            rainTime: 1200,
+            thundering: 0b,
+            thunderTime: 34000,
+            BorderCenterX: 0.0d,
+            BorderCenterZ: 0.0d,
+            BorderSize: 60000000.0d,
+            BorderSizeLerpTime: 0L,
+            BorderSizeLerpTarget: 60000000.0d,
+            BorderSafeZone: 5.0d,
+            BorderDamagePerBlock: 0.2d,
+            BorderWarningBlocks: 5.0d,
+            BorderWarningTime: 15.0d,
+            GameRules: {
+                doFireTick: "false",
+                keepInventory: "true",
+                randomTickSpeed: "0",
+                spawnRadius: "0",
+                doMobSpawning: "false",
+                doDaylightCycle: "false",
+                doWeatherCycle: "false"
+            },
+            DataPacks: {Enabled: ["vanilla"], Disabled: []},
+            CustomBossEvents: {
+                "t:boss": {
+                    Name: "{\"text\":\"Boss\"}",
+                    Visible: 1b,
+                    Value: 3,
+                    Max: 10,
+                    Color: "red",
+                    Overlay: "progress",
+                    DarkenScreen: 0b,
+                    PlayBossMusic: 0b,
+                    CreateWorldFog: 0b,
+                    Players: [{M: 4294967298L, L: 12884901892L}]
+                }
+            },
+            DimensionData: {
+                1: {
+                    DragonFight: {
+                        DragonKilled: 1b,
+                        PreviouslyKilled: 1b,
+                        ExitPortalLocation: {X: 0, Y: 63, Z: 0},
+                        Gateways: [3, 1]
+                    }
+                }
+            },
+            Player: {
+                DataVersion: 1631,
+                UUIDMost: 4294967298L,
+                UUIDLeast: 12884901892L,
+                Pos: [8.5d, 4.0d, 8.5d],
+                Rotation: [0.0f, 0.0f],
+                Motion: [0.0d, 0.0d, 0.0d],
+                Dimension: 0,
+                OnGround: 1b,
+                FallDistance: 0.0f,
+                Health: 17.0f,
+                foodLevel: 17,
+                foodSaturationLevel: 2.0f,
+                foodExhaustionLevel: 0.0f,
+                foodTickTimer: 0,
+                playerGameType: 0,
+                XpLevel: 30,
+                XpP: 0.5f,
+                XpTotal: 1395,
+                XpSeed: 77,
+                Score: 1395,
+                SelectedItemSlot: 1,
+                seenCredits: 0b,
+                SpawnX: 8,
+                SpawnY: 4,
+                SpawnZ: 8,
+                SpawnForced: 1b,
+                abilities: {
+                    flying: 0b,
+                    instabuild: 0b,
+                    invulnerable: 0b,
+                    mayBuild: 1b,
+                    mayfly: 0b,
+                    flySpeed: 0.05f,
+                    walkSpeed: 0.1f
+                },
+                Attributes: [{Name: "generic.movementSpeed", Base: 0.1d}],
+                ActiveEffects: [
+                    {
+                        Id: 3b,
+                        Amplifier: 1b,
+                        Duration: 6000,
+                        Ambient: 0b,
+                        ShowParticles: 1b,
+                        ShowIcon: 1b
+                    }
+                ],
+                recipeBook: {
+                    recipes: ["minecraft:shield", "minecraft:sign"],
+                    toBeDisplayed: [],
+                    isGuiOpen: 0b,
+                    isFilteringCraftable: 0b,
+                    isFurnaceGuiOpen: 1b,
+                    isFurnaceFilteringCraftable: 0b
+                },
+                Inventory: [
+                    {
+                        Slot: 0b,
+                        id: "minecraft:trident",
+                        Count: 1b,
+                        tag: {
+                            Damage: 12,
+                            RepairCost: 1,
+                            Enchantments: [{id: "minecraft:loyalty", lvl: 3s}],
+                            display: {Name: "{\"text\":\"Fork\"}", Lore: ["Found by hand", "say \"hi\""]}
+                        }
+                    },
+                    {Slot: 1b, id: "minecraft:sign", Count: 16b},
+                    {Slot: 2b, id: "minecraft:rose_red", Count: 5b},
+                    {Slot: 3b, id: "minecraft:stone_slab", Count: 6b},
+                    {
+                        Slot: 4b,
+                        id: "minecraft:filled_map",
+                        Count: 1b,
+                        tag: {map: 0, display: {MapColor: 5393476}}
+                    },
+                    {
+                        Slot: 5b,
+                        id: "minecraft:written_book",
+                        Count: 1b,
+                        tag: {
+                            title: "Log",
+                            author: "Host",
+                            resolved: 1b,
+                            pages: ["{\"text\":\"Day one\",\"color\":\"red\"}"]
+                        }
+                    },
+                    {Slot: 103b, id: "minecraft:turtle_helmet", Count: 1b, tag: {Damage: 3}},
+                    {Slot: -106b, id: "minecraft:shield", Count: 1b, tag: {Damage: 0}}
+                ],
+                EnderItems: [{Slot: 4b, id: "minecraft:cactus_green", Count: 9b}]
+            }
+        }
+    },
+    "playerdata/00000001-0000-0002-0000-000300000004.dat": {
+        DataVersion: 1631,
+        UUIDMost: 4294967298L,
+        UUIDLeast: 12884901892L,
+        Pos: [8.5d, 4.0d, 8.5d],
+        Rotation: [0.0f, 0.0f],
+        Motion: [0.0d, 0.0d, 0.0d],
+        Dimension: 0,
+        OnGround: 1b,
+        FallDistance: 0.0f,
+        Health: 17.0f,
+        foodLevel: 17,
+        foodSaturationLevel: 2.0f,
+        foodExhaustionLevel: 0.0f,
+        foodTickTimer: 0,
+        playerGameType: 0,
+        XpLevel: 30,
+        XpP: 0.5f,
+        XpTotal: 1395,
+        XpSeed: 77,
+        Score: 1395,
+        SelectedItemSlot: 1,
+        seenCredits: 0b,
+        SpawnX: 8,
+        SpawnY: 4,
+        SpawnZ: 8,
+        SpawnForced: 1b,
+        abilities: {
+            flying: 0b,
+            instabuild: 0b,
+            invulnerable: 0b,
+            mayBuild: 1b,
+            mayfly: 0b,
+            flySpeed: 0.05f,
+            walkSpeed: 0.1f
+        },
+        Attributes: [{Name: "generic.movementSpeed", Base: 0.1d}],
+        ActiveEffects: [{Id: 3b, Amplifier: 1b, Duration: 6000, Ambient: 0b, ShowParticles: 1b, ShowIcon: 1b}],
+        recipeBook: {
+            recipes: ["minecraft:shield", "minecraft:sign"],
+            toBeDisplayed: [],
+            isGuiOpen: 0b,
+            isFilteringCraftable: 0b,
+            isFurnaceGuiOpen: 1b,
+            isFurnaceFilteringCraftable: 0b
+        },
+        Inventory: [
+            {
+                Slot: 0b,
+                id: "minecraft:trident",
+                Count: 1b,
+                tag: {
+                    Damage: 12,
+                    RepairCost: 1,
+                    Enchantments: [{id: "minecraft:loyalty", lvl: 3s}],
+                    display: {Name: "{\"text\":\"Fork\"}", Lore: ["Found by hand", "say \"hi\""]}
+                }
+            },
+            {Slot: 1b, id: "minecraft:sign", Count: 16b},
+            {Slot: 2b, id: "minecraft:rose_red", Count: 5b},
+            {Slot: 3b, id: "minecraft:stone_slab", Count: 6b},
+            {
+                Slot: 4b,
+                id: "minecraft:filled_map",
+                Count: 1b,
+                tag: {map: 0, display: {MapColor: 5393476}}
+            },
+            {
+                Slot: 5b,
+                id: "minecraft:written_book",
+                Count: 1b,
+                tag: {
+                    title: "Log",
+                    author: "Host",
+                    resolved: 1b,
+                    pages: ["{\"text\":\"Day one\",\"color\":\"red\"}"]
+                }
+            },
+            {Slot: 103b, id: "minecraft:turtle_helmet", Count: 1b, tag: {Damage: 3}},
+            {Slot: -106b, id: "minecraft:shield", Count: 1b, tag: {Damage: 0}}
+        ],
+        EnderItems: [{Slot: 4b, id: "minecraft:cactus_green", Count: 9b}]
+    },
+    "data/idcounts.dat": {DataVersion: 1631, data: {map: 0}},
+    "data/map_0.dat": {
+        DataVersion: 1631,
+        data: {
+            scale: 0b,
+            dimension: 0,
+            xCenter: 0,
+            zCenter: 0,
+            trackingPosition: 1b,
+            unlimitedTracking: 0b,
+            colors: [B; 4, 5],
+            banners: [{Pos: {X: 6, Y: 4, Z: 0}, Color: "white"}],
+            frames: [{Pos: {X: 14, Y: 5, Z: 7}, Rotation: 180, EntityId: 12}]
+        }
+    },
+    "data/villages.dat": {DataVersion: 1631, data: {Tick: 900, Villages: []}},
+    "DIM1/data/villages_end.dat": {DataVersion: 1631, data: {Tick: 900, Villages: []}},
+    "data/scoreboard.dat": {
+        DataVersion: 1631,
+        data: {
+            Objectives: [
+                {
+                    Name: "slabs",
+                    CriteriaName: "minecraft.mined:minecraft.stone_slab",
+                    DisplayName: "{\"text\":\"Slabs\"}",
+                    RenderType: "integer"
+                }
+            ],
+            PlayerScores: [{Name: "Host", Objective: "slabs", Score: 7, Locked: 1b}],
+            DisplaySlots: {slot_1: "slabs"},
+            Teams: []
+        }
+    },
+    "advancements/00000001-0000-0002-0000-000300000004.json": "{\"minecraft:recipes/decorations/sign\":{\"criteria\":{\"has_planks\":\"2019-01-02 03:04:05 +0000\"},\"done\":true},\"minecraft:husbandry/tame_an_animal\":{\"criteria\":{\"tamed_animal\":\"2019-01-02 03:04:05 +0000\"},\"done\":true},\"DataVersion\":1631}",
+    "stats/00000001-0000-0002-0000-000300000004.json": "{\"stats\":{\"minecraft:mined\":{\"minecraft:stone_slab\":7},\"minecraft:custom\":{\"minecraft:play_one_minute\":100000,\"minecraft:swim_one_cm\":4}},\"DataVersion\":1631}",
+    "region/r.0.0.mca": {
+        "0 0": {
+            DataVersion: 1631,
+            Level: {
+                xPos: 0,
+                zPos: 0,
+                LastUpdate: 100000L,
+                InhabitedTime: 900L,
+                Status: "postprocessed",
+                Biomes: [I; 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+                Heightmaps: {},
+                Entities: [
+                    {
+                        id: "minecraft:villager",
+                        UUIDMost: 38654705664L,
+                        UUIDLeast: 1L,
+                        Pos: [10.5d, 4.0d, 4.5d],
+                        Rotation: [0.0f, 0.0f],
+                        Motion: [0.0d, 0.0d, 0.0d],
+                        Dimension: 0,
+                        OnGround: 1b,
+                        FallDistance: 0.0f,
+                        Air: 300s,
+                        Fire: -1s,
+                        Invulnerable: 0b,
+                        PortalCooldown: 0,
+                        Health: 10.0f,
+                        AbsorptionAmount: 0.0f,
+                        HurtTime: 0s,
+                        DeathTime: 0s,
+                        HurtByTimestamp: 0,
+                        FallFlying: 0b,
+                        NoAI: 1b,
+                        CanPickUpLoot: 1b,
+                        PersistenceRequired: 1b,
+                        LeftHanded: 0b,
+                        ArmorItems: [{}, {}, {}, {}],
+                        HandItems: [{}, {}],
+                        ArmorDropChances: [0.085f, 0.085f, 0.085f, 0.085f],
+                        HandDropChances: [0.085f, 0.085f],
+                        Age: 0,
+                        ForcedAge: 0,
+                        Profession: 2,
+                        Career: 1,
+                        CareerLevel: 2,
+                        Riches: 3,
+                        Willing: 0b,
+                        Inventory: [{id: "minecraft:bread", Count: 3b}],
+                        Offers: {
+                            Recipes: [
+                                {
+                                    buy: {id: "minecraft:rotten_flesh", Count: 36b},
+                                    sell: {id: "minecraft:emerald", Count: 1b},
+                                    uses: 3,
+                                    maxUses: 16,
+                                    rewardExp: 1b
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        id: "minecraft:ocelot",
+                        UUIDMost: 38654705664L,
+                        UUIDLeast: 2L,
+                        Pos: [4.5d, 4.0d, 5.5d],
+                        Rotation: [0.0f, 0.0f],
+                        Motion: [0.0d, 0.0d, 0.0d],
+                        Dimension: 0,
+                        OnGround: 1b,
+                        FallDistance: 0.0f,
+                        Air: 300s,
+                        Fire: -1s,
+                        Invulnerable: 0b,
+                        PortalCooldown: 0,
+                        Health: 10.0f,
+                        AbsorptionAmount: 0.0f,
+                        HurtTime: 0s,
+                        DeathTime: 0s,
+                        HurtByTimestamp: 0,
+                        FallFlying: 0b,
+                        NoAI: 1b,
+                        CanPickUpLoot: 0b,
+                        PersistenceRequired: 1b,
+                        LeftHanded: 0b,
+                        ArmorItems: [{}, {}, {}, {}],
+                        HandItems: [{}, {}],
+                        ArmorDropChances: [0.085f, 0.085f, 0.085f, 0.085f],
+                        HandDropChances: [0.085f, 0.085f],
+                        Age: 0,
+                        ForcedAge: 0,
+                        InLove: 0,
+                        CatType: 1,
+                        Sitting: 1b,
+                        OwnerUUID: "00000001-0000-0002-0000-000300000004"
+                    },
+                    {
+                        id: "minecraft:horse",
+                        UUIDMost: 38654705664L,
+                        UUIDLeast: 3L,
+                        Pos: [2.5d, 4.0d, 10.5d],
+                        Rotation: [0.0f, 0.0f],
+                        Motion: [0.0d, 0.0d, 0.0d],
+                        Dimension: 0,
+                        OnGround: 1b,
+                        FallDistance: 0.0f,
+                        Air: 300s,
+                        Fire: -1s,
+                        Invulnerable: 0b,
+                        PortalCooldown: 0,
+                        Health: 10.0f,
+                        AbsorptionAmount: 0.0f,
+                        HurtTime: 0s,
+                        DeathTime: 0s,
+                        HurtByTimestamp: 0,
+                        FallFlying: 0b,
+                        NoAI: 1b,
+                        CanPickUpLoot: 0b,
+                        PersistenceRequired: 1b,
+                        LeftHanded: 0b,
+                        ArmorItems: [{}, {}, {}, {}],
+                        HandItems: [{}, {}],
+                        ArmorDropChances: [0.085f, 0.085f, 0.085f, 0.085f],
+                        HandDropChances: [0.085f, 0.085f],
+                        Age: 0,
+                        ForcedAge: 0,
+                        InLove: 0,
+                        Variant: 257,
+                        Temper: 4,
+                        Tame: 1b,
+                        EatingHaystack: 0b,
+                        Bred: 0b,
+                        OwnerUUID: "00000001-0000-0002-0000-000300000004",
+                        SaddleItem: {id: "minecraft:saddle", Count: 1b},
+                        ArmorItem: {id: "minecraft:iron_horse_armor", Count: 1b},
+                        Attributes: [{Name: "horse.jumpStrength", Base: 0.7d}]
+                    },
+                    {
+                        id: "minecraft:chest_minecart",
+                        UUIDMost: 38654705664L,
+                        UUIDLeast: 6L,
+                        Pos: [7.5d, 4.0d, 11.5d],
+                        Rotation: [0.0f, 0.0f],
+                        Motion: [0.0d, 0.0d, 0.0d],
+                        Dimension: 0,
+                        OnGround: 1b,
+                        FallDistance: 0.0f,
+                        Air: 300s,
+                        Fire: -1s,
+                        Invulnerable: 0b,
+                        PortalCooldown: 0,
+                        CustomDisplayTile: 1b,
+                        DisplayState: {
+                            Name: "minecraft:stone_slab",
+                            Properties: {type: "top", waterlogged: "false"}
+                        },
+                        DisplayOffset: 6,
+                        Items: [{Slot: 3b, id: "minecraft:music_disc_wait", Count: 1b}]
+                    },
+                    {
+                        id: "minecraft:item_frame",
+                        UUIDMost: 38654705664L,
+                        UUIDLeast: 7L,
+                        Pos: [14.5d, 5.5d, 7.5d],
+                        Rotation: [0.0f, 0.0f],
+                        Motion: [0.0d, 0.0d, 0.0d],
+                        Dimension: 0,
+                        OnGround: 1b,
+                        FallDistance: 0.0f,
+                        Air: 300s,
+                        Fire: -1s,
+                        Invulnerable: 0b,
+                        PortalCooldown: 0,
+                        TileX: 14,
+                        TileY: 5,
+                        TileZ: 7,
+                        Facing: 5b,
+                        ItemRotation: 2b,
+                        ItemDropChance: 1.0f,
+                        Invisible: 0b,
+                        Fixed: 1b,
+                        Item: {id: "minecraft:filled_map", Count: 1b, tag: {map: 0}}
+                    },
+                    {
+                        id: "minecraft:painting",
+                        UUIDMost: 38654705664L,
+                        UUIDLeast: 9L,
+                        Pos: [6.5d, 5.5d, 14.96875d],
+                        Rotation: [0.0f, 0.0f],
+                        Motion: [0.0d, 0.0d, 0.0d],
+                        Dimension: 0,
+                        OnGround: 1b,
+                        FallDistance: 0.0f,
+                        Air: 300s,
+                        Fire: -1s,
+                        Invulnerable: 0b,
+                        PortalCooldown: 0,
+                        TileX: 6,
+                        TileY: 5,
+                        TileZ: 14,
+                        Facing: 2b,
+                        Motive: "minecraft:donkey_kong"
+                    },
+                    {
+                        id: "minecraft:armor_stand",
+                        UUIDMost: 38654705664L,
+                        UUIDLeast: 8L,
+                        Pos: [5.5d, 4.0d, 12.5d],
+                        Rotation: [0.0f, 0.0f],
+                        Motion: [0.0d, -0.0784000015258789d, 0.0d],
+                        Dimension: 0,
+                        OnGround: 1b,
+                        FallDistance: 0.0f,
+                        Air: 300s,
+                        Fire: -1s,
+                        Invulnerable: 0b,
+                        PortalCooldown: 0,
+                        Health: 20.0f,
+                        ShowArms: 1b,
+                        Small: 0b,
+                        NoBasePlate: 0b,
+                        Marker: 0b,
+                        Invisible: 0b,
+                        DisabledSlots: 0,
+                        Pose: {Head: [10.0f, 0.0f, 0.0f]},
+                        ArmorItems: [{}, {}, {id: "minecraft:elytra", Count: 1b}, {}],
+                        HandItems: [{}, {}]
+                    }
+                ],
+                TileEntities: [
+                    {
+                        id: "minecraft:chest",
+                        x: 0,
+                        y: 4,
+                        z: 0,
+                        keepPacked: 0b,
+                        Items: [
+                            {Slot: 0b, id: "minecraft:oak_log", Count: 64b},
+                            {
+                                Slot: 1b,
+                                id: "minecraft:shulker_box",
+                                Count: 1b,
+                                tag: {
+                                    BlockEntityTag: {
+                                        id: "minecraft:shulker_box",
+                                        Items: [{Slot: 0b, id: "minecraft:dandelion_yellow", Count: 3b}]
+                                    }
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        id: "minecraft:sign",
+                        x: 2,
+                        y: 4,
+                        z: 0,
+                        keepPacked: 0b,
+                        Text1: "{\"text\":\"a\"}",
+                        Text2: "{\"text\":\"b\",\"color\":\"green\"}",
+                        Text3: "{\"text\":\"\"}",
+                        Text4: "{\"text\":\"\"}"
+                    },
+                    {
+                        id: "minecraft:shulker_box",
+                        x: 4,
+                        y: 4,
+                        z: 0,
+                        keepPacked: 0b,
+                        Items: [{Slot: 7b, id: "minecraft:sign", Count: 2b}],
+                        CustomName: "{\"text\":\"Box\"}"
+                    },
+                    {
+                        id: "minecraft:banner",
+                        x: 6,
+                        y: 4,
+                        z: 0,
+                        keepPacked: 0b,
+                        Patterns: [{Pattern: "cre", Color: 5}],
+                        CustomName: "{\"translate\":\"block.minecraft.illager_banner\"}"
+                    },
+                    {
+                        id: "minecraft:furnace",
+                        x: 10,
+                        y: 4,
+                        z: 0,
+                        keepPacked: 0b,
+                        BurnTime: 0s,
+                        CookTime: 0s,
+                        CookTimeTotal: 200s,
+                        Items: [{Slot: 2b, id: "minecraft:iron_ingot", Count: 5b}],
+                        RecipesUsedSize: 1s,
+                        RecipeLocation0: "minecraft:iron_ingot",
+                        RecipeAmount0: 5
+                    },
+                    {
+                        id: "minecraft:mob_spawner",
+                        x: 12,
+                        y: 4,
+                        z: 0,
+                        keepPacked: 0b,
+                        Delay: 700s,
+                        MinSpawnDelay: 200s,
+                        MaxSpawnDelay: 800s,
+                        SpawnCount: 4s,
+                        MaxNearbyEntities: 6s,
+                        RequiredPlayerRange: 0s,
+                        SpawnRange: 4s,
+                        SpawnData: {id: "minecraft:ocelot"},
+                        SpawnPotentials: [{Weight: 1, Entity: {id: "minecraft:ocelot"}}]
+                    },
+                    {
+                        id: "minecraft:skull",
+                        x: 14,
+                        y: 4,
+                        z: 0,
+                        keepPacked: 0b,
+                        Owner: {Id: "00000001-0000-0002-0000-000300000004", Name: "Host"}
+                    },
+                    {
+                        id: "minecraft:conduit",
+                        x: 4,
+                        y: 4,
+                        z: 14,
+                        keepPacked: 0b,
+                        target_uuid: {M: 9L, L: 9L}
+                    },
+                    {id: "minecraft:bed", x: 13, y: 4, z: 1, keepPacked: 0b}
+                ],
+                TileTicks: [],
+                LiquidTicks: [],
+                PostProcessing: [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []],
+                Structures: {References: {}, Starts: {}},
+                Sections: [
+                    {
+                        Y: 0b,
+                        Palette: [
+                            {Name: "minecraft:bedrock"},
+                            {Name: "minecraft:dirt"},
+                            {Name: "minecraft:grass_block", Properties: {snowy: "false"}},
+                            {
+                                Name: "minecraft:chest",
+                                Properties: {facing: "north", type: "single", waterlogged: "false"}
+                            },
+                            {Name: "minecraft:air"},
+                            {
+                                Name: "minecraft:sign",
+                                Properties: {rotation: "0", waterlogged: "false"}
+                            },
+                            {Name: "minecraft:purple_shulker_box", Properties: {facing: "up"}},
+                            {Name: "minecraft:white_banner", Properties: {rotation: "8"}},
+                            {
+                                Name: "minecraft:note_block",
+                                Properties: {instrument: "harp", note: "4", powered: "false"}
+                            },
+                            {Name: "minecraft:furnace", Properties: {facing: "south", lit: "false"}},
+                            {Name: "minecraft:spawner"},
+                            {Name: "minecraft:player_head", Properties: {rotation: "4"}},
+                            {
+                                Name: "minecraft:red_bed",
+                                Properties: {facing: "north", occupied: "false", part: "foot"}
+                            },
+                            {
+                                Name: "minecraft:stone_slab",
+                                Properties: {type: "double", waterlogged: "false"}
+                            },
+                            {Name: "minecraft:conduit", Properties: {waterlogged: "false"}},
+                            {
+                                Name: "minecraft:oak_leaves",
+                                Properties: {distance: "7", persistent: "true"}
+                            },
+                            {
+                                Name: "minecraft:tripwire_hook",
+                                Properties: {attached: "false", facing: "north", powered: "false"}
+                            },
+                            {
+                                Name: "minecraft:brown_mushroom_block",
+                                Properties: {
+                                    down: "true",
+                                    east: "true",
+                                    north: "true",
+                                    south: "true",
+                                    up: "true",
+                                    west: "true"
+                                }
+                            },
+                            {Name: "minecraft:stone"}
+                        ],
+                        BlockStates: [L; 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, -6763131061726473085, -8925843906633653560, 595056260443292176, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, -3971554179292839408, 1190112520887898147, 2380225042003855426, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402, 4760450083537948804, -8925843906633654008, 595056260442243600, 1190112520884487201, 2380225041768974402]
+                    }
+                ]
+            }
+        },
+        "1 0": {
+            DataVersion: 1631,
+            Level: {
+                xPos: 1,
+                zPos: 0,
+                LastUpdate: 100000L,
+                InhabitedTime: 900L,
+                Status: "liquid_carved",
+                Biomes: [I; 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+                Heightmaps: {},
+                Entities: [],
+                TileEntities: [],
+                TileTicks: [],
+                LiquidTicks: [],
+                PostProcessing: [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []],
+                Structures: {References: {}, Starts: {}},
+                Sections: [
+                    {
+                        Y: 0b,
+                        Palette: [
+                            {Name: "minecraft:bedrock"},
+                            {Name: "minecraft:dirt"},
+                            {Name: "minecraft:grass_block", Properties: {snowy: "false"}},
+                            {Name: "minecraft:air"}
+                        ],
+                        BlockStates: [L; 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323]
+                    }
+                ]
+            }
+        }
+    },
+    "DIM-1/region/r.0.0.mca": {
+        "0 0": {
+            DataVersion: 1631,
+            Level: {
+                xPos: 0,
+                zPos: 0,
+                LastUpdate: 100000L,
+                InhabitedTime: 900L,
+                Status: "postprocessed",
+                Biomes: [I; 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8],
+                Heightmaps: {},
+                Entities: [],
+                TileEntities: [],
+                TileTicks: [],
+                LiquidTicks: [],
+                PostProcessing: [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []],
+                Structures: {References: {}, Starts: {}},
+                Sections: [
+                    {
+                        Y: 0b,
+                        Palette: [{Name: "minecraft:netherrack"}],
+                        BlockStates: [L; 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                    }
+                ]
+            }
+        }
+    }
+}

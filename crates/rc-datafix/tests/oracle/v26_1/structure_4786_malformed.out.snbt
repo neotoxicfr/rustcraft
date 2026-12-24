@@ -1,0 +1,11 @@
+{
+    palettes: [[{Properties: {a: "b"}, Name: "minecraft:sand"}], 5],
+    palette: 5,
+    DataVersion: 4786,
+    entities: [
+        {nbt: {attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"}},
+        {nbt: {id: "mymod:thing"}},
+        {}
+    ],
+    blocks: [{nbt: 5}, {}, {}]
+}

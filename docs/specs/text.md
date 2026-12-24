@@ -109,8 +109,10 @@ Examples: overridden CJK glyph 0..15 → L 16, advance 9; hangul 1..15 → L 15,
   `font/include/space.json`). Its providers are inserted at this point. Missing reference or
   cycle → the font that contains it fails entirely (warning).
 - `ttf`: `file` (prefix `font/`), `size` (11), `oversample` (1), `shift` ([x, y], −512..512,
-  default [0, 0]), `skip` (string or list of strings concatenated). FreeType, TrueType format
-  required. **Unused by the vanilla fonts**; detailed rendering **[not verified]**, not to be
+  default [0, 0]), `skip` (string or list of strings concatenated). TrueType
+  format required: a font with CFF outlines is refused, and the whole font of the pack with it. So
+  is one without Unicode characters: they come from the Unicode table of the file, or from the
+  glyph names if it has neither that nor a symbol table. **Unused by the vanilla fonts**; detailed rendering **[not verified]**, not to be
   implemented until a pack requires it.
 
 ### 2.6 Filters and options
@@ -159,7 +161,9 @@ On the network: an anonymous NBT tag (`chunks.md` format). Decoding:
 Content: if the `type` field is present, it chooses: `text`, `translatable`, `keybind`,
 `score`, `selector`, `nbt`, `object`. Otherwise, detection by field present: `text` (string),
 `translate`, `keybind`, `score`, `selector`, `nbt`, then `object`; first that decodes
-**[not verified: exact order, no effect on a well-formed component]**.
+**[not verified: exact order, no effect on a well-formed component]**. Unknown `type`, or no content
+that decodes (style alone, head with an invalid profile): the whole component is refused, children
+included.
 
 | Content | Fields | Client-side display |
 |---|---|---|
@@ -190,6 +194,11 @@ Depth-first walk: the node's content, then its `extra` children in order. A node
 = each field of the node if defined, otherwise that of the parent (root = empty style).
 The result is a sequence of segments (style, string). An absent font is `minecraft:default`.
 
+Deliberate gap: translations nested in the arguments of others that repeat them double the text at
+each level, and the game hangs or runs out of memory on such a message. Here a component whose
+flattened form would take more than 256 MB (over a million characters in an ordinary font) gives an
+empty text. The font name counts for each character, and a repeated piece counts even when it is empty.
+
 ### 3.4 § codes (legacy)
 
 Always interpreted at render time and in width computations, inside **each segment**:
@@ -209,13 +218,16 @@ Always interpreted at render time and in width computations, inside **each segme
   packs into account. Then `deprecated.json`: `removed` keys deleted; for each `renamed` old →
   new, the old key's value is removed and put under the new one (if the old one
   does not exist, the new one is deleted too).
+- Bytes that are not UTF-8: each invalid sequence becomes U+FFFD, an encoded surrogate (`ED A0 80`)
+  counting as one sequence.
 - On loading, any sequence `%[n$][digits/dots]d` or `…f` is rewritten as `%[n$]s`.
 - Template = translation of the key; if absent: `fallback` if it exists, otherwise **the key itself**.
 - Splitting: `%s` = next argument (sequential counter), `%n$s` = argument n (1-based, does not
   change the counter), `%%` = `%`. Any other `%` (non-`s` format, isolated `%`, trailing `%`),
   or argument index out of bounds → the whole template is displayed as is.
 - Argument: component (displayed with its style inherited from the translation), otherwise number/boolean/string
-  converted to text (`null` → "null"). A purely textual argument component without style is
+  converted to text (`null` → "null"; reals as Java writes them: `2.0`, `1.0E7`, `1.4E-45`, the even
+  digit when two are as close). A purely textual argument component without style is
   reduced to its string. NBT boolean received as a byte → "1"? **[not verified]**
 - The template pieces are text to which the § codes apply.
 
@@ -223,8 +235,9 @@ Always interpreted at render time and in width computations, inside **each segme
 
 These three fields are inherited like the others and survive § codes (colour, `r`).
 
-- `click_event` = `{action, …}`. Actions accepted from a server: `open_url` (`url`, scheme
-  `http`/`https` required), `run_command` and `suggest_command` (`command`, characters allowed in
+- `click_event` = `{action, …}`. Actions accepted from a server: `open_url` (`url`: strict generic
+  URI, RFC 2396 with bracketed IPv6 hosts, scheme `http`/`https`; spaces, `|`, a lone `%`… are
+  refused, a missing host is not: `https:///a` and `http:a` pass, `https://` does not), `run_command` and `suggest_command` (`command`, characters allowed in
   chat), `change_page` (`page` > 0), `copy_to_clipboard` (`value`), `show_dialog` (`dialog`:
   identifier or content), `custom` (`id`, optional NBT `payload`). `open_file` is refused.
 - `hover_event` = `{action, …}`: `show_text` (`value`: component), `show_item` (`id`, `count`,
@@ -319,8 +332,8 @@ all the effects (strikethrough/underline, each shadow then face). No rounding of
 coordinates (the GUI transform does the rest); only the bounding rectangle is rounded
 (`floor` left/top, `ceil` right/bottom) for clipping (scissor).
 
-8-direction outline (glowing text of signs): 8 copies offset by ±`d` in x and y, outline
-colour, without effects **[usage not verified]**.
+8-direction outline (glowing text of signs): 8 copies, column after column, each glyph offset by ±its own
+`d` in x and y (so half a pixel for unihex), outline colour, without effects.
 
 ### 5.1 Bidirectional text and Arabic letters
 
@@ -330,9 +343,20 @@ section); English is not. Component drawn (always, whatever the language):
    "letters" option: each Arabic letter takes its presentation form (isolated, final,
    initial, medial) according to its neighbours, lam + alef become a ligature (the text gets shorter);
 2. Unicode bidirectional algorithm, paragraph direction = first strong letter, otherwise right
-   to left in a bidirectional language, left to right elsewhere;
-3. runs laid out in visual order; a right-to-left run is read backwards, each
-   character replaced by its mirror (`(` ↔ `)`, `[` ↔ `]`…).
+   to left in a bidirectional language, left to right elsewhere. A separator inside the line (U+0085,
+   U+2029, U+001C…) starts another paragraph, with its own direction, but a number met there before
+   any letter follows the direction of the paragraph before (quirk reproduced: `A`, U+0085, `12 / 34`
+   is not turned round in a bidirectional language);
+3. runs laid out in visual order, over the whole line (of two right-to-left paragraphs, the first is
+   on the right); a right-to-left run is read backwards, each
+   character replaced by its mirror (`(` ↔ `)`, `[` ↔ `]`…). Characters the algorithm leaves out
+   (embedding controls, joiners, soft hyphen) are placed with the character that follows them.
+
+Known gaps, only in a line of several paragraphs: a pair of brackets in a paragraph after one of the
+other direction (the game's library resolves it with the direction of the former), and explicit
+direction controls (U+202A–U+202E, U+2066–U+2069) beside a separator (the library may then see the
+whole line as one direction).
+
 Style of an output character = style of the input character of the same UTF-16 rank: after a
 ligature, the following styles are shifted by one rank (quirk reproduced).
 Plain string (not a component): same processing, but only in a bidirectional
@@ -354,11 +378,14 @@ shulker boxes, celestial bodies), sprite looked up in the sources of `atlases/<a
 absent: missing texture; unknown atlas: missing glyph (advance of that glyph). Whole image
 stretched over 8 × 8 (no nine-slice). Head: face (8, 8, 8 × 8) of the profile's skin, then
 hat (40, 8) on top if `hat`; default skin of the identifier (otherwise of the offline
-identifier of the name) while waiting for the profile's skin. Top at `y − 1`, shadow offset by 1, advance 8
+identifier of the name) while waiting for the profile's skin. That skin belongs to the property
+asked for, never to the player of that identifier: a head may carry any identifier and an unsigned
+skin. Top at `y − 1`, shadow offset by 1, advance 8
 (+1 if bold, a single draw).
 Head profile, read and rewritten like the game: bare username (16 UTF-16 units at most, characters
 33 to 126), or compound `name`, `id` (4 integers; a string is refused), `properties` (list
-`{name, value, signature}` or table `{name: [values]}`, 16 at most, rendered as a list), `texture`,
+`{name, value, signature}`, 16 at most, or table `{name: [values]}`, 16 names at most without limit on
+their values, rendered as a list), `texture`,
 `cape`, `elytra` (identifiers), `model` (`wide`, `slim`). Known field invalid: component
 refused; unknown fields removed; name and identifier present: `id` written first.
 Plain text (creative and recipe book search, copy): the object's fallback text.
@@ -367,17 +394,31 @@ Plain text (creative and recipe book search, copy): the object's fallback text.
 
 - Atlas per font: 256×256 pages, added on demand, named after the font. RGBA8 format
   for all vanilla sources (bitmap loaded as RGBA, unihex white RGBA); a monochrome R8
-  page only exists for TTF ("grey" pipeline: texture read `.rrrr`). Free placement
+  page only exists for TTF ("grey" pipelines: texture read `.rrrr`), apart from the coloured pages of
+  the same font. Free placement
   (allocation tree, margin 1 texel); only the UV rule matters: `u0 = (x + 0.01)/256`,
   `u1 = (x − 0.01 + width_texels)/256`, same for v.
 - Sampling: nearest neighbour, no mipmap; in the GUI clamped at the edge.
-- GUI vertices: position, UV, colour (full light ignored); quads; z = 0 ("flat" mode).
+- GUI vertices: position, UV, colour (full light ignored); quads. The glyphs and the objects have z = 0 ("flat"
+  mode), but not the effects (0.01, or 0.04 over a shadow) nor the background (−0.01). That of the background puts it past the
+  far end of the depth, so it is never seen: only the names on the map of the cartography table ask for one.
 - Shader: `colour = texture × vertex_colour × modulator (1,1,1,1)`; **discard if alpha < 0.1**;
   no fog in the GUI.
 - GUI blend: `src·αs + dst·(1−αs)` for colour, `αs + αd·(1−αs)` for alpha; no depth test
   nor write. The glyphs of a GUI layer are drawn after the other elements
   of that layer, in order of addition (no sorting).
-- Text in the world (names, signs): same shader with fog and light; variants
-  "normal" (standard depth, shadow/text z offset by 0.03 and bold +0.001), "see-through"
-  (no depth, no light) and "polygon offset"; details **[not verified]**,
-  outside the HUD.
+- Text in the world (names, signs): same shader with fog and light; variants "normal" (standard depth), "see-through"
+  (no depth, no light, no fog) and "polygon offset" (what is written on something: slope 1, constant 10).
+  - z, in units of the text: shadow 0, text over a shadow 0.03 (0 without), second stroke of a bold glyph +0.001, effects
+    0.01 or 0.04, background −0.01.
+  - Quirk: the outline of a bold glowing sign has these second strokes too. Near the reader the polygon offset is less than
+    0.001 units, and they hide the first strokes of the text, which looks thinner.
+  - Quirk: "see-through" and "grey" together do not blend. What a TTF glyph covers in part keeps its whole colour.
+  - Sorted from the farthest to the nearest: "polygon offset", and "see-through" of the "grey" pages. By the centre of each quad:
+    beside the reader, a shadow may come after its text. That shows only on the soft edges of TTF glyphs; ours keep the
+    order of the text, except through the shaders of a pack.
+  - What "see-through" draws is over the world and does not test the depth: only its order counts. Names and text displays are
+    one list, sorted from the farthest origin to the nearest (at the same distance, in the order they came), then drawn
+    glyph after glyph, without gathering those of a page: the background, the glyphs and the images, the lines, then the next
+    text.
+- The objects of the texts of the world are copied into pages of glyphs, 64 by 64 at most.

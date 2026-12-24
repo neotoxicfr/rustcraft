@@ -12,10 +12,12 @@ use serde_json::Value;
 
 use super::cmds_s9b::nbt_to_json;
 use super::snbt;
+use crate::items::{canonical, effective_canonical, nbt_eq};
 use crate::player::Stack;
 use crate::server::Server;
 
 const COUNT: &str = "minecraft:count";
+const CUSTOM_DATA: &str = "minecraft:custom_data";
 
 #[derive(Debug, Clone, PartialEq)]
 enum Head {
@@ -28,28 +30,18 @@ enum Head {
 enum Test {
     /// `count` alone: always true.
     Always,
-    /// Quantity bounds (`count=`, `count~`).
-    Count(Value),
+    /// Quantity bounds (`count=`, `count~`); `None`: not bounds, never matches, even negated.
+    Count(Option<Value>),
     /// Presence of the effective component.
     Has(String),
-    /// Equality of the effective component.
-    Eq(String, Want),
+    /// Equality of the effective component, both in the game's form (`items::canonical`).
+    Eq(String, Nbt),
     /// Partial predicate (`~`).
     Pred(String, Value),
+    /// `custom_data~`: the NBT as written, types kept (`{a:2s}` is a short, not an int);
+    /// `None`: unreadable text, never matches, even negated.
+    Data(Option<Nbt>),
 }
-
-/// Expected value of an equality: typed components go through their decoder (numbers brought back
-/// to their type, comparison by value); those carrying raw NBT are compared tag by
-/// tag, type included (`{a:1}` ≠ `{a:1b}`, `"stone"` ≠ `"minecraft:stone"`).
-#[derive(Debug, Clone, PartialEq)]
-enum Want {
-    Typed(Value),
-    Raw(Nbt),
-}
-
-/// Components whose value is a free NBT compound.
-const RAW_NBT: [&str; 4] =
-    ["minecraft:custom_data", "minecraft:entity_data", "minecraft:block_entity_data", "minecraft:bucket_entity_data"];
 
 /// NBT compound of a raw component; the text form (quoted SNBT) is read.
 fn raw_compound(n: Nbt) -> Option<Nbt> {
@@ -57,6 +49,29 @@ fn raw_compound(n: Nbt) -> Option<Nbt> {
         Nbt::String(s) => snbt::parse(&s).ok(),
         o => Some(o),
     }
+}
+
+/// A number of any NBT type read as an int, like the game's integer decoding: low 32 bits of a
+/// long, a real cut towards zero (saturated, NaN 0).
+fn as_int(n: &Nbt) -> Option<i32> {
+    Some(match n {
+        Nbt::Byte(v) => i32::from(*v),
+        Nbt::Short(v) => i32::from(*v),
+        Nbt::Int(v) => *v,
+        Nbt::Long(v) => *v as i32,
+        Nbt::Float(v) => *v as i32,
+        Nbt::Double(v) => *v as i32,
+        _ => return None,
+    })
+}
+
+/// Quantity bounds of `count=` / `count~`: a number, or `{min, max}` of numbers, each read as an
+/// int (`1b` is the quantity 1, never a boolean); `None` for anything else (already refused when
+/// the command is parsed).
+fn count_bounds(n: &Nbt) -> Option<Value> {
+    let Nbt::Compound(f) = n else { return as_int(n).map(Value::from) };
+    let bounds = f.iter().filter(|(k, _)| k == "min" || k == "max");
+    bounds.map(|(k, v)| Some((k.clone(), as_int(v)?.into()))).collect::<Option<_>>().map(Value::Object)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,8 +127,16 @@ impl Rd<'_> {
         snbt::parse_at(self.c, &mut self.i).ok()
     }
 
-    fn value(&mut self) -> Value {
-        self.nbt().map(|n| nbt_to_json(&n)).unwrap_or(Value::Null)
+    /// Value of the partial predicate `id` in the form the game reads it: ints for the bounds and
+    /// booleans for the flags, whatever the type written (`damage:0b` is 0, not a boolean).
+    fn partial(&mut self, id: &str) -> Value {
+        let v = self.nbt().unwrap_or(Nbt::Compound(Vec::new()));
+        let short = id.strip_prefix("minecraft:").unwrap_or(id);
+        nbt_to_json(&rc_commands::component_value::predicate(short, &v, None).value.unwrap_or(v))
+    }
+
+    fn count(&mut self) -> Test {
+        Test::Count(self.nbt().and_then(|n| count_bounds(&n)))
     }
 
     fn term(&mut self) -> Term {
@@ -121,17 +144,21 @@ impl Rd<'_> {
         let id = self.id();
         let test = if self.eat('=') {
             if id == COUNT {
-                Test::Count(self.value())
-            } else if RAW_NBT.contains(&id.as_str()) {
-                let v = self.nbt().and_then(raw_compound).unwrap_or(Nbt::Compound(Vec::new()));
-                Test::Eq(id, Want::Raw(v))
+                self.count()
             } else {
-                let v = self.value();
-                Test::Eq(id, Want::Typed(v))
+                let v = self.nbt().unwrap_or(Nbt::Compound(Vec::new()));
+                let v = canonical(&id, &v).unwrap_or(v);
+                Test::Eq(id, v)
             }
         } else if self.eat('~') {
-            let v = self.value();
-            if id == COUNT { Test::Count(v) } else { Test::Pred(id, v) }
+            if id == COUNT {
+                self.count()
+            } else if id == CUSTOM_DATA {
+                Test::Data(self.nbt().and_then(raw_compound))
+            } else {
+                let v = self.partial(&id);
+                Test::Pred(id, v)
+            }
         } else if id == COUNT {
             Test::Always
         } else {
@@ -186,16 +213,16 @@ impl Server {
     fn item_term(&self, t: &Term, s: &Stack) -> bool {
         match &t.test {
             Test::Always => true,
-            Test::Count(v) => crate::progress::pred::ints(Some(v), i64::from(s.count)),
+            Test::Count(None) | Test::Data(None) => t.neg,
+            Test::Count(v) => crate::progress::pred::ints(v.as_ref(), i64::from(s.count)),
             Test::Has(id) => self.p_component(s, id).is_some(),
-            Test::Eq(id, Want::Typed(want)) => {
-                self.p_component(s, id).is_some_and(|have| crate::progress::pred::json_eq_nbt(want, &have))
-            }
-            Test::Eq(id, Want::Raw(want)) => self
-                .p_component(s, id)
-                .and_then(raw_compound)
-                .is_some_and(|have| crate::items::nbt_eq(want, &have)),
+            Test::Eq(id, want) => effective_canonical(s, id).is_some_and(|have| nbt_eq(want, &have)),
             Test::Pred(id, v) => self.p_partial(id, v, s),
+            // A stack without custom data is compared as an empty compound, like the game's.
+            Test::Data(Some(want)) => {
+                let have = self.p_component(s, CUSTOM_DATA).unwrap_or(Nbt::Compound(Vec::new()));
+                super::select::nbt_matches(want, &have)
+            }
         }
     }
 }
@@ -210,9 +237,9 @@ mod tests {
         assert_eq!(p.head, Head::Any);
         assert_eq!(p.all.len(), 3);
         assert_eq!(p.all[0].len(), 2);
-        assert_eq!(p.all[0][0].test, Test::Eq("minecraft:damage".into(), Want::Typed(Value::from(0))));
+        assert_eq!(p.all[0][0].test, Test::Eq("minecraft:damage".into(), Nbt::Int(0)));
         assert!(p.all[0][1].neg);
-        assert_eq!(p.all[0][1].test, Test::Count(Value::from(2)));
+        assert_eq!(p.all[0][1].test, Test::Count(Some(Value::from(2))));
         assert!(matches!(&p.all[1][0].test, Test::Pred(k, _) if k == "minecraft:enchantments"));
         assert_eq!(p.all[2][0].test, Test::Has("minecraft:food".into()));
         // SNBT value with an inner comma: a single test.
@@ -222,5 +249,52 @@ mod tests {
         let p = ItemPred::parse("#minecraft:logs");
         assert_eq!(p.head, Head::Tag("minecraft:logs".into()));
         assert!(p.all.is_empty());
+    }
+
+    fn stack(id: &str, count: i32, components: Vec<(&str, Nbt)>) -> Stack {
+        let c = components.into_iter().map(|(k, v)| (k.to_owned(), v)).collect::<Vec<_>>();
+        Stack { id: id.into(), count, components: (!c.is_empty()).then_some(Nbt::Compound(c)) }
+    }
+
+    /// Like the game: `count` reads its bounds as ints whatever the number's type (`1b` is 1,
+    /// before: a boolean, so no bound at all and `clear @s *[count=1b]` took a stack of 64);
+    /// `custom_data~` keeps the written types (before: `{a:2s}` read back as an int) and compares
+    /// a stack without custom data as an empty compound; an integer component equals exactly
+    /// (before: a relative margin let `repair_cost=1000000` match 1000001).
+    #[test]
+    fn counts_custom_data_and_integers_compared_like_the_game() {
+        let (p, _dir) = crate::tests_g3f13::open("itempred");
+        let test = |pred: &str, s: &Stack| p.s.item_pred_test(&ItemPred::parse(pred), s);
+        let full = stack("minecraft:stick", 64, Vec::new());
+        let one = stack("minecraft:stick", 1, Vec::new());
+        assert!(!test("*[count=1b]", &full), "count=1b took a stack of 64");
+        assert!(test("*[count=1b]", &one));
+        assert!(test("*[count=64s]", &full));
+        assert!(!test("*[count~{min:1b,max:2b}]", &full));
+        assert!(test("*[count~{min:1b,max:2b}]", &one));
+        assert!(test("*[count~{min:1.5}]", &one), "a real bound is cut to an int");
+        for unreadable in ["count=\"1\"", "count~[1]", "count~{min:\"2\"}", "count=[I;1L]", "custom_data~{a:[I;1L]}"] {
+            assert!(!test(&format!("*[{unreadable}]"), &full), "{unreadable} read as no bound");
+            assert!(!test(&format!("*[!{unreadable}]"), &full), "!{unreadable} took everything");
+        }
+        let short = stack(
+            "minecraft:stick",
+            1,
+            vec![("minecraft:custom_data", Nbt::Compound(vec![("a".into(), Nbt::Short(2))]))],
+        );
+        assert!(test("stick[custom_data~{a:2s}]", &short), "the short was read back as an int");
+        assert!(test("stick[custom_data~\"{a:2s}\"]", &short));
+        assert!(!test("stick[custom_data~{a:2}]", &short), "an int is not a short");
+        let flag = stack(
+            "minecraft:stick",
+            1,
+            vec![("minecraft:custom_data", Nbt::Compound(vec![("b".into(), Nbt::Byte(5))]))],
+        );
+        assert!(test("stick[custom_data~{b:5b}]", &flag));
+        assert!(test("stick[custom_data~{}]", &one), "no custom data: an empty compound");
+        assert!(!test("stick[custom_data~{a:2s}]", &one));
+        let cost = stack("minecraft:stick", 1, vec![("minecraft:repair_cost", Nbt::Int(1_000_001))]);
+        assert!(!test("*[repair_cost=1000000]", &cost), "1000000 matched 1000001");
+        assert!(test("*[repair_cost=1000001]", &cost));
     }
 }

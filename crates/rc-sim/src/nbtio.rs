@@ -29,6 +29,13 @@ pub fn parse_root(bytes: &[u8]) -> Result<Nbt, Error> {
     }
 }
 
+/// Of bytes [`parse_root`] refuses: whether the game finds no compound there (cut before its content,
+/// an end mark, another kind of tag read whole), which it takes for a failed read of the disk. A root
+/// damaged further on is worse to it: a failure of the program.
+pub(crate) fn holds_no_root(bytes: &[u8]) -> bool {
+    bytes.len() < 3 || nbt::read_named(&mut Reader::new(bytes)).is_ok()
+}
+
 /// Starting capacity of an encoded root when nothing better is known.
 const DEFAULT_ROOT_CAPACITY: usize = 4096;
 
@@ -160,12 +167,102 @@ fn zlib_libdeflate(bytes: &[u8], level: i32) -> Option<Vec<u8>> {
     })
 }
 
-/// Reads a `.dat` file (gzip in practice).
+/// Reads a `.dat` file (gzip in practice), as far as the end of its root compound (see
+/// [`gunzip_as_far`]).
 pub fn read_dat(path: &Path) -> Result<Nbt, Error> {
-    let raw = std::fs::read(path).map_err(|e| Error::io(path, e))?;
-    let bytes = decompress_auto(&raw).map_err(|e| Error::io(path, e))?;
-    parse_root(&bytes).map_err(|e| Error::Format(format!("{} : {e}", path.display())))
+    read_dat_with(path, parse_root)
 }
+
+/// [`read_dat`] with another reader of the decompressed bytes.
+pub(crate) fn read_dat_with(path: &Path, parse: impl FnOnce(&[u8]) -> Result<Nbt, Error>) -> Result<Nbt, Error> {
+    let raw = std::fs::read(path).map_err(|e| Error::io(path, e))?;
+    let (bytes, damage) = match decompress_auto(&raw) {
+        Ok(bytes) => (bytes, None),
+        Err(e) if raw.starts_with(&[0x1f, 0x8b]) => (gunzip_as_far(&raw).0, Some(e)),
+        Err(e) => return Err(Error::io(path, e)),
+    };
+    parse(&bytes).map_err(|e| match damage {
+        Some(damage) => Error::io(path, damage),
+        None => Error::Format(format!("{} : {e}", path.display())),
+    })
+}
+
+/// What a gzip file gives before what stops its reading, if anything does. The game reads a file in
+/// blocks and stops at the end of the root compound: a wrong checksum, or bytes added after the
+/// file, do it no harm.
+pub(crate) fn gunzip_as_far(bytes: &[u8]) -> (Vec<u8>, Option<std::io::Error>) {
+    // Sizes of the game's blocks: they decide how much is read before damaged data is noticed.
+    let mut gzip = flate2::bufread::GzDecoder::new(std::io::BufReader::with_capacity(512, bytes));
+    let mut block = [0; 8192];
+    let mut raw = Vec::new();
+    loop {
+        match gzip.read(&mut block) {
+            Ok(0) => return (raw, None),
+            Ok(n) => raw.extend_from_slice(&block[..n]),
+            Err(e) => return (raw, Some(e)),
+        }
+    }
+}
+
+/// Brings `root`, a file of `kind` just read, to the current data version. What it answers is never
+/// to be ignored: data left unconverted are not to be read as current ones, nor written over.
+#[must_use]
+pub(crate) fn upgrade(
+    kind: rc_datafix::FileKind,
+    root: &mut Nbt,
+    context: &rc_datafix::Context<'_>,
+) -> rc_datafix::Outcome {
+    let from = rc_datafix::data_version(root, kind);
+    upgrade_from(kind, root, from, context)
+}
+
+/// [`upgrade`] of data whose version was read elsewhere.
+#[must_use]
+pub(crate) fn upgrade_from(
+    kind: rc_datafix::FileKind,
+    root: &mut Nbt,
+    from: i32,
+    context: &rc_datafix::Context<'_>,
+) -> rc_datafix::Outcome {
+    #[cfg(test)]
+    if let Some(outcome) = made_up(root, from, context) {
+        return outcome;
+    }
+    rc_datafix::upgrade_from(kind, root, from, context)
+}
+
+/// [`rc_datafix::upgrade_to`], for the file moves.
+#[must_use]
+pub(crate) fn upgrade_to(kind: rc_datafix::FileKind, root: &mut Nbt, from: i32, to: i32) -> rc_datafix::Outcome {
+    let context = rc_datafix::Context::default();
+    #[cfg(test)]
+    if let Some(outcome) = made_up(root, from, &context) {
+        return outcome;
+    }
+    rc_datafix::upgrade_to(kind, root, from, to, &context)
+}
+
+#[cfg(test)]
+fn made_up(root: &Nbt, from: i32, context: &rc_datafix::Context<'_>) -> Option<rc_datafix::Outcome> {
+    if from == UNCONVERTED {
+        return Some(rc_datafix::Outcome::TooOld(from));
+    }
+    let wanted = root.get(CONVERTS_FOR)?.as_str()?;
+    let (version, reason) = (rc_datafix::CURRENT_VERSION, "made to fail by a test");
+    let failure = rc_datafix::Failure { from, version, step: 0, reason };
+    (context.generator != Some(wanted)).then_some(rc_datafix::Outcome::Failed(failure))
+}
+
+/// Tests: data of this version, which no version of the game wrote, are never converted, as those of
+/// before 1.13 when the tables of the game are not to be had.
+#[cfg(test)]
+pub(crate) const UNCONVERTED: i32 = 7;
+
+/// Tests: data with this field convert only for a generator of the type it holds, and stop the
+/// conversion otherwise: a failure for any kind of data, at any version. Data that fail by
+/// themselves, as in the game, are in `tests_ecarts_am1` and `world_upgrade::tests_ecarts_am5`.
+#[cfg(test)]
+pub(crate) const CONVERTS_FOR: &str = "rustcraft_test_converts_for";
 
 /// Field of a compound, modifiable.
 pub fn get_mut<'a>(v: &'a mut Nbt, key: &str) -> Option<&'a mut Nbt> {
@@ -182,6 +279,14 @@ pub fn set(v: &mut Nbt, key: &str, value: Nbt) {
             Some(slot) => slot.1 = value,
             None => fields.push((key.to_owned(), value)),
         }
+    }
+}
+
+/// A field of a compound that is no longer needed.
+pub(crate) fn take(compound: Nbt, key: &str) -> Option<Nbt> {
+    match compound {
+        Nbt::Compound(fields) => fields.into_iter().find(|(k, _)| k == key).map(|(_, v)| v),
+        _ => None,
     }
 }
 
@@ -206,9 +311,23 @@ pub fn unwrap_hetero(v: &Nbt) -> &Nbt {
     }
 }
 
+/// The first `N` numbers of a list, read like the game: any number type, mixed at will, typed
+/// arrays included; an element that is not a number is skipped. `None` when fewer than `N` remain.
 pub fn f64s<const N: usize>(v: Option<&Nbt>) -> Option<[f64; N]> {
-    let l = list(v);
-    (l.len() == N).then(|| std::array::from_fn(|i| if let Nbt::Double(d) = l[i] { d } else { 0.0 }))
+    fn first<const N: usize>(mut numbers: impl Iterator<Item = f64>) -> Option<[f64; N]> {
+        let mut out = [0.0; N];
+        for slot in &mut out {
+            *slot = numbers.next()?;
+        }
+        Some(out)
+    }
+    match v? {
+        Nbt::List(l) => first(l.iter().filter_map(|e| crate::mobs::mob::f64_of(unwrap_hetero(e)))),
+        Nbt::ByteArray(a) => first(a.iter().map(|&x| f64::from(x as i8))),
+        Nbt::IntArray(a) => first(a.iter().map(|&x| f64::from(x))),
+        Nbt::LongArray(a) => first(a.iter().map(|&x| x as f64)),
+        _ => None,
+    }
 }
 
 /// `Motion` velocity read like the game: a component beyond 10 (in absolute value) is 0.
@@ -216,9 +335,23 @@ pub fn motion(v: Option<&Nbt>) -> Option<[f64; 3]> {
     f64s::<3>(v).map(|m| m.map(|c| if c.abs() > 10.0 { 0.0 } else { c }))
 }
 
+/// `Pos` of an entity read like the game: the origin without it, held inside the world's limits.
+pub fn entity_pos(n: &Nbt) -> [f64; 3] {
+    const LIMIT: [f64; 3] = [3.000_051_2e7, 2.0e7, 3.000_051_2e7];
+    let p = f64s::<3>(n.get("Pos")).unwrap_or_default();
+    std::array::from_fn(|i| p[i].clamp(-LIMIT[i], LIMIT[i]))
+}
+
+/// `Rotation` of an entity (yaw, pitch) read like the game: 0 without it, the yaw within one
+/// turn, the pitch between straight up and straight down.
+pub fn entity_rot(n: &Nbt) -> [f32; 2] {
+    let [yaw, pitch] = f32s::<2>(n.get("Rotation")).unwrap_or_default();
+    [yaw % 360.0, (pitch % 360.0).clamp(-90.0, 90.0)]
+}
+
+/// [`f64s`] for the lists of floats (`Rotation`).
 pub fn f32s<const N: usize>(v: Option<&Nbt>) -> Option<[f32; N]> {
-    let l = list(v);
-    (l.len() == N).then(|| std::array::from_fn(|i| if let Nbt::Float(d) = l[i] { d } else { 0.0 }))
+    f64s::<N>(v).map(|a| a.map(|x| x as f32))
 }
 
 pub fn int(v: &Nbt, key: &str) -> Option<i64> {

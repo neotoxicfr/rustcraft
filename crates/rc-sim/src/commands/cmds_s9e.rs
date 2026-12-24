@@ -4,7 +4,7 @@
 
 use hashbrown::HashMap;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use rc_client::Event;
@@ -41,44 +41,95 @@ impl std::fmt::Debug for Services {
 }
 
 /// Resolved profiles kept 10 minutes after their last use, 256 at most per kind (failures
-/// included), like the game's resolver: by identifier, and by name as typed.
+/// included), like the game's resolver: by identifier, and by name as typed. Like the game's
+/// cache, a key is looked up once at a time: the other lookups of that key wait for its answer, so
+/// a late failure never replaces what another lookup found.
 #[derive(Debug, Default)]
 struct Cache {
-    by_id: HashMap<u128, (Instant, Option<ProfileResult>)>,
-    by_name: HashMap<String, (Instant, Option<ProfileResult>)>,
+    by_id: Entries<u128>,
+    by_name: Entries<String>,
+    /// Lookups waiting for the answer of another one (tests).
+    #[cfg(test)]
+    waiting: usize,
+}
+
+/// A cached key: its answer with the time of its last use, or a lookup in progress.
+#[derive(Debug)]
+enum Entry {
+    Known(Instant, Option<ProfileResult>),
+    Loading,
+}
+
+/// The cache the workers share, and the signal of a finished lookup.
+#[derive(Debug, Default)]
+struct Shared {
+    cache: Mutex<Cache>,
+    answered: Condvar,
 }
 
 const CACHE_TTL: Duration = Duration::from_secs(600);
 const CACHE_MAX: usize = 256;
 
-type Entries<K> = HashMap<K, (Instant, Option<ProfileResult>)>;
+type Entries<K> = HashMap<K, Entry>;
 
 /// Cached entry of `key` in the map `pick` selects, loaded on a miss. The lock is released
-/// during the load (network access), so the workers do not wait on each other.
+/// during the load (network access), so the workers do not wait on each other, except for the
+/// answer of the key one of them is looking up.
 fn cached<K: std::hash::Hash + Eq + Clone>(
-    cache: &Mutex<Cache>,
+    shared: &Shared,
     pick: fn(&mut Cache) -> &mut Entries<K>,
     key: &K,
     load: impl FnOnce() -> Option<ProfileResult>,
 ) -> Option<ProfileResult> {
-    let lock = || cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let now = Instant::now();
-    if let Some((at, v)) = pick(&mut lock()).get_mut(key)
-        && now.duration_since(*at) < CACHE_TTL
-    {
-        *at = now;
-        return v.clone();
+    let lock = || shared.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut c = lock();
+    loop {
+        let now = Instant::now();
+        match pick(&mut c).get_mut(key) {
+            Some(Entry::Known(at, v)) if now.duration_since(*at) < CACHE_TTL => {
+                *at = now;
+                return v.clone();
+            }
+            Some(Entry::Loading) => {
+                #[cfg(test)]
+                {
+                    c.waiting += 1;
+                }
+                c = shared.answered.wait(c).unwrap_or_else(std::sync::PoisonError::into_inner);
+                #[cfg(test)]
+                {
+                    c.waiting -= 1;
+                }
+            }
+            _ => break,
+        }
     }
-    let v = load();
+    pick(&mut c).insert(key.clone(), Entry::Loading);
+    drop(c);
+    // The mark is withdrawn even if the load panics: the waiting lookups then ask again.
+    let v = std::panic::catch_unwind(std::panic::AssertUnwindSafe(load));
     let mut c = lock();
     let map = pick(&mut c);
-    map.insert(key.clone(), (now, v.clone()));
-    if map.len() > CACHE_MAX
-        && let Some(old) = map.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone())
-    {
-        map.remove(&old);
+    match &v {
+        Ok(v) => {
+            map.insert(key.clone(), Entry::Known(Instant::now(), v.clone()));
+            if map.len() > CACHE_MAX
+                && let Some(old) = map
+                    .iter()
+                    .filter_map(|(k, e)| if let Entry::Known(at, _) = e { Some((k, *at)) } else { None })
+                    .min_by_key(|(_, at)| *at)
+                    .map(|(k, _)| k.clone())
+            {
+                map.remove(&old);
+            }
+        }
+        Err(_) => {
+            map.remove(key);
+        }
     }
-    v
+    drop(c);
+    shared.answered.notify_all();
+    v.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 /// Lookup asked by `/fetchprofile name|id`.
@@ -101,7 +152,7 @@ struct Pending {
 #[derive(Debug, Default)]
 pub struct Profiles {
     pub services: Services,
-    cache: Arc<Mutex<Cache>>,
+    cache: Arc<Shared>,
     /// The game folder's name cache (`usercache.json`), read on first use.
     users: Option<Arc<Mutex<crate::usercache::UserCache>>>,
     pending: Vec<Pending>,
@@ -133,24 +184,28 @@ type Users = Arc<Mutex<crate::usercache::UserCache>>;
 /// Lookup on a worker thread: by identifier; by name, the name's identifier from the game
 /// folder's name cache, otherwise from the profile service (lowercased; an unknown name gets its
 /// offline identifier), recorded in the name cache, then by identifier.
-fn resolve(services: Services, cache: &Mutex<Cache>, users: &Users, ask: &Ask) -> Option<ProfileResult> {
+fn resolve(services: Services, cache: &Shared, users: &Users, ask: &Ask) -> Option<ProfileResult> {
     let by_id = |id: u128| cached(cache, |c| &mut c.by_id, &id, || (services.profile)(id));
-    let lock = || users.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     match ask {
         Ask::Id(id) => by_id(*id),
         Ask::Name(name) if !valid_player_name(name) => None,
-        Ask::Name(name) => cached(cache, |c| &mut c.by_name, name, || {
-            let lower = name.to_ascii_lowercase();
-            let known = lock().id_of(&lower);
-            let id = known.unwrap_or_else(|| {
-                // Network access with the name cache released.
-                let (id, found) = (services.id_by_name)(&lower).unwrap_or_else(|| (rc_client::offline_uuid(&lower), lower.clone()));
-                lock().add(id, &found);
-                id
-            });
-            by_id(id)
-        }),
+        Ask::Name(name) => cached(cache, |c| &mut c.by_name, name, || by_id(id_of_name(services, users, name))),
     }
+}
+
+/// The identifier of a name: from the name cache, otherwise from the profile service, that of a
+/// player without an account for a name it does not know or that no account can have.
+fn id_of_name(services: Services, users: &Users, name: &str) -> u128 {
+    let lock = || users.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let lower = name.to_lowercase();
+    let known = lock().id_of(&lower);
+    known.unwrap_or_else(|| {
+        // Network access with the name cache released.
+        let found = valid_player_name(&lower).then(|| (services.id_by_name)(&lower)).flatten();
+        let (id, found) = found.unwrap_or_else(|| (rc_client::offline_uuid(&lower), lower.clone()));
+        lock().add(id, &found);
+        id
+    })
 }
 
 /// Lookup handed to the workers: services to use, name cache, request, where to answer.
@@ -159,7 +214,7 @@ type Job = (Services, Users, Ask, Sender<Option<ProfileResult>>);
 /// Workers serving the lookups (the game reuses idle threads of an I/O pool), one per
 /// logical core: started with the first lookup, they share one queue and stop when the queue
 /// is dropped.
-fn start_workers(cache: &Arc<Mutex<Cache>>) -> Option<Sender<Job>> {
+fn start_workers(cache: &Arc<Shared>) -> Option<Sender<Job>> {
     let (tx, rx) = channel::<Job>();
     let rx = Arc::new(Mutex::new(rx));
     let mut started = false;
@@ -178,6 +233,27 @@ fn start_workers(cache: &Arc<Mutex<Cache>>) -> Option<Sender<Job>> {
             .is_ok();
     }
     started.then_some(tx)
+}
+
+impl Profiles {
+    /// Hands `job` to the workers, started when there are none, and started again once when the
+    /// queue lost them all; `false` if no worker can start.
+    fn enqueue(&mut self, mut job: Job) -> bool {
+        for _ in 0..2 {
+            if self.jobs.is_none() {
+                self.jobs = start_workers(&self.cache);
+            }
+            let Some(queue) = &self.jobs else { return false };
+            match queue.send(job) {
+                Ok(()) => return true,
+                Err(std::sync::mpsc::SendError(back)) => {
+                    job = back;
+                    self.jobs = None;
+                }
+            }
+        }
+        false
+    }
 }
 
 /// Stored form of a resolved profile: identifier (4 integers), name, properties if any.
@@ -261,6 +337,39 @@ impl Server {
         };
         self.ok(s, msg);
         Ok(result)
+    }
+
+    /// Profile of a player or a mannequin told to `s`; false for another entity.
+    pub(crate) fn report_entity_profile(&mut self, s: &Src, e: E) -> bool {
+        let profile = match e {
+            E::Player | E::OtherPlayer(_) => {
+                let id = self.ent_uuid(e);
+                let props = self.profile_properties(id);
+                let r = ProfileResult {
+                    id,
+                    name: self.ent_score_name(e),
+                    properties: props,
+                    forced_name_change: false,
+                    banned_skin: false,
+                };
+                profile_nbt(&r)
+            }
+            E::Other(_) if self.ent_type(e) == "minecraft:mannequin" => {
+                // Stored profile as the game re-encodes it: a bare name becomes `{name}`,
+                // an unreadable or absent one the empty profile.
+                match self.ent_nbt(e).get("profile") {
+                    Some(Nbt::String(n)) if valid_player_name(n) => {
+                        Nbt::Compound(vec![("name".to_owned(), Nbt::String(n.clone()))])
+                    }
+                    Some(c @ Nbt::Compound(_)) => rc_text::canonical_profile(c).unwrap_or(Nbt::Compound(Vec::new())),
+                    _ => Nbt::Compound(Vec::new()),
+                }
+            }
+            _ => return false,
+        };
+        let who = self.ent_display(e);
+        self.report_profile(s, "commands.fetchprofile.entity.success", who, profile);
+        true
     }
 
     // ---- posteffect -------------------------------------------------------------------------
@@ -360,36 +469,9 @@ impl Server {
             }
             _ => {
                 let e = self.arg_entity(s, &p.arg(seg, "entity").unwrap_or_default(), false)?;
-                let profile = match e {
-                    E::Player | E::OtherPlayer(_) => {
-                        let id = self.ent_uuid(e);
-                        let props = self.profile_properties(id);
-                        let r = ProfileResult {
-                            id,
-                            name: self.ent_score_name(e),
-                            properties: props,
-                            forced_name_change: false,
-                            banned_skin: false,
-                        };
-                        profile_nbt(&r)
-                    }
-                    E::Other(_) if self.ent_type(e) == "minecraft:mannequin" => {
-                        // Stored profile as the game re-encodes it: a bare name becomes `{name}`,
-                        // an unreadable or absent one the empty profile.
-                        match self.ent_nbt(e).get("profile") {
-                            Some(Nbt::String(n)) if valid_player_name(n) => {
-                                Nbt::Compound(vec![("name".to_owned(), Nbt::String(n.clone()))])
-                            }
-                            Some(c @ Nbt::Compound(_)) => {
-                                rc_text::canonical_profile(c).unwrap_or(Nbt::Compound(Vec::new()))
-                            }
-                            _ => Nbt::Compound(Vec::new()),
-                        }
-                    }
-                    _ => return Err(Fail(tr!("commands.fetchprofile.no_profile", self.ent_display(e)))),
-                };
-                let who = self.ent_display(e);
-                self.report_profile(s, "commands.fetchprofile.entity.success", who, profile);
+                if !self.report_entity_profile(s, e) {
+                    return Err(Fail(tr!("commands.fetchprofile.no_profile", self.ent_display(e))));
+                }
                 return Ok(1);
             }
         };
@@ -397,13 +479,11 @@ impl Server {
         kept.command_ended();
         let users = self.user_cache();
         let pr = &mut self.cmd.s9.profiles;
-        if pr.jobs.is_none() {
-            pr.jobs = start_workers(&pr.cache);
-        }
         let (tx, rx) = channel();
-        if pr.jobs.as_ref().is_some_and(|q| q.send((pr.services, users, ask.clone(), tx)).is_ok()) {
-            pr.pending.push(Pending { src: kept, ask, rx });
+        if !pr.enqueue((pr.services, users, ask.clone(), tx)) {
+            return Err(Fail(tr!("command.failed")));
         }
+        pr.pending.push(Pending { src: kept, ask, rx });
         Ok(1)
     }
 
@@ -422,6 +502,21 @@ impl Server {
         let u = Arc::new(Mutex::new(crate::usercache::UserCache::load(path)));
         self.cmd.s9.profiles.users = Some(u.clone());
         u
+    }
+
+    /// The owner of an animal tamed before 1.8, which knew it by name. Like the game, the first animal
+    /// of an owner that is not in the name cache waits for the profile service. A text longer than a
+    /// name is an identifier.
+    pub(crate) fn owner_of_name(&mut self, name: &str) -> Option<u128> {
+        if name.is_empty() || name.encode_utf16().count() > 16 {
+            return name.contains('-').then(|| rc_client::status::parse_uuid(name)).flatten();
+        }
+        // The host may not be in the name cache yet.
+        if name.eq_ignore_ascii_case(&self.name) {
+            return Some(self.uuid);
+        }
+        let users = self.user_cache();
+        Some(id_of_name(self.cmd.s9.profiles.services, &users, name))
     }
 
     /// Joining player recorded in the name cache; the name it carried there if it differs (any
@@ -498,5 +593,89 @@ impl Server {
             button("commands.fetchprofile.copy_text", vec![text::A::C(head)], "copy_to_clipboard", encoded_head),
         ];
         self.ok(s, tr!(key, arg, text::list_sep(buttons, lit(" "))));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GUARD: Duration = Duration::from_secs(120);
+
+    fn known(id: u128) -> Option<ProfileResult> {
+        (id == 0x1234).then(|| ProfileResult {
+            id,
+            name: "Known".into(),
+            properties: Vec::new(),
+            forced_name_change: false,
+            banned_skin: false,
+        })
+    }
+
+    /// Two lookups of one key at the same time share one answer, like the game's cache: the second
+    /// waits for the first instead of asking the service again, so a late failure of the first
+    /// cannot replace what the second found. Before: both asked, the last one to finish was kept.
+    #[test]
+    fn lookups_of_one_key_share_one_answer() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        fn by_id(c: &mut Cache) -> &mut Entries<u128> {
+            &mut c.by_id
+        }
+        let shared = Arc::new(Shared::default());
+        let (started, first_started) = channel();
+        let (go, first_go) = channel::<()>();
+        let first = {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                cached(&shared, by_id, &0x1234, move || {
+                    let _ = started.send(());
+                    let _ = first_go.recv_timeout(GUARD);
+                    None
+                })
+            })
+        };
+        first_started.recv_timeout(GUARD).expect("first lookup started");
+        let asked_again = Arc::new(AtomicBool::new(false));
+        let second = {
+            let (shared, asked_again) = (shared.clone(), asked_again.clone());
+            std::thread::spawn(move || {
+                cached(&shared, by_id, &0x1234, move || {
+                    asked_again.store(true, SeqCst);
+                    known(0x1234)
+                })
+            })
+        };
+        // The second lookup waits for the first one (before: it asked the service itself).
+        let t = Instant::now();
+        while !asked_again.load(SeqCst) && shared.cache.lock().unwrap().waiting == 0 {
+            assert!(t.elapsed() < GUARD, "anti-hang guard: second lookup stuck for 120 s");
+            std::thread::yield_now();
+        }
+        let _ = go.send(());
+        let first = first.join().expect("first lookup").map(|p| p.id);
+        let second = second.join().expect("second lookup").map(|p| p.id);
+        assert!(!asked_again.load(SeqCst), "the service was asked twice for one key");
+        assert_eq!((first, second), (None, None), "one answer for both");
+        assert_eq!(cached(&shared, by_id, &0x1234, || known(0x1234)).map(|p| p.id), None, "that answer kept");
+    }
+
+    /// A lookup whose queue lost its workers starts them again and is answered. Before: the command
+    /// succeeded with nothing queued (no answer ever came) and kept the dead queue for good.
+    #[test]
+    fn a_lookup_restarts_workers_that_are_gone() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("fetchprofile-dead-queue");
+        p.s.cmd.s9.profiles.services = Services { id_by_name: |_| None, profile: known };
+        let (dead, gone) = channel();
+        drop(gone);
+        p.s.cmd.s9.profiles.jobs = Some(dead);
+        let src = p.s.server_source();
+        assert_eq!(p.s.perform(src, "fetchprofile id 00000000-0000-0000-0000-000000001234"), (true, 1));
+        assert_eq!(p.s.fetchprofile_waiting(), 1, "lookup queued");
+        let t = Instant::now();
+        while p.s.fetchprofile_waiting() > 0 {
+            assert!(t.elapsed() < GUARD, "anti-hang guard: no answer in 120 s");
+            p.s.fetchprofile_poll();
+            std::thread::yield_now();
+        }
     }
 }

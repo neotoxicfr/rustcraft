@@ -8,6 +8,12 @@
 use super::frame::WorldSky;
 use super::regions::RegionGpu;
 use super::{Batch, DrawArgs, DrawIndexedArgs, INDEXED_FACES, Renderer, TRANS_KEY};
+use crate::crack::Cracking;
+use crate::entity_render::Half;
+use crate::oit::Stage;
+use crate::pack_shaders::draws::Layer;
+use crate::pack_shaders::pipelines::{Family, PackShaders};
+use crate::pack_shaders::terrain::Part;
 
 /// Indexed commands equivalent to the instanced commands `args` (block faces, 6 vertices
 /// per instance): same faces in the same order, an instance whose attribute (identity buffer,
@@ -315,30 +321,98 @@ impl Renderer {
         oit_on: bool,
         sky_before_features: Option<WorldSky>,
     ) -> bool {
-        self.encode_into(pass, TerrainLoop::WorldPass { improved_transparency: oit_on }, None, sky_before_features)
+        if !self.draw_pack_terrain(Part::Solid, pass) {
+            let which = TerrainLoop::WorldPass { improved_transparency: oit_on };
+            return self.encode_into(pass, which, None, sky_before_features);
+        }
+        self.draw_pack_terrain(Part::Cutout, pass);
+        if oit_on {
+            return false;
+        }
+        if let Some(sky) = sky_before_features {
+            self.draw_sky(pass, sky);
+        }
+        self.draw_opaque_features(pass);
+        self.draw_pack_terrain(Part::Translucent, pass);
+        true
+    }
+
+    /// Draws a part of the terrain with the shaders of the packs; `false`, and nothing done, if they do not draw it.
+    /// Leaves the camera of the world in group 0.
+    fn draw_pack_terrain(&self, part: Part, pass: &mut wgpu::RenderPass<'_>) -> bool {
+        let Some(PackShaders { terrain: Some(terrain), draws, .. }) = &self.pack_shaders else { return false };
+        terrain.draw(draws, part, self.indirect_ok, pass);
+        pass.set_bind_group(0, &self.bind, &[]);
+        true
     }
 
     /// Classic rendering: what follows the opaque and cutout terrain, before the translucent one
     /// (cracks of the opaque blocks, entities, leashes, labels, texts, effects, the block outline,
-    /// opaque particles, debug traces). Group 0 holds the world camera before and after.
+    /// opaque particles, debug traces, cracks of what blends). Group 0 holds the world camera before and after.
     pub(super) fn draw_opaque_features(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.cracks.draw(pass, false);
-        if let Some(e) = &self.entities {
-            e.draw(pass);
-            pass.set_bind_group(0, &self.bind, &[]);
-            self.leash.draw(pass);
-            self.tags.draw_normal(pass);
-            self.block_text.draw(pass);
-            self.text_displays.draw_offset(pass);
-            self.block_fx.draw(pass);
+        if !self.pack_draws(Family::Cracks, Layer::Solid, pass) {
+            self.cracks.draw(pass, Cracking::Blocks);
         }
-        self.outline.draw(pass, false);
+        if let Some(e) = &self.entities {
+            self.draw_entities(e, (0, Half::Solid), &self.bind, pass);
+            pass.set_bind_group(0, &self.bind, &[]);
+            // Over the models and the patterns of the banners, under what blends.
+            if !self.pack_draws(Family::Cracks, Layer::OnModels, pass) {
+                self.cracks.draw(pass, Cracking::Models);
+            }
+            self.draw_entities(e, (0, Half::Blended), &self.bind, pass);
+            pass.set_bind_group(0, &self.bind, &[]);
+            if !self.pack_draws(Family::Leash, Layer::Solid, pass) {
+                self.leash.draw(pass);
+            }
+            if !self.pack_draws(Family::WorldText, Layer::Solid, pass) {
+                self.tags.draw_normal(pass);
+                self.block_text.draw(pass);
+                self.text_displays.draw_offset(pass);
+            }
+            self.pack_draws(Family::Lightning, Layer::Solid, pass);
+            if !self.pack_draws(Family::Portals, Layer::Solid, pass) {
+                self.block_fx.draw_portals(pass);
+            }
+            if !self.pack_draws(Family::Beams, Layer::Solid, pass) {
+                self.block_fx.draw_beams(pass, false);
+            }
+        }
+        if !self.pack_draws(Family::Lines, Layer::Solid, pass) {
+            self.outline.draw(pass, false);
+        }
         // Opaque particles with the entities (`particles.md` § 2.5).
         pass.set_bind_group(0, &self.bind, &[]);
-        self.particles.draw_opaque(pass);
+        if !self.pack_draws(Family::Particles, Layer::Solid, pass) {
+            self.particles.draw_opaque(pass);
+        }
         // Debug (F3+B, F3+G, F3+F6 tracers): with the outlines, before the translucent
         // terrain (the water in front tints the lines).
-        self.debug_lines.draw(pass, crate::debug_render::Layer::Depth);
+        self.debug_lines.draw_in_the_world(pass, &|family, layer, pass| self.pack_draws(family, layer, pass));
+        // Last: the ice or the glass, and the water in front, go over their cracks.
+        if !self.pack_draws(Family::Cracks, Layer::Translucent, pass) {
+            self.cracks.draw(pass, Cracking::Blended);
+        }
+    }
+
+    /// Entities of a part of the frame: 0 the world, by halves, 1 the hand, 2 the totem, 3 the interface. Group 0
+    /// holds `camera`, the one of this part.
+    pub(super) fn draw_entities(
+        &self,
+        e: &crate::entity_render::EntityRenderer,
+        (part, half): (usize, Half),
+        camera: &wgpu::BindGroup,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) {
+        match (&self.pack_shaders, part) {
+            (Some(packs), _) if [Family::Entities, Family::Items].iter().any(|f| packs.family(*f).is_some()) => {
+                e.draw_with_packs(packs, (part, half), camera, pass)
+            }
+            (_, 0) => e.draw(pass, half),
+            (_, 1) => e.draw_hand(pass),
+            (_, 2) => e.draw_totem(pass),
+            _ => e.draw_gui(pass),
+        }
     }
 
     /// Improved transparency, solids pass: what follows the opaque and cutout terrain
@@ -346,25 +420,54 @@ impl Renderer {
     pub(super) fn draw_solid_features(&self, pass: &mut wgpu::RenderPass<'_>) {
         // Cracks of the opaque blocks: stay in the solids pass (classic blend).
         pass.set_bind_group(0, &self.bind, &[]);
-        self.cracks.draw(pass, false);
-        if let Some(e) = &self.entities {
-            e.draw_solid(pass);
-            pass.set_bind_group(0, &self.bind, &[]);
-            self.leash.draw(pass);
-            self.tags.draw_solid(pass);
-            // Sign text: always opaque and without background, therefore solid in the game.
-            self.block_text.draw(pass);
-            self.text_displays.draw_solid(pass);
-            self.block_fx.draw_solid(pass);
+        if !self.pack_draws(Family::Cracks, Layer::Solid, pass) {
+            self.cracks.draw(pass, Cracking::Blocks);
         }
-        self.outline.draw_solid(pass);
+        if let Some(e) = &self.entities {
+            self.pack_draws(Family::Entities, Layer::Solid, pass);
+            self.pack_draws(Family::Items, Layer::Solid, pass);
+            // What they leave us.
+            e.draw_solid(pass);
+            if !self.pack_draws(Family::Cracks, Layer::OnModels, pass) {
+                self.cracks.draw(pass, Cracking::Models);
+            }
+            pass.set_bind_group(0, &self.bind, &[]);
+            if !self.pack_draws(Family::Leash, Layer::Solid, pass) {
+                self.leash.draw(pass);
+            }
+            if !self.pack_draws(Family::WorldText, Layer::Solid, pass) {
+                self.tags.draw_solid(pass);
+                // Sign text: always opaque and without background, therefore solid in the game.
+                self.block_text.draw(pass);
+                self.text_displays.draw_solid(pass);
+            }
+            if !self.pack_draws(Family::Portals, Layer::Solid, pass) {
+                self.block_fx.draw_portals(pass);
+            }
+            if !self.pack_draws(Family::Beams, Layer::Solid, pass) {
+                self.block_fx.draw_beams(pass, true);
+            }
+        }
+        if !self.pack_draws(Family::Lines, Layer::Solid, pass) {
+            self.outline.draw_solid(pass);
+        }
         pass.set_bind_group(0, &self.bind, &[]);
-        self.particles.draw_opaque(pass);
-        self.debug_lines.draw_solid(pass);
+        if !self.pack_draws(Family::Particles, Layer::Solid, pass) {
+            self.particles.draw_opaque(pass);
+        }
+        self.debug_lines.draw_solid(pass, &|family, layer, pass| self.pack_draws(family, layer, pass));
     }
 
     /// Translucent commands of the terrain (layer 2) with the pipelines of stage `f`.
-    pub(super) fn draw_translucent_terrain(&self, pass: &mut wgpu::RenderPass<'_>, f: crate::oit::Frame<'_>) {
+    pub(super) fn draw_translucent_terrain(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stage: Stage,
+        f: crate::oit::Frame<'_>,
+    ) {
+        if self.draw_pack_terrain(Part::Stage(stage), pass) {
+            return;
+        }
         let Some(sets) = &self.terrain_oit else { return };
         self.encode_into(pass, TerrainLoop::TranslucentStage, Some((f, sets)), None);
     }

@@ -122,6 +122,22 @@ pub(crate) fn lever_dust_position(p: [i32; 3], facing: Option<&str>, face: Optio
     std::array::from_fn(|i| f64::from(p[i]) + 0.5 + 0.1 * f64::from(back[i]) + 0.2 * f64::from(support[i]))
 }
 
+/// Wicks of a candle, by its number of candles, or the one of a candle cake (sixteenths of a block).
+pub(crate) fn wicks(data: &rc_data::VersionData, state: u32) -> &'static [[f64; 3]] {
+    const ONE: &[[f64; 3]] = &[[8.0, 8.0, 8.0]];
+    const TWO: &[[f64; 3]] = &[[6.0, 7.0, 8.0], [10.0, 8.0, 7.0]];
+    const THREE: &[[f64; 3]] = &[[8.0, 5.0, 10.0], [6.0, 7.0, 8.0], [9.0, 8.0, 7.0]];
+    const FOUR: &[[f64; 3]] = &[[7.0, 5.0, 9.0], [10.0, 7.0, 9.0], [6.0, 7.0, 6.0], [9.0, 8.0, 6.0]];
+    const CAKE: &[[f64; 3]] = &[[8.0, 16.0, 8.0]];
+    match data.state_properties(state).find(|(k, _)| *k == "candles").map(|(_, v)| v) {
+        Some("1") => ONE,
+        Some("2") => TWO,
+        Some("3") => THREE,
+        Some(_) => FOUR,
+        None => CAKE,
+    }
+}
+
 /// Red redstone dust of a lever, still, at `at`.
 pub(crate) fn spawn_lever_dust(ps: &mut Particles, at: [f64; 3], scale: f32) {
     ps.spawn(K::Dust, &Options::dust(REDSTONE, scale), at, [0.0; 3]);
@@ -341,15 +357,21 @@ fn default_tags(name: &str) -> u16 {
     t
 }
 
-/// Ambient particles of the biome (environment attribute of the base game's biomes).
-fn biome_ambient(name: &str) -> &'static [(K, f32)] {
-    match name.strip_prefix("minecraft:").unwrap_or(name) {
-        "soul_sand_valley" => &[(K::Ash, 0.00625)],
-        "basalt_deltas" => &[(K::WhiteAsh, 0.118_093_334)],
-        "crimson_forest" => &[(K::CrimsonSpore, 0.025)],
-        "warped_forest" => &[(K::WarpedSpore, 0.01428)],
-        _ => &[],
-    }
+/// Ambient particle: its kind, its options and its probability.
+type Ambient = (K, Options, f32);
+
+/// Ambient particles of a biome in a dimension: the biome's list replaces the dimension's, or is
+/// added to it. A particle this client does not draw is left out.
+fn ambient_list(
+    dimension: Option<&rc_data::AirParticles>,
+    biome: Option<&rc_data::AirParticles>,
+) -> Vec<Ambient> {
+    let below = dimension.filter(|_| biome.is_none_or(|b| b.append));
+    let one = |a: &rc_data::AirParticle| {
+        let kind = K::from_name(a.particle["type"].as_str()?)?;
+        Some((kind, Options::from_json(&a.particle), a.probability))
+    };
+    below.into_iter().chain(biome).flat_map(|l| &l.list).filter_map(one).collect()
 }
 
 /// Redstone dust colours by power (0 to 15), integers like the game.
@@ -399,8 +421,10 @@ pub struct Ctx<'a> {
     pub biome: &'a dyn Fn([i32; 3]) -> u32,
     /// Foliage colour at the position.
     pub foliage: &'a dyn Fn([i32; 3]) -> u32,
-    /// Water evaporates (Nether): dried mud, default lava drips under stalactites.
+    /// Water evaporates in the dimension (Nether): default lava drips under stalactites.
     pub evaporates: bool,
+    /// Water evaporates at that block: its mud feeds no stalactite.
+    pub evaporates_at: &'a dyn Fn([i32; 3]) -> bool,
 }
 
 impl Ctx<'_> {
@@ -490,8 +514,8 @@ pub struct BlockAnim {
     anim: Vec<A>,
     /// Tags per block (`T_*` bits).
     tags: Vec<u16>,
-    /// Ambient particles per biome of the received registry.
-    ambient: Vec<&'static [(K, f32)]>,
+    /// Ambient particles per biome of the received registry, in the current dimension.
+    ambient: Vec<Vec<Ambient>>,
     /// At least one biome has ambient particles.
     any_ambient: bool,
     /// World generator and animation generator.
@@ -575,14 +599,17 @@ impl BlockAnim {
         (lo..hi).rev().find(|&y| blocks(w.state(x, y, z).unwrap_or(0))).map_or(lo, |y| y + 1)
     }
 
-    /// Biome registry received (on entering a world).
-    pub fn set_biomes(&mut self, names: &[String]) {
-        self.ambient = names.iter().map(|n| biome_ambient(n)).collect();
+    /// Biomes and dimension type of the world entered.
+    pub fn enter_world(&mut self, types: &rc_data::WorldTypes, dimension_type: i32) {
+        let dimension = usize::try_from(dimension_type).ok().and_then(|i| types.dimension_types.get(i));
+        let dimension = dimension.and_then(|t| t.ambient_particles.as_ref());
+        self.ambient = types.biomes.iter().map(|b| ambient_list(dimension, b.ambient_particles.as_ref())).collect();
         self.any_ambient = self.ambient.iter().any(|a| !a.is_empty());
     }
 
-    pub fn take_sounds(&mut self) -> Vec<Sound> {
-        std::mem::take(&mut self.sounds)
+    /// Sounds requested since the last call, in order; the buffer keeps its room for the next tick.
+    pub fn take_sounds(&mut self) -> std::vec::Drain<'_, Sound> {
+        self.sounds.drain(..)
     }
 
     /// Red dust of a redstone ore at `p` (lit ore, and ore used by hand): one per side whose
@@ -654,15 +681,15 @@ impl BlockAnim {
             ps.spawn(K::BlockMarker, &o, f3(p).map(|v| v + 0.5), [0.0; 3]);
         }
         if self.any_ambient && !c.flag(s, flags::FULL_COLLISION) {
-            let list = self.ambient.get((c.biome)(p) as usize).copied().unwrap_or(&[]);
-            for &(k, prob) in list {
-                if self.world.f() <= prob {
+            let list = self.ambient.get((c.biome)(p) as usize).map_or(&[][..], |l| l);
+            for (k, options, prob) in list {
+                if self.world.f() <= *prob {
                     let at = [
                         f64::from(p[0]) + self.world.d(),
                         f64::from(p[1]) + self.world.d(),
                         f64::from(p[2]) + self.world.d(),
                     ];
-                    ps.spawn(k, &Options::default(), at, [0.0; 3]);
+                    ps.spawn(*k, options, at, [0.0; 3]);
                 }
             }
         }
@@ -853,21 +880,7 @@ impl BlockAnim {
                 if !lit() {
                     return;
                 }
-                const ONE: &[[f64; 3]] = &[[8.0, 8.0, 8.0]];
-                const TWO: &[[f64; 3]] = &[[6.0, 7.0, 8.0], [10.0, 8.0, 7.0]];
-                const THREE: &[[f64; 3]] = &[[8.0, 5.0, 10.0], [6.0, 7.0, 8.0], [9.0, 8.0, 7.0]];
-                const FOUR: &[[f64; 3]] = &[[7.0, 5.0, 9.0], [10.0, 7.0, 9.0], [6.0, 7.0, 6.0], [9.0, 8.0, 6.0]];
-                const CAKE: &[[f64; 3]] = &[[8.0, 16.0, 8.0]];
-                let offsets = if a == A::CandleCake {
-                    CAKE
-                } else {
-                    match c.int_prop(s, "candles") {
-                        2 => TWO,
-                        3 => THREE,
-                        4 => FOUR,
-                        _ => ONE,
-                    }
-                };
+                let offsets = wicks(c.data, s);
                 for off in offsets {
                     let at = [b[0] + off[0] * 0.0625, b[1] + off[1] * 0.0625, b[2] + off[2] * 0.0625];
                     let r = &mut self.anim_rng;
@@ -1460,10 +1473,11 @@ impl BlockAnim {
 
     /// Drip at the tip of a stalactite: drip type and "the fluid can fill a cauldron".
     pub fn stalactite_drip(&self, c: &Ctx<'_>, p: [i32; 3], s: u32) -> Option<(K, bool)> {
-        stalactite_fluid(c.data, &|q| c.state(q), c.w.phys, c.w.min_y + c.w.height, self.mud, p, s, c.evaporates)
+        let evaporates = (c.evaporates, c.evaporates_at);
+        stalactite_fluid(c.data, &|q| c.state(q), c.w.phys, c.w.min_y + c.w.height, self.mud, p, s, evaporates)
     }
 
-    /// Sand sounds (desert): air block above, 1/2100, three columns at 8 blocks out of four.
+    /// Sand sounds (desert): air block above, 1/2100, sand in the four columns 8 blocks away.
     fn sand_sound(&mut self, c: &Ctx<'_>, p: [i32; 3]) {
         if c.block(c.state(add(p, UP))) != self.air_block {
             return;
@@ -1480,6 +1494,8 @@ impl BlockAnim {
             let q = [p[0] + DIRS[h][0] * 8, p[1], p[2] + DIRS[h][2] * 8];
             if self.column_has_sand(c, q) {
                 found += 1;
+                // Like the game: its threshold of three is compared with the count of the
+                // columns found before this one, so only the fourth passes it.
                 if found > 3 {
                     return true;
                 }
@@ -1554,9 +1570,8 @@ impl crate::App {
             player: None,
             scope: None,
         };
-        let weather_ok = self.env.has_sky && !self.dimension.ends_with("the_end");
-        let rain = weather_ok && self.env.env.weather.rain > 0.2;
-        let thundering = weather_ok && self.env.env.weather.thunder() > 0.9;
+        let evaporates = self.env.water_evaporates();
+        let (rain, thundering) = (self.env.env.raining(), self.env.env.thundering());
         let night = self.env.env.eval_global(rc_env::Attr::FireflyBushSounds)[0] > 0.5;
         let darken = (15.0 - self.env.env.eval_global(rc_env::Attr::SkyLightLevel)[0]) as i32;
         let has_sky = self.env.has_sky;
@@ -1568,11 +1583,7 @@ impl crate::App {
             None
         };
         let (weather, env, palette) = (&self.weather, &self.env, &self.palette);
-        let raining_at = |p: [i32; 3]| {
-            rain && view.light_pair(p[0], p[1], p[2]).1 == 15
-                && weather.heights.get(p[0], p[2], weather.climate.sea_level) <= p[1]
-                && weather.climate.at(&view, p[0], p[1], p[2]) == crate::weather::Precip::Rain
-        };
+        let raining_at = |p: [i32; 3]| rain && weather.rain_reaches(&view, p);
         let center = |p: [i32; 3]| [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
         let biome = |p: [i32; 3]| env.biome_at(&view, center(p));
         let foliage = |p: [i32; 3]| palette.get(env.biome_at(&view, center(p)) as usize).map_or(0x48b518, |c| c[1]);
@@ -1590,7 +1601,8 @@ impl crate::App {
             brightness: &brightness,
             biome: &biome,
             foliage: &foliage,
-            evaporates: self.dimension.ends_with("the_nether"),
+            evaporates,
+            evaporates_at: &|p| env.water_evaporates_at(&view, center(p)),
         };
         self.block_anim.tick(&ctx, &mut self.particles);
         let sounds = self.block_anim.take_sounds();
@@ -1604,8 +1616,9 @@ impl crate::App {
 
 /// Fluid above a stalactite (tip down, at `p`): root = first block above
 /// that is no longer the column (10 steps, stalactite path of the same direction), fluid read at the block
-/// ABOVE the root; wet mud = water outside a dimension where water evaporates; with no fluid,
-/// the dimension's default drip (lava if water evaporates). Returns the drip type and "water
+/// ABOVE the root; wet mud = water unless water evaporates there; with no fluid, the
+/// dimension's default drip (lava if water evaporates in it). `evaporates`: in the dimension, then
+/// at a block. Returns the drip type and "water
 /// or lava" (the only fluids that fill a cauldron).
 #[allow(clippy::too_many_arguments)]
 pub fn stalactite_fluid(
@@ -1616,7 +1629,7 @@ pub fn stalactite_fluid(
     mud: u16,
     p: [i32; 3],
     s: u32,
-    evaporates: bool,
+    (evaporates, evaporates_at): (bool, &dyn Fn([i32; 3]) -> bool),
 ) -> Option<(K, bool)> {
     let dripstone = data.state(s)?.block;
     let down = |st: u32| data.state_properties(st).any(|(k, v)| k == "vertical_direction" && v == "down");
@@ -1638,8 +1651,8 @@ pub fn stalactite_fluid(
     let r = root?;
     let above = [r[0], r[1] + 1, r[2]];
     let a = state(above);
-    let fluid =
-        if data.state(a).map(|x| x.block) == Some(mud) && !evaporates { Fluid::Water } else { phys.fluids.fluid(a) };
+    let wet_mud = data.state(a).map(|x| x.block) == Some(mud) && !evaporates_at(above);
+    let fluid = if wet_mud { Fluid::Water } else { phys.fluids.fluid(a) };
     Some(match fluid {
         Fluid::Lava => (K::DrippingDripstoneLava, true),
         Fluid::Water => (K::DrippingDripstoneWater, true),
@@ -1663,6 +1676,23 @@ pub(crate) mod tests {
         }
         // Triangular distribution: the centre is ~32 times more likely than the edges.
         assert!(hist[31] > 20 * hist[0].max(1));
+    }
+
+    /// The sounds come out in the order requested and the buffer keeps its room: the next tick
+    /// that sounds does not allocate it again (it was handed over whole before).
+    #[test]
+    fn taken_sounds_keep_the_buffer_room() {
+        let Ok(d) = rc_data::load_or_prepare("26.3", |_| {}) else {
+            eprintln!("26.3 data missing: test skipped");
+            return;
+        };
+        let mut a = BlockAnim::new(&d);
+        a.sound("minecraft:block.sand.idle", [0.0; 3], Category::Ambient, 1.0, 1.0);
+        a.sound("minecraft:block.lava.pop", [1.0; 3], Category::Ambient, 0.5, 1.2);
+        let names: Vec<&str> = a.take_sounds().map(|s| s.name).collect();
+        assert_eq!(names, ["minecraft:block.sand.idle", "minecraft:block.lava.pop"]);
+        assert!(a.sounds.is_empty(), "sounds taken twice");
+        assert!(a.sounds.capacity() >= 2, "buffer room lost: {}", a.sounds.capacity());
     }
 
     #[test]
@@ -1717,7 +1747,10 @@ pub(crate) mod tests {
                 _ => 0,
             }
         };
-        let get = |top: u32, nether: bool| stalactite_fluid(&d, &column(top), &phys, 320, mud, [0, 0, 0], tip, nether);
+        let fluid = |top: u32, tip: u32, dimension: bool, at: &dyn Fn([i32; 3]) -> bool| {
+            stalactite_fluid(&d, &column(top), &phys, 320, mud, [0, 0, 0], tip, (dimension, at))
+        };
+        let get = |top: u32, nether: bool| fluid(top, tip, nether, &|_| nether);
         // The fluid counts above the root (the stone), not in the root.
         assert_eq!(get(water, false), Some((K::DrippingDripstoneWater, true)));
         assert_eq!(get(lava, false), Some((K::DrippingDripstoneLava, true)));
@@ -1726,9 +1759,12 @@ pub(crate) mod tests {
         // Mud: water, except where water evaporates.
         assert_eq!(get(mud_state, false), Some((K::DrippingDripstoneWater, true)));
         assert_eq!(get(mud_state, true), Some((K::DrippingDripstoneLava, false)));
+        // By the biome of the mud's own block, whatever the dimension.
+        assert_eq!(fluid(mud_state, tip, false, &|q| q == [0, 3, 0]), Some((K::DrippingDripstoneWater, false)));
+        assert_eq!(fluid(mud_state, tip, true, &|q| q != [0, 3, 0]), Some((K::DrippingDripstoneWater, true)));
         // Tip pointing up: nothing.
         let up = state_of(&d, "minecraft:pointed_dripstone", &[("vertical_direction", "up"), ("thickness", "tip")]);
-        assert_eq!(stalactite_fluid(&d, &column(water), &phys, 320, mud, [0, 0, 0], up, false), None);
+        assert_eq!(fluid(water, up, false, &|_| false), None);
     }
 
     #[test]

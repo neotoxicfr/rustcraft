@@ -5,7 +5,11 @@
 //! `RUSTCRAFT_RETRO_IN`: input world (chunks with status `empty` and `below_zero_retrogen`);
 //! `RUSTCRAFT_RETRO_REF`: the same world after a pass of the official server 26.3 (forced chunks).
 //! Absent: test skipped. The converted chunks of the reference are compared block by block, above
-//! and below y = 0 separately: above, the old blocks must be intact.
+//! and below y = 0 separately: above, every old block the reference keeps must be intact; below, no
+//! rock may be left in the columns without bedrock. The other differences are only printed: the
+//! decoration of neighbouring chunks overlaps, so it changes with the order they were taken in, there
+//! as here. Another order gives other differences, no fewer; that the order explains them all is
+//! likely, not proven.
 
 use hashbrown::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,7 +22,8 @@ use rc_sim::world::Dimension;
 
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap().flatten() {
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap_or_else(|e| panic!("listing of {}: {e}", from.display()));
         let p = e.path();
         let q = to.join(e.file_name());
         if p.is_dir() {
@@ -69,7 +74,10 @@ fn converted_chunks_match_official_retrogen() {
     let conv = Conv::new(&data, &states, &blocks, height, &biomes);
     let refdim = Dimension::new(&reference, dim, height);
     let name = |s: u32| blocks.block_name(blocks.block(s)).to_owned();
-    let (mut above, mut below, mut biome_bad, mut lost, mut bedrock_left) = (0usize, 0usize, 0usize, 0usize, 0usize);
+    let (mut above, mut below, mut biome_bad, mut changed, mut bedrock_left) = (0usize, 0usize, 0usize, 0usize, 0usize);
+    let (mut holes, mut rock_left) = (0usize, 0usize);
+    // What the terrain step fills the band with, that the decoration never hangs in the air.
+    let rock = ["bedrock", "deepslate", "tuff"].map(|n| blocks.block_id(n).expect("rock"));
     let mut pairs: HashMap<(bool, String, String), usize> = HashMap::new();
     for p in &converted {
         let c = full.iter().find(|c| (c.x, c.z) == *p).expect("converted chunk returned full");
@@ -79,11 +87,16 @@ fn converted_chunks_match_official_retrogen() {
         let (theirs, _, _) = conv.from_nbt(&raw).expect("readable reference");
         let raw_in = indim.load_raw("region", &[*p]).pop().and_then(|(_, n)| n).expect("input");
         let (old, _, _) = conv.from_nbt(&raw_in).expect("readable input");
+        let retro = old.retro.as_ref().expect("converted chunk");
+        holes += (0..256).filter(|i| retro.hole(i & 15, i >> 4)).count();
         for (i, ((a, b), o)) in mine.blocks.iter().zip(&theirs.blocks).zip(&old.blocks).enumerate() {
-            let y = (i >> 8) as i32 + mine.min_y;
-            // Old full block kept by the game but lost on our side: destruction.
-            if y >= 0 && b == o && a != o && blocks.is_air(*a) && !blocks.is_air(*o) {
-                lost += 1;
+            let (x, y, z) = ((i & 15) as i32, (i >> 8) as i32 + mine.min_y, ((i >> 4) & 15) as i32);
+            // Old block kept by the game but destroyed or replaced on our side.
+            if y >= 0 && b == o && a != o {
+                changed += 1;
+            }
+            if y < 0 && retro.hole(x, z) && a != b && rock.contains(&blocks.block(*a)) {
+                rock_left += 1;
             }
             if (0..=4).contains(&y) && name(*o) == "bedrock" && name(*a) == "bedrock" {
                 bedrock_left += 1;
@@ -92,7 +105,6 @@ fn converted_chunks_match_official_retrogen() {
                 if y >= 0 {
                     above += 1;
                     if above <= 40 {
-                        let (x, z) = ((i & 15) as i32, ((i >> 4) & 15) as i32);
                         eprintln!("  up {p:?} ({x}, {y}, {z}) us {} / them {}", name(*a), name(*b));
                     }
                 } else {
@@ -107,12 +119,17 @@ fn converted_chunks_match_official_retrogen() {
     v.sort_by_key(|e| std::cmp::Reverse(e.1));
     eprintln!(
         "{} converted chunks: {above} differences above 0, {below} below, {biome_bad} biome cells, \
-         {lost} old blocks lost, {bedrock_left} old bedrocks left",
+         {changed} old blocks changed, {bedrock_left} old bedrocks left, {rock_left} rocks left in \
+         {holes} columns without bedrock",
         converted.len()
     );
     for ((up, a, b), n) in v.iter().take(80) {
         eprintln!("  {} us {a} / them {b}: {n}", if *up { "up  " } else { "down" });
     }
     let _ = std::fs::remove_dir_all(&work);
-    assert_eq!((lost, bedrock_left, biome_bad), (0, 0, 0), "old blocks destroyed, bedrock or biomes");
+    assert_eq!(
+        (changed, bedrock_left, biome_bad, rock_left),
+        (0, 0, 0, 0),
+        "old blocks changed, old bedrock, biomes, rock in the columns without bedrock"
+    );
 }

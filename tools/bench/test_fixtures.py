@@ -58,9 +58,7 @@ class Servers(unittest.TestCase):
         120 s: anti-hang guard only (the server thread answers at once, later on a saturated
         machine)."""
         with socket.create_connection(("127.0.0.1", port), timeout=120) as s:
-            host = b"127.0.0.1"
-            hs = fixtures.varint(0) + fixtures.varint(777) + fixtures.varint(len(host)) + host + struct.pack(">H", port) + fixtures.varint(1)
-            s.sendall(fixtures.varint(len(hs)) + hs + fixtures.packet(0, b""))
+            s.sendall(status_request(port))
             body = fixtures.read_packet(s)
             self.assertEqual(body[:1], b"\x00")
             r = _Reader(body[1:])
@@ -71,16 +69,42 @@ class Servers(unittest.TestCase):
         return status
 
     def test_status_answered(self):
-        with fixtures.StatusServers(2, TEST_PORT):
-            first, second = self.query(TEST_PORT), self.query(TEST_PORT + 1)
-            again = self.query(TEST_PORT)
+        # Ports chosen by the system: two runs of these tests at once never share a server.
+        with fixtures.StatusServers(2, 0) as servers:
+            ports = servers.ports
+            first, second = self.query(ports[0]), self.query(ports[1])
+            again = self.query(ports[0])
         self.assertEqual(first["version"]["protocol"], 777)
         self.assertEqual((first["players"]["online"], second["players"]["online"]), (3, 4))
         self.assertEqual(first, again)
         icon = base64.b64decode(first["favicon"].split(",", 1)[1])
         self.assertEqual(png_size(icon), (64, 64))
+        self.assertEqual(len(set(ports)), 2)
         with self.assertRaises(OSError):
-            socket.create_connection(("127.0.0.1", TEST_PORT), timeout=1).close()
+            socket.create_connection(("127.0.0.1", ports[0]), timeout=1).close()
+
+    def test_connection_left_half_way_is_cut_when_the_servers_stop(self):
+        # A client that read the status and never sent its ping held its server thread in a read,
+        # still serving, for the 120 s guard after the end of the `with`.
+        port = TEST_PORT + 2
+        servers = fixtures.StatusServers(1, port)
+        with servers:
+            s = socket.create_connection(("127.0.0.1", port), timeout=120)
+            s.sendall(status_request(port))
+            self.assertEqual(fixtures.read_packet(s)[:1], b"\x00")  # the thread now waits for the ping
+        with s, self.assertRaises(OSError):
+            s.sendall(fixtures.packet(1, struct.pack(">q", 7)))
+            fixtures.read_packet(s)  # a pong here: the connection outlived the servers
+        for t in servers.threads:
+            t.join(timeout=120)  # anti-hang guard only
+            self.assertFalse(t.is_alive())
+
+
+def status_request(port):
+    """Handshake (intent 1) then status request, as the multiplayer screen sends them."""
+    host = b"127.0.0.1"
+    hs = fixtures.varint(0) + fixtures.varint(777) + fixtures.varint(len(host)) + host + struct.pack(">H", port) + fixtures.varint(1)
+    return fixtures.varint(len(hs)) + hs + fixtures.packet(0, b"")
 
 
 class _Reader:

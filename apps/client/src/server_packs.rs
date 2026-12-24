@@ -80,6 +80,8 @@ impl Removal {
 
 #[derive(Debug, Clone)]
 struct Pack {
+    /// Tells this pack from another one pushed under the same id, which may be on its way out.
+    key: u64,
     id: u128,
     url: String,
     /// Valid SHA-1 fingerprint (40 hexadecimal digits, lowercase), otherwise `None`.
@@ -87,6 +89,9 @@ struct Pack {
     path: Option<PathBuf>,
     removal: Option<Removal>,
     download: Download,
+    /// Number of the download batch that serves this pack (0 before any). A pack pushed again under
+    /// the same id is another pack: the batch of the replaced one must not serve it.
+    batch: u64,
     activation: Activation,
     accepted: bool,
 }
@@ -109,12 +114,21 @@ struct Batch {
     failed: Vec<u128>,
 }
 
-/// Reload requested for the server's packs: packs to load and to unload, expected reload
-/// number.
+/// Batch of downloads not finished yet: its number and where its result arrives.
+struct RunningBatch {
+    serial: u64,
+    result: crossbeam_channel::Receiver<Batch>,
+}
+
+/// Download asked for: id, URL, fingerprint.
+type Request = (u128, String, Option<String>);
+
+/// Reload requested for the server's packs: packs to load and to unload (their keys), expected
+/// reload number.
 struct Waiting {
     generation: u64,
-    load: Vec<u128>,
-    unload: Vec<u128>,
+    load: Vec<u64>,
+    unload: Vec<u64>,
 }
 
 /// Prompt open: pending requests (id, URL, fingerprint), screen.
@@ -132,12 +146,17 @@ const NO: u32 = 2;
 #[derive(Default)]
 pub(crate) struct ServerPacks {
     packs: Vec<Pack>,
+    /// Key of the last pack pushed.
+    last_key: u64,
     status: Prompt,
     /// Entry of the server list (name, address) whose preference is tracked.
     entry: Option<(String, String)>,
     pref: PackStatus,
     prompt: Option<PromptScreen>,
-    batch: Option<crossbeam_channel::Receiver<Batch>>,
+    /// Batches in progress, in the order started.
+    batches: Vec<RunningBatch>,
+    /// Thread of the last batch started: the next batch waits for its end.
+    last_download: Option<std::thread::JoinHandle<()>>,
     waiting: Option<Waiting>,
     /// The `downloads/` folder has been cleaned (once per launch).
     vacuumed: bool,
@@ -146,6 +165,18 @@ pub(crate) struct ServerPacks {
     serial: u64,
     /// World pack of the singleplayer world being loaded: expected reload number.
     world: Option<u64>,
+}
+
+impl ServerPacks {
+    /// The server is still to be told how a reload ends.
+    pub(crate) fn awaits_reload(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    /// The server packs prompt is open.
+    pub(crate) fn prompt_open(&self) -> bool {
+        self.prompt.is_some()
+    }
 }
 
 /// Does the world pack load? Readable `pack.mcmeta` meta (otherwise immediate failure, like the game
@@ -179,7 +210,7 @@ fn sha1_file(path: &Path) -> Option<String> {
     Some(hex(ctx.finish().as_ref()))
 }
 
-fn hex(b: &[u8]) -> String {
+pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
@@ -537,9 +568,112 @@ fn vacuum(dir: &Path) {
 }
 
 impl ServerPacks {
-    /// Active packs of the server, in order of arrival (resource stack).
-    fn active_paths(&self, ids: &[u128]) -> Vec<PathBuf> {
-        ids.iter().filter_map(|id| self.packs.iter().find(|p| p.id == *id)?.path.clone()).collect()
+    /// Files of the packs `keys`, in order of arrival (resource stack).
+    fn paths(&self, keys: &[u64]) -> Vec<PathBuf> {
+        self.packs.iter().filter(|p| keys.contains(&p.key)).filter_map(|p| p.path.clone()).collect()
+    }
+
+    /// Files of the packs in use, in order of arrival.
+    fn in_use(&self) -> Vec<PathBuf> {
+        self.packs.iter().filter(|p| p.activation == Activation::Active).filter_map(|p| p.path.clone()).collect()
+    }
+
+    /// If a pack must enter or leave the stack: the server's packs of the resources to load, by the
+    /// reload `generation`, awaited from now on. `None`: nothing to load.
+    fn plan_reload(&mut self, generation: u64) -> Option<Vec<PathBuf>> {
+        let (mut load, mut unload, mut need) = (Vec::new(), Vec::new(), false);
+        for p in &self.packs {
+            let should = p.accepted && p.download == Download::Done && !p.removed();
+            match p.activation {
+                Activation::Pending => return None,
+                Activation::Inactive | Activation::Active if should => load.push(p.key),
+                Activation::Inactive => continue,
+                Activation::Active => unload.push(p.key),
+            }
+            need |= should != (p.activation == Activation::Active);
+        }
+        if !need {
+            return None;
+        }
+        for p in self.packs.iter_mut() {
+            if load.contains(&p.key) && p.activation != Activation::Active || unload.contains(&p.key) {
+                p.activation = Activation::Pending;
+            }
+        }
+        let paths = self.paths(&load);
+        self.waiting = Some(Waiting { generation, load, unload });
+        // Meta of each pack read first: an unreadable one fails the change like a load that fails,
+        // and the packs in use are loaded alone.
+        let meta = |p: &PathBuf| rc_assets::packs::parse_meta(&rc_assets::packs::read_root(p, "pack.mcmeta")?);
+        if paths.iter().all(|p| meta(p).is_some()) {
+            return Some(paths);
+        }
+        eprintln!("server packs: invalid meta, the packs already in use are kept");
+        self.fail_loading()
+    }
+
+    /// The awaited reload failed: the packs being loaded fail (reply 6; none for a pack on its way
+    /// out), those not loaded yet are discarded (reply 7), and the reload goes on with the packs in
+    /// use, returned (told again they are loaded at its end). `None`: no reload awaited, a failure
+    /// is then none of the server's business.
+    fn fail_loading(&mut self) -> Option<Vec<PathBuf>> {
+        let w = self.waiting.as_mut()?;
+        w.load.clear();
+        w.unload.clear();
+        for p in &mut self.packs {
+            match p.activation {
+                Activation::Inactive => p.remove(Removal::Discarded),
+                Activation::Pending => {
+                    p.activation = Activation::Inactive;
+                    p.remove(Removal::ActivationFailed);
+                }
+                Activation::Active => w.load.push(p.key),
+            }
+        }
+        Some(self.in_use())
+    }
+
+    /// The awaited reload is over: its packs are in use, those it took out are not. Returns the ids
+    /// to announce as loaded.
+    fn loaded(&mut self) -> Vec<u128> {
+        let Some(w) = self.waiting.take() else { return Vec::new() };
+        let mut announced = Vec::new();
+        for p in self.packs.iter_mut() {
+            if w.load.contains(&p.key) {
+                p.activation = Activation::Active;
+                if !p.removed() {
+                    announced.push(p.id);
+                }
+            } else if w.unload.contains(&p.key) {
+                p.activation = Activation::Inactive;
+            }
+        }
+        announced
+    }
+
+    /// Removed packs that are not in use leave the list; returns the final reply of each.
+    fn forget_removed(&mut self) -> Vec<(u128, i32)> {
+        let mut replies = Vec::new();
+        self.packs.retain(|p| {
+            let gone = p.activation == Activation::Inactive && p.removed();
+            if gone && let Some(s) = p.removal.and_then(Removal::response) {
+                replies.push((p.id, s));
+            }
+            !gone
+        });
+        replies
+    }
+
+    pub(crate) fn narrate_prompt(&mut self, gui: &crate::gui::Gui, out: &mut crate::narrator::Reader<'_>) {
+        if let Some(p) = &mut self.prompt {
+            p.column.layout(gui);
+            p.column.narrate(out);
+        }
+    }
+
+    /// The prompt is shown.
+    pub fn prompting(&self) -> bool {
+        self.prompt.is_some()
     }
 
     /// Drawing of the prompt (on top of the current screen).
@@ -569,13 +703,16 @@ impl ServerPacks {
         for p in self.packs.iter_mut().filter(|p| p.id == id) {
             p.remove(Removal::Server);
         }
+        self.last_key += 1;
         let mut p = Pack {
+            key: self.last_key,
             id,
             url,
             hash: parse_hash(hash),
             path: None,
             removal: None,
             download: Download::Requested,
+            batch: 0,
             activation: Activation::Inactive,
             accepted: false,
         };
@@ -598,6 +735,88 @@ impl ServerPacks {
             p.remove(Removal::Declined);
         }
     }
+
+    /// Accepted packs not requested yet, put together in a new batch, and whether an accepted
+    /// download is not finished.
+    fn take_requested(&mut self) -> (Vec<Request>, bool) {
+        let serial = self.serial + 1;
+        let mut pending = false;
+        let mut todo = Vec::new();
+        for p in self.packs.iter_mut().filter(|p| !p.removed() && p.accepted) {
+            if p.download != Download::Done {
+                pending = true;
+            }
+            if p.download == Download::Requested {
+                p.download = Download::Pending;
+                p.batch = serial;
+                todo.push((p.id, p.url.clone(), p.hash.clone()));
+            }
+        }
+        if !todo.is_empty() {
+            self.serial = serial;
+        }
+        (todo, pending)
+    }
+
+    /// Starts the batch just taken (`take_requested`), of `total` packs: `run` downloads them on
+    /// the batch's own thread, once the previous batch is over. Packs pushed one by one make one
+    /// batch each, downloaded one after the other in the order pushed, like the game's queue.
+    fn start_batch(
+        &mut self,
+        total: usize,
+        run: impl FnOnce(&crossbeam_channel::Sender<Progress>) -> Batch + Send + 'static,
+    ) {
+        let (tx, result) = crossbeam_channel::bounded(1);
+        self.batches.push(RunningBatch { serial: self.serial, result });
+        // Batch notification: progress events, read on every frame.
+        let (ptx, prx) = crossbeam_channel::unbounded();
+        self.notices.push(Notice::new(prx, self.serial, total));
+        let previous = self.last_download.take();
+        let spawned = std::thread::Builder::new().name("server-packs".into()).spawn(move || {
+            if let Some(previous) = previous {
+                let _ = previous.join();
+            }
+            let _ = tx.send(run(&ptx));
+        });
+        match spawned {
+            Ok(thread) => self.last_download = Some(thread),
+            Err(e) => eprintln!("server packs: {e}"),
+        }
+    }
+
+    /// Applies the results of the finished batches, in order; returns the packs downloaded, to
+    /// announce to the server.
+    fn collect_batches(&mut self) -> Vec<u128> {
+        let mut downloaded = Vec::new();
+        while let Some(first) = self.batches.first() {
+            let serial = first.serial;
+            let b = match first.result.try_recv() {
+                Ok(b) => b,
+                Err(crossbeam_channel::TryRecvError::Empty) => break,
+                // Thread not started, or stopped before its end: nothing will come.
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    let failed = self.packs.iter().filter(|p| p.batch == serial).map(|p| p.id).collect();
+                    Batch { done: Vec::new(), failed }
+                }
+            };
+            self.batches.remove(0);
+            if !b.failed.is_empty() {
+                for p in self.packs.iter_mut().filter(|p| p.activation != Activation::Active) {
+                    p.remove(if b.failed.contains(&p.id) { Removal::DownloadFailed } else { Removal::Discarded });
+                }
+            }
+            for (id, path) in b.done {
+                if let Some(p) = self.packs.iter_mut().find(|p| p.id == id && p.batch == serial) {
+                    p.download = Download::Done;
+                    p.path = Some(path);
+                    if !p.removed() {
+                        downloaded.push(id);
+                    }
+                }
+            }
+        }
+        downloaded
+    }
 }
 
 impl App {
@@ -619,7 +838,7 @@ impl App {
         let had = !self.packs.stack.server.is_empty();
         sp.packs.clear();
         sp.prompt = None;
-        sp.batch = None;
+        sp.batches.clear();
         sp.waiting = None;
         sp.status = Prompt::Pending;
         sp.entry = None;
@@ -644,8 +863,8 @@ impl App {
         eprintln!("world pack: {}", path.display());
         self.packs.stack.server = vec![path];
         self.packs.stack.world = true;
-        self.reload_resources();
         self.packs.server.world = Some(self.packs.generation + 1);
+        self.reload_resources();
     }
 
     /// Opening abandoned: world pack removed (resources reloaded if it was loaded).
@@ -674,16 +893,33 @@ impl App {
         }
     }
 
-    /// Fallback reload without the server's packs (default font failing even without the
-    /// player's packs): those pending or active are no longer loaded, their failure is replied.
-    pub(crate) fn server_packs_dropped(&mut self) {
-        let sp = &mut self.packs.server;
-        sp.waiting = None;
-        for p in sp.packs.iter_mut() {
-            if p.activation != Activation::Inactive {
-                p.activation = Activation::Inactive;
-                p.remove(Removal::ActivationFailed);
-            }
+    /// Server packs (or world pack) in use, decreasing priority: resources that fail to load are
+    /// tried again with them alone.
+    pub(crate) fn server_packs_in_use(&self) -> Vec<PathBuf> {
+        let mut packs = match (self.packs.stack.world, self.packs.server.world) {
+            (false, _) => self.packs.server.in_use(),
+            (true, None) => self.packs.stack.server.clone(),
+            (true, Some(_)) => Vec::new(), // still being loaded
+        };
+        packs.reverse();
+        packs
+    }
+
+    /// Resources loaded with the server packs in use alone, after a failure with all the packs.
+    pub(crate) fn server_packs_failed(&mut self) {
+        if self.packs.server.world.is_some() {
+            self.packs.stack.server.clear(); // `world_pack_tick` tells the failure
+            return;
+        }
+        let Some(kept) = self.packs.server.fail_loading() else { return };
+        self.packs.stack.server = kept;
+        self.reply_to_removed();
+    }
+
+    /// Final replies of the packs that leave the list.
+    fn reply_to_removed(&mut self) {
+        for (id, s) in self.packs.server.forget_removed() {
+            ServerPacks::send(&self.session.link, id, s);
         }
     }
 
@@ -727,7 +963,7 @@ impl App {
         let lang = self.renderer.as_ref().map(|r| &r.gui.lang);
         let t = |k: &str| lang.map_or_else(|| k.to_owned(), |l| widgets::tr(l, k, &[]));
         let (yes, no) = if required { (t("gui.proceed"), t("menu.disconnect")) } else { (t("gui.yes"), t("gui.no")) };
-        let column = Column::new(title, message, vec![(YES, yes, 150), (NO, no, 150)], 20, 0);
+        let column = Column::question(title, message, vec![(YES, yes, 150), (NO, no, 150)]);
         sp.prompt = Some(PromptScreen { requests, required, column, opened: Instant::now() });
         self.grab(false);
     }
@@ -769,20 +1005,17 @@ impl App {
         }
         // Preference recorded in `servers.dat` (entry with the same name and address).
         if let Some((name, ip)) = sp.entry.clone() {
-            let dir = crate::servers::game_dir();
-            let mut list = ServerList::load(&dir);
-            if let Some(e) =
-                list.visible.iter_mut().chain(list.hidden.iter_mut()).find(|e| e.name == name && e.ip == ip)
-            {
+            let written = ServerList::edit(&crate::servers::game_dir(), |list| {
+                let mut entries = list.visible.iter_mut().chain(list.hidden.iter_mut());
+                let Some(e) = entries.find(|e| e.name == name && e.ip == ip) else { return false };
                 e.pack_status = sp.pref;
-                if let Err(e) = list.save(&dir) {
-                    eprintln!("servers.dat : {e}");
-                }
+                true
+            });
+            if let Err(e) = written {
+                eprintln!("servers.dat : {e}");
             }
         }
-        if self.front.in_world && !self.menus.is_open() {
-            self.grab(true);
-        }
+        self.mouse_to_game();
     }
 
     /// Input taken by the prompt; true if consumed.
@@ -845,42 +1078,16 @@ impl App {
         self.pack_notices();
         self.world_pack_tick();
         let link = self.session.link.clone();
-        // Batch finished.
-        if let Some(rx) = &self.packs.server.batch
-            && let Ok(b) = rx.try_recv()
-        {
-            self.packs.server.batch = None;
-            let sp = &mut self.packs.server;
-            if !b.failed.is_empty() {
-                for p in sp.packs.iter_mut().filter(|p| p.activation != Activation::Active) {
-                    p.remove(if b.failed.contains(&p.id) { Removal::DownloadFailed } else { Removal::Discarded });
-                }
-            }
-            for (id, path) in b.done {
-                if let Some(p) = sp.packs.iter_mut().find(|p| p.id == id && p.download == Download::Pending) {
-                    p.download = Download::Done;
-                    p.path = Some(path);
-                    if !p.removed() {
-                        ServerPacks::send(&link, id, status::DOWNLOADED);
-                    }
-                }
-            }
+        for id in self.packs.server.collect_batches() {
+            ServerPacks::send(&link, id, status::DOWNLOADED);
         }
         // Awaited reload finished: success.
         if let Some(w) = &self.packs.server.waiting
             && self.packs.generation >= w.generation
             && !self.packs.reloading_pending()
         {
-            let w = self.packs.server.waiting.take().expect("wait");
-            for p in self.packs.server.packs.iter_mut() {
-                if w.load.contains(&p.id) {
-                    p.activation = Activation::Active;
-                    if !p.removed() {
-                        ServerPacks::send(&link, p.id, status::LOADED);
-                    }
-                } else if w.unload.contains(&p.id) {
-                    p.activation = Activation::Inactive;
-                }
+            for id in self.packs.server.loaded() {
+                ServerPacks::send(&link, id, status::LOADED);
             }
         }
         if self.packs.server.waiting.is_none() {
@@ -889,21 +1096,7 @@ impl App {
                 self.server_reload_if_needed();
             }
         }
-        // Removals: terminal reply, pack forgotten.
-        self.packs.server.packs.retain(|p| {
-            if p.activation != Activation::Inactive {
-                return true;
-            }
-            match p.removal {
-                Some(r) => {
-                    if let Some(s) = r.response() {
-                        ServerPacks::send(&link, p.id, s);
-                    }
-                    false
-                }
-                None => true,
-            }
-        });
+        self.reply_to_removed();
     }
 
     /// Notifications of the batches: events received applied, notification updated once
@@ -940,41 +1133,25 @@ impl App {
     /// is not finished.
     fn server_downloads(&mut self) -> bool {
         let sp = &mut self.packs.server;
-        let mut pending = false;
-        let mut todo = Vec::new();
-        for p in sp.packs.iter_mut().filter(|p| !p.removed() && p.accepted) {
-            if p.download != Download::Done {
-                pending = true;
-            }
-            if p.download == Download::Requested {
-                p.download = Download::Pending;
-                todo.push((p.id, p.url.clone(), p.hash.clone()));
-            }
-        }
+        let (todo, pending) = sp.take_requested();
         if todo.is_empty() {
             return pending;
         }
         let dir = downloads_dir();
         let vacuum_first = !std::mem::replace(&mut sp.vacuumed, true);
         let hdrs = headers(&self.local_name, self.local_uuid);
-        let (tx, rx) = crossbeam_channel::bounded(1);
-        sp.batch = Some(rx);
-        // Batch notification: progress events, read on every frame.
-        let (ptx, prx) = crossbeam_channel::unbounded();
-        sp.serial += 1;
-        sp.notices.push(Notice::new(prx, sp.serial, todo.len()));
-        let spawned = std::thread::Builder::new().name("server-packs".into()).spawn(move || {
+        sp.start_batch(todo.len(), move |progress| {
             let _ = std::fs::create_dir_all(&dir);
             if vacuum_first {
                 vacuum(&dir);
             }
             let mut b = Batch { done: Vec::new(), failed: Vec::new() };
             for (id, url, hash) in todo {
-                let _ = ptx.send(Progress::Start);
+                let _ = progress.send(Progress::Start);
                 let r = download(&dir, id, &url, hash.as_deref(), &hdrs, &mut |p| {
-                    let _ = ptx.send(p);
+                    let _ = progress.send(p);
                 });
-                let _ = ptx.send(Progress::Finished(r.is_ok()));
+                let _ = progress.send(Progress::Finished(r.is_ok()));
                 log_line(&dir, id, &url, hash.as_deref(), &r);
                 match r {
                     Ok(p) => b.done.push((id, p)),
@@ -984,73 +1161,122 @@ impl App {
                     }
                 }
             }
-            let _ = tx.send(b);
+            b
         });
-        if let Err(e) = spawned {
-            eprintln!("server packs: {e}");
-        }
         true
     }
 
     /// No more download in progress: reload if a pack must enter or leave.
     fn server_reload_if_needed(&mut self) {
-        let sp = &mut self.packs.server;
-        if sp.packs.iter().any(|p| p.activation == Activation::Pending) {
-            return;
+        if let Some(paths) = self.packs.server.plan_reload(self.packs.generation + 1) {
+            self.packs.stack.server = paths;
+            self.packs.stack.world = false;
+            self.reload_resources();
         }
-        let mut need = false;
-        let (mut load, mut unload) = (Vec::new(), Vec::new());
-        for p in &sp.packs {
-            let should = p.accepted && p.download == Download::Done && !p.removed();
-            match p.activation {
-                Activation::Inactive if should => {
-                    load.push(p.id);
-                    need = true;
-                }
-                Activation::Active if should => load.push(p.id),
-                Activation::Active => {
-                    unload.push(p.id);
-                    need = true;
-                }
-                _ => {}
-            }
-        }
-        if !need {
-            return;
-        }
-        // Meta of each pack to load read first: an unreadable pack makes the
-        // reload fail (pending → 6, inactive → 7, active kept).
-        let bad = sp.active_paths(&load).iter().any(|p| {
-            rc_assets::packs::read_root(p, "pack.mcmeta").and_then(|b| rc_assets::packs::parse_meta(&b)).is_none()
-        });
-        if bad {
-            eprintln!("server packs: invalid meta, reload cancelled");
-            for p in sp.packs.iter_mut() {
-                match p.activation {
-                    Activation::Inactive if load.contains(&p.id) => p.remove(Removal::ActivationFailed),
-                    Activation::Inactive => p.remove(Removal::Discarded),
-                    _ => {}
-                }
-            }
-            return;
-        }
-        for p in sp.packs.iter_mut() {
-            if load.contains(&p.id) && p.activation != Activation::Active || unload.contains(&p.id) {
-                p.activation = Activation::Pending;
-            }
-        }
-        let paths = sp.active_paths(&load);
-        self.packs.stack.server = paths;
-        self.packs.stack.world = false;
-        self.reload_resources();
-        let generation = self.packs.generation + 1;
-        self.packs.server.waiting = Some(Waiting { generation, load, unload });
     }
 }
 
 #[cfg(test)]
+mod recovery_tests;
+#[cfg(test)]
+mod tests_ecarts_sh04;
+#[cfg(test)]
+mod tests_ecarts_sh06;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    fn accepted_pack(id: u128, url: &str) -> Pack {
+        Pack {
+            key: 0,
+            id,
+            url: url.into(),
+            hash: None,
+            path: None,
+            removal: None,
+            download: Download::Requested,
+            batch: 0,
+            activation: Activation::Inactive,
+            accepted: true,
+        }
+    }
+
+    /// Batch that downloads everything it is asked for (file named after the URL) once `go` lets it.
+    fn start(sp: &mut ServerPacks, go: crossbeam_channel::Receiver<()>, log: &crossbeam_channel::Sender<String>) {
+        let (todo, pending) = sp.take_requested();
+        assert!(pending && !todo.is_empty());
+        let log = log.clone();
+        sp.start_batch(todo.len(), move |_| {
+            let _ = go.recv();
+            let done = todo.into_iter().map(|(id, url, _)| {
+                let _ = log.send(url.clone());
+                (id, PathBuf::from(url))
+            });
+            Batch { done: done.collect(), failed: Vec::new() }
+        });
+    }
+
+    /// Two packs pushed in separate packets, the second before the end of the first download: both
+    /// end up downloaded, one after the other. The old code dropped the first result: its pack
+    /// stayed pending for ever and no pack of the server was ever loaded.
+    #[test]
+    fn a_second_batch_does_not_lose_the_first() {
+        let mut sp = ServerPacks::default();
+        let (log, downloads) = crossbeam_channel::unbounded();
+        let (go_a, wait_a) = crossbeam_channel::bounded(1);
+        let (go_b, wait_b) = crossbeam_channel::bounded(1);
+        sp.packs.push(accepted_pack(1, "a"));
+        start(&mut sp, wait_a, &log);
+        sp.packs.push(accepted_pack(2, "b"));
+        start(&mut sp, wait_b, &log);
+        assert!(sp.collect_batches().is_empty(), "nothing finished");
+        // The second batch may go, but its turn comes after the first.
+        go_b.send(()).expect("second batch");
+        go_a.send(()).expect("first batch");
+        sp.last_download.take().expect("thread").join().expect("batches");
+        assert_eq!(sp.collect_batches(), [1, 2]);
+        assert_eq!(downloads.try_iter().collect::<Vec<_>>(), ["a", "b"]);
+        assert!(sp.packs.iter().all(|p| p.download == Download::Done));
+        let (todo, pending) = sp.take_requested();
+        assert!(todo.is_empty() && !pending, "the reload can start");
+    }
+
+    /// Pack pushed again under the same id during its download: the file of the replaced pack does
+    /// not serve the new one, which waits for its own.
+    #[test]
+    fn a_replaced_pack_does_not_receive_the_old_file() {
+        let mut sp = ServerPacks::default();
+        let (log, _downloads) = crossbeam_channel::unbounded();
+        let (go_old, wait_old) = crossbeam_channel::bounded(1);
+        let (go_new, wait_new) = crossbeam_channel::bounded(1);
+        sp.packs.push(accepted_pack(1, "old"));
+        start(&mut sp, wait_old, &log);
+        // Replaced: the old pack leaves the list at once, without a reply.
+        sp.packs.clear();
+        sp.packs.push(accepted_pack(1, "new"));
+        go_old.send(()).expect("old batch");
+        sp.last_download.take().expect("thread").join().expect("old batch");
+        start(&mut sp, wait_new, &log);
+        assert!(sp.collect_batches().is_empty(), "the old file is for nobody");
+        assert_eq!(sp.packs[0].path, None);
+        go_new.send(()).expect("new batch");
+        sp.last_download.take().expect("thread").join().expect("new batch");
+        assert_eq!(sp.collect_batches(), [1]);
+        assert_eq!(sp.packs[0].path.as_deref(), Some(Path::new("new")));
+    }
+
+    /// Batch whose thread stops without a result: its packs fail instead of staying pending.
+    #[test]
+    fn a_batch_without_a_result_fails_its_packs() {
+        let mut sp = ServerPacks::default();
+        sp.packs.push(accepted_pack(1, "a"));
+        assert_eq!(sp.take_requested().0.len(), 1);
+        let (_, result) = crossbeam_channel::bounded(1);
+        sp.batches.push(RunningBatch { serial: sp.serial, result });
+        assert!(sp.collect_batches().is_empty() && sp.batches.is_empty());
+        assert_eq!(sp.packs[0].removal, Some(Removal::DownloadFailed));
+    }
 
     /// Header of the pack format written "major.minor" (the old code sent only "97").
     #[test]

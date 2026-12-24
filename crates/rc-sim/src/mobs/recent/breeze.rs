@@ -287,7 +287,11 @@ pub fn jump_tick(s: &mut Server, m: &mut Mob, b: &mut Brain) {
         set_pose(m, POSE_LONG_JUMPING);
         m.yaw = m.body_yaw;
         super::super::brainy::set_discard_friction(m, true);
-        m.vel = v;
+        // A target half a block away at the same height leaves no distance to cover (0 / 0): the
+        // jump happens all the same, with the velocity kept.
+        if v.iter().all(|c| c.is_finite()) {
+            m.vel = v;
+        }
         m.needs_sync = true;
     } else if pose(m) == POSE_LONG_JUMPING && (m.on_ground || (m.in_water && !b.mem.x.leaving_water.has())) {
         s.mob_sound(m, "minecraft:entity.breeze.land", 1.0, 1.0);
@@ -399,4 +403,45 @@ pub fn slide_start(s: &mut Server, m: &mut Mob, b: &mut Brain) {
         speed: 0.6,
         close: 1,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::brainy::set_discard_friction;
+    use super::super::super::species::Kind;
+    use super::*;
+    use crate::tests_g3f13::{finish, open};
+
+    /// Jump target half a block away at the same height: no distance is left to cover, the
+    /// computed velocity is not a number. The breeze jumps with the velocity it had. Fails on the
+    /// code before (its velocity became NaN).
+    #[test]
+    fn a_jump_with_no_distance_to_cover_keeps_the_velocity() {
+        let (mut p, dir) = open("breeze-nan");
+        let mut m = p.s.new_mob(Kind::Breeze, [0.0, -60.0, 0.5], 0.0);
+        let mut b = m.bm.brain.take().expect("brain");
+        assert!(jump_vector(&m, [0.5, -60.0, 0.5], 1.4, 40).is_some_and(|v| v[0].is_nan()), "the case tested");
+        b.mem.x.jump_target.set([0, -60, 0]);
+        set_pose(&mut m, POSE_INHALING);
+        m.vel = [0.1, -0.05, 0.2];
+        jump_tick(&mut p.s, &mut m, &mut b);
+        assert_eq!((pose(&m), m.vel), (POSE_LONG_JUMPING, [0.1, -0.05, 0.2]));
+        finish(p, dir);
+    }
+
+    /// In a long jump, a breeze in the air is only pulled down: neither the horizontal speed nor
+    /// the fall is slowed. Fails on the code before (its flag was never read: speed × 0.91).
+    #[test]
+    fn a_long_jump_ignores_the_air_friction() {
+        let (mut p, dir) = open("breeze-friction");
+        let mut m = p.s.new_mob(Kind::Breeze, [4.5, -50.0, 0.5], 0.0);
+        m.vel = [0.5, 0.0, 0.25];
+        set_discard_friction(&mut m, true);
+        p.s.mob_travel(&mut m);
+        assert_eq!(m.vel, [0.5, -m.gravity(), 0.25]);
+        set_discard_friction(&mut m, false);
+        p.s.mob_travel(&mut m);
+        assert!(m.vel[0] < 0.46, "slowed again after the landing: {:?}", m.vel);
+        finish(p, dir);
+    }
 }

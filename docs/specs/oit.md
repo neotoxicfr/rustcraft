@@ -52,7 +52,8 @@ models, swirls, weather, border, outlines, debug, flat clouds: both faces).
 ## 3. Frame order
 
 1. Solids pass: sky, opaque and cutout terrain, opaque and cutout entities (including the
-   special item models and their blended patterns, and the glints in a separate pass), faces without
+   special item models, the blended patterns of theirs and of the placed banners, the glints in a separate
+   pass, then the cracks of these models), faces without
    translucency of items, leashes, opaque texts without background (name tags, signs, displays),
    beam cores and portals, contrasted outline, opaque particles, opaque lines.
 2. Water mask: main depth copied into the terrain depth, then boats.
@@ -68,8 +69,14 @@ models, swirls, weather, border, outlines, debug, flat clouds: both faces).
    color × coverage / accumulated alpha (1 if the alpha is zero: additive light); pixel with no
    coverage or light left as is; depth of the nearest translucent surface
    written.
-5. Texts seen through, then "always in front" lines; outline of glowing entities, hand and
-   interface as in classic.
+5. Texts seen through, then "always in front" lines; hand, outline of glowing entities, then
+   interface, as in classic.
+
+With the shaders of a pack (`resource-packs.md` § 6.3), what the pack draws goes through the same steps by its own pipelines, and
+the pruning and the composition are drawn with its programs too. The bounds then keep the four numbers of the game.
+
+The background of a name is a hundredth of a pixel behind its letters, as in the game: at the same depth, the two would be
+blended evenly and the letters come out too pale.
 
 ## 4. Known differences
 

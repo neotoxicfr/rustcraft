@@ -42,6 +42,7 @@ fn open(tag: &str) -> T {
         uuid,
         info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
+        packs: Default::default(),
     };
     let mut s = match Server::open(opts, uuid, data, peer, Arc::new(AtomicBool::new(false))) {
         Ok(s) => s,
@@ -196,6 +197,21 @@ fn item_predicates_and_components() {
     check!(bad, c.iter().any(|m| m.contains("arguments.item.component.malformed") && m.contains("Not a number")), "{c:?}");
     check!(bad, !run(&mut t.s, "give @s minecraft:diamond_sword[max_stack_size=100]").0);
     check!(bad, !run(&mut t.s, "give @s minecraft:stick[creative_slot_lock={}]").0, "transient component refused");
+    // Quantity that is no number, or out of bounds: refused, and nothing leaves the inventory
+    // (before: read as no bound at all, `clear` took everything).
+    for test in [
+        r#"count="1""#,
+        r#"!count="1""#,
+        "count~[1]",
+        r#"count~{min:"2"}"#,
+        "count~{min:5,max:1}",
+        "count=5000000000",
+        "count={min:1,foo:300b}",
+    ] {
+        hold(&mut t.s, "minecraft:stick");
+        check!(bad, !run(&mut t.s, &format!("clear @s *[{test}]")).0, "{test} accepted");
+        check_eq!(bad, held(&mut t.s, "stick"), 1, "{test} took the stack");
+    }
     assert!(bad.is_empty(), "differences:\n{}", bad.join("\n"));
 }
 

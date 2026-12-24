@@ -74,13 +74,15 @@ impl Server {
         if clock < 120_000 {
             return false;
         }
-        // An environment attribute: read on the stored biome cell, without the block zoom.
+        // An environment attribute: its default, then the dimension's layer, then the biome's
+        // (read on the stored biome cell, without the block zoom).
+        let key = "minecraft:gameplay/can_pillager_patrol_spawn";
+        let dimension = self.dim_attribute(&self.dim.name, key).is_none_or(|v| bool_attribute_layer(&v, true));
         let biome = self.stored_biome_str(p);
         self.life
             .pack
             .get("worldgen/biome", biome.trim_start_matches("minecraft:"))
-            .and_then(|b| b["attributes"]["minecraft:gameplay/can_pillager_patrol_spawn"].as_bool())
-            .unwrap_or(true)
+            .map_or(dimension, |b| bool_attribute_layer(&b["attributes"][key], dimension))
     }
 
     /// All chunks of the rectangle loaded.
@@ -106,6 +108,8 @@ impl Server {
         }
         let pos = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
         let mut m = self.new_mob(Kind::Pillager, pos, 0.0);
+        // Placed without a yaw: it keeps the small one it was built with.
+        m.yaw = m.head_yaw;
         if leader {
             m.ill.patrol_leader = true;
             // The game picks the target BEFORE placing the mob, still at the origin (0, 0, 0):
@@ -124,5 +128,92 @@ impl Server {
     /// Non-peaceful difficulty and valid block below.
     fn any_light_monster_rules(&self, p: [i32; 3]) -> bool {
         self.level.difficulty_id() != 0 && self.valid_spawn_on([p[0], p[1] - 1, p[2]], Kind::Pillager)
+    }
+}
+
+/// One layer of a boolean environment attribute applied to the value of the layers below it:
+/// absent, that value; a plain value replaces it; `{"modifier", "argument"}` combines the argument
+/// with it (`override`, `and`, `nand`, `or`, `nor`, `xor`, `xnor`, the game's set for booleans).
+pub(crate) fn bool_attribute_layer(entry: &serde_json::Value, below: bool) -> bool {
+    if let Some(b) = entry.as_bool() {
+        return b;
+    }
+    let (Some(modifier), Some(arg)) = (entry["modifier"].as_str(), entry["argument"].as_bool()) else { return below };
+    match modifier {
+        "override" => arg,
+        "and" => arg && below,
+        "nand" => !arg || !below,
+        "or" => arg || below,
+        "nor" => !arg && !below,
+        "xor" => arg ^ below,
+        "xnor" => arg == below,
+        _ => below,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::bool_attribute_layer;
+
+    const KEY: &str = "minecraft:gameplay/can_pillager_patrol_spawn";
+
+    /// Each boolean modifier against both values below (truth tables written by hand).
+    #[test]
+    fn boolean_attribute_layers_follow_their_modifier() {
+        let table = [
+            ("override", [[false, false], [true, true]]),
+            ("and", [[false, false], [false, true]]),
+            ("nand", [[true, true], [true, false]]),
+            ("or", [[false, true], [true, true]]),
+            ("nor", [[true, false], [false, false]]),
+            ("xor", [[false, true], [true, false]]),
+            ("xnor", [[true, false], [false, true]]),
+        ];
+        // `want[argument][below]`.
+        for (modifier, want) in table {
+            for (arg, row) in [false, true].into_iter().zip(want) {
+                for (below, expected) in [false, true].into_iter().zip(row) {
+                    let entry = json!({"modifier": modifier, "argument": arg});
+                    assert_eq!(bool_attribute_layer(&entry, below), expected, "{modifier} {arg} over {below}");
+                }
+            }
+        }
+        for below in [false, true] {
+            assert!(!bool_attribute_layer(&json!(false), below) && bool_attribute_layer(&json!(true), below));
+            assert_eq!(bool_attribute_layer(&serde_json::Value::Null, below), below, "absent: the value below");
+        }
+    }
+
+    /// A biome of a fresh world past the early game: patrols allowed, then refused by the biome
+    /// written as a plain `false` and as modifiers. Fails on the code before (only a plain value was
+    /// read: `{"modifier":"override","argument":false}` let the patrol through).
+    #[test]
+    fn a_biome_refusing_patrols_through_a_modifier_refuses_them() {
+        let Some((mut s, _dir)) = crate::portal_tests::open_new_world("patrol-modifier", 7) else { return };
+        s.loaded = true;
+        s.teleport = None;
+        s.load_now(&[s.chunk_pos()]);
+        match s.clocks.iter_mut().find(|(n, _)| n == "minecraft:overworld") {
+            Some(c) => c.1 = 200_000,
+            None => s.clocks.push(("minecraft:overworld".into(), 200_000)),
+        }
+        let p = super::super::super::mth::block_of(s.pos);
+        let biome = s.stored_biome_str(p).trim_start_matches("minecraft:").to_owned();
+        assert!(s.can_patrol_spawn(p), "{biome}: patrols allowed past the early game");
+        let mut def = (*s.life.pack.get("worldgen/biome", &biome).expect("biome file")).clone();
+        let cases = [
+            (json!(false), false),
+            (json!({"modifier": "override", "argument": false}), false),
+            (json!({"modifier": "and", "argument": false}), false),
+            (json!({"modifier": "xor", "argument": true}), false),
+            (json!({"modifier": "or", "argument": false}), true),
+        ];
+        for (entry, allowed) in cases {
+            def["attributes"][KEY] = entry.clone();
+            s.life.pack.insert_test_file(&format!("worldgen/biome/{biome}"), &def.to_string());
+            assert_eq!(s.can_patrol_spawn(p), allowed, "{biome} with {entry}");
+        }
     }
 }

@@ -120,23 +120,89 @@ fn digit(code: KeyCode) -> Option<u32> {
     })
 }
 
-impl crate::App {
-    /// Keyboard event: F3 keys, then the debug options screen if it is open.
-    pub(crate) fn debug_key_event(&mut self, e: &winit::event::KeyEvent) -> bool {
-        let consumed = match e.physical_key {
-            winit::keyboard::PhysicalKey::Code(k) => {
-                self.debug_key(k, e.state == winit::event::ElementState::Pressed, e.repeat)
-            }
-            _ => false,
-        };
-        consumed || self.debug_options_key(e)
-    }
+/// Message of F3+S: the folder `shown`, underlined, opens `dir`.
+pub(crate) fn dumped_textures(shown: &std::path::Path, dir: &std::path::Path) -> Component {
+    let link = crate::screenshot::open_file_link(shown.to_string_lossy().into_owned(), dir);
+    Component::translate("debug.dump_dynamic_textures", vec![rc_text::Arg::Component(link)])
+}
 
-    /// Key seen before the other handling; true if the debug screen consumes it.
-    pub(crate) fn debug_key(&mut self, code: KeyCode, pressed: bool, repeat: bool) -> bool {
-        if self.chat.input.is_some() {
+/// Actions of the F3 + … combinations, by option name.
+const ACTIONS: [&str; 22] = [
+    "reloadChunk",
+    "showHitboxes",
+    "clearChat",
+    "showChunkBorders",
+    "showAdvancedTooltips",
+    "copyRecreateCommand",
+    "spectate",
+    "switchGameMode",
+    "debugOptions",
+    "focusPause",
+    "dumpDynamicTextures",
+    "reloadResourcePacks",
+    "profiling",
+    "copyLocation",
+    "dumpVersion",
+    "profilingChart",
+    "fpsCharts",
+    "networkCharts",
+    "lightmapTexture",
+    "improvedTransparency",
+    "crash",
+    "overlay",
+];
+
+/// Whether F3 + the key `name` does something, so that the key stops there and never reaches the
+/// assignments of the game: a combination not possible now leaves it to them. `reads`: a player whose
+/// debug information is not reduced; `modes`: the game mode selector can open or move on.
+pub(crate) fn combination(o: &crate::options::Options, name: &str, reads: bool, modes: bool) -> bool {
+    ACTIONS.iter().any(|&a| {
+        let possible = match a {
+            "showHitboxes" | "showChunkBorders" | "copyLocation" => reads,
+            "switchGameMode" => modes,
+            "crash" | "overlay" => false,
+            _ => true,
+        };
+        possible && o.s(&format!("key_key.debug.{a}")) == name
+    })
+}
+
+impl crate::App {
+    /// Keyboard event, seen before the screens: the F3 keys act over all of them. True if the key
+    /// stops here; a screen that takes the whole keyboard still gets it (its field writes the letter
+    /// of F3 + …).
+    pub(crate) fn debug_key_event(&mut self, e: &winit::event::KeyEvent) -> bool {
+        let winit::keyboard::PhysicalKey::Code(code) = e.physical_key else { return false };
+        let pressed = e.state == winit::event::ElementState::Pressed;
+        // A key binding waiting for its key takes it, F3 included.
+        if pressed && self.menus.waiting_key() {
             return false;
         }
+        let shared = self.screen_takes_keyboard();
+        self.debug_key(code, pressed, e.repeat) && !shared
+    }
+
+    /// Open screen that takes every key: outside a world, dialog, question, books and signs, packs,
+    /// advancements and statistics.
+    fn screen_takes_keyboard(&self) -> bool {
+        self.chat.confirm.is_some()
+            || self.packs.server.prompt_open()
+            || self.packs.screen.is_some()
+            || self.progress.screen.is_some()
+            || !self.menus.is_open()
+                && (self.front.is_open() || self.exact.dialog.is_some() || self.special.overlay.is_some())
+    }
+
+    /// Key seen before the other handling; true if the debug screen consumes it. With the chat
+    /// open, F3 and F3 + … act like anywhere else, but the key still goes to the input field,
+    /// which writes its letter (`debug-f3.md` § 6.1): nothing is consumed there.
+    pub(crate) fn debug_key(&mut self, code: KeyCode, pressed: bool, repeat: bool) -> bool {
+        let chat = self.chat.input.is_some();
+        self.debug_key_used(code, pressed, repeat) && !chat
+    }
+
+    /// Body of [`Self::debug_key`]: true if the key did something here.
+    fn debug_key_used(&mut self, code: KeyCode, pressed: bool, repeat: bool) -> bool {
         let name = crate::options::key_name(code);
         let modifier = self.options.s("key_key.debug.modifier").to_owned();
         let overlay = self.options.s("key_key.debug.overlay").to_owned();
@@ -149,6 +215,12 @@ impl crate::App {
             self.debug.switcher = None;
             self.grab(true);
             return true;
+        }
+        // Escape in the game comes before the debug keys: with F3 held, the pause without its menu.
+        // Outside a world it is an ordinary key for the screen, and F3 still toggles on release.
+        if pressed && code == KeyCode::Escape && self.no_screen() {
+            self.debug.escape_in_game(overlay == modifier);
+            return false;
         }
         if pressed {
             if name == modifier {
@@ -185,7 +257,7 @@ impl crate::App {
                 return true;
             }
             if repeat {
-                return self.debug_action_keys().iter().any(|a| self.options.s(&format!("key_key.debug.{a}")) == name);
+                return ACTIONS.iter().any(|a| self.options.s(&format!("key_key.debug.{a}")) == name);
             }
             if self.debug_action(name) {
                 self.debug.modifier_used = true;
@@ -208,33 +280,6 @@ impl crate::App {
         }
     }
 
-    fn debug_action_keys(&self) -> [&'static str; 22] {
-        [
-            "reloadChunk",
-            "showHitboxes",
-            "clearChat",
-            "showChunkBorders",
-            "showAdvancedTooltips",
-            "copyRecreateCommand",
-            "spectate",
-            "switchGameMode",
-            "debugOptions",
-            "focusPause",
-            "dumpDynamicTextures",
-            "reloadResourcePacks",
-            "profiling",
-            "copyLocation",
-            "dumpVersion",
-            "profilingChart",
-            "fpsCharts",
-            "networkCharts",
-            "lightmapTexture",
-            "improvedTransparency",
-            "crash",
-            "overlay",
-        ]
-    }
-
     /// Feedback message (§ 6.2): `[Debug]:` bold, yellow (red for a warning).
     pub(crate) fn debug_feedback(&mut self, warning: bool, body: Component) {
         let mut prefix = Component::translate("debug.prefix", Vec::new());
@@ -243,6 +288,19 @@ impl crate::App {
         let mut c = Component::text("");
         c.extra = vec![prefix, Component::text(" "), body];
         self.chat.add_client(c);
+    }
+
+    /// F3+S: the sheets of textures in use are written in `screenshots/debug`, and the message gives
+    /// the folder to open, whether or not they could be.
+    fn debug_dump_textures(&mut self) {
+        let folder = std::path::Path::new("screenshots").join("debug");
+        let dir = crate::servers::game_dir().join(&folder);
+        match (std::fs::create_dir_all(&dir), &self.renderer) {
+            (Err(e), _) => eprintln!("texture dump {}: {e}", dir.display()),
+            (Ok(()), Some(r)) => r.dump_textures(&dir),
+            (Ok(()), None) => {}
+        }
+        self.debug_feedback(false, dumped_textures(&folder, &dir));
     }
 
     /// Translated label of a debug action's key (`F3`, `L`…).
@@ -271,38 +329,32 @@ impl crate::App {
     fn debug_action(&mut self, name: &str) -> bool {
         let is = |o: &crate::options::Options, a: &str| o.s(&format!("key_key.debug.{a}")) == name;
         let o = self.options.clone();
-        let mut done = false;
-        let has_player = self.positioned;
+        let has_player = self.positioned && self.debug_in_world();
         let reduced = self.debug.reduced();
+        let switching = self.debug.switcher.is_some();
+        let no_screen = self.pause_top() == crate::pause::Top::None && !switching && !self.front.is_open();
+        let taken = combination(&o, name, has_player && !reduced, (has_player && no_screen) || switching);
         if is(&o, "reloadChunk") {
             self.debug_reload_chunks();
             self.feedback("debug.reload_chunks.message");
-            done = true;
         }
         if is(&o, "showHitboxes") && has_player && !reduced {
             let on = self.debug.toggle("entity_hitboxes");
             self.feedback(if on { "debug.show_hitboxes.on" } else { "debug.show_hitboxes.off" });
-            done = true;
         }
         if is(&o, "clearChat") {
             self.chat.clear_messages();
-            done = true;
         }
         if is(&o, "showChunkBorders") && has_player && !reduced {
             let on = self.debug.toggle("chunk_borders");
             self.feedback(if on { "debug.chunk_boundaries.on" } else { "debug.chunk_boundaries.off" });
-            done = true;
         }
         if is(&o, "showAdvancedTooltips") {
             let on = self.flip_option("advancedItemTooltips");
             self.feedback(if on { "debug.advanced_tooltips.on" } else { "debug.advanced_tooltips.off" });
-            done = true;
         }
-        if is(&o, "copyRecreateCommand") {
-            if has_player && !reduced {
-                self.debug_copy_recreate(self.mods.shift_key());
-            }
-            done = true;
+        if is(&o, "copyRecreateCommand") && has_player && !reduced {
+            self.debug_copy_recreate(self.mods.shift_key());
         }
         if is(&o, "spectate") {
             if !has_player || self.debug.op_level < 2 {
@@ -313,40 +365,31 @@ impl crate::App {
                 let prev = self.debug.previous_mode.filter(|&m| (0..=3).contains(&m)).unwrap_or(1);
                 let _ = self.session.link.send_change_game_mode(prev);
             }
-            done = true;
         }
-        let switching = self.debug.switcher.is_some();
-        let no_screen = !self.screens.open
-            && !self.menus.is_open()
-            && self.death.is_none()
-            && !self.debug.options_open()
-            && !switching;
-        if is(&o, "switchGameMode") && self.positioned && no_screen {
+        if is(&o, "switchGameMode") && has_player && no_screen {
             if self.debug.op_level >= 2 {
                 self.debug_switcher_open();
             } else {
                 self.feedback("debug.gamemodes.error");
             }
-            done = true;
         }
         if is(&o, "debugOptions") {
             self.debug_options_toggle();
-            done = true;
         }
         if is(&o, "focusPause") {
             let on = self.flip_option("pauseOnLostFocus");
             self.feedback(if on { "debug.pause_focus.on" } else { "debug.pause_focus.off" });
-            done = true;
+        }
+        if is(&o, "dumpDynamicTextures") {
+            self.debug_dump_textures();
         }
         if is(&o, "reloadResourcePacks") {
             // Message, then full reload of the resources (`reload.rs`).
             self.feedback("debug.reload_resourcepacks.message");
             self.reload_resources();
-            done = true;
         }
         if is(&o, "profiling") {
             self.debug_profiling_toggle();
-            done = true;
         }
         if is(&o, "copyLocation") && has_player && !reduced {
             self.feedback("debug.copy_location.message");
@@ -355,12 +398,10 @@ impl crate::App {
                 "/execute in {} run tp @s {:.2} {:.2} {:.2} {:.2} {:.2}",
                 self.dimension, p[0], p[1], p[2], self.yaw, self.pitch
             ));
-            done = true;
         }
         if is(&o, "dumpVersion") {
             self.feedback("debug.version.header");
             self.debug_dump_version();
-            done = true;
         }
         for (a, c) in [
             ("profilingChart", Chart::Profiler),
@@ -370,19 +411,16 @@ impl crate::App {
         ] {
             if is(&o, a) {
                 self.debug.toggle_chart(c);
-                done = true;
             }
         }
         if is(&o, "improvedTransparency") {
             let on = self.flip_option("improvedTransparency");
             self.feedback(if on { "debug.improvedTransparency.on" } else { "debug.improvedTransparency.off" });
-            done = true;
         }
         if switching && is(&o, "switchGameMode") {
             self.debug_switcher_next();
-            done = true;
         }
-        done
+        taken
     }
 
     /// All columns re-meshed (F3+A).
@@ -464,6 +502,14 @@ impl crate::App {
             }
             self.debug.current_mode = self.env.game_mode;
         }
+        self.debug_crash_tick();
+        self.debug_charts_tick();
+        self.debugtest_tick();
+    }
+
+    /// F3+C held: countdown of the deliberate crash, on every client tick (paused and outside a
+    /// world included).
+    pub(crate) fn debug_crash_tick(&mut self) {
         if let Some((start, reported, count)) = self.debug.crash {
             let now = Instant::now();
             let remaining = 10_000 - now.duration_since(start).as_millis() as i64;
@@ -487,8 +533,6 @@ impl crate::App {
                 self.debug.crash = Some((start, now, count + 1));
             }
         }
-        self.debug_charts_tick();
-        self.debugtest_tick();
     }
 
     /// Deliberate crash (F3+C 10 s): report written, exit with an error code.

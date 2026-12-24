@@ -339,6 +339,66 @@ fn place_template_places_entities() {
     assert!((yaw + 30.0).abs() < 1e-4, "front-back turns 30° into −30°, got {yaw}");
 }
 
+/// A boat saved with its passenger is placed again, empty and with a new UUID, while the original
+/// and its passenger are still in the world. Before: the passenger's UUID, still in the
+/// template, was found in use and the boat was not placed.
+#[test]
+fn place_template_places_a_boat_saved_with_its_passenger() {
+    let mut w = world("ridden-boat");
+    w.cmd(&format!(
+        "setblock 0 {Y} 0 minecraft:structure_block[mode=save]{{mode:\"SAVE\",name:\"g6f14:boat\",posX:2,posY:0,posZ:0,sizeX:3,sizeY:3,sizeZ:3,ignoreEntities:0b}}"
+    ));
+    w.cmd(&format!(
+        "summon minecraft:oak_boat 3.5 {Y} 1.5 {{UUID:[I;0,0,0,5],Passengers:[{{id:\"minecraft:pig\",UUID:[I;0,0,0,6],NoAI:1b}}]}}"
+    ));
+    let boats = |w: &W| {
+        w.p.s
+            .all_ents()
+            .into_iter()
+            .filter(|&e| e != E::Player && w.p.s.ent_type(e) == "minecraft:oak_boat")
+            .collect::<Vec<_>>()
+    };
+    let has_rider = |w: &W, e: E| matches!(w.p.s.ent_nbt(e).get("Passengers"), Some(Nbt::List(l)) if !l.is_empty());
+    let original = boats(&w);
+    assert_eq!(original.len(), 1);
+    assert!(has_rider(&w, original[0]), "the pig rides the original");
+    let keys = w.structure([0, Y, 0], &settings(1, 0, "g6f14:boat", [2, 0, 0], [3, 3, 3], 4));
+    assert!(keys.iter().any(|k| k == "structure_block.save_success"), "keys {keys:?}");
+    w.cmd(&format!("place template g6f14:boat 10 {Y} 20"));
+    let all = boats(&w);
+    assert_eq!(all.len(), 2, "the template's boat is placed");
+    let placed = *all.iter().find(|&&e| e != original[0]).expect("placed boat");
+    assert_ne!(w.p.s.ent_uuid(placed), 5, "new UUID");
+    assert!(!has_rider(&w, placed), "placed empty");
+    assert!(has_rider(&w, original[0]), "the original keeps its passenger");
+}
+
+/// Entity data copied from a living entity carries its UUID and its passengers: each use of the
+/// spawn egg places an entity with a new UUID and without passengers. Before: the second use
+/// found the UUID in use and placed nothing.
+#[test]
+fn spawn_egg_places_a_new_entity_whatever_uuid_its_data_carries() {
+    let mut w = world("egg-uuid");
+    let mobs = |w: &W| w.p.s.mobs.list.iter().count();
+    for (ty, first) in [("minecraft:armor_stand", 2), ("minecraft:oak_boat", 12)] {
+        let components = crate::commands::snbt::parse(&format!(
+            "{{\"minecraft:entity_data\":{{id:\"{ty}\",UUID:[I;0,0,0,5],Passengers:[{{id:\"minecraft:pig\",UUID:[I;0,0,0,6]}}]}}}}"
+        ))
+        .expect("components");
+        let egg = crate::player::Stack { id: "minecraft:pig_spawn_egg".into(), count: 1, components: Some(components) };
+        let before = mobs(&w);
+        for x in [first, first + 4] {
+            assert!(w.p.s.use_spawn_egg(&egg, [x, Y - 1, 5], 1), "{ty} placed at {x}");
+        }
+        let all = w.p.s.all_ents();
+        let placed: Vec<u128> =
+            all.into_iter().filter(|&e| e != E::Player && w.p.s.ent_type(e) == ty).map(|e| w.p.s.ent_uuid(e)).collect();
+        assert_eq!(placed.len(), 2, "{ty}");
+        assert!(placed[0] != placed[1] && !placed.contains(&5), "{ty}: new UUIDs, got {placed:?}");
+        assert_eq!(mobs(&w), before, "{ty}: no passenger");
+    }
+}
+
 /// A command block copied with its data (`auto:1b`) schedules its first tick when placed, as a
 /// loaded block entity that becomes automatic.
 #[test]

@@ -5,6 +5,7 @@ use super::super::mob::{Ent, Mob};
 use super::super::mth::dist2;
 use super::GolemGoal;
 use crate::blocks::rules::*;
+use crate::player::Stack;
 use crate::server::Server;
 
 /// End of the AI step: melting (attribute `gameplay/snow_golem_melts`), snow trail (rule
@@ -42,36 +43,33 @@ pub fn post_ai_step(s: &mut Server, m: &mut Mob) {
 
 /// Shears: pumpkin removed, shearing loot dropped at eye height.
 pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<bool> {
-    if item != "minecraft:shears" || !m.golem.pumpkin {
+    if item != "minecraft:shears" {
         return None;
     }
-    s.entity_sound(m.id, "minecraft:entity.snow_golem.shear", 7, 1.0, 1.0);
-    m.golem.pumpkin = false;
-    for d in s.simple_loot("minecraft:shearing/snow_golem", None) {
-        let eye = m.eye_height();
-        s.drop_at_height(m, d, eye);
+    let shears = s.slots[slot].clone();
+    if !s.mob_shear(m, 7, shears.as_ref()) {
+        return None;
     }
     s.sheared_by_player(m);
     s.hurt_item(slot, 1);
     Some(true)
 }
 
+/// The pumpkin removed, its loot dropped at eye height.
+pub(in crate::mobs) fn shear(s: &mut Server, m: &mut Mob, category: i32, shears: Option<&Stack>) {
+    s.entity_sound(m.id, "minecraft:entity.snow_golem.shear", category, 1.0, 1.0);
+    m.golem.pumpkin = false;
+    let ctx = crate::loot::Ctx { tool: Some(shears), ..Default::default() };
+    for d in super::super::surface::loot(s, "minecraft:shearing/snow_golem", &ctx) {
+        let eye = m.eye_height();
+        s.drop_at_height(m, d, eye);
+    }
+}
+
 impl Server {
-    /// Melting: biome attribute, otherwise the dimension's (Nether).
+    /// Melting: biome attribute, otherwise the dimension type's (the Nether's).
     pub(crate) fn snow_golem_melts(&self, p: [i32; 3]) -> bool {
-        let key = "minecraft:gameplay/snow_golem_melts";
-        // An environment attribute: read on the stored biome cell, without the block zoom.
-        let biome = self.stored_biome_str(p);
-        if let Some(v) = self.life.pack.get("worldgen/biome", biome)
-            && let Some(b) = v["attributes"][key].as_bool()
-        {
-            return b;
-        }
-        self.life
-            .pack
-            .get("dimension_type", &self.dim.name)
-            .and_then(|v| v["attributes"][key].as_bool())
-            .unwrap_or(false)
+        super::super::piglins::env_bool(self, p, "minecraft:gameplay/snow_golem_melts", false)
     }
 
     /// Throw of a snowball.

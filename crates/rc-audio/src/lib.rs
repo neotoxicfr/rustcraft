@@ -12,6 +12,7 @@ pub mod mixer;
 mod pcm_cache;
 pub mod rng;
 pub mod sounds;
+pub mod speech;
 
 pub use engine::{AudioEngine, SoundHandle, SoundRequest, SubtitleEvent, output_devices};
 pub use rng::JavaRandom;

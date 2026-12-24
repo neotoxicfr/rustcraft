@@ -16,8 +16,14 @@ pub const JUMP: u8 = 4;
 pub const TARGET: u8 = 8;
 const FLAGS: [u8; 4] = [MOVE, LOOK, JUMP, TARGET];
 
-/// Species a zombie calls for help: its own and its subspecies (the zombie tag without the
-/// zombified piglin). A test checks it against `Kind::zombie_like`.
+thread_local! {
+    /// Ground items in reach of a wanted-item search with their distance, kept between searches
+    /// (`Server::nearest_wanted_item`).
+    static ITEM_ORDER: std::cell::Cell<Vec<(f64, usize)>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// Species a zombie calls for help and a trader's llama aims at: the zombie and its subspecies
+/// (the zombie tag without the zombified piglin). A test checks it against `Kind::zombie_like`.
 pub(crate) const ZOMBIE_CLASS: [Kind; 4] = [Kind::Zombie, Kind::Husk, Kind::ZombieVillager, Kind::Drowned];
 
 /// What a targeting or fleeing goal aims at.
@@ -38,7 +44,8 @@ pub enum Who {
     Fox,
     /// Rabbit (cat prey).
     Rabbit,
-    /// F04: untamed wolf (llama prey), zombies (trader's llama), illagers.
+    /// F04: untamed wolf (llama prey), zombies except the zombified piglin (trader's llama),
+    /// illagers.
     WildWolf,
     Zombie,
     Illager,
@@ -155,6 +162,8 @@ pub enum Goal {
         p: [f64; 3],
         prot: [f32; 2],
         on: bool,
+        /// The player a cat has settled on: that one no longer scares it by moving.
+        selected: Option<i32>,
     },
     FollowParent {
         speed: f64,
@@ -455,6 +464,32 @@ impl Goal {
         }
     }
 
+    /// A panic, the species' own ones included (turtle, and fox or panda behind their gate).
+    pub(crate) fn is_panic(&self) -> bool {
+        match self {
+            Goal::Panic { .. } | Goal::Surf(surface_goals::SGoal::TurtlePanic { .. }) => true,
+            Goal::Wild(super::wild::goals::WGoal::Gate { inner, .. }) => inner.is_panic(),
+            _ => false,
+        }
+    }
+
+    /// A goal of a tamed animal that is about its owner (where they are, whether they sleep).
+    fn is_about_owner(&self) -> bool {
+        matches!(
+            self,
+            Goal::SitOrdered
+                | Goal::FollowOwner { .. }
+                | Goal::CatRelax { .. }
+                | Goal::Surf(surface_goals::SGoal::LandOnShoulder { .. })
+        )
+    }
+
+    /// A target goal that takes up its owner's fight: about the owner until it starts, then about
+    /// the target alone.
+    fn takes_owners_fight(&self) -> bool {
+        matches!(self, Goal::OwnerHurtBy { .. } | Goal::OwnerHurt { .. })
+    }
+
     /// The possible-interruption test (F09: dolphin breathing, treasure and jump do not yield).
     fn interruptable(&self) -> bool {
         !matches!(self, Goal::Sea(a) if !a.interruptable()) && !matches!(self, Goal::Wild(w) if !w.interruptable())
@@ -536,7 +571,7 @@ pub(crate) fn who_fits(who: Who, o: &Mob) -> bool {
         Who::PolarBear => o.kind == Kind::PolarBear,
         Who::IronGolem => o.kind == Kind::IronGolem,
         Who::WildWolf => o.kind == Kind::Wolf && !o.tame,
-        Who::Zombie => o.kind.zombie_like(),
+        Who::Zombie => ZOMBIE_CLASS.contains(&o.kind),
         Who::Illager => super::illagers::is_illager(o.kind),
         Who::Enemy => super::golems::is_enemy(o.kind),
         Who::GolemPrey => super::golems::is_enemy(o.kind) && o.kind != Kind::Creeper,
@@ -558,9 +593,8 @@ const CLOSED_CLASS_SPECIES: usize = 5;
 pub(crate) fn who_species(who: Who) -> Option<[Kind; CLOSED_CLASS_SPECIES]> {
     let species: &[Kind] = match who {
         Who::Villager => &[Kind::Villager, Kind::WanderingTrader],
-        Who::ZombieClass | Who::Zombie => {
-            &[Kind::Zombie, Kind::Husk, Kind::ZombieVillager, Kind::Drowned, Kind::ZombifiedPiglin]
-        }
+        Who::ZombieClass => &[Kind::Zombie, Kind::Husk, Kind::ZombieVillager, Kind::Drowned, Kind::ZombifiedPiglin],
+        Who::Zombie => &ZOMBIE_CLASS,
         Who::Skeleton => &[Kind::Skeleton, Kind::Stray, Kind::Bogged, Kind::Parched, Kind::WitherSkeleton],
         Who::Endermite => &[Kind::Endermite],
         Who::WolfPrey => &[Kind::Sheep, Kind::Rabbit, Kind::Fox],
@@ -740,12 +774,14 @@ impl Server {
     }
 
     /// The neutral mob's anger names the installed player: its own anger at them, or the
-    /// universal anger (rule on, still angry, at nobody in particular), which takes in every
-    /// player. Its own anger names one player, the one it is bound to: while a target search
-    /// tries another player, the mob is still bound to the one who angered it.
+    /// universal anger (rule on, still angry, at nobody in particular: not at someone away or not
+    /// loaded either), which takes in every player. Its own anger names one player, the one it is
+    /// bound to: while a target search tries another player, the mob is still bound to the one who
+    /// angered it.
     fn angry_at_the_player(&self, m: &Mob) -> bool {
         (m.anger_target == Some(Ent::Player) && m.may_mean_player(self.player_id))
             || (m.anger_target.is_none()
+                && [m.anger_uuid, m.pig.anger_uuid, m.wild.angry_at].iter().all(Option::is_none)
                 && m.anger_end > 0
                 && m.anger_end > self.time
                 && self.rule("minecraft:universal_anger", false))
@@ -767,10 +803,7 @@ impl Server {
         let mut gear: [Option<&Stack>; 8] = [None; 8];
         let (discrete, invisible) = match target {
             Ent::Player => {
-                let sel = 36 + self.held as usize;
-                for (k, idx) in [(0, sel), (1, 45), (2, 8), (3, 7), (4, 6), (5, 5)] {
-                    gear[k] = self.slots.get(idx).and_then(Option::as_ref);
-                }
+                gear = std::array::from_fn(|k| self.equip_stack(k));
                 (self.sneaking, self.life.fx.has("minecraft:invisibility"))
             }
             Ent::Mob(id) => {
@@ -790,13 +823,12 @@ impl Server {
             let cover = (worn as f32 / 4.0).max(0.1);
             v *= 0.7 * f64::from(cover);
         }
-        const SLOT_NAMES: [&str; 8] = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"];
         let viewer_ty = viewer.kind.info().name;
         for (k, g) in gear.iter().enumerate() {
             let Some(st) = g else { continue };
             let Some(mv) = self.comp_json(st, "minecraft:mob_visibility") else { continue };
             let Some(eq) = self.comp_json(st, "minecraft:equippable") else { continue };
-            if eq["slot"].as_str() != Some(SLOT_NAMES[k]) {
+            if eq["slot"].as_str() != Some(super::mob::SLOT_NAMES[k]) {
                 continue;
             }
             let types = mv.get("targeting_entity_types");
@@ -832,6 +864,7 @@ impl Server {
             Passenger::Mob(id) => self
                 .mob_ref(id)
                 .is_some_and(|o| o.id != vehicle && self.passengers_carry(&o.mount.passengers, o.id, who)),
+            Passenger::Other(id) => id != vehicle && self.passengers_carry(self.riders_of(id), id, who),
         })
     }
 
@@ -934,14 +967,14 @@ impl Server {
         test: &mut dyn FnMut(&Server, &mut Mob, Ent) -> bool,
         one_pass: bool,
     ) -> Option<Ent> {
-        if who == Who::Player {
-            return test(self, m, Ent::Player).then_some(Ent::Player);
-        }
         let bb = m.bbox();
         let area = rc_physics::Aabb {
             min: [bb.min[0] - inflate[0], bb.min[1] - inflate[1], bb.min[2] - inflate[2]],
             max: [bb.max[0] + inflate[0], bb.max[1] + inflate[1], bb.max[2] + inflate[2]],
         };
+        if who == Who::Player {
+            return (self.player_aabb().intersects(&area) && test(self, m, Ent::Player)).then_some(Ent::Player);
+        }
         let from = [m.pos()[0], if from_eye { m.eye_y() } else { m.pos()[1] }, m.pos()[2]];
         let mut best: Option<(f64, Ent)> = None;
         if one_pass {
@@ -990,29 +1023,38 @@ impl Server {
             min: [bb.min[0] - 32.0, bb.min[1] - 16.0, bb.min[2] - 32.0],
             max: [bb.max[0] + 32.0, bb.max[1] + 16.0, bb.max[2] + 32.0],
         };
-        let mut list: Vec<(f64, usize)> = self
-            .life
-            .drops
-            .iter()
-            .enumerate()
-            .filter(|(_, d)| {
-                let ib = rc_physics::Aabb {
-                    min: [d.pos[0] - 0.125, d.pos[1], d.pos[2] - 0.125],
-                    max: [d.pos[0] + 0.125, d.pos[1] + 0.25, d.pos[2] + 0.125],
-                };
-                !d.is_removed() && ib.intersects(&area)
-            })
-            .map(|(i, d)| (dist2(m.pos(), d.pos), i))
-            .collect();
+        // The order list of the previous search, refilled in place: an item the mob keeps refusing
+        // nearby no longer costs a new list at every sensor pass (taken out of its cell, so a
+        // nested search would only start an empty one).
+        let mut list = ITEM_ORDER.take();
+        list.clear();
+        list.extend(
+            self.life
+                .drops
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| {
+                    let ib = rc_physics::Aabb {
+                        min: [d.pos[0] - 0.125, d.pos[1], d.pos[2] - 0.125],
+                        max: [d.pos[0] + 0.125, d.pos[1] + 0.25, d.pos[2] + 0.125],
+                    };
+                    !d.is_removed() && ib.intersects(&area)
+                })
+                .map(|(i, d)| (dist2(m.pos(), d.pos), i)),
+        );
+        // Stable: items at the same distance keep the order of the ground items.
         list.sort_by(|a, b| a.0.total_cmp(&b.0));
         let eye = [m.pos()[0], m.eye_y(), m.pos()[2]];
-        list.into_iter()
-            .map(|(d, i)| (d, &self.life.drops[i]))
+        let found = list
+            .iter()
+            .map(|&(d, i)| (d, &self.life.drops[i]))
             .find(|(d, it)| {
                 let p = it.pos;
                 wants(&it.stack) && *d < 32.0 * 32.0 && !self.clip_blocks(eye, [p[0], p[1] + f64::from(0.2125f32), p[2]])
             })
-            .map(|(_, it)| it.id)
+            .map(|(_, it)| it.id);
+        ITEM_ORDER.set(list);
+        found
     }
 
     fn holding(&self, f: Food) -> bool {
@@ -1051,6 +1093,11 @@ impl Server {
     // ---------- Goal operations ----------
 
     pub(crate) fn goal_can_use(&mut self, g: &mut Goal, m: &mut Mob) -> bool {
+        if (g.is_about_owner() || g.takes_owners_fight())
+            && let Some(owner) = self.seat_of_owner_not_installed(m)
+        {
+            return self.with_owner_installed(m, owner, |s, m| s.goal_can_use(g, m));
+        }
         match g {
             Goal::Extra(x) => self.xg_can_use(x, m),
             Goal::Cube(c) => self.cube_goal_can_use(c, m),
@@ -1266,7 +1313,7 @@ impl Server {
                 if !self.owner_here(m) {
                     return true;
                 }
-                if dist2(m.pos(), self.pos) < 144.0 && self.mobs.player_hurt_by.is_some() {
+                if dist2(m.pos(), self.pos) < 144.0 && self.foe_of_installed_player(false).is_some() {
                     return false;
                 }
                 m.ordered_to_sit
@@ -1322,6 +1369,9 @@ impl Server {
                 if m.kind.base() == Kind::Spider && self.magic_light(m.block_pos()) >= 0.5 {
                     return false;
                 }
+                if *who == Who::Enemy && !super::end::shulker::defends(self, m) {
+                    return false;
+                }
                 if *interval > 0 && m.rng.next_int_bound(*interval) != 0 {
                     return false;
                 }
@@ -1341,8 +1391,15 @@ impl Server {
                             && s.targeting_ok(m, Ent::Player, true, follow, true, true)
                     };
                     self.pick_nearest_player(m, eyes, passes).then_some(Ent::Player)
+                } else if !super::surface::may_hunt(m, w) {
+                    None
                 } else {
-                    self.nearest_of(m, w, [follow, follow, follow], true, &mut |s, m, e| {
+                    let reach = if m.kind == Kind::Shulker {
+                        super::end::shulker::defense_reach(m, follow)
+                    } else {
+                        [follow; 3]
+                    };
+                    self.nearest_of(m, w, reach, true, &mut |s, m, e| {
                         s.targeting_ok(m, e, true, follow, true, true)
                     })
                 };
@@ -1359,17 +1416,17 @@ impl Server {
                 if !recent {
                     return false;
                 }
-                let Some((who, ts)) = self.mobs.player_hurt_by else { return false };
+                let Some((who, other_player, ts)) = self.foe_of_installed_player(false) else { return false };
                 *by = Some(who);
-                ts != *stamp && self.target_can_attack(base, m, who, true, true) && self.wolf_wants_to_attack(who)
+                ts != *stamp && self.takes_on_owners_foe(base, m, who, other_player)
             }
             Goal::OwnerHurt { base, stamp, hit } => {
                 if !m.tame || m.ordered_to_sit || !self.owner_here(m) {
                     return false;
                 }
-                let Some((who, ts)) = self.mobs.player_hit else { return false };
+                let Some((who, other_player, ts)) = self.foe_of_installed_player(true) else { return false };
                 *hit = Some(who);
-                ts != *stamp && self.target_can_attack(base, m, who, true, true) && self.wolf_wants_to_attack(who)
+                ts != *stamp && self.takes_on_owners_foe(base, m, who, other_player)
             }
             Goal::ResetAnger { stamp, .. } => {
                 self.rule("minecraft:universal_anger", false)
@@ -1394,6 +1451,11 @@ impl Server {
     }
 
     pub(crate) fn goal_can_continue(&mut self, g: &mut Goal, m: &mut Mob) -> bool {
+        if g.is_about_owner()
+            && let Some(owner) = self.seat_of_owner_not_installed(m)
+        {
+            return self.with_owner_installed(m, owner, |s, m| s.goal_can_continue(g, m));
+        }
         match g {
             Goal::Extra(x) => self.xg_can_continue(x, m),
             Goal::Panic { .. } | Goal::Stroll { .. } | Goal::FleeSun { .. } => !m.nav.is_done(),
@@ -1418,8 +1480,8 @@ impl Server {
                 let Some(p) = partner.and_then(|id| self.mob_ref(id)) else { return false };
                 p.alive() && p.is_in_love() && *love_time < 60 && !self.is_panicking(p)
             }
-            Goal::Tempt { scare, p, prot, .. } => {
-                if *scare && super::surface::can_scare(m) {
+            Goal::Tempt { scare, p, prot, selected, .. } => {
+                if *scare && super::surface::can_scare(m) && *selected != Some(self.player_id) {
                     if dist2(m.pos(), self.pos) < 36.0 {
                         if dist2(self.pos, *p) > 0.010_000_000_000_000_002 {
                             return false;
@@ -1526,6 +1588,11 @@ impl Server {
     }
 
     pub(crate) fn goal_start(&mut self, g: &mut Goal, m: &mut Mob) {
+        if (g.is_about_owner() || g.takes_owners_fight())
+            && let Some(owner) = self.seat_of_owner_not_installed(m)
+        {
+            return self.with_owner_installed(m, owner, |s, m| s.goal_start(g, m));
+        }
         match g {
             Goal::Extra(x) => self.xg_start(x, m),
             Goal::Cube(c) => self.cube_goal_start(c, m),
@@ -1643,12 +1710,12 @@ impl Server {
             }
             Goal::OwnerHurtBy { base, stamp, by } => {
                 m.target = *by;
-                *stamp = self.mobs.player_hurt_by.map_or(0, |h| h.1);
+                *stamp = self.start_owners_fight(m, false);
                 Self::target_start(base);
             }
             Goal::OwnerHurt { base, stamp, hit } => {
                 m.target = *hit;
-                *stamp = self.mobs.player_hit.map_or(0, |h| h.1);
+                *stamp = self.start_owners_fight(m, true);
                 Self::target_start(base);
             }
             Goal::ResetAnger { stamp, alert } => {
@@ -1676,6 +1743,11 @@ impl Server {
             Goal::EndermanLook { aggro, teleport, .. } => {
                 *aggro = reduced(5);
                 *teleport = 0;
+                // Taking over from a retaliation, whose target was just dropped: it calms down
+                // first, then notes the stare.
+                if m.target.is_none() {
+                    Self::enderman_target_changed(m, Some(Ent::Player));
+                }
                 m.stared_at = true;
             }
             _ => {}
@@ -1683,6 +1755,11 @@ impl Server {
     }
 
     pub(crate) fn goal_stop(&mut self, g: &mut Goal, m: &mut Mob) {
+        if g.is_about_owner()
+            && let Some(owner) = self.seat_of_owner_not_installed(m)
+        {
+            return self.with_owner_installed(m, owner, |s, m| s.goal_stop(g, m));
+        }
         match g {
             Goal::Extra(x) => self.xg_stop(x, m),
             Goal::CatRelax { on_bed, .. } => self.cat_relax_stop(m, on_bed),
@@ -1726,7 +1803,7 @@ impl Server {
                 m.aggressive = false;
                 *see = 0;
                 *attack_time = -1;
-                m.use_ticks = -1;
+                self.mob_stop_using(m);
             }
             Goal::Swell { target } => *target = None,
             Goal::Avoid { from, .. } => *from = None,
@@ -1760,6 +1837,11 @@ impl Server {
     }
 
     pub(crate) fn goal_tick(&mut self, g: &mut Goal, m: &mut Mob) {
+        if g.is_about_owner()
+            && let Some(owner) = self.seat_of_owner_not_installed(m)
+        {
+            return self.with_owner_installed(m, owner, |s, m| s.goal_tick(g, m));
+        }
         match g {
             Goal::Extra(x) => self.xg_tick(x, m),
             Goal::Cube(c) => self.cube_goal_tick(c, m),
@@ -1791,7 +1873,7 @@ impl Server {
                     self.breed(m, pid);
                 }
             }
-            Goal::Tempt { speed, stop, .. } => {
+            Goal::Tempt { speed, stop, selected, .. } => {
                 let eye = self.player_eye_y();
                 // Look: species' max head deviation + 20, species' max pitch.
                 self.look_at(m, [self.pos[0], eye, self.pos[2]], max_head_y(m.kind) + 20.0, max_head_x(m));
@@ -1801,6 +1883,14 @@ impl Server {
                     let s = *speed;
                     let p = self.pos;
                     self.move_to_entity(m, p, s);
+                }
+                // A cat settles on the player who tempts it, and changes its mind, now and then.
+                if m.kind == Kind::Cat {
+                    if selected.is_none() && m.rng.next_int_bound(reduced(600)) == 0 {
+                        *selected = Some(self.player_id);
+                    } else if m.rng.next_int_bound(reduced(500)) == 0 {
+                        *selected = None;
+                    }
                 }
             }
             Goal::FollowParent { speed, parent, recalc } => {
@@ -2043,17 +2133,21 @@ impl Server {
             m.move_ctl.strafe_fwd = if *back { -0.5 } else { 0.5 };
             m.move_ctl.strafe_right = if *cw { 0.5 } else { -0.5 };
             m.move_ctl.speed_mod = 0.25;
+            // The mount it steers turns toward the target too.
+            if let Some(v) = self.steered_mount_index(m).and_then(|i| self.mobs.list.get_mut(i)) {
+                mob_look_at_direct(v, tp, eye, 30.0, 30.0);
+            }
             mob_look_at_direct(m, tp, eye, 30.0, 30.0);
         } else {
             self.look_at(m, [tp[0], eye, tp[2]], 30.0, 30.0);
         }
         if m.use_ticks >= 0 {
             if !has && *see < -60 {
-                m.use_ticks = -1;
+                self.mob_stop_using(m);
             } else if has {
                 let pull = m.use_ticks;
                 if pull >= 20 {
-                    m.use_ticks = -1;
+                    self.mob_stop_using(m);
                     self.shoot_arrow(m, t, bow_power(pull));
                     *attack_time = *min_interval;
                 }
@@ -2061,7 +2155,8 @@ impl Server {
         } else {
             *attack_time -= 1;
             if *attack_time <= 0 && *see >= -60 {
-                m.use_ticks = 0;
+                let bow_in_main = m.equipment[0].as_ref().is_some_and(|s| s.id == "minecraft:bow");
+                self.mob_start_using(m, usize::from(!bow_in_main));
             }
         }
     }
@@ -2149,6 +2244,10 @@ impl Server {
             }
         }
         m.target = Some(t);
+        if m.kind == Kind::Enderman {
+            // Taken again at each pass: daylight only sends it away 600 ticks after the last one.
+            m.target_change_time = m.tick_count;
+        }
         true
     }
 
@@ -2412,7 +2511,31 @@ impl Server {
     }
 
     pub(crate) fn bright_outside(&self) -> bool {
-        self.dim.is_overworld() && self.mob_sky_darken() < 4
+        !self.dim_kind().fixed_time && self.mob_sky_darken() < 4
+    }
+
+    /// Whether the tamed animal `m` takes on `who`, the being its owner (the installed player)
+    /// fought: a mob, or another player (entity id `other_player`) the owner may hurt.
+    fn takes_on_owners_foe(&mut self, base: &mut TBase, m: &mut Mob, who: Ent, other_player: Option<i32>) -> bool {
+        match other_player {
+            Some(id) => {
+                self.owners_enemy_passes(m, id, |s, m| s.target_can_attack(base, m, Ent::Player, true, true))
+            }
+            None => self.target_can_attack(base, m, who, true, true) && self.wolf_wants_to_attack(who),
+        }
+    }
+
+    /// Start of an owner's fight: against another player, the animal deals with that one from now
+    /// on, installed for the rest of its tick. Returns the date of the hit it answers.
+    fn start_owners_fight(&mut self, m: &mut Mob, victim: bool) -> i32 {
+        let Some((_, other_player, at)) = self.foe_of_installed_player(victim) else { return 0 };
+        if let Some(id) = other_player
+            && let Some(enemy) = self.seat_of_player_here(id)
+        {
+            m.bind_to_player(id);
+            self.install_player_for_mob(m, enemy);
+        }
+        at
     }
 
     fn owner_here(&self, m: &Mob) -> bool {
@@ -2440,7 +2563,7 @@ impl Server {
     }
 
     fn is_panicking(&self, m: &Mob) -> bool {
-        m.goals.running(|g| matches!(g, Goal::Panic { .. }))
+        m.goals.running(Goal::is_panic)
     }
 
     fn should_panic(&self, m: &Mob, tag: &str) -> bool {
@@ -2707,6 +2830,9 @@ impl Server {
             if m.kind != Kind::Parrot && self.bname([p[0], p[1] - 1, p[2]]).ends_with("_leaves") {
                 continue;
             }
+            // Like the game, the box tested is the mob's own moved by the whole blocks between its
+            // block and the landing one: it keeps the mob's fraction within its block, not the
+            // landing spot's centre (a wall next to that fraction can refuse a free centre).
             let bp = m.block_pos();
             let b = m.bbox().offset(f64::from(p[0] - bp[0]), f64::from(p[1] - bp[1]), f64::from(p[2] - bp[2]));
             if !self.room_free(room, &b) {
@@ -2789,7 +2915,7 @@ pub(crate) fn max_head_x(m: &Mob) -> f32 {
 }
 
 /// Head/body deviation bound: 75 degrees, 1 for the dolphin, 45 for the
-/// ravager (F07), F10's own values.
+/// ravager (F07), 30 for the camels, F10's own values.
 pub(crate) fn max_head_y(kind: super::species::Kind) -> f32 {
     if let Some((_, y)) = super::end::head_limits(kind) {
         return y;
@@ -2799,7 +2925,7 @@ pub(crate) fn max_head_y(kind: super::species::Kind) -> f32 {
         Kind::Dolphin => 1.0,
         Kind::Ravager => 45.0,
         // F14: breeze.
-        Kind::Breeze => 30.0,
+        Kind::Breeze | Kind::Camel | Kind::CamelHusk => 30.0,
         k => super::brainy::max_head_y(k).unwrap_or(75.0),
     }
 }

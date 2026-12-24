@@ -6,7 +6,9 @@
 //! - the due entries are taken one at a time, so a due function that clears or replaces another
 //!   entry due at the same tick stops it;
 //! - an entry taken after its due tick (read back overdue) leaves its id behind: `clear` still
-//!   counts it and the suggestions still show it, until it is cleared or the world is reopened.
+//!   counts it and the suggestions still show it, until it is cleared or the world is reopened;
+//! - what is forgotten when it is taken is its id at the current tick: another entry of that id due
+//!   right now still runs, but `clear` and `replace` no longer see it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -20,6 +22,9 @@ struct Entry {
     id: String,
     /// What it runs when that is not `id` itself (only a file written by another tool).
     other_target: Option<Box<str>>,
+    /// Former list only: its id was forgotten at its due tick (see the module notes); the ordered
+    /// queue drops the key from `keys_of` instead.
+    forgotten: bool,
 }
 
 impl Entry {
@@ -44,6 +49,9 @@ pub struct ScheduledFunctions {
     by_due: BTreeMap<(i64, u64), Entry>,
     /// Keys of each id: those in `by_due`, and those of entries taken overdue.
     keys_of: HashMap<String, Vec<(i64, u64)>>,
+    /// The key and key list of the last id taken out of `keys_of` at its due tick, emptied, for
+    /// the next new id: a function that schedules itself every tick allocates neither again.
+    spare: Option<(String, Vec<(i64, u64)>)>,
     next_order: u64,
     /// Changed since the file was read or last written: written at the next save. An absent or
     /// unreadable file counts as changed, so the first save writes it, like the game.
@@ -58,6 +66,7 @@ impl ScheduledFunctions {
             overdue_ids: Vec::new(),
             by_due: BTreeMap::new(),
             keys_of: HashMap::new(),
+            spare: None,
             next_order: 0,
             dirty: true,
         }
@@ -75,12 +84,18 @@ impl ScheduledFunctions {
     /// Schedules `id` (a function, or `#tag`) at `due`, after the entries already due then;
     /// nothing if `id` already waits for that tick.
     pub fn add(&mut self, due: i64, id: String) {
-        self.add_entry(due, Entry { id, other_target: None });
+        self.add_entry(due, Entry { id, other_target: None, forgotten: false });
     }
 
     fn add_entry(&mut self, due: i64, entry: Entry) {
         if self.ordered {
-            let keys = self.keys_of.entry_ref(entry.id.as_str()).or_default();
+            if !self.keys_of.contains_key(entry.id.as_str()) {
+                let (mut key, keys) = self.spare.take().unwrap_or_default();
+                key.clear();
+                key.push_str(&entry.id);
+                self.keys_of.insert(key, keys);
+            }
+            let keys = self.keys_of.get_mut(entry.id.as_str()).expect("keys of the id");
             if keys.iter().any(|k| k.0 == due) {
                 return;
             }
@@ -89,7 +104,7 @@ impl ScheduledFunctions {
             keys.push(key);
             self.by_due.insert(key, entry);
         } else {
-            let waiting = self.list.iter().any(|(t, e)| *t == due && e.id == entry.id);
+            let waiting = self.list.iter().any(|(t, e)| *t == due && e.id == entry.id && !e.forgotten);
             if waiting || self.overdue_ids.iter().any(|(i, t)| *t == due && *i == entry.id) {
                 return;
             }
@@ -108,7 +123,7 @@ impl ScheduledFunctions {
             keys.len()
         } else {
             let before = self.list.len() + self.overdue_ids.len();
-            self.list.retain(|(_, e)| e.id != id);
+            self.list.retain(|(_, e)| e.id != id || e.forgotten);
             self.overdue_ids.retain(|(i, _)| i != id);
             before - self.list.len() - self.overdue_ids.len()
         };
@@ -126,11 +141,10 @@ impl ScheduledFunctions {
 
     fn pop_ordered(&mut self, now: i64) -> Option<Entry> {
         let first = self.by_due.first_entry().filter(|e| e.key().0 <= now)?;
-        let (key, entry) = first.remove_entry();
-        // The game forgets the id at the current tick only: an overdue entry keeps it.
-        if key.0 == now {
-            self.forget_key(&entry.id, key);
-        }
+        let entry = first.remove();
+        // The game forgets the id at the current tick, not at the due one: an overdue entry keeps
+        // its own, and another entry of that id due right now loses it.
+        self.forget_key(&entry.id, now);
         Some(entry)
     }
 
@@ -140,15 +154,18 @@ impl ScheduledFunctions {
         let (due, entry) = self.list.remove(i);
         if due < now {
             self.overdue_ids.push((entry.id.clone(), due));
+            for (_, e) in self.list.iter_mut().filter(|(t, e)| *t == now && e.id == entry.id) {
+                e.forgotten = true;
+            }
         }
         Some(entry)
     }
 
-    fn forget_key(&mut self, id: &str, key: (i64, u64)) {
+    fn forget_key(&mut self, id: &str, due: i64) {
         if let Some(keys) = self.keys_of.get_mut(id) {
-            keys.retain(|k| *k != key);
+            keys.retain(|k| k.0 != due);
             if keys.is_empty() {
-                self.keys_of.remove(id);
+                self.spare = self.keys_of.remove_entry(id);
             }
         }
     }
@@ -158,7 +175,8 @@ impl ScheduledFunctions {
         let ids: BTreeSet<&str> = if self.ordered {
             self.keys_of.keys().map(String::as_str).collect()
         } else {
-            self.list.iter().map(|(_, e)| e.id.as_str()).chain(self.overdue_ids.iter().map(|(i, _)| i.as_str())).collect()
+            let waiting = self.list.iter().filter(|(_, e)| !e.forgotten).map(|(_, e)| e.id.as_str());
+            waiting.chain(self.overdue_ids.iter().map(|(i, _)| i.as_str())).collect()
         };
         ids.into_iter().map(str::to_owned).collect()
     }
@@ -178,7 +196,7 @@ impl ScheduledFunctions {
     /// id already waiting for the same tick skipped), an event the game would refuse skipped.
     /// Absent, unreadable or without an event list: empty queue, written at the next save.
     pub(crate) fn read_saved(&mut self, world: &Path) {
-        let root = crate::nbtio::read_dat(&file_path(world)).ok();
+        let root = crate::saved_data::read(&file_path(world), rc_datafix::SavedData::ScheduledEvents);
         let Some(Nbt::List(events)) = root.as_ref().and_then(|r| r.get("data")?.get("events")) else {
             self.dirty = true;
             return;
@@ -236,10 +254,14 @@ pub(crate) fn file_path(world: &Path) -> PathBuf {
     world.join("data").join("minecraft").join("scheduled_events.dat")
 }
 
-/// One saved event: due tick (integer), id (string), callback (function or function tag with a
-/// valid identifier, written with or without its `minecraft:` namespace).
+/// One saved event: due tick (any number, decimals cut), id (string), callback (function or
+/// function tag with a valid identifier, written with or without its `minecraft:` namespace).
 fn read_event(event: &Nbt) -> Option<(i64, Entry)> {
-    let due = event.get("trigger_time")?.as_i64()?;
+    let due = match event.get("trigger_time")? {
+        Nbt::Float(t) => *t as i64,
+        Nbt::Double(t) => *t as i64,
+        t => t.as_i64()?,
+    };
     let id = event.get("id")?.as_str()?.to_owned();
     let callback = event.get("callback")?;
     let target_id = identifier(callback.get("id")?.as_str()?)?;
@@ -249,12 +271,12 @@ fn read_event(event: &Nbt) -> Option<(i64, Entry)> {
         _ => return None,
     };
     let other_target = (target != id).then(|| target.into_boxed_str());
-    Some((due, Entry { id, other_target }))
+    Some((due, Entry { id, other_target, forgotten: false }))
 }
 
 /// `ns:path` (`minecraft:` when the namespace is missing or empty); `None` if a character is not
 /// allowed (namespace `a-z 0-9 _ . -`, path the same and `/`).
-fn identifier(text: &str) -> Option<String> {
+pub(crate) fn identifier(text: &str) -> Option<String> {
     let (namespace, path) = match text.split_once(':') {
         Some(("", path)) => ("minecraft", path),
         Some((namespace, path)) => (namespace, path),

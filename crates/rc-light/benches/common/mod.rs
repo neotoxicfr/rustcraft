@@ -375,10 +375,12 @@ pub fn replay(
                 let pos = apply_event(&mut g, tr, e);
                 let (a, b) = (ALLOCS.load(Relaxed), BYTES.load(Relaxed));
                 let t0 = std::time::Instant::now();
-                touched.push(f(&mut g, tr.height, t, tr.has_sky, &pos));
+                let sections = f(&mut g, tr.height, t, tr.has_sky, &pos);
                 spent += t0.elapsed();
                 IN_ALLOCS.fetch_add(ALLOCS.load(Relaxed) - a, Relaxed);
                 IN_BYTES.fetch_add(BYTES.load(Relaxed) - b, Relaxed);
+                // Kept out of the measure: growing the list allocates too.
+                touched.push(sections);
             }
         }
     }

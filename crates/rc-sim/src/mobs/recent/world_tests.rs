@@ -311,16 +311,16 @@ fn shrieker_summons_warden() {
     step(&mut p, 2);
     walk(&mut p, [216.5, -59.0, 210.6]);
     step(&mut p, 2);
-    let lvl = p.s.mobs.rec.warden_tracker.warning_level;
+    let lvl = p.s.life.vit.warden_tracker.warning_level;
     assert_eq!(lvl, 1, "first warning");
     // Level 3 and empty cooldown: the next shriek summons a warden.
-    p.s.mobs.rec.warden_tracker.warning_level = 3;
-    p.s.mobs.rec.warden_tracker.cooldown = 0;
+    p.s.life.vit.warden_tracker.warning_level = 3;
+    p.s.life.vit.warden_tracker.cooldown = 0;
     step(&mut p, 100);
     walk(&mut p, [216.5, -59.0, 210.7]);
     step(&mut p, 100);
     let w = p.s.mobs.list.iter().find(|m| m.kind == Kind::Warden);
-    eprintln!("level {}, warden {:?}", p.s.mobs.rec.warden_tracker.warning_level, w.map(|m| m.pos()));
+    eprintln!("level {}, warden {:?}", p.s.life.vit.warden_tracker.warning_level, w.map(|m| m.pos()));
     assert!(w.is_some(), "no warden summoned");
     cleanup(p, dir);
 }
@@ -392,17 +392,21 @@ fn recent_saved_and_reloaded() {
 }
 
 /// Demo world (screenshots): warden, breeze, creaking and its heart, harnessed and baby happy ghast,
-/// dried ghast, shrieker. `RUSTCRAFT_F14_PREP` = destination,
-/// `RUSTCRAFT_F14_SCENE` = `static` (no AI, creative, day) or `live` (AI, survival, night).
+/// dried ghast, shrieker. `RUSTCRAFT_RECENT_MOBS_DEMO_DEST` = destination, a folder that must not
+/// exist yet; `RUSTCRAFT_RECENT_MOBS_DEMO_SCENE` = `static` (no AI, creative, day) or `live` (AI,
+/// survival, night).
 #[test]
 #[ignore]
 fn prep_recent_world() {
     let (Ok(dest), Some(world), Some(data)) =
-        (std::env::var("RUSTCRAFT_F14_PREP"), crate::tests::test_world(), rc_testdata::version_data())
+        (std::env::var("RUSTCRAFT_RECENT_MOBS_DEMO_DEST"), crate::tests::test_world(), rc_testdata::version_data())
     else {
         return;
     };
-    let live = std::env::var("RUSTCRAFT_F14_SCENE").is_ok_and(|s| s == "live");
+    let dest = std::path::PathBuf::from(dest);
+    // Refused before the preparation: nothing is changed in a folder that already exists.
+    assert!(!dest.exists(), "{} already exists: give a folder that does not exist yet", dest.display());
+    let live = std::env::var("RUSTCRAFT_RECENT_MOBS_DEMO_SCENE").is_ok_and(|s| s == "live");
     let dir = super::super::tests::prep(&world, "f14prep", if live { 0 } else { 1 }, "normal", &[]);
     {
         let mut p = Probe::open(&dir, std::sync::Arc::new(data));
@@ -442,8 +446,51 @@ fn prep_recent_world() {
         p.run("save\n");
     }
     super::super::tests::move_player(&dir, [216.5, -59.0, 202.5]);
-    let dest = std::path::PathBuf::from(dest);
-    let _ = std::fs::remove_dir_all(&dest);
-    std::fs::rename(&dir, &dest).unwrap();
-    eprintln!("F14 world prepared: {}", dest.display());
+    publish_world(&dir, &dest).unwrap();
+    eprintln!("recent mobs demo world prepared: {}", dest.display());
+}
+
+/// Publishes the world prepared in `from` at `dest`, which must not exist: an existing folder (the
+/// source world named by mistake, another world) is refused and left as it is. A rename when both
+/// stand on one volume; otherwise a copy beside `dest`, then renamed there in one step.
+fn publish_world(from: &std::path::Path, dest: &std::path::Path) -> Result<(), String> {
+    let free = |p: &std::path::Path| {
+        if p.exists() {
+            Err(format!("{} already exists: give a folder that does not exist yet", p.display()))
+        } else {
+            Ok(())
+        }
+    };
+    free(dest)?;
+    if std::fs::rename(from, dest).is_ok() {
+        return Ok(());
+    }
+    let mut name = dest.file_name().ok_or_else(|| format!("{}: no folder name", dest.display()))?.to_owned();
+    name.push(".part");
+    let staging = dest.with_file_name(name);
+    free(&staging)?;
+    crate::tests::copy_dir(from, &staging);
+    std::fs::rename(&staging, dest).map_err(|e| format!("{} -> {}: {e}", staging.display(), dest.display()))
+}
+
+/// A prepared demo world is never published over an existing folder: refused, the folder keeps
+/// what it held and the prepared world stays; a free destination receives it. The code before
+/// removed the existing folder first (the source world, if named by mistake, was lost).
+#[test]
+fn demo_world_never_replaces_an_existing_folder() {
+    let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-sim-demo-publish-{}", std::process::id())));
+    let write = |dir: &std::path::Path, text: &str| {
+        std::fs::create_dir_all(dir.join("region")).unwrap();
+        std::fs::write(dir.join("level.dat"), text).unwrap();
+    };
+    let read = |dir: &std::path::Path| std::fs::read_to_string(dir.join("level.dat")).ok();
+    let (prepared, taken, free) = (root.join("prepared"), root.join("taken"), root.join("free"));
+    write(&prepared, "prepared");
+    write(&taken, "kept");
+    assert!(publish_world(&prepared, &taken).is_err(), "an existing destination is refused");
+    assert_eq!(read(&taken).as_deref(), Some("kept"), "the existing folder is left as it was");
+    assert_eq!(read(&prepared).as_deref(), Some("prepared"), "the prepared world stays");
+    publish_world(&prepared, &free).unwrap();
+    assert_eq!(read(&free).as_deref(), Some("prepared"), "a free destination receives the world");
+    assert!(free.join("region").is_dir(), "with its folders");
 }

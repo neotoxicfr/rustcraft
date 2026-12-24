@@ -1,0 +1,10 @@
+{
+    data: {
+        Objectives: [
+            {Name: "kills", DisplayName: "Kills", CriteriaName: "totalKillCount"},
+            {Name: "mined", CriteriaName: "stat.mineBlock.1"}
+        ],
+        PlayerScores: [{Name: "a", Objective: "kills", Score: 3}],
+        Teams: [{Name: "red", DisplayName: "Red", Prefix: "[r]", Suffix: "", Players: ["a"]}]
+    }
+}

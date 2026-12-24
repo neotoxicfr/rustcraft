@@ -16,6 +16,7 @@ mod block_text;
 mod cache_key;
 mod capseq;
 mod disconnect_report;
+mod display_delay;
 mod entity_loops;
 mod entity_motion;
 mod blur;
@@ -54,6 +55,7 @@ mod flow;
 mod frame_pacing;
 mod frame_stages;
 mod front;
+mod geyser;
 mod glyph_pool;
 mod gui;
 mod hand;
@@ -77,15 +79,19 @@ mod level_events;
 mod light_engine;
 mod remesh;
 mod links;
+mod gaze;
 mod maps;
 mod menu;
 mod menus;
 mod nametag;
+mod narrator;
+mod narrator_app;
 mod oit;
 mod options;
 mod outline;
 mod overlays;
 mod pack_screen;
+mod pack_shaders;
 mod pack_stack;
 mod panorama;
 mod particles;
@@ -120,6 +126,7 @@ mod small_layers;
 mod item_regs;
 mod spear_anim;
 mod stack;
+mod storage_notices;
 mod subtitles;
 mod symlink_notice;
 mod tablist;
@@ -135,12 +142,14 @@ mod tooltips_items;
 mod tooltips_more;
 mod weather;
 mod weather_render;
+mod vehicle_obstacles;
 mod video;
 mod gpu_backend;
 mod gpu_time;
 #[allow(dead_code)]
 mod widgets;
 mod world_sounds;
+mod waypoint_styles;
 // Special screens (`special-screens.md`).
 mod book;
 mod menu_special;
@@ -168,6 +177,7 @@ mod bundle;
 mod inv_effects;
 mod item_special;
 mod tutorial;
+mod world_entry;
 mod world_fx;
 mod entity_events;
 mod totem_anim;
@@ -189,8 +199,8 @@ mod memstats;
 mod startup;
 
 // Moved out of this file; other modules still reach them as `crate::...`.
-pub(crate) use app_entity_sets::holder_name;
-pub(crate) use grid_world::{GridWorld, aim_shape};
+pub(crate) use app_entity_sets::team_holder;
+pub(crate) use grid_world::GridWorld;
 
 use hashbrown::{HashMap, HashSet};
 use std::sync::Arc;
@@ -291,6 +301,9 @@ struct World {
     /// `rc_world::heightmap::HM_*` bits per state, from the received tags: height maps
     /// followed at each block change (empty before the tags).
     hm_rules: Vec<u8>,
+    /// Columns held through a respawn in the same world: the server may track them no more without
+    /// a word (it never tells a dead player), so they leave once out of the grid's reach.
+    held_over: Vec<(i32, i32)>,
 }
 
 impl World {
@@ -358,6 +371,8 @@ struct App {
     hotbars: hotbars::Hotbars,
     recipe_book: recipe_book::RecipeBook,
     toasts: toasts::Toasts,
+    /// Alerts of the singleplayer world's storage.
+    storage: storage_notices::StorageNotices,
     /// World effects, jukebox, music notification (`world_fx.rs`).
     fx: world_fx::WorldFx,
     /// Local effects of the entity events, totem animation (`entity_events.rs`).
@@ -393,6 +408,8 @@ struct App {
     last_death: Option<(String, [i32; 3])>,
     /// Sun angle at the last tick (hand of the clocks).
     sun_angle: f32,
+    /// Rank of the moon phase (0 to 7), for the item models that read it.
+    moon_phase: f32,
     /// Death screen open, and the server's choice (rule "immediate respawn").
     death: Option<death::DeathScreen>,
     show_death_screen: bool,
@@ -415,6 +432,8 @@ struct App {
     env: environ::EnvState,
     /// Biomes of the current world, in network order.
     biome_names: Vec<String>,
+    /// Dimension types, biomes and timelines of the server, its data packs included.
+    world_types: Arc<rc_data::WorldTypes>,
     world: World,
     renderer: Option<Renderer>,
     /// GPU being opened in the background until the window exists (`gpu_backend::EarlyGpuOpen`).
@@ -476,7 +495,7 @@ struct App {
     autowalk: Option<f64>,
     autowalk_ticks: u32,
     /// Per-tick trace (`RUSTCRAFT_TRACE=file`): position, velocity, ground, and received teleports.
-    trace: Option<std::io::BufWriter<std::fs::File>>,
+    trace: Option<std::io::LineWriter<std::fs::File>>,
     /// Camera (perspective, field of view, sways) and position of the current frame.
     camera: camera::Camera,
     shot: camera::Shot,
@@ -522,25 +541,31 @@ struct App {
     riding: riding::Riding,
     /// Leashes, pickup, screen effects, subtitles, isolated packets (`misc.rs`).
     misc: misc::Misc,
+    /// Block changes not drawn yet (perf log only, `display_delay.rs`).
+    change_delays: display_delay::ChangeDelays,
     /// Special screens outside containers, 3D interface models (`special.rs`).
     special: special::Special,
+    narrator: narrator::Narrator,
 }
-
-const DIGITS: [KeyCode; 9] = [
-    KeyCode::Digit1,
-    KeyCode::Digit2,
-    KeyCode::Digit3,
-    KeyCode::Digit4,
-    KeyCode::Digit5,
-    KeyCode::Digit6,
-    KeyCode::Digit7,
-    KeyCode::Digit8,
-    KeyCode::Digit9,
-];
 
 fn main() {
     startup::run();
 }
+
+#[cfg(test)]
+mod tests_ecarts_m16;
+#[cfg(test)]
+mod tests_ecarts_m41;
+#[cfg(test)]
+mod tests_ecarts_m29;
+#[cfg(test)]
+mod tests_ecarts_m03;
+#[cfg(test)]
+mod tests_ecarts_m26; // improved minecarts: steps, riders, camera, turning view, silence off rails
+#[cfg(test)]
+mod tests_ecarts_m42;
+#[cfg(test)]
+mod tests_ecarts_m33;
 
 #[cfg(test)]
 mod tests {

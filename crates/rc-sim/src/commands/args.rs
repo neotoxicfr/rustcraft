@@ -131,7 +131,8 @@ pub fn column(src: &Src, text: &str) -> [i32; 2] {
     [g(0, src.pos[0]).floor() as i32, g(1, src.pos[2]).floor() as i32]
 }
 
-/// `vec2`: real X Z (`+0.5` if an absolute integer).
+/// `vec2`: real X Z (`+0.5` if an absolute integer), in single precision like the game: the
+/// `f64`s returned are widened `f32`s, so 1.005 comes out as 1.00499999523162842.
 pub fn vec2(src: &Src, text: &str) -> [f64; 2] {
     let c = parts(text);
     let g = |i: usize, base: f64| match c.get(i) {
@@ -145,7 +146,7 @@ pub fn vec2(src: &Src, text: &str) -> [f64; 2] {
         Some(C::Rel(v)) => base + v,
         _ => base,
     };
-    [g(0, src.pos[0]), g(1, src.pos[2])]
+    [g(0, src.pos[0]), g(1, src.pos[2])].map(|v| f64::from(v as f32))
 }
 
 /// `rotation` ("yaw pitch") → [yaw, pitch].
@@ -216,13 +217,31 @@ fn split_block(text: &str) -> (String, Vec<(String, String)>, Option<Nbt>, bool)
     let name = id(&chars[st..i].iter().collect::<String>());
     let mut props = Vec::new();
     if chars.get(i) == Some(&'[') {
-        let end = chars[i..].iter().position(|&c| c == ']').map_or(chars.len(), |p| i + p);
-        let inner: String = chars[i + 1..end].iter().collect();
-        for kv in inner.split(',') {
-            if let Some((k, v)) = kv.split_once('=') {
-                props.push((k.trim().to_owned(), v.trim().to_owned()));
+        // Names and values read as the command reader reads them: quoted (`"axis"="x"`, escapes
+        // included) or not, the quotes never part of them.
+        let mut r = rc_commands::reader::Reader::new(&chars, i + 1);
+        loop {
+            r.skip_whitespace();
+            if !r.can_read() || r.peek() == ']' {
+                break;
             }
+            let Ok(k) = r.read_string() else { break };
+            r.skip_whitespace();
+            if !r.next_is('=') {
+                break;
+            }
+            r.skip();
+            r.skip_whitespace();
+            let Ok(v) = r.read_string() else { break };
+            props.push((k, v));
+            r.skip_whitespace();
+            if !r.next_is(',') {
+                break;
+            }
+            r.skip();
         }
+        // Past the closing bracket (a text the reader refused: past the next one).
+        let end = chars[r.cursor..].iter().position(|&c| c == ']').map_or(chars.len(), |p| r.cursor + p);
         i = (end + 1).min(chars.len());
     }
     let nbt = if chars.get(i) == Some(&'{') { snbt::parse_at(&chars, &mut i).ok() } else { None };
@@ -386,6 +405,7 @@ impl Server {
                 } else if chars.get(i) == Some(&'=') {
                     i += 1;
                     let v = snbt::parse_at(&chars, &mut i).ok()?;
+                    let v = crate::items::canonical(&key, &v).unwrap_or(v);
                     comps.push((key, v));
                 }
                 while i < chars.len() && chars[i].is_whitespace() {
@@ -424,10 +444,15 @@ impl Server {
         self.item_pred_test(&super::itempred::ItemPred::parse(text), s)
     }
 
-    /// Entities of an `entity` argument; error "no entity found".
+    /// Entities of an `entity` argument; error "no entity found". `players`: an argument that
+    /// takes players only keeps the players found (`@s` naming a mob, a mob's UUID: none), and
+    /// fails when none is left, like the game's.
     pub fn arg_entities(&mut self, src: &Src, text: &str, players: bool) -> Result<Vec<E>, Fail> {
         let Some(sel) = super::select::parse(text) else { return Err(Fail(tr!("argument.entity.invalid"))) };
-        let found = self.select(&sel, src);
+        let mut found = self.select(&sel, src);
+        if players {
+            found.retain(|e| e.is_player());
+        }
         if found.is_empty() {
             return Err(Fail(if players {
                 tr!("argument.entity.notfound.player")
@@ -512,25 +537,14 @@ impl Server {
         let mut i = 0;
         while i < chars.len() {
             if chars[i] == '@' && matches!(chars.get(i + 1), Some('p' | 'a' | 'r' | 's' | 'e' | 'n')) {
-                // End of the selector: optional options in brackets.
-                let mut j = i + 2;
-                if chars.get(j) == Some(&'[') {
-                    let mut depth = 0;
-                    while j < chars.len() {
-                        match chars[j] {
-                            '[' | '{' => depth += 1,
-                            ']' | '}' => {
-                                depth -= 1;
-                                if depth == 0 {
-                                    j += 1;
-                                    break;
-                                }
-                            }
-                            _ => {}
-                        }
-                        j += 1;
-                    }
+                // End of the selector where the selector reader stops, as the game's message
+                // reads it: a bracket inside a quoted option value (`name="A[B"`) is text.
+                let mut r = rc_commands::reader::Reader::new(&chars, i);
+                if rc_commands::selector::SelParser::new(&mut r, true, &self.cmd.data).parse().is_err() {
+                    i += 1;
+                    continue;
                 }
+                let j = r.cursor;
                 if i > lit_start {
                     out.push(Component::text(chars[lit_start..i].iter().collect::<String>()));
                 }
@@ -553,21 +567,60 @@ impl Server {
     /// Text component (`component`): SNBT → component, server contents resolved.
     pub fn arg_component(&mut self, src: &Src, text: &str, target: Option<E>) -> Result<Component, Fail> {
         let n = snbt::parse(text).map_err(|_| Fail(tr!("argument.component.invalid", "")))?;
-        let n = self.resolve_component(src, &n, target, 0)?;
+        let read = rc_commands::text_schema::read(&n, Some(&self.cmd.data));
+        if let Some(why) = read.error {
+            return Err(Fail(tr!("argument.component.invalid", why)));
+        }
+        let n = self.resolve_component(src, &read.value.unwrap_or(n), target, 0)?;
         rc_text::from_nbt(&n).ok_or_else(|| Fail(tr!("argument.component.invalid", "")))
     }
 
-    /// Resolution of the `selector`, `score`, `nbt` contents (the resolution of text components):
-    /// resolved content, then children added, then the component's style applied on top.
+    /// Text component with its `selector`, `score` and `nbt` contents resolved.
     pub fn resolve_component(&mut self, src: &Src, n: &Nbt, target: Option<E>, depth: u32) -> Result<Nbt, Fail> {
+        TextReader::resolve(self, src, n, target, depth)
+    }
+}
+
+/// What the contents of a text component are resolved with: the server, or a server that nothing
+/// may change meanwhile (the names and lore of a loot draw, `LentTextReader` in `progress/loot_text.rs`).
+pub(crate) trait TextReader {
+    fn server(&self) -> &Server;
+
+    /// Entities a selector finds, none if it cannot be read.
+    fn entities(&mut self, src: &Src, selector: &str) -> Vec<E>;
+
+    /// What the `nbt` contents read of entity `e`.
+    fn nbt_of(&mut self, e: E) -> Nbt;
+
+    /// `nbt` contents resolved so far in the text being read.
+    fn nbt_texts(&mut self) -> &mut u32;
+
+    /// Displayed name of `e`.
+    fn display_of(&self, e: E) -> Component {
+        self.server().ent_display(e)
+    }
+
+    /// Name `e` holds its scores under.
+    fn score_name_of(&self, e: E) -> String {
+        self.server().ent_score_name(e)
+    }
+
+    /// Resolution of the `selector`, `score`, `nbt` contents (the resolution of text components):
+    /// resolved content, then children added, then the component's style applied on top. The text
+    /// shown on hover is resolved too, at every level.
+    fn resolve(&mut self, src: &Src, n: &Nbt, target: Option<E>, depth: u32) -> Result<Nbt, Fail> {
+        if depth == 0 {
+            *self.nbt_texts() = 0;
+        }
         if depth > 100 {
             return Ok(n.clone());
         }
         match n {
             Nbt::List(l) => {
+                // The first text of a list carries the others as its children.
                 let mut out = Vec::new();
-                for e in l {
-                    out.push(self.resolve_component(src, e, target, depth + 1)?);
+                for (i, e) in l.iter().enumerate() {
+                    out.push(self.resolve(src, e, target, depth + u32::from(i > 0))?);
                 }
                 Ok(Nbt::List(out))
             }
@@ -575,9 +628,26 @@ impl Server {
                 let mut f = f.clone();
                 for key in ["extra", "with"] {
                     if let Some(i) = f.iter().position(|(k, _)| k == key) {
-                        let v = self.resolve_component(src, &f[i].1, target, depth + 1)?;
-                        f[i].1 = v;
+                        // Each child or argument is one level down, the list itself is none.
+                        if let Nbt::List(texts) = &mut f[i].1 {
+                            for t in texts {
+                                *t = self.resolve(src, t, target, depth + 1)?;
+                            }
+                        }
                     }
+                }
+                if let Some(i) = f.iter().position(|(k, _)| k == "hover_event")
+                    && f[i].1.get("action").and_then(Nbt::as_str) == Some("show_text")
+                    && let Some(text) = f[i].1.get("value").cloned()
+                {
+                    let text = self.resolve(src, &text, target, depth + 1)?;
+                    crate::nbtio::set(&mut f[i].1, "value", text);
+                }
+                // The fallback of a sprite or a head is a text; that of a translation a plain string.
+                if f.iter().any(|(k, _)| k == "sprite" || k == "player")
+                    && let Some(i) = f.iter().position(|(k, _)| k == "fallback")
+                {
+                    f[i].1 = self.resolve(src, &f[i].1.clone(), target, depth + 1)?;
                 }
                 let get = |k: &str| f.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone());
                 // Explicit type, otherwise the first content present in the game's reading order.
@@ -592,8 +662,8 @@ impl Server {
                     Some("selector") => {
                         let sel = get("selector").and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
                         let sep = self.resolve_separator(src, get("separator"), target, depth)?;
-                        let ents = self.arg_entities_opt(src, &sel);
-                        let names: Vec<Component> = ents.into_iter().map(|e| self.ent_display(e)).collect();
+                        let ents = self.entities(src, &sel);
+                        let names: Vec<Component> = ents.into_iter().map(|e| self.display_of(e)).collect();
                         text::to_nbt(&match sep {
                             Some(sep) => text::list_sep(names, sep),
                             None => text::list(names),
@@ -655,7 +725,7 @@ impl Server {
         depth: u32,
     ) -> Result<Option<Component>, Fail> {
         let Some(sep) = sep else { return Ok(None) };
-        let r = self.resolve_component(src, &sep, target, depth + 1)?;
+        let r = self.resolve(src, &sep, target, depth + 1)?;
         Ok(rc_text::from_nbt(&r))
     }
 
@@ -664,24 +734,24 @@ impl Server {
     /// A simple name is also read as a selector: UUID = the entity, name = the online player
     /// (case ignored), otherwise the raw text (`#name` and `*` are not valid names).
     fn score_text(&mut self, src: &Src, name: &str, obj: &str, target: Option<E>) -> Result<Nbt, Fail> {
-        let mut holder = if name.starts_with('@') { name.to_owned() } else { self.score_holder_name(name) };
+        let mut holder = if name.starts_with('@') { name.to_owned() } else { self.server().score_holder_name(name) };
         if name.starts_with('@') && super::select::parse(name).is_some() {
-            let ents = self.arg_entities_opt(src, name);
+            let ents = self.entities(src, name);
             if ents.len() > 1 {
                 return Err(Fail(tr!("argument.entity.toomany")));
             }
             if let Some(e) = ents.first() {
-                holder = self.ent_score_name(*e);
+                holder = self.score_name_of(*e);
             }
         }
         if holder == "*"
             && let Some(e) = target
         {
-            holder = self.ent_score_name(e);
+            holder = self.score_name_of(e);
         }
         let empty = Nbt::String(String::new());
-        let Some(o) = self.cmd.scores.objective(obj) else { return Ok(empty) };
-        let Some(sc) = self.cmd.scores.score(&holder, obj) else { return Ok(empty) };
+        let Some(o) = self.server().cmd.scores.objective(obj) else { return Ok(empty) };
+        let Some(sc) = self.server().cmd.scores.score(&holder, obj) else { return Ok(empty) };
         let value = sc.value;
         Ok(match sc.format.as_ref().or(o.format.as_ref()) {
             Some(f) => match f.get("type").and_then(Nbt::as_str) {
@@ -710,30 +780,30 @@ impl Server {
         path: &str,
     ) -> Vec<Nbt> {
         use super::cmds_data::path_get;
-        let borrow = self.cmd.paths.data_borrow;
+        let borrow = self.server().cmd.paths.data_borrow;
         match source {
             Some("entity") => {
-                let ents = self.arg_entities_opt(src, &text_of("entity"));
-                ents.into_iter().flat_map(|e| path_get(&self.readable_nbt(e), path)).collect()
+                let ents = self.entities(src, &text_of("entity"));
+                ents.into_iter().flat_map(|e| path_get(&self.nbt_of(e), path)).collect()
             }
             Some("block") => {
-                let p = block_pos(self, src, &text_of("block"));
-                if !self.is_loaded(p) {
+                let p = block_pos(self.server(), src, &text_of("block"));
+                if !self.server().is_loaded(p) {
                     return Vec::new();
                 }
                 if borrow {
-                    self.block_data_view(p).map(|d| path_get(&d, path)).unwrap_or_default()
+                    self.server().block_data_view(p).map(|d| path_get(&d, path)).unwrap_or_default()
                 } else {
-                    self.data_of_block(p).map(|d| path_get(&d, path)).unwrap_or_default()
+                    self.server().data_of_block(p).map(|d| path_get(&d, path)).unwrap_or_default()
                 }
             }
             Some("storage") => {
                 let key = id(&text_of("storage"));
                 let empty = Nbt::Compound(Vec::new());
                 if borrow {
-                    path_get(self.cmd.storage.get(&key).unwrap_or(&empty), path)
+                    path_get(self.server().cmd.storage.get(&key).unwrap_or(&empty), path)
                 } else {
-                    path_get(&self.cmd.storage.get(&key).cloned().unwrap_or(empty), path)
+                    path_get(&self.server().cmd.storage.get(&key).cloned().unwrap_or(empty), path)
                 }
             }
             _ => Vec::new(),
@@ -744,6 +814,11 @@ impl Server {
     /// storage), written as SNBT (coloured, or raw with `plain`) or read as components
     /// (`interpret`), joined by the separator (`, ` without style by default).
     fn nbt_text(&mut self, src: &Src, f: &[(String, Nbt)], target: Option<E>, depth: u32) -> Result<Nbt, Fail> {
+        // Past this many such contents in one text (data that quotes itself), the rest is empty.
+        if *self.nbt_texts() > 65_536 {
+            return Ok(Nbt::String(String::new()));
+        }
+        *self.nbt_texts() += 1;
         let get = |k: &str| f.iter().find(|(x, _)| x == k).map(|(_, v)| v);
         let flag = |k: &str| get(k).and_then(Nbt::as_i64).is_some_and(|v| v != 0);
         let (interpret, plain) = (flag("interpret"), flag("plain"));
@@ -764,8 +839,10 @@ impl Server {
         for tag in &elements {
             if interpret {
                 // Tag unreadable as a component: ignored.
-                if rc_text::from_nbt(tag).is_some()
-                    && let Ok(r) = self.resolve_component(src, tag, target, depth + 1)
+                let read = rc_commands::text_schema::read(tag, Some(&self.server().cmd.data));
+                if read.error.is_none()
+                    && let Some(text) = read.value
+                    && let Ok(r) = self.resolve(src, &text, target, depth + 1)
                 {
                     parts.push(r);
                 }
@@ -781,6 +858,24 @@ impl Server {
             append_child(&mut first, p);
         }
         Ok(first)
+    }
+}
+
+impl TextReader for Server {
+    fn server(&self) -> &Server {
+        self
+    }
+
+    fn entities(&mut self, src: &Src, selector: &str) -> Vec<E> {
+        self.arg_entities_opt(src, selector)
+    }
+
+    fn nbt_of(&mut self, e: E) -> Nbt {
+        self.readable_nbt(e)
+    }
+
+    fn nbt_texts(&mut self) -> &mut u32 {
+        &mut self.cmd.nbt_texts
     }
 }
 
@@ -848,4 +943,25 @@ mod tests {
         assert!(!tag);
         assert!((msin(std::f64::consts::FRAC_PI_2) - 1.0).abs() < 1e-6);
     }
+
+    /// Property names and values read as the command reader reads them: quoted or not, escapes
+    /// included, the quotes never part of them, a quoted bracket no end of the list. Before: the
+    /// quotes were kept (`"axis"`), which named no property.
+    #[test]
+    fn block_properties_are_read_quoted_or_not() {
+        let props = |text: &str| split_block(text).1;
+        let pair = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+        assert_eq!(props("oak_log[\"axis\"=x]"), vec![pair("axis", "x")]);
+        assert_eq!(props("oak_log['axis'='x']"), vec![pair("axis", "x")]);
+        assert_eq!(props("oak_stairs[ facing = east , \"half\"=top ]"), vec![pair("facing", "east"), pair("half", "top")]);
+        let (name, p, nbt, tag) = split_block("#minecraft:logs[\"a]b\"=\"c\\\"d\"]{x:1}");
+        assert_eq!((name.as_str(), tag), ("minecraft:logs", true));
+        assert_eq!(p, vec![pair("a]b", "c\"d")]);
+        assert!(nbt.is_some(), "the data after the list");
+        assert!(props("stone[]").is_empty());
+    }
 }
+
+#[cfg(test)]
+#[path = "player_argument_tests.rs"]
+mod player_argument_tests;

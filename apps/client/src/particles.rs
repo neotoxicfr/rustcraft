@@ -4,13 +4,15 @@
 //! definitions packed in an atlas, block fragments (block texture array) and
 //! item fragments (item sprites copied into the atlas).
 //!
-//! Instanced rendering: one instance per particle, camera-facing corners computed in the shader. Each
-//! particle has its own generator: the tick is spread over the pool above a threshold.
+//! Instanced rendering: one instance per particle, camera-facing corners computed in the shader. The
+//! tick runs on the frame thread alone ([`tick_on_pool`]).
 
 use hashbrown::HashMap;
 use std::cell::RefCell;
+use std::f32::consts::PI;
 use std::time::Instant;
 
+use glam::{Mat3, Vec3};
 use rayon::prelude::*;
 use rc_assets::texture::Image;
 use rc_physics::{Aabb, Fluid};
@@ -32,9 +34,22 @@ const PENDING_MAX: usize = 4 * CAPACITY;
 const MAX_DIST2: f64 = 1024.0;
 /// Life of an elder guardian curse (ticks).
 const CURSE_TICKS: i32 = 30;
-/// Particles from which the tick moves to the pool (bench: 1000 → 0.12 ms sequential
-/// against 0.17 ms on the pool; 10000 → 1.6 ms against 0.78 ms).
+/// Particles from which the tick moves to the pool when `RUSTCRAFT_OPT_PARTICLE_TICK_ON_FRAME_THREAD`
+/// is 0 (bench, idle pool: 1000 → 0.12 ms sequential against 0.17 ms on the pool; 10000 → 1.6 ms
+/// against 0.78 ms).
 const PARALLEL_MIN: usize = 2048;
+
+/// Whether the tick of `n` particles goes to rayon's global pool, given
+/// `RUSTCRAFT_OPT_PARTICLE_TICK_ON_FRAME_THREAD` and the choice forced by `RUSTCRAFT_PARTICLES_PAR`.
+///
+/// By default never: the frame thread is not one of the pool's, so it takes no part in what it
+/// hands over and sleeps until the workers, which run below normal priority, are through with the
+/// meshing and the chunk generation queued before. That wait came back at every tick, up to ten
+/// times in a row in a frame that catches up. Each particle has its own generator and is written
+/// in place, so both ways give the same particles.
+fn tick_on_pool(forced: Option<bool>, on_frame_thread: bool, n: usize) -> bool {
+    forced.unwrap_or(!on_frame_thread && n >= PARALLEL_MIN)
+}
 
 // ---------- Generator ----------
 
@@ -188,6 +203,7 @@ impl Kind {
                 | K::GeyserPoof
                 | K::GeyserPlume
                 | K::ElderGuardian
+                | K::Vibration
         )
     }
 
@@ -347,7 +363,8 @@ pub struct Options {
     /// blocks (`geyser`, `geyser_plume`, `geyser_base`, `geyser_poof`): the packet carries both
     /// in the same integer.
     pub state: u32,
-    /// Item (`item`), network id.
+    /// Item (`item`): network id, or what [`Particles::item_sprites`] gave for a stack whose
+    /// components change its model.
     pub item: i32,
     /// RGB of `dust`, `effect`, `instant_effect`.
     pub rgb: [f32; 3],
@@ -386,12 +403,36 @@ impl Default for Options {
 }
 
 impl Options {
+    /// Options of a particle written in JSON (ambient particles of a biome): colours and sizes.
+    pub fn from_json(p: &Value) -> Options {
+        let color = |key: &str| -> Option<u32> {
+            match &p[key] {
+                Value::Array(a) => {
+                    let byte = |i: usize| a.get(i).and_then(Value::as_f64).map(|c| (c * 255.0).floor() as u32 & 255);
+                    let alpha = byte(3).unwrap_or(255);
+                    Some(alpha << 24 | byte(0)? << 16 | byte(1)? << 8 | byte(2)?)
+                }
+                v => v.as_i64().map(|c| c as u32),
+            }
+        };
+        let number = |key: &str| p[key].as_f64().map(|v| v as f32);
+        let base = Options::default();
+        Options {
+            rgb: color("color").or_else(|| color("from_color")).map_or(base.rgb, rgb_of),
+            rgb2: color("to_color").map_or(base.rgb2, rgb_of),
+            argb: color("color").unwrap_or(base.argb),
+            scale: number("scale").unwrap_or(base.scale),
+            power: number("power").unwrap_or(base.power),
+            ..base
+        }
+    }
+
     /// Options of a protocol particle (`level_particles` packet, entity metadata).
     pub fn from_net(p: &rc_proto_v777::entity::Particle, force: bool) -> Options {
         let c = p.color;
         Options {
             state: p.state.max(0) as u32,
-            item: p.item,
+            item: p.item.as_ref().map_or(-1, |s| s.item),
             rgb: rgb_of(c),
             argb: c,
             scale: p.scale,
@@ -435,17 +476,25 @@ pub struct ParticleAssets {
     blocks: Vec<BlockPart>,
     state_block: Vec<u16>,
     /// "Particle" sprites of the layers of each item (ground rendering, default stack), drawn
-    /// at random; empty or 0: missing.
+    /// at random; empty or 0: missing. Past the registry, those of the stacks whose components
+    /// change the model ([`Particles::item_sprites`]).
     items: Vec<Vec<u16>>,
+    /// "Particle" sprite of each baked item model.
+    model_sprite: Vec<u16>,
     snowball: u16,
     slime: u16,
     cobweb: u16,
     /// Side of the block textures (pixels).
     block_size: f32,
     image: Option<Image>,
-    /// Per state: "particle" sprite copied into the particle atlas when the block's model
-    /// has no faces (barrier, light: item texture), 0 otherwise (creative markers).
-    markers: Vec<u16>,
+    /// Per state: "particle" sprite copied into the particle atlas when the block texture array
+    /// cannot draw it (no face uses it: bell, Shulker box, barrier; or a larger texture of the
+    /// second array), 0 otherwise. Markers and fragments take it before the block texture.
+    state_sprite: Vec<u16>,
+    /// Identifiers of the sprites, by which the shaders of packs find them ([`ParticleAssets::name_images`]).
+    names: Vec<String>,
+    /// How many of the sprites are images of particles; the next ones are of items and blocks.
+    particle_sprites: usize,
 }
 
 // Resource cache (`rc_assets::cache`).
@@ -457,13 +506,35 @@ rc_assets::codec_struct!(ParticleAssets {
     blocks,
     state_block,
     items,
+    model_sprite,
     snowball,
     slime,
     cobweb,
     block_size,
     image,
-    markers
+    state_sprite,
+    names,
+    particle_sprites
 });
+
+/// What it takes to find the model of a stack ([`Particles::item_sprites`]).
+pub struct ItemLook<'a> {
+    /// `None` before the renderer exists: default model of the item.
+    pub models: Option<&'a rc_assets::item::ItemModels>,
+    pub data: &'a rc_data::VersionData,
+    pub ids: &'a crate::stack::ComponentIds,
+}
+
+impl<'a> ItemLook<'a> {
+    pub fn new(
+        renderer: &'a Option<crate::Renderer>,
+        data: &'a rc_data::VersionData,
+        ids: &'a crate::stack::ComponentIds,
+    ) -> Self {
+        let models = renderer.as_ref().and_then(|r| r.gui.items.as_ref()).map(|a| &a.models);
+        ItemLook { models, data, ids }
+    }
+}
 
 /// Default stack placed on the ground, without carrier: evaluation of the item models of the shards.
 struct GroundItem;
@@ -532,7 +603,7 @@ impl ParticleAssets {
     ) -> Self {
         let t = Instant::now();
         // Sprites: missing, then `textures/particle/*.png`, then item sprites.
-        let mut images: Vec<Image> = vec![Image::missing(16)];
+        let mut images: Vec<(Image, String)> = vec![(Image::missing(16), String::new())];
         let mut by_name: HashMap<String, u16> = HashMap::new();
         let prefix = "assets/minecraft/textures/particle/";
         for path in assets.list(prefix, ".png") {
@@ -545,9 +616,11 @@ impl ParticleAssets {
                 rc_assets::texture::load_still(assets, &path)
             };
             let Some(img) = img else { continue };
-            by_name.insert(format!("minecraft:{name}"), images.len() as u16);
-            images.push(img);
+            let name = format!("minecraft:{name}");
+            by_name.insert(name.clone(), images.len() as u16);
+            images.push((img, name));
         }
+        let particle_sprites = images.len();
         let mut sets = vec![Vec::new(); KINDS.len()];
         for &(k, name) in KINDS {
             let Some(def) = assets
@@ -566,6 +639,18 @@ impl ParticleAssets {
             items.sprite_names.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
         let item_names = data.registry("minecraft:item").map(|r| r.entries.clone()).unwrap_or_default();
         let mut placed: HashMap<usize, u16> = HashMap::new();
+        // Every model, not only those of the default stacks: a stack's components lead to any.
+        let model_sprite: Vec<u16> = items
+            .baked
+            .iter()
+            .map(|b| {
+                let i = b.particle as usize;
+                *placed.entry(i).or_insert_with(|| {
+                    images.push((items.sprites[i].clone(), items.sprite_names[i].clone()));
+                    (images.len() - 1) as u16
+                })
+            })
+            .collect();
         let mut item_sprites = Vec::with_capacity(item_names.len());
         let (mut layers, mut key) = (Vec::new(), Vec::new());
         for (i, n) in item_names.iter().enumerate() {
@@ -574,13 +659,7 @@ impl ParticleAssets {
             items.layers(n, model, &GroundItem, &GroundItem, 0, &mut layers, &mut key);
             let list: Vec<u16> = layers
                 .iter()
-                .map(|l| match items.baked(l.model) {
-                    Some(b) => *placed.entry(b.particle as usize).or_insert_with(|| {
-                        images.push(items.sprites[b.particle as usize].clone());
-                        (images.len() - 1) as u16
-                    }),
-                    None => 0,
-                })
+                .map(|l| model_sprite.get(l.model as usize).copied().unwrap_or(0))
                 .collect();
             item_sprites.push(list);
         }
@@ -596,34 +675,69 @@ impl ParticleAssets {
             (item_id("minecraft:snowball"), item_id("minecraft:slime_ball"), item_id("minecraft:cobweb"));
         let tex_index: HashMap<&str, u32> =
             models.texture_names.iter().enumerate().map(|(i, n)| (n.as_str(), i as u32)).collect();
-        // Markers: blocks whose "particle" texture is not a block texture (barrier,
-        // light, structure void); variant of each state, item sprite copied.
-        let mut markers = vec![0u16; data.states.len()];
+        // Per state: its "particle" texture (merged pack definitions) as a sprite of the particle
+        // atlas when the block texture array cannot draw it, 0 otherwise. Either no face uses it
+        // (bell, bamboo fence, Shulker boxes, conduit; barrier, light and structure void, whose
+        // texture is an item's): looked up like the game, item atlas then block atlas; or it sits
+        // in the second array (larger textures), which the fragments do not read: its first frame
+        // copied. `fragments`: the sprite may make block fragments; not an item texture of a block
+        // without faces (the barrier and the structure void spawn none in the game), the light aside.
+        let mut state_sprite = vec![0u16; data.states.len()];
+        let mut fragments = vec![false; data.states.len()];
+        let big = models.big_texture_size;
+        let first_frame = |i: u32| models.textures.get(i as usize).and_then(|levels| levels.first());
+        let mut copied: HashMap<u32, u16> = HashMap::new();
+        let mut looked_up: HashMap<&str, Option<(u16, bool)>> = HashMap::new();
         for b in &data.blocks {
-            // Only the blocks without faces (their "particle" texture is not on the GPU).
             let faces = models
                 .states
                 .get(b.default_state as usize)
                 .is_some_and(|s| s.parts.iter().any(|p| p.options.iter().any(|o| o.2 > 0)));
-            if faces {
-                continue;
-            }
+            // The light block draws nothing and yet gives fragments (`/particle block`).
+            let faces = faces || b.name == "minecraft:light";
             for s in b.first_state..b.first_state + b.state_count {
-                // "Particle" texture of the state's model (merged pack definitions).
-                let Some(tex) = models.particle(s) else { continue };
-                if let Some(&i) = sprite_of.get(tex) {
-                    markers[s as usize] = *placed.entry(i).or_insert_with(|| {
-                        images.push(items.sprites[i].clone());
-                        (images.len() - 1) as u16
-                    });
+                let Some(name) = models.particle(s) else { continue };
+                let found = match tex_index.get(name) {
+                    Some(&i) => first_frame(i).filter(|t| big > 0 && t.width == big).map(|t| {
+                        let sprite = *copied.entry(i).or_insert_with(|| {
+                            images.push((t.clone(), name.to_owned()));
+                            (images.len() - 1) as u16
+                        });
+                        (sprite, true)
+                    }),
+                    None => looked_up
+                        .entry(name)
+                        .or_insert_with(|| {
+                            let (image, block_atlas) = atlas_particle(assets, name)?;
+                            let sprite = match sprite_of.get(name) {
+                                Some(&i) => *placed.entry(i).or_insert_with(|| {
+                                    images.push((items.sprites[i].clone(), name.to_owned()));
+                                    (images.len() - 1) as u16
+                                }),
+                                None => {
+                                    images.push((image, name.to_owned()));
+                                    (images.len() - 1) as u16
+                                }
+                            };
+                            Some((sprite, block_atlas))
+                        })
+                        .map(|(sprite, block_atlas)| (sprite, faces || block_atlas)),
+                };
+                if let Some((sprite, frag)) = found {
+                    state_sprite[s as usize] = sprite;
+                    fragments[s as usize] = frag;
                 }
             }
         }
+        let missing_tex = tex_index.get(rc_assets::model::MISSING_TEXTURE).copied();
+        let (images, names): (Vec<Image>, Vec<String>) = images.into_iter().unzip();
         let translucent = images.iter().map(|i| i.transparency(0.0, 0.0, 1.0, 1.0).translucent).collect();
-        let (image, rects) = pack(&images);
+        let (image, rects) = pack(&images, particle_sprites);
 
-        // Blocks: "particle" texture of the state's model, otherwise that of the first face (the
-        // tint and colour of the fragments are per-state data, `rc_data`).
+        // Blocks: "particle" texture of the state's model when the block array holds it; a block
+        // with faces whose texture is not there draws its own sprite (`state_sprite`), or the
+        // missing texture when the game finds it nowhere either (the tint and colour of the
+        // fragments are per-state data, `rc_data`).
         // Per block: one part per distinct "particle" texture of its states (that of the model of
         // each state, like the game; a lit furnace or a pack that covers only one state
         // differ), and the index of each state in these parts.
@@ -633,10 +747,8 @@ impl ParticleAssets {
             .blocks
             .par_iter()
             .map(|b| {
-                let air = matches!(
-                    b.name.as_str(),
-                    "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air" | "minecraft:moving_piston"
-                );
+                let air = matches!(b.name.as_str(), "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air");
+                let fragmentless = air || b.name == "minecraft:moving_piston";
                 let state = models.states.get(b.default_state as usize);
                 let first_quad = state
                     .and_then(|s| s.parts.first())
@@ -647,13 +759,14 @@ impl ParticleAssets {
                 let mut index = Vec::with_capacity(b.state_count as usize);
                 for s in b.first_state..b.first_state + b.state_count {
                     let particle = models.particle(s).and_then(|n| tex_index.get(n).copied());
-                    let tex = particle.or_else(|| first_quad.map(|q| q.texture));
+                    let tex = particle.or_else(|| first_quad.and(missing_tex));
+                    let none = fragmentless || (tex.is_none() && !fragments.get(s as usize).copied().unwrap_or(false));
                     let key = tex.unwrap_or(u32::MAX);
-                    let i = parts.iter().position(|p| p.tex == key).unwrap_or_else(|| {
+                    let i = parts.iter().position(|p| p.tex == key && p.none == none).unwrap_or_else(|| {
                         parts.push(BlockPart {
                             tex: key,
-                            none: air || tex.is_none(),
-                            invisible: !air && first_quad.is_none(),
+                            none,
+                            invisible: !air && crate::entity_fx::invisible_shape(&b.name),
                             translucent: translucent_textures.get(key as usize).copied().unwrap_or(false),
                         });
                         parts.len() - 1
@@ -689,17 +802,36 @@ impl ParticleAssets {
             blocks,
             state_block,
             items: item_sprites,
+            model_sprite,
             snowball,
             slime,
             cobweb,
             block_size: models.texture_size as f32,
             image: Some(image),
-            markers,
+            state_sprite,
+            names,
+            particle_sprites,
+        }
+    }
+
+    /// Keeps the identifiers of the images, those of the block textures of `models` after those of the sprites, only for
+    /// the shaders of packs that draw the particles (`by_packs`).
+    pub fn name_images(&mut self, models: &rc_assets::BlockModels, by_packs: bool) {
+        if by_packs {
+            self.names.extend_from_slice(&models.texture_names);
+        } else {
+            self.names = Vec::new();
         }
     }
 
     fn block(&self, state: u32) -> Option<&BlockPart> {
         self.state_block.get(state as usize).and_then(|&b| self.blocks.get(b as usize))
+    }
+
+    /// The particle-atlas sprite of the state's "particle" texture, if the block array cannot
+    /// draw it (`state_sprite`).
+    fn own_sprite(&self, state: u32) -> Option<u16> {
+        self.state_sprite.get(state as usize).copied().filter(|&m| m != 0)
     }
 
     fn set(&self, k: Kind) -> &[u16] {
@@ -730,35 +862,100 @@ fn block_textures_translucent(
     translucent
 }
 
-/// Packing into shelves (tallest first) in a sheet 1024 pixels wide.
-fn pack(images: &[Image]) -> (Image, Vec<[f32; 4]>) {
-    const W: u32 = 1024;
-    let mut order: Vec<usize> = (0..images.len()).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse(images[i].height));
-    let mut rects = vec![[0f32; 4]; images.len()];
-    let (mut x, mut y, mut row) = (0u32, 0u32, 0u32);
-    for &i in &order {
-        let (w, h) = (images[i].width.min(W), images[i].height);
-        if x + w > W {
-            x = 0;
-            y += row;
-            row = 0;
-        }
-        rects[i] = [x as f32, y as f32, w as f32, h as f32];
-        x += w;
-        row = row.max(h);
+/// The game's lookup of a model texture no block face uses: the item atlas, then the block atlas
+/// (sources of `atlases/<atlas>.json`); its image (first frame) and whether the block atlas had it.
+fn atlas_particle(assets: &rc_assets::Assets, name: &str) -> Option<(Image, bool)> {
+    if let Some(image) = rc_assets::gui::atlas_sprite(assets, "minecraft:items", name) {
+        return Some((image, false));
     }
-    let height = (y + row).max(1).next_power_of_two();
-    let mut rgba = vec![0u8; (W * height * 4) as usize];
-    for (img, r) in images.iter().zip(&rects) {
-        let (x0, y0, w) = (r[0] as usize, r[1] as usize, r[2] as usize);
-        for row in 0..img.height as usize {
-            let src = &img.rgba[row * img.width as usize * 4..][..w * 4];
-            let at = ((y0 + row) * W as usize + x0) * 4;
-            rgba[at..at + w * 4].copy_from_slice(src);
+    rc_assets::gui::atlas_sprite(assets, "minecraft:blocks", name).map(|image| (image, true))
+}
+
+/// Bound of both sides of the particle atlas: the 2D texture size of wgpu's default limits, so
+/// the GPU never refuses it. The game has no such shared sheet (its particle, item and block
+/// atlases are separate); [`atlas_layout`] shrinks the item and block sprites when they need more.
+const ATLAS_MAX_SIDE: u32 = 8192;
+
+/// Side under which [`atlas_layout`] no longer shrinks a sprite: the game's own resolution.
+const ATLAS_MIN_SHRUNK: u32 = 16;
+
+/// Places the sprites of the particle atlas on shelves: the missing sprite (index 0), the
+/// particle sprites (up to `particles`), then the item and block sprites, the tallest first in
+/// each group: a sheet too small never costs a particle sprite its place. The sheet is 1024 wide,
+/// doubled up to [`ATLAS_MAX_SIDE`] as long as a sprite does not fit below that height; past that,
+/// the largest item and block sprites are halved (`sizes`). Returns the size of the sheet and the
+/// corner of each sprite, `None` for the ones that fit nowhere.
+fn atlas_layout(sizes: &mut [[u32; 2]], particles: usize) -> ([u32; 2], Vec<Option<[u32; 2]>>) {
+    let side = |[w, h]: [u32; 2]| w.max(h);
+    let mut width = 1024;
+    loop {
+        // A particle sprite larger than any sheet is left out: widening would not help.
+        let mut order: Vec<usize> =
+            (0..sizes.len()).filter(|&i| i >= particles || side(sizes[i]) <= ATLAS_MAX_SIDE).collect();
+        order.sort_by_key(|&i| (i != 0, i >= particles, std::cmp::Reverse(sizes[i][1])));
+        let mut corners = vec![None; sizes.len()];
+        let (mut x, mut y, mut row) = (0u32, 0u32, 0u32);
+        for &i in &order {
+            let [w, h] = sizes[i];
+            let (mut at_x, mut at_y, mut at_row) = (x, y, row);
+            if at_x.saturating_add(w) > width {
+                (at_x, at_y, at_row) = (0, at_y + at_row, 0);
+            }
+            if w > width || at_y.saturating_add(h) > ATLAS_MAX_SIDE {
+                continue;
+            }
+            corners[i] = Some([at_x, at_y]);
+            (x, y, row) = (at_x + w, at_y, at_row.max(h));
+        }
+        let sheet = [width, (y + row).max(1)];
+        if order.iter().all(|&i| corners[i].is_some()) {
+            return (sheet, corners);
+        }
+        if width < ATLAS_MAX_SIDE {
+            width *= 2;
+            continue;
+        }
+        let shrinkable = sizes.get_mut(particles..).unwrap_or_default();
+        let largest = shrinkable.iter().map(|&s| side(s)).max().unwrap_or(0);
+        if largest <= ATLAS_MIN_SHRUNK || corners.iter().skip(particles).all(Option::is_some) {
+            return (sheet, corners);
+        }
+        for size in shrinkable.iter_mut().filter(|size| side(**size) > largest / 2) {
+            *size = size.map(|v| (v / 2).max(1));
+        }
+        width = 1024;
+    }
+}
+
+/// The particle atlas and the rectangle of each sprite in it ([`atlas_layout`]; the first
+/// `particles` images are the missing sprite and the particle sprites). A shrunk sprite is sampled
+/// without filtering; one that fits nowhere takes the missing sprite's rectangle.
+fn pack(images: &[Image], particles: usize) -> (Image, Vec<[f32; 4]>) {
+    let mut sizes: Vec<[u32; 2]> = images.iter().map(|i| [i.width, i.height]).collect();
+    let ([width, height], corners) = atlas_layout(&mut sizes, particles);
+    let mut rgba = vec![0u8; width as usize * height as usize * 4];
+    let mut rects = Vec::with_capacity(images.len());
+    for ((img, &[w, h]), corner) in images.iter().zip(&sizes).zip(&corners) {
+        let Some([x0, y0]) = *corner else {
+            rects.push(rects.first().copied().unwrap_or_default());
+            continue;
+        };
+        rects.push([x0 as f32, y0 as f32, w as f32, h as f32]);
+        for y in 0..h {
+            let src = &img.rgba[(y * img.height / h * img.width) as usize * 4..][..img.width as usize * 4];
+            let at = ((y0 + y) * width + x0) as usize * 4;
+            let dst = &mut rgba[at..at + w as usize * 4];
+            if w == img.width {
+                dst.copy_from_slice(src);
+            } else {
+                for (x, texel) in dst.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let from = x * img.width as usize / w as usize * 4;
+                    texel.copy_from_slice(&src[from..from + 4]);
+                }
+            }
         }
     }
-    (Image { width: W, height, rgba }, rects)
+    (Image { width, height, rgba }, rects)
 }
 
 // ---------- World ----------
@@ -924,6 +1121,9 @@ pub struct GasTables {
 impl GasTables {
     pub fn new(d: &rc_data::VersionData) -> Self {
         let water = d.blocks.iter().position(|b| b.name == "minecraft:water");
+        // Their shape is only there for who stands above: it stops neither gas nor geyser.
+        let open_from_below = ["minecraft:scaffolding", "minecraft:powder_snow"]
+            .map(|name| d.blocks.iter().position(|b| b.name == name));
         let water_fluid: Vec<bool> = d.fluids.iter().map(|n| n == "minecraft:water").collect();
         GasTables {
             water_block: d.states.iter().map(|s| Some(usize::from(s.block)) == water).collect(),
@@ -935,7 +1135,15 @@ impl GasTables {
                         && water_fluid.get(usize::from(s.fluid)).copied().unwrap_or(false)
                 })
                 .collect(),
-            open: d.states.iter().map(|s| s.has(rc_data::flags::AIR) || d.shape(s.collision).is_empty()).collect(),
+            open: d
+                .states
+                .iter()
+                .map(|s| {
+                    s.has(rc_data::flags::AIR)
+                        || d.shape(s.collision).is_empty()
+                        || open_from_below.contains(&Some(usize::from(s.block)))
+                })
+                .collect(),
         }
     }
 
@@ -960,6 +1168,12 @@ impl GasTables {
             }
         }
         None
+    }
+
+    /// Blocks above the sulfur `origin` a geyser goes through before the first that stops it, `max` at
+    /// most.
+    pub fn free_height(&self, state: impl Fn(i32, i32, i32) -> u32, origin: [i32; 3], max: i32) -> i32 {
+        (0..max).find(|&i| !self.passable(state(origin[0], origin[1] + 1 + i, origin[2]))).unwrap_or(max)
     }
 
     /// The gas coming out of `source` reaches `pos`: passable block, at most 3 blocks from the centre
@@ -1120,8 +1334,14 @@ impl P {
         self.old = self.pos;
         let age = self.age;
         self.age += 1;
+        // Expiry first: a duration sent negative (down to `i32::MIN`) ends here, before the
+        // subtraction could overflow.
+        if age >= self.life {
+            self.removed = true;
+            return false;
+        }
         let remaining = self.life - self.age;
-        if age >= self.life || remaining <= 0 {
+        if remaining <= 0 {
             self.removed = true;
             return false;
         }
@@ -2110,8 +2330,16 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
             Make::tint(&mut q, m.terrain.get(o.state as usize), 0.6);
             q.size /= 2.0;
             q.chunk_uv();
-            q.block_tex = b.tex + 1;
-            q.translucent = b.translucent;
+            match a.own_sprite(o.state) {
+                Some(m) => {
+                    q.sprite = m;
+                    q.translucent = a.translucent.get(m as usize).copied().unwrap_or(false);
+                }
+                None => {
+                    q.block_tex = b.tex + 1;
+                    q.translucent = b.translucent;
+                }
+            }
             if kind == K::BlockCrumble {
                 q.vel = [0.0; 3];
                 q.life = q.rng.int(10) + 1;
@@ -2640,8 +2868,8 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
             Make::tint(&mut q, m.dust.get(o.state as usize), 1.0);
             q.size *= 0.675;
             q.life = ((((32.0 / (q.r() * 0.8 + 0.2)) as i32) as f32 * 0.9) as i32).max(1);
+            // The game leaves the roll of the previous tick at zero: the first frames sweep up to it.
             q.roll = q.r() * std::f32::consts::TAU;
-            q.old_roll = q.roll;
             q.roll_speed = (q.r() - 0.5) * 0.1;
         }
         K::Snowflake => {
@@ -2729,9 +2957,9 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
             q.translucent = true;
         }
         K::BlockMarker => {
-            // "Particle" sprite of the block, whole; stationary, 80 ticks, fixed size 0.5. Blocks
-            // without faces (barrier, light): item texture copied into the particle atlas.
-            match a.markers.get(o.state as usize).copied().filter(|&m| m != 0) {
+            // "Particle" sprite of the block, whole; stationary, 80 ticks, fixed size 0.5. A texture
+            // the block array cannot draw (barrier, light: item texture): its own sprite.
+            match a.own_sprite(o.state) {
                 Some(m) => {
                     q.sprite = m;
                     q.translucent = a.translucent.get(m as usize).copied().unwrap_or(false);
@@ -2924,9 +3152,21 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
     if kind.spell() && kind != K::EntityEffect && near_scope(m.scope, pos) {
         q.rgba[3] = 0.0;
     }
+    // The block and item kinds take their sprite from the block or item, never from a sprite set.
     if kind.animated() {
         q.pick_age(a);
-    } else if !matches!(kind, K::Item | K::ItemSnowball | K::ItemSlime | K::ItemCobweb | K::SulfurCubeGoo) {
+    } else if !matches!(
+        kind,
+        K::Item
+            | K::ItemSnowball
+            | K::ItemSlime
+            | K::ItemCobweb
+            | K::SulfurCubeGoo
+            | K::Block
+            | K::BlockCrumble
+            | K::DustPillar
+            | K::BlockMarker
+    ) {
         q.pick_random(a);
     }
     q.alpha0 = q.rgba[3];
@@ -3112,12 +3352,16 @@ pub struct Particles {
     sounds: Vec<PSound>,
     /// Firework triggers in progress.
     starters: Vec<Starter>,
+    /// Trail sparks asked by the tick, and the sparks' velocities of an explosion: buffers kept
+    /// from one use to the next.
+    sparks: Vec<SparkSeed>,
+    spark_velocities: Vec<[f64; 3]>,
     /// Demonstration (`RUSTCRAFT_PARTICLES_DEMO`): types emitted, ticks elapsed.
     demo: Option<Vec<Kind>>,
     demo_ticks: u32,
     /// Measurement load (`RUSTCRAFT_PARTICLES_BENCH=n`).
     bench: usize,
-    /// `RUSTCRAFT_PARTICLES_PAR`: 0 sequential, 1 pool, absent: depending on the threshold.
+    /// `RUSTCRAFT_PARTICLES_PAR`: 0 sequential, 1 pool, absent: see [`tick_on_pool`].
     parallel: Option<bool>,
     stats: Stats,
     report: bool,
@@ -3182,6 +3426,8 @@ impl Particles {
             limited: 0,
             sounds: Vec::new(),
             starters: Vec::new(),
+            sparks: Vec::new(),
+            spark_velocities: Vec::new(),
             report: demo.is_some() || bench > 0 || rc_data::env_flag!("RUSTCRAFT_PARTICLES_STATS"),
             demo,
             demo_ticks: 0,
@@ -3198,15 +3444,47 @@ impl Particles {
         }
     }
 
+    /// [`Options::item`] of the shards of `stack`: its item, or the sprites of the model its
+    /// components give (evaluated like an item on the ground without carrier).
+    pub fn item_sprites(&mut self, stack: &rc_proto_v777::item::ItemStack, look: &ItemLook<'_>) -> i32 {
+        let ItemLook { models: Some(models), data, ids } = look else { return stack.item };
+        if stack.added.is_empty() && stack.removed.is_empty() {
+            return stack.item;
+        }
+        let info = usize::try_from(stack.item).ok().and_then(|i| data.items.get(i));
+        let view = crate::stack::StackRef { stack, info, ids, data, hold: crate::stack::Hold::NONE };
+        let entry = |i: usize| data.items()?.entries.get(i).map(String::as_str);
+        let name = usize::try_from(stack.item).ok().and_then(entry).unwrap_or("");
+        let (mut layers, mut key) = (Vec::new(), Vec::new());
+        if let Some(model) = view.model() {
+            models.layers(name, &model, &view, &GroundItem, 0, &mut layers, &mut key);
+        }
+        let a = &mut self.assets;
+        let sprite = |l: &rc_assets::item::Layer| a.model_sprite.get(l.model as usize).copied().unwrap_or(0);
+        let sprites: Vec<u16> = layers.iter().map(sprite).collect();
+        // Each list once: as many as the models lead to, not as many as the stacks seen.
+        let known = data.items.len().min(a.items.len());
+        let at = a.items[known..].iter().position(|s| *s == sprites).unwrap_or_else(|| {
+            a.items.push(sprites);
+            a.items.len() - 1 - known
+        });
+        (known + at) as i32
+    }
+
     #[allow(dead_code)] // for the level_particles packets (wired elsewhere)
     /// Type of a network id (`minecraft:particle_type`), if supported.
     pub fn kind_of(&self, id: i32) -> Option<Kind> {
         usize::try_from(id).ok().and_then(|i| self.by_id.get(i)).copied().flatten()
     }
 
-    /// Sounds requested by the particles since the last call.
-    pub fn take_sounds(&mut self) -> Vec<PSound> {
-        std::mem::take(&mut self.sounds)
+    /// Sounds requested by the particles since the last call, in order; the buffer keeps its room.
+    pub fn take_sounds(&mut self) -> std::vec::Drain<'_, PSound> {
+        self.sounds.drain(..)
+    }
+
+    /// Size of the game's group without rendering: emitters and firework triggers.
+    fn unrendered_count(&self) -> usize {
+        self.emitters.len() + self.starters.len()
     }
 
     #[allow(dead_code)]
@@ -3239,13 +3517,15 @@ impl Particles {
 
     /// World filter (§ 1.2) with or without "always visible".
     /// Vibration signals that follow an entity: target = feet + height; entity gone:
-    /// signal removed. Nothing to do without a signal of this kind (sweep skipped).
+    /// signal removed. Nothing to do without a signal of this kind (sweep skipped). Those still
+    /// waiting for admission count too: oriented at their creation, followed once admitted.
     pub fn track_vibrations(&mut self, pos_of: impl Fn(i32) -> Option<[f64; 3]>) {
         if !self.vib_tracking {
             return;
         }
         let mut any = false;
-        for p in self.quads.iter_mut().filter(|p| p.kind == K::Vibration && !p.removed) {
+        let signals = self.quads.iter_mut().chain(self.pending.iter_mut());
+        for p in signals.filter(|p| p.kind == K::Vibration && !p.removed) {
             let Some((id, dy)) = p.vib_target else { continue };
             any = true;
             match pos_of(id) {
@@ -3302,6 +3582,12 @@ impl Particles {
         if twinkle_delay {
             lifetime += 15;
         }
+        // The game's trigger joins its group without rendering, shared with the emitters (same
+        // capacity and draw), at the end of the tick; ours joins at once, so the rule is applied here.
+        let group = self.unrendered_count();
+        if !admitted(&mut self.rng, group) {
+            return;
+        }
         let rng = self.rng.fork();
         self.starters.push(Starter { pos, vel, explosions, life: 0, lifetime, twinkle_delay, sound, rng });
     }
@@ -3324,8 +3610,8 @@ impl Particles {
             self.sounds.push(snd);
         }
         if s.life % 2 == 0 && ((s.life / 2) as usize) < s.explosions.len() {
-            let e = s.explosions[(s.life / 2) as usize].clone();
-            let colors = if e.colors.is_empty() { vec![FIREWORK_BLACK] } else { e.colors.clone() };
+            let e = &s.explosions[(s.life / 2) as usize];
+            let colors: &[u32] = if e.colors.is_empty() { &[FIREWORK_BLACK] } else { &e.colors };
             let mut flags = 0;
             if e.trail {
                 flags |= SPARK_TRAIL;
@@ -3333,7 +3619,9 @@ impl Particles {
             if e.twinkle {
                 flags |= SPARK_TWINKLE;
             }
-            let mut out: Vec<[f64; 3]> = Vec::new();
+            // Velocities of the sparks, in a buffer kept from one explosion to the next.
+            let mut out = std::mem::take(&mut self.spark_velocities);
+            out.clear();
             match e.shape {
                 0 => ball(&mut s.rng, 0.25, 2, &mut out),
                 1 => ball(&mut s.rng, 0.5, 4, &mut out),
@@ -3349,7 +3637,11 @@ impl Particles {
                     }
                 }
             }
-            for v in out {
+            for &v in &out {
+                // Bound of the waiting queue (`PENDING_MAX`): it only grows here, so stop.
+                if self.pending.len() >= PENDING_MAX {
+                    break;
+                }
                 // The sparks go through the engine's factory (without world filter).
                 let rng = self.rng.fork();
                 let Some(mut q) =
@@ -3364,6 +3656,7 @@ impl Particles {
                 }
                 self.pending.push(q);
             }
+            self.spark_velocities = out;
             let flash = Options { argb: colors[0], ..Options::default() };
             self.spawn_direct(K::Flash, &flash, s.pos, [0.0; 3]);
         }
@@ -3385,6 +3678,29 @@ impl Particles {
         true
     }
 
+    /// Trail sparks the tick collected (`sparks`, emptied, its room kept): added directly, at
+    /// half-life, same colour and fade, in order, within the waiting queue's bound.
+    fn add_trail_sparks(&mut self) {
+        let mut sparks = std::mem::take(&mut self.sparks);
+        for (pos, rgb, fade, twinkle) in sparks.drain(..) {
+            if self.pending.len() >= PENDING_MAX {
+                break;
+            }
+            let rng = self.rng.fork();
+            if let Some(mut q) =
+                create(K::Firework, &Options::default(), pos, [0.0; 3], rng, &mut self.spell, &make!(self))
+            {
+                q.color(rgb);
+                q.fade = fade;
+                q.param[0] = f64::from(twinkle);
+                q.age = q.life / 2;
+                q.pick_age(&self.assets);
+                self.pending.push(q);
+            }
+        }
+        self.sparks = sparks;
+    }
+
     /// Direct addition to the engine, without filter (break and mining fragments).
     pub fn spawn_direct(&mut self, kind: Kind, o: &Options, pos: [f64; 3], vel: [f64; 3]) -> bool {
         if kind == K::ElderGuardian {
@@ -3396,9 +3712,11 @@ impl Particles {
             self.curses_pending += 1;
             return true;
         }
-        // The game admits its emitters into their own group (same capacity and draw) at the end of
-        // the tick; ours join at once, so the rule is applied here, on the emitters alive.
-        if kind.emitter() && !admitted(&mut self.rng, self.emitters.len()) {
+        // The game admits its emitters into their own group (same capacity and draw, shared with
+        // the firework triggers) at the end of the tick; ours join at once, so the rule is applied
+        // here, on the emitters and triggers alive.
+        let group = self.unrendered_count();
+        if kind.emitter() && !admitted(&mut self.rng, group) {
             return false;
         }
         if !kind.emitter() && self.pending.len() >= PENDING_MAX {
@@ -3496,19 +3814,23 @@ impl Particles {
         self.scope = w.scope;
         self.anim_clock = self.anim_clock.wrapping_add(1);
         let (quads, assets) = (&mut self.quads, &self.assets);
-        let par = self.parallel.unwrap_or(quads.len() >= PARALLEL_MIN);
+        let on_frame_thread = rc_data::opt_switch!("RUSTCRAFT_OPT_PARTICLE_TICK_ON_FRAME_THREAD");
+        let par = tick_on_pool(self.parallel, on_frame_thread, quads.len());
+        let tick = |p: &mut P| {
+            #[cfg(test)]
+            tick_thread_tests::count_tick();
+            p.tick(assets, Some(w));
+        };
         if par {
-            quads.par_iter_mut().with_min_len(256).for_each(|p| p.tick(assets, Some(w)));
+            quads.par_iter_mut().with_min_len(256).for_each(tick);
         } else {
-            for p in quads.iter_mut() {
-                p.tick(assets, Some(w));
-            }
+            quads.iter_mut().for_each(tick);
         }
         let children = &mut self.children;
         children.clear();
         let sounds = &mut self.sounds;
         let limited = &mut self.limited;
-        let mut sparks: Vec<SparkSeed> = Vec::new();
+        let sparks = &mut self.sparks;
         quads.retain_mut(|p| {
             if let Some(c) = p.child.take() {
                 children.push(c);
@@ -3529,20 +3851,7 @@ impl Particles {
             self.spawn(k, &Options::default(), pos, vel);
         }
         self.children = children;
-        // Trail sparks: added directly, at half-life, same colour and fade.
-        for (pos, rgb, fade, twinkle) in sparks {
-            let rng = self.rng.fork();
-            if let Some(mut q) =
-                create(K::Firework, &Options::default(), pos, [0.0; 3], rng, &mut self.spell, &make!(self))
-            {
-                q.color(rgb);
-                q.fade = fade;
-                q.param[0] = f64::from(twinkle);
-                q.age = q.life / 2;
-                q.pick_age(&self.assets);
-                self.pending.push(q);
-            }
-        }
+        self.add_trail_sparks();
         // Firework triggers (group without rendering).
         let mut starters = std::mem::take(&mut self.starters);
         starters.retain_mut(|s| self.tick_starter(s));
@@ -3735,10 +4044,14 @@ impl Particles {
         let t0 = Instant::now();
         if let Some(img) = self.assets.image.take() {
             out.pending_atlas = Some(img);
+            let names = std::mem::take(&mut self.assets.names);
+            let of_particles = self.assets.particle_sprites;
+            out.for_packs = (!names.is_empty()).then(|| ForPacks { names, of_particles, ..Default::default() });
         }
         let (right, up, _) = crate::camera::axes(yaw, pitch);
         out.right_up = [right.extend(0.0).to_array(), up.extend(0.0).to_array()];
-        let lists = InstanceLists { opaque: &mut out.opaque, trans: &mut out.trans, layers: &out.layers };
+        let for_packs = out.for_packs.as_mut();
+        let lists = InstanceLists { opaque: &mut out.opaque, trans: &mut out.trans, layers: &out.layers, for_packs };
         self.fill_instances(lists, w, eye, pt, cull, LightPaths::from_switches());
         self.stats.prepare_s += t0.elapsed().as_secs_f64();
         self.stats.frames += 1;
@@ -3754,9 +4067,12 @@ impl Particles {
         cull: ParticleCull<'_>,
         light_paths: LightPaths,
     ) {
-        let InstanceLists { opaque, trans, layers } = lists;
+        let InstanceLists { opaque, trans, layers, mut for_packs } = lists;
         opaque.clear();
         trans.clear();
+        if let Some(packs) = &mut for_packs {
+            packs.shown.iter_mut().for_each(Vec::clear);
+        }
         let origin = [eye[0].floor(), eye[2].floor()];
         let a = &self.assets;
         let pt64 = f64::from(pt);
@@ -3783,7 +4099,7 @@ impl Particles {
                 [r[0] + puv[0] * r[2], r[1] + puv[1] * r[3], r[0] + puv[2] * r[2], r[1] + puv[3] * r[3]]
             };
             // Orientation (bits 29 to 31 of `tex`): 0 camera-facing, 1 and 2 planes of the shrieker's
-            // shriek, 3 camera-facing without tilting (fixed vertical axis), 4 and 5 planes of the
+            // shriek, 3 upright, with the heading of the camera, 4 and 5 planes of the
             // vibration signal (heading in the roll, pitch and sway on 14 bits each).
             let tex = if p.block_tex > 0 {
                 match layers.get((p.block_tex - 1) as usize) {
@@ -3821,12 +4137,15 @@ impl Particles {
                 K::Vibration => Some(Inst { tex: inst.tex + (1 << 29), ..inst }),
                 _ => None,
             };
-            if p.translucent || alpha < 1.0 {
-                trans.push(inst);
-                trans.extend(second);
-            } else {
-                opaque.push(inst);
-                opaque.extend(second);
+            // By kind or by image, never by opacity: the wake of a dolphin, less than opaque, does not blend.
+            let list = if p.translucent { &mut *trans } else { &mut *opaque };
+            list.push(inst);
+            list.extend(second);
+            if let Some(packs) = &mut for_packs {
+                let image = if p.block_tex > 0 { a.rects.len() as u32 + p.block_tex - 1 } else { u32::from(p.sprite) };
+                let planes = 1 + usize::from(second.is_some());
+                let shown = &mut packs.shown[usize::from(p.translucent)];
+                shown.extend(std::iter::repeat_n(Shown { image, part: p.uv }, planes));
             }
         }
     }
@@ -3838,6 +4157,25 @@ struct InstanceLists<'a> {
     opaque: &'a mut Vec<Inst>,
     trans: &'a mut Vec<Inst>,
     layers: &'a [u32],
+    for_packs: Option<&'a mut ForPacks>,
+}
+
+/// What the shaders of packs read in place of our sheet and of the block textures. Only when a pack draws the particles.
+#[derive(Default)]
+pub(crate) struct ForPacks {
+    /// Identifiers of the images: this many of particles, then those of items and blocks.
+    pub names: Vec<String>,
+    pub of_particles: usize,
+    /// What each opaque instance shows, then each translucent one.
+    shown: [Vec<Shown>; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Shown {
+    /// Rank of its identifier.
+    pub image: u32,
+    /// Part of the image: left, top, right, bottom, from 0 to 1.
+    pub part: [f32; 4],
 }
 
 /// How the frame decides which particles are drawn.
@@ -3964,6 +4302,39 @@ pub struct Inst {
     tex: u32,
 }
 
+impl Inst {
+    /// The corners as `particles.wgsl` places them, in the same order: right and bottom of the image, right and top, left
+    /// and top, left and bottom. `axes`: right and up of the camera.
+    pub(crate) fn corners(&self, [right, up]: [Vec3; 2]) -> [Vec3; 4] {
+        let (mode, roll) = (self.tex >> 29, Mat3::from_rotation_z(self.roll));
+        let (right, up, roll) = match mode {
+            1 | 2 => (if mode == 1 { Vec3::X } else { Vec3::NEG_X }, Vec3::new(0.0, 0.5, -0.866_025_4), roll),
+            3 => (right, Vec3::Y, roll),
+            4 | 5 => {
+                let part = |bits: u32| (bits & 0x3fff) as f32 / 16383.0 - 0.5;
+                let pitch = part(self.tex >> 14) * PI + PI * 0.5;
+                let (yaw, tilt) = if mode == 5 { (self.roll - PI, pitch) } else { (self.roll, -pitch) };
+                let sway = Mat3::from_rotation_y(part(self.tex) * 4.0);
+                let plane = Mat3::from_rotation_y(yaw) * Mat3::from_rotation_x(tilt) * sway;
+                (plane.x_axis, plane.y_axis, Mat3::IDENTITY)
+            }
+            _ => (right, up, roll),
+        };
+        [[1.0, -1.0], [1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0]].map(|[x, y]| {
+            let corner = roll * Vec3::new(x, y, 0.0);
+            Vec3::from(self.pos) + (right * corner.x + up * corner.y) * self.size
+        })
+    }
+
+    pub(crate) fn color(&self) -> [u8; 4] {
+        self.color.to_le_bytes()
+    }
+
+    pub(crate) fn light(&self) -> u32 {
+        self.light
+    }
+}
+
 /// Size of the screen axes uniform (right and up, four floats each).
 const AXES_BYTES: u64 = 32;
 
@@ -3983,6 +4354,8 @@ pub struct ParticleRenderer {
     axes: FrameBuffer,
     bind: Option<wgpu::BindGroup>,
     pending_atlas: Option<Image>,
+    /// Sheet of the particle sprites, sent with the first frame.
+    atlas: Option<wgpu::Texture>,
     /// Block texture → layer of the main array (`u32::MAX`: absent).
     layers: Vec<u32>,
     opaque: Vec<Inst>,
@@ -3995,9 +4368,32 @@ pub struct ParticleRenderer {
     camera_layout: wgpu::BindGroupLayout,
     /// Translucent particles, improved transparency.
     oit: Option<crate::oit::Set>,
+    for_packs: Option<ForPacks>,
 }
 
 impl ParticleRenderer {
+    /// Sheet of the particle sprites; `None` before the first frame.
+    pub(crate) fn sheet(&self) -> Option<&wgpu::Texture> {
+        self.atlas.as_ref()
+    }
+
+    /// `None`: no pack draws the particles.
+    pub(crate) fn for_packs(&self) -> Option<&ForPacks> {
+        self.for_packs.as_ref()
+    }
+
+    /// Opaque instances of the frame and what they show, then translucent ones; only when a pack draws them.
+    pub(crate) fn drawn_by_packs(&self) -> [impl Iterator<Item = (&Inst, Shown)>; 2] {
+        let shown = self.for_packs.as_ref().map_or([&[][..]; 2], |packs| packs.shown.each_ref().map(Vec::as_slice));
+        let [opaque, trans] = shown;
+        [(&self.opaque, opaque), (&self.trans, trans)].map(|(all, shown)| all.iter().zip(shown.iter().copied()))
+    }
+
+    /// Right and up of the camera.
+    pub(crate) fn camera_axes(&self) -> [Vec3; 2] {
+        self.right_up.map(|[x, y, z, _]| Vec3::new(x, y, z))
+    }
+
     /// Pipelines of the translucent particles for improved transparency (once): culled
     /// back faces, like the game's pipeline.
     pub fn ensure_oit(&mut self, device: &wgpu::Device, layouts: &crate::oit::Layouts) {
@@ -4123,6 +4519,7 @@ impl ParticleRenderer {
             axes,
             bind: None,
             pending_atlas: None,
+            atlas: None,
             layers,
             opaque: Vec::new(),
             trans: Vec::new(),
@@ -4131,6 +4528,7 @@ impl ParticleRenderer {
             right_up: [[0.0; 4]; 2],
             camera_layout: camera_layout.clone(),
             oit: None,
+            for_packs: None,
         }
     }
 
@@ -4171,6 +4569,7 @@ impl ParticleRenderer {
                     wgpu::BindGroupEntry { binding: 1, resource: self.axes_buffer().as_entire_binding() },
                 ],
             }));
+            self.atlas = Some(tex);
         }
         self.counts = (self.opaque.len() as u32, self.trans.len() as u32);
         if self.counts == (0, 0) {
@@ -4241,6 +4640,13 @@ impl ParticleRenderer {
 }
 
 #[cfg(test)]
+mod shard_and_dust_tests;
+#[cfg(test)]
+mod tests_ecarts_sh14;
+#[cfg(test)]
+mod tick_thread_tests;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
 
@@ -4257,12 +4663,15 @@ pub(crate) mod tests {
             ],
             state_block: vec![0, 1, 2],
             items: vec![vec![0]],
+            model_sprite: Vec::new(),
             snowball: 0,
             slime: 0,
             cobweb: 0,
             block_size: 16.0,
             image: None,
-            markers: Vec::new(),
+            state_sprite: Vec::new(),
+            names: Vec::new(),
+            particle_sprites: 1,
         }
     }
 
@@ -4367,6 +4776,8 @@ pub(crate) mod tests {
             limited: 0,
             sounds: Vec::new(),
             starters: Vec::new(),
+            sparks: Vec::new(),
+            spark_velocities: Vec::new(),
             demo: None,
             demo_ticks: 0,
             bench: 0,
@@ -4397,7 +4808,7 @@ pub(crate) mod tests {
     }
 
     /// A column (0, 0) of a section (y 0 to 15), single biome, blocks placed.
-    fn column(biome: u32, blocks: &[([usize; 3], u32)], bits: u8) -> rc_world::Column {
+    pub(super) fn column(biome: u32, blocks: &[([usize; 3], u32)], bits: u8) -> rc_world::Column {
         let mut s = rc_world::Section::empty(0, biome);
         let changes: Vec<(u16, u32)> =
             blocks.iter().map(|&(p, st)| (rc_world::block_index(p[0], p[1], p[2]) as u16, st)).collect();
@@ -4412,7 +4823,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn engine(data: &rc_data::VersionData) -> Particles {
+    pub(super) fn engine(data: &rc_data::VersionData) -> Particles {
         let mut p = Particles::new(assets(), data);
         p.parallel = Some(false);
         p.rng = Rng(0x5eed_1234);
@@ -4660,7 +5071,7 @@ pub(crate) mod tests {
         let phys = rc_physics::Tables::new(&data);
         let w = TickWorld { grid, min_y: 0, height: 16, phys: &phys, player: None, scope: None };
         let (mut opaque, mut trans) = (Vec::new(), Vec::new());
-        let lists = InstanceLists { opaque: &mut opaque, trans: &mut trans, layers: &[] };
+        let lists = InstanceLists { opaque: &mut opaque, trans: &mut trans, layers: &[], for_packs: None };
         let everything = crate::render::FrameVisibility::everything();
         p.fill_instances(lists, &w, [8.0, 8.0, 8.0], 0.4, ParticleCull::LikeEntities(&everything), paths);
         [bytemuck::cast_slice::<Inst, u8>(&opaque), bytemuck::cast_slice(&trans)].concat()
@@ -4862,7 +5273,7 @@ pub(crate) mod tests {
                         }
                         let w = TickWorld { grid: &grid, min_y: 0, height: 16, phys: &phys, player: None, scope: None };
                         let t = Instant::now();
-                        let lists = InstanceLists { opaque: &mut opaque, trans: &mut trans, layers: &[] };
+                        let lists = InstanceLists { opaque: &mut opaque, trans: &mut trans, layers: &[], for_packs: None };
                         let cull = ParticleCull::LikeEntities(&everything);
                         p.fill_instances(lists, &w, [8.0, 8.0, 8.0], 0.4, cull, paths);
                         best[n] = best[n].min(t.elapsed().as_secs_f64() * 1e6);
@@ -4940,7 +5351,7 @@ pub(crate) mod tests {
             kind: 0,
             color: 0x00ff_0000,
             state: 0,
-            item: -1,
+            item: None,
             scale: 2.0,
             color2: 0x0000_ff00,
             vib: None,
@@ -5093,7 +5504,7 @@ pub(crate) mod tests {
             kind: 0,
             color: 0,
             state: 0,
-            item: -1,
+            item: None,
             scale: 1.0,
             color2: 0,
             vib: Some((VibDest::Entity { id: 7, y_offset: 1.62 }, 9)),
@@ -5139,5 +5550,262 @@ pub(crate) mod tests {
         for (x, w) in xs.iter().zip(want) {
             assert!((x - w).abs() < 1e-12, "{x} ≠ {w}");
         }
+    }
+
+    /// A trail or vibration whose duration was sent negative, down to `i32::MIN`, is removed at
+    /// its first tick before the remaining ticks are computed (that subtraction overflowed, which
+    /// panics in a build with overflow checks; the release profile of the tests wraps instead).
+    #[test]
+    fn homing_particle_with_a_negative_duration_ends_at_its_first_tick() {
+        use rc_proto_v777::entity::VibDest;
+        let a = assets();
+        let m = plain(&a);
+        let mut spell = Rng(1);
+        for kind in [K::Trail, K::Vibration] {
+            for ticks in [i32::MIN, -1, 0] {
+                let o = Options {
+                    trail: Some(([2.5, 3.0, 0.5], ticks)),
+                    vib: Some((VibDest::Block([4, 0, 0]), ticks)),
+                    ..Default::default()
+                };
+                let mut q = create(kind, &o, [0.5; 3], [0.0; 3], Rng(2), &mut spell, &m).expect("created");
+                q.tick(&a, None);
+                assert!(q.removed, "{kind:?} lasting {ticks}");
+            }
+        }
+    }
+
+    /// A state whose "particle" texture the block array cannot draw (on no face: bell, bamboo
+    /// fence; or a larger texture of the second array) makes fragments and markers of its own
+    /// sprite, like the game, and no longer of its first face; a block without faces makes them
+    /// too (Shulker box). The others keep their block texture.
+    #[test]
+    fn block_fragments_take_the_states_own_sprite() {
+        let mut a = assets();
+        a.rects = vec![[0.0, 0.0, 16.0, 16.0], [16.0, 0.0, 16.0, 16.0]];
+        a.translucent = vec![false, true];
+        a.blocks.push(BlockPart { tex: u32::MAX, none: false, invisible: true, translucent: false });
+        a.state_block = vec![0, 1, 2, 3];
+        a.state_sprite = vec![0, 1, 0, 1];
+        let m = plain(&a);
+        let mut spell = Rng(3);
+        for kind in [K::Block, K::BlockCrumble, K::DustPillar, K::BlockMarker] {
+            for state in [1, 3] {
+                let o = Options { state, ..Default::default() };
+                let q = create(kind, &o, [0.0; 3], [0.0; 3], Rng(5), &mut spell, &m).expect("fragment");
+                assert_eq!((q.sprite, q.block_tex, q.translucent), (1, 0, true), "{kind:?} of state {state}");
+            }
+            let o = Options { state: 2, ..Default::default() };
+            let q = create(kind, &o, [0.0; 3], [0.0; 3], Rng(5), &mut spell, &m).expect("block texture");
+            assert_eq!((q.sprite, q.block_tex), (0, 2), "{kind:?} of state 2");
+        }
+    }
+
+    /// A model texture no block face uses is looked up like the game: the item atlas, then the
+    /// block atlas; in neither: not found (the missing texture).
+    #[test]
+    fn particle_texture_is_looked_up_in_the_item_then_the_block_atlas() {
+        let d = rc_testdata::scratch(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/test-particle-atlases")
+                .join(format!("{}", std::process::id())),
+        );
+        let atlases = d.join("assets/minecraft/atlases");
+        std::fs::create_dir_all(&atlases).expect("atlases");
+        let source = |prefix: &str| {
+            format!(r#"{{"sources":[{{"type":"minecraft:directory","prefix":"{prefix}/","source":"{prefix}"}}]}}"#)
+        };
+        std::fs::write(atlases.join("items.json"), source("item")).expect("items.json");
+        std::fs::write(atlases.join("blocks.json"), source("block")).expect("blocks.json");
+        let png = |path: &str, value: u8| {
+            let file = d.join(path);
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("folder");
+            let mut bytes = Vec::new();
+            let mut encoder = png::Encoder::new(&mut bytes, 16, 16);
+            encoder.set_color(png::ColorType::Rgba);
+            let mut writer = encoder.write_header().expect("png header");
+            writer.write_image_data(&[value; 16 * 16 * 4]).expect("png pixels");
+            drop(writer);
+            std::fs::write(file, bytes).expect("png");
+        };
+        png("assets/minecraft/textures/item/barrier.png", 7);
+        png("assets/minecraft/textures/block/bell_bottom.png", 9);
+        let assets = rc_assets::Assets::new(vec![rc_assets::Source::dir(&d)]);
+        let found = |n: &str| atlas_particle(&assets, n).map(|(image, block_atlas)| (image.rgba[0], block_atlas));
+        assert_eq!(found("minecraft:item/barrier"), Some((7, false)));
+        assert_eq!(found("minecraft:block/bell_bottom"), Some((9, true)));
+        assert_eq!(found("minecraft:block/absent"), None);
+        assert_eq!(found("minecraft:missingno"), None);
+    }
+
+    /// The particle atlas of a pack with high-resolution items (about 1,100 item and block sprites
+    /// beside the 300 particle sprites) stays within the bound of a 2D texture, and every
+    /// sprite keeps a place of its own: at 128 pixels with its full size, above with
+    /// the item and block sprites shrunk, never the particle ones (before, the item sprites filled
+    /// a sheet 1024 wide and the flames, smoke or hearts became the missing texture).
+    #[test]
+    fn particle_atlas_of_a_high_resolution_pack_misses_no_sprite() {
+        // Item sprites' side, scale of the particle sprites, large block textures, items shrunk.
+        for (side, scale, large, shrunk) in [
+            (16, 1, 0, false),
+            (16, 1, 128, false),
+            (128, 1, 0, false),
+            (128, 8, 32, false),
+            (256, 1, 0, true),
+            (512, 8, 32, true),
+        ] {
+            let mut sizes = vec![[16, 16]];
+            sizes.extend((0..300).map(|i| [[8, 8], [16, 16], [32, 32]][i % 3].map(|v| v * scale)));
+            let particles = sizes.len();
+            sizes.extend([[side, side]; 1104]);
+            sizes.extend(vec![[512, 512]; large]);
+            let asked = sizes.clone();
+            let ([w, h], corners) = atlas_layout(&mut sizes, particles);
+            let case = format!("items {side}, particles x{scale}, {large} large: sheet {w} x {h}");
+            assert!(w <= ATLAS_MAX_SIDE && h <= ATLAS_MAX_SIDE, "{case}");
+            assert_eq!(sizes[..particles], asked[..particles], "{case}: particle sprites keep their size");
+            assert_eq!(sizes != asked, shrunk, "{case}");
+            let mut placed: Vec<[u32; 4]> = Vec::new();
+            for (i, (corner, &[sw, sh])) in corners.iter().zip(&sizes).enumerate() {
+                let [x, y] = corner.unwrap_or_else(|| panic!("{case}: sprite {i} has no place"));
+                assert!(x + sw <= w && y + sh <= h, "{case}: sprite {i} leaves the sheet");
+                let apart = |o: &[u32; 4]| x >= o[0] + o[2] || o[0] >= x + sw || y >= o[1] + o[3] || o[1] >= y + sh;
+                assert!(placed.iter().all(apart), "{case}: sprite {i} covers another one");
+                placed.push([x, y, sw, sh]);
+            }
+        }
+    }
+
+    /// Pixels of the particle atlas: each sprite's own at its rectangle, one texel out of two for a
+    /// shrunk one, the missing sprite's rectangle for a particle sprite larger than any sheet.
+    #[test]
+    fn particle_atlas_copies_shrinks_or_replaces_each_sprite() {
+        let image = |w: u32, h: u32, v: u8| Image { width: w, height: h, rgba: vec![v; (w * h * 4) as usize] };
+        let mut tall = image(1, 2 * ATLAS_MAX_SIDE, 0);
+        for (y, texel) in tall.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            texel.fill((y % 251) as u8);
+        }
+        let images = [image(16, 16, 1), image(1, ATLAS_MAX_SIDE + 1, 2), image(8, 8, 3), image(1200, 4, 4), tall];
+        let (atlas, rects) = pack(&images, 3);
+        assert_eq!((atlas.width, atlas.height), (2048, ATLAS_MAX_SIDE));
+        let texel = |x: f32, y: f32| atlas.rgba[(y as usize * atlas.width as usize + x as usize) * 4];
+        assert_eq!(rects[0], [0.0, 0.0, 16.0, 16.0]);
+        assert_eq!(rects[1], rects[0], "larger than any sheet");
+        for i in [0, 2, 3] {
+            let [x, y, w, h] = rects[i];
+            assert_eq!([w, h], [images[i].width as f32, images[i].height as f32], "sprite {i}");
+            assert_eq!([texel(x, y), texel(x + w - 1.0, y + h - 1.0)], [images[i].rgba[0]; 2], "sprite {i}");
+        }
+        let [x, y, w, h] = rects[4];
+        assert_eq!([w, h], [1.0, ATLAS_MAX_SIDE as f32], "halved to fit");
+        for row in [0, 1, 100, ATLAS_MAX_SIDE - 1] {
+            assert_eq!(texel(x, y + row as f32), (2 * row % 251) as u8, "row {row}");
+        }
+    }
+
+    /// A vibration signal towards an entity, still waiting for admission when the packet's sweep
+    /// runs: oriented at once, then followed once admitted (before, that sweep saw no admitted
+    /// signal and stopped the following, so the signal never left its start).
+    #[test]
+    fn vibration_signal_follows_its_entity_from_the_waiting_queue() {
+        use rc_proto_v777::entity::VibDest;
+        let data = rc_data::VersionData::default();
+        let mut p = engine(&data);
+        let grid = ChunkGrid::new(2);
+        let phys = rc_physics::Tables::new(&data);
+        let w = TickWorld { grid: &grid, min_y: 0, height: 16, phys: &phys, player: None, scope: None };
+        let o = Options { vib: Some((VibDest::Entity { id: 7, y_offset: 1.0 }, 10)), ..Default::default() };
+        assert!(p.spawn(K::Vibration, &o, [0.5, 0.5, 0.5], [0.0; 3]));
+        let at = |x: f64| move |id: i32| (id == 7).then_some([x, 0.0, 0.5]);
+        p.track_vibrations(at(4.5));
+        assert_eq!(p.pending[0].start, [4.5, 1.0, 0.5], "oriented at its creation");
+        assert!((p.pending[0].roll + std::f32::consts::FRAC_PI_2).abs() < 1e-6, "heading towards the entity");
+        p.track_vibrations(at(4.5));
+        p.tick(&w, [0.0; 3]);
+        p.track_vibrations(at(8.5));
+        assert_eq!(p.quads[0].start, [8.5, 1.0, 0.5], "followed once admitted");
+        p.tick(&w, [0.0; 3]);
+        assert!(p.quads[0].pos[0] > 0.5, "flies to the entity: {:?}", p.quads[0].pos);
+    }
+
+    /// A silent firework trigger at the origin, at its first tick.
+    fn starter(explosions: Vec<FireworkExplosion>) -> Starter {
+        let rng = Rng(3);
+        Starter {
+            pos: [0.0; 3],
+            vel: [0.0; 3],
+            explosions,
+            life: 0,
+            lifetime: 1,
+            twinkle_delay: false,
+            sound: false,
+            rng,
+        }
+    }
+
+    /// Firework triggers join the game's group without rendering, shared with the emitters: the
+    /// progressive admission, and a full group refuses a trigger and an emitter (before, every
+    /// trigger was kept, without bound).
+    #[test]
+    fn firework_triggers_share_the_unrendered_group_capacity() {
+        let data = rc_data::VersionData::default();
+        let mut p = engine(&data);
+        let e =
+            FireworkExplosion { shape: 0, colors: vec![0xff_0000], fades: Vec::new(), trail: false, twinkle: false };
+        for _ in 0..CAPACITY + 500 {
+            p.create_fireworks([0.0; 3], [0.0; 3], vec![e.clone()], false);
+        }
+        assert!(p.starters.len() > CROWDED && p.starters.len() <= CAPACITY, "{}", p.starters.len());
+        while p.starters.len() < CAPACITY {
+            p.starters.push(starter(Vec::new()));
+        }
+        p.create_fireworks([0.0; 3], [0.0; 3], vec![e], false);
+        assert_eq!(p.starters.len(), CAPACITY);
+        assert!(!p.spawn_direct(K::ExplosionEmitter, &Options::default(), [0.0; 3], [0.0; 3]), "emitter refused");
+    }
+
+    /// The sparks of an explosion and the trail sparks stop at the waiting queue's bound, in their
+    /// order (before, both pushed past it); the buffers of the velocities and of the trail sparks
+    /// keep their room from one use to the next.
+    #[test]
+    fn firework_sparks_respect_the_waiting_queue_bound() {
+        let data = rc_data::VersionData::default();
+        let mut p = engine(&data);
+        while p.pending.len() < PENDING_MAX - 10 {
+            p.spawn_direct(K::Heart, &Options::default(), [0.0; 3], [0.0; 3]);
+        }
+        let e = FireworkExplosion {
+            shape: 1,
+            colors: vec![0xff_0000],
+            fades: vec![0x00_ff00],
+            trail: true,
+            twinkle: false,
+        };
+        let mut s = starter(vec![e]);
+        assert!(p.tick_starter(&mut s));
+        assert_eq!(p.pending.len(), PENDING_MAX, "a large ball (386 sparks) stops at the bound");
+        assert!(p.pending[PENDING_MAX - 10..].iter().all(|q| q.kind == K::Firework));
+        assert!(p.spark_velocities.capacity() >= 386, "velocity buffer kept");
+        p.pending.truncate(PENDING_MAX - 5);
+        p.sparks.extend((0..20).map(|i| ([f64::from(i), 0.0, 0.0], [1.0, 0.0, 0.0], None, 0)));
+        p.add_trail_sparks();
+        assert_eq!(p.pending.len(), PENDING_MAX, "trail sparks stop at the bound");
+        let xs: Vec<f64> = p.pending[PENDING_MAX - 5..].iter().map(|q| q.pos[0]).collect();
+        assert_eq!(xs, [0.0, 1.0, 2.0, 3.0, 4.0], "in their order");
+        assert!(p.sparks.is_empty() && p.sparks.capacity() >= 20, "trail buffer kept");
+    }
+
+    /// The particles' sounds are taken in their order, and the buffer keeps its room for the next
+    /// tick (before, it was handed over and allocated again).
+    #[test]
+    fn particle_sounds_are_taken_in_order_and_the_buffer_kept() {
+        let data = rc_data::VersionData::default();
+        let mut p = engine(&data);
+        for name in ["a", "b", "c"] {
+            p.sounds.push(PSound::at(name, [0.0; 3], rc_audio::Category::Block, 1.0, 1.0));
+        }
+        let names: Vec<&str> = p.take_sounds().map(|s| s.name).collect();
+        assert_eq!(names, ["a", "b", "c"]);
+        assert!(p.sounds.is_empty() && p.sounds.capacity() >= 3);
     }
 }

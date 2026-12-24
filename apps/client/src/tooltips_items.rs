@@ -541,17 +541,19 @@ fn holder_blocks(r: &mut Reader<'_>) -> Option<Vec<i32>> {
 }
 
 /// "Can break" / "Can be placed on": header then distinct block names (dark gray).
-/// Only the predicates carrying blocks (without properties or data) are read; a richer predicate
-/// stops the reading.
 pub fn block_predicates(view: &StackRef<'_>, header: &str, b: &[u8], out: &mut Vec<Component>) {
     let mut r = Reader::new(b);
     let Ok(n) = read_varint(&mut r) else { return };
     let mut blocks: Vec<i32> = Vec::new();
     let mut unknown = false;
-    for _ in 0..n.clamp(0, 64) {
-        let Ok(has) = r.u8() else { break };
-        if has == 1 {
-            let Some(list) = holder_blocks(&mut r) else { break };
+    for _ in 0..n {
+        // Only the blocks of a predicate are named, whatever else it asks for.
+        let mut named = r.clone();
+        if view.ids.codec.skip_block_predicate(&mut r).is_err() {
+            break;
+        }
+        if named.u8().is_ok_and(|has| has == 1) {
+            let Some(list) = holder_blocks(&mut named) else { break };
             for id in list {
                 if !blocks.contains(&id) {
                     blocks.push(id);
@@ -559,16 +561,6 @@ pub fn block_predicates(view: &StackRef<'_>, header: &str, b: &[u8], out: &mut V
             }
         } else {
             unknown = true;
-        }
-        // Properties, block data, components and partial predicates: only "absent".
-        let rest: Option<()> = (|| {
-            (r.u8().ok()? == 0).then_some(())?;
-            (r.u8().ok()? == 0).then_some(())?;
-            (read_varint(&mut r).ok()? == 0).then_some(())?;
-            (read_varint(&mut r).ok()? == 0).then_some(())
-        })();
-        if rest.is_none() {
-            break;
         }
     }
     out.push(Component::text(""));

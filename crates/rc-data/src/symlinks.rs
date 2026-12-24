@@ -19,13 +19,14 @@ pub struct Refused {
     pub target: PathBuf,
 }
 
+#[derive(Debug)]
 enum Rule {
     Prefix(String),
     Pattern(fancy_regex::Regex),
 }
 
 /// Rules of `allowed_symlinks.txt`; empty: no link allowed.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct SymlinkRules {
     rules: Vec<Rule>,
 }
@@ -150,14 +151,43 @@ fn target_text(target: &Path) -> String {
 
 /// Target of a link to follow: relative, taken from the link's folder (the game takes it from
 /// its working folder, which in practice is the game folder; not reproduced); without the
-/// namespace prefix.
+/// namespace prefix. Never through text: a name that is not valid Unicode must still lead to the folder.
 fn follow(link: &Path) -> std::io::Result<PathBuf> {
     let t = std::fs::read_link(link)?;
     let t = match link.parent() {
         Some(p) if t.is_relative() => p.join(&t),
         _ => t,
     };
-    Ok(PathBuf::from(target_text(&t)))
+    Ok(without_namespace(t))
+}
+
+/// Windows: `\\?\C:\…` → `C:\…`, `\\?\UNC\srv\share\…` → `\\srv\share\…`, rebuilt from the path's
+/// own pieces. Elsewhere, or without that prefix: unchanged.
+fn without_namespace(p: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        let mut parts = p.components();
+        let Some(Component::Prefix(prefix)) = parts.next() else { return p };
+        let mut out = match prefix.kind() {
+            Prefix::VerbatimDisk(d) => PathBuf::from(format!("{}:", char::from(d))),
+            Prefix::VerbatimUNC(server, share) => {
+                let mut s = std::ffi::OsString::from(r"\\");
+                s.push(server);
+                s.push(r"\");
+                s.push(share);
+                PathBuf::from(s)
+            }
+            _ => return p,
+        };
+        // Rest from the root on: pushed onto a prefix, it keeps that prefix.
+        out.push(parts.as_path());
+        out
+    }
+    #[cfg(not(windows))]
+    {
+        p
+    }
 }
 
 impl SymlinkRules {
@@ -316,12 +346,12 @@ impl SymlinkRules {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Removes the folder at the end of the test, even if it fails (`rc_testdata::scratch`
     /// depends on this crate).
-    struct Gone(PathBuf);
+    pub(crate) struct Gone(pub(crate) PathBuf);
     impl Drop for Gone {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
@@ -445,5 +475,61 @@ mod tests {
         std::fs::write(root.join("note.txt"), b"x").expect("file");
         assert_eq!(none.pack_entry(&root.join("note.txt"), &mut Vec::new()).expect("pack"), None);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// World linked to a folder whose name is not valid Unicode: its contents are still walked
+    /// (through text, the name would be lost, nothing found, and a refused link let through).
+    #[test]
+    fn linked_world_with_a_non_unicode_name_is_walked() {
+        let root = std::env::temp_dir().join(format!("rc-symlinks-raw-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _gone = Gone(root.clone());
+        #[cfg(windows)]
+        let name = {
+            use std::os::windows::ffi::OsStringExt;
+            std::ffi::OsString::from_wide(&[u16::from(b'w'), 0xD800])
+        };
+        #[cfg(unix)]
+        let name = {
+            use std::os::unix::ffi::OsStrExt;
+            std::ffi::OsStr::from_bytes(b"w\xff").to_owned()
+        };
+        let real = root.join(name);
+        let outside = root.join("elsewhere");
+        let world = root.join("world");
+        if std::fs::create_dir_all(&real).is_err() {
+            eprintln!("file system refuses a non-Unicode name: test ignored");
+            return;
+        }
+        std::fs::create_dir_all(&outside).expect("folder");
+        if !(link_dir(&real, &world) && link_dir(&outside, &real.join("link"))) {
+            eprintln!("folder links not allowed on this system: test ignored");
+            return;
+        }
+        let found = SymlinkRules::default().check_world(&world).expect("walk");
+        assert_eq!(found.len(), 1, "link inside the linked world: {found:?}");
+        // Name kept as is, Windows namespace prefix removed.
+        assert_eq!(found[0].link, real.join("link"));
+    }
+
+    /// Folder link: symbolic link, otherwise on Windows (no right to create one) a junction,
+    /// which counts as a link here.
+    fn link_dir(target: &Path, link: &Path) -> bool {
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_dir(target, link).is_ok()
+                || std::process::Command::new("cmd")
+                    .args(["/C", "mklink", "/J"])
+                    .arg(link)
+                    .arg(target)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success())
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link).is_ok()
+        }
     }
 }

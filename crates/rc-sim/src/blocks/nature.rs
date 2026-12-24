@@ -271,7 +271,8 @@ impl Server {
         (self.light_at(p, true) - self.sky_darken()).max(self.light_at(p, false))
     }
 
-    /// Rule `fire_spread_radius_around_player`: a player close enough.
+    /// Rule `fire_spread_radius_around_player`: a player of this world, other than a spectator,
+    /// closer than the radius to the block's corner, the host, the current player or a LAN guest.
     pub(crate) fn can_spread_fire_around(&self, p: P) -> bool {
         let r = self
             .rules
@@ -282,12 +283,12 @@ impl Server {
             return true;
         }
         let r = r as f64;
-        let (dx, dy, dz) = (
-            self.pos[0] - (f64::from(p[0]) + 0.5),
-            self.pos[1] - (f64::from(p[1]) + 0.5),
-            self.pos[2] - (f64::from(p[2]) + 0.5),
-        );
-        dx * dx + dy * dy + dz * dz < r * r
+        let near = |pos: [f64; 3], game_mode: i32| {
+            let (dx, dy, dz) = (pos[0] - f64::from(p[0]), pos[1] - f64::from(p[1]), pos[2] - f64::from(p[2]));
+            game_mode != 3 && (dx * dx + dy * dy + dz * dz).sqrt() < r
+        };
+        (self.player_present_here() && near(self.pos, self.game_mode))
+            || self.lan_others_here().any(|c| near(c.pos, c.game_mode))
     }
 
     // --- Gravity (§ 2.2). ---
@@ -313,20 +314,7 @@ impl Server {
 
     /// State of the fire placed at `p`.
     pub(crate) fn fire_state_for(&self, p: P) -> u32 {
-        let v = self.view();
-        let b = self.get(below(p));
-        if self.tag_id(crate::tag_bits::TagId::SoulFireBaseBlocks, v.block(b)) {
-            return v.default_state(self.bs.t.id.soul_fire);
-        }
-        let mut s = v.default_state(self.bs.t.id.fire);
-        if !self.can_burn(b) && !v.sturdy(b, Dir::Up) {
-            for d in Dir::ALL {
-                if d != Dir::Down {
-                    s = v.set_bool(s, d.key(), self.can_burn(self.get(rel(p, d))));
-                }
-            }
-        }
-        s
+        self.fire_state_at(p)
     }
 
     pub(crate) fn fire_on_place(&mut self, s: u32, p: P, old: u32) {
@@ -395,7 +383,9 @@ impl Server {
         }
         if !infinite {
             if !self.fire_valid_location(p) {
-                if !self.view().sturdy(self.get(below(p)), Dir::Up) || age > 3 {
+                let held =
+                    self.view().sturdy(self.get(below(p)), Dir::Up) && self.lid_bears(below(p), Dir::Up);
+                if !held || age > 3 {
                     self.remove_block(p, false);
                 }
                 return;
@@ -575,6 +565,17 @@ impl Server {
                 }
             }
         }
+        // The other players standing here, absent from that list.
+        let others: Vec<E> = self
+            .lan_others_here()
+            .filter(|c| !c.vit.dead && c.game_mode != 3)
+            .map(|c| E::OtherPlayer(c.player_id))
+            .collect();
+        for e in others {
+            if let Some(dy) = push_up_dy(&self.e_bbox(e), p, lo, hi) {
+                let _ = self.on_player(e, |sv| sv.teleport_up(dy));
+            }
+        }
     }
 
     fn frosted_ice_tick(&mut self, s: u32, p: P) {
@@ -618,10 +619,10 @@ impl Server {
         self.ice_melt(p, s);
     }
 
-    /// Melting of ice (frosted too): evaporated in the Nether, otherwise water, neighbour notified and
+    /// Melting of ice (frosted too): evaporated where water does, otherwise water, neighbour notified and
     /// "block destroyed" game event (ice state).
     fn ice_melt(&mut self, p: P, s: u32) {
-        if self.dim.name == "minecraft:the_nether" {
+        if self.water_evaporates_at(p) {
             self.remove_block(p, false);
         } else {
             let water = self.view().default_state(self.bs.t.id.water);
@@ -727,6 +728,7 @@ impl Server {
             Kind::Snow => {
                 if self.light_at(p, false) > 11 {
                     self.remove_block(p, false);
+                    self.game_event_block("minecraft:block_destroy", p, None, Some(s));
                 }
             }
             Kind::Farmland => {
@@ -810,10 +812,10 @@ impl Server {
         b == self.bs.t.id.open_eyeblossom || b == self.bs.t.id.closed_eyeblossom
     }
 
-    /// Environment attribute "eyeblossom open": the overworld day timeline opens them from
-    /// 12,600 to 23,400; elsewhere no opinion (`None`: the flower keeps its state).
-    fn eyeblossom_should_open(&self) -> Option<bool> {
-        (self.dim.name == "minecraft:overworld").then(|| (12_600..23_401).contains(&self.day_time()))
+    /// Environment attribute "eyeblossom open": the day timeline opens them from 12,600 to
+    /// 23,400; where it does not apply, no opinion (`None`: the flower keeps its state).
+    pub(crate) fn eyeblossom_should_open(&self) -> Option<bool> {
+        self.dim_kind().day.then(|| (12_600..23_401).contains(&self.day_time()))
     }
 
     /// Trail particle of an eyeblossom turned `open` (or closed): from the block's centre towards
@@ -1112,8 +1114,7 @@ impl Server {
     /// Cauldron under rain or snow: empty → one level of water or powder snow
     /// (5 % / 10 %), filled with the same type → one more level (draw made even if it is full).
     fn handle_precipitation(&mut self, s: u32, p: P, pr: Precip) {
-        let name = self.state_name(s).to_owned();
-        let layered = match name.as_str() {
+        let layered = match self.state_name(s) {
             "minecraft:cauldron" => None,
             "minecraft:water_cauldron" => Some(Precip::Rain),
             "minecraft:powder_snow_cauldron" => Some(Precip::Snow),
@@ -1224,6 +1225,24 @@ pub(crate) trait NatureRules: BlockReader {
             return 0;
         }
         self.table().fire.get(self.view().block(s) as usize).map_or(0, |f| f.1)
+    }
+
+    /// State of the fire placed at `p`, joined to what burns around it.
+    fn fire_state_at(&self, p: P) -> u32 {
+        let v = self.view();
+        let b = self.get(below(p));
+        if self.tag_id(crate::tag_bits::TagId::SoulFireBaseBlocks, v.block(b)) {
+            return v.default_state(self.table().id.soul_fire);
+        }
+        let mut s = v.default_state(self.table().id.fire);
+        if !self.can_burn(b) && !(v.sturdy(b, Dir::Up) && self.lid_bears(below(p), Dir::Up)) {
+            for d in Dir::ALL {
+                if d != Dir::Down {
+                    s = v.set_bool(s, d.key(), self.can_burn(self.get(rel(p, d))));
+                }
+            }
+        }
+        s
     }
 
     fn can_burn(&self, s: u32) -> bool {

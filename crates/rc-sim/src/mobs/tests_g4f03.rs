@@ -266,6 +266,7 @@ fn cat_tempt_and_posture() {
         p: [0.0; 3],
         prot: [0.0; 2],
         on: false,
+        selected: None,
     };
     assert!(p.s.goal_can_use(&mut tempt(), &mut cm), "wild cat not tempted");
     cm.tame = true;
@@ -306,10 +307,13 @@ fn trampled_egg_with_particles() {
     p.take_events();
     p.s.egg_eat(&mut zm, [216, -59, 216], true, 1);
     let ev = p.take_events();
+    let of_egg = |p: &rc_proto_v777::entity::Particle| {
+        p.kind == item_kind && p.item.as_ref().is_some_and(|s| s.item == egg)
+    };
     let crumbs: Vec<_> = ev
         .iter()
         .filter_map(|e| match e {
-            Event::Particles(lp) if lp.particle.kind == item_kind && lp.particle.item == egg => Some(lp.clone()),
+            Event::Particles(lp) if of_egg(&lp.particle) => Some(lp.clone()),
             _ => None,
         })
         .collect();
@@ -506,7 +510,7 @@ fn talked_to_a_villager() {
     p.s.mobs.list.put(i, tm);
 }
 
-/// Breeding: "animals bred" statistic for the fox, the goat and the nautilus; cause forgotten.
+/// Breeding: "animals bred" statistic for the fox, the goat and the nautilus; love over.
 #[test]
 fn breeding_counts_everywhere() {
     let Some(mut p) = probe("g4f03-stat-breeding") else { return };
@@ -518,15 +522,19 @@ fn breeding_counts_everywhere() {
         with(&mut p, b, |o| o.in_love = 600);
         let (i, mut am) = take(&mut p, a);
         am.in_love = 600;
-        am.love_cause = true;
+        am.love_cause = Some(Box::new(p.s.uuid));
         match k {
-            Kind::Goat => super::brainy::spawn_child(&mut p.s, &mut am, b),
+            Kind::Goat => {
+                let mut brain = am.bm.brain.take().expect("brain");
+                super::brainy::spawn_child(&mut p.s, &mut am, &mut brain, b);
+                am.bm.brain = Some(brain);
+            }
             Kind::Nautilus => p.s.nautilus_breed(&mut am, b),
             _ => p.s.breed(&mut am, b),
         }
         n += 1;
         assert_eq!(p.s.stat_value("minecraft:custom", key), n, "{k:?} not counted");
-        assert!(!am.love_cause && am.in_love == 0, "{k:?}: love not forgotten");
+        assert_eq!(am.in_love, 0, "{k:?}: still in love");
         p.s.mobs.list.put(i, am);
     }
 }

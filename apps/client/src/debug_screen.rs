@@ -41,60 +41,74 @@ impl Status {
     }
 }
 
-/// Entry: id path, text (otherwise 3D rendering), allowed in reduced info.
+/// Entry: id path, text (otherwise 3D rendering), allowed in reduced info, writes nothing
+/// without a world.
 pub struct EntryDef {
     pub id: &'static str,
     pub text: bool,
     pub reduced: bool,
+    pub world: bool,
 }
 
+/// Text entry shown anywhere, title screen included.
 const fn t(id: &'static str, reduced: bool) -> EntryDef {
-    EntryDef { id, text: true, reduced }
+    EntryDef { id, text: true, reduced, world: false }
+}
+
+/// Text entry read from the world or from the entity followed.
+const fn w(id: &'static str, reduced: bool) -> EntryDef {
+    EntryDef { id, text: true, reduced, world: true }
 }
 
 const fn r(id: &'static str) -> EntryDef {
-    EntryDef { id, text: false, reduced: false }
+    EntryDef { id, text: false, reduced: false, world: true }
+}
+
+/// The entry writes its lines: a text one, active, and with its world if it needs one.
+pub(crate) fn writes_lines(e: &EntryDef, active: bool, in_world: bool) -> bool {
+    e.text && active && (in_world || !e.world)
 }
 
 /// All entries, sorted by path (call order, § 1.3).
 pub const ENTRIES: &[EntryDef] = &[
     r("3d_crosshair"),
-    t("biome", false),
+    w("biome", false),
     r("chunk_borders"),
-    t("chunk_generation_stats", false),
-    t("chunk_render_stats", true),
+    w("chunk_generation_stats", false),
+    w("chunk_render_stats", true),
     r("chunk_section_octree"),
     r("chunk_section_paths"),
     r("chunk_section_visibility"),
-    t("chunk_source_stats", true),
-    t("day_count", false),
+    w("chunk_source_stats", true),
+    w("day_count", false),
     t("detailed_memory", true),
     r("entity_hitboxes"),
-    t("entity_render_stats", true),
-    t("entity_spawn_counts", false),
+    w("entity_render_stats", true),
+    w("entity_spawn_counts", false),
     t("fps", true),
     t("game_version", true),
     t("gpu_utilization", true),
-    t("heightmap", false),
-    t("light_levels", false),
-    t("local_difficulty", false),
-    t("looking_at_block_state", false),
-    t("looking_at_block_tags", false),
+    w("heightmap", false),
+    w("light_levels", false),
+    w("local_difficulty", false),
+    w("looking_at_block_state", false),
+    w("looking_at_block_tags", false),
+    // Without a world, these two still make their group, empty: it counts in the columns.
     t("looking_at_entity", false),
     t("looking_at_entity_tags", false),
-    t("looking_at_fluid_state", false),
-    t("looking_at_fluid_tags", false),
+    w("looking_at_fluid_state", false),
+    w("looking_at_fluid_tags", false),
     t("memory", true),
     t("particle_render_stats", false),
-    t("player_position", false),
-    t("player_section_position", true),
-    t("player_speed", false),
+    w("player_position", false),
+    w("player_section_position", true),
+    w("player_speed", false),
     t("post_effects", false),
     t("simple_performance_impactors", true),
     t("sound_cache", true),
-    t("sound_mood", false),
+    w("sound_mood", false),
     t("system_specs", true),
-    t("tps", true),
+    w("tps", true),
     r("visualize_block_light_levels"),
     r("visualize_chunks_on_server"),
     r("visualize_collision_boxes"),
@@ -124,6 +138,10 @@ impl Profile {
             Profile::Default => "default",
             Profile::Performance => "performance",
         }
+    }
+
+    fn parse(name: &str) -> Option<Profile> {
+        [Profile::Default, Profile::Performance].into_iter().find(|p| p.name() == name)
     }
 
     /// Profile statuses (§ 1.4); the rest `never`.
@@ -339,6 +357,9 @@ pub struct DebugScreen {
     pub logs: crate::debug_charts::ChartLogs,
     /// Debug options screen open (F3+F6).
     pub options_screen: Option<crate::debug_options::OptionsScreen>,
+    /// Chunks of the integrated server around the player, for the frame's map
+    /// (`visualize_chunks_on_server`).
+    pub chunk_map: Option<std::sync::Arc<rc_sim::debug_chunks::ChunkView>>,
 }
 
 /// F3+L recording in progress (`profiling_zip.rs`): one row of samples per frame
@@ -350,15 +371,93 @@ pub struct Profiling {
     pub frame_start: Option<Instant>,
     /// Per frame: duration (ns), sections, drawn sections, view distance, GPU %, heap MiB.
     pub rows: Vec<[f64; 6]>,
-    /// Load of each logical processor (`None`: not known on this system), per frame.
+    /// Load of each logical processor (`None`: not known on this system), per frame; the frames
+    /// between two readings share the same loads.
     pub cpu: Option<crate::profiling_zip::CpuStats>,
-    pub cpu_rows: Vec<Vec<f64>>,
+    pub cpu_rows: Vec<std::rc::Rc<[f64]>>,
     /// Duration of the previous frame (threshold of the slow frames).
     pub last_frame: Option<f64>,
     /// Frames at least three times slower than the previous one: (frame, date ms, its profile).
     pub deviations: Vec<(usize, i64, String)>,
     /// Integrated server: (duration ns, date ms) of each of its ticks during the recording.
     pub server_ticks: Vec<(i64, i64)>,
+}
+
+/// Data version of a `debug-profile.json` that names none: the last one written without it.
+const UNVERSIONED: i64 = 4649;
+
+/// `custom` map of a file written by data version `version`, brought to today's names: a status
+/// renamed, then two entries (their new name, if it is there already, wins), then one more (its old
+/// name wins).
+fn upgrade_custom(custom: &mut serde_json::Map<String, serde_json::Value>, version: i64) {
+    if version < 4650 {
+        for status in custom.values_mut().filter(|s| *s == "inF3") {
+            *status = Status::InOverlay.name().into();
+        }
+    }
+    if version < 4763 {
+        for name in ["minecraft:looking_at_block", "minecraft:looking_at_fluid"] {
+            if let Some(status) = custom.remove(name) {
+                custom.entry(format!("{name}_state")).or_insert(status);
+            }
+        }
+    }
+    if version < 5001
+        && let Some(status) = custom.remove("minecraft:post_effect")
+    {
+        custom.insert("minecraft:post_effects".into(), status);
+    }
+}
+
+/// `ns:path` id of a map key, `minecraft` by default; `None` for a key that is no id.
+fn full_id(key: &str) -> Option<String> {
+    let (ns, path) = match key.split_once(':') {
+        Some(("", path)) => ("minecraft", path),
+        Some(pair) => pair,
+        None => ("minecraft", key),
+    };
+    let common = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.');
+    let valid = ns.chars().all(common) && path.chars().all(|c| common(c) || c == '/');
+    valid.then(|| format!("{ns}:{path}"))
+}
+
+/// What a `debug-profile.json` holds.
+struct ProfileFile {
+    profile: Option<Profile>,
+    status: Vec<Option<Status>>,
+    unknown: Vec<(String, String)>,
+}
+
+/// Reading of the file; `None` as soon as one piece of it is wrong: a root that is no object, an
+/// unknown profile, a status that is not one of the three or a key that is no id, even next to a
+/// valid profile. Neither profile nor map: an empty map.
+fn read_profile(text: &str) -> Option<ProfileFile> {
+    use serde_json::Value;
+    let Ok(Value::Object(mut root)) = serde_json::from_str::<Value>(text) else { return None };
+    let version = root.get("DataVersion").and_then(Value::as_f64).map_or(UNVERSIONED, |v| v as i64);
+    let mut read = ProfileFile { profile: None, status: vec![None; ENTRIES.len()], unknown: Vec::new() };
+    match root.remove("custom") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(mut custom)) => {
+            upgrade_custom(&mut custom, version);
+            for (key, status) in &custom {
+                let (id, status) = (full_id(key)?, Status::parse(status.as_str()?)?);
+                match index(&id) {
+                    // The same entry twice (`fps` and `minecraft:fps`).
+                    Some(i) if read.status[i].is_some() => return None,
+                    Some(i) => read.status[i] = Some(status),
+                    None if read.unknown.iter().any(|(k, _)| *k == id) => return None,
+                    None => read.unknown.push((id, status.name().to_owned())),
+                }
+            }
+        }
+        Some(_) => return None,
+    }
+    read.profile = match root.get("profile") {
+        None | Some(Value::Null) => None,
+        Some(name) => Some(Profile::parse(name.as_str()?)?),
+    };
+    Some(read)
 }
 
 #[derive(Default, Clone, Copy)]
@@ -373,6 +472,12 @@ pub struct SlowStats {
 const MIB: u64 = 1024 * 1024;
 
 impl DebugScreen {
+    /// Escape pressed in the game: with the modifier held it is one of its combinations, so letting
+    /// go of a key that is also the overlay's does not toggle the overlay.
+    pub(crate) fn escape_in_game(&mut self, overlay_is_modifier: bool) {
+        self.modifier_used |= self.modifier_down && overlay_is_modifier;
+    }
+
     /// Startup state: `debug-profile.json` of the game folder (missing: default profile;
     /// unreadable: default profile and file rewritten).
     pub fn new(dir: Option<PathBuf>) -> DebugScreen {
@@ -417,6 +522,7 @@ impl DebugScreen {
             switcher: None,
             logs: Default::default(),
             options_screen: None,
+            chunk_map: None,
             menu_blur: 5,
         };
         let text = d.path.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
@@ -432,30 +538,16 @@ impl DebugScreen {
         d
     }
 
-    /// Reading the file; false if unreadable.
-    fn parse(&mut self, text: &str) -> bool {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return false };
-        if let Some(p) = v.get("profile").and_then(|p| p.as_str()) {
-            let p = match p {
-                "default" => Profile::Default,
-                "performance" => Profile::Performance,
-                _ => return false,
-            };
-            self.load_profile_quiet(p);
-            return true;
-        }
-        let Some(custom) = v.get("custom").and_then(|c| c.as_object()) else { return false };
-        self.status.fill(None);
-        self.unknown.clear();
-        for (k, s) in custom {
-            let Some(st) = s.as_str() else { continue };
-            match (index(k), Status::parse(st)) {
-                (Some(i), Some(st)) => self.status[i] = Some(st),
-                _ => self.unknown.push((k.clone(), st.to_owned())),
+    /// Reading the file; false, nothing changed, if it is refused ([`read_profile`]).
+    pub(crate) fn parse(&mut self, text: &str) -> bool {
+        let Some(read) = read_profile(text) else { return false };
+        match read.profile {
+            Some(p) => self.load_profile_quiet(p),
+            None => {
+                (self.status, self.unknown, self.profile) = (read.status, read.unknown, None);
+                self.rebuild();
             }
         }
-        self.profile = None;
-        self.rebuild();
         true
     }
 
@@ -570,6 +662,14 @@ impl DebugScreen {
         self.set_reduced(Some(reduced), None);
     }
 
+    /// World left: its server no longer reduces the info, and the screens opened over it are gone.
+    pub fn left_world(&mut self) {
+        self.set_reduced(Some(false), None);
+        self.options_screen = None;
+        self.switcher = None;
+        self.chunk_map = None;
+    }
+
     /// Entity event of the local player: reduced info (22 yes, 23 no), permission (24 to 28).
     pub fn player_event(&mut self, event: i32) {
         match event {
@@ -661,8 +761,9 @@ impl DebugScreen {
             let o = std::sync::atomic::Ordering::Relaxed;
             let (s, r) = (net.sent.load(o), net.received.load(o));
             if let Some((ps, pr)) = self.net_prev {
-                self.tx_avg = 0.25 * (s - ps) as f32 + 0.75 * self.tx_avg;
-                self.rx_avg = 0.25 * (r - pr) as f32 + 0.75 * self.rx_avg;
+                // The counters start again from zero with each connection.
+                self.tx_avg = 0.25 * s.saturating_sub(ps) as f32 + 0.75 * self.tx_avg;
+                self.rx_avg = 0.25 * r.saturating_sub(pr) as f32 + 0.75 * self.rx_avg;
             }
             self.net_prev = Some((s, r));
         }
@@ -881,7 +982,37 @@ fn fps_line(fps: u32, limit: i32, present: &str, hz: &str) -> String {
 }
 
 /// F3 entries fed by the integrated server (`rc_sim::debug_report`).
-const SERVER_ENTRIES: [&str; 5] = ["entity_spawn_counts", "heightmap", "local_difficulty", "player_position", "tps"];
+const SERVER_ENTRIES: [&str; 6] =
+    ["chunk_source_stats", "entity_spawn_counts", "heightmap", "local_difficulty", "player_position", "tps"];
+
+/// "Chunks[C]" line: cells of the chunk square of a server seeing `view` chunks, chunks `loaded`,
+/// then the entities at `positions`, the local player among them ("E:"): how many, sections holding
+/// some, chunks where they are active, that is every chunk loaded.
+pub(crate) fn client_chunks_line(view: i32, loaded: usize, positions: impl Iterator<Item = [f64; 3]>) -> String {
+    let side = 2 * (view.max(2) + 3) + 1;
+    let (mut entities, mut sections) = (0, HashSet::new());
+    for p in positions {
+        entities += 1;
+        sections.insert(p.map(|v| (v.floor() as i32) >> 4));
+    }
+    format!("Chunks[C] W: {}, {loaded} E: {entities},{},{loaded}", side * side, sections.len())
+}
+
+/// "Chunks[S]" line: chunks held by the integrated server, then its entities ("E:"): known ids,
+/// visible ones, sections holding some, chunks whose entities are loaded, chunks with a visibility,
+/// loads received, chunks to unload.
+pub(crate) fn server_chunks_line([chunks, entities @ ..]: [usize; 8]) -> String {
+    format!("Chunks[S] W: {chunks} E: {}", entities.map(|n| n.to_string()).join(","))
+}
+
+/// "Post" line: screen effects of the last frame drawn, in their order; none without an effect.
+pub(crate) fn post_line(
+    effects: &[crate::post_fx::Effect],
+    packs: Option<&crate::pack_shaders::post_chain::PackEffects>,
+) -> Option<String> {
+    let ids: Vec<&str> = effects.iter().map(|e| e.id(packs)).collect();
+    (!ids.is_empty()).then(|| format!("Post: {}", ids.join(", ")))
+}
 
 /// "SH" line: server maps S, O, M, ML; "??" while the server chunk is not loaded (multiplayer:
 /// always).
@@ -911,17 +1042,28 @@ struct DebugViewpoint {
     speed: [f64; 3],
     yaw: f32,
     pitch: f32,
+    /// Eyes and view (yaw, pitch) at the start of the tick: the targeted block and fluid are read
+    /// from there, one tick behind the crosshair.
     eye: [f64; 3],
+    look: (f32, f32),
 }
 
 impl DebugViewpoint {
-    fn new(feet: [f64; 3], prev_feet: [f64; 3], (yaw, pitch): (f32, f32), eye_height: f64) -> DebugViewpoint {
+    /// Feet now and at the previous tick, rotation, view at the previous tick, eye height.
+    fn new(
+        feet: [f64; 3],
+        prev_feet: [f64; 3],
+        (yaw, pitch): (f32, f32),
+        look: (f32, f32),
+        eye_height: f64,
+    ) -> DebugViewpoint {
         DebugViewpoint {
             feet,
             speed: std::array::from_fn(|a| feet[a] - prev_feet[a]),
             yaw,
             pitch,
-            eye: [feet[0], feet[1] + eye_height, feet[2]],
+            eye: [prev_feet[0], prev_feet[1] + eye_height, prev_feet[2]],
+            look,
         }
     }
 
@@ -962,16 +1104,24 @@ fn speed_line(d: [f64; 3]) -> String {
 }
 
 impl crate::App {
+    /// A world is there for the F3 screen: neither the screens outside a world nor a
+    /// reconfiguration asked by the server, which has already let go of it.
+    pub(crate) fn debug_in_world(&self) -> bool {
+        self.front.in_world && !self.front.is_reconfiguring()
+    }
+
     /// Collection of the frame's lines (§ 2.2, § 3) in `self.debug.collector`; returns true if
     /// drawing is needed. Nothing is done without an active entry (text or not).
     pub(crate) fn debug_collect(&mut self, hit: crate::pick::Hit) -> bool {
         let now = Instant::now();
-        let visible = !self.hud.hidden || self.screens.open || self.menus.is_open() || self.debug.options_open();
-        if !self.debug.any_active() || !visible {
+        if !self.debug.any_active() || !self.f3_drawn() {
             return false;
         }
+        let in_world = self.debug_in_world();
         // Integrated server: footer labels and bandwidth chart (§ 7).
         self.debug.logs.local = self.solo.is_some();
+        self.debug.logs.connected = in_world;
+        self.debug.chunk_map = self.debug_chunk_map(in_world);
         self.debug.collector.clear();
         let Some(r) = self.renderer.as_ref() else { return false };
         let o = &self.options;
@@ -983,13 +1133,13 @@ impl crate::App {
             crate::environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         // Values of the integrated server, asked only while one of their entries is shown.
         let server = match &self.solo {
-            Some(solo) if SERVER_ENTRIES.iter().any(|id| self.debug.is_on(id)) => {
-                solo.debug_report(&self.dimension, block)
+            Some(solo) if in_world && SERVER_ENTRIES.iter().any(|id| self.debug.is_on(id)) => {
+                solo.debug_report(&self.dimension, block, self.debug.is_on("chunk_source_stats"))
             }
             _ => None,
         };
         for (i, e) in ENTRIES.iter().enumerate() {
-            if !e.text || !self.debug.active[i] {
+            if !writes_lines(e, self.debug.active[i], in_world) {
                 continue;
             }
             match e.id {
@@ -1003,7 +1153,7 @@ impl crate::App {
                     // Limit of the frame limiter (inactivity, menus outside a world), not the setting.
                     c.priority(fps_line(self.debug.fps, self.frame_limit(), present_mode(r.present_mode), &hz));
                 }
-                "tps" if self.positioned => {
+                "tps" => {
                     // Cadence of the client's world (singleplayer included: `ticking_state` goes through the
                     // events, not through the network samples).
                     let t = &self.exact.rate;
@@ -1094,22 +1244,11 @@ impl crate::App {
                     ));
                 }
                 "chunk_source_stats" => {
-                    let range = self.env.server_view.max(2) + 3;
-                    let cap = (2 * range + 1) * (2 * range + 1);
-                    let mut sections = HashSet::new();
-                    let mut chunks = HashSet::new();
-                    for e in self.entities.map.values() {
-                        let p = e.pos.map(|v| (v.floor() as i32) >> 4);
-                        sections.insert((p[0], p[1], p[2]));
-                        chunks.insert((p[0], p[2]));
+                    let all = self.entities.map.values().map(|e| e.pos).chain([self.player.pos]);
+                    c.line(client_chunks_line(self.env.server_view, self.world.grid.len(), all));
+                    if let Some(counts) = server.and_then(|r| r.sources) {
+                        c.line(server_chunks_line(counts));
                     }
-                    c.line(format!(
-                        "Chunks[C] W: {cap}, {} E: {},{},{}",
-                        self.world.grid.len(),
-                        self.entities.map.len() + 1,
-                        sections.len(),
-                        chunks.len()
-                    ));
                 }
                 "particle_render_stats" => c.line(format!("P: {}", self.particles.len())),
                 "player_position" => {
@@ -1164,7 +1303,7 @@ impl crate::App {
                 "looking_at_entity" | "looking_at_entity_tags" => {
                     let g = c.group("looking_at_entity");
                     let crate::pick::Hit::Entity { id, .. } = hit else { continue };
-                    let Some(ent) = self.entities.map.get(&id) else { continue };
+                    let Some((ent, _)) = self.entities.aimed(id) else { continue };
                     if e.id == "looking_at_entity" {
                         g.push("§nTargeted Entity".into());
                         g.push(format!("minecraft:{}", ent.kind));
@@ -1211,7 +1350,7 @@ impl crate::App {
                     }
                 }
                 "day_count" => {
-                    if let Some(tl) = self.data.timelines.iter().find(|t| t.name == "minecraft:overworld_day")
+                    if let Some(tl) = self.world_types.timelines.iter().find(|t| t.name == "minecraft:day")
                         && tl.period > 0
                     {
                         let ticks = self.env.env.clocks.total_of(&tl.clock);
@@ -1234,7 +1373,11 @@ impl crate::App {
                         c.group("chunk_generation").extend(solo.gen_debug(block));
                     }
                 }
-                // Post effects: nothing.
+                "post_effects" => {
+                    if let Some(line) = post_line(&r.applied_effects, r.pack_effects.as_ref()) {
+                        c.line(line);
+                    }
+                }
                 _ => {}
             }
         }
@@ -1270,9 +1413,18 @@ impl crate::App {
     /// What the F3 entries are measured on: the entity the camera follows (`set_camera`), taken
     /// as the camera rendering takes it, otherwise the player.
     fn debug_viewpoint(&self) -> DebugViewpoint {
-        let player = DebugViewpoint::new(self.player.pos, self.prev_pos, (self.yaw, self.pitch), self.player.eye_height());
-        let followed = self.camera_entity().zip(self.camera_eye_height());
-        followed.map_or(player, |(e, eye_height)| DebugViewpoint::new(e.pos, e.pos_o, (e.yaw, e.pitch), eye_height))
+        match self.camera_entity().zip(self.camera_eye_height()) {
+            Some((e, eye_height)) => {
+                let (feet, prev_feet) = (self.followed_feet(e, 1.0), self.followed_feet(e, 0.0));
+                DebugViewpoint::new(feet, prev_feet, (e.yaw, e.pitch), e.view_rotation(0.0), eye_height)
+            }
+            None => {
+                let rotation = (self.yaw, self.pitch);
+                // The mouse turns the view at once; only a boat turns it over the tick.
+                let look = (self.yaw - self.riding.turn, self.pitch);
+                DebugViewpoint::new(self.player.pos, self.prev_pos, rotation, look, self.player.eye_height())
+            }
+        }
     }
 
     /// Block (or fluid) targeted at 20 blocks from the viewpoint's eyes (§ 3.10).
@@ -1280,14 +1432,14 @@ impl crate::App {
         let view =
             crate::environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         let eye = viewpoint.eye;
-        let dir = crate::camera::forward(viewpoint.yaw, viewpoint.pitch);
-        let to = [eye[0] + f64::from(dir.x) * 20.0, eye[1] + f64::from(dir.y) * 20.0, eye[2] + f64::from(dir.z) * 20.0];
+        let dir = rc_physics::view_vector(viewpoint.look.1, viewpoint.look.0);
+        let to = [eye[0] + dir[0] * 20.0, eye[1] + dir[1] * 20.0, eye[2] + dir[2] * 20.0];
         let data = &self.data;
-        // Outline shape seen by the player (held item, block offset), like the aiming.
-        let (full, held) = (self.act.full_shape, self.held_name());
+        // Outline shape seen by the camera entity (held item, block offset), like the aiming.
+        let (full, held) = (self.act.full_shape, self.aiming_item());
+        let lids = self.block_entities.raised_lids();
         let shape = |x: i32, y: i32, z: i32| -> crate::pick::Shape<'_> {
-            crate::aim_shape(data, full, held, view.state(x, y, z), [x, y, z])
-                .map_or_else(|| crate::pick::plain(&[]), |(i, shift)| (data.shape(i), shift))
+            crate::grid_world::aimed_boxes(data, lids, full, held, view.state(x, y, z), [x, y, z])
         };
         let hit = if fluid {
             // Fluid entries: also the fluid's own shape, as high as the fluid (full under the
@@ -1344,9 +1496,10 @@ mod tests {
     /// west), speed over the tick and eyes for the targeting.
     #[test]
     fn viewpoint_lines_describe_the_given_entity() {
-        let vp = DebugViewpoint::new([-20.25, 70.5, 33.75], [-20.25, 70.0, 33.75], (90.0, -12.5), 1.5);
+        let vp = DebugViewpoint::new([-20.25, 70.5, 33.75], [-20.25, 70.0, 33.75], (90.0, -12.5), (80.0, -10.0), 1.5);
         assert_eq!(vp.block(), [-21, 70, 33]);
-        assert_eq!(vp.eye, [-20.25, 72.0, 33.75]);
+        // Targeting: from the previous tick, eyes and view alike.
+        assert_eq!((vp.eye, vp.look), ([-20.25, 71.5, 33.75], (80.0, -10.0)));
         let lines = position_lines(&vp, "minecraft:overworld", 2);
         assert_eq!(lines[0], "XYZ: -20.250 / 70.50000 / 33.750");
         assert_eq!(lines[1], "Block: -21 70 33");

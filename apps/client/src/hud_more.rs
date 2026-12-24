@@ -35,8 +35,8 @@ pub struct FrameIn<'a> {
     pub pt: f32,
     pub first_person: bool,
     pub spectator: bool,
-    /// Overlays of equipped items (`equippable.camera_overlay`).
-    pub equipped: Vec<&'a str>,
+    /// Overlays of equipped items (`equippable.camera_overlay`), by equipment slot.
+    pub equipped: [Option<&'a str>; 8],
     /// "Distortion effects" option (0..1).
     pub screen_effect_scale: f32,
     /// State of the block that obstructs the view (see [`HudMore::view_blocking`]).
@@ -93,6 +93,7 @@ pub struct LocateIn<'a> {
     pub me_uuid: u128,
     /// Entity known by UUID: (feet position, eyes), interpolated.
     pub entity: &'a dyn Fn(u128) -> Option<([f64; 3], [f64; 3])>,
+    pub styles: &'a crate::waypoint_styles::WaypointStyles,
 }
 
 /// Tracked waypoint (`waypoint` packet).
@@ -105,49 +106,10 @@ struct Tracked {
 
 /// Point to draw on the bar: sprite, horizontal offset, colour, arrow (−1 down, 1 up).
 struct Dot {
-    sprite: &'static str,
+    sprite: std::sync::Arc<str>,
     offset: i32,
     color: u32,
     arrow: i8,
-}
-
-/// Waypoint styles of the game (`waypoint_style/*.json`): near and far distances, sprites.
-fn waypoint_style(style: &str) -> (f32, f32, &'static [&'static str]) {
-    const DEFAULT: [&str; 4] = [
-        "hud/locator_bar_dot/default_0",
-        "hud/locator_bar_dot/default_1",
-        "hud/locator_bar_dot/default_2",
-        "hud/locator_bar_dot/default_3",
-    ];
-    const BOWTIE: [&str; 5] = [
-        "hud/locator_bar_dot/bowtie",
-        "hud/locator_bar_dot/default_0",
-        "hud/locator_bar_dot/default_1",
-        "hud/locator_bar_dot/default_2",
-        "hud/locator_bar_dot/default_3",
-    ];
-    match style {
-        "minecraft:bowtie" => (64.0, 332.0, &BOWTIE),
-        _ => (128.0, 332.0, &DEFAULT),
-    }
-}
-
-/// Sprite according to distance: first one below "near", last one beyond "far",
-/// otherwise interpolated over the intermediate sprites.
-fn style_sprite(style: &str, d: f32) -> &'static str {
-    let (near, far, s) = waypoint_style(style);
-    if d < near {
-        s[0]
-    } else if d >= far {
-        s[s.len() - 1]
-    } else if s.len() == 1 {
-        s[0]
-    } else if s.len() == 3 {
-        s[1]
-    } else {
-        let t = (d - near) / (far - near);
-        s[(1 + (t * (s.len() - 2) as f32).floor() as usize).min(s.len() - 1)]
-    }
 }
 
 /// Colour of a waypoint without colour: tint drawn from the hash (UUID or name), brightness 0.9.
@@ -307,6 +269,8 @@ pub struct HudMore {
     waypoints: Vec<Tracked>,
     /// Locator bar points of the frame, from farthest to nearest.
     dots: Vec<Dot>,
+    /// Kept buffer the points are sorted in (squared distance, point).
+    dots_by_distance: Vec<(f64, Dot)>,
     /// Spyglass in use (local player): full-screen mask in first person.
     pub scoping: bool,
     /// Mask scale (0.5 → 1.125) and instant of the previous frame.
@@ -557,7 +521,7 @@ impl HudMore {
         if let Some(scale) = f.scope {
             out.gui.push(GuiOverlay::Scope(scale));
         } else if f.first_person {
-            for id in &f.equipped {
+            for id in f.equipped.iter().flatten() {
                 out.gui.push(GuiOverlay::Texture(id, 1.0));
             }
         }
@@ -719,7 +683,8 @@ impl HudMore {
             }
         };
         let by_horizon = |h: f64| if h < -1.0 { -1 } else { i8::from(h > 1.0) };
-        let mut list: Vec<(f64, Dot)> = Vec::new();
+        let list = &mut self.dots_by_distance;
+        list.clear();
         for w in &self.waypoints {
             if w.id == WaypointId::Uuid(l.me_uuid) {
                 continue;
@@ -772,10 +737,10 @@ impl HudMore {
             let d = (d2 as f32).sqrt();
             let color = w.color.map_or_else(|| hash_color(&w.id), |c| 0xff00_0000 | c);
             let offset = (angle * 173.0 / 2.0 / 60.0).floor() as i32;
-            list.push((d2, Dot { sprite: style_sprite(&w.style, d), offset, color, arrow }));
+            list.push((d2, Dot { sprite: l.styles.sprite(&w.style, d).clone(), offset, color, arrow }));
         }
         list.sort_by(|a, b| b.0.total_cmp(&a.0));
-        self.dots = list.into_iter().map(|(_, d)| d).collect();
+        self.dots.extend(list.drain(..).map(|(_, d)| d));
     }
 
     /// Background of the locator bar.
@@ -789,7 +754,7 @@ impl HudMore {
         let frame = self.ticks.rem_euclid(14) >= 10;
         for d in &self.dots {
             let x = middle + d.offset;
-            gui.sprite(d.sprite, x as f32, (top - 2) as f32, 9.0, 9.0, d.color);
+            gui.sprite(&d.sprite, x as f32, (top - 2) as f32, 9.0, 9.0, d.color);
             if d.arrow != 0 {
                 let (dy, name) = if d.arrow < 0 {
                     (6, if frame { "hud/locator_bar_arrow_down#1" } else { "hud/locator_bar_arrow_down" })
@@ -909,40 +874,40 @@ pub fn vehicle_of(
 
 /// Overlays of equipped items: `equippable.camera_overlay` texture of an item worn in
 /// the slot its component designates. The component is the stack's (`equippable` of the
-/// patch, removed by `!equippable`), otherwise the item's; `equippable`: its id.
+/// patch, removed by `!equippable`), otherwise the item's; `equippable`: its id. One place per
+/// equipment slot, in their order (no allocation on any frame).
 pub fn equipped_overlays<'a>(
     equipment: &'a [Option<rc_proto_v777::item::ItemStack>; 8],
     data: &'a rc_data::VersionData,
     equippable: Option<u16>,
-) -> Vec<&'a str> {
+) -> [Option<&'a str>; 8] {
     // Network slot → `equip_slot` code (1 main hand, 2 feet … 5 head, 6 off hand, 7 body, 8 saddle).
     const CODE: [u8; 8] = [1, 6, 2, 3, 4, 5, 7, 8];
-    equipment
-        .iter()
-        .zip(CODE)
-        .filter_map(|(s, code)| {
-            let s = s.as_ref()?;
-            if equippable.is_some_and(|id| s.removed.contains(&id)) {
-                return None;
+    std::array::from_fn(|i| {
+        let s = equipment[i].as_ref()?;
+        if equippable.is_some_and(|id| s.removed.contains(&id)) {
+            return None;
+        }
+        let (slot, overlay) = match equippable.and_then(|id| s.component(id)) {
+            Some(b) => crate::stack::equippable_overlay(b)?,
+            None => {
+                let info = data.items.get(usize::try_from(s.item).ok()?)?;
+                (info.equip_slot, Some(info.equip_overlay.as_str()).filter(|o| !o.is_empty()))
             }
-            let (slot, overlay) = match equippable.and_then(|id| s.component(id)) {
-                Some(b) => crate::stack::equippable_overlay(b)?,
-                None => {
-                    let info = data.items.get(usize::try_from(s.item).ok()?)?;
-                    (info.equip_slot, Some(info.equip_overlay.as_str()).filter(|o| !o.is_empty()))
-                }
-            };
-            overlay.filter(|_| slot == code)
-        })
-        .collect()
+        };
+        overlay.filter(|_| slot == CODE[i])
+    })
 }
 
-/// Player in a Nether portal: their box (0.6 × 1.8, shrunk by 1e−5) touches the shape
-/// of a portal block (central plate 4/16 thick along the axis).
-pub fn in_portal(data: &rc_data::VersionData, state_at: impl Fn(i32, i32, i32) -> u32, feet: [f64; 3]) -> bool {
+/// Player in a Nether portal: their box `player` (its pose and scale, shrunk by 1e−5) touches the
+/// shape of a portal block (central plate 4/16 thick along the axis).
+pub fn in_portal(
+    data: &rc_data::VersionData,
+    state_at: impl Fn(i32, i32, i32) -> u32,
+    player: &rc_physics::Aabb,
+) -> bool {
     let e = 1e-5;
-    let lo = [feet[0] - 0.3 + e, feet[1] + e, feet[2] - 0.3 + e];
-    let hi = [feet[0] + 0.3 - e, feet[1] + 1.8 - e, feet[2] + 0.3 - e];
+    let (lo, hi) = (player.min.map(|v| v + e), player.max.map(|v| v - e));
     for x in lo[0].floor() as i32..=hi[0].floor() as i32 {
         for y in lo[1].floor() as i32..=hi[1].floor() as i32 {
             for z in lo[2].floor() as i32..=hi[2].floor() as i32 {
@@ -1023,16 +988,17 @@ mod tests {
             e[5] = s;
             e
         };
+        let worn = |e| equipped_overlays(e, &data, Some(EQ)).into_iter().flatten().collect::<Vec<_>>();
         let pumpkin = head(st(1, Vec::new(), Vec::new()));
-        assert_eq!(equipped_overlays(&pumpkin, &data, Some(EQ)), ["minecraft:misc/pumpkinblur"]);
+        assert_eq!(worn(&pumpkin), ["minecraft:misc/pumpkinblur"]);
         let carved_off = head(st(1, Vec::new(), vec![EQ]));
-        assert!(equipped_overlays(&carved_off, &data, Some(EQ)).is_empty());
+        assert!(worn(&carved_off).is_empty());
         let helmet = head(st(2, vec![(EQ, comp(4, Some("minecraft:misc/nausea")))], Vec::new()));
-        assert_eq!(equipped_overlays(&helmet, &data, Some(EQ)), ["minecraft:misc/nausea"]);
+        assert_eq!(worn(&helmet), ["minecraft:misc/nausea"]);
         let wrong_slot = head(st(2, vec![(EQ, comp(3, Some("minecraft:misc/nausea")))], Vec::new()));
-        assert!(equipped_overlays(&wrong_slot, &data, Some(EQ)).is_empty());
+        assert!(worn(&wrong_slot).is_empty());
         let no_overlay = head(st(1, vec![(EQ, comp(4, None))], Vec::new()));
-        assert!(equipped_overlays(&no_overlay, &data, Some(EQ)).is_empty());
+        assert!(worn(&no_overlay).is_empty());
     }
 
     /// Under `/tick rate 5`, entering the spyglass is 4× slower than at 20 t/s.
@@ -1074,18 +1040,7 @@ mod tests {
     }
 
     #[test]
-    fn waypoint_sprites_by_distance() {
-        let d = "minecraft:default";
-        assert_eq!(style_sprite(d, 127.9), "hud/locator_bar_dot/default_0");
-        assert_eq!(style_sprite(d, 128.0), "hud/locator_bar_dot/default_1");
-        assert_eq!(style_sprite(d, 230.0), "hud/locator_bar_dot/default_2");
-        assert_eq!(style_sprite(d, 332.0), "hud/locator_bar_dot/default_3");
-        assert_eq!(style_sprite(d, f32::INFINITY), "hud/locator_bar_dot/default_3");
-        let b = "minecraft:bowtie";
-        assert_eq!(style_sprite(b, 63.0), "hud/locator_bar_dot/bowtie");
-        assert_eq!(style_sprite(b, 64.0), "hud/locator_bar_dot/default_0");
-        assert_eq!(style_sprite(b, 300.0), "hud/locator_bar_dot/default_2");
-        // Pure grey: brightness only.
+    fn brightness_of_a_pure_grey() {
         assert_eq!(set_brightness(0x808080, 0.9), 0xffe6_e6e6);
     }
 
@@ -1153,6 +1108,26 @@ mod tests {
         assert_eq!(attribute_value(n, &mk(1.0, -3.0)), 0.0625);
         assert_eq!(attribute_value(n, &mk(f64::NAN, 0.0)), 0.0625);
         assert_eq!(attribute_value(n, &mk(2.0, 0.0)), 2.0);
+    }
+
+    /// The portal effect takes the player's own box: one twice as large touches the plate from 0.5
+    /// away, a swimmer passes under a portal the standing player touches. Before: 0.6 × 1.8 for all.
+    #[test]
+    fn the_portal_effect_takes_the_box_of_the_pose_and_scale() {
+        let data = rc_testdata::version_data().expect("26.3 version data missing");
+        let block = |n: &str| data.blocks.iter().find(|b| b.name == n).map(|b| b.default_state).expect("block");
+        let (air, portal) = (block("minecraft:air"), block("minecraft:nether_portal"));
+        let state_at = |x: i32, y: i32, z: i32| if (x, y, z) == (0, 65, 0) { portal } else { air };
+        let mut player = rc_physics::Player::new([0.5, 64.5, -0.1], 0.0, 0.0);
+        let inside = |p: &rc_physics::Player| in_portal(&data, state_at, &p.bounding_box());
+        assert!(!inside(&player), "0.475 from the plate");
+        player.set_attribute("minecraft:scale", 2.0, Vec::new());
+        assert!(inside(&player), "0.6 on each side");
+        player.set_attribute("minecraft:scale", 1.0, Vec::new());
+        player.pos = [0.5, 64.3, 0.5];
+        assert!(inside(&player), "standing");
+        player.pose = rc_physics::Pose::Swimming;
+        assert!(!inside(&player), "swimming under it");
     }
 
     /// Eyes 2 cm above a bottom slab, looking level, frame narrowed to 7° (spyglass) with the

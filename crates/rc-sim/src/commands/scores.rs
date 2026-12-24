@@ -96,6 +96,24 @@ pub struct Team {
     pub players: Vec<String>,
 }
 
+impl Team {
+    /// Name decorated by the team: prefix, color, suffix.
+    pub fn decorate(&self, name: Component) -> Component {
+        let mut c = Component::text("");
+        if let Some(p) = rc_text::from_nbt(&self.prefix) {
+            c.extra.push(p);
+        }
+        c.extra.push(name);
+        if let Some(sf) = rc_text::from_nbt(&self.suffix) {
+            c.extra.push(sf);
+        }
+        if let Some(col) = &self.color {
+            c.style.color = rc_text::parse_color(col);
+        }
+        c
+    }
+}
+
 /// Code of a team collision rule: 0 always, 1 never, 2 other teams, 3 own team.
 pub fn collision_code(rule: &str) -> u8 {
     match rule {
@@ -323,11 +341,10 @@ impl Board {
     }
 
     pub fn read(world: &Path) -> Board {
-        let d = crate::nbtio::read_dat(&world.join("data").join("minecraft").join("scoreboard.dat"))
-            .ok()
-            .and_then(|r| r.get("data").cloned());
+        let path = world.join("data").join("minecraft").join("scoreboard.dat");
+        let root = crate::saved_data::read(&path, rc_datafix::SavedData::Scoreboard);
         let mut b = Board::default();
-        let Some(d) = d else { return b };
+        let Some(d) = root.as_ref().and_then(|r| r.get("data")) else { return b };
         for o in list(d.get("Objectives")) {
             let Some(name) = str_field(o, "Name") else { continue };
             b.obj_order.insert(&name);
@@ -374,6 +391,7 @@ impl Board {
                 players: list(t.get("Players")).iter().filter_map(|p| p.as_str().map(str::to_owned)).collect(),
             });
         }
+        b.keep_last_registration();
         b.index_members();
         b.touch_teams();
         b
@@ -819,6 +837,16 @@ impl Board {
         self.touch_teams();
     }
 
+    /// A save listing a member in several teams (or twice in one), read like the game: each
+    /// listed member joins its team in turn, leaving the one it was in, so it stays in the last
+    /// team listing it, once. Joins and leaves then find a single registration to remove.
+    fn keep_last_registration(&mut self) {
+        let mut seen = hashbrown::HashSet::new();
+        for t in self.teams.iter_mut().rev() {
+            t.players.retain(|p| seen.insert(p.clone()));
+        }
+    }
+
     /// Member index rebuilt from the teams (`RUSTCRAFT_OPT_TEAMMEMBERINDEX`).
     fn index_members(&mut self) {
         if self.paths.member_index {
@@ -908,21 +936,12 @@ impl Board {
         self.team_of_uuid(uuid).is_some_and(|t| t.name == team)
     }
 
-    /// Name decorated by the team: prefix, color, suffix.
+    /// Name decorated by the team of `holder` ([`Team::decorate`]).
     pub fn decorate(&self, holder: &str, name: Component) -> Component {
-        let Some(t) = self.team_of(holder) else { return name };
-        let mut c = Component::text("");
-        if let Some(p) = rc_text::from_nbt(&t.prefix) {
-            c.extra.push(p);
+        match self.team_of(holder) {
+            Some(t) => t.decorate(name),
+            None => name,
         }
-        c.extra.push(name);
-        if let Some(sf) = rc_text::from_nbt(&t.suffix) {
-            c.extra.push(sf);
-        }
-        if let Some(col) = &t.color {
-            c.style.color = rc_text::parse_color(col);
-        }
-        c
     }
 
     pub fn team_params(t: &Team) -> TeamParams {
@@ -1141,6 +1160,36 @@ mod tests {
         assert_eq!(b.get("u", "a"), None);
         assert!(b.team_of("u").is_none());
         assert!(!b.has_entries());
+    }
+
+    /// A hand-edited save listing `p` in teams `a` and `b` (twice in `b`): read like the game, `p`
+    /// stays in `b` alone, once; joining `c` then leaves no registration behind (before: `p` was
+    /// kept in both, `team=a` found it, and joining `c` left it in `b`).
+    #[test]
+    fn member_listed_in_several_teams_stays_in_the_last_one() {
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-scores-teams-{}", std::process::id())));
+        let team = |name: &str, players: &[&str]| {
+            Nbt::Compound(vec![
+                ("Name".into(), Nbt::String(name.into())),
+                ("Players".into(), Nbt::List(players.iter().map(|p| Nbt::String((*p).into())).collect())),
+            ])
+        };
+        let teams = vec![team("a", &["p", "q"]), team("b", &["p", "p"]), team("c", &[])];
+        let root = Nbt::Compound(vec![("data".into(), Nbt::Compound(vec![("Teams".into(), Nbt::List(teams))]))]);
+        let folder = dir.join("data").join("minecraft");
+        std::fs::create_dir_all(&folder).expect("save folder");
+        std::fs::write(folder.join("scoreboard.dat"), crate::nbtio::gzip(&crate::nbtio::encode_root(&root)))
+            .expect("save");
+        let mut b = Board::read(&dir);
+        let members = |b: &Board| b.teams.iter().map(|t| (t.name.clone(), t.players.clone())).collect::<Vec<_>>();
+        let list = |v: &[&str]| v.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>();
+        assert_eq!(members(&b), [("a".into(), list(&["q"])), ("b".into(), list(&["p"])), ("c".into(), list(&[]))]);
+        assert_eq!(b.team_of("p").map(|t| t.name.as_str()), Some("b"));
+        b.check_consistent();
+        assert!(b.join_team("p", "c"));
+        assert_eq!(members(&b), [("a".into(), list(&["q"])), ("b".into(), list(&[])), ("c".into(), list(&["p"]))]);
+        assert_eq!(drain(&mut b), ["team b 4 [\"p\"]", "team c 3 [\"p\"]"]);
+        b.check_consistent();
     }
 
     #[test]

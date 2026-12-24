@@ -16,9 +16,11 @@ use rc_proto::nbt::Nbt;
 
 use super::entity_worlds::WorldEntityLists;
 use super::ents::E;
+use super::loose_ents::Loose;
 use super::other_players::ListedPlayer;
 use super::select::{Sel, Sort, nbt_matches, rot_test};
 use super::src::Src;
+use crate::common_fields::KeptFields;
 use crate::drops::{ItemEnt, Orb};
 use crate::lan::ctx::PlayerCtx;
 use crate::minecart::Cart;
@@ -39,6 +41,8 @@ pub(super) enum Record<'a> {
     /// Kept compound: chunk lists, End family snapshots, the entity exploding right now.
     Kept(&'a Nbt),
     Cart(&'a Cart),
+    /// Falling block, primed TNT, projectile, bobber, cloud, lightning bolt…
+    Loose(Loose<'a>),
 }
 
 /// One entity a selector may return, with its record.
@@ -117,25 +121,37 @@ impl Server {
         found
     }
 
-    /// The game's order over the matches, then the limit: stable sorts on the distance computed
-    /// once (the same order as the former sorts, which computed it again at every comparison;
-    /// the game's list sort is stable too), or the shuffle on the world's random.
-    pub(super) fn order_and_limit<T>(&mut self, s: &Sel, mut found: Vec<(T, f64)>) -> Vec<T> {
-        match s.sort {
-            Sort::Arbitrary | Sort::Random => {}
-            Sort::Nearest => found.sort_by(|a, b| a.1.total_cmp(&b.1)),
-            Sort::Furthest => found.sort_by(|a, b| b.1.total_cmp(&a.1)),
+    /// Entities `s` finds in the world the server works in, for a reader that may change nothing
+    /// (the texts of a loot draw). `source`: the source's own mob when it is out of the list, which
+    /// `@s` alone reaches. An option read with a player installed fails for the players that are
+    /// not; a random order draws apart from the world.
+    pub(crate) fn select_lent(&self, s: &Sel, src: &Src, source: Option<&Mob>) -> Vec<E> {
+        if let Some(n) = &s.name {
+            return self.player_named(n).into_iter().collect();
         }
-        let mut found: Vec<T> = found.into_iter().map(|(e, _)| e).collect();
-        if s.sort == Sort::Random {
-            // Fisher-Yates shuffle on the world's random, as the former path.
-            for i in (1..found.len()).rev() {
-                let j = self.life.rng.next_int_bound((i + 1) as i32) as usize;
-                found.swap(i, j);
-            }
+        if let Some(u) = s.uuid {
+            return self.ent_by_uuid(u).into_iter().collect();
         }
-        found.truncate(s.limit);
-        found
+        let base = super::select::selector_base(s, src);
+        let mut found = if s.current {
+            let own = match source {
+                Some(m) => Some(Candidate { e: E::Mob(m.id), record: Record::Mob(m) }),
+                None => src.entity.and_then(|e| self.candidate_of(e)),
+            };
+            let mut prep = self.prepare_selector(s);
+            own.and_then(|c| Some((c.e, self.candidate_passes(s, &mut prep, &c, base)?))).into_iter().collect()
+        } else {
+            self.matching_candidates(s, base, usize::MAX, s.world_limited)
+        };
+        if super::select::has_installed_player_options(s) {
+            found.retain(|(e, _)| !matches!(e, E::OtherPlayer(_)));
+        }
+        ordered_and_limited(s, found, &mut crate::rng::Rng::from_time())
+    }
+
+    /// The game's order over the matches, then the limit; a random order draws on the world's.
+    pub(super) fn order_and_limit<T>(&mut self, s: &Sel, found: Vec<(T, f64)>) -> Vec<T> {
+        ordered_and_limited(s, found, &mut self.life.rng)
     }
 
     /// This world's matches for a search of every world, before the sort: at most `budget`, each
@@ -236,16 +252,21 @@ impl Server {
         }
         self.push_mobs(only, &mut out);
         if only.is_none_or(|t| t == "minecraft:item") {
-            out.extend(self.life.drops.iter().map(|d| Candidate { e: E::Item(d.id), record: Record::Item(d) }));
+            // Killed during the entity walk: still in its slot, no longer in the world.
+            let drops = self.life.drops.iter().filter(|d| !d.is_removed());
+            out.extend(drops.map(|d| Candidate { e: E::Item(d.id), record: Record::Item(d) }));
         }
         if only.is_none_or(|t| t == "minecraft:experience_orb") {
-            out.extend(self.life.orbs.iter().map(|o| Candidate { e: E::Orb(o.id), record: Record::Orb(o) }));
+            let orbs = self.life.orbs.iter().filter(|o| !o.is_removed());
+            out.extend(orbs.map(|o| Candidate { e: E::Orb(o.id), record: Record::Orb(o) }));
         }
         let kept_of_type = |n: &Nbt| only.is_none_or(|t| kept_type(n) == t);
         let kept = self.entities.values().flatten().chain(&self.mobs.end.snapshots);
         out.extend(kept.filter(|(_, n)| kept_of_type(n)).map(|(id, n)| Candidate { e: E::Other(*id), record: Record::Kept(n) }));
         let carts = self.carts.list.iter().flatten().filter(|c| !c.removed && only.is_none_or(|t| c.kind.name() == t));
         out.extend(carts.map(|c| Candidate { e: E::Other(c.id), record: Record::Cart(c) }));
+        let loose = self.entity_lists().loose().filter(|l| only.is_none_or(|t| l.type_name() == t));
+        out.extend(loose.map(|l| Candidate { e: E::Other(l.id()), record: Record::Loose(l) }));
         // Stable: on a shared identifier the earlier family stays first, like `all_ents`.
         out[first_other..].sort_by_key(|c| self.ent_id(c.e));
         out
@@ -383,6 +404,7 @@ impl Server {
             let team = match c.record {
                 Record::Player => self.cmd.scores.team_of(&self.name),
                 Record::OtherPlayer(p) => self.cmd.scores.team_of(&p.name),
+                Record::Mob(m) => self.team_of_mob(m),
                 r => self.cmd.scores.team_of_uuid(self.record_uuid(r)),
             }
             .map(|t| t.name.as_str());
@@ -426,7 +448,7 @@ impl Server {
             return true;
         }
         let name = self.record_name(prep, c);
-        s.names.iter().all(|(neg, n)| (name == *n) != *neg)
+        s.names.iter().all(|(neg, n)| (*name == **n) != *neg)
     }
 
     /// Advancements, NBT and data pack predicates: rare and costly, read through the identifier.
@@ -453,6 +475,7 @@ impl Server {
             Record::Orb(_) => "minecraft:experience_orb",
             Record::Kept(n) => kept_type(n),
             Record::Cart(c) => c.kind.name(),
+            Record::Loose(l) => l.type_name(),
         }
     }
 
@@ -465,6 +488,7 @@ impl Server {
             Record::Orb(o) => o.pos,
             Record::Kept(n) => nbtio::f64s::<3>(n.get("Pos")).unwrap_or_default(),
             Record::Cart(c) => c.pos,
+            Record::Loose(l) => l.pos(),
         }
     }
 
@@ -474,9 +498,11 @@ impl Server {
             Record::Player => [self.yaw, self.pitch],
             Record::OtherPlayer(p) => [p.yaw, p.pitch],
             Record::Mob(m) => [m.yaw, m.pitch],
-            Record::Item(_) | Record::Orb(_) => [0.0; 2],
+            Record::Item(d) => [d.yaw, 0.0],
+            Record::Orb(_) => [0.0; 2],
             Record::Kept(n) => nbtio::f32s::<2>(n.get("Rotation")).unwrap_or_default(),
             Record::Cart(c) => [c.yaw, c.pitch],
+            Record::Loose(l) => l.rot(),
         }
     }
 
@@ -485,10 +511,11 @@ impl Server {
             Record::Player => self.uuid,
             Record::OtherPlayer(p) => p.uuid,
             Record::Mob(m) => m.uuid,
-            Record::Item(d) => crate::drops::ground_uuid(d.id),
-            Record::Orb(o) => crate::drops::ground_uuid(o.id),
+            Record::Item(d) => d.uuid,
+            Record::Orb(o) => o.uuid,
             Record::Kept(n) => nbtio::uuid(n.get("UUID")).unwrap_or(0),
             Record::Cart(c) => c.uuid,
+            Record::Loose(l) => l.uuid(),
         }
     }
 
@@ -506,8 +533,8 @@ impl Server {
             Record::Player => self.pdata.root.get("Tags"),
             Record::OtherPlayer(p) => p.pdata.root.get("Tags"),
             Record::Mob(m) => m.nbt.as_ref()?.get("Tags"),
-            Record::Item(_) | Record::Orb(_) => None,
             Record::Kept(_) | Record::Cart(_) => self.record_compound(r)?.get("Tags"),
+            Record::Item(_) | Record::Orb(_) | Record::Loose(_) => record_kept(r)?.tags.as_ref(),
         }
     }
 
@@ -523,8 +550,8 @@ impl Server {
                 [w as f32, h as f32, eye as f32]
             }
             Record::Mob(m) => {
-                let (w, h, eye) = crate::mobs::species::dims(m.kind, m.is_baby());
-                [w, h, eye]
+                let (w, h) = m.dims_wh();
+                [w, h, m.eye_height() as f32]
             }
             _ => {
                 if let Some(n) = self.record_compound(r)
@@ -539,6 +566,11 @@ impl Server {
     }
 
     fn record_bbox(&self, r: Record<'_>) -> rc_physics::Aabb {
+        if let Record::Loose(l) = r
+            && let Some(b) = l.own_box()
+        {
+            return b;
+        }
         // Painting and frames: box according to direction and size; small stand or marker.
         if let Some(b) = self.record_compound(r).and_then(|n| self.deco_box(n)) {
             return b;
@@ -553,29 +585,44 @@ impl Server {
         rc_physics::Aabb { min: [p[0] - hw, p[1], p[2] - hw], max: [p[0] + hw, p[1] + f64::from(h), p[2] + hw] }
     }
 
-    /// Simple name flattened: player, custom name, carried item, or translated type.
-    fn record_name<'a>(&'a self, prep: &mut Prepared<'a>, c: &Candidate<'a>) -> String {
+    /// Simple name flattened: player, custom name, carried item, or translated type (borrowed
+    /// from the search's names made once per type).
+    fn record_name<'a, 'p>(&'a self, prep: &'p mut Prepared<'a>, c: &Candidate<'a>) -> Cow<'p, str> {
         use super::cmds_ents::plain;
         let custom = match c.record {
-            Record::Player => return self.name.clone(),
-            Record::OtherPlayer(p) => return p.name.clone(),
+            Record::Player => return Cow::Borrowed(&self.name),
+            Record::OtherPlayer(p) => return Cow::Borrowed(&p.name),
             Record::Mob(m) => m.custom_name.as_ref(),
             Record::Kept(_) | Record::Cart(_) => self.record_compound(c.record).and_then(|n| n.get("CustomName")),
-            Record::Item(_) | Record::Orb(_) => None,
+            Record::Item(_) | Record::Orb(_) | Record::Loose(_) => {
+                record_kept(c.record).and_then(|k| k.custom_name.as_ref())
+            }
         };
         if let Some(name) = custom.and_then(rc_text::from_nbt) {
-            return plain(&name);
+            return Cow::Owned(plain(&name));
         }
         if let Record::Item(d) = c.record {
-            return plain(&self.stack_name(&d.stack));
+            return Cow::Owned(plain(&self.stack_name(&d.stack)));
+        }
+        let own = match c.record {
+            Record::Mob(m) => super::ents::villager_name(m),
+            Record::Loose(l) => self.falling_name(l),
+            _ => None,
+        };
+        if let Some(name) = own {
+            return Cow::Owned(plain(&name));
         }
         let ty = self.record_type(c.record);
-        if let Some((_, name)) = prep.default_names.iter().find(|(t, _)| *t == ty) {
-            return name.clone();
-        }
-        let name = plain(&rc_text::Component::translate(format!("entity.{}", ty.replace(':', ".")), Vec::new()));
-        prep.default_names.push((ty, name.clone()));
-        name
+        let i = match prep.default_names.iter().position(|(t, _)| *t == ty) {
+            Some(i) => i,
+            None => {
+                let name =
+                    plain(&rc_text::Component::translate(format!("entity.{}", ty.replace(':', ".")), Vec::new()));
+                prep.default_names.push((ty, name));
+                prep.default_names.len() - 1
+            }
+        };
+        Cow::Borrowed(&prep.default_names[i].1)
     }
 
     // ---- Tests: every search checked against the former one. ----
@@ -628,6 +675,27 @@ pub(super) fn match_budget(s: &Sel, first_only: bool) -> usize {
     if s.sort == Sort::Arbitrary { s.limit } else { usize::MAX }
 }
 
+/// The game's order over the matches, then the limit: stable sorts on the distance computed once
+/// (the same order as the former sorts, which computed it again at every comparison; the game's
+/// list sort is stable too), or the shuffle on `rng`.
+fn ordered_and_limited<T>(s: &Sel, mut found: Vec<(T, f64)>, rng: &mut crate::rng::Rng) -> Vec<T> {
+    match s.sort {
+        Sort::Arbitrary | Sort::Random => {}
+        Sort::Nearest => found.sort_by(|a, b| a.1.total_cmp(&b.1)),
+        Sort::Furthest => found.sort_by(|a, b| b.1.total_cmp(&a.1)),
+    }
+    let mut found: Vec<T> = found.into_iter().map(|(e, _)| e).collect();
+    if s.sort == Sort::Random {
+        // Fisher-Yates shuffle, as the former path.
+        for i in (1..found.len()).rev() {
+            let j = rng.next_int_bound((i + 1) as i32) as usize;
+            found.swap(i, j);
+        }
+    }
+    found.truncate(s.limit);
+    found
+}
+
 /// Record of entity `e` in one world's lists, the player excepted: the active world's or a parked
 /// one's, the same test for both ([`WorldEntityLists::holds`] is whether it finds one).
 pub(super) fn record_in<'a>(lists: &WorldEntityLists<'a>, e: E) -> Option<Record<'a>> {
@@ -637,7 +705,8 @@ pub(super) fn record_in<'a>(lists: &WorldEntityLists<'a>, e: E) -> Option<Record
         E::Mob(i) => Record::Mob(mobs.get(i).filter(|m| m.alive())?),
         E::Item(i) => Record::Item(lists.drops.iter().find(|d| d.id == i)?),
         E::Orb(i) => Record::Orb(lists.orbs.iter().find(|o| o.id == i)?),
-        // The order of `Server::other`: chunk lists, End family, minecarts, the exploding entity.
+        // The order of `Server::other`: chunk lists, End family, minecarts, the exploding entity;
+        // then the families it does not hold (`loose_ents.rs`).
         E::Other(i) => match lists.kept_index.find(kept, i) {
             Some((c, k)) => Record::Kept(&kept[&c][k].1),
             None => {
@@ -646,11 +715,24 @@ pub(super) fn record_in<'a>(lists: &WorldEntityLists<'a>, e: E) -> Option<Record
                 match (end_family, cart) {
                     (Some((_, n)), _) => Record::Kept(n),
                     (None, Some(c)) => Record::Cart(c),
-                    (None, None) => Record::Kept(lists.exploding.filter(|(x, _)| *x == i).map(|(_, n)| n)?),
+                    (None, None) => match lists.projs.blast_ent.as_ref().filter(|(x, _)| *x == i) {
+                        Some((_, n)) => Record::Kept(n),
+                        None => Record::Loose(lists.loose_of(i)?),
+                    },
                 }
             }
         },
     })
+}
+
+/// The kept fields of an entity that has them outside a compound.
+fn record_kept(r: Record<'_>) -> Option<&KeptFields> {
+    match r {
+        Record::Item(d) => Some(&d.kept),
+        Record::Orb(o) => Some(&o.kept),
+        Record::Loose(l) => Some(l.kept()),
+        _ => None,
+    }
 }
 
 /// A player of the list as a candidate, read in place.

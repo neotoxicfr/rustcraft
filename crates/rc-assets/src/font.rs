@@ -11,6 +11,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::Assets;
+use crate::source::read_int as int;
 use crate::texture::Image;
 
 /// Image of a glyph, kept compact until it is sent to the atlas.
@@ -437,34 +438,21 @@ pub struct FontOptions {
     pub jp: bool,
 }
 
-/// Number read like the game: a boolean is 1 or 0.
+/// Number read like the game, which refuses a boolean in its place.
 fn num(v: &Value) -> Option<f64> {
-    match v {
-        Value::Number(n) => n.as_f64(),
-        Value::Bool(b) => Some(f64::from(u8::from(*b))),
-        _ => None,
-    }
+    v.as_f64()
 }
 
-/// Integer read like the game: truncated number.
-fn int(v: &Value) -> Option<i32> {
-    num(v).map(|x| x as i32)
-}
-
-/// Boolean read like the game: a number is true if its low byte is not zero.
+/// Boolean read like the game, which refuses a number in its place.
 fn boolean(v: &Value) -> Option<bool> {
-    match v {
-        Value::Bool(b) => Some(*b),
-        Value::Number(n) => n.as_f64().map(|x| x as i64 as i8 != 0),
-        _ => None,
-    }
+    v.as_bool()
 }
 
 /// Valid identifier: `[namespace:]path`, lowercase, digits, `_-.`, and `/` in the path.
-fn valid_id(s: &str) -> bool {
+pub(crate) fn valid_id(s: &str) -> bool {
     let (ns, path) = s.split_once(':').unwrap_or(("minecraft", s));
     let ok = |c: char, slash: bool| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '.') || (slash && c == '/');
-    ns.chars().all(|c| ok(c, false)) && path.chars().all(|c| ok(c, true))
+    ns != ".." && ns.chars().all(|c| ok(c, false)) && path.chars().all(|c| ok(c, true))
 }
 
 /// String of exactly one code point.
@@ -696,7 +684,7 @@ fn load_provider(assets: &Assets, p: &Value) -> Result<Provider, String> {
     }
 }
 
-/// `Err`: sheet absent, unreadable or without luminance or alpha (RGB).
+/// `Err`: sheet absent or unreadable.
 fn load_bitmap(assets: &Assets, p: &Value) -> Result<Glyphs, String> {
     let file = p["file"].as_str().unwrap_or_default();
     let height = p.get("height").map_or(Some(8), int).unwrap_or(8) as f32;
@@ -709,17 +697,9 @@ fn load_bitmap(assets: &Assets, p: &Value) -> Result<Glyphs, String> {
         .map(|s| s.chars().map(|c| c as u32).collect())
         .collect();
     let cols = rows.first().map_or(0, Vec::len);
-    // Raw file: the pixel kind picks the byte that gives the width (luminance for
-    // grays, alpha for RGBA; RGB has neither and makes the font fail).
     let path = id_path(file, "textures/", "");
     let bytes = assets.read(&path).ok_or_else(|| format!("{path} not found"))?;
-    let (img, kind) = Image::decode_png_typed(&bytes).ok_or_else(|| format!("{path} unreadable"))?;
-    let channel = match kind {
-        png::ColorType::Rgba => 3,
-        png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha => 0,
-        png::ColorType::Rgb | png::ColorType::Indexed => return Err(format!("{path} has neither luminance nor alpha")),
-    };
-    let sheet = Arc::new(img);
+    let sheet = Arc::new(Image::decode_png(&bytes).ok_or_else(|| format!("{path} unreadable"))?);
     let mut mine: Glyphs = HashMap::new();
     if cols == 0 {
         return Ok(mine);
@@ -735,12 +715,11 @@ fn load_bitmap(assets: &Assets, p: &Value) -> Result<Glyphs, String> {
                 continue;
             }
             let (x0, y0) = (c as u32 * cw, r as u32 * ch);
-            // Real width: rightmost column that has a non-zero pixel, plus 1.
+            // Real width: rightmost column that has a pixel of non-zero alpha, plus 1. Whatever the
+            // kind of the file: without transparency, the whole cell.
             let w = (0..cw)
                 .rev()
-                .find(|&x| {
-                    (0..ch).any(|y| sheet.rgba[(((y0 + y) * sheet.width + x0 + x) * 4) as usize + channel] != 0)
-                })
+                .find(|&x| (0..ch).any(|y| sheet.rgba[(((y0 + y) * sheet.width + x0 + x) * 4) as usize + 3] != 0))
                 .map_or(0, |x| x + 1);
             let top = 7.0 - ascent;
             mine.insert(
@@ -761,35 +740,30 @@ fn load_bitmap(assets: &Assets, p: &Value) -> Result<Glyphs, String> {
 }
 
 /// TrueType provider: file `font/<file>` read once, glyphs produced on demand.
-/// `Err`: file not found or unreadable. OpenType font with CFF outlines (read by the game, not
-/// by us): empty provider (difference noted).
+/// `Err`: file not found, or font the game refuses ([`ttf::TtfFace::new`]).
 fn load_ttf(assets: &Assets, p: &Value) -> Result<Provider, String> {
     let file = p["file"].as_str().unwrap_or_default();
     let path = id_path(file, "font/", "");
     let bytes = assets.read(&path).ok_or_else(|| format!("{path} not found"))?;
-    if skrifa::FontRef::new(&bytes).is_err() {
-        return Err(format!("{path} unreadable"));
-    }
-    Ok(match ttf::TtfFace::new(bytes.into(), ttf::params(p)) {
-        Some(face) => Provider::Ttf(Arc::new(face)),
-        None => Provider::Glyphs(HashMap::new()),
-    })
+    let face = ttf::TtfFace::new(bytes.into(), ttf::params(p));
+    face.map(|f| Provider::Ttf(Arc::new(f))).ok_or_else(|| format!("{path}: not a TrueType font with characters"))
 }
 
-/// Unihex providers already read (file and settings → glyphs), kept as long as a font
-/// uses them.
+/// Unihex providers already read (file, its contents' fingerprint and settings → glyphs), kept as
+/// long as a font uses them. The fingerprint keeps apart the same file of two stacks (a pack that
+/// replaces it, loaded while the fonts of the previous stack are still alive).
 static UNIHEX: std::sync::Mutex<Vec<(String, std::sync::Weak<HexTable>)>> = std::sync::Mutex::new(Vec::new());
 
 /// `Err`: file not found or non-conforming line.
 fn load_unihex(assets: &Assets, p: &Value) -> Result<Arc<HexTable>, String> {
-    let key = format!("{}|{}", p["hex_file"], p["size_overrides"]);
+    let file = p["hex_file"].as_str().unwrap_or_default();
+    let path = id_path(file, "", "");
+    let bytes = assets.read(&path).ok_or_else(|| format!("{path} not found"))?;
+    let key = format!("{}|{}|{}|{:016x}", p["hex_file"], p["size_overrides"], bytes.len(), crate::cache::fnv(&bytes));
     let cached = UNIHEX.lock().ok().and_then(|c| c.iter().find(|(k, _)| *k == key).and_then(|(_, w)| w.upgrade()));
     if let Some(g) = cached {
         return Ok(g);
     }
-    let file = p["hex_file"].as_str().unwrap_or_default();
-    let path = id_path(file, "", "");
-    let bytes = assets.read(&path).ok_or_else(|| format!("{path} not found"))?;
     let g = Arc::new(parse_unihex(bytes, p).map_err(|e| format!("{path} : {e}"))?);
     if let Ok(mut c) = UNIHEX.lock() {
         c.retain(|(_, w)| w.strong_count() > 0);
@@ -1263,6 +1237,11 @@ mod tests {
             ("filter", r#"{"type":"space","advances":{"b":1},"filter":{"other":true}}"#),
             ("codepoint", r#"{"type":"space","advances":{"bc":1}}"#),
             ("id", r#"{"type":"reference","id":"Uppercase"}"#),
+            // A boolean is not a number, nor a number a boolean.
+            ("advance", r#"{"type":"space","advances":{"b":true}}"#),
+            ("size", r#"{"type":"ttf","file":"minecraft:x.ttf","size":true}"#),
+            ("shift", r#"{"type":"ttf","file":"minecraft:x.ttf","shift":[true,0]}"#),
+            ("option", r#"{"type":"space","advances":{"b":1},"filter":{"jp":0}}"#),
         ] {
             let def = format!(r#"{{"providers":[{{"type":"space","advances":{{"a":9}}}},{bad}]}}"#);
             let pack = dir(&format!("fnt-codec-{name}"), &[(DEFAULT, def.as_bytes())]);
@@ -1314,18 +1293,27 @@ mod tests {
         }
     }
 
+    /// The unihex cache keeps apart the same file of two stacks: a pack replacing it, loaded while
+    /// a font of the previous stack is still alive, gets its own glyphs.
     #[test]
-    fn bitmap_width_reads_luminance_of_gray_sheets() {
-        // Gray: width from luminance (column 2 → 3, advance 4).
-        for c in [png::ColorType::Grayscale, png::ColorType::GrayscaleAlpha] {
-            let f = bitmap_font(&format!("fnt-gray{c:?}"), c);
-            assert_eq!(f.advance('a' as u32), Some((4.0, 1.0)), "{c:?}");
-            assert_eq!(f.advance('b' as u32), Some((1.0, 1.0)), "{c:?}");
-        }
-        // RGBA: from alpha (full everywhere here → whole cell).
-        let f = bitmap_font("fnt-rgba", png::ColorType::Rgba);
-        assert_eq!(f.advance('b' as u32), Some((9.0, 1.0)));
-        // RGB: neither luminance nor alpha, the font fails.
-        assert!(bitmap_font("fnt-rgb", png::ColorType::Rgb).is_empty());
+    fn unihex_replaced_by_another_stack_is_read_again() {
+        let def = r#"{"providers":[{"type":"unihex","hex_file":"minecraft:font/stack_swap.zip"}]}"#;
+        let zip = |row: &str| {
+            let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            z.start_file("glyphs.hex", zip::write::SimpleFileOptions::default()).expect("entry");
+            std::io::Write::write_all(&mut z, format!("0041:{}\n", row.repeat(16)).as_bytes()).expect("line");
+            z.finish().expect("zip").into_inner()
+        };
+        let font = |name: &str, row: &str| {
+            let hex = zip(row);
+            let pack = dir(name, &[(DEFAULT, def.as_bytes()), ("assets/minecraft/font/stack_swap.zip", &hex)]);
+            let base = dir(&format!("{name}-base"), &[]);
+            Font::load(&stack(&[&pack], &base), "minecraft:default", FontOptions::default())
+        };
+        // One column, then eight: the narrow font stays alive while the wide one loads.
+        let narrow = font("fnt-hex-narrow", "80");
+        let wide = font("fnt-hex-wide", "FF");
+        let (a, b) = (narrow.advance('A' as u32), wide.advance('A' as u32));
+        assert!(a.is_some() && b.is_some() && a != b, "narrow {a:?}, wide {b:?}");
     }
 }

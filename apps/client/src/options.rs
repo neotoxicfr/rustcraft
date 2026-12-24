@@ -452,6 +452,40 @@ fn decode(ty: Ty, text: &str) -> Option<Val> {
     }
 }
 
+/// Steps of the wheel whose value reads one step lower: the logarithm falls just under the hundredth.
+#[rustfmt::skip]
+const WHEEL_STEPS_READ_LOWER: [i32; 32] = [
+    -112, -111, -110, -109, -56, -55, -40, -30, -29, -28, -27, -23, -17, -14, -8, -7,
+    -3, -1, 1, 5, 7, 12, 13, 14, 16, 24, 29, 31, 41, 44, 57, 58,
+];
+
+/// Step of a wheel sensitivity: hundredths of its decimal logarithm, rounded down like the game does.
+/// On a step the last bit of the logarithm decides, and the C libraries disagree on it.
+pub fn wheel_step(v: f64) -> i32 {
+    let hundredths = v.log10() * 100.0;
+    let nearest = hundredths.round();
+    if 10f64.powf(nearest / 100.0) != v {
+        return hundredths.floor() as i32;
+    }
+    let step = nearest as i32;
+    step - i32::from(WHEEL_STEPS_READ_LOWER.contains(&step))
+}
+
+/// Value of a stepped setting brought down to a step of its slider, as each assignment does (file
+/// included): quarters, twentieths, tenths, tens of images per second, hundredths of the decimal
+/// logarithm for the wheel. The other settings are kept as given.
+fn snap(key: &str, v: Val) -> Val {
+    let steps = |v: f64, per_unit: f64| Val::F(f64::from((v * per_unit) as i32) / per_unit);
+    match (key, v) {
+        ("entityDistanceScaling", Val::F(v)) => steps(v, 4.0),
+        ("chunkSectionFadeInTime", Val::F(v)) => steps(v, 20.0),
+        ("chatDelay" | "notificationDisplayTime", Val::F(v)) => steps(v, 10.0),
+        ("maxFps", Val::I(v)) => Val::I(v / 10 * 10),
+        ("mouseWheelSensitivity", Val::F(v)) => Val::F(10f64.powf(f64::from(wheel_step(v)) / 100.0)),
+        (_, v) => v,
+    }
+}
+
 fn encode(ty: Ty, v: &Val) -> String {
     match (ty, v) {
         (Ty::RawStr, Val::S(s)) => s.clone(),
@@ -511,7 +545,7 @@ impl Options {
             };
             let Some(&i) = index().get(k) else { continue };
             match decode(def(i).0, v) {
-                Some(val) => o.vals[i] = val,
+                Some(val) => o.vals[i] = snap(k, val),
                 None => eprintln!("options: invalid value for {k}: {v}"),
             }
         }
@@ -664,7 +698,7 @@ impl Options {
             eprintln!("options: value rejected for {key}: {v:?}");
             default
         };
-        self.store(i, v)
+        self.store(i, snap(key, v))
     }
 
     pub fn is_default(&self, key: &str) -> bool {
@@ -737,9 +771,10 @@ impl Options {
         fov_degrees(self.f("fov"))
     }
 
-    /// Mouse rotation factor (§ 3.9): `(v × 0.6 + 0.2)³ × 8`.
+    /// Mouse rotation factor (§ 3.9): `(v × 0.6 + 0.2)³ × 8`, the two constants being single
+    /// precision ones widened.
     pub fn mouse_factor(&self) -> f64 {
-        let f = self.f("mouseSensitivity") * 0.6 + 0.2;
+        let f = self.f("mouseSensitivity") * f64::from(0.6f32) + f64::from(0.2f32);
         f * f * f * 8.0
     }
 }

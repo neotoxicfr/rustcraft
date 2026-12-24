@@ -300,13 +300,19 @@ pub(super) struct Kit {
     pub(super) r: EntityRenderer,
     pub(super) items: rc_assets::item::ItemModels,
     pub(super) item_names: Vec<String>,
+    pub(super) gpu: (wgpu::Device, wgpu::Queue),
 }
 
 pub(super) fn kit() -> Option<Kit> {
+    kit_with(&[], Default::default())
+}
+
+/// [`kit`] with resource packs over the game, and what the app received from the server.
+pub(super) fn kit_with(packs: &[std::path::PathBuf], received: crate::stack::Received) -> Option<Kit> {
     let data = rc_testdata::version_data()?;
     let install = rc_testdata::need(rc_data::locate("26.3").ok(), "game 26.3 installed")?;
     let assets = rc_testdata::need(
-        rc_assets::source::Assets::for_install(&install.client_jar, &[], None).ok(),
+        rc_assets::source::Assets::for_install(&install.client_jar, packs, None).ok(),
         "resources of the 26.3 jar",
     )?;
     let assets = Arc::new(assets);
@@ -320,15 +326,17 @@ pub(super) fn kit() -> Option<Kit> {
     // A software adapter (WARP, llvmpipe) is not the real GPU these proofs are about.
     let hardware = adapter.filter(|a| a.get_info().device_type != wgpu::DeviceType::Cpu);
     let adapter = rc_testdata::need(hardware, "hardware GPU adapter")?;
-    let (device, _queue) = pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).expect("device");
     let items = rc_assets::item::ItemModels::load(&assets, data.items.iter().map(|i| i.model.as_str()));
     let mut blocks = rc_assets::build(&assets, &data);
     let textures = std::mem::take(&mut blocks.textures);
-    let tex = EntityTextures::load(&assets, &items.sprites).with_blocks(Arc::new(blocks), &textures);
+    let tex = EntityTextures::load(&assets, &items.sprites)
+        .with_item_names(&items.sprite_names)
+        .with_blocks(Arc::new(blocks), &textures);
     let item_names = data.registry("minecraft:item").map(|r| r.entries.clone()).unwrap_or_default();
     let layout = crate::render::camera_layout(&device, false);
-    let r = EntityRenderer::new(&device, &layout, wgpu::TextureFormat::Bgra8UnormSrgb, Arc::new(data), tex);
-    Some(Kit { r, items, item_names })
+    let r = EntityRenderer::new(&device, &layout, wgpu::TextureFormat::Bgra8UnormSrgb, Arc::new(data), tex, received);
+    Some(Kit { r, items, item_names, gpu: (device, queue) })
 }
 
 impl Kit {
@@ -359,16 +367,21 @@ impl Kit {
     /// Prepares the single entity `e` seen from 5 blocks: placed instances (first vertex, count,
     /// rectangle), their count and that of the silhouette-only ones.
     pub(super) fn draw(&mut self, e: &Entity) -> (Vec<Drawn>, usize, usize) {
+        self.draw_lit(e, (15, 15))
+    }
+
+    /// [`Self::draw`] under this light (block, sky) everywhere.
+    pub(super) fn draw_lit(&mut self, e: &Entity, light: (u8, u8)) -> (Vec<Drawn>, usize, usize) {
         let state = |_: i32, _: i32, _: i32| 0u32;
         let bright = |_: i32, _: i32, _: i32| 15i32;
         let tints = |_: i32, _: i32, _: i32| [0xff_ffff; 4];
-        let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.0, biome_tints: &tints };
+        let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.0, biome_tints: &tints, piglins_zombify: &|_| true };
         self.r.prepare(
             std::iter::once(e),
             0.0,
             [0, 0],
             [0.5, 65.0, 5.5],
-            &|_, _, _| (15, 15),
+            &|_, _, _| light,
             &crate::render::FrameVisibility::everything(),
             Some(&self.items),
             &world,

@@ -1,0 +1,1 @@
+{DataVersion: 4314, data: {seed: 1L, dimensions: {overworld: {generator: {type: "minecraft:flat", settings: {layers: [{block: "chain"}]}}}}}}

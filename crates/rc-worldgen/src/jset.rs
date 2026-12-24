@@ -11,8 +11,9 @@
 //!
 //! Only possible difference: two positions with the same full hash in the same tree; Java breaks
 //! the tie by object address (non-reproducible order, from one run to the next), we always take
-//! the left. It takes a gap of 31 blocks in x or in z between two positions of the same
-//! set, out of reach of a tree.
+//! the left. The hash is `x + 31 y + 961 z` (then mixed): `[100, 100, 100]` and `[100, 69, 101]`
+//! have the same one, so it takes a gap of at least 31 blocks along x or y (and one block along
+//! the next axis) between two positions of the same set.
 //!
 //! Switch `RUSTCRAFT_OPT_JSET_KEEP` (default: new): buckets kept from one clear to the next,
 //! in-place doubling, cursor of the first non-empty bucket for removal; `=0`: old path
@@ -47,13 +48,18 @@ struct Node {
     left: usize,
     right: usize,
     red: bool,
+    /// Still in the tree (a removed node is detached and waits in `TreeBin::free`).
+    live: bool,
 }
 
-/// Tree of a bucket: nodes (removed ones stay, detached) and root.
+/// Tree of a bucket: nodes (removed ones are detached and their slots reused) and root.
 #[derive(Debug, Clone)]
 struct TreeBin {
     bucket: usize,
     n: Vec<Node>,
+    /// Slots of the removed nodes, reused by the next additions so that the node table never
+    /// outgrows the largest number of elements the bucket held at once.
+    free: Vec<usize>,
     root: usize,
 }
 
@@ -61,10 +67,9 @@ impl TreeBin {
     /// Builds the tree of the elements of `list` taken in order, then puts the root at the head.
     fn build(bucket: usize, list: &mut [[i32; 3]]) -> TreeBin {
         TREEIFIED.fetch_add(1, Ordering::Relaxed);
-        let mut t = TreeBin { bucket, n: Vec::with_capacity(list.len() + 4), root: NIL };
+        let mut t = TreeBin { bucket, n: Vec::with_capacity(list.len() + 4), free: Vec::new(), root: NIL };
         for &k in list.iter() {
-            let x = t.n.len();
-            t.n.push(Node { key: k, hash: jhash(k) as i32, parent: NIL, left: NIL, right: NIL, red: false });
+            let x = t.alloc(k);
             if t.root == NIL {
                 t.root = x;
                 continue;
@@ -76,6 +81,18 @@ impl TreeBin {
         let rk = t.n[t.root].key;
         move_to_front(list, rk);
         t
+    }
+
+    /// Slot for a new detached node of key `k`: a removed node's, if any.
+    fn alloc(&mut self, k: [i32; 3]) -> usize {
+        let node = Node { key: k, hash: jhash(k) as i32, parent: NIL, left: NIL, right: NIL, red: false, live: true };
+        if let Some(x) = self.free.pop() {
+            self.n[x] = node;
+            x
+        } else {
+            self.n.push(node);
+            self.n.len() - 1
+        }
     }
 
     /// Leaf under which a hash `h` attaches (tie: to the left, see the header).
@@ -102,8 +119,7 @@ impl TreeBin {
 
     /// Addition of an absent key: placed behind its parent in the list, root put back at the head.
     fn insert(&mut self, list: &mut Vec<[i32; 3]>, k: [i32; 3]) {
-        let x = self.n.len();
-        self.n.push(Node { key: k, hash: jhash(k) as i32, parent: NIL, left: NIL, right: NIL, red: false });
+        let x = self.alloc(k);
         let xp = self.descend(self.n[x].hash);
         self.attach(xp, x);
         let at = list.iter().position(|q| *q == self.n[xp].key).expect("parent in the list");
@@ -116,7 +132,7 @@ impl TreeBin {
     /// Removal of the list head by the iterator (already taken off `list`): tree rebalanced,
     /// root left where it is.
     fn remove(&mut self, k: [i32; 3]) {
-        let p = (0..self.n.len()).find(|&i| self.n[i].key == k && self.linked(i)).expect("tree node");
+        let p = (0..self.n.len()).find(|&i| self.n[i].live && self.n[i].key == k).expect("tree node");
         let mut root = self.root;
         let (pl, pr) = (self.n[p].left, self.n[p].right);
         let replacement = if pl != NIL && pr != NIL {
@@ -199,18 +215,14 @@ impl TreeBin {
                 }
             }
         }
-        // The removed node is marked out of the tree (hash kept, no link any more).
-        self.n[p].key = [i32::MIN; 3];
+        // The removed node has no link any more: marked out of the tree, its slot is free.
+        self.n[p].live = false;
+        self.free.push(p);
         let mut r = r;
         while self.n[r].parent != NIL {
             r = self.n[r].parent;
         }
         self.root = r;
-    }
-
-    /// Node still in the tree (removed ones have a sentinel key).
-    fn linked(&self, i: usize) -> bool {
-        self.n[i].key != [i32::MIN; 3]
     }
 
     fn rotate_left(&mut self, mut root: usize, p: usize) -> usize {
@@ -629,5 +641,65 @@ impl JSet {
         out.clear();
         out.extend(self.iter());
         out.sort_by_key(|p| p[1]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Eleven positions of one bucket (hash 1024 i, all in bucket 0 of a 64-bucket table), enough
+    /// to make it a tree.
+    fn column(i: i32) -> [i32; 3] {
+        [i, 2 * i, i]
+    }
+
+    fn emptied(s: &mut JSet) -> Vec<[i32; 3]> {
+        std::iter::from_fn(|| s.pop_first()).collect()
+    }
+
+    /// A position whose coordinates are all the minimum is a valid key: removing it from a tree
+    /// must work like any other (it used to be the mark of a removed node).
+    #[test]
+    fn minimum_position_is_an_ordinary_key_in_a_tree() {
+        for keep in [true, false] {
+            let mut s = JSet::with_keep(keep);
+            s.insert([i32::MIN; 3]);
+            for i in 0..10 {
+                s.insert(column(i));
+            }
+            assert_eq!(s.tree_bins(), 1, "keep={keep}: bucket 0 is a tree");
+            let order: Vec<_> = s.iter().collect();
+            assert!(order.contains(&[i32::MIN; 3]));
+            assert_eq!(emptied(&mut s), order, "keep={keep}");
+            assert!(s.is_empty());
+        }
+    }
+
+    /// Taking the first element and adding it back, over and over, keeps the tree's node table at
+    /// the size of the bucket instead of growing by one node per cycle, and the order stays that of
+    /// a set that kept no history.
+    #[test]
+    fn tree_slots_of_removed_nodes_are_reused() {
+        for keep in [true, false] {
+            let mut s = JSet::with_keep(keep);
+            for i in 0..11 {
+                s.insert(column(i));
+            }
+            assert_eq!(s.tree_bins(), 1, "keep={keep}");
+            for cycle in 0..200 {
+                let k = s.pop_first().expect("element");
+                assert!(s.insert(k), "cycle {cycle}");
+                assert_eq!(s.len(), 11);
+            }
+            assert!(s.trees[0].n.len() <= 12, "keep={keep}: {} nodes for 11 elements", s.trees[0].n.len());
+            assert_eq!(s.trees[0].n.iter().filter(|n| n.live).count(), 11);
+            let mut got = s.iter().collect::<Vec<_>>();
+            got.sort_unstable();
+            let mut all: Vec<_> = (0..11).map(column).collect();
+            all.sort_unstable();
+            assert_eq!(got, all, "keep={keep}: elements");
+            assert_eq!(emptied(&mut s).len(), 11);
+        }
     }
 }

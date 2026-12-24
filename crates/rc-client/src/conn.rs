@@ -4,6 +4,7 @@
 //! Which handler reads a packet is decided by `dispatch.rs`; this module holds the handlers,
 //! one per phase, and in play one per group of packets.
 
+use std::collections::VecDeque;
 use std::io::Read;
 use std::net::TcpStream;
 use std::sync::Arc;
@@ -14,7 +15,7 @@ use rc_net::{FrameDecoder, Next};
 use rc_proto::varint::{read_varint, write_varint};
 use rc_proto::{Decode, Encode, Reader};
 use rc_proto_v777::chunk::{ChunkContext, read_chunk};
-use rc_proto_v777::config::{DimensionHeight, read_login, read_registry_data, read_spawn_info};
+use rc_proto_v777::config::{DimensionHeight, Login, SpawnInfo, read_login, read_registry_data, read_spawn_info};
 use rc_proto_v777::play::{self, ChunkBatchRate};
 
 use crate::dispatch::{
@@ -30,7 +31,10 @@ use crate::{Config, Error, Event, Session};
 /// Decompressed size from which a play packet goes to the pool.
 const DEFER_FROM: usize = 16 * 1024;
 
-/// Connection and read timeouts (30 s, like the game).
+/// Chat lines held at most while the account's block list is read; beyond, the network thread waits.
+const HELD_CHAT_MAX: usize = 1024;
+
+/// Connection and read timeouts (30 s, like the game), and write timeout.
 const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -45,8 +49,8 @@ enum Phase {
 /// announces the **resolved** host and port (`docs/specs/title-screen-servers.md` § 4.1).
 pub fn connect(mut cfg: Config, data: Arc<VersionData>) -> Result<Session, Error> {
     let ids = Ids::resolve(&data)?;
-    // Services keys (player chat sessions), ready before entering the game.
-    crate::chat_verify::prefetch_services_keys();
+    // Services keys (player chat sessions), asked for at startup; at the latest here.
+    crate::chat_verify::start_services_keys();
     let typed = crate::status::ServerAddress::new(cfg.host.clone(), cfg.port);
     let resolved =
         crate::status::resolve(&typed).ok_or_else(|| Error::Invalid(format!("unknown host: {}", cfg.host)))?;
@@ -67,6 +71,9 @@ pub fn connect(mut cfg: Config, data: Arc<VersionData>) -> Result<Session, Error
     stream.set_nodelay(true)?;
     // Read timeout: the game cuts after 30 s without any data ("disconnect.timeout").
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
+    // Write timeout: a server that stops reading must not hold a send (and the game loop behind
+    // it) for ever; the link closes the connection on that error.
+    stream.set_write_timeout(Some(READ_TIMEOUT))?;
     let (tx, rx) = crossbeam_channel::unbounded();
     let seq = Arc::new(Sequencer::new(tx, |e| matches!(e, Event::Disconnected(_))));
     let d = data.clone();
@@ -82,6 +89,11 @@ pub fn connect(mut cfg: Config, data: Arc<VersionData>) -> Result<Session, Error
         let r = run(input, &cfg, &l, &d, &mut out, &mut decoding);
         l.mark_closed();
         crate::session::stop_online_mode(); // block list consulted online only
+        if rc_data::env_flag!("RUSTCRAFT_PERFLOG")
+            && let Some(line) = l.stats.pool.summary()
+        {
+            eprintln!("{line}");
+        }
         let reason = match r {
             Ok(reason) => reason,
             Err(e) => {
@@ -151,6 +163,9 @@ fn run(
 ) -> Result<String, Error> {
     let use_table = rc_data::opt_switch!("RUSTCRAFT_OPT_CLIENT_PACKET_TABLE");
     let mut conn = Connection::new(cfg, link, data, use_table, crate::chat_verify::services_keys);
+    if rc_data::opt_switch!("RUSTCRAFT_OPT_CHAT_HELD_FOR_BLOCKLIST") {
+        conn.blocklist_settled = crate::session::blocklist_settled;
+    }
     conn.greet()?;
     // Local player of the chat (process-wide), set here rather than in `greet` so that the
     // replay tests leave it alone.
@@ -159,6 +174,8 @@ fn run(
     // Large blocks: online, an encrypted buffer ≥ 128 KiB is decrypted on the pool.
     let mut buf = vec![0u8; 1024 * 1024];
     let mut packet = Vec::new();
+    // A large packet the pool does not read, inflated here (buffer swapped with `packet`).
+    let mut inflated = Vec::new();
     loop {
         let n = input.read(&mut buf)?;
         if n == 0 {
@@ -176,8 +193,9 @@ fn run(
                 Next::Deferred { size } => Some(size),
             };
             link.stats.received.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if let Some(size) = size {
-                conn.decode_on_pool(std::mem::take(&mut packet), size, out);
+            if let Some(size) = size
+                && conn.large_packet(&mut packet, size, &mut inflated, out)?
+            {
                 continue;
             }
             if let Flow::End(reason) = conn.handle(&packet, out, &mut dec, decoding)? {
@@ -185,6 +203,33 @@ fn run(
             }
         }
     }
+}
+
+/// Chat packet read and validated, whose display remains to be decided.
+enum ChatLine {
+    System(Box<rc_text::Component>),
+    /// The line, then what the narrator says of it.
+    Disguised(Box<(rc_text::Component, rc_text::Component)>),
+    /// With its validation and its time of arrival (ms).
+    Player(Box<play::PlayerChat>, crate::chat_verify::Verdict, i64),
+    Deleted(Box<crate::signing::Sig>),
+}
+
+impl ChatLine {
+    /// Showing it asks whether the account blocks another player.
+    fn asks_block_list(&self) -> bool {
+        match self {
+            ChatLine::System(c) => crate::chat::system_message_asks_block_list(c),
+            ChatLine::Player(m, ..) => crate::chat::asks_block_list(m.sender),
+            ChatLine::Disguised(_) | ChatLine::Deleted(_) => false,
+        }
+    }
+}
+
+/// The packet that enters a world.
+enum Entered {
+    Login(Box<Login>),
+    Respawn(Box<SpawnInfo>),
 }
 
 /// State of the network thread for one connection: what the configuration taught (registries,
@@ -199,24 +244,31 @@ struct Connection<'a> {
     phase: Phase,
     uuid: u128,
     dims: Vec<Option<DimensionHeight>>,
-    dim_names: Vec<String>,
     biome_names: Vec<String>,
     clock_names: Vec<String>,
-    chat_types: Vec<rc_proto_v777::play::Decoration>,
+    chat_types: Vec<rc_proto_v777::play::ChatType>,
     chat_index: i32,
+    /// Chat lines waiting for the account's block list, oldest first (`chat_line`).
+    held_chat: VecDeque<ChatLine>,
+    /// Whether the block list answers at once (`session::blocklist_settled`). Always `true`: a
+    /// line that needs the list waits for it on the network thread.
+    blocklist_settled: fn() -> bool,
     /// Known players and validation of their signed messages (`chat_verify.rs`).
     remote: crate::chat_verify::Remote,
     items: rc_proto_v777::item::ItemCodec,
     meta: rc_proto_v777::entity::MetaCodec,
     /// Item codec handed to the pool's decodings.
     heavy_items: Arc<rc_proto_v777::item::ItemCodec>,
+    /// Inflates the first bytes of a large packet to learn its kind (`large_packet`).
+    peek: flate2::Decompress,
     ctx: Option<ChunkContext>,
     batch_start: Instant,
     rate: ChunkBatchRate,
     states: u32,
-    /// Known packs: the version, and whether our data holds the dimension types.
-    version: &'a str,
-    dimension_types: &'a [rc_data::DimensionType],
+    /// The game's own data: known packs, contents of the entries the server omits.
+    data: &'a VersionData,
+    /// Dimension types, biomes and timelines received.
+    received: rc_data::WorldEntries,
 }
 
 impl<'a> Connection<'a> {
@@ -242,21 +294,23 @@ impl<'a> Connection<'a> {
             phase: Phase::Login,
             uuid: cfg.uuid.unwrap_or_else(|| crate::offline_uuid(&cfg.name)),
             dims: Vec::new(),
-            dim_names: Vec::new(),
             biome_names: Vec::new(),
             clock_names: Vec::new(),
             chat_types: Vec::new(),
             chat_index: 0,
+            held_chat: VecDeque::new(),
+            blocklist_settled: || true,
             remote: crate::chat_verify::Remote::new(false, Arc::new(Vec::new())),
             heavy_items: Arc::new(items.clone()),
+            peek: flate2::Decompress::new(true),
             items,
             meta,
             ctx: None,
             batch_start: Instant::now(),
             rate: ChunkBatchRate::default(),
             states: data.states.len() as u32,
-            version: &data.version,
-            dimension_types: &data.dimension_types,
+            data,
+            received: rc_data::WorldEntries::default(),
         }
     }
 
@@ -290,14 +344,18 @@ impl<'a> Connection<'a> {
         out.n += 1;
         let heavy_items = self.heavy_items.clone();
         let (seq, link) = (out.seq.clone(), self.link.clone());
+        let handed = Instant::now();
         rayon::spawn(move || {
+            let waited = handed.elapsed();
             let mut raw = Vec::new();
             let ev = match rc_net::inflate(&compressed, size, &mut raw) {
                 Err(e) => Event::Disconnected(crate::reason::from_net(&e)),
                 Ok(()) => decode_heavy(&raw, heavy, &c, &heavy_items),
             };
+            link.stats.pool.count(waited, handed.elapsed() - waited);
+            // At the packet's rank: a later tree already read inline is not overwritten.
             if let Event::Commands(t) = &ev {
-                link.set_commands(t);
+                link.set_commands(s, t);
             }
             // Unreadable packet: end of session, like the game (decoding error).
             if matches!(ev, Event::Disconnected(_)) {
@@ -305,6 +363,35 @@ impl<'a> Connection<'a> {
             }
             seq.complete(s, ev);
         });
+    }
+
+    /// Packet left compressed by the frame decoder (`DEFER_FROM` bytes or more). The kinds that
+    /// `decode_heavy` reads go to the pool (`true`: nothing left to do). Any other kind (an
+    /// inventory full of written books, a long chat line…) is inflated into `packet` for the caller
+    /// to read inline, in order, exactly like a smaller packet of the same kind.
+    fn large_packet(
+        &mut self,
+        packet: &mut Vec<u8>,
+        size: usize,
+        inflated: &mut Vec<u8>,
+        out: &mut Emit<'_>,
+    ) -> Result<bool, Error> {
+        // An unreadable start goes to the pool, which reports the error as before.
+        let id = first_packet_id(&mut self.peek, packet);
+        if id.is_none_or(|id| self.read_on_pool(id)) {
+            self.decode_on_pool(std::mem::take(packet), size, out);
+            return Ok(true);
+        }
+        rc_net::inflate(packet, size, inflated)?;
+        std::mem::swap(packet, inflated);
+        Ok(false)
+    }
+
+    /// Kinds `decode_heavy` reads.
+    fn read_on_pool(&self, id: i32) -> bool {
+        let (chunk, light, commands, map, recipes) = self.heavy_ids();
+        [chunk, light, commands, map, recipes].contains(&id)
+            || matches!(self.dispatch.play.get(id), PlayPacket::Progress)
     }
 
     /// One packet (identifier then body, decompressed), read inline.
@@ -315,6 +402,12 @@ impl<'a> Connection<'a> {
         dec: &mut FrameDecoder,
         decoding: &mut Option<(rc_data::Phase, i32)>,
     ) -> Result<Flow, Error> {
+        if !self.held_chat.is_empty()
+            && (self.blocklist_settled)()
+            && let Flow::End(reason) = self.show_held_chat(out)?
+        {
+            return Ok(Flow::End(reason));
+        }
         let mut r = Reader::new(packet);
         let id = read_varint(&mut r)?;
         *decoding = Some((self.link.names.phase(), id));
@@ -420,7 +513,7 @@ impl<'a> Connection<'a> {
                 // and encryption in both directions.
                 let req = crate::session::read_encryption_request(r)?;
                 out.push(Event::LoginStatus("connect.authorizing"));
-                match crate::session::answer(&req, cfg.token.as_ref(), self.uuid) {
+                match crate::session::answer(&req, cfg.token.as_ref(), self.uuid, cfg.lan) {
                     Ok((body, secret)) => {
                         out.push(Event::LoginStatus("connect.encrypting"));
                         link.send(ids.login_key, |w| w.extend_from_slice(&body))?;
@@ -498,7 +591,7 @@ impl<'a> Connection<'a> {
                 self.phase = Phase::Play;
                 link.names.set_phase(rc_data::Phase::Play);
             }
-            C::Tags => out.push(Event::Tags(play::read_update_tags(r)?)),
+            C::Tags => out.push(self.update_tags(r)?),
             C::CustomPayload => link.stats.custom_payload(r)?,
             C::Disconnect => {
                 if let Some(c) = rc_proto::nbt::read(r).ok().flatten().as_ref().and_then(rc_text::from_nbt) {
@@ -519,7 +612,7 @@ impl<'a> Connection<'a> {
         let known: Vec<_> = offered
             .into_iter()
             .filter(|(ns, id, v)| {
-                ns == "minecraft" && id == "core" && v == self.version && !self.dimension_types.is_empty()
+                ns == "minecraft" && id == "core" && *v == self.data.version && !self.data.dimension_types.is_empty()
             })
             .collect();
         self.link.send(self.link.ids.cfg_select_known_packs_out, |w| {
@@ -533,12 +626,18 @@ impl<'a> Connection<'a> {
         Ok(())
     }
 
+    fn update_tags(&mut self, r: &mut Reader<'_>) -> Result<Event, Error> {
+        let tags = play::read_update_tags(r)?;
+        crate::world_types::keep_tags(&mut self.received, &tags);
+        Ok(Event::Tags(tags))
+    }
+
     fn registry_data(&mut self, r: &mut Reader<'_>, out: &mut Emit<'_>) -> Result<(), Error> {
         let reg = read_registry_data(r)?;
+        crate::world_types::keep_registry(&mut self.received, &reg.registry, &reg.entries);
         match reg.registry.as_str() {
             "minecraft:dimension_type" => {
-                self.dim_names = reg.entries.iter().map(|(n, _)| n.clone()).collect();
-                let types = self.dimension_types;
+                let types = &self.data.dimension_types;
                 self.dims = reg
                     .entries
                     .iter()
@@ -555,6 +654,11 @@ impl<'a> Connection<'a> {
             }
             "minecraft:worldgen/biome" => {
                 self.biome_names = reg.entries.iter().map(|(n, _)| n.clone()).collect();
+            }
+            // An invalid timeline refuses the connection, like the game: it is never repaired. Two
+            // timelines giving one marker to one clock do not: only a world refuses them.
+            "minecraft:timeline" => {
+                rc_data::resolve_timelines(&self.received.timelines, self.data).map_err(|e| invalid(e.to_string()))?;
             }
             "minecraft:world_clock" => {
                 self.clock_names = reg.entries.iter().map(|(n, _)| n.clone()).collect();
@@ -580,14 +684,12 @@ impl<'a> Connection<'a> {
         r: &mut Reader<'_>,
         out: &mut Emit<'_>,
     ) -> Result<Flow, Error> {
-        match packet {
-            PlayPacket::Common(c) => return self.common_packet(c, id, r, out),
-            PlayPacket::BundleDelimiter => {
-                self.bundle_delimiter(id, out);
-                return Ok(Flow::Next);
-            }
-            _ => {}
+        if let PlayPacket::BundleDelimiter = packet {
+            self.bundle_delimiter(id, out);
+            return Ok(Flow::Next);
         }
+        // Every packet of an open bundle counts, the common ones (cookies, packs) included: each
+        // one holds an event until the bundle closes.
         if out.bundle.is_some() {
             out.bundled += 1;
             if out.bundled > BUNDLE_MAX {
@@ -598,6 +700,7 @@ impl<'a> Connection<'a> {
             }
         }
         match packet {
+            PlayPacket::Common(c) => self.common_packet(c, id, r, out),
             PlayPacket::Extra(e) => {
                 let handled = crate::extra::play(self.link, e, r, &self.meta, self.ctx.as_ref())?;
                 Ok(self.extra_outcome(handled, out))
@@ -623,7 +726,7 @@ impl<'a> Connection<'a> {
                 out.push(Event::Entity(entity_packet(e, &self.meta, r)?));
                 Ok(Flow::Next)
             }
-            PlayPacket::Common(_) | PlayPacket::BundleDelimiter | PlayPacket::Ignored => Ok(Flow::Next),
+            PlayPacket::BundleDelimiter | PlayPacket::Ignored => Ok(Flow::Next),
         }
     }
 
@@ -642,6 +745,12 @@ impl<'a> Connection<'a> {
     fn session_packet(&mut self, packet: SessionPacket, r: &mut Reader<'_>, out: &mut Emit<'_>) -> Result<Flow, Error> {
         let link = self.link;
         let ids = &link.ids;
+        // The chat starts over: like the game, the held lines are shown before.
+        if let SessionPacket::Login | SessionPacket::StartConfiguration = packet
+            && let Flow::End(reason) = self.show_held_chat(out)?
+        {
+            return Ok(Flow::End(reason));
+        }
         match packet {
             SessionPacket::Login => self.enter_world(true, r, out)?,
             SessionPacket::Respawn => self.enter_world(false, r, out)?,
@@ -659,8 +768,9 @@ impl<'a> Connection<'a> {
                 link.stats.reset_server();
                 self.phase = Phase::Configuration;
                 link.names.set_phase(rc_data::Phase::Configuration);
+                out.push(Event::Reconfiguring);
             }
-            SessionPacket::Tags => out.push(Event::Tags(play::read_update_tags(r)?)),
+            SessionPacket::Tags => out.push(self.update_tags(r)?),
             SessionPacket::CustomPayload => link.stats.custom_payload(r)?,
             SessionPacket::PongResponse => link.stats.pong(r)?,
             SessionPacket::DebugSample => link.stats.debug_sample(r)?,
@@ -679,27 +789,30 @@ impl<'a> Connection<'a> {
     fn enter_world(&mut self, first: bool, r: &mut Reader<'_>, out: &mut Emit<'_>) -> Result<(), Error> {
         let link = self.link;
         let mut keep = 0u8;
-        let (dim_type, flat, joined, last_death) = if first {
+        let (dim_type, entered) = if first {
             let l = read_login(r)?;
             link.set_player_id(l.player_id);
             // New play session: chat reset; chat keys requested
             // only on an online server (`authentication.md` § 3.2).
             self.chat_index = 0;
             self.remote = crate::chat_verify::Remote::new(l.enforces_secure_chat, (self.services_keys)());
+            // A tree of the previous session still decoding on the pool must not land in this one:
+            // the barrier goes up before the reset clears the tree.
+            link.drop_commands_before(out.n);
             let generation = link.chat_reset(self.uuid, l.online_mode, l.enforces_secure_chat);
             if l.online_mode
                 && let Some(t) = &self.cfg.token
             {
                 crate::signing::spawn_key_task(Arc::downgrade(link), t.clone(), generation);
             }
-            (l.spawn.dimension_type, l.spawn.flat, Some(l), None)
+            (l.spawn.dimension_type, Entered::Login(Box::new(l)))
         } else {
             let s = read_spawn_info(r)?;
             keep = r.u8()?;
-            let death = s.last_death.map(|(d, p)| (d, [p.x, p.y, p.z]));
-            (s.dimension_type, s.flat, None, death)
+            (s.dimension_type, Entered::Respawn(Box::new(s)))
         };
-        let dimension = self.dim_names.get(dim_type as usize).cloned().unwrap_or_default();
+        let types = &self.received.dimension_types;
+        let dimension = types.get(dim_type as usize).map_or_else(String::new, |(n, _)| n.clone());
         let height = self
             .dims
             .get(dim_type as usize)
@@ -707,11 +820,14 @@ impl<'a> Connection<'a> {
             .flatten()
             .ok_or_else(|| invalid(format!("unknown dimension type {dim_type}")))?;
         self.ctx = Some(ChunkContext::new(height.sections(), self.states, self.biome_names.len() as u32));
-        out.push(match joined {
-            Some(login) => {
-                Event::Joined { login: Box::new(login), height, biomes: self.biome_names.clone(), dimension, flat }
+        out.push(match entered {
+            Entered::Login(login) => {
+                // The registries and their tags are complete by now.
+                let types = Arc::new(self.received.resolve(self.data).map_err(|e| invalid(e.to_string()))?);
+                let flat = login.spawn.flat;
+                Event::Joined { login, height, biomes: self.biome_names.clone(), types, dimension, flat }
             }
-            None => Event::Respawn { height, dimension, flat, keep, last_death },
+            Entered::Respawn(spawn) => Event::Respawn { spawn, height, dimension, keep },
         });
         Ok(())
     }
@@ -832,15 +948,13 @@ impl<'a> Connection<'a> {
                 let c = content.as_ref().and_then(rc_text::from_nbt).unwrap_or_else(|| rc_text::Component::text(""));
                 if overlay {
                     out.push(Event::ActionBar(Box::new(c)));
-                } else if crate::chat::visibility() != 2 && crate::chat::system_message_shown(&c) {
-                    // Chat hidden: even system messages are ignored; guessed sender
-                    // blocked or non-friend: message hidden.
-                    out.push(Event::Chat { component: Box::new(c), tag: crate::ChatTag::System });
+                } else {
+                    return self.chat_line(ChatLine::System(Box::new(c)), out);
                 }
             }
             ChatPacket::ActionBar => {
                 let c = rc_proto::nbt::read(r)?.as_ref().and_then(rc_text::from_nbt);
-                out.push(Event::ActionBar(Box::new(c.unwrap_or_else(|| rc_text::Component::text("")))));
+                out.push(Event::SilentActionBar(Box::new(c.unwrap_or_else(|| rc_text::Component::text("")))));
             }
             ChatPacket::PlayerChat => return self.player_chat(r, out),
             ChatPacket::DeleteChat => {
@@ -849,7 +963,7 @@ impl<'a> Connection<'a> {
                     v => Err(v as u32 - 1),
                 };
                 match self.link.chat_deleted(packed) {
-                    Ok(s) => out.push(Event::DeleteChat(Box::new(s))),
+                    Ok(s) => return self.chat_line(ChatLine::Deleted(Box::new(s)), out),
                     Err(e) => return Ok(Flow::End(e)),
                 }
             }
@@ -857,7 +971,7 @@ impl<'a> Connection<'a> {
                 Event::Disconnected(reason) => return Ok(Flow::End(reason)),
                 ev => {
                     if let Event::Commands(t) = &ev {
-                        self.link.set_commands(t);
+                        self.link.set_commands(out.n, t);
                     }
                     out.push(ev)
                 }
@@ -872,12 +986,8 @@ impl<'a> Connection<'a> {
             ChatPacket::DisguisedChat => {
                 let (msg, kind, sender, target) = play::read_disguised_chat(r)?;
                 let content = msg.as_ref().and_then(rc_text::from_nbt).unwrap_or_else(|| rc_text::Component::text(""));
-                let component =
-                    crate::chat::decorate(&kind, &self.chat_types, content, sender.as_ref(), target.as_ref());
-                // Like a player message: absent if player chat is off.
-                if crate::chat::visibility() == 0 && crate::session::player_chat_allowed() {
-                    out.push(Event::Chat { component: Box::new(component), tag: crate::ChatTag::Disguised });
-                }
+                let texts = crate::chat::decorate(&kind, &self.chat_types, content, sender.as_ref(), target.as_ref());
+                return self.chat_line(ChatLine::Disguised(Box::new(texts)), out);
             }
         }
         Ok(Flow::Next)
@@ -885,20 +995,76 @@ impl<'a> Connection<'a> {
 
     /// Signed player message (`chat.md` § 1.7 to 1.8).
     fn player_chat(&mut self, r: &mut Reader<'_>, out: &mut Emit<'_>) -> Result<Flow, Error> {
-        let link = self.link;
         let m = play::read_player_chat(r)?;
         if m.global_index != self.chat_index {
             return Ok(Flow::End(crate::reason::key("multiplayer.disconnect.bad_chat_index")));
         }
         self.chat_index += 1;
         // Signature cache and last seen (`chat.md` § 1.7, § 2.4).
-        let last_seen = match link.chat_unpack(&m) {
+        let last_seen = match self.link.chat_unpack(&m) {
             Ok(l) => l,
             Err(e) => return Ok(Flow::End(e)),
         };
         // Validation (sender's chat session), then display (§ 1.8).
         let now = crate::signing::now_ms();
         let verdict = self.remote.validate(&m, &last_seen, now);
+        self.chat_line(ChatLine::Player(Box::new(m), verdict, now), out)
+    }
+
+    /// Shows a chat line, or holds it while the account's block list is being read. The game
+    /// waits for that list on the thread that draws, and its network thread goes on answering
+    /// the server's keep-alives: this one must not wait. The lines that follow a held one are
+    /// held too, so that the order, the deletions and the acknowledgements stay the game's.
+    fn chat_line(&mut self, line: ChatLine, out: &mut Emit<'_>) -> Result<Flow, Error> {
+        if self.held_chat.is_empty() && (!line.asks_block_list() || (self.blocklist_settled)()) {
+            return self.show_chat(line, out);
+        }
+        self.held_chat.push_back(line);
+        if self.held_chat.len() >= HELD_CHAT_MAX {
+            return self.show_held_chat(out);
+        }
+        Ok(Flow::Next)
+    }
+
+    /// Shows the held lines; waits for the block list if it is still being read.
+    fn show_held_chat(&mut self, out: &mut Emit<'_>) -> Result<Flow, Error> {
+        while let Some(line) = self.held_chat.pop_front() {
+            if let Flow::End(reason) = self.show_chat(line, out)? {
+                return Ok(Flow::End(reason));
+            }
+        }
+        Ok(Flow::Next)
+    }
+
+    fn show_chat(&self, line: ChatLine, out: &mut Emit<'_>) -> Result<Flow, Error> {
+        let (m, verdict, now) = match line {
+            ChatLine::System(component) => {
+                // Chat hidden: even system messages are ignored; guessed sender
+                // blocked or non-friend: message hidden.
+                if crate::chat::visibility() != 2 && crate::chat::system_message_shown(&component) {
+                    out.push(Event::Chat { component, tag: crate::ChatTag::System });
+                }
+                return Ok(Flow::Next);
+            }
+            ChatLine::Disguised(texts) => {
+                // Like a player message: absent if player chat is off.
+                if crate::chat::visibility() == 0 && crate::session::player_chat_allowed() {
+                    let (component, told) = *texts;
+                    out.push(Event::Chat { component: Box::new(component), tag: crate::ChatTag::Disguised });
+                    out.push(Event::ChatNarration(Box::new(told)));
+                }
+                return Ok(Flow::Next);
+            }
+            ChatLine::Deleted(signature) => {
+                // The message may have been held as well, and acknowledged only just now.
+                if let Err(e) = self.link.chat_deleted(Ok(*signature)) {
+                    return Ok(Flow::End(e));
+                }
+                out.push(Event::DeleteChat(signature));
+                return Ok(Flow::Next);
+            }
+            ChatLine::Player(m, verdict, now) => (m, verdict, now),
+        };
         // Launcher and account restrictions: multiplayer server only.
         let visible = crate::chat::visibility() == 0 && crate::session::player_chat_allowed();
         let (line, shown) = crate::chat::player_message(&m, &self.chat_types, verdict, visible, now);
@@ -908,12 +1074,13 @@ impl<'a> Connection<'a> {
         let kept = matches!(verdict, crate::chat_verify::Verdict::Accepted { signed: true });
         if let Some(s) = &m.signature
             && verdict != (crate::chat_verify::Verdict::Accepted { signed: false })
-            && let Err(e) = link.chat_processed(s, shown && kept)
+            && let Err(e) = self.link.chat_processed(s, shown && kept)
         {
             return Ok(Flow::End(e));
         }
         if let Some(l) = line {
             out.push(Event::Chat { component: Box::new(l.component), tag: l.tag });
+            out.push(Event::ChatNarration(Box::new(l.told)));
             if let Some(o) = l.original {
                 out.push(Event::ChatOriginal(o));
             }
@@ -1189,8 +1356,17 @@ fn commands_event(r: &mut Reader<'_>) -> Event {
     }
 }
 
-/// Heavy play packet already decompressed: chunks and light updates give an
-/// event (identifiers of these two packets in `ids`).
+/// Identifier of a compressed packet, from its first inflated bytes only (a varint takes at most 5).
+fn first_packet_id(z: &mut flate2::Decompress, compressed: &[u8]) -> Option<i32> {
+    z.reset(true);
+    let mut head = [0u8; 5];
+    z.decompress(compressed, &mut head, flate2::FlushDecompress::None).ok()?;
+    let n = usize::try_from(z.total_out()).ok()?.min(head.len());
+    rc_proto::varint::peek_varint(&head[..n]).ok().flatten().map(|(id, _)| id)
+}
+
+/// Heavy play packet already decompressed, of a kind `Connection::read_on_pool` sends here:
+/// chunks, light updates, command tree, maps, recipe book, progress.
 fn decode_heavy(
     raw: &[u8],
     (chunk_id, light_id, commands_id, map_id, recipe_id): (i32, i32, i32, i32, i32),
@@ -1228,7 +1404,7 @@ fn decode_heavy(
         ),
         // Progress (full tree on entering the game, often more than 16 KiB).
         Ok(id) => crate::progress::heavy(id, &mut r, items).unwrap_or(Event::Skipped),
-        // Other heavy packets (recipes, tags, inventories…): not used yet.
+        // Unreadable identifier: nothing to apply.
         _ => Event::Skipped,
     }
 }
@@ -1281,5 +1457,98 @@ mod highlight_tests {
 }
 
 #[cfg(test)]
+mod network_thread_tests {
+    use super::*;
+    use crate::link::Sink;
+
+    fn no_keys() -> Arc<Vec<Vec<u8>>> {
+        Arc::new(Vec::new())
+    }
+
+    /// Link to an in-memory sink, and the published events.
+    pub(super) fn memory_link(data: &VersionData) -> (Arc<Link>, Arc<Sequencer<Event>>, crossbeam_channel::Receiver<Event>) {
+        let ids = Ids::resolve(data).expect("packet identifiers");
+        let (sink, _sent) = crossbeam_channel::unbounded();
+        let names = crate::protolog::Names::new(data);
+        let link = Arc::new(Link::with_sink(Some(Sink::Memory(sink)), ids, names, Default::default()));
+        let (tx, events) = crossbeam_channel::unbounded();
+        (link, Arc::new(Sequencer::new(tx, |e| matches!(e, Event::Disconnected(_)))), events)
+    }
+
+    /// Play phase with a world entered: large packets may then be left compressed.
+    pub(super) fn in_play<'a>(cfg: &'a Config, link: &'a Arc<Link>, data: &'a VersionData) -> Connection<'a> {
+        let mut conn = Connection::new(cfg, link, data, true, no_keys);
+        conn.phase = Phase::Play;
+        conn.ctx = Some(ChunkContext::new(24, data.states.len() as u32, 64));
+        conn
+    }
+
+    /// An inventory of 16 KiB or more, left compressed by the frame decoder, is read like a
+    /// smaller one; the pool only reads chunks, light, maps and the like.
+    #[test]
+    fn a_large_inventory_is_read_like_a_small_one() {
+        use std::io::Write;
+        let Some(data) = rc_testdata::version_data() else { return };
+        let (link, seq, events) = memory_link(&data);
+        let cfg = Config::default();
+        let mut conn = in_play(&cfg, &link, &data);
+        assert!(conn.can_defer());
+        let mut out = Emit::new(&seq);
+        // Window 0, state 0, 20,000 empty slots, empty carried item.
+        let mut packet = Vec::new();
+        write_varint(&mut packet, link.ids.container_set_content);
+        write_varint(&mut packet, 0);
+        write_varint(&mut packet, 0);
+        write_varint(&mut packet, 20_000);
+        packet.resize(packet.len() + 20_001, 0);
+        assert!(packet.len() >= DEFER_FROM);
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(&packet).expect("compressed");
+        let mut compressed = z.finish().expect("compressed");
+        let (mut dec, mut decoding, mut inflated) = (FrameDecoder::new(), None, Vec::new());
+        if !conn.large_packet(&mut compressed, packet.len(), &mut inflated, &mut out).expect("routed") {
+            assert_eq!(compressed, packet, "inflated in place of the compressed bytes");
+            conn.handle(&compressed, &mut out, &mut dec, &mut decoding).expect("read inline");
+        }
+        let e = events.recv_timeout(std::time::Duration::from_secs(120)).expect("an event");
+        assert!(matches!(e, Event::Inventory(_)), "the large inventory was not applied");
+    }
+
+    /// Common packets (here pack removals) count in the bundle limit like any other: each one
+    /// holds an event until the bundle closes.
+    #[test]
+    fn common_packets_count_in_the_bundle_limit() {
+        let Some(data) = rc_testdata::version_data() else { return };
+        let (link, seq, _events) = memory_link(&data);
+        let cfg = Config::default();
+        let mut conn = in_play(&cfg, &link, &data);
+        let mut out = Emit::new(&seq);
+        let (mut dec, mut decoding) = (FrameDecoder::new(), None);
+        let mut delimiter = Vec::new();
+        write_varint(&mut delimiter, link.ids.bundle_delimiter);
+        let mut pop = Vec::new();
+        write_varint(&mut pop, link.ids.resource_pack_pop);
+        pop.push(0);
+        conn.handle(&delimiter, &mut out, &mut dec, &mut decoding).expect("bundle opened");
+        for _ in 0..BUNDLE_MAX {
+            conn.handle(&pop, &mut out, &mut dec, &mut decoding).expect("within the limit");
+        }
+        assert!(conn.handle(&pop, &mut out, &mut dec, &mut decoding).is_err(), "bundle past the limit accepted");
+    }
+}
+
+#[cfg(test)]
+#[path = "held_chat_tests.rs"]
+mod held_chat_tests;
+
+#[cfg(test)]
+#[path = "joining_tests.rs"]
+mod joining_tests;
+
+#[cfg(test)]
 #[path = "conn_replay_tests.rs"]
 mod replay_tests;
+
+#[cfg(test)]
+#[path = "conn_world_types_tests.rs"]
+mod world_types_tests;

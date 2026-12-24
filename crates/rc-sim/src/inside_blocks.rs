@@ -22,6 +22,7 @@ use rc_data::PropKey;
 use rc_physics::Aabb;
 
 use crate::mobs::mob::Mob;
+use crate::projectiles::Proj;
 use crate::server::Server;
 
 /// Step cap of a movement (beyond it, only the arrival cell counts).
@@ -278,18 +279,76 @@ pub(crate) fn each_cell_between(
     at_target: &Aabb,
     visit: &mut dyn FnMut([i32; 3]) -> bool,
 ) -> bool {
-    let mut seen = Seen::default();
-    each_cell_stepped(from, to, at_target, &mut seen, &mut |p, _| visit(p))
+    thread_local! {
+        /// Buffers of the last traversal made on this thread, taken out while one runs (a
+        /// traversal started from `visit` finds the cell empty and starts with fresh buffers).
+        static SEEN: std::cell::Cell<Option<Seen>> = const { std::cell::Cell::new(None) };
+    }
+    let mut seen = SEEN.with(std::cell::Cell::take).unwrap_or_default();
+    let done = each_cell_stepped(from, to, at_target, &mut seen, &mut |p, _| visit(p));
+    SEEN.with(|cell| cell.set(Some(seen)));
+    done
 }
 
 // ---------- Movements of the tick ----------
 
+/// Cell crossed by a movement: itself, the two ends of the segment that crosses it, and the step of the
+/// traversal that reaches it.
+pub(crate) type Crossed = ([i32; 3], [f64; 3], [f64; 3], i32);
+
 /// Recorded movement: start, arrival, wanted movement (axis order of the traversal).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Move {
-    from: [f64; 3],
-    to: [f64; 3],
+    pub(crate) from: [f64; 3],
+    pub(crate) to: [f64; 3],
     wanted: Option<[f64; 3]>,
+}
+
+impl Move {
+    /// A movement in a straight line, whatever its axes.
+    pub(crate) fn straight(from: [f64; 3], to: [f64; 3]) -> Move {
+        Move { from, to, wanted: None }
+    }
+
+    /// Cells crossed by a box (half-width `half`, height `h`) that makes this movement, in the order of
+    /// the traversal, once per segment (one per axis, or the straight line).
+    pub(crate) fn cells(&self, half: f64, h: f64, out: &mut Vec<Crossed>) {
+        let eps = f64::from(1.0e-5f32);
+        let mut seen = Seen::default();
+        let mut walk = |from: [f64; 3], to: [f64; 3], max: i32| -> i32 {
+            let at = Aabb {
+                min: [to[0] - half + eps, to[1] + eps, to[2] - half + eps],
+                max: [to[0] + half - eps, to[1] + h - eps, to[2] + half - eps],
+            };
+            let mut last = 0;
+            each_cell_stepped(from, to, &at, &mut seen, &mut |p, step| {
+                if step >= max {
+                    return false;
+                }
+                last = step;
+                out.push((p, from, to, step));
+                true
+            });
+            last + 1
+        };
+        let mut left = MAX_STEPS;
+        match self.wanted {
+            Some(w) if self.from != self.to => {
+                let order = if w[0].abs() < w[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
+                let mut p = self.from;
+                for a in order.into_iter().filter(|&a| self.from[a] != self.to[a]) {
+                    let mut q = p;
+                    q[a] = self.to[a];
+                    left -= walk(p, q, left);
+                    p = q;
+                }
+            }
+            _ => left -= walk(self.from, self.to, MAX_STEPS),
+        }
+        if left <= 0 {
+            walk(self.to, self.to, 1);
+        }
+    }
 }
 
 /// Movements of an entity's tick (at most 100: the two oldest are merged);
@@ -313,9 +372,14 @@ impl Moves {
         self.list.clear();
     }
 
+    /// Forgets the last movement recorded (a push whose blocks were already seen).
+    pub(crate) fn forget_last(&mut self) {
+        self.list.pop();
+    }
+
     /// Movements to traverse: those of the tick, completed up to `pos` (or from `old` to `pos`
     /// if nothing was recorded); the list starts empty again.
-    fn finish(&mut self, old: [f64; 3], pos: [f64; 3], out: &mut Vec<Move>) {
+    pub(crate) fn finish(&mut self, old: [f64; 3], pos: [f64; 3], out: &mut Vec<Move>) {
         out.clear();
         out.append(&mut self.list);
         match out.last() {
@@ -481,6 +545,16 @@ pub(crate) enum Who<'a> {
     /// Armor stand or mannequin, a living entity whose state lives in its saved compound (read
     /// and written there through its registry entry).
     Deco(DecoMove),
+    /// A projectile or a fishing bobber, out of its slot (not living: no campfire, no freezing).
+    Proj(&'a mut Proj, ProjStep),
+}
+
+/// One step of a projectile in the pass: where it started from (it stands where it ended), and
+/// the movement it wanted when it moves with collisions (firework rocket, bobber).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ProjStep {
+    pub from: [f64; 3],
+    pub wanted: Option<[f64; 3]>,
 }
 
 /// A living decoration in the pass: its registry entry and its one movement of the tick (from
@@ -496,6 +570,7 @@ pub(crate) struct DecoMove {
     pub size: [f64; 2],
     /// Falling from above 2.5 blocks (the powder snow rule).
     pub falling: bool,
+    pub on_ground: bool,
 }
 
 impl DecoMove {
@@ -583,6 +658,11 @@ impl Server {
                 sc.moves.push(Move { from: d.from, to: d.to, wanted: d.wanted });
                 d.to
             }
+            Who::Proj(p, step) => {
+                sc.moves.clear();
+                sc.moves.push(Move { from: step.from, to: p.pos, wanted: step.wanted });
+                p.pos
+            }
         };
         let was_on_fire = self.who_on_fire(who);
         let was_freezing = self.who_frozen(who) > 0;
@@ -594,6 +674,8 @@ impl Server {
             Who::Item(d) => (d.body.bounding_box(), d.body.fall > 2.5),
             Who::Orb(o) => (o.body.bounding_box(), o.body.fall > 2.5),
             Who::Deco(d) => (d.bbox(), d.falling),
+            // The fall of a projectile is not counted (only a rocket or a bobber has one).
+            Who::Proj(p, _) => (p.bbox(), false),
         };
         self.collect_hits(&bbox, pos, falling, sc);
         // Each block the player enters counts for `enter_block` (read only while a criterion
@@ -623,7 +705,7 @@ impl Server {
                     sc.step.in_fire.push(d);
                 }
                 Some(Blk::PowderSnow) => {
-                    self.powder_snow_flake(who, h.p);
+                    self.powder_snow_sticks(who, h.p);
                     sc.step.before_extinguish.push(Late::SnowMelt(h.p));
                     sc.step.freeze = true;
                     sc.step.extinguish = true;
@@ -662,11 +744,12 @@ impl Server {
         // `contact`): their effects are direct in the game, played while it walks the cells, so
         // before the deferred ones (L9-TICK; before, after them).
         match who {
-            Who::Player => self.player_contacts(),
+            Who::Player => self.player_contacts(&sc.moves),
             Who::Mob(m) => self.mob_contacts(m),
             Who::Deco(d) => self.deco_contacts(d),
-            // Plates and tripwire: right after, by the item and orb ticks.
-            Who::Item(_) | Who::Orb(_) => {}
+            // Plates and tripwire: right after, by the item and orb ticks (a projectile: before,
+            // with its cobwebs and buttons).
+            Who::Item(_) | Who::Orb(_) | Who::Proj(..) => {}
         }
         // Deferred effects, as long as the entity lives; the rain, the extinguish sound and the
         // return to rest below also see them.
@@ -700,7 +783,7 @@ impl Server {
         let (fire, body) = match who {
             Who::Item(d) => (d.fire, &d.body),
             Who::Orb(o) => (o.fire, &o.body),
-            Who::Player | Who::Mob(_) | Who::Deco(_) => return false,
+            Who::Player | Who::Mob(_) | Who::Deco(_) | Who::Proj(..) => return false,
         };
         if fire != 0 || rc_data::env_flag!("RUSTCRAFT_OPT_ITEM_INSIDE_FULL") {
             return false;
@@ -966,11 +1049,22 @@ impl Server {
                         let pitch = 2.0 + crate::decoration::decoration_sound_rng().next_float() * 0.4;
                         self.deco_sound_at(d.index, "minecraft:entity.generic.burn", 0.4, pitch, false);
                     }
+                    // Only a shulker bullet is hurt by lava.
+                    Who::Proj(p, _) if !p.kept.silent => {
+                        let pitch = 2.0 + p.rng.next_float() * 0.4;
+                        self.world_sound("minecraft:entity.generic.burn", p.kind.sound_source(), p.pos, 0.4, pitch);
+                    }
+                    Who::Proj(..) => {}
                 }
             }
             Late::Quench(p, s) => {
-                // Only a player can be refused the block (spawn protection, border).
-                let may = !matches!(who, Who::Player) || self.may_interact(p);
+                // Only a player can be refused the block (spawn protection, border), or a
+                // projectile for its owner.
+                let may = match who {
+                    Who::Player => self.may_interact(p),
+                    Who::Proj(q, _) => self.proj_may_interact(q, p),
+                    _ => true,
+                };
                 if self.who_on_fire(who) && may {
                     self.cauldron_quench(p, s);
                 }
@@ -980,6 +1074,7 @@ impl Server {
                 if self.who_on_fire(who)
                     && (player || self.rule("minecraft:mob_griefing", true))
                     && (!player || Self::block_in_border(self.border_bounds(), p))
+                    && !matches!(who, Who::Proj(q, _) if !self.proj_may_interact(q, p))
                 {
                     self.destroy_block(p, false, 512);
                 }
@@ -1022,6 +1117,13 @@ impl Server {
                 None => false,
             },
             Who::Deco(d) => self.deco_honey_slide(d.index, p),
+            // A projectile slides without slide effects.
+            Who::Proj(q, _) => {
+                if let Some(v) = rc_physics::honey_slide(q.pos, q.vel, q.on_ground, q.kind.size().0 as f32, p) {
+                    q.vel = v;
+                }
+                false
+            }
             // Items and orbs slide in their own physics, without slide effects.
             Who::Item(_) | Who::Orb(_) => false,
         };
@@ -1053,7 +1155,7 @@ impl Server {
                 }
                 self.deco_id_at(d.index)
             }
-            Who::Item(_) | Who::Orb(_) => return,
+            Who::Item(_) | Who::Orb(_) | Who::Proj(..) => return,
         };
         if particles {
             self.honey_slide_particles(id);
@@ -1113,6 +1215,10 @@ impl Server {
                 let pitch = 1.6 + (r.next_float() - r.next_float()) * 0.4;
                 self.deco_sound_at(d.index, NAME, 0.7, pitch, true);
             }
+            Who::Proj(p, _) => {
+                let pitch = 1.6 + (p.rng.next_float() - p.rng.next_float()) * 0.4;
+                self.world_sound(NAME, p.kind.sound_source(), p.pos, 0.7, pitch);
+            }
         }
     }
 
@@ -1129,13 +1235,15 @@ impl Server {
             Who::Item(d) => self.in_rain(d.pos, d.body.bounding_box().max[1]),
             Who::Orb(o) => self.in_rain(o.pos, o.body.bounding_box().max[1]),
             Who::Deco(d) => self.in_rain(d.to, d.bbox().max[1]),
+            Who::Proj(p, _) => self.in_rain(p.pos, p.bbox().max[1]),
         }
     }
 
-    /// A snowflake over the powder snow at `p` crossed by a moving entity, one time in two
-    /// (world random): any entity that is not living, a living one only with its feet in powder
-    /// snow. Sent above the block, at the entity's x and z, with a small random sideways speed.
-    fn powder_snow_flake(&mut self, who: &Who, p: [i32; 3]) {
+    /// An entity in the powder snow at `p`, a living one only with its feet in powder snow: stuck
+    /// in it (its fall forgotten, its next movement slowed; items and orbs slow down in their own
+    /// physics), and a snowflake one time in two (world random) if it moves, sent above the block,
+    /// at the entity's x and z, with a small random sideways speed.
+    fn powder_snow_sticks(&mut self, who: &mut Who, p: [i32; 3]) {
         let (pos, movement, living) = match who {
             Who::Player => (self.pos, self.player_known_movement(), true),
             Who::Mob(m) => (m.pos(), self.known_movement_of(m), true),
@@ -1143,9 +1251,18 @@ impl Server {
             Who::Orb(o) => (o.pos, o.vel, false),
             // Armor stand, mannequin: a living entity, its own velocity.
             Who::Deco(d) => (d.to, self.deco_motion_at(d.index), true),
+            Who::Proj(q, _) => (q.pos, q.vel, false),
         };
         if living && self.view().block(self.st(crate::mobs::mth::block_of(pos))) != self.bs.t.id.powder_snow {
             return;
+        }
+        let slowed = [f64::from(0.9f32), 1.5, f64::from(0.9f32)];
+        match who {
+            Who::Player => self.player_sticks(),
+            Who::Mob(m) => crate::contact::mob_sticks(m, slowed, false),
+            Who::Deco(d) => self.deco_stick(d.index, slowed),
+            Who::Proj(q, _) => q.stuck = slowed,
+            Who::Item(_) | Who::Orb(_) => {}
         }
         let moving = movement[0] != 0.0 || movement[2] != 0.0;
         if !moving || self.bs.rng.next_int_bound(2) == 0 {
@@ -1166,6 +1283,7 @@ impl Server {
             Who::Item(d) => !d.is_removed(),
             Who::Orb(o) => !o.is_removed(),
             Who::Deco(d) => self.deco_alive_at(d.index),
+            Who::Proj(p, _) => !p.removed,
         }
     }
 
@@ -1176,6 +1294,7 @@ impl Server {
             Who::Item(d) => d.fire,
             Who::Orb(o) => o.fire,
             Who::Deco(d) => self.deco_fire_at(d.index),
+            Who::Proj(p, _) => p.fire,
         }
     }
 
@@ -1186,6 +1305,7 @@ impl Server {
             Who::Item(d) => d.fire = v,
             Who::Orb(o) => o.fire = v,
             Who::Deco(d) => self.deco_set_fire_at(d.index, v),
+            Who::Proj(p, _) => p.fire = v,
         }
     }
 
@@ -1196,7 +1316,7 @@ impl Server {
 
     fn who_fire_immune(&self, who: &Who) -> bool {
         match who {
-            Who::Player | Who::Orb(_) | Who::Deco(_) => false,
+            Who::Player | Who::Orb(_) | Who::Deco(_) | Who::Proj(..) => false,
             Who::Mob(m) => mob_fire_immune(m),
             // A stack that resists "in fire" (netherite).
             Who::Item(d) => self.item_resists(&d.stack, "minecraft:in_fire"),
@@ -1204,16 +1324,19 @@ impl Server {
     }
 
     fn who_on_fire(&self, who: &Who) -> bool {
+        if let Who::Proj(p, _) = who {
+            return p.on_fire();
+        }
         !self.who_fire_immune(who) && self.who_fire(who) > 0
     }
 
-    /// Freezing counter (items and orbs: never counted, nothing perceptible).
+    /// Freezing counter (items, orbs and projectiles: never counted, nothing perceptible).
     fn who_frozen(&self, who: &Who) -> i32 {
         match who {
             Who::Player => self.life.vit.ticks_frozen,
             Who::Mob(m) => m.ticks_frozen,
             Who::Deco(d) => self.deco_frozen_at(d.index),
-            Who::Item(_) | Who::Orb(_) => 0,
+            Who::Item(_) | Who::Orb(_) | Who::Proj(..) => 0,
         }
     }
 
@@ -1222,7 +1345,7 @@ impl Server {
             Who::Player => self.life.vit.ticks_frozen = v,
             Who::Mob(m) => m.ticks_frozen = v,
             Who::Deco(d) => self.deco_set_frozen_at(d.index, v),
-            Who::Item(_) | Who::Orb(_) => {}
+            Who::Item(_) | Who::Orb(_) | Who::Proj(..) => {}
         }
     }
 
@@ -1231,7 +1354,7 @@ impl Server {
             Who::Player => self.player_can_freeze(),
             Who::Mob(m) => self.mob_can_freeze(m),
             Who::Deco(d) => self.deco_can_freeze_at(d.index),
-            Who::Item(_) | Who::Orb(_) => false,
+            Who::Item(_) | Who::Orb(_) | Who::Proj(..) => false,
         }
     }
 
@@ -1243,9 +1366,10 @@ impl Server {
             // Fire damage on a fire-immune item: refused (resistance to "in fire").
             Who::Item(d) => {
                 let fire = self.dmg_tag(ty, "minecraft:is_fire");
-                !(fire && self.item_resists(&d.stack, "minecraft:in_fire")) && self.item_hurt_ent(d, ty, amount, false)
+                !(fire && self.item_resists(&d.stack, "minecraft:in_fire")) && self.item_hurt_ent(d, ty, amount)
             }
             Who::Orb(o) => self.orb_hurt_ent(o, ty, amount),
+            Who::Proj(p, _) => self.proj_hurt(p),
         }
     }
 
@@ -1257,6 +1381,7 @@ impl Server {
             // No burning-time attribute: the duration as is, kept if longer.
             Who::Item(d) => d.fire = d.fire.max(ticks),
             Who::Orb(o) => o.fire = o.fire.max(ticks),
+            Who::Proj(p, _) => p.fire = p.fire.max(ticks),
         }
     }
 }
@@ -1288,4 +1413,50 @@ pub(crate) fn mob_ignite(m: &mut Mob, ticks: i32) {
         m.fire = t;
     }
     m.ticks_frozen = 0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `each_cell_between` keeps its buffers from one call to the next: a long path, then a
+    /// short one, then a path stopped by `visit` and another one all give the cells of a traversal
+    /// started on fresh buffers.
+    #[test]
+    fn each_cell_between_reuses_its_buffers_without_changing_the_cells() {
+        let at = |to: [f64; 3], half: f64| Aabb {
+            min: [to[0] - half, to[1], to[2] - half],
+            max: [to[0] + half, to[1] + 1.8, to[2] + half],
+        };
+        let paths = [
+            ([0.5, 70.0, 0.5], [40.5, 75.0, -12.5], 0.6),
+            ([3.0, 64.0, 3.0], [3.4, 64.0, 3.2], 0.3),
+            ([0.0, 70.0, 0.0], [-9.0, 61.0, 17.0], 1.9),
+            ([0.5, 70.0, 0.5], [1.5, 70.0, 1.5], 0.3),
+            ([0.0, 70.0, 0.0], [0.0, 70.0, 0.0], 0.3),
+        ];
+        for (i, &(from, to, half)) in paths.iter().enumerate() {
+            let target = at(to, half);
+            let mut fresh = Vec::new();
+            each_cell_stepped(from, to, &target, &mut Seen::default(), &mut |p, _| {
+                fresh.push(p);
+                true
+            });
+            let mut reused = Vec::new();
+            let done = each_cell_between(from, to, &target, &mut |p| {
+                reused.push(p);
+                true
+            });
+            assert!(done);
+            assert_eq!(reused, fresh, "path {i}");
+            // Stopped after three cells: the next call still starts clean.
+            let mut first = Vec::new();
+            let stopped = each_cell_between(from, to, &target, &mut |p| {
+                first.push(p);
+                first.len() < 3
+            });
+            assert_eq!(stopped, fresh.len() < 3, "path {i}");
+            assert_eq!(first, fresh[..first.len()], "path {i}: stopped traversal");
+        }
+    }
 }

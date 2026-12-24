@@ -9,7 +9,10 @@
 
 use super::mob::{Ent, Mob};
 use super::species::Kind;
+use rc_proto::nbt::Nbt;
+
 use crate::effects::{Inst, def};
+use crate::progress::pred::Who;
 use crate::randsrc::Rand;
 use crate::server::Server;
 
@@ -31,7 +34,7 @@ pub fn add(list: &mut Vec<Effect>, n: Effect) -> Option<Effect> {
 fn riding_players(m: &Mob) -> impl Iterator<Item = i32> + '_ {
     m.mount.passengers.iter().filter_map(|p| match *p {
         super::mob::Passenger::Player(id) => Some(id),
-        super::mob::Passenger::Mob(_) => None,
+        super::mob::Passenger::Mob(_) | super::mob::Passenger::Other(_) => None,
     })
 }
 
@@ -101,10 +104,46 @@ pub fn apply_mob_modifiers(m: &mut Mob) {
             }
         }
     }
-    // Maximum health reduced: health follows.
+    // Maximum health reduced: health follows, and so does the absorption reserve.
     let max = m.max_health();
     if m.health > max {
         m.health = max;
+    }
+    if m.x.absorption > 0.0 {
+        set_absorption(m, m.x.absorption);
+    }
+}
+
+/// Maximum absorption of a mob: the attribute kept with it (base and modifiers of a command or of
+/// its save) and its absorption effect.
+fn max_absorption(m: &Mob) -> f32 {
+    const NAME: &str = "minecraft:max_absorption";
+    let kept = m.attrs.extra.iter().find(|a| a.get("id").and_then(Nbt::as_str) == Some(NAME));
+    let base = kept.and_then(|a| a.get("base")).and_then(super::mob::f64_of).unwrap_or(0.0);
+    let effects = m.x.effects.iter().filter_map(|e| Some((e, def(&e.id)?)));
+    let mut mods: Vec<(String, f64, i32)> = effects
+        .flat_map(|(e, d)| d.attrs.iter().map(move |a| (e, a)))
+        .filter(|(_, (attribute, ..))| *attribute == NAME)
+        .map(|(e, (_, id, per, op))| ((*id).to_owned(), per * f64::from(e.amp + 1), *op))
+        .collect();
+    for (id, amount, op) in kept.map(crate::effects::saved_modifiers).unwrap_or_default() {
+        // The effect's own modifier may have been saved with the attribute: counted once.
+        if !mods.iter().any(|(known, ..)| *known == id) {
+            mods.push((id, amount, op));
+        }
+    }
+    crate::effects::attribute_value(base, &mods).clamp(0.0, 2048.0) as f32
+}
+
+/// Writes the absorption reserve of a mob, brought between 0 and its maximum absorption.
+pub(crate) fn set_absorption(m: &mut Mob, amount: f32) {
+    m.x.absorption = amount.clamp(0.0, max_absorption(m));
+}
+
+/// Effect `id` given to a mob (new, renewed or without any change): absorption fills its reserve.
+pub(crate) fn effect_started(m: &mut Mob, id: &str, amp: i32) {
+    if id == "minecraft:absorption" {
+        set_absorption(m, m.x.absorption.max(crate::effects::absorption_amount(amp)));
     }
 }
 
@@ -117,10 +156,15 @@ impl Server {
 
     /// Same with the mob that is the source of the effect (`effects_changed` trigger).
     pub(crate) fn give_player_effect_from(&mut self, id: &str, dur: i32, amp: i32, src: Option<&Mob>) -> bool {
+        self.give_player_effect_by(id, dur, amp, src.map(Who::Mob))
+    }
+
+    /// Same with any source.
+    pub(crate) fn give_player_effect_by(&mut self, id: &str, dur: i32, amp: i32, src: Option<Who<'_>>) -> bool {
         if self.game_mode == 1 || self.game_mode == 3 || self.life.vit.dead {
             return false;
         }
-        self.add_effect_from(Inst::new(id, dur, amp), src.map(crate::progress::pred::Who::Mob))
+        self.add_effect_from(Inst::new(id, dur, amp), src)
     }
 
     /// Effect applied to a mob; true if it was accepted and changed.
@@ -138,8 +182,13 @@ impl Server {
         if super::end::refuses_effects(m.kind) {
             return false;
         }
-        let Some(now) = add(&mut m.x.effects, e) else { return false };
-        apply_mob_modifiers(m);
+        let (id, amp) = (e.id.clone(), e.amp);
+        let shown = add(&mut m.x.effects, e);
+        if shown.is_some() {
+            apply_mob_modifiers(m);
+        }
+        effect_started(m, &id, amp);
+        let Some(now) = shown else { return false };
         self.mob_effect_data(m);
         self.send_mob_effect_to_riders(m, &now);
         true
@@ -287,6 +336,8 @@ impl Server {
             "minecraft:instant_health" | "minecraft:instant_damage" => {
                 self.mob_instant(m, id == "minecraft:instant_damage", amp, 1.0);
             }
+            // Over as soon as its reserve is used up.
+            "minecraft:absorption" => return m.x.absorption > 0.0,
             _ => {}
         }
         true
@@ -295,13 +346,19 @@ impl Server {
     /// Instant healing or damage: inverted for the undead.
     pub(crate) fn mob_instant(&mut self, m: &mut Mob, harm: bool, amp: i32, scale: f64) {
         if harm == m.kind.undead() {
-            let n = (scale * f64::from(4i32 << amp.min(30)) + 0.5) as i32;
+            let n = (scale * f64::from(instant_base(4, amp)) + 0.5) as i32;
             mob_heal(m, n.max(0) as f32);
         } else {
-            let n = (scale * f64::from(6i32 << amp.min(30)) + 0.5) as i32;
+            let n = (scale * f64::from(instant_base(6, amp)) + 0.5) as i32;
             self.mob_hurt(m, "minecraft:magic", n as f32, None, None);
         }
     }
+}
+
+/// `base << amp` on 32 bits like the game: the shift count keeps its 5 low bits, so an amplifier
+/// of 32 or more wraps around (and a negative one never panics) and bits shifted out are lost.
+fn instant_base(base: i32, amp: i32) -> i32 {
+    base.wrapping_shl(amp as u32)
 }
 
 // ---------- Effects of 1.21: hooks at removal (death) and on injury ----------
@@ -472,8 +529,6 @@ impl Server {
         let pos = [b.pos[0], b.pos[1] + 0.5, b.pos[2]];
         for _ in 0..n {
             let mut c = self.new_mob(Kind::Slime, pos, 0.0);
-            c.head_yaw = 0.0;
-            c.body_yaw = 0.0;
             c.set_size(2, true);
             c.set_pos(pos);
             c.old = pos;
@@ -514,8 +569,6 @@ impl Server {
         for _ in 0..count {
             let vel = infested_velocity(b.pitch, b.yaw, r);
             let mut s = self.new_mob(Kind::Silverfish, pos, 0.0);
-            s.head_yaw = 0.0;
-            s.body_yaw = 0.0;
             s.set_pos(pos);
             s.old = pos;
             s.yaw = self.mobs.rng.next_float() * 360.0;
@@ -531,5 +584,28 @@ impl Server {
 fn mob_heal(m: &mut Mob, amount: f32) {
     if m.health > 0.0 {
         m.health = (m.health + amount).clamp(0.0, m.max_health());
+    }
+}
+
+#[cfg(test)]
+mod instant_base_tests {
+    use super::instant_base;
+
+    /// The amount of an instant effect shifts by the amplifier on 32 bits, count taken modulo 32.
+    /// Before, the count was capped at 30: amplifier 31 gave 6 << 30 (a huge negative) instead of
+    /// 0, amplifier 32 gave 0 instead of the base itself, and a negative amplifier shifted by a
+    /// negative count.
+    #[test]
+    fn instant_amount_shifts_modulo_32() {
+        assert_eq!(instant_base(4, 0), 4);
+        assert_eq!(instant_base(6, 3), 48);
+        assert_eq!(instant_base(6, 30), i32::MIN);
+        assert_eq!(instant_base(6, 31), 0);
+        assert_eq!(instant_base(4, 31), 0);
+        assert_eq!(instant_base(4, 32), 4);
+        assert_eq!(instant_base(6, 33), 12);
+        assert_eq!(instant_base(4, 255), 0);
+        assert_eq!(instant_base(6, -1), 0);
+        assert_eq!(instant_base(6, -2), i32::MIN);
     }
 }

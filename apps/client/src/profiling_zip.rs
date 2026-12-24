@@ -7,6 +7,7 @@
 //! the same under `server/` for the integrated server's ticks.
 
 use std::io::Write;
+use std::rc::Rc;
 use std::time::Instant;
 
 use rc_text::Component;
@@ -230,24 +231,33 @@ fn options_dump(text: &str) -> String {
 /// game's sampler: share of non-idle time since the previous reading, in percent.
 pub struct CpuStats {
     prev: Vec<(u64, u64)>,
-    load: Vec<f64>,
+    /// Last loads, shared by the rows of the frames up to the next reading.
+    load: Rc<[f64]>,
     polled: Option<Instant>,
 }
 
 impl CpuStats {
     pub fn new() -> Option<CpuStats> {
         let prev = crate::debug_sys::cpu_times();
-        (!prev.is_empty()).then(|| CpuStats { load: vec![0.0; prev.len()], prev, polled: None })
+        (!prev.is_empty()).then(|| CpuStats { load: vec![0.0; prev.len()].into(), prev, polled: None })
     }
 
-    fn sample(&mut self) -> Vec<f64> {
+    fn sample(&mut self) -> Rc<[f64]> {
         if self.polled.is_none_or(|t| t.elapsed().as_millis() > 501) {
-            let now = crate::debug_sys::cpu_times();
-            self.load = busy_share(&self.prev, &now).unwrap_or_else(|| self.load.clone());
-            self.prev = now;
+            self.read(crate::debug_sys::cpu_times());
             self.polled = Some(Instant::now());
         }
         self.load.clone()
+    }
+
+    /// Loads since the previous reading. A reading that failed (nothing) or that counts another
+    /// number of processors is dropped, the last loads stand: every row of the recording keeps one
+    /// value per processor, which its table counts on.
+    fn read(&mut self, now: Vec<(u64, u64)>) {
+        if let Some(load) = busy_share(&self.prev, &now) {
+            self.load = load.into();
+            self.prev = now;
+        }
     }
 }
 
@@ -390,7 +400,7 @@ impl crate::App {
         let pick = |cols: &[usize]| -> Vec<(usize, Vec<f64>)> {
             rows.iter().map(|(t, r)| (*t, cols.iter().map(|&c| r[c]).collect())).collect()
         };
-        let cpus = p.cpu_rows.first().map_or(0, Vec::len);
+        let cpus = p.cpu_rows.first().map_or(0, |r| r.len());
         let total = recorded_samplers(cpus, self.solo.is_some());
         let chunks = ["totalChunks", "renderedChunks", "lastViewDistance"];
         let mut tables = vec![
@@ -402,7 +412,7 @@ impl crate::App {
         if cpus > 0 {
             let names: Vec<String> = (0..cpus).map(|i| format!("cpu#{i}")).collect();
             let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            let cpu: Vec<(usize, Vec<f64>)> = p.cpu_rows.iter().enumerate().map(|(i, r)| (i + 1, r.clone())).collect();
+            let cpu: Vec<(usize, Vec<f64>)> = p.cpu_rows.iter().enumerate().map(|(i, r)| (i + 1, r.to_vec())).collect();
             tables.push(("cpu", csv_game_order(&names, &cpu, total)));
         }
         let mut files: Vec<(String, String)> = vec![
@@ -420,14 +430,7 @@ impl crate::App {
         }
         // Path relative to the game folder, system separator; click: opens the folder.
         let shown = std::path::Path::new("debug").join("profiling").join(&name);
-        let mut link = Component::text(shown.to_string_lossy().into_owned());
-        link.style.underlined = Some(true);
-        let abs = std::path::absolute(&dir).unwrap_or(dir);
-        link.style.click = Some(std::sync::Arc::new(rc_text::ClickEvent {
-            action: "open_file".into(),
-            value: abs.to_string_lossy().into_owned(),
-            nbt: None,
-        }));
+        let link = crate::screenshot::open_file_link(shown.to_string_lossy().into_owned(), &dir);
         self.debug_feedback(false, Component::translate("debug.profiling.stop", vec![rc_text::Arg::Component(link)]));
     }
 
@@ -531,6 +534,22 @@ mod tests {
         let mut prev = None;
         let hits: Vec<bool> = [10.0, 29.0, 90.0, 90.0, 5.0, 15.0, 0.0, 1.0].iter().map(|&v| deviates(&mut prev, v)).collect();
         assert_eq!(hits, [false, false, true, false, false, true, false, true]);
+    }
+
+    /// Processor times the system refuses for a while: the rows keep the last loads and one value
+    /// per processor, and the table of the archive is written (an empty row stopped the game when
+    /// the recording ended); the next good reading counts from the last good one.
+    #[test]
+    fn failed_processor_readings_keep_the_last_loads() {
+        let mut cpu = CpuStats { prev: vec![(0, 0), (0, 0)], load: vec![0.0; 2].into(), polled: None };
+        let mut rows = Vec::new();
+        for now in [vec![(50, 100), (100, 100)], vec![], vec![], vec![(1, 2)], vec![(50, 300), (200, 200)]] {
+            cpu.read(now);
+            rows.push((rows.len() + 1, cpu.load.to_vec()));
+        }
+        let loads: Vec<&[f64]> = rows.iter().map(|r| &r.1[..]).collect();
+        assert_eq!(loads, [[50.0, 100.0], [50.0, 100.0], [50.0, 100.0], [50.0, 100.0], [0.0, 100.0]]);
+        assert_eq!(csv_game_order(&["cpu#0", "cpu#1"], &rows, 2).lines().count(), 6);
     }
 
     /// CSV columns in the game's hash set order (reference values computed with Java's string

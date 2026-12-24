@@ -2,14 +2,20 @@
 //! (`screens.rs`) and the dedicated screens (trading, mounts, workstation blocks, books,
 //! signs, operator screens), item drawing helpers and demo driver.
 
+use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
+use std::sync::{LazyLock, Mutex};
+
 use rc_proto_v777::item::ItemStack;
 use rc_text::StyledChar;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::KeyCode;
 
+use crate::entities::{Entities, Entity};
 use crate::gui::{Blend, Gui};
 use crate::hud::HotbarItems;
 use crate::inventory::PlayerInventory;
+use crate::kept_text::Kept;
 use crate::menu::Kind;
 use crate::menu_special::Sp;
 
@@ -48,11 +54,28 @@ pub struct Special {
 }
 
 /// Models requested by the drawing of the interface of the current frame.
-static MODELS: std::sync::Mutex<Vec<ModelReq>> = std::sync::Mutex::new(Vec::new());
+static MODELS: Mutex<Vec<ModelReq>> = Mutex::new(Vec::new());
+
+/// Takes the requests out of `queue`, `None` without any.
+fn take_requests(queue: &Mutex<Vec<ModelReq>>) -> Option<Vec<ModelReq>> {
+    let mut queue = queue.lock().unwrap_or_else(|p| p.into_inner());
+    (!queue.is_empty()).then(|| std::mem::take(&mut *queue))
+}
+
+/// Gives the storage of the handled requests back to `queue`: a screen that shows a model asks for
+/// it on every frame, and only the first request allocates.
+fn give_storage_back(queue: &Mutex<Vec<ModelReq>>, mut handled: Vec<ModelReq>) {
+    handled.clear();
+    let mut queue = queue.lock().unwrap_or_else(|p| p.into_inner());
+    if queue.is_empty() {
+        *queue = handled;
+    }
+}
 
 /// Request for a 3D model at this place of the interface (above what precedes).
 pub fn request_model(gui: &mut Gui, req: ModelReq) {
-    gui.models_here();
+    let (ModelReq::Entity { rect, .. } | ModelReq::Book { rect, .. } | ModelReq::Stand { rect, .. }) = &req;
+    gui.models_in(*rect);
     let mut m = MODELS.lock().unwrap_or_else(|p| p.into_inner());
     // Without an entity renderer, the requests are never consumed: bound.
     if m.len() < 8 {
@@ -99,20 +122,61 @@ pub(crate) fn entity_in_ui_lights() -> [[f32; 4]; 2] {
 /// Id reserved for the smithing mannequin (never assigned by the server).
 const STAND_ID: i32 = i32::MIN + 7;
 
+thread_local! {
+    /// Smithing mannequin, kept from one frame to the next like the game's screen keeps its own:
+    /// nothing ticks it, only its equipment changes.
+    static MANNEQUIN: RefCell<Option<Entity>> = const { RefCell::new(None) };
+}
+
+/// The smithing mannequin wearing `equipment` alone: an armor stand with arms and no base, turned
+/// to 210°. Made by the first call, then again only if the entity types changed.
+fn mannequin<'a>(
+    kept: &'a mut Option<Entity>,
+    all: &mut Entities,
+    equipment: Vec<(usize, ItemStack)>,
+) -> Option<&'a mut Entity> {
+    let armor_stand = |name: &String| name.strip_prefix("minecraft:").unwrap_or(name) == "armor_stand";
+    let kept_kind = kept.as_ref().and_then(|e| all.type_names.get(usize::try_from(e.kind_id).ok()?));
+    if !kept_kind.is_some_and(armor_stand) {
+        let add = rc_proto_v777::entity::AddEntity {
+            id: STAND_ID,
+            uuid: 0,
+            kind: all.type_names.iter().position(armor_stand).map_or(-1, |i| i as i32),
+            pos: [0.0; 3],
+            velocity: [0.0; 3],
+            pitch: 0.0,
+            yaw: 210.0,
+            head_yaw: 210.0,
+            data: 0,
+        };
+        all.apply(rc_client::EntityEvent::Add(Box::new(add)));
+        *kept = all.map.remove(&STAND_ID);
+        let e = kept.as_mut()?;
+        // Stand flags (index 15): 4 arms, 8 no base.
+        e.meta.insert(15, rc_proto_v777::entity::Meta::Byte(4 | 8));
+        (e.body, e.body_o, e.head, e.head_o, e.yaw, e.yaw_o) = (210.0, 210.0, 210.0, 210.0, 210.0, 210.0);
+    }
+    let e = kept.as_mut()?;
+    e.equipment = Default::default();
+    for (slot, st) in equipment {
+        if let Some(s) = e.equipment.get_mut(slot) {
+            *s = Some(st);
+        }
+    }
+    Some(e)
+}
+
 /// Pushes to the entity renderer the models requested by the frame (after the hand).
 pub fn push_models(
     er: &mut crate::entity_render::EntityRenderer,
-    all: &mut crate::entities::Entities,
+    all: &mut Entities,
     items: Option<&rc_assets::item::ItemModels>,
     pt: f32,
 ) {
     use glam::Mat4;
-    let reqs = std::mem::take(&mut *MODELS.lock().unwrap_or_else(|p| p.into_inner()));
-    if reqs.is_empty() {
-        return;
-    }
+    let Some(mut reqs) = take_requests(&MODELS) else { return };
     er.begin_gui();
-    for r in reqs {
+    for r in reqs.drain(..) {
         match r {
             ModelReq::Entity { id, rect, size, offset, mouse } => {
                 // Local player: outside the table, in `me` (inventory screen).
@@ -122,6 +186,8 @@ pub fn push_models(
                 let xa = ((cx - mouse.0) / 40.0).atan();
                 let ya = ((cy - mouse.1) / 40.0).atan();
                 let saved = (e.body, e.body_o, e.head, e.head_o, e.yaw, e.yaw_o, e.pitch, e.pitch_o);
+                // The body faces the cursor, not the mount.
+                let mount = e.mount.take();
                 let body = 180.0 + xa * 20.0;
                 let head = 180.0 + xa * 40.0;
                 (e.body, e.body_o) = (body, body);
@@ -134,6 +200,7 @@ pub fn push_models(
                 let root = gui_root(cx, cy, size / scale_e, h / 2.0 + offset * scale_e, rot);
                 er.push_gui_entity(e, root, items);
                 (e.body, e.body_o, e.head, e.head_o, e.yaw, e.yaw_o, e.pitch, e.pitch_o) = saved;
+                e.mount = mount;
                 let _ = pt;
             }
             ModelReq::Book { rect, open, flip } => {
@@ -148,41 +215,18 @@ pub fn push_models(
                 er.push_gui_book(root, open, flip[0], flip[1]);
             }
             ModelReq::Stand { rect, equipment } => {
-                // Temporary armor stand (no base, with arms), body oriented at 210°.
-                let kind = all
-                    .type_names
-                    .iter()
-                    .position(|n| n.strip_prefix("minecraft:").unwrap_or(n) == "armor_stand")
-                    .map_or(-1, |i| i as i32);
-                let add = rc_proto_v777::entity::AddEntity {
-                    id: STAND_ID,
-                    uuid: 0,
-                    kind,
-                    pos: [0.0; 3],
-                    velocity: [0.0; 3],
-                    pitch: 0.0,
-                    yaw: 210.0,
-                    head_yaw: 210.0,
-                    data: 0,
-                };
-                all.apply(rc_client::EntityEvent::Add(Box::new(add)));
-                let Some(e) = all.map.get_mut(&STAND_ID) else { continue };
-                // Stand flags (index 15): 4 arms, 8 no base.
-                e.meta.insert(15, rc_proto_v777::entity::Meta::Byte(4 | 8));
-                for (slot, st) in equipment {
-                    if let Some(s) = e.equipment.get_mut(slot) {
-                        *s = Some(st);
-                    }
-                }
-                (e.body, e.body_o, e.head, e.head_o, e.yaw, e.yaw_o) = (210.0, 210.0, 210.0, 210.0, 210.0, 210.0);
                 let (cx, cy) = ((rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0);
                 let rot = Mat4::from_rotation_x(0.436_332_3) * Mat4::from_rotation_z(std::f32::consts::PI);
                 let root = gui_root(cx, cy, 25.0, 1.0, rot);
-                er.push_gui_entity(e, root, items);
-                all.map.remove(&STAND_ID);
+                MANNEQUIN.with_borrow_mut(|kept| {
+                    if let Some(e) = mannequin(kept, all, equipment) {
+                        er.push_gui_entity(e, root, items);
+                    }
+                });
             }
         }
     }
+    give_storage_back(&MODELS, reqs);
 }
 
 impl Special {
@@ -197,7 +241,7 @@ impl Special {
     ) {
         match &mut self.overlay {
             Some(Overlay::Book(b)) => b.draw(gui, queue, it, mouse, time),
-            Some(Overlay::Sign(s)) => s.draw(gui, queue, time),
+            Some(Overlay::Sign(s)) => s.draw(gui, queue, mouse),
             Some(Overlay::Op(o)) => o.draw(gui, queue, mouse, time),
             None => {}
         }
@@ -218,22 +262,57 @@ pub fn tr(gui: &Gui, key: &str) -> Vec<StyledChar> {
     chars(gui, &rc_text::Component::translate(key, vec![]))
 }
 
-/// Item of a stack at `(x, y)` (item atlas render).
+thread_local! {
+    /// Layers and render identity of the item being drawn: storage kept between draws.
+    static ITEM_BUFFERS: Cell<(Vec<rc_assets::item::Layer>, Vec<u64>)> =
+        const { Cell::new((Vec::new(), Vec::new())) };
+}
+
+/// Item of a stack of the local player at `(x, y)` (item atlas render).
 pub fn item(gui: &mut Gui, it: &HotbarItems<'_>, st: &ItemStack, x: f32, y: f32) {
+    item_of(gui, it, st, x, y, it.env);
+}
+
+/// [`item`] shown without belonging to anyone (offer, list of a flat world).
+pub fn fake_item(gui: &mut Gui, it: &HotbarItems<'_>, st: &ItemStack, x: f32, y: f32) {
+    item_of(gui, it, st, x, y, &crate::stack::NoHolder(it.env, "gui"));
+}
+
+fn item_of(
+    gui: &mut Gui,
+    it: &HotbarItems<'_>,
+    st: &ItemStack,
+    x: f32,
+    y: f32,
+    env: &dyn rc_assets::item::EvalEnv,
+) {
     let Some(models) = gui.items.as_ref().map(|a| &a.models) else { return };
     let info = usize::try_from(st.item).ok().and_then(|i| it.infos.get(i));
     let name = usize::try_from(st.item).ok().and_then(|i| it.names.get(i)).map_or("", String::as_str);
     let view = crate::stack::StackRef { stack: st, info, ids: it.ids, data: it.data, hold: crate::stack::Hold::NONE };
-    let (mut layers, mut key) = (Vec::new(), Vec::new());
+    let (mut layers, mut key) = ITEM_BUFFERS.take();
+    layers.clear();
+    key.clear();
     if let Some(model) = view.model() {
-        models.layers(name, &model, &view, it.env, (x as i32) ^ ((y as i32) << 10), &mut layers, &mut key);
+        models.layers(name, &model, &view, env, (x as i32) ^ ((y as i32) << 10), &mut layers, &mut key);
     }
-    if layers.is_empty() {
-        return;
+    if !layers.is_empty() {
+        gui.stratum(Blend::Premultiplied);
+        gui.item(crate::cache_key::item_layers_key(&key), &layers, x, y, 0.0);
+        gui.stratum(Blend::Normal);
     }
-    gui.stratum(Blend::Premultiplied);
-    gui.item(crate::cache_key::item_layers_key(&key), &layers, x, y, 0.0);
-    gui.stratum(Blend::Normal);
+    ITEM_BUFFERS.set((layers, key));
+}
+
+/// Characters of a quantity. Those a stack can hold (0 to 99) are written once for the whole run:
+/// digits depend on neither the language nor the fonts.
+fn quantity_chars(count: i32) -> Cow<'static, [StyledChar]> {
+    static WRITTEN: LazyLock<Vec<Vec<StyledChar>>> =
+        LazyLock::new(|| (0..100).map(|n: i32| crate::gui::plain(&n.to_string())).collect());
+    match usize::try_from(count).ok().and_then(|n| WRITTEN.get(n)) {
+        Some(chars) => Cow::Borrowed(chars),
+        None => Cow::Owned(crate::gui::plain(&count.to_string())),
+    }
 }
 
 /// Decorations of a stack: wear bar and quantity (`force`: quantity even if 1).
@@ -254,15 +333,15 @@ pub fn decorations(
     }
     crate::hud::cooldown_veil(gui, st, x, y);
     if st.count != 1 || force {
-        let chars = crate::gui::plain(&st.count.to_string());
+        let chars = quantity_chars(st.count);
         let tw = rc_text::width(gui, &chars);
         gui.text(queue, &chars, x + 17.0 - tw as f32, y + 9.0, 0xffff_ffff, true, 0);
     }
 }
 
-/// Item and decorations.
-pub fn stack(gui: &mut Gui, queue: &wgpu::Queue, it: &HotbarItems<'_>, st: &ItemStack, x: i32, y: i32) {
-    item(gui, it, st, x as f32, y as f32);
+/// [`fake_item`] and decorations.
+pub fn fake_stack(gui: &mut Gui, queue: &wgpu::Queue, it: &HotbarItems<'_>, st: &ItemStack, x: i32, y: i32) {
+    fake_item(gui, it, st, x as f32, y as f32);
     decorations(gui, queue, it, st, x as f32, y as f32, false);
 }
 
@@ -354,6 +433,19 @@ pub fn draw_front(
     }
 }
 
+/// Title and "Inventory" of the special container on screen, styled once.
+#[derive(Default)]
+struct KeptTitles {
+    /// Title the kept characters were styled from.
+    source: Option<rc_text::Component>,
+    title: Kept<Vec<StyledChar>>,
+    inventory: Kept<Vec<StyledChar>>,
+}
+
+thread_local! {
+    static TITLES: RefCell<KeptTitles> = RefCell::default();
+}
+
 /// Title and "Inventory" of a special container (common color, no shadow).
 pub fn titles(
     cx: &mut Ctx<'_, '_>,
@@ -362,17 +454,23 @@ pub fn titles(
     label_at: Option<(i32, i32)>,
 ) {
     let (gx, gy) = (cx.gx, cx.gy);
-    if let Some((x, y)) = title_at {
-        let t = c.title.clone().unwrap_or_else(|| rc_text::Component::text(""));
-        let t = chars(cx.gui, &t);
-        // x < 0: centered on −x.
-        let x = if x < 0 { -x - rc_text::width(cx.gui, &t) / 2 } else { x };
-        cx.gui.text(cx.queue, &t, (gx + x) as f32, (gy + y) as f32, TITLE_COLOR, false, 0);
-    }
-    if let Some((x, y)) = label_at {
-        let l = tr(cx.gui, "container.inventory");
-        cx.gui.text(cx.queue, &l, (gx + x) as f32, (gy + y) as f32, TITLE_COLOR, false, 0);
-    }
+    TITLES.with_borrow_mut(|kept| {
+        if let Some((x, y)) = title_at {
+            if kept.source != c.title {
+                kept.source.clone_from(&c.title);
+                kept.title.forget();
+            }
+            let source = kept.source.as_ref();
+            let t = kept.title.get(cx.gui, true, |gui| source.map_or_else(Vec::new, |t| chars(gui, t)));
+            // x < 0: centered on −x.
+            let x = if x < 0 { -x - rc_text::width(cx.gui, t) / 2 } else { x };
+            cx.gui.text(cx.queue, t, (gx + x) as f32, (gy + y) as f32, TITLE_COLOR, false, 0);
+        }
+        if let Some((x, y)) = label_at {
+            let l = kept.inventory.get(cx.gui, true, |gui| tr(gui, "container.inventory"));
+            cx.gui.text(cx.queue, l, (gx + x) as f32, (gy + y) as f32, TITLE_COLOR, false, 0);
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -383,6 +481,11 @@ struct GuiTest {
     step: usize,
     ticks: u32,
     release_use: u32,
+}
+
+/// Keys that activate the button that has the focus.
+pub(crate) fn activates_button(k: KeyCode) -> bool {
+    matches!(k, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space)
 }
 
 fn key_code(name: &str) -> Option<KeyCode> {
@@ -438,7 +541,7 @@ impl crate::App {
     /// Closing a screen outside a container (Esc, Done, forced closing).
     pub(crate) fn close_overlay(&mut self) {
         match self.special.overlay.take() {
-            Some(Overlay::Sign(s)) => self.sign_close(*s),
+            Some(Overlay::Sign(s)) => self.sign_close(&s),
             Some(Overlay::Book(b)) if b.is_lectern() => {
                 self.special.overlay = Some(Overlay::Book(b));
                 self.close_screen();
@@ -447,11 +550,12 @@ impl crate::App {
             Some(_) => {}
             None => return,
         }
-        self.grab(true);
+        self.mouse_to_game();
     }
 
     /// Opens a screen outside a container.
     pub(crate) fn open_overlay(&mut self, o: Overlay) {
+        self.leave_screen();
         self.special.overlay = Some(o);
         self.keys.clear();
         self.grab(false);
@@ -469,15 +573,10 @@ impl crate::App {
         let Some(m) = self.gui_mouse() else { return false };
         match event {
             WindowEvent::MouseInput { state, button, .. } => {
-                let b = match button {
-                    MouseButton::Left => 0,
-                    MouseButton::Right => 1,
-                    _ => return false,
-                };
                 if *state == ElementState::Pressed {
-                    self.special_press(s, m, b)
+                    crate::keys::mouse_index(*button).is_some_and(|b| self.special_press(s, m, b))
                 } else {
-                    self.special_release(s, m, b)
+                    self.special_release(s)
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -517,11 +616,11 @@ impl crate::App {
         }
     }
 
-    fn special_release(&mut self, s: Sp, m: (f32, f32), b: u8) -> bool {
+    fn special_release(&mut self, s: Sp) -> bool {
         match s {
-            Sp::Merchant => self.trade_release(m, b),
+            Sp::Merchant => self.trade_release(),
             Sp::Mount(_) => false,
-            _ => self.work_release(s, m, b),
+            _ => self.work_release(),
         }
     }
 
@@ -544,6 +643,8 @@ impl crate::App {
     fn special_key(&mut self, s: Sp, k: KeyCode, text: Option<&str>) -> bool {
         match s {
             Sp::Anvil => self.anvil_key(k, text),
+            Sp::Merchant if activates_button(k) => self.trade_button(),
+            Sp::Beacon if activates_button(k) => self.beacon_button(),
             _ => false,
         }
     }
@@ -554,14 +655,18 @@ impl crate::App {
             WindowEvent::CloseRequested | WindowEvent::Resized(_) | WindowEvent::ModifiersChanged(_) => false,
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Some((position.x, position.y));
+                if let Some(m) = self.gui_mouse() {
+                    self.overlay_drag(Some(m));
+                }
                 true
             }
+            // The rest of the application sees the release too.
+            WindowEvent::MouseInput { state: ElementState::Released, .. } => {
+                self.overlay_drag(None);
+                false
+            }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
-                let b = match button {
-                    MouseButton::Left => 0,
-                    MouseButton::Right => 1,
-                    _ => return true,
-                };
+                let Some(b) = crate::keys::mouse_index(*button) else { return true };
                 if let Some(m) = self.gui_mouse() {
                     self.overlay_press(m, b);
                 }
@@ -599,6 +704,22 @@ impl crate::App {
         }
     }
 
+    /// Mouse moved to `m` or button let go (`None`): selections that follow the mouse.
+    fn overlay_drag(&mut self, m: Option<(f32, f32)>) {
+        let mods = self.mods;
+        let actions = match (&mut self.special.overlay, &self.renderer, m) {
+            (Some(Overlay::Book(b)), Some(r), Some(m)) => return b.motion(&r.gui, m, mods.shift_key()),
+            (Some(Overlay::Book(b)), _, None) => return b.release(),
+            (Some(Overlay::Op(op)), Some(r), Some(m)) => {
+                op.drag_info(&r.gui, m);
+                op.motion(m, mods)
+            }
+            (Some(Overlay::Op(op)), _, None) => op.release(mods),
+            _ => return,
+        };
+        self.op_action(actions);
+    }
+
     fn overlay_press(&mut self, m: (f32, f32), b: u8) {
         let Some(o) = self.special.overlay.take() else { return };
         let Some(gui) = self.renderer.as_ref().map(|r| &r.gui) else {
@@ -615,6 +736,7 @@ impl crate::App {
                 let done = sg.press(gui, m, b);
                 self.special.overlay = Some(Overlay::Sign(sg));
                 if done {
+                    self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
                     self.close_overlay();
                 }
             }
@@ -637,12 +759,16 @@ impl crate::App {
             }
             Overlay::Sign(mut sg) => {
                 let gui = self.renderer.as_ref().map(|r| &r.gui);
+                let pressed = sg.key_presses_done(k);
                 let done = sg.key(gui, k, mods, text);
                 let edited = sg.take_edit();
                 let (pos, front, lines) = (sg.pos, sg.front, sg.lines());
                 self.special.overlay = Some(Overlay::Sign(sg));
                 if edited {
                     self.sign_live(pos, front, &lines);
+                }
+                if pressed {
+                    self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
                 }
                 if done {
                     self.close_overlay();
@@ -664,7 +790,7 @@ impl crate::App {
             && matches!(self.inventory.container.as_ref().map(|c| c.kind), Some(Kind::Special(Sp::Lectern)));
         if !lectern && matches!(&self.special.overlay, Some(Overlay::Book(b)) if b.is_lectern()) {
             self.special.overlay = None;
-            self.grab(true);
+            self.mouse_to_game();
         }
         if let Some(c) = &self.inventory.container
             && let Kind::Special(s) = c.kind
@@ -675,7 +801,10 @@ impl crate::App {
                 _ => self.work_tick(s),
             }
         }
-        if let Some(Overlay::Sign(_)) = &self.special.overlay {
+        // Under a dialog the editor is not the screen shown: checked again when it is back.
+        if let Some(Overlay::Sign(_)) = &self.special.overlay
+            && self.exact.dialog.is_none()
+        {
             self.sign_tick();
         }
         if let Some(Overlay::Op(_)) = &self.special.overlay {
@@ -714,8 +843,8 @@ impl crate::App {
         match verb {
             "use" => match self.pick() {
                 crate::pick::Hit::Entity { id, at } => {
-                    let Some(e) = self.entities.map.get(&id) else { return };
-                    let rel = [at[0] - e.pos[0], at[1] - e.pos[1], at[2] - e.pos[2]];
+                    let Some((e, feet)) = self.entities.aimed(id) else { return };
+                    let rel = [at[0] - feet[0], at[1] - feet[1], at[2] - feet[2]];
                     let kind = e.kind.clone();
                     let _ = self.session.link.send_interact(id, 0, rel, false);
                     if kind == "command_block_minecart" {
@@ -811,11 +940,12 @@ impl crate::App {
         if let Some(Kind::Special(s)) = self.inventory.container.as_ref().map(|c| c.kind)
             && self.special_press(s, m, b)
         {
-            self.special_release(s, m, b);
+            self.special_release(s);
             return;
         }
         let Some(r) = &self.renderer else { return };
         let creative = self.env.game_mode == 1;
+        let b = crate::screens::ScreenButton { index: b, picks: b == 2, swaps: &[] };
         let mut clicks = self.screens.press(&r.gui, &self.inventory, b, m, shift, creative);
         clicks.extend(self.screens.release(&r.gui, &self.inventory, b, m, shift));
         self.screen_clicks(clicks);
@@ -894,5 +1024,162 @@ mod ui_light_tests {
         };
         let lw = [world(Vec3::new(0.2, 1.0, -0.7)), world(Vec3::new(-0.2, 1.0, 0.7))];
         assert!((diffuse(lw, front) - 0.739).abs() < 1e-3);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gui::tests_opt;
+    use crate::tooltips::test_fixture::TooltipWorld;
+
+    fn stand_request() -> ModelReq {
+        ModelReq::Stand { rect: [0.0; 4], equipment: Vec::new() }
+    }
+
+    /// The queue gets its storage back once the requests are handled: the frames that follow push
+    /// into the same memory. A request made meanwhile is not lost.
+    #[test]
+    fn handled_requests_give_their_storage_back() {
+        let queue = Mutex::new(Vec::new());
+        assert!(take_requests(&queue).is_none());
+        let mut storage = None;
+        for frame in 0..5 {
+            for _ in 0..3 {
+                queue.lock().unwrap().push(stand_request());
+            }
+            let mut taken = take_requests(&queue).expect("requests of the frame");
+            assert_eq!(taken.drain(..).count(), 3, "frame {frame}");
+            assert_eq!(*storage.get_or_insert(taken.as_ptr()), taken.as_ptr(), "storage redone at frame {frame}");
+            give_storage_back(&queue, taken);
+            assert!(take_requests(&queue).is_none(), "frame {frame}: a request handled twice");
+        }
+        queue.lock().unwrap().push(stand_request());
+        let handled = take_requests(&queue).expect("one request");
+        queue.lock().unwrap().push(stand_request());
+        give_storage_back(&queue, handled);
+        assert_eq!(take_requests(&queue).map(|r| r.len()), Some(1), "request made while the others were handled");
+    }
+
+    /// The mannequin stays the same entity from one frame to the next, wears what is asked and
+    /// nothing else, never enters the entity table, and is made again when the types change.
+    #[test]
+    fn mannequin_is_kept_and_only_changes_clothes() {
+        let names = |n: &[&str]| n.iter().map(|n| format!("minecraft:{n}")).collect::<Vec<_>>();
+        let mut all = Entities { type_names: names(&["pig", "armor_stand"]), ..Default::default() };
+        let stack = |item| ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() };
+        let worn = |e: &Entity| e.equipment.each_ref().map(|s| s.as_ref().map_or(-1, |s| s.item));
+        let mut kept = None;
+        let first = mannequin(&mut kept, &mut all, vec![(5, stack(40))]).expect("mannequin");
+        assert_eq!((first.kind.as_str(), first.kind_id, first.id), ("armor_stand", 1, STAND_ID));
+        assert_eq!(first.meta_byte(15), 12, "arms, no base");
+        assert_eq!([first.body, first.body_o, first.head, first.head_o, first.yaw, first.yaw_o], [210.0; 6]);
+        assert_eq!(worn(first), [-1, -1, -1, -1, -1, 40, -1, -1]);
+        // The stamp moves on every write of the data, even of the same value.
+        let stamp = first.meta.stamp();
+        let second = mannequin(&mut kept, &mut all, vec![(1, stack(41)), (99, stack(42))]).expect("mannequin");
+        assert_eq!(second.meta.stamp(), stamp, "mannequin made again");
+        assert_eq!(worn(second), [-1, 41, -1, -1, -1, -1, -1, -1], "the previous clothes are gone");
+        assert_eq!(worn(mannequin(&mut kept, &mut all, Vec::new()).expect("mannequin")), [-1; 8]);
+        all.type_names = names(&["armor_stand", "pig"]);
+        let other = mannequin(&mut kept, &mut all, Vec::new()).expect("mannequin");
+        assert_eq!((other.kind.as_str(), other.kind_id), ("armor_stand", 0), "types changed");
+        assert_ne!(other.meta.stamp(), stamp);
+        assert!(all.map.is_empty(), "the mannequin is not an entity of the world");
+    }
+
+    /// Every quantity reads as before; those a stack can hold are not written again.
+    #[test]
+    fn quantities_a_stack_can_hold_are_written_once() {
+        for count in (-3..200).chain([i32::MIN, i32::MAX]) {
+            let chars = quantity_chars(count);
+            assert_eq!(*chars, *crate::gui::plain(&count.to_string()), "quantity {count}");
+            assert_eq!(matches!(chars, Cow::Borrowed(_)), (0..100).contains(&count), "quantity {count}");
+        }
+    }
+
+    /// Titles and stacks of a special container drawn from what the previous frames kept, against
+    /// the same frames drawn with nothing kept: layers equal to the byte, over title, item, count
+    /// and language changes. Each frame is drawn twice: the second one styles no title again and
+    /// evaluates the items in the same storage. Without an installed game or a GPU: skipped
+    /// (`RUSTCRAFT_OPT_REQUIRE=1`: failure).
+    #[test]
+    fn kept_titles_and_item_buffers_draw_like_fresh_ones() {
+        use rc_text::Component;
+        let Some(e) = tests_opt::env() else { return };
+        let world = TooltipWorld::new();
+        let mut inventory = PlayerInventory::default();
+        inventory.open(1, Kind::Special(Sp::Anvil), None);
+        let mut guis = [false, true].map(|_| {
+            let ids = world.data.items.iter().map(|i| i.model.as_str());
+            let models = rc_assets::item::ItemModels::load(&e.assets, ids);
+            tests_opt::gui_with_item_models(&e, tests_opt::ALL, Some(models))
+        });
+        let base = e.assets.read("assets/minecraft/lang/en_us.json").unwrap_or_default();
+        let french = r#"{"container.inventory": "Inventaire", "container.repair": "Réparer et nommer"}"#;
+        let repair = || Some(Component::translate("container.repair", vec![]));
+        // Title, title place (below zero: centred), item, count, French.
+        let frames: [(Option<Component>, i32, &str, i32, bool); 7] = [
+            (repair(), 60, "stone", 64, false),
+            (repair(), 60, "diamond_sword", 1, false),
+            (repair(), -88, "diamond_sword", 1, false),
+            (Some(Component::text("Forge")), -88, "leather_chestplate", 2, false),
+            (None, 60, "air", 1, false),
+            (repair(), 60, "stone", 120, false),
+            (repair(), 60, "stone", 7, true),
+        ];
+        let mut seen = hashbrown::HashSet::new();
+        for (n, (title, title_x, item_name, count, in_french)) in frames.into_iter().enumerate() {
+            inventory.container.as_mut().expect("anvil open").title = title;
+            let mut st = world.stack(&format!("minecraft:{item_name}"), vec![]);
+            st.count = count;
+            if in_french {
+                for gui in &mut guis {
+                    gui.lang = std::sync::Arc::new(rc_text::Lang::load(&base, Some(french.as_bytes()), None));
+                }
+            }
+            let it = HotbarItems { inv: &inventory, ..world.items() };
+            let draw = |gui: &mut Gui| {
+                gui.begin(1600, 900);
+                let c = inventory.container.as_ref().expect("anvil open");
+                let mut cx = Ctx {
+                    gui,
+                    queue: &e.queue,
+                    inv: &inventory,
+                    it: &it,
+                    gx: 100,
+                    gy: 50,
+                    mouse: None,
+                    enchantments: &[],
+                };
+                titles(&mut cx, c, Some((title_x, 6)), Some((8, 72)));
+                fake_stack(cx.gui, &e.queue, &it, &st, 120, 80);
+            };
+            for repeat in 0..2 {
+                draw(&mut guis[1]);
+                let from_kept = tests_opt::layer_bytes(&guis[1]);
+                // The reference starts with nothing kept, then what was kept is put back.
+                let kept = (TITLES.take(), ITEM_BUFFERS.take());
+                draw(&mut guis[0]);
+                TITLES.set(kept.0);
+                ITEM_BUFFERS.set(kept.1);
+                assert!(tests_opt::layer_bytes(&guis[0]) == from_kept, "frame {n}.{repeat}: layers differ");
+                seen.insert(from_kept);
+            }
+            let storage = || {
+                let (layers, key) = ITEM_BUFFERS.take();
+                let at = (layers.as_ptr(), key.as_ptr());
+                ITEM_BUFFERS.set((layers, key));
+                at
+            };
+            let before = storage();
+            draw(&mut guis[1]);
+            assert_eq!(storage(), before, "frame {n}: item evaluated in new storage");
+            TITLES.with_borrow_mut(|kept| {
+                kept.title.get(&guis[1], true, |_| panic!("frame {n}: title styled again"));
+                kept.inventory.get(&guis[1], true, |_| panic!("frame {n}: label styled again"));
+            });
+        }
+        assert_eq!(seen.len(), 7, "every frame shows something else");
     }
 }

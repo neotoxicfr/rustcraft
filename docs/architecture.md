@@ -21,6 +21,7 @@ crates/
   rc-proto-v777 26.3 packets: decoding/encoding, translation to rc-proto::Event
   rc-data       loading of the extracted facts (block states, shapes, properties, registries)
   rc-assets     jar reading + asset index + stacked resource packs, neutral fallbacks
+  rc-pack-shaders  shaders and screen effects replaced by packs: what changes, whether the game accepts it, modules for our cards, atlases like the game's; no graphics card
   rc-world      chunk storage, palettes, synchronized registries, tags
   rc-light      lighting engine (sky + blocks), incremental updates
   rc-mesh       block model baking, section meshing

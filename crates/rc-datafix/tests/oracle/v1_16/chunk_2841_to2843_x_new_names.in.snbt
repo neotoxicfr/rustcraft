@@ -1,0 +1,3 @@
+{DataVersion: 2841, xPos: 9, zPos: 9, block_ticks: "root", Level: {xPos: 1, zPos: 0, Level: {inner: 1b}, entities: [{id: "cow"}], block_entities: [1],
+  TileTicks: [{i: "stone", x: 5, z: 3}, {i: "stone", x: "x"}, {i: "stone", x: 40, z: -1}, {i: "stone", x: -1, z: 0}], fluid_ticks: [I; 1, 2], block_ticks: 7,
+  sections: [{biomes: {palette: ["deep_warm_ocean"]}}], Structures: {Starts: 5, starts: {a: 1}}}}

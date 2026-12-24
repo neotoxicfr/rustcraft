@@ -36,7 +36,8 @@ fn close(got: f64, want: f64, what: &str) {
 
 /// A shulker on the floor opening completely sweeps one block upward and moves what it finds
 /// there with its collisions: a zombie under a ceiling rises only to it (0.05), an item rises the
-/// whole block; a vex (no physics) stays in place. Before: only mobs, placed through the ceiling.
+/// whole block, and so does a vex, which only goes through blocks during its own tick. Before: only
+/// mobs, placed through the ceiling.
 /// An orb resting on the shulker counts it as a collision (its test is made for no entity and the
 /// search grows its box by 1e-7, so a contact counts, where the item's test shrinks its box first):
 /// it is sent toward the closest free side, north first, and leaves the lid (it rode it up
@@ -62,7 +63,7 @@ fn opening_shulker_pushes_entities_with_collisions() {
     let orb = &p.s.life.orbs[0];
     assert!(orb.pos[2] < 0.0 && orb.vel[2] < 0.0, "orb pushed north off the shulker: {:?}, {:?}", orb.pos, orb.vel);
     assert!(orb.pos[1] < -58.5, "orb left before the lid lifted it: {:?}", orb.pos);
-    close(mobs(&p, Kind::Vex)[0].pos()[1], -59.0, "vex");
+    close(mobs(&p, Kind::Vex)[0].pos()[1], -58.0, "vex");
     finish(p, dir);
 }
 
@@ -79,6 +80,7 @@ fn data_shows(events: &[Event], index: u8, want: &Meta) -> bool {
 #[test]
 fn primed_tnt_keeps_power_and_block_through_a_save() {
     let (mut p, dir) = open("tntnbt");
+    p.s.sent.extend((0..=5).map(|x| (x, 0)));
     p.take_events();
     cmd(&mut p, "summon minecraft:tnt 30.5 -60 0.5 {fuse:5,explosion_power:0.0f,block_state:{Name:\"minecraft:stone\"}}");
     let stone = p.s.default_state("minecraft:stone");
@@ -259,6 +261,46 @@ fn sulfur_cube_explosion_contact_and_priming() {
     finish(p, dir);
 }
 
+/// A primed sulfur cube is invulnerable for good, saved with the world like any invulnerable mob:
+/// read back it still refuses a hit, a hit that its block absorbs still throws it, and the spear
+/// still reaches it. A saved fuse alone protects nothing. Priming is announced (`prime_fuse`).
+/// Before: the reloaded cube could be killed before its explosion.
+#[test]
+fn a_primed_sulfur_cube_stays_invulnerable_once_reloaded() {
+    const BODY: usize = 6; // body slot of the equipment
+    let (mut p, dir) = open("sulfur-reload");
+    cmd(&mut p, "summon minecraft:sulfur_cube 40.5 -60 0.5 {PersistenceRequired:1b}");
+    let (i, mut m) = take(&mut p, Kind::SulfurCube, 40.5);
+    m.equipment[BODY] = stack("minecraft:tnt", 1);
+    put(&mut p, i, m);
+    game_ticks(&mut p, 1);
+    let (_, mut m) = take(&mut p, Kind::SulfurCube, 40.5);
+    p.s.mobs.rec.vib.log.clear();
+    assert!(!p.s.mob_hurt(&mut m, "minecraft:on_fire", 1.0, None, None), "primed, not hurt");
+    assert!(m.is_primed(), "not primed by the fire");
+    assert!(p.s.mobs.rec.vib.log.iter().any(|e| e.0 == "minecraft:prime_fuse"), "priming not announced");
+    let saved = m.save();
+    let reloaded = |p: &mut Probe, saved: &rc_proto::nbt::Nbt| {
+        let mut m = p.s.new_mob(Kind::SulfurCube, [40.5, -60.0, 0.5], 0.0);
+        m.load(saved);
+        m
+    };
+    let mut back = reloaded(&mut p, &saved);
+    assert!(back.is_primed(), "fuse not saved");
+    let health = back.health;
+    assert!(!p.s.mob_hurt(&mut back, "minecraft:magic", 4.0, None, None), "hurt once reloaded");
+    assert_eq!(back.health, health);
+    let before = back.vel;
+    assert!(p.s.mob_hurt(&mut back, "minecraft:mob_attack", 4.0, None, Some([39.5, -60.0, 0.5])), "hit refused");
+    assert!(back.vel != before && back.health == health, "thrown, not hurt");
+    assert!(p.s.spear_can_hit_mob(&back), "out of reach of the spear");
+    let mut unprotected = saved;
+    crate::nbtio::set(&mut unprotected, "Invulnerable", rc_proto::nbt::Nbt::Byte(0));
+    let mut m = reloaded(&mut p, &unprotected);
+    assert!(p.s.mob_hurt(&mut m, "minecraft:magic", 4.0, None, None), "protected by its fuse alone");
+    finish(p, dir);
+}
+
 /// The creaking's landed hit plays its attack sound. Before: silent.
 #[test]
 fn creaking_hit_plays_its_attack_sound() {
@@ -291,7 +333,7 @@ fn dangerous_blocks_per_species_and_copper_bars_sight() {
     assert!(d(Kind::Breeze, 80), "lava cauldron safe for the breeze");
     assert!(!d(Kind::Strider, 81) && d(Kind::Zombie, 81), "fire");
     assert!(!d(Kind::Fox, 82) && d(Kind::Zombie, 82), "berry bush");
-    assert!(p.s.visual_boxes([83, -60, 0]).is_empty(), "copper bars block the gaze");
+    assert!(p.s.visual_boxes([83, -60, 0]).next().is_none(), "copper bars block the gaze");
     // A pack that puts the cactus in `default_immune_to`: safe for a species without its own
     // tag (zombie), still dangerous for the fox (its own tag).
     cmd(&mut p, "setblock 84 -60 0 minecraft:cactus");
@@ -616,7 +658,7 @@ fn bench_g4f08_shulker_push_scan() {
         p.s.summon_orb([f64::from(i) + 20.5, -60.0, 60.5], None);
     }
     let sh = p.s.new_mob(Kind::Shulker, [200.5, -60.0, 0.5], 0.0);
-    let area = crate::mobs::end::shulker::progress_delta_box(1, 0.1, 0.2, sh.pos());
+    let area = crate::mobs::end::shulker::progress_delta_box(1.0, 1, 0.1, 0.2, sh.pos());
     for _ in 0..2 {
         let t0 = std::time::Instant::now();
         let mut n = 0;
@@ -626,7 +668,7 @@ fn bench_g4f08_shulker_push_scan() {
         let old = t0.elapsed().as_secs_f64() * 1.0e3;
         let t0 = std::time::Instant::now();
         for _ in 0..1000 {
-            p.s.shulker_shove(&sh, &area, [0.0, 0.05, 0.0]);
+            p.s.shulker_shove(Some(&sh), &area, [0.0, 0.05, 0.0]);
         }
         let new = t0.elapsed().as_secs_f64() * 1.0e3;
         eprintln!("shulker push scan: former {old:.2} us, new {new:.2} us per push ({n} touched)");

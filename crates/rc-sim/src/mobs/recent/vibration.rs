@@ -23,8 +23,8 @@ pub enum Src {
     Living(Ent),
     /// Projectile, with its shooter.
     Projectile(Option<Ent>),
-    /// Ground item (dampens if it is wool), with its owner.
-    Item { owner: Option<Ent>, dampens: bool },
+    /// Ground item (dampens if it is wool), with the profile of the player who threw it.
+    Item { player: Option<u128>, dampens: bool },
     /// Other entity (falling block, TNT…).
     Other,
 }
@@ -54,15 +54,32 @@ pub struct VibInfo {
     pub src: Option<Src>,
     pub src_uuid: Option<u128>,
     pub owner_uuid: Option<u128>,
+    /// Profile of the player behind the source when it was heard (not saved: the source or the
+    /// projectile's owner tell it when read back). `src` says "the player" for whoever was
+    /// installed then.
+    pub player: Option<u128>,
 }
 
-/// Data of a vibration system.
+impl VibInfo {
+    /// Its player is no longer in this world: nobody is behind it any more. The game keeps that
+    /// player's object, even gone; here it names no one.
+    fn forget_its_player(&mut self) {
+        match self.src {
+            Some(Src::Living(Ent::Player)) => (self.src, self.src_uuid) = (None, None),
+            Some(Src::Projectile(Some(Ent::Player))) => (self.src, self.owner_uuid) = (Some(Src::Projectile(None)), None),
+            Some(Src::Item { dampens, .. }) => self.src = Some(Src::Item { player: None, dampens }),
+            _ => {}
+        }
+    }
+}
+
+/// Data of a vibration system. Every mob has one: what is heard, by few of them, is boxed.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VibData {
-    pub current: Option<VibInfo>,
+    pub current: Option<Box<VibInfo>>,
     pub travel: i32,
     /// Selected candidate and tick of its arrival.
-    pub selector: Option<(VibInfo, i64)>,
+    pub selector: Option<(Box<VibInfo>, i64)>,
     pub reload_particle: bool,
 }
 
@@ -202,7 +219,7 @@ impl VibData {
             }
         };
         if replace {
-            self.selector = Some((v, tick));
+            self.selector = Some((Box::new(v), tick));
         }
     }
 
@@ -210,7 +227,7 @@ impl VibData {
 
     pub fn load(n: Option<&Nbt>) -> VibData {
         let Some(n) = n else { return VibData::default() };
-        let info = |e: &Nbt| -> Option<VibInfo> {
+        let info = |e: &Nbt| -> Option<Box<VibInfo>> {
             let event = e.get("game_event").and_then(Nbt::as_str)?.to_owned();
             let distance = match e.get("distance") {
                 Some(Nbt::Float(f)) => *f,
@@ -229,14 +246,15 @@ impl VibData {
                 }
                 _ => None,
             };
-            Some(VibInfo {
+            Some(Box::new(VibInfo {
                 event,
                 distance,
                 pos,
                 src: None,
                 src_uuid: uuid("source"),
                 owner_uuid: uuid("projectile_owner"),
-            })
+                player: None,
+            }))
         };
         let current = n.get("event").and_then(info);
         let selector = n.get("selector").and_then(|s| {
@@ -285,27 +303,22 @@ impl Server {
     /// Event in a `#minecraft:…` tag (references resolved).
     pub(crate) fn game_event_tag(&mut self, tag: &str, event: &str) -> bool {
         if !self.mobs.rec.vib.tags.contains_key(tag) {
-            let list = self.resolve_event_tag(tag, 0);
+            let list = self.resolve_event_tag(tag);
             self.mobs.rec.vib.tags.insert(tag.to_owned(), list);
         }
         self.mobs.rec.vib.tags.get(tag).is_some_and(|l| l.iter().any(|e| e == event))
     }
 
-    fn resolve_event_tag(&self, tag: &str, depth: u32) -> Vec<String> {
-        let id = tag.trim_start_matches('#').trim_start_matches("minecraft:");
-        let Some(v) = self.life.pack.get("tags/game_event", id) else { return Vec::new() };
-        let mut out = Vec::new();
-        for e in v["values"].as_array().into_iter().flatten() {
-            let Some(s) = e.as_str().or_else(|| e["id"].as_str()) else { continue };
-            if let Some(sub) = s.strip_prefix('#') {
-                if depth < 8 {
-                    out.extend(self.resolve_event_tag(sub, depth + 1));
-                }
-            } else {
-                out.push(s.to_owned());
-            }
-        }
-        out
+    /// Members of a game event tag as the registry's tags hold them, resolved like the game's
+    /// tag loader (`packs::resolve_tags`: ids without a namespace in `minecraft`, nested tags,
+    /// optional members, the whole tag refused when a required member is missing).
+    fn resolve_event_tag(&self, tag: &str) -> Vec<String> {
+        let name = tag.trim_start_matches('#');
+        let name = if name.contains(':') { name.to_owned() } else { format!("minecraft:{name}") };
+        let Some(events) = self.data.registry("minecraft:game_event") else { return Vec::new() };
+        let tags = self.regs.tags.iter().find(|(r, _)| r == "minecraft:game_event");
+        let Some((_, ids)) = tags.and_then(|(_, t)| t.iter().find(|(n, _)| *n == name)) else { return Vec::new() };
+        ids.iter().filter_map(|&i| usize::try_from(i).ok().and_then(|i| events.entries.get(i)).cloned()).collect()
     }
 
     // ---------- Registry ----------
@@ -457,11 +470,16 @@ impl Server {
             return false;
         }
         let d = ((0..3).map(|i| (origin[i] - dest[i]).powi(2)).sum::<f64>()).sqrt() as f32;
-        let (src_uuid, owner_uuid) = self.vib_uuids(src);
-        let info = VibInfo { event: event.to_owned(), distance: d, pos: origin, src, src_uuid, owner_uuid };
+        let info = self.vib_info(event, d, origin, src);
         let t = self.time;
         data.add_candidate(info, t);
         true
+    }
+
+    fn vib_info(&self, event: &str, distance: f32, pos: [f64; 3], src: Option<Src>) -> VibInfo {
+        let (src_uuid, owner_uuid) = self.vib_uuids(src);
+        let player = super::shrieker::player_of(self, src);
+        VibInfo { event: event.to_owned(), distance, pos, src, src_uuid, owner_uuid, player }
     }
 
     fn vib_uuids(&self, src: Option<Src>) -> (Option<u128>, Option<u128>) {
@@ -598,14 +616,35 @@ impl Server {
         let dest = [m.pos()[0], eye, m.pos()[2]];
         let target = VibDest::Entity { id: m.id, y_offset: (eye - m.pos()[1]) as f32 };
         let (_, received) = self.vib_tick(&mut data, dest, false, target);
-        if let Some((info, owner)) = received {
+        if let Some(mut info) = received {
             if m.kind == Kind::Allay {
                 super::super::brainy::allay::on_receive_vibration(self, m, &info);
             } else {
+                // Heard with its author installed, who becomes the player the warden deals with
+                // if it makes it angrier than the one before.
+                let before = self.installed_seat();
+                let seat = self.seat_behind(&mut info).unwrap_or(before);
+                self.install_player_for_mob(m, seat);
+                let owner = self.vib_owner(&info);
                 super::warden::on_receive_vibration(self, m, info, owner, &data);
+                self.install_player_for_mob(m, before);
+                super::warden::turn_to_angriest_player(self, m);
             }
         }
         m.rec.vib = data;
+    }
+
+    /// Seat of the player behind `info`, `None` when there is none in this world (`info` then
+    /// names nobody).
+    fn seat_behind(&self, info: &mut VibInfo) -> Option<Option<usize>> {
+        // A closed world has one player.
+        self.lan.as_ref()?;
+        let player = info.player.or(info.src_uuid).or(info.owner_uuid)?;
+        let seat = self.seat_of_profile_here(player);
+        if seat.is_none() {
+            info.forget_its_player();
+        }
+        seat
     }
 
     /// Tick of the vibrations of a block (shrieker, sensor); its neighbors must tick. The
@@ -615,12 +654,14 @@ impl Server {
         let dest = [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
         let (changed, received) = self.vib_tick(&mut data, dest, true, VibDest::Block(p));
         self.mobs.rec.vib.blocks.insert(p, data);
-        if let Some((info, owner)) = received {
-            match block_ear(self.bname(p)) {
-                Some(BlockEar::Shrieker) => super::shrieker::receive(self, p, &info, owner),
-                Some(_) => crate::blocks::sculk_sensor::receive(self, p, &info, dest),
+        if let Some(mut info) = received {
+            // Received with its author installed: it is the one the shrieker warns.
+            let seat = self.seat_behind(&mut info).unwrap_or_else(|| self.installed_seat());
+            self.with_player_here(seat, |sv| match block_ear(sv.bname(p)) {
+                Some(BlockEar::Shrieker) => super::shrieker::receive(sv, p, &info, sv.vib_owner(&info)),
+                Some(_) => crate::blocks::sculk_sensor::receive(sv, p, &info, dest),
                 None => {}
-            }
+            });
         }
         if changed {
             self.vib_block_store(p);
@@ -632,19 +673,17 @@ impl Server {
     pub(crate) fn vib_force_schedule(&mut self, p: [i32; 3], event: &str, origin: [f64; 3], src: Option<Src>) {
         let dest = [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
         let d = ((0..3).map(|i| (origin[i] - dest[i]).powi(2)).sum::<f64>()).sqrt() as f32;
-        let (src_uuid, owner_uuid) = self.vib_uuids(src);
-        let info = VibInfo { event: event.to_owned(), distance: d, pos: origin, src, src_uuid, owner_uuid };
+        let info = self.vib_info(event, d, origin, src);
         let t = self.time;
         self.mobs.rec.vib.blocks.entry(p).or_default().add_candidate(info, t);
     }
 
-    /// Vibration particle toward `target`, starting from `at`, `ticks` of travel; true if a
-    /// player within 32 blocks (center of their block) received it.
+    /// Vibration particle toward `target`, starting from `at`, `ticks` of travel, sent to each
+    /// player of this world (host or LAN guest) whose block centre is within 32 blocks of `at`;
+    /// true if one received it.
     fn vib_particle(&self, at: [f64; 3], target: VibDest, ticks: i32) -> bool {
-        let feet = self.pos.map(|v| v.floor() + 0.5);
-        let d2: f64 = (0..3).map(|i| (feet[i] - at[i]).powi(2)).sum();
-        // Comparison false for a NaN position (zero initial travel): nothing is sent.
-        if d2.partial_cmp(&(32.0 * 32.0)) != Some(std::cmp::Ordering::Less) {
+        let to = self.players_near_particles(at, false);
+        if to.is_empty() {
             return false;
         }
         let Some(kind) = self
@@ -659,7 +698,7 @@ impl Server {
                 kind: kind as i32,
                 color: 0,
                 state: 0,
-                item: -1,
+                item: None,
                 scale: 1.0,
                 color2: 0,
                 vib: Some((target, ticks)),
@@ -673,7 +712,9 @@ impl Server {
             count: 1,
             mode: 0,
         };
-        let _ = self.send(rc_client::Event::Particles(Box::new(p)));
+        self.to_audience(to, || {
+            let _ = self.send(rc_client::Event::Particles(Box::new(p)));
+        });
         true
     }
 
@@ -684,20 +725,20 @@ impl Server {
         dest: [f64; 3],
         adjacent: bool,
         target: VibDest,
-    ) -> (bool, Option<(VibInfo, Option<Ent>)>) {
+    ) -> (bool, Option<VibInfo>) {
         let now = self.time;
         let mut changed = false;
+        // Borrowed, then moved out once received: a vibration on its way allocates nothing per tick.
         if data.current.is_none()
-            && let Some((info, t)) = data.selector.clone()
-            && t < now
+            && data.selector.as_ref().is_some_and(|(_, t)| *t < now)
+            && let Some((info, _)) = data.selector.take()
         {
             data.travel = info.distance.floor() as i32;
             self.vib_particle(info.pos, target, data.travel);
             data.current = Some(info);
-            data.selector = None;
             changed = true;
         }
-        let Some(info) = data.current.clone() else { return (changed, None) };
+        let Some(info) = &data.current else { return (changed, None) };
         changed |= data.travel > 0;
         if data.reload_particle {
             // Data read back: the particle restarts from the position reached.
@@ -713,21 +754,26 @@ impl Server {
             return (changed, None);
         }
         if adjacent {
+            // The 9 chunks around are loaded and within block tick range; otherwise the vibration
+            // waits at the block and is received once they are.
             let c = block_of(dest);
             let (cx, cz) = (c[0] >> 4, c[2] >> 4);
-            let ok = (cx - 1..=cx + 1)
-                .all(|x| (cz - 1..=cz + 1).all(|z| self.chunks.get(&(x, z)).is_some_and(Option::is_some)));
+            let ticks = |c| self.chunks.get(&c).is_some_and(Option::is_some) && self.chunk_in_block_simulation(c);
+            let ok = (cx - 1..=cx + 1).all(|x| (cz - 1..=cz + 1).all(|z| ticks((x, z))));
             if !ok {
                 return (changed, None);
             }
         }
-        let owner = info.src.and_then(Src::projectile_owner).or_else(|| {
+        (true, data.current.take().map(|info| *info))
+    }
+
+    /// Shooter of the projectile behind a vibration, found again by its UUID if needed.
+    fn vib_owner(&self, info: &VibInfo) -> Option<Ent> {
+        info.src.and_then(Src::projectile_owner).or_else(|| {
             info.owner_uuid.and_then(|u| {
                 if u == self.uuid { Some(Ent::Player) } else { self.mobs.get_uuid(u).map(|m| Ent::Mob(m.id)) }
             })
-        });
-        data.current = None;
-        (true, Some((info, owner)))
+        })
     }
 
     /// Living source vibration, found again by its UUID if needed.
@@ -740,5 +786,105 @@ impl Server {
             return Some(Src::Living(Ent::Player));
         }
         self.mobs.get_uuid(u).map(|m| Src::Living(Ent::Mob(m.id)))
+    }
+}
+
+#[cfg(test)]
+mod listener_tests {
+    use crossbeam_channel::Receiver;
+    use rc_client::Event;
+    use rc_proto_v777::entity::VibDest;
+
+    use super::{VibData, VibInfo};
+    use crate::other_dimension_send_tests::{new_world, open_world};
+
+    const PACK_META: &str = r#"{"pack":{"description":"event tags","min_format":121,"max_format":121}}"#;
+
+    /// Game event tags are read like the game's tag loader: a member without a namespace is in
+    /// `minecraft`, optional members and nested tags of another namespace count, and a tag with a
+    /// missing required member is refused whole. Before: `step` stayed `step` (never matched
+    /// `minecraft:step`) and a broken tag kept its other members.
+    #[test]
+    fn event_tags_resolve_like_the_tag_loader() {
+        let (p, dir) = new_world("event-tags");
+        drop(p);
+        let pack = dir.join("datapacks").join("lt");
+        let tags = pack.join("data").join("lt").join("tags").join("game_event");
+        std::fs::create_dir_all(&tags).expect("pack folders");
+        std::fs::write(pack.join("pack.mcmeta"), PACK_META).expect("pack meta");
+        let hear = r##"{"values":["step",{"id":"swim","required":false},"#lt:more"]}"##;
+        std::fs::write(tags.join("hear.json"), hear).expect("tag hear");
+        std::fs::write(tags.join("more.json"), r#"{"values":["flap"]}"#).expect("tag more");
+        std::fs::write(tags.join("bad.json"), r#"{"values":["step","lt:no_such_event"]}"#).expect("tag bad");
+        let mut p = open_world(&dir);
+        assert!(p.s.game_event_tag("minecraft:vibrations", "minecraft:step"), "setup: the game's own tag");
+        for e in ["minecraft:step", "minecraft:swim", "minecraft:flap"] {
+            assert!(p.s.game_event_tag("lt:hear", e), "{e} missing from lt:hear");
+        }
+        assert!(!p.s.game_event_tag("lt:hear", "minecraft:eat"), "lt:hear holds an event it does not list");
+        assert!(!p.s.game_event_tag("lt:bad", "minecraft:step"), "a tag missing a required member was kept");
+    }
+
+    fn particles_sent(guest: &Receiver<Vec<u8>>, id: i32) -> usize {
+        let packet_id = |b: &[u8]| rc_proto::varint::read_varint(&mut rc_proto::Reader::new(b)).unwrap_or(-1);
+        guest.try_iter().filter(|b| packet_id(b) == id).count()
+    }
+
+    fn set_guest_pos(p: &mut crate::blocks::probe::Probe, pos: [f64; 3]) {
+        p.s.lan.as_mut().and_then(|l| l.guests.first_mut()?.ctx.as_mut()).expect("guest added").pos = pos;
+    }
+
+    /// The vibration particle goes to each player of the world whose block centre is within 32
+    /// blocks, and to them alone: a LAN guest 3 blocks away while the host stands 60 blocks off,
+    /// then the reverse. Before: only the host's distance was tested and the particle, when sent,
+    /// went to every player.
+    #[test]
+    fn the_vibration_particle_reaches_each_player_in_range() {
+        let (mut p, _dir) = new_world("vib-particle");
+        let (guest, _keep) =
+            crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [3.5, -60.0, 0.5]);
+        let id = p.s.peer.ids().level_particles;
+        let host_got = |evs: &[Event]| evs.iter().any(|e| matches!(e, Event::Particles(_)));
+        let (at, to) = ([0.5, -59.5, 0.5], VibDest::Block([0, -60, 8]));
+        p.s.pos = [60.5, -60.0, 0.5];
+        let _ = (particles_sent(&guest, id), p.take_events());
+        assert!(p.s.vib_particle(at, to, 10), "the guest in range does not count as a receiver");
+        assert_eq!(particles_sent(&guest, id), 1, "the guest in range got no particle");
+        assert!(!host_got(&p.take_events()), "the host 60 blocks away got the particle");
+        p.s.pos = [0.5, -60.0, 0.5];
+        set_guest_pos(&mut p, [60.5, -60.0, 0.5]);
+        assert!(p.s.vib_particle(at, to, 10), "the host in range does not count as a receiver");
+        assert!(host_got(&p.take_events()), "the host in range got no particle");
+        assert_eq!(particles_sent(&guest, id), 0, "the guest 60 blocks away got the particle");
+        p.s.pos = [60.5, -60.0, 0.5];
+        assert!(!p.s.vib_particle(at, to, 10), "a particle nobody is near counts as received");
+        p.s.lan_close();
+    }
+
+    /// A vibration on its way allocates nothing per tick (borrowed, moved out once received), and
+    /// is still received at the end of its travel. Before: it was copied on every tick.
+    #[test]
+    fn a_travelling_vibration_allocates_nothing() {
+        let (mut p, _dir) = new_world("vib-travel");
+        let info = VibInfo {
+            event: "minecraft:step".into(),
+            distance: 10.0,
+            pos: [0.5, -60.0, 4.5],
+            src: None,
+            src_uuid: None,
+            owner_uuid: None,
+            player: None,
+        };
+        let mut data = VibData { current: Some(Box::new(info.clone())), travel: 8, selector: None, reload_particle: false };
+        let (dest, to) = ([0.5, -59.5, 0.5], VibDest::Block([0, -60, 0]));
+        let before = crate::test_alloc::allocations();
+        let (changed, received) = p.s.vib_tick(&mut data, dest, true, to);
+        let allocated = crate::test_alloc::allocations() - before;
+        assert!(changed && received.is_none() && data.travel == 7, "travel tick: {changed} {received:?} {}", data.travel);
+        assert_eq!(allocated, 0, "a travel tick allocated");
+        data.travel = 1;
+        let (changed, received) = p.s.vib_tick(&mut data, dest, true, to);
+        assert!(changed && data.current.is_none(), "not received at the end of its travel");
+        assert_eq!(received, Some(info), "received another vibration");
     }
 }

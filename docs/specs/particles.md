@@ -64,8 +64,8 @@ forced by nature:
 33 gust_emitter_large* · 34 gust_emitter_small* · 35 sonic_boom* · 36 falling_dust · 37 firework ·
 38 fishing · 39 flame · 40 infested · 41 cherry_leaves · 42 pale_oak_leaves · 43 red_poplar_leaves ·
 44 orange_poplar_leaves · 45 yellow_poplar_leaves · 46 tinted_leaves · 47 sculk_soul ·
-48 sculk_charge · 49 sculk_charge_pop* · 50 soul_fire_flame · 51 soul · 52 flash ·
-53 happy_villager · 54 composter · 55 heart · 56 instant_effect · 57 item · 58 vibration · 59 trail ·
+48 sculk_charge* · 49 sculk_charge_pop* · 50 soul_fire_flame · 51 soul · 52 flash ·
+53 happy_villager · 54 composter · 55 heart · 56 instant_effect · 57 item · 58 vibration* · 59 trail ·
 60 pause_mob_growth · 61 reset_mob_growth · 62 item_slime · 63 item_cobweb · 64 item_snowball ·
 65 large_smoke · 66 lava · 67 mycelium · 68 note · 69 poof* · 70 portal · 71 rain · 72 smoke ·
 73 white_smoke · 74 sneeze · 75 spit* · 76 squid_ink* · 77 sweep_attack* · 78 totem_of_undying ·
@@ -238,6 +238,11 @@ is ambient (beacon).
   `geyser` packet (16,384 emitters of 16,382 water blocks) would otherwise build 2.7 × 10⁸ plumes
   per tick. Past 65,536 asked in one tick the group is all but full (≈ 16,090 of 16,384 from an
   empty one), so almost nothing more would be admitted.
+- Safety bound, not the game's, on a level event whose particle count comes from the server
+  (2013 smash attack, 1505 bone meal, 2011/2012 growth, 3006 sculk charge on each face): each of
+  its loops asks for at most 262,144 (4 × 65,536) particles, enough to fill the waiting queue even
+  at "reduced". The game loops over the whole count, so a count near 2³¹ would hold the client for
+  minutes.
 - Engine tick: each group in insertion order → tick of each particle, removal
   of the dead; then emitters; then flushing of the waiting queue.
 - World change: everything is cleared.
@@ -296,6 +301,10 @@ resetting the box loses this offset on the first movement (case of the flame, §
 - Block fragments: "particle" sprite of the state's model (blocks atlas). Item fragments:
   particle material of the item model in "ground" context, drawn at random from
   those of the model (items atlas; failing that the missing sprite of that atlas).
+- Rustcraft copies the item sprites, and the block sprites the block texture array cannot draw, into
+  the particle atlas (one sheet, at most 8192 × 8192). Assumed approximation: when a pack needs more (all
+  the items at 256 pixels), the largest of these copies are halved, without filtering; the particle
+  sprites come first and keep their size.
 
 ### 2.4 Quad, interpolation, colour, light
 
@@ -303,8 +312,9 @@ resetting the box loses this offset on the first movement (case of the flame, §
   its two axes (side = 2 × size).
 - Rendered position: `lerp(partial_tick, old, position) − camera`.
 - Orientation: camera rotation quaternion (facing the camera, on 3 axes); if roll
-  ≠ 0, additional rotation around Z of `lerp(t, old_roll, roll)`. (A "face
-  camera around Y only" mode exists, not used by the types of § 3.)
+  ≠ 0, additional rotation around Z of `lerp(t, old_roll, roll)`. In the "around Y only"
+  mode (`trial_spawner_detection`), the heading of the camera alone: upright, and the same
+  for all, wherever they are (a particle at the edge of the view does not turn towards the eyes).
 - Vertices, in order: `(+1, −1) → (u1, v1)`, `(+1, +1) → (u1, v0)`, `(−1, +1) → (u0, v0)`,
   `(−1, −1) → (u0, v1)`; corner = rotation(corner) × size + position.
 - Vertex colour = ARGB of `(alpha, r, g, b)` floats (default opaque white).
@@ -322,7 +332,8 @@ resetting the box loses this offset on the first movement (case of the flame, §
   particles atlas. Block and item fragments choose according to their sprite
   (translucent if the sprite has semi-transparent pixels); the other types fix their layer
   (§ 3).
-- Opaque: drawn in the solid pass (with the opaque entities), no blending. Translucent:
+- Opaque: drawn in the solid pass (with the opaque entities), no blending, whatever the opacity
+  of the particle: the wake of a dolphin, 0.3 to 1, hides what is behind it. Translucent:
   "after the terrain" pass (see `entities.md`, pass order), classic alpha blending;
   with improved transparency (OIT) active, OIT variant. **No sorting** by distance: insertion
   order in the queues, grouped by layer.
@@ -435,7 +446,7 @@ counted down; tick: movement that passes through, `v ×= 0.99`, neither gravity 
 - `happy_villager`, `egg_crack`: white colour; sprite `glint` (happy).
 - `composter`: white, life `3 + rn(5)`.
 - `mycelium`: grey, sprite `generic_0`.
-- `dolphin`: colour (0.3, 0.5, 1), alpha `1 − 0.7r`, life / 2.
+- `dolphin`: colour (0.3, 0.5, 1), alpha `1 − 0.7r` (not seen: no blending in O), life / 2.
 
 #### note
 base(0) ×0.01 then `vy += 0.2`; F 0.66; ceiling acceleration; collisions; T × 1.5; life 6;
@@ -532,7 +543,7 @@ Template: without velocity, F 0.91; full light; **Tr**; anim; after half the lif
 Static; life 4; grey `0.4 + 0.6r`; T `1 − p_x/2`; full light; anim `sweep_0..7`; O.
 
 #### white_smoke, dragon_breath, sculk_charge(_pop), shriek, trial detection, omens, vault, dripstone drops (noted 13/10)
-- `white_smoke`: `smoke` template (direction 0.1, max colour 0.3, life 8, G −0.1, passes through), then
+- `white_smoke`: `smoke` template (direction 0.1, max colour 0.3, life 8, G −0.1, collisions), then
   colour set to `(0.729, 0.694, 0.761)`; O; grows; anim `generic_7 → generic_0`.
 - `dragon_breath`: option = power (network float). `v = p`, then power (§ 2.2); F 0.96;
   colour `(0.718..0.875, 0, 0.824..0.976)`; T × 0.75; life `⌊20/(0.8r + 0.2)⌋`; no collision;
@@ -545,8 +556,8 @@ Static; life 4; grey `0.4 + 0.6r`; T `1 − p_x/2`; full light; anim `sweep_0..7
   the delay; α = `1 − age/life`, size `T·clamp(age/life·0.75, 0, 1)`; block light 15; **Tr**; drawn
   as two planes tilted at 60° (X rotation of −60°, then its mirror image), not facing the camera.
 - `trial_spawner_detection(_ominous)`: `smoke` template (direction `(0, 0.9, 0)`, G −0.1, F 0.96) with
-  scale 1.5, life `⌊8/rand(0.5..1)·1.5⌋`; block light 15; O; faces the camera around the
-  vertical axis only; grows.
+  scale 1.5, life `⌊8/rand(0.5..1)·1.5⌋`; block light 15; O; upright, with the heading of the
+  camera (§ 2.4); grows.
 - `trial_omen`, `raid_omen`: "spell" template without colour (white), **Tr**.
 - `ominous_spawning`: like `enchant` without the fall (`pos = start + p·(1 − age/life)`), T `0.1·(0.2..0.7)·(3..5)`,
   life `25 + rn(5)`, colour from `0x45aefe` to white, block light 15; O.
@@ -676,8 +687,10 @@ Implementation: `projectile_sim.rs`, `entity_motion.rs`, `entity_fx.rs`.
 
 ## Uncertain points
 
-- Biome ambient particles: the attribute is not extracted; the four base biomes are
-  coded by name (a data pack that changes them is not tracked).
+- Ambient particles of the biomes and dimension types: read from the contents a server or a data
+  pack sends (`rc_data::WorldTypes`). The data cache does not hold the game's own four, completed by
+  name in `world_types.rs`. A particle of a pack that this client does not draw is left out; the
+  dripstone attribute (`visual/default_dripstone_particle`) is not read.
 - Not done (incomplete network codec, `rc-proto-v777`): `vibration`, `trail`, arrival colour and
   scale of `dust_color_transition` received, `noxious_gas_cloud`; TNT minecart smoke (fuse given
   by entity event 10).
@@ -696,6 +709,10 @@ Implementation: `projectile_sim.rs`, `entity_motion.rs`, `entity_fx.rs`.
   of erupting or continuous potent sulfur: every tick, counted from the last block event received
   on it (any bytes; the server sends 0/0 when it starts erupting), else from the copy's first
   tick, a `geyser` at the outlet (centre, bottom) every 20 ticks, its active sound every 40.
+  The outlet and the free height also go through the blocks solid only for some bodies
+  (scaffolding, powder snow). Every tick the column also adds 0.2 to the upward speed, below 0.3 +
+  0.1 × water, of what the client moves itself: the local player, the vehicle they steer, items,
+  orbs, falling blocks, TNT and projectiles (not the eye of ender, lifted by the server alone).
 - Elder guardian (done, `elder_guardian`, forced): 30 ticks, no quad; the entity renderer
   draws the elder guardian model in its rest pose, translucent and full bright, in the camera
   frame: rotation of the view, x tipped by 60 − 150 t degrees, scale (0.4255, −0.4255, −0.4255),

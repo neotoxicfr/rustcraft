@@ -79,6 +79,11 @@ pub fn register_goals(g: &mut Selector) {
     g.add(10, Goal::Npc(TGoal::Look { dist: 8.0, prob: 0.02, player: false, flags: LOOK, at: None, time: 0 }));
 }
 
+/// Item a drink goal puts in the trader's hand.
+fn drink_item(potion: bool) -> &'static str {
+    if potion { "minecraft:potion" } else { "minecraft:milk_bucket" }
+}
+
 fn home_of(m: &Mob) -> super::rpos::Home {
     m.npc.as_ref().and_then(|n| n.home)
 }
@@ -88,15 +93,11 @@ fn closer_center(p: [i32; 3], pos: [f64; 3], d: f64) -> bool {
 }
 
 impl Server {
-    fn dark_outside(&self) -> bool {
-        self.dim.name == "minecraft:overworld" && self.mob_sky_darken() >= 4
-    }
-
     pub(crate) fn tgoal_can_use(&mut self, g: &mut TGoal, m: &mut Mob) -> bool {
         match g {
             TGoal::UseItem { potion } => {
                 if *potion {
-                    self.dark_outside() && !m.invisible()
+                    self.is_dark_outside() && !m.invisible()
                 } else {
                     self.bright_outside() && m.invisible()
                 }
@@ -171,29 +172,24 @@ impl Server {
                 } else {
                     let bb = m.bbox();
                     let mut best: Option<(f64, Ent)> = None;
-                    let ids: Vec<(i32, [f64; 3])> = self
-                        .mobs
-                        .list
-                        .iter()
-                        .filter(|o| {
-                            o.id != m.id
-                                && o.alive()
-                                && o.pos()[0] > bb.min[0] - d - 0.5
-                                && o.pos()[0] < bb.max[0] + d + 0.5
-                                && o.pos()[1] + f64::from(o.height()) > bb.min[1] - 3.0
-                                && o.pos()[1] < bb.max[1] + 3.0
-                                && o.pos()[2] > bb.min[2] - d - 0.5
-                                && o.pos()[2] < bb.max[2] + d + 0.5
-                        })
-                        .map(|o| (o.id, o.pos()))
-                        .collect();
+                    let id = m.id;
+                    let near = self.mobs.list.iter().filter(|o| {
+                        o.id != id
+                            && o.alive()
+                            && o.pos()[0] > bb.min[0] - d - 0.5
+                            && o.pos()[0] < bb.max[0] + d + 0.5
+                            && o.pos()[1] + f64::from(o.height()) > bb.min[1] - 3.0
+                            && o.pos()[1] < bb.max[1] + 3.0
+                            && o.pos()[2] > bb.min[2] - d - 0.5
+                            && o.pos()[2] < bb.max[2] + d + 0.5
+                    });
                     let eye = [m.pos()[0], m.eye_y(), m.pos()[2]];
-                    for (id, p) in ids {
-                        let e = Ent::Mob(id);
+                    for o in near {
+                        let e = Ent::Mob(o.id);
                         if !self.targeting_ok(m, e, false, d, true, true) {
                             continue;
                         }
-                        let dd = super::brain::dist2(eye, p);
+                        let dd = super::brain::dist2(eye, o.pos());
                         if best.is_none_or(|b| dd < b.0) {
                             best = Some((dd, e));
                         }
@@ -207,7 +203,7 @@ impl Server {
 
     pub(crate) fn tgoal_can_continue(&mut self, g: &mut TGoal, m: &mut Mob) -> bool {
         match g {
-            TGoal::UseItem { .. } => m.npc.as_ref().is_some_and(|n| n.drinking > 0),
+            TGoal::UseItem { .. } => m.use_ticks >= 0,
             TGoal::TradeWithPlayer => {
                 // The default continuation test: the start condition.
                 m.alive()
@@ -235,22 +231,18 @@ impl Server {
     pub(crate) fn tgoal_start(&mut self, g: &mut TGoal, m: &mut Mob) {
         match g {
             TGoal::UseItem { potion } => {
-                let item = if *potion {
-                    let mut s = Stack { id: "minecraft:potion".into(), count: 1, components: None };
+                let mut item = Stack { id: drink_item(*potion).into(), count: 1, components: None };
+                if *potion {
                     crate::items::set_component(
-                        &mut s,
+                        &mut item,
                         "minecraft:potion_contents",
                         Nbt::Compound(vec![("potion".into(), Nbt::String("minecraft:invisibility".into()))]),
                     );
-                    s
-                } else {
-                    Stack { id: "minecraft:milk_bucket".into(), count: 1, components: None }
-                };
-                self.hold_in_main_hand(m, Some(item));
-                if let Some(n) = m.npc.as_mut() {
-                    // Use duration of a potion and a milk bucket: 32 ticks.
-                    n.drinking = 32;
                 }
+                self.hold_in_main_hand(m, Some(item));
+                // A drink in progress is not started over: the item just swapped in puts an end to
+                // it at the next tick of use.
+                self.mob_start_using(m, 0);
             }
             TGoal::TradeWithPlayer => m.nav.stop(),
             TGoal::LookAtTradingPlayer { time } => *time = super::super::mth::reduced(40 + m.rng.next_int_bound(40)),
@@ -267,9 +259,6 @@ impl Server {
         match g {
             TGoal::UseItem { potion } => {
                 self.hold_in_main_hand(m, None);
-                if let Some(n) = m.npc.as_mut() {
-                    n.drinking = 0;
-                }
                 let s = if *potion {
                     "minecraft:entity.wandering_trader.disappeared"
                 } else {
@@ -328,33 +317,8 @@ impl Server {
         }
     }
 
-    /// Use of the held item (drinking) and despawn delay.
+    /// Despawn delay.
     pub(crate) fn trader_post_tick(&mut self, m: &mut Mob) {
-        let drinking = m.npc.as_ref().map_or(0, |n| n.drinking);
-        if drinking > 0 {
-            let left = drinking - 1;
-            if let Some(n) = m.npc.as_mut() {
-                n.drinking = left;
-            }
-            if left > 0 && left % 4 == 0 {
-                let snd = if m.equipment[0].as_ref().is_some_and(|s| s.id == "minecraft:milk_bucket") {
-                    "minecraft:entity.wandering_trader.drink_milk"
-                } else {
-                    "minecraft:entity.wandering_trader.drink_potion"
-                };
-                let pitch = m.rng.next_float() * 0.2 + 0.9;
-                self.mob_sound(m, snd, 0.5, pitch);
-            }
-            if left == 0 {
-                // End of use: effects of the item.
-                if m.equipment[0].as_ref().is_some_and(|s| s.id == "minecraft:milk_bucket") {
-                    m.x.effects.clear();
-                    super::super::effects::apply_mob_modifiers(m);
-                } else {
-                    self.give_mob_effect(m, "minecraft:invisibility", 3600, 0);
-                }
-            }
-        }
         let trading = self.npc_trading(m);
         if let Some(n) = m.npc.as_mut()
             && n.despawn_delay > 0
@@ -378,9 +342,8 @@ impl Server {
             return;
         }
         self.mobs.npc.loaded = true;
-        let Ok(bytes) = std::fs::read(self.trader_data_path()) else { return };
-        let raw = crate::nbtio::decompress_auto(&bytes).unwrap_or(bytes);
-        let Ok(root) = crate::nbtio::parse_root(&raw) else { return };
+        let kind = rc_datafix::SavedData::WanderingTrader;
+        let Some(root) = crate::saved_data::read(&self.trader_data_path(), kind) else { return };
         let d = root.get("data").unwrap_or(&root);
         self.mobs.npc.spawn_delay = crate::nbtio::int(d, "spawn_delay").map_or(24000, |v| v as i32);
         self.mobs.npc.spawn_chance = crate::nbtio::int(d, "spawn_chance").map_or(25, |v| v as i32);
@@ -408,7 +371,8 @@ impl Server {
         });
     }
 
-    /// The wandering trader spawn tick (own random, seeded from the clock).
+    /// The wandering trader spawn tick (own random, seeded from the clock). The delay and chance
+    /// are taken as the file gives them, whatever they are, on wrapping 32-bit integers.
     pub(crate) fn trader_spawner_tick(&mut self) {
         if self.dim.name != "minecraft:overworld" || !self.rule("minecraft:spawn_wandering_traders", true) {
             return;
@@ -419,14 +383,14 @@ impl Server {
         }
         self.mobs.npc.tick_delay = 1200;
         self.trader_load();
-        let delay = self.mobs.npc.spawn_delay - 1200;
+        let delay = self.mobs.npc.spawn_delay.wrapping_sub(1200);
         self.mobs.npc.spawn_delay = delay;
         if delay > 0 {
             return;
         }
         self.mobs.npc.spawn_delay = 24000;
         let chance = self.mobs.npc.spawn_chance;
-        self.mobs.npc.spawn_chance = (chance + 25).clamp(25, 75);
+        self.mobs.npc.spawn_chance = chance.wrapping_add(25).clamp(25, 75);
         if self.mobs.npc.rng.next_int_bound(100) <= chance && self.trader_spawn() {
             self.mobs.npc.spawn_chance = 25;
         }

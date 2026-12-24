@@ -24,16 +24,17 @@ impl Cost {
         Stack { id: self.id.clone(), count, components: self.components.clone() }
     }
 
-    /// Same item and required components present identically.
+    /// Same item, and every required component is the item's own (its default included), both in
+    /// the game's form.
     pub fn test(&self, s: Option<&Stack>) -> bool {
         let Some(s) = s else { return false };
         if s.id != self.id {
             return false;
         }
         match &self.components {
-            Some(Nbt::Compound(want)) => want
-                .iter()
-                .all(|(k, v)| crate::items::component(s, k).is_some_and(|have| crate::items::nbt_eq(have, v))),
+            Some(Nbt::Compound(want)) => want.iter().all(|(k, v)| {
+                crate::items::effective_canonical(s, k).is_some_and(|have| crate::items::nbt_eq(&have, v))
+            }),
             _ => true,
         }
     }
@@ -48,9 +49,9 @@ impl Cost {
 
     fn from_nbt(v: &Nbt) -> Option<Cost> {
         Some(Cost {
-            id: v.get("id")?.as_str()?.to_owned(),
+            id: v.get("id")?.as_str().filter(|id| crate::items::exists(id))?.to_owned(),
             count: crate::nbtio::int(v, "count").unwrap_or(1) as i32,
-            components: v.get("components").cloned(),
+            components: v.get("components").and_then(|c| rc_commands::component_value::patch(c, None).value),
         })
     }
 }
@@ -71,10 +72,11 @@ pub struct Offer {
 }
 
 impl Offer {
-    /// Quantity requested for the first cost: base + demand × multiplier + difference, bounded.
+    /// Quantity requested for the first cost: base + demand × multiplier + difference, bounded. The
+    /// products and sums of integers wrap around (an offer written by a command can get there).
     pub fn cost_a_count(&self, items: &Items) -> i32 {
         let base = self.cost_a.count;
-        let demand = ((base * self.demand) as f32 * self.mult).floor() as i32;
+        let demand = (base.wrapping_mul(self.demand) as f32 * self.mult).floor() as i32;
         // The stack limit read from the cost itself (`RUSTCRAFT_OPT_TRADE_BORROW`); the old path
         // builds a stack (name and patch copied) to ask it.
         let max = if super::villager::switches::trade_borrow() {
@@ -82,7 +84,7 @@ impl Offer {
         } else {
             items.max_stack(&self.cost_a.stack(1))
         };
-        (base + demand.max(0) + self.special).clamp(1, max)
+        base.wrapping_add(demand.max(0)).wrapping_add(self.special).clamp(1, max)
     }
 
     pub fn out_of_stock(&self) -> bool {
@@ -94,7 +96,7 @@ impl Offer {
     }
 
     pub fn update_demand(&mut self) {
-        self.demand = self.demand + self.uses - (self.max_uses - self.uses);
+        self.demand = self.demand.wrapping_add(self.uses).wrapping_sub(self.max_uses.wrapping_sub(self.uses));
     }
 
     /// Payment A (adjusted quantity), then B (base quantity) or empty slot.
@@ -249,12 +251,22 @@ pub struct TradeData<'a> {
     pub effect_instant: &'a dyn Fn(&str) -> bool,
 }
 
+/// The item functions the trades run themselves (`TradeData::modify` and
+/// `TradeData::apply_item_function`); the loot functions run the others.
+const OWN_FUNCTIONS: [&str; 9] = [
+    "filtered",
+    "exploration_map",
+    "discard",
+    "enchant_randomly",
+    "enchant_with_levels",
+    "set_random_dyes",
+    "set_potion",
+    "set_random_potion",
+    "set_stew_effect",
+];
+
 impl TradeData<'_> {
     fn int(&self, v: &Value, rng: &mut Rng) -> i32 {
-        let ty = v["type"].as_str().unwrap_or("").trim_start_matches("minecraft:");
-        if ty == "add" && v["inputs"].is_array() {
-            return v["inputs"].as_array().into_iter().flatten().map(|x| self.int(x, rng)).sum();
-        }
         self.loot.int(v, &crate::loot::Ctx::default(), rng)
     }
 
@@ -449,6 +461,10 @@ impl TradeData<'_> {
             return s;
         }
         let ty = f["type"].as_str().or_else(|| f["function"].as_str()).unwrap_or("").trim_start_matches("minecraft:");
+        // Every function has a condition; the loot functions test that of the ones they run.
+        if OWN_FUNCTIONS.contains(&ty) && !self.loot.cond(&f["condition"], &crate::loot::Ctx::default(), ctx.rng) {
+            return s;
+        }
         match ty {
             "filtered" => {
                 let next = if self.item_filter(&f["item_filter"], &s) { &f["on_pass"] } else { &f["on_fail"] };
@@ -588,13 +604,8 @@ impl TradeData<'_> {
             return None;
         }
         let g = &t["gives"];
-        let mut result = Stack {
-            id: g["id"].as_str()?.to_owned(),
-            count: g["count"].as_i64().unwrap_or(1) as i32,
-            components: g["components"]
-                .as_object()
-                .map(|c| Nbt::Compound(c.iter().map(|(k, v)| (k.clone(), crate::recipes::json_to_nbt(v))).collect())),
-        };
+        let count = g["count"].as_i64().unwrap_or(1) as i32;
+        let mut result = crate::items::stack_of_json(g["id"].as_str()?, count, &g["components"]);
         let mut additional = 0;
         if !t["given_item_modifier"].is_null() {
             result = self.modify(&t["given_item_modifier"], result, ctx);
@@ -623,9 +634,7 @@ impl TradeData<'_> {
             Some(Cost {
                 id,
                 count: (n + extra).clamp(0, max),
-                components: v["components"].as_object().map(|c| {
-                    Nbt::Compound(c.iter().map(|(k, v)| (k.clone(), crate::recipes::json_to_nbt(v))).collect())
-                }),
+                components: crate::items::components_of_json(&v["components"]),
             })
         };
         let a = cost(&t["wants"], additional, ctx.rng)?;
@@ -747,7 +756,13 @@ impl Server {
 
     /// One offer of trade `id` drawn for a trader at `origin`, each exploration map it carries
     /// made when the draw reaches it (`ExplorationMaps`); `None` if the offer is refused.
-    fn draw_trade_offer(&mut self, id: &str, villager_type: &str, origin: [i32; 3], rng: &mut Rng) -> Option<Offer> {
+    pub(crate) fn draw_trade_offer(
+        &mut self,
+        id: &str,
+        villager_type: &str,
+        origin: [i32; 3],
+        rng: &mut Rng,
+    ) -> Option<Offer> {
         let mut maps = ExplorationMaps::default();
         loop {
             let before = *rng;
@@ -836,5 +851,80 @@ mod tests {
         let mut d = o;
         d.update_demand();
         assert_eq!(d.demand, 5 + 3 - 13);
+    }
+
+    /// Numbers of a trade read like every other loot number: a sum is made on 64 bits and only
+    /// its result has to fit in 32, an error anywhere inside gives 0 for the whole number.
+    #[test]
+    fn a_sum_in_a_trade_is_checked_as_a_whole() {
+        let (p, _dir) = crate::tests_g3f13::open("trade-sums");
+        let int = |v: Value| p.s.with_trade_data(|td| td.int(&v, &mut Rng::from_parts(1, 2)));
+        let sum = |inputs: Value| serde_json::json!({ "type": "minecraft:add", "inputs": inputs });
+        assert_eq!(int(sum(serde_json::json!([3, 4]))), 7);
+        assert_eq!(int(sum(serde_json::json!([i32::MAX, 1, -i32::MAX]))), 1);
+        assert_eq!(int(sum(serde_json::json!([i32::MAX, 1]))), 0, "the total does not fit");
+        let by_zero = serde_json::json!({ "type": "minecraft:div", "left": 1, "right": 0 });
+        assert_eq!(int(sum(serde_json::json!([5, by_zero]))), 0, "an input fails");
+    }
+
+    /// The condition of an item function holds for every function of a trade, like in any loot
+    /// table: refused, the stack stays as it is and only the condition's number was drawn;
+    /// accepted, the function applies. Drawn once, whoever runs the function.
+    #[test]
+    fn every_item_function_of_a_trade_obeys_its_condition() {
+        let (p, _dir) = crate::tests_g3f13::open("trade-conditions");
+        let functions = [
+            ("minecraft:stone", serde_json::json!({ "type": "minecraft:discard" })),
+            ("minecraft:stone", serde_json::json!({ "type": "minecraft:set_count", "count": 5 })),
+            (
+                "minecraft:stone",
+                serde_json::json!({ "type": "minecraft:filtered", "item_filter": {}, "on_pass": { "type": "minecraft:discard" } }),
+            ),
+            (
+                "minecraft:map",
+                serde_json::json!({ "type": "minecraft:exploration_map", "destination": "minecraft:mansion" }),
+            ),
+            (
+                "minecraft:book",
+                serde_json::json!({ "type": "minecraft:enchant_randomly", "options": ["minecraft:sharpness"] }),
+            ),
+            (
+                "minecraft:book",
+                serde_json::json!({ "type": "minecraft:enchant_with_levels", "levels": 30, "options": ["minecraft:sharpness"] }),
+            ),
+            (
+                "minecraft:leather_boots",
+                serde_json::json!({ "type": "minecraft:set_random_dyes", "number_of_dyes": 2 }),
+            ),
+            ("minecraft:potion", serde_json::json!({ "type": "minecraft:set_potion", "id": "minecraft:healing" })),
+            (
+                "minecraft:potion",
+                serde_json::json!({ "type": "minecraft:set_random_potion", "options": "minecraft:healing" }),
+            ),
+            (
+                "minecraft:suspicious_stew",
+                serde_json::json!({ "type": "minecraft:set_stew_effect", "effects": [{ "type": "minecraft:speed", "duration": 5 }] }),
+            ),
+        ];
+        // The function applied under a condition met with probability `chance`: the stack, and
+        // the random after it.
+        let apply = |item: &str, function: &Value, chance: f32| {
+            let mut function = function.clone();
+            function["condition"] = serde_json::json!({ "type": "minecraft:random_chance", "chance": chance });
+            let mut rng = Rng::from_parts(1, 2);
+            let mut maps = ExplorationMaps::default();
+            let stack = Stack { id: item.into(), count: 1, components: None };
+            let given = p.s.with_trade_data(|td| {
+                td.modify(&function, stack, &mut TradeCtx { villager_type: "plains", rng: &mut rng, maps: &mut maps })
+            });
+            (given, maps.take_pending().is_some(), rng)
+        };
+        let mut one_draw = Rng::from_parts(1, 2);
+        one_draw.next_float();
+        for (item, function) in functions {
+            let untouched = Stack { id: item.into(), count: 1, components: None };
+            assert_eq!(apply(item, &function, 0.0), (untouched.clone(), false, one_draw), "refused: {function}");
+            assert_ne!(apply(item, &function, 1.0).0, untouched, "accepted: {function}");
+        }
     }
 }

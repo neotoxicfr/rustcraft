@@ -9,11 +9,17 @@
 use hashbrown::HashMap;
 
 use rc_client::link::Move;
+use rc_data::seats;
 use rc_physics::mounts::{Controls, Kind as MountKind, Mount, Pilot};
+use rc_physics::{FallRule, World as _};
 use rc_proto_v777::entity::Meta;
+use rc_proto_v777::item::ItemStack;
 
 use crate::App;
-use crate::entities::{Entity, Kind};
+use crate::entities::{Entity, Kind, MountView};
+use crate::entity_loops::silent_off_rails;
+use crate::entity_render::camel_pose;
+use crate::environ::WorldView;
 
 /// Brings an angle back into [−180, 180).
 fn wrap(a: f32) -> f32 {
@@ -35,83 +41,197 @@ fn is_equine(kind: &str) -> bool {
     matches!(kind, "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse" | "camel" | "camel_husk")
 }
 
-/// "Passenger" attachment point of the types that declare one (height; setback for a few).
-fn declared_point(kind: &str) -> Option<[f64; 3]> {
-    let y = |v: f64| Some([0.0, v, 0.0]);
-    match kind {
-        "cat" => y(0.5125),
-        "chicken" => Some([0.0, 0.7, -0.1]),
-        "cow" | "mooshroom" => y(1.36875),
-        "donkey" => y(1.1125),
-        "drowned" | "zombie" | "piglin" | "piglin_brute" => y(2.0125),
-        "elder_guardian" => y(2.350625),
-        "enderman" => y(2.80625),
-        "endermite" | "silverfish" => y(0.2375),
-        "ender_dragon" => y(3.0),
-        "evoker" | "illusioner" | "pillager" | "vindicator" | "zombified_piglin" => y(2.0),
-        "fox" => Some([0.0, 0.6375, -0.25]),
-        "frog" => Some([0.0, 0.375, -0.25]),
-        "ghast" => y(4.0625),
-        "goat" => y(1.1125),
-        "guardian" => y(0.975),
-        "hoglin" | "zoglin" => y(1.49375),
-        "horse" => y(1.44375),
-        "husk" => y(2.075),
-        "llama" | "trader_llama" => Some([0.0, 1.37, -0.3]),
-        "mule" => y(1.2125),
-        "nautilus" | "zombie_nautilus" => y(1.1375),
-        "ocelot" => y(0.6375),
-        "parrot" => y(0.4625),
-        "phantom" => y(0.3375),
-        "pig" => y(0.86875),
-        "ravager" => Some([0.0, 2.2625, -0.0625]),
-        "sheep" => y(1.2375),
-        "skeleton_horse" | "zombie_horse" => y(1.31875),
-        "sniffer" => y(2.09375),
-        "spider" | "cave_spider" => y(0.765),
-        "turtle" => Some([0.0, 0.55625, -0.25]),
-        "vex" => y(0.7375),
-        "warden" => y(3.15),
-        "witch" => y(2.2625),
-        "wolf" => Some([0.0, 0.81875, -0.0625]),
-        "zombie_villager" => y(2.125),
-        k if k.ends_with("minecart") => y(0.1875),
-        _ => None,
-    }
+/// Kinds the game counts as animals: they sit further forward in a shared seat, and sideways in a
+/// full boat.
+fn is_animal(kind: &str) -> bool {
+    matches!(
+        kind,
+        "armadillo"
+            | "axolotl"
+            | "bee"
+            | "camel"
+            | "camel_husk"
+            | "cat"
+            | "chicken"
+            | "cow"
+            | "donkey"
+            | "fox"
+            | "frog"
+            | "goat"
+            | "happy_ghast"
+            | "hoglin"
+            | "horse"
+            | "llama"
+            | "mooshroom"
+            | "mule"
+            | "nautilus"
+            | "ocelot"
+            | "panda"
+            | "parrot"
+            | "pig"
+            | "polar_bear"
+            | "rabbit"
+            | "sheep"
+            | "skeleton_horse"
+            | "sniffer"
+            | "strider"
+            | "trader_llama"
+            | "turtle"
+            | "wolf"
+            | "zombie_horse"
+            | "zombie_nautilus"
+    )
 }
 
-/// "Vehicle" attachment of a passenger `r` (height removed from the seat's attachment point), following
-/// its scale attribute `scale`. Riding offset r of the types that declare one: attachment =
-/// (0, −r, 0); baby zombie, drowned, husk, piglin and zombified piglin have their own
-/// value (0.1875), the zombie villager too (0.125).
-pub(crate) fn rider_attach(r: &Entity, scale: f64) -> f64 {
-    if matches!(r.kind.as_str(), "player" | "mannequin") {
-        return 0.6 * scale;
+/// Body yaw the vehicle `v` gives a living rider of kind `kind` once seated, `None` when it leaves
+/// it alone: horses, llamas, camels and chickens their own, boats theirs (animals sit sideways in a
+/// full one, to one side or the other depending on their id).
+fn seat_body(v: &Entity, rider: i32, kind: &str) -> Option<f32> {
+    let k = v.kind.as_str();
+    if is_equine(k) || matches!(k, "llama" | "trader_llama" | "chicken") {
+        return Some(v.body);
     }
-    let base = if r.baby() {
-        match r.kind.as_str() {
-            "zombie" | "husk" | "drowned" | "piglin" | "zombified_piglin" => 0.1875,
-            "zombie_villager" => 0.125,
-            k => -riding_offset(k) * 0.5,
-        }
-    } else {
-        -riding_offset(&r.kind)
+    if !is_boat(k) || kind == "breeze" {
+        return None;
+    }
+    let places = if k.contains("chest") { 1 } else { 2 };
+    let sideways = is_animal(kind) && v.passengers.len() == places;
+    let turn = match (sideways, rider % 2) {
+        (false, _) => 0.0,
+        (true, 0) => 90.0,
+        (true, _) => 270.0,
     };
-    base * scale
+    Some(v.yaw + turn)
 }
 
-fn riding_offset(kind: &str) -> f64 {
-    match kind {
-        "allay" | "vex" => 0.04,
-        "bogged" | "drowned" | "husk" | "parched" | "piglin" | "piglin_brute" | "skeleton" | "stray" | "zombie"
-        | "zombie_villager" | "zombified_piglin" => -0.7,
-        "evoker" | "illusioner" | "pillager" | "vindicator" => -0.6,
-        "ghast" | "happy_ghast" => 0.5,
-        "giant" => -3.75,
-        "phantom" => -0.125,
-        "wither_skeleton" => -0.875,
-        _ => 0.0,
+/// Gives the rider `p` the body yaw of its seat. In a boat a mob is held whole: yaw on the body,
+/// head within reach.
+fn turn_rider(p: &mut Entity, body: f32, in_boat: bool) {
+    p.body = body;
+    if in_boat && p.class == Kind::Mob {
+        p.yaw = body;
+        p.clamp_head_to_body(p.head_limit());
     }
+}
+
+/// How far above its feet the seat holds passenger `r`, of scale attribute `scale`, on vehicle `v`: a
+/// spider sits lower on one no wider than itself (`table`: dimensions by type).
+pub(crate) fn rider_attach_on(r: &Entity, scale: f64, v: &Entity, table: &[[f32; 4]]) -> f64 {
+    match seats::spider_attach(&r.kind) {
+        Some(low) if v.size(table).w <= r.size(table).w => low * scale,
+        _ => rider_attach(r, scale),
+    }
+}
+
+/// [`rider_attach_on`] whatever the vehicle.
+pub(crate) fn rider_attach(r: &Entity, scale: f64) -> f64 {
+    seats::vehicle_attach(&r.kind, r.baby()) * own_stretch(r) * scale
+}
+
+/// Width and height of the box the steered vehicle `e` collides with, its scale attribute included.
+pub(crate) fn collision_size(e: &Entity, table: &[[f32; 4]]) -> (f64, f64) {
+    let s = e.size(table);
+    (f64::from(s.w), f64::from(s.h))
+}
+
+/// What the size of a phantom, or the leap of a goat, does to its attachment points.
+fn own_stretch(e: &Entity) -> f64 {
+    f64::from(match e.kind.as_str() {
+        "phantom" => e.size_factor().unwrap_or(1.0),
+        "goat" if e.pose() == 6 => 0.7,
+        _ => 1.0,
+    })
+}
+
+/// Seat vehicle `v` declares, before its rotation and its scale attribute; `None` for the top of its
+/// box. A pose with a box of its own (asleep, a digging sniffer or warden) declares none.
+fn declared_point(v: &Entity) -> Option<[f64; 3]> {
+    let boxed = match v.kind.as_str() {
+        "sniffer" => v.meta_int(18) == Some(5),
+        "warden" => matches!(v.pose(), 13 | 14),
+        _ => false,
+    };
+    if boxed || v.class != Kind::Other && v.pose() == 2 {
+        return None;
+    }
+    seats::passenger_point(&v.kind, v.baby()).map(|p| p.map(|c| c * own_stretch(v)))
+}
+
+/// Seat of rank `rank` of vehicle `v` (before rotation) for a rider of kind `rider`; `table`:
+/// dimensions by type.
+pub(crate) fn passenger_point(
+    v: &Entity,
+    rank: usize,
+    rider: Option<&str>,
+    game_time: i64,
+    table: &[[f32; 4]],
+) -> [f64; 3] {
+    let k = v.kind.as_str();
+    if lowered_seat(k, rider) {
+        return [0.0; 3];
+    }
+    let count = v.passengers.len();
+    let rider_animal = rider.is_some_and(is_animal);
+    let h = f64::from(v.size(table).h);
+    if is_boat(k) {
+        let y = if k.ends_with("_raft") { f64::from(h as f32 * 0.888_888_9) } else { f64::from(h as f32 / 3.0) };
+        let mut z: f32 = if k.contains("chest") { 0.15 } else { 0.0 };
+        if count > 1 {
+            z = if rank == 0 { 0.2 } else { -0.6 };
+            if rider_animal {
+                z += 0.2;
+            }
+        }
+        return [0.0, y, f64::from(z)];
+    }
+    let living = v.class != Kind::Other;
+    let age: f32 = match k {
+        _ if !v.baby() => 1.0,
+        "camel" | "camel_husk" => 0.6,
+        "happy_ghast" => 0.2375,
+        _ => 0.5,
+    };
+    let own = if living { v.attribute_scale() } else { 1.0 };
+    // Scale times age scale in single precision, as the game multiplies them.
+    let s = f64::from(own * age);
+    match k {
+        "camel" | "camel_husk" => {
+            let pose = camel_pose(v, game_time);
+            let y = camel_seat_height(h, s as f32, v.baby(), rank == 0, pose, 0.0);
+            let mut z = 0.5f32;
+            if count > 1 {
+                if rank != 0 {
+                    z = -0.7;
+                }
+                if rider_animal {
+                    z += 0.2;
+                }
+            }
+            return [0.0, f64::from(y as f32), f64::from(z * s as f32)];
+        }
+        "strider" => {
+            let osc = 0.12 * (v.walk_pos * 1.5).cos() * 2.0 * v.walk_speed.min(0.25);
+            let seat = declared_point(v).map_or(h, |p| p[1] * f64::from(own));
+            return [0.0, seat + f64::from(osc) * s, 0.0];
+        }
+        "happy_ghast" => {
+            const SEATS: [[f64; 3]; 4] = [[0.0, 4.0, 1.7], [-1.7, 4.0, 0.0], [0.0, 4.0, -1.7], [1.7, 4.0, 0.0]];
+            return SEATS[rank.min(3)].map(|c| c * s);
+        }
+        "cushion" => return [0.0, 0.25, 0.0],
+        _ => {}
+    }
+    let mut p = declared_point(v).map_or([0.0, h, 0.0], |p| p.map(|c| c * f64::from(own)));
+    if matches!(k, "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse") {
+        // Rearing: old value of the animation (equine rendering, extra[3]).
+        let a = f64::from(v.extra[3]);
+        p[1] += 0.15 * a * s;
+        p[2] += -0.7 * a * s;
+    } else if matches!(k, "slime" | "magma_cube" | "sulfur_cube") {
+        // A cube's rider sits a little into it.
+        p[1] -= 0.015_625 * f64::from(v.meta_int(18).unwrap_or(1).clamp(1, 127)) * s;
+    }
+    p
 }
 
 /// Physical kind of a vehicle that the client knows how to pilot.
@@ -149,23 +269,15 @@ fn default_attrs(kind: &str) -> rc_physics::mounts::Attrs {
         _ => (a.movement_speed, a.jump_strength, a.step_height),
     };
     (a.movement_speed, a.jump_strength, a.step_height) = (speed, jump, step);
+    if is_equine(kind) {
+        (a.safe_fall_distance, a.fall_damage_multiplier) = (6.0, 0.5);
+    }
     a
 }
 
-/// Camel posture from the date of its last change (meta 20): (sitting, in
-/// transition, posture time).
-fn camel_pose(e: &Entity, game_time: i64) -> (bool, bool, i64) {
-    let t = match e.meta.get(&20) {
-        Some(Meta::Long(t)) => *t,
-        _ => 0,
-    };
-    let sitting = t < 0;
-    let time = game_time - t.abs();
-    (sitting, time < if sitting { 40 } else { 52 }, time)
-}
-
-/// Camel seat height (§ 3.4): `h` current height, `s` scale, `front` driver.
-fn camel_seat_height(h: f64, s: f32, baby: bool, front: bool, pose: (bool, bool, i64)) -> f64 {
+/// Camel seat height (§ 3.4): `h` current height, `s` scale, `front` driver, `pt` fraction of a tick
+/// gone since `pose`.
+pub(crate) fn camel_seat_height(h: f64, s: f32, baby: bool, front: bool, pose: (bool, bool, i64), pt: f32) -> f64 {
     let (sitting, transition, time) = pose;
     let mut base = h - if baby { 0.093_75 } else { 0.375 };
     let d = s * 1.43;
@@ -178,7 +290,7 @@ fn camel_seat_height(h: f64, s: f32, baby: bool, front: bool, pose: (bool, bool,
         } else {
             (if front { 24 } else { 32 }, if front { 0.6 } else { 0.35 })
         };
-        let t = (time as f32).clamp(0.0, duration as f32);
+        let t = (time as f32 + pt).clamp(0.0, duration as f32);
         let first = t < half as f32;
         let part = if first { t / half as f32 } else { (t - half as f32) / (duration - half) as f32 };
         let flex_pt = d - flex * drop;
@@ -256,6 +368,41 @@ impl RidePaths {
     }
 }
 
+/// Name of an item without its namespace (empty: no stack, or an unknown item).
+fn short_item_name<'a>(names: &'a [String], stack: Option<&ItemStack>) -> &'a str {
+    stack
+        .and_then(|s| usize::try_from(s.item).ok())
+        .and_then(|i| names.get(i))
+        .map_or("", |n| n.strip_prefix("minecraft:").unwrap_or(n))
+}
+
+/// Does a player sitting first on `v`, `hands` being what they hold, steer it (§ 2)? Everyone
+/// steers a boat; a mount wants its saddle or harness, the pig and the strider their bait in a hand
+/// too. `names`: the item names.
+fn steered_with(v: &Entity, hands: [Option<&ItemStack>; 2], names: &[String]) -> bool {
+    let saddled = !short_item_name(names, v.equipment[7].as_ref()).is_empty();
+    let holds = |name: &str| hands.into_iter().any(|s| short_item_name(names, s) == name);
+    match v.kind.as_str() {
+        k if is_boat(k) => true,
+        "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse" | "camel" | "camel_husk" | "nautilus"
+        | "zombie_nautilus" => saddled,
+        "pig" => saddled && holds("carrot_on_a_stick"),
+        "strider" => saddled && holds("warped_fungus_on_a_stick"),
+        // Harness ("body" slot) and not standing still (meta 19).
+        "happy_ghast" => v.equipment[6].is_some() && !v.meta_bool(19),
+        _ => false,
+    }
+}
+
+/// Is `v` steered by another player: the one sitting first on it, with what their client was shown
+/// to hold?
+pub(crate) fn steered_by_other_player(ents: &crate::entities::Entities, v: &Entity, names: &[String]) -> bool {
+    v.passengers
+        .first()
+        .and_then(|p| ents.map.get(p))
+        .is_some_and(|p| p.kind == "player" && steered_with(v, [p.equipment[0].as_ref(), p.equipment[1].as_ref()], names))
+}
+
 /// Does the local player `player` pilot the root vehicle `id`? It rides it (even through other
 /// passengers) and `authority` grants the client its control (§ 2).
 fn piloted_by_player(
@@ -294,6 +441,8 @@ thread_local! {
 }
 
 #[cfg(test)]
+mod tests_ecarts_m32;
+#[cfg(test)]
 mod vehicle_tests;
 
 /// State of the mounts in `App`.
@@ -318,6 +467,9 @@ pub(crate) struct Riding {
     script: Option<Script>,
     /// View yaw added by the boat's rotation at the last tick (camera smoothing).
     pub turn: f32,
+    /// Vehicles whose passengers are being seated (buffer kept between ticks, see
+    /// `place_passengers`).
+    seat_queue: Vec<i32>,
 }
 
 impl Riding {
@@ -351,9 +503,16 @@ impl Riding {
         self.sim.as_ref().map(|(id, _)| *id)
     }
 
-    /// The piloted vehicle `id` was pushed by a piston: its physics keeps the speed and ground
+    /// Erupting geysers under the piloted vehicle.
+    pub fn launch_vehicle(&mut self, columns: &[crate::geyser::GeyserLaunch]) {
+        if let Some((_, m)) = &mut self.sim {
+            crate::geyser::launch_vehicle(columns, m);
+        }
+    }
+
+    /// The piloted vehicle `id` was pushed by a piston or a shulker: its physics keeps the speed and ground
     /// flag the push left (its position is read back from the entity at its next tick).
-    pub fn pushed_by_piston(&mut self, id: i32, vel: [f64; 3], on_ground: bool) {
+    pub fn pushed_here(&mut self, id: i32, vel: [f64; 3], on_ground: bool) {
         if let Some((root, m)) = &mut self.sim
             && *root == id
         {
@@ -389,38 +548,13 @@ impl App {
         self.riding.reset_world();
     }
 
-    fn stack_item_name(&self, stack: Option<&rc_proto_v777::item::ItemStack>) -> &str {
-        stack
-            .and_then(|s| usize::try_from(s.item).ok())
-            .and_then(|i| self.item_names.get(i))
-            .map_or("", |n| n.strip_prefix("minecraft:").unwrap_or(n))
-    }
-
     /// Does the client pilot this root vehicle (§ 2, local authority)?
-    fn local_authority(&self, root: i32) -> bool {
+    pub(crate) fn local_authority(&self, root: i32) -> bool {
         let Some(v) = self.entities.map.get(&root) else { return false };
         if v.passengers.first() != Some(&self.player_id) {
             return false;
         }
-        let saddled = !self.stack_item_name(v.equipment[7].as_ref()).is_empty();
-        let holds = |name: &str| {
-            [self.inventory.hotbar(self.hud.selected), self.inventory.offhand()]
-                .into_iter()
-                .any(|s| self.stack_item_name(s) == name)
-        };
-        let k = v.kind.as_str();
-        if is_boat(k) {
-            return true;
-        }
-        match k {
-            "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse" | "camel" | "camel_husk" | "nautilus"
-            | "zombie_nautilus" => saddled,
-            "pig" => saddled && holds("carrot_on_a_stick"),
-            "strider" => saddled && holds("warped_fungus_on_a_stick"),
-            // Harness ("body" slot) and not standing still (meta 19).
-            "happy_ghast" => v.equipment[6].is_some() && !v.meta_bool(19),
-            _ => false,
-        }
+        steered_with(v, [self.inventory.hotbar(self.hud.selected), self.inventory.offhand()], &self.item_names)
     }
 
     /// Do the normal physics and position sending apply this tick? No if the camera follows
@@ -431,12 +565,6 @@ impl App {
 
     pub(crate) fn dims_table(&self) -> &[[f32; 4]] {
         self.renderer.as_ref().and_then(|r| r.entities.as_ref()).map_or(&[][..], |e| e.dims.as_slice())
-    }
-
-    /// Width (dimension table) and current height of an entity.
-    fn width_height(&self, e: &Entity) -> (f64, f64) {
-        let s = e.base_size(self.dims_table());
-        (f64::from(s.w), f64::from(s.h))
     }
 
     /// Scale of another entity as the game reads it for seats: the synchronised attribute in
@@ -487,9 +615,11 @@ impl App {
             authority && root.and_then(|r| self.entities.map.get(&r)).is_some_and(|e| e.kind.starts_with("camel"));
         let sprint = if camel { (self.player.sprinting || input.sprint) && input.forward } else { false };
         if sprint != self.player.sprinting {
-            self.player.sprinting = sprint;
+            self.player.sprint(sprint);
+        }
+        if let Some(on) = self.player.sprint_news() {
             use rc_client::link::action;
-            let _ = self.session.link.send_player_command(if sprint {
+            let _ = self.session.link.send_player_command(if on {
                 action::START_SPRINTING
             } else {
                 action::STOP_SPRINTING
@@ -505,6 +635,14 @@ impl App {
                 self.riding.hands_busy = input.left || input.right || input.forward || input.backward;
             }
         }
+        // "Rotate with Minecart": the view follows the turns of an improved one, smoothed as well.
+        if self.options.b("rotateWithMinecart")
+            && let Some(way) = self.entities.map.get_mut(&v).filter(|e| e.kind == "minecart").and_then(|e| e.way.as_mut())
+        {
+            let turn = -way.turn_rider();
+            self.yaw += turn;
+            self.riding.turn = turn;
+        }
         self.player.yaw = self.yaw;
         self.player.pitch = self.pitch;
         self.riding.controls = Controls::from_input(*input);
@@ -513,32 +651,25 @@ impl App {
         }
     }
 
-    /// Third-person camera setback due to the living mount (§ 5.2): scale ×
-    /// `camera_distance` (happy ghast 8, otherwise 4), in single precision like the game, which
-    /// does not apply the age scale here; 0 without a living mount.
+    /// Third-person camera setback due to the living mount (§ 5.2), 0 without one.
     pub(crate) fn vehicle_camera_distance(&self) -> f64 {
-        let Some(e) = self.riding.vehicle.and_then(|v| self.entities.map.get(&v)) else {
-            return 0.0;
-        };
-        if e.class == Kind::Other {
-            return 0.0;
-        }
-        let dist = e.synced_attribute(&self.attr_names, "minecraft:camera_distance");
-        let dist = dist.unwrap_or(if e.kind == "happy_ghast" { 8.0 } else { 4.0 }).clamp(0.0, 32.0);
-        f64::from(e.attribute_scale() * dist as f32)
+        let mount = self.riding.vehicle.and_then(|v| self.entities.map.get(&v)).filter(|e| e.class != Kind::Other);
+        mount.map_or(0.0, |e| crate::gaze::pull_back(e, &self.attr_names))
     }
 
     /// Clamping of the view of a boat passenger to ±105° of the boat (§ 1.4), also applied on
-    /// every mouse movement.
-    pub(crate) fn clamp_boat_view(&mut self) {
-        let Some(v) = self.riding.vehicle else { return };
-        let Some(e) = self.entities.map.get(&v) else { return };
+    /// every mouse movement. Returns the correction made.
+    pub(crate) fn clamp_boat_view(&mut self) -> f32 {
+        let Some(v) = self.riding.vehicle else { return 0.0 };
+        let Some(e) = self.entities.map.get(&v) else { return 0.0 };
         if !is_boat(&e.kind) {
-            return;
+            return 0.0;
         }
         let d = wrap(self.yaw - e.yaw);
-        self.yaw += d.clamp(-105.0, 105.0) - d;
+        let back = d.clamp(-105.0, 105.0) - d;
+        self.yaw += back;
         self.player.yaw = self.yaw;
+        back
     }
 
     /// Mounting or dismounting of the local player (§ 1.1, 1.5).
@@ -548,7 +679,9 @@ impl App {
         }
         self.stop_ride_sounds();
         if self.player.sprinting {
-            self.player.sprinting = false;
+            self.player.sprint(false);
+        }
+        if self.player.sprint_news().is_some() {
             let _ = self.session.link.send_player_command(rc_client::link::action::STOP_SPRINTING);
         }
         let Some(v) = new else { return };
@@ -578,7 +711,7 @@ impl App {
     fn simulate(&mut self, root: i32) -> f32 {
         let Some(e) = self.entities.map.get(&root) else { return 0.0 };
         let Some(kind) = mount_kind(&e.kind) else { return 0.0 };
-        let (w, h) = self.width_height(e);
+        let (w, h) = collision_size(e, self.dims_table());
         let mut m = match self.riding.sim.take() {
             Some((id, m)) if id == root && m.kind == kind => m,
             _ => {
@@ -624,8 +757,8 @@ impl App {
             controls: self.riding.controls,
             sprinting: self.player.sprinting,
         };
-        // Solid entities, except the vehicle itself.
-        let colliders = crate::entity_motion::colliders(&self.entities, Some(root), None);
+        // Solid entities, except the vehicle itself; for a boat, everything that can be pushed.
+        let colliders = self.mount_colliders(root);
         let world = crate::GridWorld {
             grid: &self.world.grid,
             min_y: self.world.min_y,
@@ -640,6 +773,18 @@ impl App {
         let out = m.tick(&pilot, &world, &self.phys);
         if let Some((l, r)) = out.paddles {
             let _ = self.session.link.send_paddle_boat(l, r);
+        }
+        // The piloted mount landed: what its fall does to its rider sounds from this client, the
+        // server leaving that player out.
+        if let Some((block, fall)) = m.landed_on.take()
+            && let Some(a) = self.audio.get()
+        {
+            let state = world.state(block[0], block[1], block[2]).unwrap_or(0);
+            if let FallRule::Damage(dist, mult, _) = self.phys.fall_rule(state, fall, false)
+                && m.passes_fall(dist, mult)
+            {
+                self.world_sounds.rider_falls(a, &self.data, &world, &self.player, dist, mult);
+            }
         }
         // Block under the piloted vehicle: its step effect runs on this client too.
         if let Some(under) = out.stepped_on {
@@ -687,74 +832,12 @@ impl App {
 
     // ---------- Seats ----------
 
-    /// "Passenger" attachment point of vehicle `v` for rank `rank` (before rotation).
-    fn passenger_point(&self, v: &Entity, vid: i32, rank: usize, rider: Option<&str>, rider_animal: bool) -> [f64; 3] {
-        let k = v.kind.as_str();
-        if lowered_seat(k, rider) {
-            return [0.0; 3];
-        }
-        let count = v.passengers.len();
-        let (_, h) = self.width_height(v);
-        if is_boat(k) {
-            let y = if k.ends_with("_raft") { f64::from(h as f32 * 0.888_888_9) } else { f64::from(h as f32 / 3.0) };
-            let mut z: f32 = if k.contains("chest") { 0.15 } else { 0.0 };
-            if count > 1 {
-                z = if rank == 0 { 0.2 } else { -0.6 };
-                if rider_animal {
-                    z += 0.2;
-                }
-            }
-            return [0.0, y, f64::from(z)];
-        }
-        let living = v.class != Kind::Other;
-        let age: f32 = if v.baby() { if k.starts_with("camel") { 0.6 } else { 0.5 } } else { 1.0 };
-        // Scale times age scale in single precision, as the game multiplies them.
-        let s = if living { f64::from(self.entity_scale(vid) * age) } else { 1.0 };
-        match k {
-            "camel" | "camel_husk" => {
-                let game_time = self.env.env.clocks.game_time;
-                let pose = camel_pose(v, game_time);
-                let height = if pose.0 { 0.945 } else { 2.375 } * s;
-                let y = camel_seat_height(height, s as f32, v.baby(), rank == 0, pose);
-                let mut z = 0.5f32;
-                if count > 1 {
-                    if rank != 0 {
-                        z = -0.7;
-                    }
-                    if rider_animal {
-                        z += 0.2;
-                    }
-                }
-                return [0.0, f64::from(y as f32), f64::from(z * s as f32)];
-            }
-            "strider" => {
-                let osc = 0.12 * (v.walk_pos * 1.5).cos() * 2.0 * v.walk_speed.min(0.25);
-                return [0.0, 1.7 * s + f64::from(osc) * s, 0.0];
-            }
-            "happy_ghast" => {
-                const SEATS: [[f64; 3]; 4] = [[0.0, 4.0, 1.7], [-1.7, 4.0, 0.0], [0.0, 4.0, -1.7], [1.7, 4.0, 0.0]];
-                return SEATS[rank.min(3)].map(|c| c * s);
-            }
-            "cushion" => return [0.0, 0.25, 0.0],
-            "zombie_horse" if v.baby() => return [0.0, 1.35 * 0.7, 0.0],
-            _ => {}
-        }
-        let mut p = declared_point(k).unwrap_or_else(|| [0.0, h / s.max(1e-6), 0.0]).map(|c| c * s);
-        if matches!(k, "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse") {
-            // Rearing: old value of the animation (equine rendering, extra[3]).
-            let a = f64::from(v.extra[3]);
-            p[1] += 0.15 * a * s;
-            p[2] += -0.7 * a * s;
-        }
-        p
-    }
-
     /// Seat of passenger `pid` (rank `rank`) of vehicle `vid`.
     fn seat(&self, vid: i32, rank: usize, pid: i32) -> Option<[f64; 3]> {
         let v = self.entities.map.get(&vid)?;
         let rider = self.entities.map.get(&pid);
-        let animal = rider.is_some_and(|r| r.class == Kind::Mob && riding_offset(&r.kind) == 0.0 && r.kind != "player");
-        let p = self.passenger_point(v, vid, rank, rider.map(|r| r.kind.as_str()), animal);
+        let game_time = self.env.env.clocks.game_time;
+        let p = passenger_point(v, rank, rider.map(|r| r.kind.as_str()), game_time, self.dims_table());
         // Rotation of −yaw around Y (tabulated sines).
         let r = -v.yaw * (std::f32::consts::PI / 180.0);
         let (s, c) = (f64::from(rc_physics::sin_t(r)), f64::from(rc_physics::cos_t(r)));
@@ -763,7 +846,7 @@ impl App {
         let attach = if pid == self.player_id {
             0.6 * self.player.attribute("minecraft:scale").unwrap_or(1.0)
         } else {
-            rider.map_or(0.0, |r| rider_attach(r, f64::from(self.entity_scale(pid))))
+            rider.map_or(0.0, |r| rider_attach_on(r, f64::from(self.entity_scale(pid)), v, self.dims_table()))
         };
         Some([v.pos[0] + rot[0], v.pos[1] + rot[1] - attach, v.pos[2] + rot[2]])
     }
@@ -772,22 +855,33 @@ impl App {
     /// not matter: a seat depends only on its own vehicle, placed before it, and a passenger rides
     /// one vehicle at most.
     fn place_passengers(&mut self) {
-        let mut queue = self.entities.seat_roots(RidePaths::current().rider_list);
+        let mut queue = std::mem::take(&mut self.riding.seat_queue);
+        self.entities.seat_roots(RidePaths::current().rider_list, &mut queue);
+        self.entities.my_seat_body = None;
         let mut done = 0;
         while done < queue.len() && done < 4096 {
             let vid = queue[done];
             done += 1;
             let Some(v) = self.entities.map.get(&vid) else { continue };
-            let (list, body, equine) = (v.passengers.clone(), v.body, is_equine(&v.kind));
-            for (rank, pid) in list.into_iter().enumerate() {
+            let (count, in_boat, mount) = (v.passengers.len(), is_boat(&v.kind), MountView::of(v));
+            for rank in 0..count {
+                // Read again at every rank instead of copied: seating changes no passenger list.
+                let Some(&pid) = self.entities.map.get(&vid).and_then(|v| v.passengers.get(rank)) else { break };
                 let Some(seat) = self.seat(vid, rank, pid) else { continue };
+                let kind = self.entities.map.get(&pid).map_or("player", |p| p.kind.as_str());
+                let body = self.entities.map.get(&vid).and_then(|v| seat_body(v, pid, kind));
                 if pid == self.player_id {
                     self.player.pos = seat;
                     self.player.vel = [0.0; 3];
+                    self.entities.my_seat_body = body;
+                    if let Some(me) = &mut self.entities.me {
+                        me.mount = mount;
+                    }
                 } else if let Some(p) = self.entities.map.get_mut(&pid) {
                     p.pos = seat;
-                    if equine && p.class != Kind::Other {
-                        p.body = body;
+                    p.mount = mount;
+                    if let Some(body) = body.filter(|_| p.class != Kind::Other) {
+                        turn_rider(p, body, in_boat);
                     }
                     if !p.passengers.is_empty() {
                         queue.push(pid);
@@ -795,6 +889,7 @@ impl App {
                 }
             }
         }
+        self.riding.seat_queue = queue;
     }
 
     // ---------- Riding sounds ----------
@@ -849,13 +944,17 @@ impl App {
             return;
         }
         let eyes = self.player.eyes_in_water;
+        let view = WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         let Some(a) = self.audio.get() else { return };
         for s in &self.riding.sounds {
             let Some(e) = self.entities.map.get(&s.vehicle) else { continue };
             let d: [f64; 3] = std::array::from_fn(|i| e.pos[i] - e.pos_o[i]);
             let (speed, active) = match s.kind {
                 // Minecart: speed synchronised by the server (it is never piloted here).
-                RideSoundKind::Minecart { underwater } => (e.velocity[0].hypot(e.velocity[2]), underwater == eyes),
+                RideSoundKind::Minecart { underwater } => {
+                    let rolls = !silent_off_rails(e, &self.data, |x, y, z| view.state(x, y, z));
+                    (e.velocity[0].hypot(e.velocity[2]), rolls && underwater == eyes)
+                }
                 RideSoundKind::Ghast => ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt(), !eyes),
                 RideSoundKind::Nautilus => ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt(), eyes),
             };
@@ -1046,7 +1145,7 @@ impl App {
     pub(crate) fn on_look_at(&mut self, eyes: bool, target: [f64; 3], entity: Option<(i32, bool)>) {
         let table = self.dims_table();
         let target = match entity.and_then(|(id, eyes)| self.entities.map.get(&id).map(|e| (e, eyes))) {
-            Some((e, true)) => [e.pos[0], e.pos[1] + f64::from(e.dims(table)[1]), e.pos[2]],
+            Some((e, true)) => [e.pos[0], e.pos[1] + f64::from(e.size(table).eye), e.pos[2]],
             Some((e, false)) => e.pos,
             None => target,
         };
@@ -1083,18 +1182,10 @@ impl App {
         self.exact.camera.and_then(|id| self.entities.map.get(&id))
     }
 
-    /// Eye height of the followed entity.
+    /// Eye height of the followed entity, at its scale.
     pub(crate) fn camera_eye_height(&self) -> Option<f64> {
         let table = self.dims_table();
-        self.camera_entity().map(|e| f64::from(e.dims(table)[1]))
-    }
-
-    /// Interpolated feet and rotation of the followed entity.
-    pub(crate) fn camera_pose(&self, pt: f32) -> Option<([f64; 3], f32, f32)> {
-        let e = self.camera_entity()?;
-        let yaw = e.yaw_o + pt * wrap(e.yaw - e.yaw_o);
-        let pitch = e.pitch_o + pt * (e.pitch - e.pitch_o);
-        Some((e.render_pos(pt), yaw, pitch))
+        self.camera_entity().map(|e| f64::from(e.size(table).eye))
     }
 }
 
@@ -1124,11 +1215,11 @@ mod tests {
     #[test]
     fn camel_seat() {
         // Standing outside transition: height − 0.375.
-        assert!((camel_seat_height(2.375, 1.0, false, true, (false, false, 100)) - 2.0).abs() < 1e-9);
+        assert!((camel_seat_height(2.375, 1.0, false, true, (false, false, 100), 0.0) - 2.0).abs() < 1e-9);
         // Sitting outside transition: + (1.43 − (1.43 − 0.2)) = + 0.2.
-        assert!((camel_seat_height(0.945, 1.0, false, true, (true, false, 100)) - (0.57 + 0.2)).abs() < 1e-6);
+        assert!((camel_seat_height(0.945, 1.0, false, true, (true, false, 100), 0.0) - (0.57 + 0.2)).abs() < 1e-6);
         // End of the "stands up" transition: the seat reaches the standing height from below.
-        let end = camel_seat_height(2.375, 1.0, false, true, (false, true, 51));
+        let end = camel_seat_height(2.375, 1.0, false, true, (false, true, 51), 0.0);
         assert!(end > 2.0 - 0.02 && end < 2.0);
     }
 }

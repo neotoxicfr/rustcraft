@@ -2,7 +2,9 @@
 
 Rustcraft draws with wgpu 30. It tries Vulkan first, and falls back to DX12 only if Vulkan
 offers no hardware adapter compatible with the window (`apps/client/src/gpu_backend.rs`).
-`RUSTCRAFT_BACKEND=vulkan|dx12` forces an API.
+Exception: with the "Graphics API" setting on OpenGL (`preferredGraphicsBackend:opengl`, read at
+startup), DX12 stands in for the game's OpenGL and is tried first, so it is chosen even when Vulkan
+has a hardware adapter. `RUSTCRAFT_BACKEND=vulkan|dx12` forces an API, whatever the setting.
 
 ## Adapter choice
 

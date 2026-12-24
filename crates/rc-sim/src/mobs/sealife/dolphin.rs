@@ -6,6 +6,7 @@ use super::super::goals::{Melee, Who};
 use super::super::ground_items;
 use super::super::mob::{Ent, Mob, MoveOp};
 use super::super::mth::{DEG, cos, dist2, facing, pitch_to, rotate_towards, rotlerp_360, sin, wrap, yaw_to};
+use super::super::species::Kind;
 use super::goals::AGoal;
 use crate::player::Stack;
 use crate::server::Server;
@@ -13,14 +14,14 @@ use crate::server::Server;
 pub const MAX_AIR: i32 = 4800;
 pub const MAX_MOIST: i32 = 2400;
 
-/// Goals in the game's insertion order (the goals tied to boats and guardians, non-simulated
-/// entities, never have any effect and are omitted).
+/// Goals in the game's insertion order (the two goals that follow a steered vehicle, a boat then a
+/// nautilus, are one here: same priority, same chase).
 pub fn register(m: &mut Mob) {
     use super::super::surface::{look_around, look_player, melee};
     m.goals.add(0, AGoal::BreathAir.wrap());
     m.goals.add(0, AGoal::FindLiquid.wrap());
     m.goals.add(1, AGoal::Treasure { stuck: false }.wrap());
-    m.goals.add(2, AGoal::SwimWithPlayer { on: false }.wrap());
+    m.goals.add(2, AGoal::SwimWithPlayer { player: None }.wrap());
     m.goals.add(4, AGoal::swim(1.0, 10));
     m.goals.add(4, look_around());
     m.goals.add(5, look_player(6.0));
@@ -28,11 +29,11 @@ pub fn register(m: &mut Mob) {
     m.goals.add(6, melee(1.2, true, Melee::Plain));
     m.goals.add(7, AGoal::MoveToItem { cooldown: 0 }.wrap());
     m.goals.add(8, AGoal::PlayWithItems.wrap());
-    m.goals.add(8, AGoal::FollowRidden { following: false, recalc: 0, toward: false }.wrap());
+    m.goals.add(8, AGoal::FollowRidden { player: None, recalc: 0, toward: false }.wrap());
     m.goals.add(
         9,
         super::super::goals::Goal::Avoid {
-            who: Who::Exact(super::super::species::Kind::Guardian),
+            who: Who::Exact(Kind::Guardian),
             max: 8.0,
             walk: 1.0,
             sprint: 1.0,
@@ -50,7 +51,9 @@ pub fn register(m: &mut Mob) {
 
 // ---------- Controls ----------
 
-/// The smooth swim control (turns of 85° in pitch, 10° in yaw, compensated gravity).
+/// The smooth swim control (turns of 85° in pitch, 10° in yaw, compensated gravity). As in the
+/// game, a wanted position is only followed while a path is in progress: the one a stranded
+/// dolphin takes from the water it finds does not move it by itself (it flops on its own).
 pub fn smooth_move_control(m: &mut Mob, in_water: f32, outside: f32) {
     if m.in_water {
         m.vel[1] += 0.005;
@@ -209,6 +212,54 @@ impl Server {
         self.mobs.sea.player_swimming
     }
 
+    /// Entity id of the player dolphin `m` would swim with: among the players of its world, the
+    /// nearest one it notices within 10 blocks (no sight needed, invisibility and sneaking
+    /// count), if that one is swimming and is not its target. A farther swimmer is not looked
+    /// for when the nearest player does not swim. The dolphin is not bound to them: its target
+    /// may be another player.
+    fn swimmer_to_join(&mut self, m: &mut Mob) -> Option<i32> {
+        if !self.player_swimming() && !self.kept_players().any(|(_, c)| c.swimming) {
+            return None;
+        }
+        let own = self.installed_seat();
+        let here = m.pos();
+        let mut players = self.players_standing_here();
+        players.sort_by(|a, b| dist2(a.pos, here).total_cmp(&dist2(b.pos, here)));
+        let mut found = None;
+        for p in players {
+            self.install_player_for_mob(m, p.seat);
+            if self.targeting_ok(m, Ent::Player, false, 10.0, false, true) {
+                let targeted = m.target == Some(Ent::Player) && p.seat == own;
+                found = (self.player_swimming() && !targeted).then_some(p.id);
+                break;
+            }
+        }
+        self.install_player_for_mob(m, own);
+        found
+    }
+
+    /// Runs `f` with the player of entity `id` installed, then puts back the one the dolphin
+    /// ticks with. `None`: that player is no longer alive in the dolphin's world.
+    fn with_player<T>(
+        &mut self,
+        m: &mut Mob,
+        id: Option<i32>,
+        f: impl FnOnce(&mut Server, &mut Mob) -> T,
+    ) -> Option<T> {
+        let seat = self.seat_of_player_here(id?)?;
+        let own = self.installed_seat();
+        self.install_player_for_mob(m, seat);
+        let r = f(self, m);
+        self.install_player_for_mob(m, own);
+        Some(r)
+    }
+
+    /// Dolphin's grace (100 ticks) to the installed player, given by dolphin `m`.
+    fn give_dolphins_grace(&mut self, m: &Mob) {
+        let grace = crate::effects::Inst::new("minecraft:dolphins_grace", 100, 0);
+        self.add_effect_from(grace, Some(crate::progress::pred::Who::Mob(m)));
+    }
+
     /// Held item dropped in front of the dolphin (40-tick delay, gaze momentum).
     fn dolphin_drop_item(&mut self, m: &mut Mob) -> bool {
         let Some(st) = m.equipment[0].clone() else { return false };
@@ -238,13 +289,9 @@ impl Server {
             // Tag `dolphin_tries_to_find`: source water only (flowing water is not).
             AGoal::FindLiquid => m.on_ground && !self.mob_source_water(m.block_pos()),
             AGoal::Treasure { .. } => m.sea.got_fish && m.air >= 100,
-            AGoal::SwimWithPlayer { on } => {
-                *on = self.ent_alive(Ent::Player)
-                    && self.game_mode != 3
-                    && dist2(m.pos(), self.pos) <= 100.0
-                    && self.player_swimming()
-                    && m.target != Some(Ent::Player);
-                *on
+            AGoal::SwimWithPlayer { player } => {
+                *player = self.swimmer_to_join(m);
+                player.is_some()
             }
             AGoal::Jump { interval, .. } => {
                 if m.rng.next_int_bound(*interval) != 0 {
@@ -268,8 +315,8 @@ impl Server {
             }
             AGoal::MoveToItem { cooldown } => *cooldown <= m.tick_count && first_item_near(self, m).is_some(),
             AGoal::PlayWithItems => m.equipment[0].is_some(),
-            AGoal::FollowRidden { following, .. } => {
-                (*following && self.player_moved()) || self.follow_ridden_can_use(m)
+            AGoal::FollowRidden { player, .. } => {
+                self.just_moved(m, *player) || self.pilots_near(m).into_iter().any(|id| self.just_moved(m, Some(id)))
             }
             _ => false,
         }
@@ -282,15 +329,17 @@ impl Server {
                 let c = [f64::from(t[0]) + 0.5, m.pos()[1].floor() + 0.5, f64::from(t[2]) + 0.5];
                 dist2(c, m.pos()) >= 16.0 && !*stuck && m.air >= 100
             }
-            AGoal::SwimWithPlayer { on } => {
-                *on && self.player_swimming() && dist2(m.pos(), self.pos) < 256.0 && self.ent_alive(Ent::Player)
-            }
+            AGoal::SwimWithPlayer { player } => self
+                .with_player(m, *player, |s, m| s.player_swimming() && dist2(m.pos(), s.pos) < 256.0)
+                .unwrap_or(false),
             AGoal::Jump { .. } => {
                 let yd = m.vel[1];
                 (yd * yd >= f64::from(0.03f32) || m.pitch == 0.0 || m.pitch.abs() >= 10.0 || !m.in_water)
                     && !m.on_ground
             }
-            AGoal::FollowRidden { following, .. } => self.follow_ridden_can_continue(*following),
+            AGoal::FollowRidden { player, .. } => self
+                .with_player(m, *player, |s, _| s.player_riding_any() && s.player_moved())
+                .unwrap_or(false),
             _ => self.dolphin_can_use(g, m),
         }
     }
@@ -327,11 +376,8 @@ impl Server {
                     None => *stuck = true,
                 }
             }
-            AGoal::SwimWithPlayer { .. } => {
-                self.add_effect_from(
-                    crate::effects::Inst::new("minecraft:dolphins_grace", 100, 0),
-                    Some(crate::progress::pred::Who::Mob(m)),
-                );
+            AGoal::SwimWithPlayer { player } => {
+                self.with_player(m, *player, |s, m| s.give_dolphins_grace(m));
             }
             AGoal::Jump { .. } => {
                 let (sx, sz) = facing(m.yaw);
@@ -347,8 +393,10 @@ impl Server {
                 }
                 *cooldown = 0;
             }
-            AGoal::FollowRidden { following, recalc, toward } => {
-                *following = self.ridden_nautilus_near(m);
+            AGoal::FollowRidden { player, recalc, toward } => {
+                if let Some(&id) = self.pilots_near(m).first() {
+                    *player = Some(id);
+                }
                 *recalc = 0;
                 *toward = false;
             }
@@ -367,8 +415,8 @@ impl Server {
                     m.sea.got_fish = false;
                 }
             }
-            AGoal::SwimWithPlayer { on } => {
-                *on = false;
+            AGoal::SwimWithPlayer { player } => {
+                *player = None;
                 m.nav.stop();
             }
             AGoal::Jump { .. } => m.pitch = 0.0,
@@ -380,7 +428,7 @@ impl Server {
             AGoal::PlayWithItems => {
                 self.dolphin_drop_item(m);
             }
-            AGoal::FollowRidden { following, .. } => *following = false,
+            AGoal::FollowRidden { player, .. } => *player = None,
             _ => {}
         }
     }
@@ -394,21 +442,20 @@ impl Server {
                 self.mob_move(m, v);
             }
             AGoal::Treasure { stuck } => self.treasure_tick(m, stuck),
-            AGoal::SwimWithPlayer { .. } => {
-                let eye = self.player_eye_y();
-                self.look_at(m, [self.pos[0], eye, self.pos[2]], 21.0, 1.0);
-                if dist2(m.pos(), self.pos) < 6.25 {
-                    m.nav.stop();
-                } else {
-                    let p = self.pos;
-                    self.move_to_entity(m, p, 4.0);
-                }
-                if self.player_swimming() && self.mobs.rng.next_int_bound(6) == 0 {
-                    self.add_effect_from(
-                    crate::effects::Inst::new("minecraft:dolphins_grace", 100, 0),
-                    Some(crate::progress::pred::Who::Mob(m)),
-                );
-                }
+            AGoal::SwimWithPlayer { player } => {
+                self.with_player(m, *player, |s, m| {
+                    let eye = s.player_eye_y();
+                    s.look_at(m, [s.pos[0], eye, s.pos[2]], 21.0, 1.0);
+                    if dist2(m.pos(), s.pos) < 6.25 {
+                        m.nav.stop();
+                    } else {
+                        let p = s.pos;
+                        s.move_to_entity(m, p, 4.0);
+                    }
+                    if s.player_swimming() && s.mobs.rng.next_int_bound(6) == 0 {
+                        s.give_dolphins_grace(m);
+                    }
+                });
             }
             AGoal::Jump { breached, .. } => {
                 // `breached` is never reset to false: the sound plays only on the first jump.
@@ -435,7 +482,9 @@ impl Server {
             AGoal::PlayWithItems => {
                 self.dolphin_drop_item(m);
             }
-            AGoal::FollowRidden { recalc, toward, .. } => self.follow_ridden_tick(m, recalc, toward),
+            AGoal::FollowRidden { player, recalc, toward } => {
+                self.with_player(m, *player, |s, m| s.follow_ridden_tick(m, recalc, toward));
+            }
             _ => {}
         }
     }
@@ -488,30 +537,35 @@ impl Server {
         }
     }
 
-    /// Has the player moved horizontally?
+    /// Has the installed player moved horizontally?
     fn player_moved(&self) -> bool {
         let v = self.mobs.cubes.player_speed;
         (v[0] * v[0] + v[2] * v[2]).sqrt() > f64::from(1.0e-5f32)
     }
 
-    /// Nautilus steered by the player in the box inflated by 5.
-    fn ridden_nautilus_near(&self, m: &Mob) -> bool {
-        let Some(v) = self.mobs.mounts.riding.vehicle else { return false };
+    /// The player of entity `id` has moved horizontally (false once gone or dead).
+    fn just_moved(&mut self, m: &mut Mob, id: Option<i32>) -> bool {
+        self.with_player(m, id, |s, _| s.player_moved()).unwrap_or(false)
+    }
+
+    /// Entity ids of the players, host or guests, steering a boat or a nautilus that touches the
+    /// box of `m` inflated by 5: the boats first, like the game's first goal.
+    fn pilots_near(&self, m: &Mob) -> smallvec::SmallVec<[i32; 4]> {
         let b = m.bbox();
         let area = rc_physics::Aabb { min: b.min.map(|x| x - 5.0), max: b.max.map(|x| x + 5.0) };
-        self.mob_ref(v).is_some_and(|o| super::is_nautilus(o.kind) && Self::player_controls(o) && o.touches(&area))
+        let boats = self.carts.list.iter().flatten().filter(|c| {
+            !c.removed && crate::boat::riding::player_pilots(c) && c.bbox().intersects(&area)
+        });
+        let nautiluses = self.mobs.of_kinds([Kind::Nautilus, Kind::ZombieNautilus]);
+        let nautiluses = nautiluses.filter(|o| Self::player_controls(o) && o.touches(&area));
+        boats
+            .filter_map(|c| c.passengers.first())
+            .chain(nautiluses.filter_map(|o| o.mount.passengers.first()))
+            .map(|p| p.id())
+            .collect()
     }
 
-    /// The start condition of following a player's mount (boats not simulated: only nautiluses).
-    fn follow_ridden_can_use(&self, m: &Mob) -> bool {
-        self.player_moved() && self.ridden_nautilus_near(m)
-    }
-
-    fn follow_ridden_can_continue(&self, following: bool) -> bool {
-        following && self.mobs.mounts.riding.vehicle.is_some() && self.player_moved()
-    }
-
-    /// Behind the player, then in their movement direction at 10 blocks; small push
+    /// Behind the installed player, then in their movement direction at 10 blocks; small push
     /// of its own at each tick.
     fn follow_ridden_tick(&mut self, m: &mut Mob, recalc: &mut i32, toward: &mut bool) {
         let speed = if *toward { 0.01 } else { 0.015 };
@@ -544,5 +598,36 @@ impl Server {
                 *toward = false;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests_g3f13::{finish, open};
+
+    /// A dolphin notices the swimmer it joins like any target: 10 blocks, fewer for a sneaking
+    /// (8) or an invisible player (2), never the player it is after. Fails on the code before (an
+    /// invisible swimmer was joined from 10 blocks away). With other players in the world:
+    /// `lan/tests_creatures_see_guests.rs`.
+    #[test]
+    fn a_dolphin_notices_a_swimmer_like_a_target() {
+        let (mut p, dir) = open("dolphin-swimmer");
+        let mut m = p.s.new_mob(Kind::Dolphin, [0.5, -60.0, 0.5], 0.0);
+        let mut joins = |s: &mut Server, blocks: f64, target: Option<Ent>| {
+            s.pos = [0.5 + blocks, -60.0, 0.5];
+            m.target = target;
+            s.dolphin_can_use(&mut AGoal::SwimWithPlayer { player: None }, &mut m)
+        };
+        assert!(!joins(&mut p.s, 5.0, None), "a player who does not swim");
+        p.s.mobs.sea.player_swimming = true;
+        assert!(joins(&mut p.s, 9.0, None) && !joins(&mut p.s, 10.5, None));
+        assert!(!joins(&mut p.s, 5.0, Some(Ent::Player)), "the player it is after");
+        p.s.sneaking = true;
+        assert!(joins(&mut p.s, 7.5, None) && !joins(&mut p.s, 9.0, None), "sneaking");
+        p.s.sneaking = false;
+        p.s.add_effect(crate::effects::Inst::new("minecraft:invisibility", 200, 0));
+        assert!(joins(&mut p.s, 1.5, None) && !joins(&mut p.s, 5.0, None), "invisible");
+        finish(p, dir);
     }
 }

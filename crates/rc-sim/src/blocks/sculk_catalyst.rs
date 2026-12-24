@@ -9,30 +9,31 @@ use rc_proto::nbt::Nbt;
 
 use super::attach::AttachRules;
 use super::{Dir, P, above, flag, rel};
+use crate::blocks::rules::BlockReader;
 use crate::mobs::mob::Ent;
 use crate::server::Server;
 use crate::tag_bits::TagId;
 
 /// Highest charge one cursor holds; a larger amount is split.
-const MAX_CHARGE: i32 = 1000;
+const CHARGE_CAP: i32 = 1000;
 /// Cursors one catalyst keeps at most (the others are dropped).
-const MAX_CURSORS: usize = 32;
+const CHARGES_PER_CATALYST: usize = 32;
 /// A catalyst hears the deaths within this many blocks.
-const LISTENER_RADIUS: i32 = 8;
+const HEARING_RADIUS: i32 = 8;
 /// A cursor farther than this (chessboard distance) from its catalyst is left alone.
-const MAX_CURSOR_DISTANCE: i32 = 1024;
+const FARTHEST_CHARGE: i32 = 1024;
 /// Charge spent on a sensor or shrieker grown out of sculk.
 const GROWTH_COST: i32 = 10;
 /// No growth this close to the catalyst.
-const NO_GROWTH_RADIUS: i32 = 4;
+const BARE_RADIUS: i32 = 4;
 /// One chance in this many, per update, that a charge on sculk decays (or grows something).
-const CHARGE_DECAY_RATE: i32 = 10;
+const DECAY_ONE_IN: i32 = 10;
 /// One chance in this many that a charge that could not grow loses some.
-const ADDITIONAL_DECAY_RATE: i32 = 5;
+const BARREN_LOSS_ONE_IN: i32 = 5;
 /// The charge growth draws a shrieker one time in this many (a sensor otherwise).
 const SHRIEKER_ONE_IN: i32 = 11;
 /// Ticks a catalyst stays in bloom.
-const PULSE_TICKS: i32 = 8;
+const BLOOM_TICKS: i32 = 8;
 
 /// The 18 cells around a cell sharing a face or an edge with it, in the game's walk order
 /// (x fastest, then y, then z).
@@ -104,7 +105,7 @@ impl SculkCharge {
             _ => return None,
         };
         let int = |k: &str, default: i32| n.get(k).map_or(Some(default), |v| v.as_i64().map(|v| v as i32));
-        let charge = int("charge", 0).filter(|c| (0..=MAX_CHARGE).contains(c))?;
+        let charge = int("charge", 0).filter(|c| (0..=CHARGE_CAP).contains(c))?;
         let decay_delay = int("decay_delay", 1).filter(|d| (0..=1).contains(d))?;
         let update_delay = int("update_delay", 0).filter(|d| *d >= 0)?;
         let facings = match n.get("facings") {
@@ -121,7 +122,7 @@ impl SculkCharge {
 /// The cursors of a catalyst's block entity (at most 32; any invalid entry refuses the list).
 fn cursors_of(be: &Nbt) -> Vec<SculkCharge> {
     match be.get("cursors") {
-        Some(Nbt::List(l)) if l.len() <= MAX_CURSORS => l.iter().map(SculkCharge::from_nbt).collect::<Option<_>>().unwrap_or_default(),
+        Some(Nbt::List(l)) if l.len() <= CHARGES_PER_CATALYST => l.iter().map(SculkCharge::from_nbt).collect::<Option<_>>().unwrap_or_default(),
         _ => Vec::new(),
     }
 }
@@ -286,7 +287,7 @@ impl Server {
     /// radius (block distance), among the living catalysts of the dimension.
     fn nearest_catalyst(&self, at: [f64; 3]) -> Option<P> {
         let source = at.map(|v| v.floor() as i32);
-        let r2 = f64::from(LISTENER_RADIUS * LISTENER_RADIUS);
+        let r2 = f64::from(HEARING_RADIUS * HEARING_RADIUS);
         let centre_dist = |p: &P| (0..3).map(|i| (f64::from(p[i]) + 0.5 - at[i]).powi(2)).sum::<f64>();
         self.bs
             .be_ticks
@@ -304,8 +305,8 @@ impl Server {
         let mut cursors = cursors_of(be);
         let mut left = amount;
         while left > 0 {
-            let part = left.min(MAX_CHARGE);
-            if cursors.len() < MAX_CURSORS {
+            let part = left.min(CHARGE_CAP);
+            if cursors.len() < CHARGES_PER_CATALYST {
                 cursors.push(SculkCharge::new(start, part));
             }
             left -= part;
@@ -328,7 +329,7 @@ impl Server {
         let bloomed = self.view().set_named(s, "bloom", "true");
         self.set_update(c, bloomed);
         let b = self.view().block(bloomed);
-        self.schedule_tick(c, b, PULSE_TICKS);
+        self.schedule_tick(c, b, BLOOM_TICKS);
         let top = [f64::from(c[0]) + 0.5, f64::from(c[1]) + 1.15, f64::from(c[2]) + 0.5];
         self.particles("minecraft:sculk_soul", top, [0.2, 0.0, 0.2], 0.0, 2);
         let pitch = 0.6 + self.bs.rng.next_float() * 0.4;
@@ -357,18 +358,18 @@ impl Server {
             return;
         }
         let cursors = self.be_get(c).map(cursors_of).unwrap_or_default();
-        let kept = self.update_cursors(c, cursors);
+        let kept = self.move_charges(c, cursors);
         self.store_cursors(c, &kept);
     }
 
     /// One update of every cursor of the catalyst at `origin`, then the merge of those that
     /// meet in a cell (up to 1,000 together) and the charge particles of each cell.
-    fn update_cursors(&mut self, origin: P, cursors: Vec<SculkCharge>) -> Vec<SculkCharge> {
+    fn move_charges(&mut self, origin: P, cursors: Vec<SculkCharge>) -> Vec<SculkCharge> {
         let mut kept: Vec<SculkCharge> = Vec::with_capacity(cursors.len());
         // Per cell: the total charge, and the index in `kept` of the cursor others merge into.
         let mut cells: Vec<(P, i32, usize)> = Vec::new();
         for mut cursor in cursors {
-            let far = (0..3).map(|i| (cursor.pos[i] - origin[i]).abs()).max().unwrap_or(0) > MAX_CURSOR_DISTANCE;
+            let far = (0..3).map(|i| (cursor.pos[i] - origin[i]).abs()).max().unwrap_or(0) > FARTHEST_CHARGE;
             if far {
                 continue;
             }
@@ -385,7 +386,7 @@ impl Server {
                 Some((_, total, into)) => {
                     *total += cursor.charge;
                     let existing = &mut kept[*into];
-                    if cursor.charge + existing.charge <= MAX_CHARGE {
+                    if cursor.charge + existing.charge <= CHARGE_CAP {
                         existing.charge += cursor.charge;
                         existing.update_delay = existing.update_delay.min(cursor.update_delay);
                     } else {
@@ -417,7 +418,7 @@ impl Server {
         }
         let mut state = self.get(c.pos);
         let mut kind = self.sculk_kind(state);
-        if self.attempt_spread_vein(kind, c.pos, state, c.facings) {
+        if self.grow_veins_here(kind, c.pos, state, c.facings) {
             // Sculk keeps its block when veins spread from it; the others are read again.
             if kind != SculkKind::Sculk {
                 state = self.get(c.pos);
@@ -425,13 +426,13 @@ impl Server {
             }
             self.block_sound(c.pos, "minecraft:block.sculk.spread", 1.0, 1.0);
         }
-        c.charge = self.use_charge(kind, c, origin);
+        c.charge = self.spend_charge(kind, c, origin);
         if c.charge <= 0 {
-            self.on_discharged(kind, state, c.pos);
+            self.charge_leaves_vein(kind, state, c.pos);
             return;
         }
-        if let Some(to) = self.valid_movement_pos(c.pos) {
-            self.on_discharged(kind, state, c.pos);
+        if let Some(to) = self.next_charge_cell(c.pos) {
+            self.charge_leaves_vein(kind, state, c.pos);
             c.pos = to;
             state = self.get(to);
         }
@@ -443,7 +444,7 @@ impl Server {
     }
 
     /// The charge left after its use on the block it stands on.
-    fn use_charge(&mut self, kind: SculkKind, c: &SculkCharge, origin: P) -> i32 {
+    fn spend_charge(&mut self, kind: SculkKind, c: &SculkCharge, origin: P) -> i32 {
         match kind {
             SculkKind::Other => {
                 if c.decay_delay > 0 {
@@ -453,40 +454,40 @@ impl Server {
                 }
             }
             SculkKind::Vein => {
-                if self.attempt_place_sculk(c.pos) {
+                if self.turn_support_to_sculk(c.pos) {
                     c.charge - 1
-                } else if self.bs.rng.next_int_bound(CHARGE_DECAY_RATE) == 0 {
+                } else if self.bs.rng.next_int_bound(DECAY_ONE_IN) == 0 {
                     (c.charge as f32 * 0.5).floor() as i32
                 } else {
                     c.charge
                 }
             }
-            SculkKind::Sculk => self.sculk_use_charge(c, origin),
+            SculkKind::Sculk => self.spend_charge_on_sculk(c, origin),
         }
     }
 
     /// A charge on sculk: now and then it grows a sensor or a shrieker above (far enough from
     /// the catalyst, without too many of them around) or decays, faster far from the catalyst.
-    fn sculk_use_charge(&mut self, c: &SculkCharge, origin: P) -> i32 {
+    fn spend_charge_on_sculk(&mut self, c: &SculkCharge, origin: P) -> i32 {
         let charge = c.charge;
-        if charge == 0 || self.bs.rng.next_int_bound(CHARGE_DECAY_RATE) != 0 {
+        if charge == 0 || self.bs.rng.next_int_bound(DECAY_ONE_IN) != 0 {
             return charge;
         }
-        let close = dist_sqr(c.pos, origin) < f64::from(NO_GROWTH_RADIUS * NO_GROWTH_RADIUS);
-        if !close && self.can_place_growth(c.pos) {
+        let close = dist_sqr(c.pos, origin) < f64::from(BARE_RADIUS * BARE_RADIUS);
+        if !close && self.growth_has_room(c.pos) {
             if self.bs.rng.next_int_bound(GROWTH_COST) < charge {
                 self.place_growth(c.pos);
             }
             return (charge - GROWTH_COST).max(0);
         }
-        if self.bs.rng.next_int_bound(ADDITIONAL_DECAY_RATE) != 0 {
+        if self.bs.rng.next_int_bound(BARREN_LOSS_ONE_IN) != 0 {
             return charge;
         }
         let penalty = if close {
             1
         } else {
-            let outer = ((dist_sqr(c.pos, origin).sqrt() as f32) - NO_GROWTH_RADIUS as f32).powi(2);
-            let reach = ((24 - NO_GROWTH_RADIUS) * (24 - NO_GROWTH_RADIUS)) as f32;
+            let outer = ((dist_sqr(c.pos, origin).sqrt() as f32) - BARE_RADIUS as f32).powi(2);
+            let reach = ((24 - BARE_RADIUS) * (24 - BARE_RADIUS)) as f32;
             ((charge as f32 * (outer / reach).min(1.0) * 0.5) as i32).max(1)
         };
         charge - penalty
@@ -494,7 +495,7 @@ impl Server {
 
     /// Air (or water) above, and at most 2 growth inhibitors (sensors, shriekers) in the 9×3×9
     /// box from the cell up.
-    fn can_place_growth(&self, p: P) -> bool {
+    fn growth_has_room(&self, p: P) -> bool {
         let up = self.get(above(p));
         let v = self.view();
         if !(v.is_air(up) || (v.block(up) == self.bs.t.id.water && self.holds_water_source(up))) {
@@ -542,21 +543,21 @@ impl Server {
 
     /// Veins spread from the charge's block: from a block that is not sculk, those it already
     /// had face by face (`facings`), or all around it within the same cell before it ever moved.
-    fn attempt_spread_vein(&mut self, kind: SculkKind, p: P, state: u32, facings: Option<u8>) -> bool {
+    fn grow_veins_here(&mut self, kind: SculkKind, p: P, state: u32, facings: Option<u8>) -> bool {
         match (kind, facings) {
             (SculkKind::Other, None) => {
                 let current = self.get(p);
-                self.vein_spread_all(current, p, true) > 0
+                self.creep_from_every_face(current, p, true) > 0
             }
             (SculkKind::Other, Some(faces)) if faces != 0 => {
-                (self.view().is_air(state) || self.holds_water_source(state)) && self.vein_regrow(p, state, faces)
+                (self.view().is_air(state) || self.holds_water_source(state)) && self.lay_vein_faces(p, state, faces)
             }
-            _ => self.vein_spread_all(state, p, false) > 0,
+            _ => self.creep_from_every_face(state, p, false) > 0,
         }
     }
 
     /// A vein with the faces of `faces` that can attach placed at `p` (waterlogged in a fluid).
-    fn vein_regrow(&mut self, p: P, existing: u32, faces: u8) -> bool {
+    fn lay_vein_faces(&mut self, p: P, existing: u32, faces: u8) -> bool {
         let v = self.view();
         let mut s = v.default_state(self.bs.t.id.sculk_vein);
         let mut any = false;
@@ -579,7 +580,7 @@ impl Server {
     /// Spreading of veins from every face of `state` at `p` towards every direction (each face
     /// a source for a block that is not a vein); `same_cell`: only inside the cell itself. The
     /// number of faces placed.
-    fn vein_spread_all(&mut self, state: u32, p: P, same_cell: bool) -> u32 {
+    fn creep_from_every_face(&mut self, state: u32, p: P, same_cell: bool) -> u32 {
         let is_vein = self.view().block(state) == self.bs.t.id.sculk_vein;
         let mut placed = 0;
         for from in Dir::ALL {
@@ -627,7 +628,7 @@ impl Server {
         let manhattan: i32 = (0..3).map(|i| (source[i] - q[i]).abs()).sum();
         if manhattan == 2 {
             let n = rel(source, face.opposite());
-            if v.sturdy(self.get(n), face) {
+            if v.sturdy(self.get(n), face) && self.lid_bears(n, face) {
                 return false;
             }
         }
@@ -675,7 +676,7 @@ impl Server {
     /// A vein turns the block it lies on into sculk (a face drawn at random among its own): the
     /// block becomes sculk, entities on it are pushed up, veins spread from it and the veins
     /// around it give up their faces against sculk.
-    fn attempt_place_sculk(&mut self, p: P) -> bool {
+    fn turn_support_to_sculk(&mut self, p: P) -> bool {
         let state = self.get(p);
         let mut dirs = Dir::ALL;
         shuffle(&mut self.bs.rng, &mut dirs);
@@ -694,7 +695,7 @@ impl Server {
             let old_top = self.data.shape(self.view().info(old).collision).iter().map(|b| b.max[1]).fold(0.0, f64::max);
             self.push_entities_up(sp, old_top, 1.0);
             self.block_sound(sp, "minecraft:block.sculk.spread", 1.0, 1.0);
-            self.vein_spread_all(sculk, sp, false);
+            self.creep_from_every_face(sculk, sp, false);
             for d in Dir::ALL {
                 if d == support.opposite() {
                     continue;
@@ -702,7 +703,7 @@ impl Server {
                 let vp = rel(sp, d);
                 let vs = self.get(vp);
                 if self.view().block(vs) == self.bs.t.id.sculk_vein {
-                    self.on_discharged(SculkKind::Vein, vs, vp);
+                    self.charge_leaves_vein(SculkKind::Vein, vs, vp);
                 }
             }
             return true;
@@ -712,7 +713,7 @@ impl Server {
 
     /// A charge leaves a vein: its faces against sculk go, a vein left without faces becomes
     /// air or water.
-    fn on_discharged(&mut self, kind: SculkKind, state: u32, p: P) {
+    fn charge_leaves_vein(&mut self, kind: SculkKind, state: u32, p: P) {
         let v = self.view();
         if kind != SculkKind::Vein || v.block(state) != self.bs.t.id.sculk_vein {
             return;
@@ -734,16 +735,16 @@ impl Server {
     /// The cell a charge moves to: one of the 18 neighbours without corners, drawn in a random
     /// order, holding sculk or a vein and reachable (an edge move needs one open side); the
     /// last such found, or the first vein lying on a block sculk can replace.
-    fn valid_movement_pos(&mut self, p: P) -> Option<P> {
+    fn next_charge_cell(&mut self, p: P) -> Option<P> {
         let mut offsets = NEIGHBOURS_WITHOUT_CORNERS;
         shuffle(&mut self.bs.rng, &mut offsets);
         let mut best = p;
         for o in offsets {
             let n = [p[0] + o[0], p[1] + o[1], p[2] + o[2]];
             let s = self.get(n);
-            if self.sculk_kind(s) != SculkKind::Other && self.movement_unobstructed(p, n) {
+            if self.sculk_kind(s) != SculkKind::Other && self.charge_can_pass(p, n) {
                 best = n;
-                if self.vein_has_substrate(s, n) {
+                if self.vein_on_convertible(s, n) {
                     break;
                 }
             }
@@ -751,14 +752,14 @@ impl Server {
         (best != p).then_some(best)
     }
 
-    fn movement_unobstructed(&self, from: P, to: P) -> bool {
+    fn charge_can_pass(&self, from: P, to: P) -> bool {
         let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
         if d[0].abs() + d[1].abs() + d[2].abs() == 1 {
             return true;
         }
         let open = |dir: Dir| {
             let t = rel(from, dir);
-            !self.view().sturdy(self.get(t), dir.opposite())
+            !(self.view().sturdy(self.get(t), dir.opposite()) && self.lid_bears(t, dir.opposite()))
         };
         let dx = if d[0] < 0 { Dir::West } else { Dir::East };
         let dy = if d[1] < 0 { Dir::Down } else { Dir::Up };
@@ -773,7 +774,7 @@ impl Server {
     }
 
     /// A vein with a face on a block sculk can replace.
-    fn vein_has_substrate(&self, s: u32, p: P) -> bool {
+    fn vein_on_convertible(&self, s: u32, p: P) -> bool {
         let v = self.view();
         v.block(s) == self.bs.t.id.sculk_vein
             && Dir::ALL.iter().any(|&d| v.get_bool(s, d.key()) && self.tag_id(TagId::SculkReplaceable, v.block(self.get(rel(p, d)))))

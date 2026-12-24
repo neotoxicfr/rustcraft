@@ -14,7 +14,8 @@ use std::sync::atomic::AtomicU64;
 use crate::blocks::probe::Probe;
 
 /// Allocation calls of the whole test binary (feature `memstats`): the game's allocator
-/// (mimalloc) wrapped by a counter; replaces the plain test allocator of `lib.rs`.
+/// (mimalloc) wrapped by a counter; replaces the plain test allocator of `lib.rs`, whose counts per
+/// thread (`test_alloc`) it keeps up to date too.
 pub(crate) static ALLOCS: AtomicU64 = AtomicU64::new(0);
 
 // A global allocator is an `unsafe` trait: allowed here only, like the other counters of the repository.
@@ -29,6 +30,7 @@ mod counting {
     unsafe impl GlobalAlloc for Counting {
         unsafe fn alloc(&self, l: Layout) -> *mut u8 {
             super::ALLOCS.fetch_add(1, Relaxed);
+            crate::test_alloc::count(l.size());
             // SAFETY: same contract as the wrapped allocator.
             unsafe { mimalloc::MiMalloc.alloc(l) }
         }
@@ -38,11 +40,13 @@ mod counting {
         }
         unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
             super::ALLOCS.fetch_add(1, Relaxed);
+            crate::test_alloc::count(l.size());
             // SAFETY: same contract as the wrapped allocator.
             unsafe { mimalloc::MiMalloc.alloc_zeroed(l) }
         }
         unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
             super::ALLOCS.fetch_add(1, Relaxed);
+            crate::test_alloc::count(n.saturating_sub(l.size()));
             // SAFETY: `p` comes from this allocator with layout `l`.
             unsafe { mimalloc::MiMalloc.realloc(p, l, n) }
         }
@@ -67,7 +71,7 @@ pub(crate) fn perf_pack_dir() -> PathBuf {
     dir
 }
 
-fn copy_tree(from: &Path, to: &Path) {
+pub(crate) fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).expect("pack folder");
     for e in std::fs::read_dir(from).expect("pack read").flatten() {
         let target = to.join(e.file_name());

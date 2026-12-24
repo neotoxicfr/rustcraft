@@ -10,6 +10,15 @@ use super::species::Kind;
 use crate::player::Stack;
 use crate::server::Server;
 
+/// Gives the mob a custom name (name tag, spawn egg): a vindicator named "Johnny" turns Johnny at
+/// once, like the game's renaming, and no later name takes that back.
+pub(crate) fn set_custom_name(m: &mut Mob, name: &rc_proto::nbt::Nbt) {
+    if m.kind == Kind::Vindicator && super::illagers::plain_name(name) == "Johnny" {
+        m.ill.johnny = true;
+    }
+    m.custom_name = Some(name.clone());
+}
+
 /// Makes the mob a baby if its species allows it; true if it became one.
 pub(crate) fn set_baby(m: &mut Mob) -> bool {
     match m.kind {
@@ -25,9 +34,9 @@ pub(crate) fn set_baby(m: &mut Mob) -> bool {
         }
         Kind::SulfurCube => m.set_baby(true),
         // Species that cannot be babies.
-        Kind::CamelHusk | Kind::Frog | Kind::ZombieNautilus | Kind::Parrot => {}
+        Kind::CamelHusk | Kind::Frog | Kind::ZombieNautilus | Kind::Parrot | Kind::WanderingTrader => {}
         k if k.ageable() => {
-            m.age = -24000;
+            m.age = super::brainy::baby_start_age(k);
             super::piglins::age_boundary(m);
         }
         _ => {}
@@ -149,7 +158,8 @@ impl Server {
         if held.id == "minecraft:name_tag"
             && let Some(name) = crate::items::component(&held, "minecraft:custom_name")
         {
-            m.custom_name = Some(name.clone());
+            set_custom_name(m, name);
+            super::wither::boss::refresh_bar_name(self, m); // F16: boss bar
             m.persistent = true;
             self.consume_held(slot);
             return true;
@@ -169,7 +179,7 @@ impl Server {
         crate::items::component(egg, "minecraft:entity_data")
             .and_then(|d| d.get("id"))
             .and_then(rc_proto::nbt::Nbt::as_str)
-            .map(str::to_owned)
+            .map(|id| crate::resource_id::full_id(id).into_owned())
             .or_else(|| {
                 self.life
                     .items
@@ -178,14 +188,15 @@ impl Server {
             })
     }
 
-    /// Baby born from an egg placed on a mob of its species: breeding baby (the
-    /// mob stands in for both parents) or new mob, at its position, null look, name
-    /// of the egg, egg consumed outside creative. False if the species differs or cannot be a baby.
+    /// Baby born from an egg placed on a mob of its species: the young its species would breed
+    /// (the mob stands in for both parents) or a new mob, at its position, null look, name of the
+    /// egg, egg consumed outside creative. False if the species differs or cannot be a baby. Only
+    /// the server knows: it swings the player's arm.
     fn egg_offspring(&mut self, m: &mut Mob, slot: usize, egg: &Stack) -> bool {
         if self.egg_kind(egg) != Some(m.kind) {
             return false;
         }
-        let mut baby = if bred_here(m.kind) { self.breed_offspring(m, None) } else { self.new_mob(m.kind, m.pos(), 0.0) };
+        let mut baby = self.offspring_of_one(m);
         if !set_baby(&mut baby) {
             return false;
         }
@@ -193,8 +204,6 @@ impl Server {
         baby.old = m.pos();
         baby.yaw = 0.0;
         baby.pitch = 0.0;
-        baby.head_yaw = 0.0;
-        baby.body_yaw = 0.0;
         self.apply_species_components(&mut baby, egg);
         Self::apply_stack_name_and_data(&mut baby, egg);
         match m.kind {
@@ -206,9 +215,42 @@ impl Server {
             Kind::Fox => super::wild::fox::add_trusted(&mut baby, self.uuid),
             _ => {}
         }
+        if baby.kind == Kind::Villager {
+            self.npc_init(&mut baby); // its brain is made for a child
+        }
         self.add_mob(baby);
         self.consume_held(slot);
+        self.mobs.interaction_swing = super::brains::InteractSwing::ServerOnly;
         true
+    }
+
+    /// The young of `m` with itself, as its species passes things on; a new mob for the species
+    /// that pass nothing on.
+    fn offspring_of_one(&mut self, m: &mut Mob) -> Mob {
+        let (id, variant, villager_type) = (m.id, m.variant, m.villager[0]);
+        match m.kind {
+            k if bred_here(k) => self.breed_offspring(m, None),
+            k if super::mounts::handles(k) => {
+                let same = m.clone();
+                self.mount_offspring(m, &same)
+            }
+            Kind::Rabbit | Kind::Mooshroom => super::surface::offspring(self, m, variant),
+            k if super::wild::handles(k) => super::wild::offspring(self, m, None),
+            // It is out of the list during the click: no partner found means itself.
+            Kind::Goat => super::brainy::goat::offspring(self, m, id),
+            Kind::Axolotl => super::brainy::axolotl::offspring(self, m, id),
+            Kind::Nautilus => self.nautilus_offspring(m),
+            Kind::Villager => self.villager_offspring(m, villager_type),
+            k => {
+                let mut baby = self.new_mob(k, m.pos(), 0.0);
+                match k {
+                    Kind::Hoglin => baby.persistent = true,
+                    Kind::SulfurCube => baby.set_size(1, true),
+                    _ => {}
+                }
+                baby
+            }
+        }
     }
 
     /// Breeding baby of the species bred here (cow, pig, chicken, cat, wolf,
@@ -252,7 +294,7 @@ impl Server {
         if c == m.wool & 15 {
             return false;
         }
-        self.entity_sound(m.id, "minecraft:item.dye.use", 7, 1.0, 1.0);
+        self.entity_sound_for_others(m.id, "minecraft:item.dye.use", 7, m.pos(), 1.0, 1.0);
         m.wool = c;
         self.consume_held(slot);
         true
@@ -264,23 +306,36 @@ impl Server {
             && self.item_tag(item, tag)
         {
             if m.age == 0 && !m.is_in_love() {
-                self.consume_held(slot);
-                m.in_love = 600;
-                m.love_cause = true; // S9: breeding credited to the player
-                self.mob_event(m, 18);
+                self.feed_from(slot);
+                self.fall_in_love(m);
                 self.eating_sound(m);
-                // Only the server knows the animal fell in love: it swings the player's arm.
-                self.mobs.interaction_swing = super::brains::InteractSwing::ServerOnly;
                 return true;
             }
             if m.is_baby() && !m.mount.age_locked {
-                self.consume_held(slot);
+                self.feed_from(slot);
                 super::mounts::age_up(m, super::mounts::feeding_secs(-m.age), true);
                 self.eating_sound(m);
                 return true;
             }
         }
         self.golden_dandelion(m, slot, item)
+    }
+
+    /// Love an animal falls into for the food of this player, who is credited for its young. Only
+    /// the server knows of it: it swings the player's arm.
+    pub(crate) fn fall_in_love(&mut self, m: &mut Mob) {
+        m.in_love = 600;
+        m.love_cause = Some(Box::new(self.uuid));
+        self.mob_event(m, 18);
+        self.mobs.interaction_swing = super::brains::InteractSwing::ServerOnly;
+    }
+
+    /// One unit of the player's item given to a mob, and what it leaves behind handed back (the
+    /// bowl of a stew fed to a wolf).
+    pub(crate) fn feed_from(&mut self, slot: usize) {
+        let Some(before) = self.slots[slot].clone() else { return };
+        self.consume_held(slot);
+        self.give_use_remainder(slot, &before);
     }
 
     /// Eating sound specific to the species, that of its sound variant: cat (volume and pitch 1),
@@ -299,7 +354,7 @@ impl Server {
     fn tame_feed(&mut self, m: &mut Mob, slot: usize, factor: f32, default: f32) {
         let held = self.slots[slot].clone();
         let heal = held.as_ref().and_then(|h| self.life.items.food(h)).map_or(default, |f| factor * f.0 as f32);
-        self.consume_held(slot);
+        self.feed_from(slot);
         if m.health > 0.0 {
             m.health = (m.health + heal).min(m.max_health());
         }
@@ -352,7 +407,7 @@ impl Server {
                     return true;
                 }
             } else if self.item_tag(&item, "minecraft:cat_food") {
-                self.consume_held(slot);
+                self.feed_from(slot);
                 self.try_tame(m);
                 m.persistent = true;
                 self.eating_sound(m);
@@ -447,8 +502,7 @@ impl Server {
             return true;
         }
         let (before, max) = (items.damage(&armor), items.max_damage(&armor));
-        let armor_tag = items.has_tag("minecraft:enchantable/armor", &armor.id);
-        let n = self.unbreaking_kept(&armor, dmg.ceil() as i32, armor_tag);
+        let n = self.ench_item_count(Some(&armor), "minecraft:item_damage", dmg.ceil() as i32);
         if n <= 0 {
             return true;
         }
@@ -481,4 +535,47 @@ impl Server {
 /// Species whose breeding baby is built by `breed_offspring`.
 fn bred_here(k: Kind) -> bool {
     matches!(k, Kind::Cow | Kind::Pig | Kind::Chicken | Kind::Cat | Kind::Wolf | Kind::Sheep)
+}
+
+#[cfg(test)]
+mod tests {
+    use rc_proto::nbt::Nbt;
+
+    use super::super::species::Kind;
+    use crate::player::Stack;
+
+    fn name_tag(name: &str) -> Stack {
+        let components = Nbt::Compound(vec![("minecraft:custom_name".into(), Nbt::String(name.into()))]);
+        Stack { id: "minecraft:name_tag".into(), count: 1, components: Some(components) }
+    }
+
+    /// A name tag "Johnny" makes a vindicator Johnny at once (saved with it), a later name does not
+    /// take it back, and the name "Johnny" on another species changes nothing else. Fails on the
+    /// code before (the name was set, Johnny only after a reload).
+    #[test]
+    fn name_tag_johnny_turns_a_vindicator_johnny_at_once() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("name-tag-johnny");
+        let hand = 36 + p.s.held as usize;
+        let mut v = p.s.new_mob(Kind::Vindicator, [2.5, -60.0, 0.5], 0.0);
+        p.s.slots[hand] = Some(name_tag("Bob"));
+        assert!(p.s.important_interact(&mut v, hand), "name tag refused");
+        assert!(!v.ill.johnny, "any name makes it Johnny");
+        p.s.slots[hand] = Some(name_tag("Johnny"));
+        assert!(p.s.important_interact(&mut v, hand), "name tag refused");
+        assert!(v.ill.johnny, "named Johnny, not Johnny");
+        assert_eq!(crate::nbtio::int(&v.save(), "Johnny"), Some(1), "Johnny not saved");
+        p.s.slots[hand] = Some(name_tag("Bob"));
+        assert!(p.s.important_interact(&mut v, hand), "name tag refused");
+        assert!(v.ill.johnny, "a later name takes Johnny back");
+        let mut pillager = p.s.new_mob(Kind::Pillager, [4.5, -60.0, 0.5], 0.0);
+        p.s.slots[hand] = Some(name_tag("Johnny"));
+        assert!(p.s.important_interact(&mut pillager, hand), "name tag refused");
+        assert!(!pillager.ill.johnny, "a pillager named Johnny");
+        // The name read with the entity (summoned, loaded) does not set the flag.
+        let mut named = p.s.new_mob(Kind::Vindicator, [2.5, -60.0, 0.5], 0.0).save();
+        crate::nbtio::set(&mut named, "CustomName", Nbt::String("Johnny".into()));
+        let mut read = p.s.new_mob(Kind::Vindicator, [2.5, -60.0, 0.5], 0.0);
+        read.load(&named);
+        assert!(read.custom_name.is_some() && !read.ill.johnny, "Johnny by the name read alone");
+    }
 }

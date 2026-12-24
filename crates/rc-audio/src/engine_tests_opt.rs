@@ -2,7 +2,7 @@
 //! depend neither on the game installation nor on a device (simulated output).
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -14,10 +14,13 @@ const JSON: &str = r#"{
   "test.stereo": {"sounds": [{"name": "test/stereo", "volume": 0.8}]}
 }"#;
 
-/// Minimal resources in `target/test-audio/<name>` (the `.ogg` files are never decoded:
-/// their PCM is put in the cache in advance).
+/// Minimal resources in `target/test-audio` (the `.ogg` files are never decoded: their PCM is put
+/// in the cache in advance). A folder per call: two tests of the same name would otherwise empty
+/// each other's `sounds.json` while it is read.
 fn assets(name: &str) -> Arc<Assets> {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-audio").join(name);
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    let own = format!("{name}-{}", CALLS.fetch_add(1, Ordering::Relaxed));
+    let dir = rc_testdata::scratch(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-audio").join(own));
     let snd = dir.join("assets/minecraft/sounds/test");
     std::fs::create_dir_all(&snd).unwrap();
     for f in ["mono", "loop", "stereo"] {
@@ -53,7 +56,7 @@ pub(super) fn headless(opt: Opt, name: &str) -> (AudioEngine, Mixer) {
     (e, m)
 }
 
-fn mono_at(p: [f64; 3], seed: i64) -> SoundRequest {
+pub(super) fn mono_at(p: [f64; 3], seed: i64) -> SoundRequest {
     SoundRequest::new("test.mono", Category::Block).at(p).seed(Some(seed))
 }
 
@@ -256,6 +259,12 @@ fn fake(delay: u64, hold: bool, fail: bool, marker: Arc<()>) -> Opener {
             drop(marker);
             return Err(Error("simulated opening refused".into()));
         }
+        if !hold {
+            // Sabotage: the stream is released before it ever runs, so the mixer cannot render a
+            // queued sound whatever the scheduling of the threads.
+            drop((m, marker));
+            return Ok((Box::new(()), 44_100, "fake".into(), Steps::default()));
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let s = stop.clone();
         let handle = std::thread::spawn(move || {
@@ -265,13 +274,7 @@ fn fake(delay: u64, hold: bool, fail: bool, marker: Arc<()>) -> Opener {
                 std::thread::sleep(Duration::from_millis(1));
             }
         });
-        let dev = FakeDevice { stop, handle: Some(handle), _marker: marker };
-        let stream: Box<dyn std::any::Any> = if hold {
-            Box::new(dev)
-        } else {
-            drop(dev);
-            Box::new(())
-        };
+        let stream: Box<dyn std::any::Any> = Box::new(FakeDevice { stop, handle: Some(handle), _marker: marker });
         Ok((stream, 44_100, "fake".into(), Steps::default()))
     })
 }
@@ -473,10 +476,89 @@ fn reopen_without_outbox_releases_old_output_when_stop_lost() {
 
 // --- C4-M24: allocation-free launch (`RUSTCRAFT_OPT_SOUNDIDS`) ---
 
-/// Reserve counters equal to the recount of the instances.
-fn check_counts(e: &AudioEngine) {
-    let n = e.instances.values().filter(|i| i.stream).count();
-    assert_eq!(e.counts, [e.instances.len() - n, n], "reserve counters");
+/// Reserve counters equal to the recount of the instances that hold a channel.
+pub(super) fn check_counts(e: &AudioEngine) {
+    let held = |stream: bool| e.instances.values().filter(|i| i.holds_channel && i.stream == stream).count();
+    assert_eq!(e.counts, [held(false), held(true)], "reserve counters");
+}
+
+/// Normal reserve full (246 loops and one repeated sound): each repeat takes the place of its
+/// own finished instance instead of being refused by it, and a new sound is still refused.
+#[test]
+fn repeat_replaces_its_finished_instance_in_a_full_reserve() {
+    for (opt, name) in [(Opt::NEW, "repeat-full-new"), (Opt { ids: false, ..Opt::NEW }, "repeat-full-old")] {
+        let (mut e, mut m) = headless(opt, name);
+        let r = e.play_request(SoundRequest::new("test.mono", Category::Neutral).seed(Some(1)).looping(1)).expect("repeated sound");
+        for i in 0..e.max_normal - 1 {
+            e.play_request(loop_at([i as f64, 64.0, 0.0], i as i64)).expect("loop");
+        }
+        assert!(e.play_request(mono_at([0.0; 3], 2)).is_none(), "{name}: reserve not full");
+        let mut out = vec![0.0f32; 2 * 480];
+        let mut repeats = 0;
+        for t in 0..19 {
+            let before = e.instances[&r.0].start_tick;
+            for _ in 0..5 {
+                m.process(&mut out);
+            }
+            e.tick();
+            check_counts(&e);
+            assert!(e.is_playing(r), "{name}: repeat lost at tick {t}");
+            repeats += usize::from(e.instances[&r.0].start_tick != before);
+        }
+        assert!(repeats >= 2, "{name}: {repeats} repeats, the sound never ended: empty proof");
+        // Between two repeats its channel is free for any sound; while it plays, none is.
+        while e.instances[&r.0].state != State::Playing {
+            e.tick();
+        }
+        assert!(e.play_request(mono_at([0.0; 3], 3)).is_none(), "{name}: new sound accepted by a full reserve");
+    }
+}
+
+/// Singleplayer pause: a music track that ends releases its channel at once (the music manager
+/// then sees it gone), without the counter or the deferred queue moving; other ended sounds stay
+/// followed until the game resumes.
+#[test]
+fn paused_tick_releases_ended_music() {
+    let (mut e, mut m) = headless(Opt::NEW, "paused-music");
+    let music = e.play_request(SoundRequest::new("test.mono", Category::Music).seed(Some(1))).expect("music");
+    let click = e.play_request(SoundRequest::new("test.mono", Category::Ui).seed(Some(2))).expect("click");
+    let later = e.play_request(mono_at([0.0; 3], 3).delay(1)).expect("deferred");
+    e.pause_all_except(&[Category::Music, Category::Ui]);
+    let ticks = e.ticks;
+    let mut out = vec![0.0f32; 2 * 480];
+    for _ in 0..40 {
+        m.process(&mut out);
+        e.tick_paused();
+    }
+    assert!(!e.is_playing(music) && !e.is_playing(click), "sounds not played to the end");
+    assert!(!e.is_active(music), "ended music still followed during the pause");
+    assert!(e.is_active(click), "ended interface sound forgotten during the pause");
+    assert_eq!(e.ticks, ticks, "counter moved during the pause");
+    assert!(e.is_active(later) && !e.instances.contains_key(&later.0), "deferred sound started during the pause");
+    check_counts(&e);
+}
+
+/// Subtitles drained every frame: same events as the taken list, and the queue keeps its buffer,
+/// so the next bursts of the same size do not allocate.
+#[test]
+fn drained_subtitles_keep_the_queue_buffer() {
+    let (mut e, _m) = headless(Opt::NEW, "drained-subtitles");
+    assert_eq!(e.drain_subtitles().count(), 0, "subtitles off");
+    e.set_subtitles(true);
+    let burst = |e: &mut AudioEngine| {
+        for i in 0..5 {
+            e.play_request(mono_at([f64::from(i), 64.0, 0.0], i64::from(i))).expect("sound launched");
+        }
+    };
+    burst(&mut e);
+    let buffer = e.subtitles.as_ref().map(|l| (l.as_ptr(), l.capacity()));
+    for round in 0..3 {
+        let seen: Vec<f64> = e.drain_subtitles().map(|s| s.pos[0]).collect();
+        assert_eq!(seen, [0.0, 1.0, 2.0, 3.0, 4.0], "round {round}");
+        assert_eq!(e.drain_subtitles().count(), 0, "round {round}: queue not emptied");
+        burst(&mut e);
+        assert_eq!(e.subtitles.as_ref().map(|l| (l.as_ptr(), l.capacity())), buffer, "round {round}: buffer lost");
+    }
 }
 
 /// Mixed scenario: direct launches and requests (loops, repeated with delay, deferred),

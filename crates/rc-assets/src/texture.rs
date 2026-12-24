@@ -1,7 +1,7 @@
 //! Block textures: PNG decoding to RGBA8, first frame of animated textures, resizing to
 //! the common size, transparency analysis per area (rule of `docs/specs/models.md`).
 
-use crate::source::{Assets, split_id};
+use crate::source::{Assets, read_int, split_id};
 
 impl std::fmt::Debug for Image {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -53,13 +53,9 @@ impl Image {
         Image { width: size, height: size, rgba }
     }
 
+    /// Four bytes per pixel whatever the kind of the file (palette expanded, grays copied to the
+    /// three colours, opaque without transparency), like every image the game reads.
     pub fn decode_png(bytes: &[u8]) -> Option<Self> {
-        Self::decode_png_typed(bytes).map(|(i, _)| i)
-    }
-
-    /// Like [`Image::decode_png`], with the pixel kind of the file after expansion (palette
-    /// expanded to RGB or RGBA): grays keep their luminance in red.
-    pub fn decode_png_typed(bytes: &[u8]) -> Option<(Self, png::ColorType)> {
         let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
         dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = dec.read_info().ok()?;
@@ -76,7 +72,7 @@ impl Image {
             png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
             png::ColorType::Indexed => return None,
         };
-        Some((Image { width: w, height: h, rgba }, info.color_type))
+        Some(Image { width: w, height: h, rgba })
     }
 
     /// The top-left `width` × `height` rectangle: the first frame of an animation strip. The
@@ -206,12 +202,17 @@ fn read_meta(assets: &Assets, file: &str) -> Option<serde_json::Value> {
     assets.read(&format!("{file}.mcmeta")).and_then(|b| serde_json::from_slice(&b).ok())
 }
 
+/// Strictly positive integer `key` of an `animation` section; `None` if absent or not positive.
+/// Read like the game: the low 32 bits, signed, and only then the sign (2³² is a zero, refused).
+fn positive(animation: &serde_json::Value, key: &str) -> Option<u32> {
+    read_int(animation.get(key)?).filter(|v| *v > 0).map(|v| v as u32)
+}
+
 /// Size of the frames an `animation` section declares for a `width` × `height` image: its
 /// `width` and `height`, each defaulting to the image's, or a square of the smaller side when
 /// it gives neither (the game's rule).
 pub fn declared_frame_size(animation: &serde_json::Value, width: u32, height: u32) -> (u32, u32) {
-    let positive = |k: &str| animation.get(k).and_then(serde_json::Value::as_u64).filter(|&v| v > 0).map(|v| v as u32);
-    match (positive("width"), positive("height")) {
+    match (positive(animation, "width"), positive(animation, "height")) {
         (Some(w), Some(h)) => (w, h),
         (Some(w), None) => (w, height),
         (None, Some(h)) => (width, h),
@@ -254,7 +255,7 @@ pub struct Loaded {
 }
 
 /// `w` × `h` rectangle of an image starting at (x0, y0).
-fn cut(img: &Image, x0: u32, y0: u32, w: u32, h: u32) -> Image {
+pub(crate) fn cut(img: &Image, x0: u32, y0: u32, w: u32, h: u32) -> Image {
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
     for y in y0..y0 + h {
         let s = ((y * img.width + x0) * 4) as usize;
@@ -264,7 +265,7 @@ fn cut(img: &Image, x0: u32, y0: u32, w: u32, h: u32) -> Image {
 }
 
 /// Mipmap strategy and alpha bias (`texture` section of the `.png.mcmeta`).
-fn mip_meta(json: Option<&serde_json::Value>) -> (crate::mip::Strategy, f32) {
+pub(crate) fn mip_meta(json: Option<&serde_json::Value>) -> (crate::mip::Strategy, f32) {
     let t = json.and_then(|v| v.get("texture"));
     let strategy = t
         .and_then(|t| t.get("mipmap_strategy"))
@@ -303,7 +304,6 @@ pub fn load_animated(assets: &Assets, id: &str) -> Option<Loaded> {
 /// Splits a strip of frames according to the animation metadata (spec: `docs/specs/models.md`);
 /// the mips are computed on the whole strip then split frame by frame, like the game.
 pub fn split_frames(img: Image, meta: &serde_json::Value, mip: (crate::mip::Strategy, f32)) -> Loaded {
-    let positive = |k: &str| meta.get(k).and_then(serde_json::Value::as_u64).filter(|&v| v > 0).map(|v| v as u32);
     let (fw, fh) = declared_frame_size(meta, img.width, img.height);
     let per_row = img.width / fw;
     let count = per_row * (img.height / fh);
@@ -320,26 +320,42 @@ pub fn split_frames(img: Image, meta: &serde_json::Value, mip: (crate::mip::Stra
         })
         .collect();
     let frames: Vec<Image> = levels.iter().map(|l| l[0].clone()).collect();
-    let time = positive("frametime").unwrap_or(1);
+    Loaded { frames, animation: steps(meta, count), levels }
+}
+
+/// The frames of a texture without their mip levels, and its animation (`None`: still, a single
+/// frame); `None` if the file is absent or unreadable.
+pub fn load_frames(assets: &Assets, file: &str) -> Option<(Vec<Image>, Option<Animation>)> {
+    let img = assets.image(file)?;
+    let meta = read_meta(assets, file);
+    let Some(section) = meta.as_ref().and_then(|m| m.get("animation")) else {
+        return Some((vec![img], None));
+    };
+    let frames = animation_frames(img, section);
+    let animation = steps(section, frames.len() as u32);
+    Some((frames, animation))
+}
+
+/// Steps of an `animation` section over `count` frames; `None` with less than two of them.
+pub(crate) fn steps(meta: &serde_json::Value, count: u32) -> Option<Animation> {
+    let time = positive(meta, "frametime").unwrap_or(1);
     let steps: Vec<(u32, u32)> = match meta.get("frames").and_then(serde_json::Value::as_array) {
         None => (0..count).map(|i| (i, time)).collect(),
         Some(list) => list
             .iter()
             .filter_map(|f| match f {
-                serde_json::Value::Number(n) => Some((n.as_u64()?, u64::from(time))),
                 serde_json::Value::Object(o) => {
-                    let index = o.get("index")?.as_u64()?;
-                    Some((index, o.get("time").map_or_else(|| Some(u64::from(time)), serde_json::Value::as_u64)?))
+                    let own = o.get("time").filter(|t| !t.is_null());
+                    Some((read_int(o.get("index")?)?, own.map_or(Some(time as i32), read_int)?))
                 }
-                _ => None,
+                number => Some((read_int(number)?, time as i32)),
             })
-            .filter(|&(i, t)| i < u64::from(count) && t > 0)
-            .map(|(i, t)| (i as u32, t.min(u64::from(u32::MAX)) as u32))
+            .filter(|&(i, t)| i >= 0 && (i as u32) < count && t > 0)
+            .map(|(i, t)| (i as u32, t as u32))
             .collect(),
     };
     let interpolate = meta.get("interpolate").and_then(serde_json::Value::as_bool).unwrap_or(false);
-    let animation = (steps.len() > 1).then_some(Animation { frames: steps, interpolate });
-    Loaded { frames, animation, levels }
+    (steps.len() > 1).then_some(Animation { frames: steps, interpolate })
 }
 
 /// Biome colour palettes (`textures/colormap/*.png` of the jar or the packs).
@@ -512,5 +528,19 @@ mod tests {
         // A single step: fixed texture.
         let l = split_frames(strip(), &serde_json::json!({"frames": [1]}), Default::default());
         assert_eq!(l.animation, None);
+    }
+
+    /// A pack giving 2³² as a size or a duration: the low 32 bits are a zero, ignored like any
+    /// value that is not positive (it used to pass the check, then divide by zero); 2³² + 1 is 1.
+    #[test]
+    fn animation_integers_beyond_32_bits() {
+        let strip = || Image { width: 2, height: 6, rgba: vec![255; 48] };
+        for key in ["width", "height", "frametime"] {
+            let l = split_frames(strip(), &serde_json::json!({ key: 1_u64 << 32 }), Default::default());
+            assert_eq!((l.frames[0].width, l.frames[0].height, l.frames.len()), (2, 2, 3), "{key}");
+            assert_eq!(l.animation.expect("animated").frames, [(0, 1), (1, 1), (2, 1)], "{key}");
+        }
+        assert_eq!(declared_frame_size(&serde_json::json!({"width": (1_u64 << 32) + 1}), 2, 6), (1, 6));
+        assert_eq!(declared_frame_size(&serde_json::json!({"width": 1_u64 << 31}), 2, 6), (2, 2));
     }
 }

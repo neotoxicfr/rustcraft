@@ -1,0 +1,633 @@
+# Every kind of entity a command can create, each in its glass pen, 200 ticks; not the dragon, the
+# wither, lightning and TNT, which would reach the other pens.
+gamerule advance_time false
+gamerule advance_weather false
+gamerule spawn_mobs false
+gamerule random_tick_speed 0
+gamerule spawn_wandering_traders false
+time set noon
+tp AgentS6 52 -60 52
+load -1 -1 7 7
+region 0 -61 0 0 -61 0
+fill 0 -61 0 103 -61 103 minecraft:stone
+fill 0 -60 0 6 -56 6 minecraft:glass hollow
+seed 100000
+nextid 1000
+summon minecraft:acacia_boat 3.5 -59 3.5
+fill 8 -60 0 14 -56 6 minecraft:glass hollow
+seed 101000
+nextid 1020
+summon minecraft:acacia_chest_boat 11.5 -59 3.5
+fill 16 -60 0 22 -56 6 minecraft:glass hollow
+seed 102000
+nextid 1040
+summon minecraft:allay 19.5 -59 3.5
+fill 24 -60 0 30 -56 6 minecraft:glass hollow
+seed 103000
+nextid 1060
+summon minecraft:area_effect_cloud 27.5 -59 3.5
+fill 32 -60 0 38 -56 6 minecraft:glass hollow
+seed 104000
+nextid 1080
+summon minecraft:armadillo 35.5 -59 3.5
+fill 40 -60 0 46 -56 6 minecraft:glass hollow
+seed 105000
+nextid 1100
+summon minecraft:armor_stand 43.5 -59 3.5
+fill 48 -60 0 54 -56 6 minecraft:glass hollow
+seed 106000
+nextid 1120
+summon minecraft:arrow 51.5 -59 3.5
+fill 56 -60 0 62 -56 6 minecraft:glass hollow
+seed 107000
+nextid 1140
+summon minecraft:axolotl 59.5 -59 3.5
+fill 64 -60 0 70 -56 6 minecraft:glass hollow
+seed 108000
+nextid 1160
+summon minecraft:bamboo_chest_raft 67.5 -59 3.5
+fill 72 -60 0 78 -56 6 minecraft:glass hollow
+seed 109000
+nextid 1180
+summon minecraft:bamboo_raft 75.5 -59 3.5
+fill 80 -60 0 86 -56 6 minecraft:glass hollow
+seed 110000
+nextid 1200
+summon minecraft:bat 83.5 -59 3.5
+fill 88 -60 0 94 -56 6 minecraft:glass hollow
+seed 111000
+nextid 1220
+summon minecraft:bee 91.5 -59 3.5
+fill 96 -60 0 102 -56 6 minecraft:glass hollow
+seed 112000
+nextid 1240
+summon minecraft:birch_boat 99.5 -59 3.5
+fill 0 -60 8 6 -56 14 minecraft:glass hollow
+seed 113000
+nextid 1260
+summon minecraft:birch_chest_boat 3.5 -59 11.5
+fill 8 -60 8 14 -56 14 minecraft:glass hollow
+seed 114000
+nextid 1280
+summon minecraft:blaze 11.5 -59 11.5
+fill 16 -60 8 22 -56 14 minecraft:glass hollow
+seed 115000
+nextid 1300
+summon minecraft:block_display 19.5 -59 11.5
+fill 24 -60 8 30 -56 14 minecraft:glass hollow
+seed 116000
+nextid 1320
+summon minecraft:bogged 27.5 -59 11.5
+fill 32 -60 8 38 -56 14 minecraft:glass hollow
+seed 117000
+nextid 1340
+summon minecraft:breeze 35.5 -59 11.5
+fill 40 -60 8 46 -56 14 minecraft:glass hollow
+seed 118000
+nextid 1360
+summon minecraft:breeze_wind_charge 43.5 -59 11.5
+fill 48 -60 8 54 -56 14 minecraft:glass hollow
+seed 119000
+nextid 1380
+summon minecraft:camel 51.5 -59 11.5
+fill 56 -60 8 62 -56 14 minecraft:glass hollow
+seed 120000
+nextid 1400
+summon minecraft:camel_husk 59.5 -59 11.5
+fill 64 -60 8 70 -56 14 minecraft:glass hollow
+seed 121000
+nextid 1420
+summon minecraft:cat 67.5 -59 11.5
+fill 72 -60 8 78 -56 14 minecraft:glass hollow
+seed 122000
+nextid 1440
+summon minecraft:cave_spider 75.5 -59 11.5
+fill 80 -60 8 86 -56 14 minecraft:glass hollow
+seed 123000
+nextid 1460
+summon minecraft:cherry_boat 83.5 -59 11.5
+fill 88 -60 8 94 -56 14 minecraft:glass hollow
+seed 124000
+nextid 1480
+summon minecraft:cherry_chest_boat 91.5 -59 11.5
+fill 96 -60 8 102 -56 14 minecraft:glass hollow
+seed 125000
+nextid 1500
+summon minecraft:chest_minecart 99.5 -59 11.5
+fill 0 -60 16 6 -56 22 minecraft:glass hollow
+seed 126000
+nextid 1520
+summon minecraft:chicken 3.5 -59 19.5
+fill 8 -60 16 14 -56 22 minecraft:glass hollow
+seed 127000
+nextid 1540
+summon minecraft:cod 11.5 -59 19.5
+fill 16 -60 16 22 -56 22 minecraft:glass hollow
+seed 128000
+nextid 1560
+summon minecraft:command_block_minecart 19.5 -59 19.5
+fill 24 -60 16 30 -56 22 minecraft:glass hollow
+seed 129000
+nextid 1580
+summon minecraft:copper_golem 27.5 -59 19.5
+fill 32 -60 16 38 -56 22 minecraft:glass hollow
+seed 130000
+nextid 1600
+summon minecraft:cow 35.5 -59 19.5
+fill 40 -60 16 46 -56 22 minecraft:glass hollow
+seed 131000
+nextid 1620
+summon minecraft:creaking 43.5 -59 19.5
+fill 48 -60 16 54 -56 22 minecraft:glass hollow
+seed 132000
+nextid 1640
+summon minecraft:creeper 51.5 -59 19.5
+fill 56 -60 16 62 -56 22 minecraft:glass hollow
+seed 133000
+nextid 1660
+summon minecraft:cushion 59.5 -59 19.5
+fill 64 -60 16 70 -56 22 minecraft:glass hollow
+seed 134000
+nextid 1680
+summon minecraft:dark_oak_boat 67.5 -59 19.5
+fill 72 -60 16 78 -56 22 minecraft:glass hollow
+seed 135000
+nextid 1700
+summon minecraft:dark_oak_chest_boat 75.5 -59 19.5
+fill 80 -60 16 86 -56 22 minecraft:glass hollow
+seed 136000
+nextid 1720
+summon minecraft:dolphin 83.5 -59 19.5
+fill 88 -60 16 94 -56 22 minecraft:glass hollow
+seed 137000
+nextid 1740
+summon minecraft:donkey 91.5 -59 19.5
+fill 96 -60 16 102 -56 22 minecraft:glass hollow
+seed 138000
+nextid 1760
+summon minecraft:dragon_fireball 99.5 -59 19.5
+fill 0 -60 24 6 -56 30 minecraft:glass hollow
+seed 139000
+nextid 1780
+summon minecraft:drowned 3.5 -59 27.5
+fill 8 -60 24 14 -56 30 minecraft:glass hollow
+seed 140000
+nextid 1800
+summon minecraft:egg 11.5 -59 27.5
+fill 16 -60 24 22 -56 30 minecraft:glass hollow
+seed 141000
+nextid 1820
+summon minecraft:elder_guardian 19.5 -59 27.5
+fill 24 -60 24 30 -56 30 minecraft:glass hollow
+seed 142000
+nextid 1840
+summon minecraft:end_crystal 27.5 -59 27.5
+fill 32 -60 24 38 -56 30 minecraft:glass hollow
+seed 143000
+nextid 1860
+summon minecraft:ender_pearl 35.5 -59 27.5
+fill 40 -60 24 46 -56 30 minecraft:glass hollow
+seed 144000
+nextid 1880
+summon minecraft:enderman 43.5 -59 27.5
+fill 48 -60 24 54 -56 30 minecraft:glass hollow
+seed 145000
+nextid 1900
+summon minecraft:endermite 51.5 -59 27.5
+fill 56 -60 24 62 -56 30 minecraft:glass hollow
+seed 146000
+nextid 1920
+summon minecraft:evoker 59.5 -59 27.5
+fill 64 -60 24 70 -56 30 minecraft:glass hollow
+seed 147000
+nextid 1940
+summon minecraft:evoker_fangs 67.5 -59 27.5
+fill 72 -60 24 78 -56 30 minecraft:glass hollow
+seed 148000
+nextid 1960
+summon minecraft:experience_bottle 75.5 -59 27.5
+fill 80 -60 24 86 -56 30 minecraft:glass hollow
+seed 149000
+nextid 1980
+summon minecraft:experience_orb 83.5 -59 27.5
+fill 88 -60 24 94 -56 30 minecraft:glass hollow
+seed 150000
+nextid 2000
+summon minecraft:eye_of_ender 91.5 -59 27.5
+fill 96 -60 24 102 -56 30 minecraft:glass hollow
+seed 151000
+nextid 2020
+summon minecraft:falling_block 99.5 -59 27.5
+fill 0 -60 32 6 -56 38 minecraft:glass hollow
+seed 152000
+nextid 2040
+summon minecraft:fireball 3.5 -59 35.5
+fill 8 -60 32 14 -56 38 minecraft:glass hollow
+seed 153000
+nextid 2060
+summon minecraft:firework_rocket 11.5 -59 35.5
+fill 16 -60 32 22 -56 38 minecraft:glass hollow
+seed 154000
+nextid 2080
+summon minecraft:fox 19.5 -59 35.5
+fill 24 -60 32 30 -56 38 minecraft:glass hollow
+seed 155000
+nextid 2100
+summon minecraft:frog 27.5 -59 35.5
+fill 32 -60 32 38 -56 38 minecraft:glass hollow
+seed 156000
+nextid 2120
+summon minecraft:furnace_minecart 35.5 -59 35.5
+fill 40 -60 32 46 -56 38 minecraft:glass hollow
+seed 157000
+nextid 2140
+summon minecraft:ghast 43.5 -59 35.5
+fill 48 -60 32 54 -56 38 minecraft:glass hollow
+seed 158000
+nextid 2160
+summon minecraft:giant 51.5 -59 35.5
+fill 56 -60 32 62 -56 38 minecraft:glass hollow
+seed 159000
+nextid 2180
+summon minecraft:glow_item_frame 59.5 -59 35.5
+fill 64 -60 32 70 -56 38 minecraft:glass hollow
+seed 160000
+nextid 2200
+summon minecraft:glow_squid 67.5 -59 35.5
+fill 72 -60 32 78 -56 38 minecraft:glass hollow
+seed 161000
+nextid 2220
+summon minecraft:goat 75.5 -59 35.5
+fill 80 -60 32 86 -56 38 minecraft:glass hollow
+seed 162000
+nextid 2240
+summon minecraft:guardian 83.5 -59 35.5
+fill 88 -60 32 94 -56 38 minecraft:glass hollow
+seed 163000
+nextid 2260
+summon minecraft:happy_ghast 91.5 -59 35.5
+fill 96 -60 32 102 -56 38 minecraft:glass hollow
+seed 164000
+nextid 2280
+summon minecraft:hoglin 99.5 -59 35.5
+fill 0 -60 40 6 -56 46 minecraft:glass hollow
+seed 165000
+nextid 2300
+summon minecraft:hopper_minecart 3.5 -59 43.5
+fill 8 -60 40 14 -56 46 minecraft:glass hollow
+seed 166000
+nextid 2320
+summon minecraft:horse 11.5 -59 43.5
+fill 16 -60 40 22 -56 46 minecraft:glass hollow
+seed 167000
+nextid 2340
+summon minecraft:husk 19.5 -59 43.5
+fill 24 -60 40 30 -56 46 minecraft:glass hollow
+seed 168000
+nextid 2360
+summon minecraft:illusioner 27.5 -59 43.5
+fill 32 -60 40 38 -56 46 minecraft:glass hollow
+seed 169000
+nextid 2380
+summon minecraft:interaction 35.5 -59 43.5
+fill 40 -60 40 46 -56 46 minecraft:glass hollow
+seed 170000
+nextid 2400
+summon minecraft:iron_golem 43.5 -59 43.5
+fill 48 -60 40 54 -56 46 minecraft:glass hollow
+seed 171000
+nextid 2420
+summon minecraft:item 51.5 -59 43.5
+fill 56 -60 40 62 -56 46 minecraft:glass hollow
+seed 172000
+nextid 2440
+summon minecraft:item_display 59.5 -59 43.5
+fill 64 -60 40 70 -56 46 minecraft:glass hollow
+seed 173000
+nextid 2460
+summon minecraft:item_frame 67.5 -59 43.5
+fill 72 -60 40 78 -56 46 minecraft:glass hollow
+seed 174000
+nextid 2480
+summon minecraft:jungle_boat 75.5 -59 43.5
+fill 80 -60 40 86 -56 46 minecraft:glass hollow
+seed 175000
+nextid 2500
+summon minecraft:jungle_chest_boat 83.5 -59 43.5
+fill 88 -60 40 94 -56 46 minecraft:glass hollow
+seed 176000
+nextid 2520
+summon minecraft:leash_knot 91.5 -59 43.5
+fill 96 -60 40 102 -56 46 minecraft:glass hollow
+seed 177000
+nextid 2540
+summon minecraft:lingering_potion 99.5 -59 43.5
+fill 0 -60 48 6 -56 54 minecraft:glass hollow
+seed 178000
+nextid 2560
+summon minecraft:llama 3.5 -59 51.5
+fill 8 -60 48 14 -56 54 minecraft:glass hollow
+seed 179000
+nextid 2580
+summon minecraft:llama_spit 11.5 -59 51.5
+fill 16 -60 48 22 -56 54 minecraft:glass hollow
+seed 180000
+nextid 2600
+summon minecraft:magma_cube 19.5 -59 51.5
+fill 24 -60 48 30 -56 54 minecraft:glass hollow
+seed 181000
+nextid 2620
+summon minecraft:mangrove_boat 27.5 -59 51.5
+fill 32 -60 48 38 -56 54 minecraft:glass hollow
+seed 182000
+nextid 2640
+summon minecraft:mangrove_chest_boat 35.5 -59 51.5
+fill 40 -60 48 46 -56 54 minecraft:glass hollow
+seed 183000
+nextid 2660
+summon minecraft:mannequin 43.5 -59 51.5
+fill 48 -60 48 54 -56 54 minecraft:glass hollow
+seed 184000
+nextid 2680
+summon minecraft:marker 51.5 -59 51.5
+fill 56 -60 48 62 -56 54 minecraft:glass hollow
+seed 185000
+nextid 2700
+summon minecraft:minecart 59.5 -59 51.5
+fill 64 -60 48 70 -56 54 minecraft:glass hollow
+seed 186000
+nextid 2720
+summon minecraft:mooshroom 67.5 -59 51.5
+fill 72 -60 48 78 -56 54 minecraft:glass hollow
+seed 187000
+nextid 2740
+summon minecraft:mule 75.5 -59 51.5
+fill 80 -60 48 86 -56 54 minecraft:glass hollow
+seed 188000
+nextid 2760
+summon minecraft:nautilus 83.5 -59 51.5
+fill 88 -60 48 94 -56 54 minecraft:glass hollow
+seed 189000
+nextid 2780
+summon minecraft:oak_boat 91.5 -59 51.5
+fill 96 -60 48 102 -56 54 minecraft:glass hollow
+seed 190000
+nextid 2800
+summon minecraft:oak_chest_boat 99.5 -59 51.5
+fill 0 -60 56 6 -56 62 minecraft:glass hollow
+seed 191000
+nextid 2820
+summon minecraft:ocelot 3.5 -59 59.5
+fill 8 -60 56 14 -56 62 minecraft:glass hollow
+seed 192000
+nextid 2840
+summon minecraft:ominous_item_spawner 11.5 -59 59.5
+fill 16 -60 56 22 -56 62 minecraft:glass hollow
+seed 193000
+nextid 2860
+summon minecraft:painting 19.5 -59 59.5
+fill 24 -60 56 30 -56 62 minecraft:glass hollow
+seed 194000
+nextid 2880
+summon minecraft:pale_oak_boat 27.5 -59 59.5
+fill 32 -60 56 38 -56 62 minecraft:glass hollow
+seed 195000
+nextid 2900
+summon minecraft:pale_oak_chest_boat 35.5 -59 59.5
+fill 40 -60 56 46 -56 62 minecraft:glass hollow
+seed 196000
+nextid 2920
+summon minecraft:panda 43.5 -59 59.5
+fill 48 -60 56 54 -56 62 minecraft:glass hollow
+seed 197000
+nextid 2940
+summon minecraft:parched 51.5 -59 59.5
+fill 56 -60 56 62 -56 62 minecraft:glass hollow
+seed 198000
+nextid 2960
+summon minecraft:parrot 59.5 -59 59.5
+fill 64 -60 56 70 -56 62 minecraft:glass hollow
+seed 199000
+nextid 2980
+summon minecraft:phantom 67.5 -59 59.5
+fill 72 -60 56 78 -56 62 minecraft:glass hollow
+seed 200000
+nextid 3000
+summon minecraft:pig 75.5 -59 59.5
+fill 80 -60 56 86 -56 62 minecraft:glass hollow
+seed 201000
+nextid 3020
+summon minecraft:piglin 83.5 -59 59.5
+fill 88 -60 56 94 -56 62 minecraft:glass hollow
+seed 202000
+nextid 3040
+summon minecraft:piglin_brute 91.5 -59 59.5
+fill 96 -60 56 102 -56 62 minecraft:glass hollow
+seed 203000
+nextid 3060
+summon minecraft:pillager 99.5 -59 59.5
+fill 0 -60 64 6 -56 70 minecraft:glass hollow
+seed 204000
+nextid 3080
+summon minecraft:polar_bear 3.5 -59 67.5
+fill 8 -60 64 14 -56 70 minecraft:glass hollow
+seed 205000
+nextid 3100
+summon minecraft:poplar_boat 11.5 -59 67.5
+fill 16 -60 64 22 -56 70 minecraft:glass hollow
+seed 206000
+nextid 3120
+summon minecraft:poplar_chest_boat 19.5 -59 67.5
+fill 24 -60 64 30 -56 70 minecraft:glass hollow
+seed 207000
+nextid 3140
+summon minecraft:pufferfish 27.5 -59 67.5
+fill 32 -60 64 38 -56 70 minecraft:glass hollow
+seed 208000
+nextid 3160
+summon minecraft:rabbit 35.5 -59 67.5
+fill 40 -60 64 46 -56 70 minecraft:glass hollow
+seed 209000
+nextid 3180
+summon minecraft:ravager 43.5 -59 67.5
+fill 48 -60 64 54 -56 70 minecraft:glass hollow
+seed 210000
+nextid 3200
+summon minecraft:salmon 51.5 -59 67.5
+fill 56 -60 64 62 -56 70 minecraft:glass hollow
+seed 211000
+nextid 3220
+summon minecraft:sheep 59.5 -59 67.5
+fill 64 -60 64 70 -56 70 minecraft:glass hollow
+seed 212000
+nextid 3240
+summon minecraft:shulker 67.5 -59 67.5
+fill 72 -60 64 78 -56 70 minecraft:glass hollow
+seed 213000
+nextid 3260
+summon minecraft:shulker_bullet 75.5 -59 67.5
+fill 80 -60 64 86 -56 70 minecraft:glass hollow
+seed 214000
+nextid 3280
+summon minecraft:silverfish 83.5 -59 67.5
+fill 88 -60 64 94 -56 70 minecraft:glass hollow
+seed 215000
+nextid 3300
+summon minecraft:skeleton 91.5 -59 67.5
+fill 96 -60 64 102 -56 70 minecraft:glass hollow
+seed 216000
+nextid 3320
+summon minecraft:skeleton_horse 99.5 -59 67.5
+fill 0 -60 72 6 -56 78 minecraft:glass hollow
+seed 217000
+nextid 3340
+summon minecraft:slime 3.5 -59 75.5
+fill 8 -60 72 14 -56 78 minecraft:glass hollow
+seed 218000
+nextid 3360
+summon minecraft:small_fireball 11.5 -59 75.5
+fill 16 -60 72 22 -56 78 minecraft:glass hollow
+seed 219000
+nextid 3380
+summon minecraft:sniffer 19.5 -59 75.5
+fill 24 -60 72 30 -56 78 minecraft:glass hollow
+seed 220000
+nextid 3400
+summon minecraft:snow_golem 27.5 -59 75.5
+fill 32 -60 72 38 -56 78 minecraft:glass hollow
+seed 221000
+nextid 3420
+summon minecraft:snowball 35.5 -59 75.5
+fill 40 -60 72 46 -56 78 minecraft:glass hollow
+seed 222000
+nextid 3440
+summon minecraft:spawner_minecart 43.5 -59 75.5
+fill 48 -60 72 54 -56 78 minecraft:glass hollow
+seed 223000
+nextid 3460
+summon minecraft:spectral_arrow 51.5 -59 75.5
+fill 56 -60 72 62 -56 78 minecraft:glass hollow
+seed 224000
+nextid 3480
+summon minecraft:spider 59.5 -59 75.5
+fill 64 -60 72 70 -56 78 minecraft:glass hollow
+seed 225000
+nextid 3500
+summon minecraft:splash_potion 67.5 -59 75.5
+fill 72 -60 72 78 -56 78 minecraft:glass hollow
+seed 226000
+nextid 3520
+summon minecraft:spruce_boat 75.5 -59 75.5
+fill 80 -60 72 86 -56 78 minecraft:glass hollow
+seed 227000
+nextid 3540
+summon minecraft:spruce_chest_boat 83.5 -59 75.5
+fill 88 -60 72 94 -56 78 minecraft:glass hollow
+seed 228000
+nextid 3560
+summon minecraft:squid 91.5 -59 75.5
+fill 96 -60 72 102 -56 78 minecraft:glass hollow
+seed 229000
+nextid 3580
+summon minecraft:stray 99.5 -59 75.5
+fill 0 -60 80 6 -56 86 minecraft:glass hollow
+seed 230000
+nextid 3600
+summon minecraft:strider 3.5 -59 83.5
+fill 8 -60 80 14 -56 86 minecraft:glass hollow
+seed 231000
+nextid 3620
+summon minecraft:sulfur_cube 11.5 -59 83.5
+fill 16 -60 80 22 -56 86 minecraft:glass hollow
+seed 232000
+nextid 3640
+summon minecraft:tadpole 19.5 -59 83.5
+fill 24 -60 80 30 -56 86 minecraft:glass hollow
+seed 233000
+nextid 3660
+summon minecraft:text_display 27.5 -59 83.5
+fill 32 -60 80 38 -56 86 minecraft:glass hollow
+seed 234000
+nextid 3680
+summon minecraft:tnt_minecart 35.5 -59 83.5
+fill 40 -60 80 46 -56 86 minecraft:glass hollow
+seed 235000
+nextid 3700
+summon minecraft:trader_llama 43.5 -59 83.5
+fill 48 -60 80 54 -56 86 minecraft:glass hollow
+seed 236000
+nextid 3720
+summon minecraft:trident 51.5 -59 83.5
+fill 56 -60 80 62 -56 86 minecraft:glass hollow
+seed 237000
+nextid 3740
+summon minecraft:tropical_fish 59.5 -59 83.5
+fill 64 -60 80 70 -56 86 minecraft:glass hollow
+seed 238000
+nextid 3760
+summon minecraft:turtle 67.5 -59 83.5
+fill 72 -60 80 78 -56 86 minecraft:glass hollow
+seed 239000
+nextid 3780
+summon minecraft:vex 75.5 -59 83.5
+fill 80 -60 80 86 -56 86 minecraft:glass hollow
+seed 240000
+nextid 3800
+summon minecraft:villager 83.5 -59 83.5
+fill 88 -60 80 94 -56 86 minecraft:glass hollow
+seed 241000
+nextid 3820
+summon minecraft:vindicator 91.5 -59 83.5
+fill 96 -60 80 102 -56 86 minecraft:glass hollow
+seed 242000
+nextid 3840
+summon minecraft:wandering_trader 99.5 -59 83.5
+fill 0 -60 88 6 -56 94 minecraft:glass hollow
+seed 243000
+nextid 3860
+summon minecraft:warden 3.5 -59 91.5
+fill 8 -60 88 14 -56 94 minecraft:glass hollow
+seed 244000
+nextid 3880
+summon minecraft:wind_charge 11.5 -59 91.5
+fill 16 -60 88 22 -56 94 minecraft:glass hollow
+seed 245000
+nextid 3900
+summon minecraft:witch 19.5 -59 91.5
+fill 24 -60 88 30 -56 94 minecraft:glass hollow
+seed 246000
+nextid 3920
+summon minecraft:wither_skeleton 27.5 -59 91.5
+fill 32 -60 88 38 -56 94 minecraft:glass hollow
+seed 247000
+nextid 3940
+summon minecraft:wither_skull 35.5 -59 91.5
+fill 40 -60 88 46 -56 94 minecraft:glass hollow
+seed 248000
+nextid 3960
+summon minecraft:wolf 43.5 -59 91.5
+fill 48 -60 88 54 -56 94 minecraft:glass hollow
+seed 249000
+nextid 3980
+summon minecraft:zoglin 51.5 -59 91.5
+fill 56 -60 88 62 -56 94 minecraft:glass hollow
+seed 250000
+nextid 4000
+summon minecraft:zombie 59.5 -59 91.5
+fill 64 -60 88 70 -56 94 minecraft:glass hollow
+seed 251000
+nextid 4020
+summon minecraft:zombie_horse 67.5 -59 91.5
+fill 72 -60 88 78 -56 94 minecraft:glass hollow
+seed 252000
+nextid 4040
+summon minecraft:zombie_nautilus 75.5 -59 91.5
+fill 80 -60 88 86 -56 94 minecraft:glass hollow
+seed 253000
+nextid 4060
+summon minecraft:zombie_villager 83.5 -59 91.5
+fill 88 -60 88 94 -56 94 minecraft:glass hollow
+seed 254000
+nextid 4080
+summon minecraft:zombified_piglin 91.5 -59 91.5
+tick 200

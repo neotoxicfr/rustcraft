@@ -46,7 +46,8 @@ scoreboard players set #rm w 1
     ),
     (
         "retexc",
-        "return run execute in minecraft:nope run say a
+        "scoreboard players set #rb w 1
+return run execute in minecraft:nope run say a
 scoreboard players set #re w 1
 ",
     ),
@@ -82,6 +83,7 @@ pub(super) fn open(tag: &str) -> Option<(Server, rc_client::Session, std::path::
         uuid,
         info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
+        packs: Default::default(),
     };
     let s = match Server::open(opts, uuid, Arc::new(data), peer, Arc::new(AtomicBool::new(false))) {
         Ok(s) => s,
@@ -382,13 +384,24 @@ fn particle_options_like_the_game() {
     assert!(run(&mut s, "particle block{block_state:\"minecraft:stone\"} ~ ~ ~ 0 0 0 0 1").0);
     let stone = s.states.state_of(&s.data, &rc_proto::nbt::Nbt::String("minecraft:stone".into())).unwrap();
     assert_eq!(part(&session).unwrap().particle.state, stone as i32);
-    assert!(
-        run(&mut s, "particle block{block_state:{Name:\"minecraft:oak_log\",Properties:{axis:\"x\"}}} ~ ~ ~ 0 0 0 0 1")
-            .0
-    );
-    assert_ne!(part(&session).unwrap().particle.state, 0);
+    assert!(run(&mut s, "particle block{block_state:stone} ~ ~ ~ 0 0 0 0 1").0);
+    assert_eq!(part(&session).unwrap().particle.state, stone as i32);
+    // The older keys of a state are not read.
+    assert!(!run(&mut s, "particle block{block_state:{Name:oak_log,Properties:{axis:x}}} ~ ~ ~ 0 0 0 0 1").0);
+    assert!(run(&mut s, "particle block{block_state:{id:oak_log,properties:{axis:x}}} ~ ~ ~ 0 0 0 0 1").0);
+    // The state sent is the log lying along x, not the block's default one.
+    let log = s.default_state("minecraft:oak_log");
+    let log_x = s.view().set_named(log, "axis", "x");
+    assert_ne!(log_x, log, "the default axis is not x");
+    assert_eq!(part(&session).unwrap().particle.state, log_x as i32);
     assert!(run(&mut s, "particle item{item:\"minecraft:diamond\"} ~ ~ ~ 0 0 0 0 1").0);
-    assert!(part(&session).unwrap().particle.item > 0);
+    let diamond = part(&session).unwrap().particle.item.expect("an item");
+    assert!(diamond.item > 0 && diamond.added.is_empty());
+    // The components of the item go along: the client draws the shards of its model.
+    let modelled = r#"item{item:{id:diamond,components:{"minecraft:item_model":"minecraft:stick"}}}"#;
+    assert!(run(&mut s, &format!("particle {modelled} ~ ~ ~ 0 0 0 0 1")).0);
+    let modelled = part(&session).unwrap().particle.item.expect("an item");
+    assert_eq!((modelled.item, modelled.added.len()), (diamond.item, 1));
     assert!(run(&mut s, "particle entity_effect{color:[1.0,0.0,0.0,0.5]} ~ ~ ~ 0 0 0 0 1").0);
     assert_eq!(part(&session).unwrap().particle.color, 0x7FFF_0000);
     // `delta` `~1 ~1 ~1` = source position + 1 (like the game).
@@ -508,7 +521,7 @@ fn clear_and_give_like_the_game() {
     assert_eq!(s.slots[9].as_ref().map(|x| x.count), Some(64));
     let d = s.life.drops.iter().skip(before).find(|d| d.stack.id == "minecraft:diamond").expect("surplus");
     assert_eq!((d.pickup_delay, d.stack.count), (0, 1));
-    assert_eq!(d.thrower, None);
+    assert_eq!(d.kept.thrown_by, None);
 }
 
 /// Small differences in the "commands" batch: `gamerule` compared by value with the short name,
@@ -574,6 +587,7 @@ fn functions_and_tp_like_the_game_2() {
 
         // Exception after `return run`: the function stops.
         run(&mut s, "function t:retexc");
+        assert_eq!(score(&s, "#rb"), Some(1), "the function loaded and ran up to `return run`");
         assert_eq!(score(&s, "#re"), None);
 
         // Invalid particle options: refused at parse time.

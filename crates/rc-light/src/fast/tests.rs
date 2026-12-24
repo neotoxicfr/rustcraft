@@ -69,7 +69,7 @@ pub(super) fn tables() -> LightTables {
     LightTables::from_parts(emission, dampening, face, masks)
 }
 
-pub(super) struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 
 impl Rng {
     pub(super) fn below(&mut self, n: u64) -> i32 {

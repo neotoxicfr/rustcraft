@@ -230,7 +230,8 @@ pub struct PacketDef {
 
 /// Dimension type of the base data pack (read from the jar at preparation): used
 /// when the client announces it knows this pack and the server no longer sends the content.
-#[derive(Debug, Clone, PartialEq)]
+/// A server or a data pack declares others ([`crate::WorldTypes`]).
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct DimensionType {
     pub name: String,
     pub min_y: i32,
@@ -251,6 +252,23 @@ pub struct DimensionType {
     pub ambient_light: f32,
     /// Discrete audio attributes (music, ambience).
     pub audio: AudioAttrs,
+    /// Ambient particles of the dimension; not in the data cache ([`crate::WorldTypes`]).
+    pub ambient_particles: Option<AirParticles>,
+}
+
+/// Ambient particles of a layer (dimension or biome): they replace those of the layers below, or
+/// add to them (`append`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AirParticles {
+    pub append: bool,
+    pub list: Vec<AirParticle>,
+}
+
+/// One ambient particle: its JSON (`type` and options), probability per tested block and tick.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AirParticle {
+    pub particle: serde_json::Value,
+    pub probability: f32,
 }
 
 /// Operation of an environment attribute modifier (environment spec § 1.3).
@@ -458,6 +476,15 @@ pub struct Biome {
     pub frozen: bool,
     /// Discrete audio attributes (music, ambience).
     pub audio: AudioAttrs,
+    /// Ambient particles of the biome; not in the data cache ([`crate::WorldTypes`]).
+    pub ambient_particles: Option<AirParticles>,
+}
+
+impl Biome {
+    /// A biome nothing describes: the climate of the plains, no attribute.
+    pub fn unknown() -> Biome {
+        Biome { temperature: 0.8, downfall: 0.4, water_color: 0x3f76e4, has_precipitation: true, ..Biome::default() }
+    }
 }
 
 /// Name → lazy indexes (`RUSTCRAFT_OPT_NAMEINDEX=0`: linear searches, old path).
@@ -469,7 +496,9 @@ pub fn name_index_on() -> bool {
 /// Name → position index of a list (FIRST occurrence, like `iter().position`), built on
 /// first use and shared between threads. The table keeps only positions: each answer is
 /// checked against the list itself. A list whose length changed since construction
-/// (registry pushed afterwards in a test) goes back to the linear search.
+/// (registry pushed afterwards in a test) goes back to the linear search; a name replaced in
+/// place after the first lookup is not seen (the lists are fixed once loaded, only tests
+/// lengthen them).
 ///
 /// Neutral for equality (two equal data stay equal, index built or not); a clone restarts
 /// empty (rebuilt at its first use).
@@ -545,7 +574,8 @@ pub struct Registry {
     shared: SharedEntries,
 }
 
-/// Shared copy of the entries, made once on first request (neutral for equality).
+/// Shared copy of the entries, made once on first request (neutral for equality): entries changed
+/// afterwards are not seen (a registry is fixed once loaded).
 #[derive(Default)]
 struct SharedEntries(OnceLock<Arc<[Box<str>]>>);
 

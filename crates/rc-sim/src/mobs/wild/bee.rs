@@ -13,9 +13,6 @@ pub const ROLL: u8 = 2;
 pub const STUNG: u8 = 4;
 pub const NECTAR: u8 = 8;
 
-/// Flight speed (`flying_speed` 0.6).
-pub const FLYING_SPEED: f64 = 0.6f32 as f64;
-
 pub fn has_nectar(m: &Mob) -> bool {
     m.wild.flag(NECTAR)
 }
@@ -37,11 +34,10 @@ pub fn is_angry(s: &Server, m: &Mob) -> bool {
     m.anger_end > 0 && m.anger_end - s.time > 0
 }
 
-/// The proximity test between positions (distance² between block positions).
+/// The proximity test between positions (distance² between block positions), in doubles: a hive or
+/// a flower read from a save may be anywhere, integers would wrap.
 pub fn closer_than(m: &Mob, p: [i32; 3], d: i32) -> bool {
-    let b = m.block_pos();
-    let (dx, dy, dz) = (i64::from(b[0] - p[0]), i64::from(b[1] - p[1]), i64::from(b[2] - p[2]));
-    dx * dx + dy * dy + dz * dz < i64::from(d) * i64::from(d)
+    dist2(m.block_pos().map(f64::from), p.map(f64::from)) < f64::from(d) * f64::from(d)
 }
 
 /// Block center within `d` of the position.
@@ -54,18 +50,15 @@ pub fn too_far(m: &Mob, p: [i32; 3]) -> bool {
 }
 
 /// Environment attribute "bees stay in the hive": night of the day timeline
-/// (12,542 → 23,460) in the normal world, rain or thunderstorm.
+/// (12,542 → 23,460), rain or thunderstorm where there is a weather.
 pub fn stay_in_hive(s: &Server) -> bool {
-    let night = s.dim.name == "minecraft:overworld" && {
-        let t = s.day_time().rem_euclid(24000);
-        (12542..23460).contains(&t)
-    };
-    night || s.life.weather.rain_level > 0.0 || s.life.weather.thunder_eff() > 0.0
+    let w = &s.life.weather;
+    s.day_is_within(12_542..23_460) || s.has_weather() && (w.rain_level > 0.0 || w.thunder_eff() > 0.0)
 }
 
-/// World rain (rain level above 0.2).
+/// World rain (rain level above 0.2, where there is a weather: the level is kept elsewhere).
 pub fn raining(s: &Server) -> bool {
-    s.life.weather.rain_level > 0.2
+    s.has_weather() && s.life.weather.rain_level > 0.2
 }
 
 /// Block entity of the retained hive if valid (neither too far, nor absent).
@@ -273,7 +266,7 @@ pub fn move_control(m: &mut Mob) {
         let speed = if m.on_ground {
             (m.move_ctl.speed_mod * m.movement_speed()) as f32
         } else {
-            (m.move_ctl.speed_mod * FLYING_SPEED) as f32
+            (m.move_ctl.speed_mod * crate::attrs::flying_speed(m)) as f32
         };
         m.speed = speed;
         m.zza = speed;
@@ -389,7 +382,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         return None;
     }
     let (id, dur) = flower_effect_for_bees(item)?;
-    s.consume_held(slot);
+    s.feed_from(slot);
     s.give_mob_effect(m, id, dur, 0);
     Some(true)
 }
@@ -442,23 +435,19 @@ pub fn reset_visited_multiplier(m: &mut Mob) {
     set_visited_multiplier(m, 1.0);
 }
 
-/// Positions of a cube traversed by increasing Manhattan distance.
-pub fn manhattan_box(o: [i32; 3], rx: i32, ry: i32, rz: i32) -> Vec<[i32; 3]> {
-    let mut out = Vec::new();
-    for depth in 0..=rx + ry + rz {
+/// Positions of a cube traversed by increasing Manhattan distance, produced one by one: a search
+/// stops at its first match without listing the rest.
+pub fn manhattan_box(o: [i32; 3], rx: i32, ry: i32, rz: i32) -> impl Iterator<Item = [i32; 3]> {
+    (0..=rx + ry + rz).flat_map(move |depth| {
         let max_x = rx.min(depth);
-        for x in -max_x..=max_x {
+        (-max_x..=max_x).flat_map(move |x| {
             let max_y = ry.min(depth - x.abs());
-            for y in -max_y..=max_y {
+            (-max_y..=max_y).flat_map(move |y| {
                 let z = depth - x.abs() - y.abs();
-                if z <= rz {
-                    out.push([o[0] + x, o[1] + y, o[2] + z]);
-                    if z != 0 {
-                        out.push([o[0] + x, o[1] + y, o[2] - z]);
-                    }
-                }
-            }
-        }
-    }
-    out
+                // Both sides of the origin, once when they are the same, none outside the cube.
+                let sides = if z > rz { 0 } else { 1 + usize::from(z != 0) };
+                [z, -z].into_iter().take(sides).map(move |z| [o[0] + x, o[1] + y, o[2] + z])
+            })
+        })
+    })
 }

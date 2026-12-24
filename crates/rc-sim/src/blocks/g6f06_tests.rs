@@ -356,12 +356,12 @@ fn igniters_emit_their_game_events() {
 #[test]
 fn op_only_block_entity_data() {
     let sign = || Nbt::Compound(vec![("id".into(), Nbt::String("minecraft:sign".into()))]);
-    let data = Nbt::Compound(vec![("id".into(), Nbt::String("minecraft:sign".into())), ("is_waxed".into(), Nbt::Byte(1))]);
+    let data = Nbt::Compound(vec![("id".into(), Nbt::String("minecraft:sign".into())), ("allow_op_features".into(), Nbt::Byte(1))]);
     let comps = Nbt::Compound(vec![("minecraft:block_entity_data".into(), data)]);
     let mut be = sign();
     crate::loot::be::apply(&mut be, &comps, false);
-    assert!(be.get("is_waxed").is_none(), "non-operator: refused");
+    assert!(be.get("allow_op_features").is_none(), "non-operator: refused");
     let mut be = sign();
     crate::loot::be::apply(&mut be, &comps, true);
-    assert_eq!(be.get("is_waxed").and_then(Nbt::as_i64), Some(1), "operator: applied");
+    assert_eq!(be.get("allow_op_features").and_then(Nbt::as_i64), Some(1), "operator: applied");
 }

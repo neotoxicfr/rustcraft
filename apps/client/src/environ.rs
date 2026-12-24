@@ -8,16 +8,30 @@ use rc_world::ChunkGrid;
 
 use crate::render::FrameEnv;
 
-/// Hashed seed of the current world (login packet), for the biome blur zoom. The official
-/// server sends the same one for all the dimensions of a world; respawning keeps it.
+/// Hashed seed of the current world, for the biome blur zoom: sent at each change of world. The
+/// dimensions of one save share it, the worlds behind a proxy or of a multi-world server do not.
+#[cfg(not(test))]
 static BIOME_ZOOM_SEED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
+// The tests of one program run side by side, each its own client on its own thread: a seed set by
+// one must not reach the frames another compares.
+#[cfg(test)]
+thread_local! {
+    static BIOME_ZOOM_SEED: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+
 pub fn set_biome_zoom_seed(seed: i64) {
+    #[cfg(not(test))]
     BIOME_ZOOM_SEED.store(seed, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    BIOME_ZOOM_SEED.set(seed);
 }
 
 pub fn biome_zoom_seed() -> i64 {
-    BIOME_ZOOM_SEED.load(std::sync::atomic::Ordering::Relaxed)
+    #[cfg(not(test))]
+    return BIOME_ZOOM_SEED.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    BIOME_ZOOM_SEED.get()
 }
 
 /// `RUSTCRAFT_OPT_BIOMEZOOMMEMO` (read once; `=0`: old path): the blur zoom of a block read
@@ -224,6 +238,8 @@ pub struct EnvState {
     flicker: rc_env::Flicker,
     /// Lightmap to recompute (once per tick, at the first frame that follows).
     lightmap_dirty: bool,
+    /// Last lightmap computed (16 × 16 RGBA8), its buffer reused.
+    lightmap_rgba: Vec<u8>,
     /// Combined flags of the boss bars (1 dark sky, 2 music, 4 fog), set at
     /// every tick before `tick`.
     pub boss_flags: u8,
@@ -245,6 +261,8 @@ pub struct EnvState {
     pub clouds: Option<(bool, i32, bool)>,
     /// Default clock of the dimension (End flashes).
     default_clock: String,
+    /// The type of the dimension applies the game's day timeline.
+    day: bool,
     /// End flash: drawn period, offset, duration, angles, previous and current intensities.
     flash: EndFlash,
     /// Thunderstorm flash in progress (lightning counter > 0, "hide lightning" option off).
@@ -445,15 +463,24 @@ impl EnvState {
         self.plains
     }
 
-    /// Entering a world (login or respawn).
-    pub fn join(&mut self, d: &rc_data::VersionData, dimension: &str, biomes: &[String], flat: bool) {
-        self.env = Env::new(d, dimension, biomes);
+    /// Entering the world `world` (login or respawn), of dimension type `dimension_type` in `types`.
+    pub fn join(
+        &mut self,
+        d: &rc_data::VersionData,
+        types: &rc_data::WorldTypes,
+        dimension_type: i32,
+        world: &str,
+        biomes: &[String],
+        flat: bool,
+    ) {
+        let dt = usize::try_from(dimension_type).ok().and_then(|i| types.dimension_types.get(i));
+        self.env = Env::new(types, dt.map_or("", |t| &t.name), world, biomes);
         self.probe.reset();
         self.rain_fog = 0.0;
         self.flat = flat;
-        let dt = d.dimension_types.iter().find(|t| t.name == dimension);
         self.skybox = dt.map_or(1, |t| t.skybox);
         self.default_clock = dt.map_or(String::new(), |t| t.default_clock.clone());
+        self.day = dt.is_some_and(|t| t.timelines.iter().any(|t| t == "minecraft:day"));
         self.flash = EndFlash::default();
         self.has_sky = dt.is_none_or(|t| t.has_skylight);
         self.ambient_light = dt.map_or(0.0, |t| t.ambient_light);
@@ -461,6 +488,31 @@ impl EnvState {
         self.plains = biomes.iter().position(|b| b == "minecraft:plains").unwrap_or(0) as u32;
         self.powder_snow = d.blocks.iter().position(|b| b.name == "minecraft:powder_snow").map(|i| i as u16);
         self.cache = ViewCache { on: self.cache.on, ..ViewCache::default() };
+    }
+
+    /// Whether the day timeline applies here: what wakes at night does.
+    pub fn day_applies(&self) -> bool {
+        self.day
+    }
+
+    /// Whether piglins and hoglins at `pos` turn into zombified ones (`gameplay/piglins_zombify`).
+    pub fn piglins_zombify_at(&self, w: &WorldView<'_>, pos: [f64; 3]) -> bool {
+        self.env.rule_in_biome(Attr::PiglinsZombify, self.biome_at(w, pos))
+    }
+
+    /// Whether water evaporates at `pos` (`gameplay/water_evaporates`).
+    pub fn water_evaporates_at(&self, w: &WorldView<'_>, pos: [f64; 3]) -> bool {
+        self.env.rule_in_biome(Attr::WaterEvaporates, self.biome_at(w, pos))
+    }
+
+    /// Whether water evaporates in the dimension, biomes aside.
+    pub fn water_evaporates(&mut self) -> bool {
+        self.env.eval_global(Attr::WaterEvaporates)[0] > 0.5
+    }
+
+    /// Whether lava flows and pushes fast in this dimension (`gameplay/fast_lava`).
+    pub fn fast_lava(&mut self) -> bool {
+        self.env.eval_global(Attr::FastLava)[0] > 0.5
     }
 
     /// Tick of the client world: clocks, underwater vision, biome probe.
@@ -485,7 +537,9 @@ impl EnvState {
             self.flash.tick(t);
         }
         let plains = self.plains;
-        let weights = rc_env::biome_weights(self.cam, |x, y, z| w.biome(x, y, z, plains));
+        // The list of the previous tick is refilled (its capacity kept, no allocation per tick).
+        let mut weights = std::mem::take(&mut self.probe.weights);
+        rc_env::biome_weights_into(self.cam, |x, y, z| w.biome(x, y, z, plains), &mut weights);
         self.probe.tick(weights);
     }
 
@@ -518,6 +572,11 @@ impl EnvState {
         self.env.eval_global(Attr::SunAngle)[0]
     }
 
+    /// Rank of the moon phase (0 to 7), for the item models that read it.
+    pub fn moon_phase(&mut self) -> f32 {
+        self.env.eval_global(Attr::MoonPhase)[0].trunc()
+    }
+
     /// Entity shadow parameters: sky darkening, sky present, `ambient_light`.
     pub fn shadow_params(&mut self) -> (i32, bool, f32) {
         let darken = (15.0 - self.env.eval_global(Attr::SkyLightLevel)[0]) as i32;
@@ -534,8 +593,9 @@ impl EnvState {
         self.ambient_light + (1.0 - self.ambient_light) * curved
     }
 
-    /// Lightmap to send to the GPU if a tick has passed since the last one (`lighting.md` § 4).
-    pub fn lightmap(&mut self, pt: f32) -> Option<Vec<u8>> {
+    /// Lightmap to send to the GPU if a tick has passed since the last one (`lighting.md` § 4),
+    /// written into a buffer kept from tick to tick, after what it was computed from.
+    pub fn lightmap(&mut self, pt: f32) -> Option<(rc_env::LightmapInput, &[u8])> {
         if !self.lightmap_dirty {
             return None;
         }
@@ -561,7 +621,8 @@ impl EnvState {
             boss_darken: self.boss_dark.0 + pt * (self.boss_dark.1 - self.boss_dark.0),
             darkness: self.darkness.1,
         };
-        Some(rc_env::lightmap(&input))
+        rc_env::lightmap_into(&input, &mut self.lightmap_rgba);
+        Some((input, &self.lightmap_rgba))
     }
 
     /// Fluid or block in the camera (spec § 5.1): water at the eye, then lava or powder snow
@@ -723,3 +784,28 @@ mod end_flash_tests;
 
 #[cfg(test)]
 mod world_read_tests;
+
+#[cfg(test)]
+mod buffer_tests {
+    use super::*;
+
+    /// Biome weights and lightmap of successive ticks: written into the buffers of the previous
+    /// tick (same address: no allocation per tick), with the same values.
+    #[test]
+    fn tick_buffers_are_reused() {
+        let grid = ChunkGrid::new(16);
+        let w = WorldView { grid: &grid, min_y: -64, height: 384 };
+        let mut e = EnvState::default();
+        e.tick(&w, false);
+        let (weights, at) = (e.probe.weights.clone(), e.probe.weights.as_ptr());
+        assert!(weights.len() == 1 && weights[0].0 == 0, "absent columns: plains alone");
+        let first = e.lightmap(0.0).expect("lightmap due after a tick").1.to_vec();
+        let lightmap_at = e.lightmap_rgba.as_ptr();
+        assert!(e.lightmap(0.0).is_none(), "once per tick");
+        e.tick(&w, false);
+        assert_eq!((e.probe.weights.as_ptr(), &e.probe.weights), (at, &weights));
+        let (_, second) = e.lightmap(0.0).expect("lightmap due after a tick");
+        assert_eq!((second.as_ptr(), second.len()), (lightmap_at, 16 * 16 * 4));
+        assert_eq!(first.len(), 16 * 16 * 4);
+    }
+}

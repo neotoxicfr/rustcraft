@@ -279,9 +279,20 @@ fn a_passenger_change_reaches_the_players_paired_before_a_late_observer() {
             if vehicle == cow && passengers == [pig])
     });
     assert!(host_told_rider, "the host, paired before, is told the pig rides the cow");
-    let guest_packets = guest_packets_about(&t, &g);
-    let ids = *t.s.peer.ids();
-    assert!(guest_packets.contains(&(ids.set_passengers, Some(cow))), "the guest is given the cow's passengers");
+    let set_passengers = t.s.peer.ids().set_passengers;
+    let told: Vec<(i32, Vec<i32>)> = g
+        .from
+        .try_iter()
+        .filter(|p| super::tests_g3f05::id_of(p) == set_passengers)
+        .map(|p| {
+            rc_proto_v777::entity::read_passengers(&mut rc_proto::Reader::new(super::tests_g3f05::body(&p)))
+                .expect("passengers read back")
+        })
+        .collect();
+    // Every list the guest is given says the pig rides the cow (the pairing and the change may both
+    // send it).
+    assert!(!told.is_empty(), "the guest is given the cow's passengers");
+    assert!(told.iter().all(|seats| *seats == (cow, vec![pig])), "the pig rides the cow: {told:?}");
 }
 
 /// A guest breaks infested stone by it, the host being far away: the silverfish is paired with the
@@ -323,7 +334,7 @@ fn a_guest_beyond_the_seats_is_told_the_server_is_full() {
     let (_to, inp) = crossbeam_channel::unbounded();
     let info = rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() };
     let name = "OneTooMany";
-    let j = super::conn::Joined { name: name.into(), uuid: rc_client::offline_uuid(name), properties: Vec::new(), info, out, inp };
+    let j = super::conn::Joined { name: name.into(), uuid: rc_client::offline_uuid(name), properties: Vec::new(), latency: 0, info, out, inp };
     t.s.lan_join(j);
     let l = t.s.lan.as_ref().unwrap();
     assert_eq!(l.guests.len(), super::GUEST_SEATS, "no eighth guest");
@@ -344,15 +355,14 @@ fn freed_seat_moves_the_seats_above_down() {
     assert_eq!(super::without_seat(0b1011, 3), 0b011);
     assert_eq!(super::without_seat(1 << 31, 31), 0);
     assert_eq!(super::without_seat(u32::MAX, 0), u32::MAX >> 1);
-    // The tracker's byte: the host's bit stays, the guests of seats 0 and 2 become seats 0 and 1.
-    let mut t = crate::mobs::track::Tracker::default();
-    t.set_seen(true);
-    t.set_guest(0, true);
-    t.set_guest(2, true);
-    t.set_guest(6, true);
-    t.set_guest(6, false);
-    t.guest_seat_freed(1);
-    assert!(t.seen() && t.has_guest(0) && t.has_guest(1) && !t.has_guest(2), "{:b}", t.guests());
-    assert_eq!(t.guests(), 0b11);
-    assert!(t.forget_observers() && !t.paired());
+    // The observers' byte: the host's bit stays, the guests of seats 0 and 2 become seats 0 and 1.
+    let mut held = crate::mobs::track::Observers::default();
+    held.set(None, true);
+    held.set(Some(0), true);
+    held.set(Some(2), true);
+    held.set(Some(6), true);
+    held.set(Some(6), false);
+    held.guest_seat_freed(1);
+    assert!(held.host() && held.has(Some(0)) && held.has(Some(1)) && !held.has(Some(2)), "{:b}", held.guests());
+    assert_eq!(held.guests(), 0b11);
 }

@@ -1,7 +1,8 @@
 //! Equivalence of the column filling (`RUSTCRAFT_OPT_FILL_COLUMN_TRACKING`) and of the conversion
 //! of terrain proto-chunks into decoration chunks (`SKIP_AIR_SECTIONS`, `CONVERT_WITH_HEIGHTMAPS`,
-//! `REUSE_PROTO_BUFFER`) with the old paths, and their benches (`--ignored`):
-//! `cargo test --release -p rc-worldgen --test fill_convert_opt -- --ignored --nocapture`.
+//! `REUSE_PROTO_BUFFER`) with the old paths, and their benches (`--ignored`), one at a time: they are
+//! timed and the allocation counter covers the whole process.
+//! `cargo test --release -p rc-worldgen --test fill_convert_opt -- --ignored --nocapture --test-threads=1`.
 //! Game data missing: tests skipped, failure under `RUSTCRAFT_OPT_REQUIRE=1`.
 
 use std::sync::{Arc, OnceLock};
@@ -13,7 +14,8 @@ use rc_worldgen::chunkgen::{ConversionOpts, DimGen, GenSpec, SourceSpec, WorldDa
 use rc_worldgen::decor_region::{DecoChunk, FINAL_HMS, Retro};
 use rc_worldgen::palette::AIR;
 use rc_worldgen::proto::ProtoTerrain;
-use rc_worldgen::terrain::{BiomeCache, Stage, TerrainGenerator, TerrainOpts};
+use rc_worldgen::structure_beard::Beard;
+use rc_worldgen::terrain::{BiomeCache, Stage, StructureDensity, TerrainGenerator, TerrainOpts};
 
 /// Allocation counter around the client's allocator (mimalloc), so that the bench counts and times
 /// what the game does.
@@ -148,6 +150,9 @@ fn proto_difference(a: &ProtoTerrain, b: &ProtoTerrain) -> Option<String> {
     if let Some(i) = a.blocks.iter().zip(&b.blocks).position(|(x, y)| x != y) {
         return Some(format!("block {i}: {} against {}", a.blocks[i], b.blocks[i]));
     }
+    if a.blocks.len() != b.blocks.len() {
+        return Some(format!("{} blocks against {}", a.blocks.len(), b.blocks.len()));
+    }
     if a.section_counts != b.section_counts {
         return Some(format!("section counts {:?} against {:?}", a.section_counts, b.section_counts));
     }
@@ -220,9 +225,9 @@ fn counts_of_cells_not_plain_air(c: &ProtoTerrain) -> ProtoTerrain {
     s
 }
 
-/// The data and the comparison of `column_filling_matches_block_by_block` see both mistakes a
-/// column filling could make: maps set at the last counted block, and cave air counted (only the
-/// cave air filling has such cells, so it must be the one that catches it).
+/// The data and the comparison of `column_filling_matches_block_by_block` see the mistakes a
+/// column filling could make: maps set at the last counted block, cave air counted (only the cave
+/// air filling has such cells, so it must be the one that catches it), last block left out.
 #[test]
 fn filling_comparison_catches_sabotage() {
     let Some(w) = world() else { return };
@@ -240,6 +245,9 @@ fn filling_comparison_catches_sabotage() {
             if proto_difference(&c, &counts_of_cells_not_plain_air(&c)).is_some() {
                 caught_counts.push(label);
             }
+            let mut truncated = c.clone();
+            truncated.blocks.pop();
+            assert!(proto_difference(&c, &truncated).is_some(), "{label}: missing last block not seen");
         }
     }
     assert!(caught_maps.len() >= 8, "maps at the last counted block seen only in {caught_maps:?}");
@@ -247,6 +255,17 @@ fn filling_comparison_catches_sabotage() {
 }
 
 // ---- Conversion -----------------------------------------------------------------------------
+
+/// Main world with structures.
+fn main_world(w: &WorldData, seed: i64) -> DimGen {
+    let spec = GenSpec::Noise {
+        settings: "minecraft:overworld".into(),
+        source: SourceSpec::MultiNoise("minecraft:overworld".into()),
+    };
+    let mut dg = DimGen::new(w, &spec, "minecraft:overworld", seed).expect("generator");
+    dg.enable_structures(w).expect("structures");
+    dg
+}
 
 /// Generators compared: main world with structures (3 seeds), Nether, End, main world filled with
 /// cave air (whole sections of cave air under the ground).
@@ -257,9 +276,7 @@ fn dim_generators(w: &WorldData) -> Vec<(String, DimGen)> {
     };
     let mut out = Vec::new();
     for seed in SEEDS {
-        let mut dg = noise("minecraft:overworld", "minecraft:overworld", "minecraft:overworld", seed);
-        dg.enable_structures(w).expect("structures");
-        out.push((format!("main world seed {seed}"), dg));
+        out.push((format!("main world seed {seed}"), main_world(w, seed)));
     }
     out.push(("Nether".into(), noise("minecraft:nether", "minecraft:nether", "minecraft:the_nether", SEEDS[1])));
     let end = GenSpec::Noise { settings: "minecraft:end".into(), source: SourceSpec::TheEnd };
@@ -309,6 +326,33 @@ fn terrain_targets(dg: &DimGen, cache: &BiomeCache) -> Vec<DecoChunk> {
     TARGETS.par_iter().map(|&(x, z)| dg.terrain(x, z, cache, None)).collect()
 }
 
+/// Noise proto-chunk under the same structure density as in [`DimGen::terrain`] (none without
+/// structures), before its conversion.
+fn noise_proto(dg: &DimGen, cache: &BiomeCache, x: i32, z: i32) -> ProtoTerrain {
+    let t = dg.terrain_generator().expect("noise generator");
+    let beard = dg.structures.as_ref().and_then(|sg| Beard::new(x, z, &sg.referenced(x, z, t, &dg.blocks), &sg.defs));
+    t.generate(x, z, cache, beard.as_ref().map(|b| b as &dyn StructureDensity))
+}
+
+/// `noise_proto` is what `DimGen::terrain` converts, on chunks shaped by a structure: the same chunk
+/// once converted, which the noise alone does not give.
+#[test]
+fn noise_proto_carries_the_structures() {
+    let Some(w) = world() else { return };
+    let dg = main_world(w, SEEDS[2]);
+    let shaped = [(-12, -12), (-11, -11), (-10, -12)];
+    let mut cache = BiomeCache::default();
+    dg.prepare_biomes(&mut cache, &shaped);
+    let t = dg.terrain_generator().expect("noise generator");
+    for (x, z) in shaped {
+        let reference = dg.terrain(x, z, &cache, None);
+        let converted = |p: ProtoTerrain| dg.convert_noise_terrain(t, &p, &cache);
+        assert_eq!(chunk_difference(&reference, &converted(noise_proto(&dg, &cache, x, z))), None, "({x}, {z})");
+        let noise_alone = converted(t.generate(x, z, &cache, None));
+        assert!(chunk_difference(&reference, &noise_alone).is_some(), "({x}, {z}) not shaped by a structure");
+    }
+}
+
 /// Every conversion path against the old one, twice in a row (the second run takes the buffers
 /// handed back by the first). The cave air filling must hold sections of cave air only, which a
 /// skip keyed on the section counts would turn into plain air.
@@ -356,13 +400,12 @@ fn conversion_comparison_catches_sabotage() {
         dg.conversion = ConversionOpts::OLD;
         let mut cache = BiomeCache::default();
         dg.prepare_biomes(&mut cache, &TARGETS[..2]);
-        let t = dg.terrain_generator().expect("noise generator");
         for &(x, z) in &TARGETS[..2] {
             let reference = dg.terrain(x, z, &cache, None);
             let mut too_low = reference.clone();
             too_low.prime_many(b, &FINAL_HMS, reference.top_non_air(b) - 16);
             too_low_seen += usize::from(chunk_difference(&reference, &too_low).is_some());
-            let p = t.generate(x, z, &cache, None);
+            let p = noise_proto(&dg, &cache, x, z);
             let mut by_count = reference.clone();
             let empty_by_count = p.section_counts.iter().enumerate().filter(|(_, n)| **n == 0);
             for (k, _) in empty_by_count {
@@ -395,11 +438,11 @@ fn regeneration_below_zero_matches_old() {
     for &(x, z) in &TARGETS {
         dg.conversion = ConversionOpts::OLD;
         let mut old = dg.terrain(x, z, &cache, None);
-        old.retro = Some(Retro { missing_bedrock: vec![0x00ff_00ff_00ff_00ff, 0, 0, u64::MAX] });
-        let reference = dg.retro_terrain(&old).expect("regeneration");
+        old.retro = Some(Retro { missing_bedrock: vec![0x00ff_00ff_00ff_00ff, 0, 0, u64::MAX], ..Retro::default() });
+        let reference = dg.retro_terrain(&old, None).expect("regeneration");
         for (name, o) in conversion_variants() {
             dg.conversion = o;
-            let got = dg.retro_terrain(&old).expect("regeneration");
+            let got = dg.retro_terrain(&old, None).expect("regeneration");
             if let Some(d) = chunk_difference(&reference, &got) {
                 panic!("({x}, {z}) [{name}]: {d}");
             }
@@ -509,25 +552,20 @@ fn fill_bench() {
     }
 }
 
-/// Conversion alone of 25 noise proto-chunks (main world seed 1, with structures) into decoration
-/// chunks, every path, best of 20 on 1 thread; then the whole `DimGen::terrain` of the 12 × 12 grid
-/// on 1 thread and on every core, buffer reuse off and on, with allocations counted.
+/// Conversion alone of 25 noise proto-chunks (main world seed 1, the ones `DimGen::terrain` converts;
+/// no structure shapes these) into decoration chunks, every path, best of 20 on 1 thread; then the
+/// whole `DimGen::terrain` of the 12 × 12 grid, structures resolved, on 1 thread and on every core,
+/// buffer reuse off and on, with allocations counted.
 #[test]
 #[ignore = "bench"]
 fn conversion_bench() {
     let Some(w) = world() else { return };
-    let spec = GenSpec::Noise {
-        settings: "minecraft:overworld".into(),
-        source: SourceSpec::MultiNoise("minecraft:overworld".into()),
-    };
-    let mut dg = DimGen::new(w, &spec, "minecraft:overworld", 1).expect("generator");
-    dg.enable_structures(w).expect("structures");
+    let mut dg = main_world(w, 1);
     let around: Vec<(i32, i32)> = (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))).collect();
     let mut cache = BiomeCache::default();
     dg.prepare_biomes(&mut cache, &around);
     counting::client_options();
-    let t = dg.terrain_generator().expect("noise generator");
-    let protos: Vec<ProtoTerrain> = around.iter().map(|&(x, z)| t.generate(x, z, &cache, None)).collect();
+    let protos: Vec<ProtoTerrain> = around.iter().map(|&(x, z)| noise_proto(&dg, &cache, x, z)).collect();
     let mut variants = vec![("old", ConversionOpts::OLD)];
     variants.extend(conversion_variants().into_iter().filter(|(_, o)| !o.reuse_proto_buffer));
     alternated("conversion alone, 1 thread", "ms / chunk", 20, &variants, |o| {

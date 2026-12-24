@@ -109,6 +109,8 @@ pub struct EndWorld {
     /// Dragon fight (dimension with a fight: the End), read at the first tick.
     pub fight: Option<Box<fight::Fight>>,
     pub fight_checked: bool,
+    /// Ids of the respawn ritual's crystals found this tick: the list is refilled in place.
+    pub(crate) ritual_crystals: Vec<i32>,
     /// Part of the dragon hit by the current blow (default: the body).
     pub part: Option<usize>,
     /// "Real" damage in progress: the dragon's hook is skipped.
@@ -211,22 +213,16 @@ pub fn save(m: &Mob, e: &mut Nbt) {
             nbtio::set(e, "AttachFace", Nbt::Byte(m.end.attach as i8));
             nbtio::set(e, "Peek", Nbt::Byte(m.end.peek as i8));
             nbtio::set(e, "Color", Nbt::Byte(m.end.color));
-            // Armor and its "covered" modifier (recorded when it is placed).
-            if let Some(Nbt::List(list)) = nbtio::get_mut(e, "attributes") {
-                list.retain(|a| a.get("id").and_then(Nbt::as_str) != Some("minecraft:armor"));
-                let mut armor =
-                    vec![("id".into(), Nbt::String("minecraft:armor".into())), ("base".into(), Nbt::Double(0.0))];
-                if m.attrs.armor.mods.iter().any(|md| md.0 == "minecraft:covered") {
-                    armor.push((
-                        "modifiers".into(),
-                        Nbt::List(vec![Nbt::Compound(vec![
-                            ("id".into(), Nbt::String("minecraft:covered".into())),
-                            ("amount".into(), Nbt::Double(20.0)),
-                            ("operation".into(), Nbt::String("add_value".into())),
-                        ])]),
-                    ));
-                }
-                list.push(Nbt::Compound(armor));
+            // A shulker always records its armor (its "covered" modifier touches it). The common
+            // list already holds it with its base and permanent modifiers, "covered" included,
+            // once read back or modified; otherwise only the base is written here.
+            if let Some(Nbt::List(list)) = nbtio::get_mut(e, "attributes")
+                && !list.iter().any(|a| a.get("id").and_then(Nbt::as_str) == Some("minecraft:armor"))
+            {
+                list.push(Nbt::Compound(vec![
+                    ("id".into(), Nbt::String("minecraft:armor".into())),
+                    ("base".into(), Nbt::Double(m.attrs.armor.base)),
+                ]));
             }
         }
     }
@@ -314,7 +310,7 @@ impl Server {
         false
     }
 
-    /// End of the common tick (a shulker's tick after `super.tick`): attach, opening.
+    /// End of the common tick (a shulker's own tick once the common one ran): attach, opening.
     pub(crate) fn end_post_tick(&mut self, m: &mut Mob) {
         if m.kind == Kind::Shulker {
             self.shulker_post_tick(m);
@@ -382,12 +378,14 @@ impl Server {
     /// `kill` of an entity of the family that is not a mob; true if found.
     /// The crystal notifies the fight (without explosion).
     pub(crate) fn end_kill_other(&mut self, id: i32) -> bool {
-        if let Some(c) = self.mobs.end.crystals.iter_mut().find(|c| c.id == id && !c.removed) {
-            c.removed = true;
-            self.fight_crystal_destroyed(id, None);
-            return true;
-        }
-        false
+        let Some(c) = self.mobs.end.crystals.iter_mut().find(|c| c.id == id && !c.removed) else { return false };
+        c.removed = true;
+        let (uuid, pos) = (c.uuid, c.pos);
+        self.fight_crystal_destroyed(id, None);
+        self.entity_scores_removed(uuid);
+        self.game_event_src("minecraft:entity_die", pos, Some(super::recent::vibration::Src::Other), None);
+        self.end_snapshot();
+        true
     }
 
     /// `kill` of the dragon: removed on the spot, fight notified (victory).
@@ -407,7 +405,7 @@ impl Server {
         true
     }
 
-    /// Own death (`die` of the dragon); true if handled.
+    /// Own death of the dragon; true if handled.
     pub(crate) fn end_die(&mut self, m: &mut Mob, ty: &str, by: Option<super::mob::Ent>) -> bool {
         if m.kind == Kind::EnderDragon {
             self.dragon_die(m, ty, by);
@@ -440,10 +438,11 @@ impl Server {
             .crystals
             .iter()
             .filter(|c| !c.removed && Some(c.id) != exclude && super::mth::dist2(c.pos, center).sqrt() / reach <= 1.0)
+            .filter(|c| self.blast_may_hurt_object(c.uuid))
             .map(|c| c.id)
             .collect();
         for id in ids {
-            self.crystal_hurt(id, ty, by, false);
+            self.crystal_hurt(id, ty, by);
         }
         let bullets: Vec<i32> = self
             .proj
@@ -453,6 +452,7 @@ impl Server {
                 !p.removed
                     && p.kind == crate::projectiles::PKind::ShulkerBullet
                     && super::mth::dist2(p.pos, center).sqrt() / reach <= 1.0
+                    && self.blast_may_hurt_object(p.uuid)
             })
             .map(|p| p.id)
             .collect();
@@ -501,8 +501,8 @@ impl Server {
     /// Entities of the family in the entity chunks to write.
     pub(crate) fn end_into_chunks(&self, by_chunk: &mut std::collections::BTreeMap<(i32, i32), Vec<Nbt>>) {
         let chunk = |p: [f64; 3]| ((p[0].floor() as i32) >> 4, (p[2].floor() as i32) >> 4);
-        for c in self.mobs.end.crystals.iter().filter(|c| !c.removed) {
-            by_chunk.entry(chunk(c.pos)).or_default().push(c.save());
+        for c in self.mobs.end.crystals.iter().filter(|c| !c.removed && !self.rides.carried(c.id)) {
+            by_chunk.entry(chunk(c.pos)).or_default().push(self.with_passengers(c.id, c.save()));
         }
     }
 
@@ -522,6 +522,7 @@ impl Server {
             self.life.drop_chunks.insert(*p);
             for (id, e) in mine {
                 self.mobs.end.crystals.push(crystal::Crystal::load(id, &e));
+                self.passengers_to_read(id, nbtio::list(e.get("Passengers")));
             }
         }
     }
@@ -534,9 +535,10 @@ impl Server {
         // Persistent effect cloud: simulated (radius, wait, particle, effects), announced with its
         // metadata (8 radius, 9 wait, 10 particle).
         if ty == "minecraft:area_effect_cloud" {
-            let id = self.proj_new_id();
-            self.cloud_add(crate::projectiles::cloud::Cloud::from_nbt(id, &e));
-            return Some(id);
+            return Some(self.cloud_load(&e));
+        }
+        if ty == "minecraft:evoker_fangs" {
+            return Some(self.fangs_summon(&e));
         }
         if ty != "minecraft:end_crystal" {
             return None;
@@ -544,10 +546,14 @@ impl Server {
         self.next_entity += 1;
         let id = self.next_entity;
         let mut c = crystal::Crystal::load(id, &e);
+        // Drawn even when the compound has one, as by the game.
+        let drawn = self.end_uuid();
         if e.get("UUID").is_none() {
-            c.uuid = self.end_uuid();
+            c.uuid = drawn;
         }
         self.mobs.end.crystals.push(c);
+        // Seen by the commands that follow, the same tick.
+        self.end_snapshot();
         Some(id)
     }
 
@@ -564,23 +570,63 @@ impl Server {
         self.fight_save_jobs(jobs);
     }
 
-    /// Item used on a block (End crystal); true if handled.
-    pub(crate) fn end_use_item_on(&mut self, slot: usize, item: &str, clicked: [i32; 3]) -> bool {
-        if item != "minecraft:end_crystal" {
+    /// The End crystals of slot `slot` used on a block; true if one was placed.
+    pub(crate) fn crystal_use_on(&mut self, slot: usize, clicked: [i32; 3]) -> bool {
+        if !self.crystal_item_use(clicked) {
             return false;
         }
-        if self.crystal_item_use(clicked) {
-            self.award_stat("minecraft:used", item, 1);
-            if self.game_mode != 1 {
-                if let Some(s) = &mut self.slots[slot] {
-                    s.count -= 1;
-                    if s.count <= 0 {
-                        self.slots[slot] = None;
-                    }
-                }
-                self.broadcast_menus();
-            }
-        }
+        self.consume_held(slot);
+        self.award_stat("minecraft:used", "minecraft:end_crystal", 1);
+        self.broadcast_menus();
         true
+    }
+}
+
+#[cfg(test)]
+mod armor_save_tests {
+    use super::super::jrand::JRand;
+    use super::super::mob::Mob;
+    use super::Kind;
+    use super::Nbt;
+    use crate::nbtio;
+
+    fn shulker(id: i32) -> Mob {
+        Mob::new(Kind::Shulker, id, id as u128, [0.5, 64.0, 0.5], 0.0, JRand::new(1))
+    }
+
+    /// The `minecraft:armor` entries of a saved mob.
+    fn armor_entries(e: &Nbt) -> Vec<Nbt> {
+        let list = nbtio::list(e.get("attributes"));
+        list.iter().filter(|a| a.get("id").and_then(Nbt::as_str) == Some("minecraft:armor")).cloned().collect()
+    }
+
+    /// A shulker's armor with its own base and a permanent modifier besides "covered" (a command,
+    /// a datapack) comes back whole from a save. Fails on the code before (the save forced the
+    /// base to 0 and kept "covered" alone).
+    #[test]
+    fn shulker_armor_base_and_modifiers_survive_a_save() {
+        let mut m = shulker(1);
+        m.attrs.armor.base = 8.0;
+        m.attrs.armor.saved = true;
+        m.attrs.armor.set_perm_mod("minecraft:plating", 2.0, 0);
+        m.attrs.armor.set_perm_mod("minecraft:covered", 20.0, 0);
+        let saved = m.save();
+        assert_eq!(armor_entries(&saved).len(), 1, "one armor entry");
+        let mut back = shulker(2);
+        back.load(&saved);
+        assert_eq!(back.attrs.armor.base, 8.0, "armor base lost");
+        assert!(back.attrs.armor.perm.contains(&"minecraft:plating"), "custom modifier lost");
+        assert!(back.attrs.armor.perm.contains(&"minecraft:covered"), "covered modifier lost");
+        assert_eq!(back.attrs.armor.value(), 30.0);
+    }
+
+    /// A shulker never read back nor modified still writes its armor, base only.
+    #[test]
+    fn fresh_shulker_writes_its_armor_base() {
+        let saved = shulker(3).save();
+        let armor = armor_entries(&saved);
+        assert_eq!(armor.len(), 1, "one armor entry");
+        assert_eq!(armor[0].get("base"), Some(&Nbt::Double(0.0)));
+        assert!(armor[0].get("modifiers").is_none(), "no modifier on a fresh shulker");
     }
 }

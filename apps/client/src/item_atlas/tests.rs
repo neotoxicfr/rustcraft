@@ -93,7 +93,7 @@ fn atlas_with_models(e: &Env, opts: AtlasOpts, models: ItemModels) -> (ItemAtlas
     assert!(animated.count() >= 2, "scene without animated sprite: proof without object");
     assert!(items.iter().any(|(_, l)| l.iter().any(|l| l.special != 0)), "scene without special model");
     let special = crate::item_special::SpecialAssets::load(&e.assets, &e.data);
-    let mut a = ItemAtlas::new(&e.device, &e.queue, models, special);
+    let mut a = ItemAtlas::new(&e.device, &e.queue, wgpu::TextureFormat::Rgba8Unorm, models, special);
     a.opts = opts;
     a.fake_now = Some(std::time::Duration::ZERO);
     (a, items)
@@ -140,7 +140,7 @@ fn frame(e: &Env, a: &mut ItemAtlas, items: &[(u64, Vec<Layer>)], ms: u64, ring:
     let cells = pending_cells(a);
     let mut up = crate::render::upload::Uploader::new(&e.device, ring);
     let mut enc = e.device.create_command_encoder(&Default::default());
-    a.encode(&e.device, &e.queue, &mut up, &mut enc, None);
+    a.encode(&e.device, &e.queue, &mut up, &mut enc, None, None);
     up.submit(&e.queue, enc.finish());
     (cells, uvs)
 }
@@ -328,7 +328,7 @@ fn glint_clock_counts_passes() {
             }
             passes += u32::from(!a.clears.is_empty());
             let mut enc = e.device.create_command_encoder(&Default::default());
-            a.encode(&e.device, &e.queue, &mut up, &mut enc, None);
+            a.encode(&e.device, &e.queue, &mut up, &mut enc, None, None);
             up.submit(&e.queue, enc.finish());
             if f % 100 == 99 {
                 e.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).expect("GPU wait");
@@ -343,6 +343,29 @@ fn glint_clock_counts_passes() {
     assert!(clock <= 260, "shared clock: {clock} passes (one per 4 ms expected)");
     assert!(clock * 2 < old, "shared clock without effect: {old} -> {clock}");
     assert!(anim_dirty <= 14 + 20, "animated sprites: {anim_dirty} passes (at ticks only expected)");
+}
+
+/// More objects in one frame than the atlas holds (interface scale 3: 100 cells): the overflow
+/// is left out of that frame, whose cells and UV rectangles stay the ones handed out, and the
+/// atlas twice as big at the next frame holds them all.
+#[test]
+fn overflow_grows_the_atlas_at_the_next_frame() {
+    let Some(e) = env() else { return };
+    let (mut a, items) = atlas(&e, AtlasOpts::ALL);
+    let stone = &items[5].1;
+    a.begin(&e.device, 3);
+    let (size, cells) = (a.size, u64::from(a.capacity()));
+    let uvs: Vec<[f32; 4]> = (0..cells).map(|k| a.cell_for(&e.device, 100 + k, stone).expect("room")).collect();
+    assert_eq!(a.cell_for(&e.device, 100 + cells, stone), None, "no room left in this frame");
+    assert_eq!((a.size, pending_cells(&a)), (size, cells as usize), "atlas grown during the frame");
+    assert_eq!(a.cell_for(&e.device, 100, stone), Some(uvs[0]));
+    let mut up = crate::render::upload::Uploader::new(&e.device, true);
+    let mut enc = e.device.create_command_encoder(&Default::default());
+    a.encode(&e.device, &e.queue, &mut up, &mut enc, None, None);
+    up.submit(&e.queue, enc.finish());
+    a.begin(&e.device, 3);
+    assert_eq!(a.size, size * 2);
+    assert!((0..=cells).all(|k| a.cell_for(&e.device, 100 + k, stone).is_some()));
 }
 
 /// Micro-bench (ignored by default): CPU time of the atlas redraws, old path against
@@ -433,7 +456,7 @@ fn bench_ticks_and_passes() {
                         a.cell_for(&e.device, *k, l);
                     }
                     let mut enc = e.device.create_command_encoder(&Default::default());
-                    a.encode(&e.device, &e.queue, &mut up, &mut enc, None);
+                    a.encode(&e.device, &e.queue, &mut up, &mut enc, None, None);
                     vertex_bytes = a.all.len() * std::mem::size_of::<Vertex>();
                     up.submit(&e.queue, enc.finish());
                     in_ticks += ticked - start;

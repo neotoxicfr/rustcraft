@@ -3,7 +3,9 @@
 //! micro-benches.
 //! Without game data, the tests are skipped (explicit failure under `RUSTCRAFT_OPT_REQUIRE=1`).
 //!
-//! Benches (quiet machine): `cargo test --release -p rc-worldgen --test sampler_opt -- --ignored --nocapture`.
+//! Benches (quiet machine): `cargo test --release -p rc-worldgen --test sampler_opt -- --ignored --nocapture --test-threads=1`.
+//! One test at a time: the allocation counters are global to the binary, so a benchmark running
+//! beside another would count its allocations.
 
 mod common;
 
@@ -516,7 +518,7 @@ fn nested_reads(g: &Generator, o: Opts, root: Sid, caches: &[Sid], (first, secon
 #[test]
 fn sublattice_reads_match_old_code() {
     let Some(pack) = common::data_pack() else { return };
-    rc_worldgen::sampler::count_evaluations(true);
+    let counting = rc_worldgen::sampler::counting_evaluations();
     rc_worldgen::sampler::take_eval_counts();
     let mut failures = Vec::new();
     for preset in ["overworld", "amplified", "nether", "end"] {
@@ -547,7 +549,7 @@ fn sublattice_reads_match_old_code() {
         }
     }
     let served = rc_worldgen::sampler::take_eval_counts().cache_volume_sublattice;
-    rc_worldgen::sampler::count_evaluations(false);
+    drop(counting);
     eprintln!("{served} cache reads served by a sub-lattice");
     assert!(served > 0, "no cache read went through a sub-lattice: the test proves nothing");
     assert!(failures.is_empty(), "{} differences:\n{}", failures.len(), failures.join("\n"));
@@ -632,7 +634,7 @@ fn back_to_a_point_after_its_volume(g: &Generator, ctx: &mut Ctx, roots: &[Sid],
 #[test]
 fn column_memo_reads_match_old_code() {
     let Some(pack) = common::data_pack() else { return };
-    rc_worldgen::sampler::count_evaluations(true);
+    let counting = rc_worldgen::sampler::counting_evaluations();
     let mut failures = Vec::new();
     let (mut old_computed, mut memo_computed) = (0, 0);
     for (preset, folder) in [("overworld", "overworld"), ("large_biomes", "overworld_large_biomes"), ("amplified", "overworld_amplified")] {
@@ -658,7 +660,7 @@ fn column_memo_reads_match_old_code() {
             }
         }
     }
-    rc_worldgen::sampler::count_evaluations(false);
+    drop(counting);
     eprintln!("cache points computed: old {old_computed}, memo {memo_computed}");
     assert!(memo_computed < old_computed, "no cache answered from its column: the test proves nothing");
     assert!(failures.is_empty(), "{} differences:\n{}", failures.len(), failures.join("\n"));
@@ -713,7 +715,7 @@ fn counted(f: impl FnOnce() + Send) -> EvalCounts {
 #[ignore = "benchmark"]
 fn point_evaluation_census() {
     let Some(pack) = common::data_pack() else { return };
-    rc_worldgen::sampler::count_evaluations(true);
+    let counting = rc_worldgen::sampler::counting_evaluations();
     let targets: Vec<(i32, i32)> = (0..8).flat_map(|x| (0..8).map(move |z| (x - 4, z - 4))).collect();
     let n = targets.len();
     let sources = [
@@ -758,7 +760,7 @@ fn point_evaluation_census() {
         eprintln!("{}", census_line("  caves", carvers - surface, n));
         eprintln!("{}", census_line("  16 base heights", heights, n));
     }
-    rc_worldgen::sampler::count_evaluations(false);
+    drop(counting);
 }
 
 /// Function built so that a stale cache cell shows (no 26.3 cache is read this way): a cache over
@@ -777,6 +779,73 @@ fn cache_nodes(g: &Generator) -> Vec<Sid> {
     (0..g.program.nodes.len() as Sid).filter(|&s| matches!(g.program.nodes[s as usize], S::Cache { .. })).collect()
 }
 
+/// Copy of `n` with each child replaced by `f(child)`; a cache loses its number (two caches over the
+/// same input compute the same values).
+fn with_children(n: &S, mut f: impl FnMut(Sid) -> Sid) -> S {
+    let mut f = |c: &Sid| f(*c);
+    match n {
+        S::Const(_)
+        | S::BlendAlpha
+        | S::BlendOffset
+        | S::Noise { .. }
+        | S::ShiftB { .. }
+        | S::EndIslands { .. }
+        | S::Distance { .. }
+        | S::GradClamp { .. }
+        | S::GradRepeat { .. }
+        | S::GradMirror { .. } => n.clone(),
+        S::ShiftedXz { sx, sz, noise, xz, y } => S::ShiftedXz { sx: f(sx), sz: f(sz), noise: *noise, xz: *xz, y: *y },
+        S::ShiftedXyz { sx, sy, sz, noise, xz, y } => {
+            S::ShiftedXyz { sx: f(sx), sy: f(sy), sz: f(sz), noise: *noise, xz: *xz, y: *y }
+        }
+        S::Add(a, b) => S::Add(f(a), f(b)),
+        S::BlendDensity(a) => S::BlendDensity(f(a)),
+        S::ConstAdd(a, v) => S::ConstAdd(f(a), *v),
+        S::ConstSub(v, a) => S::ConstSub(*v, f(a)),
+        S::Sub(a, b) => S::Sub(f(a), f(b)),
+        S::Mul(a, b) => S::Mul(f(a), f(b)),
+        S::ConstMul(a, v) => S::ConstMul(f(a), *v),
+        S::Div(a, b) => S::Div(f(a), f(b)),
+        S::ConstDiv(v, a) => S::ConstDiv(*v, f(a)),
+        S::Min(a, b, v) => S::Min(f(a), f(b), *v),
+        S::ConstMin(a, v) => S::ConstMin(f(a), *v),
+        S::Max(a, b, v) => S::Max(f(a), f(b), *v),
+        S::ConstMax(a, v) => S::ConstMax(f(a), *v),
+        S::Unary(u, a) => S::Unary(*u, f(a)),
+        S::RoundInt(k, a) => S::RoundInt(*k, f(a)),
+        S::Round(k, a, b) => S::Round(*k, f(a), f(b)),
+        S::PowConstBase(v, a) => S::PowConstBase(*v, f(a)),
+        S::PowConstExp(a, v) => S::PowConstExp(f(a), *v),
+        S::Pow(a, b) => S::Pow(f(a), f(b)),
+        S::Spline { spline, coords } => S::Spline { spline: spline.clone(), coords: coords.iter().map(f).collect() },
+        S::LerpConstFirst(a, v, b) => S::LerpConstFirst(f(a), *v, f(b)),
+        S::LerpConstSecond(a, b, v) => S::LerpConstSecond(f(a), f(b), *v),
+        S::Lerp(a, b, c) => S::Lerp(f(a), f(b), f(c)),
+        S::Clamp(a, lo, hi) => S::Clamp(f(a), *lo, *hi),
+        S::RangeConst { input, min, max, inside, outside } => {
+            S::RangeConst { input: f(input), min: *min, max: *max, inside: *inside, outside: *outside }
+        }
+        S::Range { input, min, max, inside, outside } => {
+            S::Range { input: f(input), min: *min, max: *max, inside: f(inside), outside: f(outside) }
+        }
+        S::IntervalSingle { input, threshold, below, above } => {
+            S::IntervalSingle { input: f(input), threshold: *threshold, below: f(below), above: f(above) }
+        }
+        S::IntervalSelect { input, thresholds, functions } => {
+            S::IntervalSelect { input: f(input), thresholds: thresholds.clone(), functions: functions.iter().map(f).collect() }
+        }
+        S::Cache { input, .. } => S::Cache { id: 0, input: f(input) },
+        S::Interpolated { input, cxz, cy, ixz, iy } => {
+            S::Interpolated { input: f(input), cxz: *cxz, cy: *cy, ixz: *ixz, iy: *iy }
+        }
+        S::SliceX(a, v) => S::SliceX(f(a), *v),
+        S::SliceY(a, v) => S::SliceY(f(a), *v),
+        S::SliceZ(a, v) => S::SliceZ(f(a), *v),
+        S::SliceXz(a, x, z) => S::SliceXz(f(a), *x, *z),
+        S::FindTop { density, upper, lower, cell } => S::FindTop { density: f(density), upper: f(upper), lower: *lower, cell: *cell },
+    }
+}
+
 /// Survey of the common subexpressions (SAMPLER_CSE track): uncached nodes that
 /// the volume evaluation of a root computes several times identically (same structure,
 /// same children), with the number of noises under each.
@@ -789,14 +858,15 @@ fn cse_census() {
         let mut g = Generator::new(&pack, preset, SEED).unwrap();
         let roots = roots(&mut g, preset == "overworld");
         let nodes = &g.program.nodes;
-        // Structural key: text of the node with the children replaced by their key.
+        // Structural key: text of the node, its parameters kept, with each child replaced by the
+        // first node of the same key (nodes come after their children, so that one is known).
         let mut key: Vec<String> = Vec::with_capacity(nodes.len());
-        for n in nodes {
-            let mut kids = Vec::new();
-            n.children(|c| kids.push(key[c as usize].clone()));
-            let own = format!("{n:?}");
-            let head = own.split(['(', '{']).next().unwrap_or("").to_owned();
-            key.push(if kids.is_empty() { own } else { format!("{head}[{}]", kids.join(",")) });
+        let mut first: Vec<Sid> = Vec::with_capacity(nodes.len());
+        let mut by_key: HashMap<String, Sid> = HashMap::new();
+        for (i, n) in nodes.iter().enumerate() {
+            let text = format!("{:?}", with_children(n, |c| first[c as usize]));
+            first.push(*by_key.entry(text.clone()).or_insert(i as Sid));
+            key.push(text);
         }
         let is_noise = |n: &S| matches!(n, S::Noise { .. } | S::ShiftedXz { .. } | S::ShiftedXyz { .. } | S::ShiftB { .. });
         let noises = |s: Sid| -> usize {
@@ -960,7 +1030,7 @@ fn bench_shifted_noise_batches_alternated() {
     let chunks: Vec<(i32, i32)> = (0..8).flat_map(|x| (0..8).map(move |z| (x - 4, z - 4))).collect();
     eprintln!("noise paths {:?}", rc_worldgen::noise::Paths::current());
     let cases = [
-        ("default (batches)", Opts::current()),
+        ("default (batches)", Opts { shifted_noise_in_batches: true, ..Opts::current() }),
         ("default, point by point", Opts { shifted_noise_in_batches: false, ..Opts::current() }),
     ];
     let mut contexts: Vec<Ctx> = cases.iter().map(|(_, o)| Ctx::cached_with(*o)).collect();

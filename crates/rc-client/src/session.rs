@@ -234,75 +234,95 @@ pub fn trusted_service(uri: &str) -> bool {
     ["minecraftservices.com", "mojang.com"].iter().any(|d| host == *d || host.ends_with(&format!(".{d}")))
 }
 
-/// Services discovery document (`docs/specs/authentication.md` § 1.7), like the
-/// game: read at startup on a separate thread; failure → new attempt after 1, 2, 4… 64 min;
-/// success → re-read every 24 h (a failure keeps the previous document). Without a document, the
-/// services are unavailable: no fallback address.
-struct Discovery {
-    state: std::sync::Mutex<DiscoveryState>,
+/// Document of the services kept by a thread of its own, like the game: read when started; failure →
+/// new attempt after `retry_minutes`, doubled each time up to × 64; success → re-read every 24 h
+/// (a failure keeps the previous document). Readers only ever wait for the end of the first
+/// attempt: a service that does not answer is not asked again by each of them.
+pub(crate) struct Refetched<T: 'static> {
+    state: std::sync::Mutex<RefetchedState<T>>,
     ready: std::sync::Condvar,
+    retry_minutes: u64,
 }
 
-struct DiscoveryState {
+struct RefetchedState<T> {
     started: bool,
     ready: bool,
-    doc: Option<std::sync::Arc<serde_json::Value>>,
+    doc: Option<std::sync::Arc<T>>,
 }
 
-static DISCOVERY_STATE: Discovery = Discovery {
-    state: std::sync::Mutex::new(DiscoveryState { started: false, ready: false, doc: None }),
-    ready: std::sync::Condvar::new(),
-};
+/// Services discovery document (`docs/specs/authentication.md` § 1.7), read at startup. Without
+/// it, the services are unavailable: no fallback address.
+static DISCOVERY_STATE: Refetched<serde_json::Value> = Refetched::new(1);
 
 fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Delay before the next attempt: `failures` consecutive failures (document absent) or 24 h.
-fn discovery_delay(have_doc: bool, failures: u32) -> Duration {
-    if have_doc { Duration::from_secs(24 * 3600) } else { Duration::from_secs(60 << failures.min(6)) }
+impl<T: Send + Sync> Refetched<T> {
+    pub(crate) const fn new(retry_minutes: u64) -> Self {
+        let state = RefetchedState { started: false, ready: false, doc: None };
+        Refetched { state: std::sync::Mutex::new(state), ready: std::sync::Condvar::new(), retry_minutes }
+    }
+
+    /// Delay before the next attempt: `failures` consecutive failures (document absent) or 24 h.
+    fn delay(&self, have_doc: bool, failures: u32) -> Duration {
+        if have_doc {
+            Duration::from_secs(24 * 3600)
+        } else {
+            Duration::from_secs((60 * self.retry_minutes) << failures.min(6))
+        }
+    }
+
+    /// Starts the readings (once), on the thread `name`.
+    pub(crate) fn start(&'static self, name: &str, fetch: fn() -> Option<T>) {
+        if std::mem::replace(&mut lock(&self.state).started, true) {
+            return;
+        }
+        let r = std::thread::Builder::new().name(name.into()).spawn(move || {
+            let mut failures = 0u32;
+            loop {
+                let have_doc = self.publish(fetch());
+                let wait = self.delay(have_doc, failures);
+                failures = if have_doc { 0 } else { failures + 1 };
+                std::thread::sleep(wait);
+            }
+        });
+        if r.is_err() {
+            self.publish(None);
+        }
+    }
+
+    /// End of an attempt; a failure keeps the previous document. Returns whether there is one.
+    fn publish(&self, fetched: Option<T>) -> bool {
+        let mut s = lock(&self.state);
+        if let Some(doc) = fetched {
+            s.doc = Some(std::sync::Arc::new(doc));
+        }
+        s.ready = true;
+        self.ready.notify_all();
+        s.doc.is_some()
+    }
+
+    /// Current document of started readings; waits for the end of the first attempt.
+    pub(crate) fn read(&self) -> Option<std::sync::Arc<T>> {
+        let mut s = lock(&self.state);
+        while !s.ready {
+            s = self.ready.wait(s).unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        s.doc.clone()
+    }
 }
 
 /// Starts the discovery (once; at startup, like the game).
 pub fn start_discovery() {
-    {
-        let mut s = lock(&DISCOVERY_STATE.state);
-        if s.started {
-            return;
+    DISCOVERY_STATE.start("services discovery", || {
+        let fetched = fetch_discovery();
+        match &fetched {
+            Ok(_) => authlog("services discovery: read"),
+            Err(e) => authlog(format!("services discovery: failure ({e})")),
         }
-        s.started = true;
-    }
-    let r = std::thread::Builder::new().name("services discovery".into()).spawn(|| {
-        let mut failures = 0u32;
-        loop {
-            let fetched = fetch_discovery();
-            let have_doc = {
-                let mut s = lock(&DISCOVERY_STATE.state);
-                match fetched {
-                    Ok(doc) => {
-                        authlog("services discovery: read");
-                        s.doc = Some(std::sync::Arc::new(doc));
-                    }
-                    Err(e) => authlog(format!("services discovery: failure ({e})")),
-                }
-                s.ready = true;
-                DISCOVERY_STATE.ready.notify_all();
-                s.doc.is_some()
-            };
-            let wait = discovery_delay(have_doc, failures);
-            if have_doc {
-                failures = 0;
-            } else {
-                failures += 1;
-            }
-            std::thread::sleep(wait);
-        }
+        fetched.ok()
     });
-    if r.is_err() {
-        let mut s = lock(&DISCOVERY_STATE.state);
-        s.ready = true;
-        DISCOVERY_STATE.ready.notify_all();
-    }
 }
 
 fn fetch_discovery() -> Result<serde_json::Value, String> {
@@ -322,11 +342,7 @@ fn fetch_discovery() -> Result<serde_json::Value, String> {
 /// Current document; waits for the end of the first attempt. `None`: services unavailable.
 pub fn discovery() -> Option<std::sync::Arc<serde_json::Value>> {
     start_discovery();
-    let mut s = lock(&DISCOVERY_STATE.state);
-    while !s.ready {
-        s = DISCOVERY_STATE.ready.wait(s).unwrap_or_else(std::sync::PoisonError::into_inner);
-    }
-    s.doc.clone()
+    DISCOVERY_STATE.read()
 }
 
 /// `uri` address of a service in the document (`session`/`join`, `player`/`getCertificates`…).
@@ -740,6 +756,13 @@ pub fn user_properties() -> UserProperties {
     PROPERTIES.join()
 }
 
+/// Whether the account properties are read: [`allows_multiplayer`] and the questions like it then
+/// answer at once instead of waiting for the services.
+pub fn account_read() -> bool {
+    start_account_services();
+    PROPERTIES.get_now().is_some()
+}
+
 /// Username to change, from the profile if already read (like the game, without waiting).
 pub fn is_name_banned() -> bool {
     OWN_PROFILE.get_now().flatten().is_some_and(|p| p.forced_name_change)
@@ -873,7 +896,8 @@ fn can_request(b: &BlockList) -> bool {
     b.next_request.is_none_or(|t| std::time::Instant::now() >= t)
 }
 
-/// Forced request, lock released during the call.
+/// Forced request, lock released during the call. Only ever made by the "block list" thread: the
+/// network thread also answers the server's keep-alives, which the game never delays.
 fn force_fetch(mut b: std::sync::MutexGuard<'_, BlockList>) -> std::sync::MutexGuard<'_, BlockList> {
     b.next_request = Some(std::time::Instant::now() + BLOCKLIST_COOLDOWN);
     drop(b);
@@ -920,25 +944,41 @@ pub fn stop_online_mode() {
     b.online = b.online.saturating_sub(1);
 }
 
-/// Player blocked by the account (online only; never the nil UUID).
+/// A missing list that may be requested again is, in a background task.
+fn request_missing(b: std::sync::MutexGuard<'static, BlockList>) -> std::sync::MutexGuard<'static, BlockList> {
+    if !request_due(&b, has_account_token()) {
+        return b;
+    }
+    let mut b = b;
+    b.refreshing = true;
+    drop(b);
+    spawn_blocklist_refresh();
+    lock(&BLOCKS)
+}
+
+fn request_due(b: &BlockList, has_token: bool) -> bool {
+    b.online > 0 && b.list.is_none() && !b.refreshing && has_token && can_request(b)
+}
+
+/// Player blocked by the account (online only; never the nil UUID). Waits for a reading of the
+/// list in progress, and for the one it starts when the list is missing, like the game.
 pub fn is_blocked(uuid: u128) -> bool {
     let mut b = lock(&BLOCKS);
-    if b.online == 0 {
+    if b.online == 0 || uuid == 0 {
         return false;
     }
+    b = request_missing(b);
     while b.refreshing {
         b = BLOCKS_DONE.wait(b).unwrap_or_else(std::sync::PoisonError::into_inner);
     }
-    if uuid == 0 {
-        return false;
-    }
-    if b.list.is_none() {
-        if !can_request(&b) || !has_account_token() {
-            return false;
-        }
-        b = force_fetch(b);
-    }
     b.list.as_ref().is_some_and(|l| l.contains(&uuid))
+}
+
+/// Whether [`is_blocked`] would answer at once. `false`: the list is being read (a missing one is
+/// requested here), ask again later.
+pub fn blocklist_settled() -> bool {
+    let b = request_missing(lock(&BLOCKS));
+    b.online == 0 || !b.refreshing
 }
 
 /// Player blocked by the account, for a screen drawn every frame: the last known list, without
@@ -955,27 +995,21 @@ pub fn is_blocked_last_known(uuid: u128) -> bool {
 }
 
 fn in_last_known_blocklist(uuid: u128) -> bool {
-    let mut b = lock(&BLOCKS);
+    let b = lock(&BLOCKS);
     if b.online == 0 || uuid == 0 {
         return false;
     }
-    if b.list.is_none() {
-        if !b.refreshing && can_request(&b) && has_account_token() {
-            b.refreshing = true;
-            drop(b);
-            spawn_blocklist_refresh();
-        }
-        return false;
-    }
-    b.list.as_ref().is_some_and(|l| l.contains(&uuid))
+    request_missing(b).list.as_ref().is_some_and(|l| l.contains(&uuid))
 }
 
 /// Reply to the encryption request: `join` if the server requires it (and we have a token),
 /// then secret and challenge encrypted. Returns the `key` packet to send and the secret to enable.
+/// `lan`: world of the local network, joined even when the account cannot be verified (no internet).
 pub fn answer(
     req: &EncryptionRequest,
     token: Option<&AccessToken>,
     profile: u128,
+    lan: bool,
 ) -> Result<(Vec<u8>, [u8; 16]), Box<Component>> {
     let protocol_error = |e: String| {
         authlog(format!("encryption: {e}"));
@@ -990,16 +1024,21 @@ pub fn answer(
     let secret = new_secret().map_err(protocol_error)?;
     if req.authenticate {
         let hash = server_hash(&req.server_id, &secret, &req.public_key);
-        match token {
+        let joined = match token {
             // No token (offline username, or launcher filler value): the game
             // would try `join` and be refused; we send nothing and give the same reason.
             None => {
                 authlog("join: no access token (launch from a connected launcher)");
-                return Err(Box::new(JoinError::InvalidSession.component()));
+                Err(JoinError::InvalidSession)
             }
-            Some(t) => join(t, profile, &hash).map_err(|e| Box::new(e.component()))?,
+            Some(t) => join(t, profile, &hash),
+        };
+        match joined {
+            Ok(()) => authlog("join: accepted"),
+            // The host of a local network world lets in a player it cannot verify.
+            Err(e) if lan => eprintln!("account not verified, local network world joined anyway: {e:?}"),
+            Err(e) => return Err(Box::new(e.component())),
         }
-        authlog("join: accepted");
     }
     let secret_enc = rsa_encrypt(&req.public_key, &secret).map_err(protocol_error)?;
     let challenge_enc = rsa_encrypt(&req.public_key, &req.challenge).map_err(protocol_error)?;
@@ -1151,11 +1190,39 @@ mod tests {
     #[test]
     fn discovery_retry_schedule() {
         let m = |s: u64| Duration::from_secs(60 * s);
-        assert_eq!(discovery_delay(false, 0), m(1));
-        assert_eq!(discovery_delay(false, 1), m(2));
-        assert_eq!(discovery_delay(false, 6), m(64));
-        assert_eq!(discovery_delay(false, 30), m(64));
-        assert_eq!(discovery_delay(true, 3), Duration::from_secs(86_400));
+        for (doc, base) in [(&DISCOVERY_STATE, 1), (&Refetched::new(5), 5)] {
+            assert_eq!(doc.delay(false, 0), m(base));
+            assert_eq!(doc.delay(false, 1), m(2 * base));
+            assert_eq!(doc.delay(false, 6), m(64 * base));
+            assert_eq!(doc.delay(false, 30), m(64 * base));
+            assert_eq!(doc.delay(true, 3), Duration::from_secs(86_400));
+        }
+    }
+
+    /// Thirty players whose skins need a key set the services do not give: the services are asked
+    /// once, not thirty times. The first reader waits for the end of that attempt.
+    #[test]
+    fn a_failed_document_is_not_asked_again_by_each_reader() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static ASKED: AtomicU32 = AtomicU32::new(0);
+        static DOC: Refetched<u8> = Refetched::new(5);
+        for _ in 0..30 {
+            DOC.start("test document", || {
+                ASKED.fetch_add(1, Ordering::SeqCst);
+                None
+            });
+            assert!(DOC.read().is_none());
+            assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    /// A document read once survives a later failure.
+    #[test]
+    fn a_failed_reading_keeps_the_previous_document() {
+        let doc = Refetched::new(5);
+        assert!(doc.publish(Some(7u8)));
+        assert!(doc.publish(None));
+        assert_eq!(doc.read().as_deref(), Some(&7));
     }
 
     #[test]
@@ -1278,6 +1345,7 @@ mod tests {
             released
         });
         assert!(in_last_known_blocklist(old) && !in_last_known_blocklist(new), "last known list (the row reading waited)");
+        assert!(!blocklist_settled(), "settled while the list is being read");
         // Waiting reading started before the release: it can only see the new list by waiting.
         let (started, reading) = crossbeam_channel::bounded::<()>(1);
         let waiting = std::thread::spawn(move || {
@@ -1288,12 +1356,28 @@ mod tests {
         let _ = release.send(());
         assert!(waiting.join().unwrap(), "the waiting reading did not wait for the new list");
         assert!(refresh.join().unwrap(), "refresh released by the anti-hang guard: the row reading waited");
+        assert!(blocklist_settled(), "not settled after the refresh");
         for uuid in [old, new, 0] {
             assert_eq!(in_last_known_blocklist(uuid), is_blocked(uuid), "{uuid:#x} after the refresh");
         }
         let mut b = lock(&BLOCKS);
         b.online -= 1;
         b.list = None;
+    }
+
+    /// A missing list is requested again only online, with a token, once the 120 s are over and
+    /// when no reading is already in progress.
+    #[test]
+    fn a_missing_blocklist_is_requested_again_after_its_delay() {
+        let now = std::time::Instant::now();
+        let missing = |next_request| BlockList { list: None, next_request, online: 1, refreshing: false };
+        assert!(request_due(&missing(None), true));
+        assert!(request_due(&missing(Some(now)), true));
+        assert!(!request_due(&missing(Some(now + BLOCKLIST_COOLDOWN)), true));
+        assert!(!request_due(&missing(None), false));
+        assert!(!request_due(&BlockList { refreshing: true, ..missing(None) }, true));
+        assert!(!request_due(&BlockList { online: 0, ..missing(None) }, true));
+        assert!(!request_due(&BlockList { list: Some(Default::default()), ..missing(None) }, true));
     }
 
     #[test]
@@ -1360,6 +1444,6 @@ mod tests {
     fn no_token_means_invalid_session_without_network() {
         let req =
             EncryptionRequest { server_id: String::new(), public_key: vec![], challenge: vec![], authenticate: true };
-        assert_eq!(*answer(&req, None, 1).unwrap_err(), JoinError::InvalidSession.component());
+        assert_eq!(*answer(&req, None, 1, false).unwrap_err(), JoinError::InvalidSession.component());
     }
 }

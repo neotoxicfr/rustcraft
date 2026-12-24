@@ -1,6 +1,9 @@
 //! Equivalence proofs of the shared Java arithmetic, and micro-benches
 //! (`cargo test --release -p rc-data --lib java_math -- --ignored --nocapture`).
 //! Each checker is also run on a sabotaged version, which must fail.
+//!
+//! Every run checks one float in 61 and the limits; the sweeps over every float are ignored, to be
+//! run on a change of these paths (`cargo test --release -p rc-data --lib exhaustive -- --ignored`).
 
 use std::f64::consts::{PI, TAU};
 use std::time::Instant;
@@ -226,11 +229,30 @@ fn check_f32(v: f32) -> Option<&'static str> {
     check_f64(f64::from(v))
 }
 
-/// Every float (2^32), and each widened to a double.
+/// Step of the float sweeps of every run (a prime: both signs, every exponent).
+const SAMPLED: u32 = 61;
+
+/// The floats of bit patterns 0, `step`, 2 · `step`… (1: every float), never held in memory.
+fn one_float_in(step: u32) -> impl ParallelIterator<Item = f32> {
+    (0..=u32::MAX / step).into_par_iter().map(move |k| f32::from_bits(k * step))
+}
+
+/// First float a conversion gets wrong, itself or widened to a double: one in `step`, then the
+/// limits and their neighbours.
+fn first_bad_conversion(step: u32) -> Option<(u32, &'static str)> {
+    let edges: Vec<f32> = limits().iter().map(|&v| v as f32).flat_map(|v| [v, v.next_up(), v.next_down()]).collect();
+    one_float_in(step).chain(edges).find_map_any(|v| check_f32(v).map(|c| (v.to_bits(), c)))
+}
+
 #[test]
+fn conversions_on_sampled_floats() {
+    assert_eq!(first_bad_conversion(SAMPLED), None);
+}
+
+#[test]
+#[ignore = "exhaustive, every float"]
 fn conversions_exhaustive_over_floats() {
-    let bad = (0..=u32::MAX).into_par_iter().find_map_any(|b| check_f32(f32::from_bits(b)).map(|c| (b, c)));
-    assert_eq!(bad, None);
+    assert_eq!(first_bad_conversion(1), None);
 }
 
 fn limits() -> Vec<f64> {
@@ -420,26 +442,39 @@ fn turn_remainders_on_sampled_floats() {
     }
 }
 
-/// The double remainder on the widened floats (one in 7), the limits and random doubles.
-#[test]
-fn double_degrees_remainder_matches_library() {
+/// First double whose remainder differs from the library's: the widened floats (one in `step`),
+/// the limits and random doubles.
+fn first_bad_double_remainder(step: u32, path: TurnRemainder) -> Option<f64> {
     let mut r = Mix(11);
-    let widened = (0..=u32::MAX).step_by(7).map(|b| f64::from(f32::from_bits(b)));
     let draws: Vec<f64> =
         (0..2_000_000).map(|i| if i % 2 == 0 { r.range(-2000.0, 2000.0) } else { random_double(&mut r, i) }).collect();
-    let values: Vec<f64> =
-        widened.chain(limits()).chain(draws).chain([360.0, -360.0, 720.0, -720.0, 719.999_999_999_999_9]).collect();
+    one_float_in(step)
+        .map(f64::from)
+        .chain(limits())
+        .chain(draws)
+        .chain([360.0, -360.0, 720.0, -720.0, 719.999_999_999_999_9])
+        .find_any(|&v| degrees_remainder_f64_with(v, path).to_bits() != (v % 360.0).to_bits())
+}
+
+#[test]
+fn double_degrees_remainder_matches_library() {
     for path in TurnRemainder::ALL {
-        let bad =
-            values.par_iter().find_any(|&&v| degrees_remainder_f64_with(v, path).to_bits() != (v % 360.0).to_bits());
-        assert_eq!(bad, None, "{path:?}");
+        assert_eq!(first_bad_double_remainder(SAMPLED, path), None, "{path:?}");
+    }
+}
+
+#[test]
+#[ignore = "exhaustive, every float widened"]
+fn double_degrees_remainder_exhaustive_over_floats() {
+    for path in TurnRemainder::ALL {
+        assert_eq!(first_bad_double_remainder(1, path), None, "{path:?}");
     }
 }
 
 /// The folds and Euclidean remainders built on the shared remainders give the bits of the
-/// formulas they replace: the game's wrap, Rust's `rem_euclid`.
-#[test]
-fn folded_angles_match_their_formulas() {
+/// formulas they replace: the game's wrap, Rust's `rem_euclid`. First float that does not: one in
+/// `step`, then the limits.
+fn first_bad_fold(step: u32) -> Option<f32> {
     let game_wrap = |a: f32| {
         let mut r = a % 360.0;
         if r >= 180.0 {
@@ -450,12 +485,22 @@ fn folded_angles_match_their_formulas() {
         }
         r
     };
-    let bad = (0..=u32::MAX).into_par_iter().map(f32::from_bits).find_any(|&a| {
+    one_float_in(step).chain(angle_limits()).find_any(|&a| {
         wrap_degrees(a).to_bits() != game_wrap(a).to_bits()
             || euclid_degrees_remainder(a).to_bits() != a.rem_euclid(360.0).to_bits()
             || euclid_remainder_by_one(a).to_bits() != a.rem_euclid(1.0).to_bits()
-    });
-    assert_eq!(bad, None);
+    })
+}
+
+#[test]
+#[ignore = "exhaustive, every float"]
+fn folded_angles_exhaustive_over_floats() {
+    assert_eq!(first_bad_fold(1), None);
+}
+
+#[test]
+fn folded_angles_match_their_formulas() {
+    assert_eq!(first_bad_fold(SAMPLED), None);
     for a in limits() {
         let game = {
             let mut r = a % 360.0;
@@ -499,23 +544,33 @@ fn old_fold_radians_by_remainder(d: f32) -> f32 {
 }
 
 /// Below the guard the shared fold is the game's loops, bit for bit; below one turn it is also
-/// the old remainder fold (so the humanoid swim moves no bit), which differs beyond (counted).
-#[test]
-fn radian_fold_is_the_game_loops() {
+/// the old remainder fold (so the humanoid swim moves no bit). First float that breaks either
+/// rule: one in `step`, then the limits.
+fn first_bad_radian_fold(step: u32) -> Option<f32> {
     let tau = std::f32::consts::TAU;
-    let bad = (0..=u32::MAX).into_par_iter().map(f32::from_bits).find_any(|&d| {
+    one_float_in(step).chain(angle_limits()).find_any(|&d| {
         let shared = fold_radians(d).to_bits();
         let game = (d.abs() < 1024.0 || d.is_nan()).then(|| game_fold_radians(d).to_bits());
         game.is_some_and(|g| g != shared) || d.abs() < tau && shared != old_fold_radians_by_remainder(d).to_bits()
-    });
-    assert_eq!(bad, None);
-    let beyond_a_turn = (0..=u32::MAX)
-        .into_par_iter()
-        .map(f32::from_bits)
+    })
+}
+
+/// Beyond one turn the old remainder fold differs from the game's loops (counted).
+#[test]
+#[ignore = "exhaustive, every float"]
+fn radian_fold_exhaustive_over_floats() {
+    assert_eq!(first_bad_radian_fold(1), None);
+    let tau = std::f32::consts::TAU;
+    let beyond_a_turn = one_float_in(1)
         .filter(|d| (tau..1024.0).contains(&d.abs()))
         .filter(|&d| fold_radians(d).to_bits() != old_fold_radians_by_remainder(d).to_bits())
         .count();
     eprintln!("floats in [2π, 1024[ where the old remainder fold differs from the game's loops: {beyond_a_turn}");
+}
+
+#[test]
+fn radian_fold_is_the_game_loops() {
+    assert_eq!(first_bad_radian_fold(SAMPLED), None);
     assert!(fold_radians(f32::NEG_INFINITY).is_nan() && fold_radians(f32::NAN).is_nan());
     assert_eq!(fold_radians(1.0e30).to_bits(), old_fold_radians_by_remainder(1.0e30).to_bits());
 }

@@ -239,6 +239,11 @@ impl Mirror {
     }
 }
 
+/// The see-through displays, without any tag.
+fn in_order(l: &DisplayLists) -> Vec<(Through, u32)> {
+    crate::glyph_pool::through_walls(&[], &l.out.seen, Vec3::ZERO)
+}
+
 const FRAMES: u32 = 240;
 
 /// Map names of the script.
@@ -269,7 +274,7 @@ fn play(mut l: DisplayLists) -> Vec<Vec<Vec<Drawn>>> {
                 l.push_entity(&d, (&key.0, key.1, key.2), bg, || (layout, obfuscated));
             }
         }
-        let send = l.finish(oit);
+        let send = l.finish(oit, &in_order(&l));
         if l.use_pool {
             mirror.apply(&l, send);
             out.push(mirror.passes(&l, oit));
@@ -332,7 +337,7 @@ fn bench() {
             for (d, seed, key) in &draws {
                 l.push_entity(d, (&key.0, key.1, key.2), 0x3f00_0000, || fake(*seed, d.flags, frame));
             }
-            let send = l.finish(false);
+            let send = l.finish(false, &in_order(&l));
             times.push(t.elapsed().as_secs_f64() * 1e6);
             if frame >= 1000 {
                 let o = &l.out;
@@ -426,7 +431,8 @@ fn capture_with_shader(
             let key = layout.key.clone();
             displays.lists.push_entity(&d, (&key.0, key.1, key.2), 0x4000_0000, || (layout, obfuscated));
         }
-        displays.upload(device, queue, &mut up, 0, || glyph_sheet_view(&sheet));
+        let through = in_order(&displays.lists);
+        displays.upload(&through, device, queue, &mut up, 0, || glyph_sheet_view(&sheet));
         let mut enc = device.create_command_encoder(&Default::default());
         {
             let mut pass = target.pass(&mut enc, true);
@@ -434,7 +440,7 @@ fn capture_with_shader(
                 displays.draw_solid(&mut pass);
             } else {
                 displays.draw_offset(&mut pass);
-                displays.draw_see_through(&mut pass);
+                displays.draw_see_through(&mut pass, 0);
                 displays.draw_hand(&mut pass);
             }
         }
@@ -452,7 +458,7 @@ fn capture_with_shader(
             }
             chain.composite(&mut enc, &target.color_view, &target.depth_view, None);
             let mut pass = target.pass(&mut enc, false);
-            displays.draw_see_through(&mut pass);
+            displays.draw_see_through(&mut pass, 0);
             displays.draw_hand(&mut pass);
         }
         images.push(target.read(device, queue, &mut up, enc));
@@ -547,7 +553,8 @@ fn displays_over_depth(device: &wgpu::Device, queue: &wgpu::Queue, see_through: 
         let key = layout.key.clone();
         displays.lists.push_entity(&d, (&key.0, key.1, key.2), 0x4000_0000, || (layout, obfuscated));
     }
-    displays.upload(device, queue, &mut up, 0, || glyph_sheet_view(&sheet));
+    let through = in_order(&displays.lists);
+    displays.upload(&through, device, queue, &mut up, 0, || glyph_sheet_view(&sheet));
     let mut enc = device.create_command_encoder(&Default::default());
     {
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -567,7 +574,7 @@ fn displays_over_depth(device: &wgpu::Device, queue: &wgpu::Queue, see_through: 
         });
         pass.set_bind_group(0, &target.cam_bind, &[]);
         if see_through {
-            displays.draw_see_through(&mut pass);
+            displays.draw_see_through(&mut pass, 0);
         } else {
             displays.draw_offset(&mut pass);
         }

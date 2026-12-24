@@ -41,10 +41,11 @@ fn reserved(name: &str) -> bool {
             && stem.as_bytes()[3] != b'0')
 }
 
-/// First free name in `dir` for `base` (+ `suffix`): cleaned name, then " (n)" added from 1
-/// as long as the folder exists (case ignored on Windows). A base already ending in " (n)" keeps
-/// it and gets a second counter ("World (3)" → "World (3) (1)"): the game's copy-counter
-/// pattern never matches (quirk reproduced, `docs/quirks-to-reproduce.md`).
+/// First free name in `dir` for `base` (+ `suffix`): cleaned name, then " (n)" added from 1 as
+/// long as something has that name for the file system, whose rule on upper and lower case is the
+/// one that counts, like the game (a link leading nowhere takes its name too). A base already
+/// ending in " (n)" keeps it and gets a second counter ("World (3)" → "World (3) (1)"): the game's
+/// copy-counter pattern never matches (quirk reproduced, `docs/quirks-to-reproduce.md`).
 pub fn find_available_name(dir: &Path, base: &str, suffix: &str) -> String {
     let mut base = sanitize_name(base);
     if reserved(&base) {
@@ -54,9 +55,6 @@ pub fn find_available_name(dir: &Path, base: &str, suffix: &str) -> String {
     let limit = |s: &str, n: usize| -> String { s.chars().take(n).collect() };
     let max = 255usize.saturating_sub(suffix.chars().count());
     base = limit(&base, max);
-    let taken: Vec<String> = std::fs::read_dir(dir)
-        .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect())
-        .unwrap_or_default();
     loop {
         let mut name = base.clone();
         if count != 0 {
@@ -65,7 +63,7 @@ pub fn find_available_name(dir: &Path, base: &str, suffix: &str) -> String {
             name.push_str(&tail);
         }
         name.push_str(suffix);
-        if !taken.contains(&name.to_lowercase()) && !dir.join(&name).exists() {
+        if std::fs::symlink_metadata(dir.join(&name)).is_err() {
             return name;
         }
         count += 1;
@@ -77,19 +75,43 @@ pub fn read_level(dir: &Path, old: bool) -> Result<Nbt, Error> {
     nbtio::read_dat(&dir.join(if old { "level.dat_old" } else { "level.dat" }))
 }
 
-/// Root of `level.dat` as the world list reads it, like the game: the player (`Data.Player`) and
-/// the old generation settings (`Data.WorldGenSettings`) are skipped without being decoded, so
-/// damage in them no longer turns the world into an unreadable one (26.3 writes neither; older
-/// worlds do).
+/// `Data` of `level.dat` as the world list reads it ([`level_summary`]), like the game: the player
+/// (`Data.Player`) and the old generation settings (`Data.WorldGenSettings`) are skipped without
+/// being decoded, so damage in them no longer turns the world into an unreadable one (26.3 writes
+/// neither; older worlds do).
 pub fn read_level_summary(dir: &Path) -> Result<Nbt, Error> {
-    let path = dir.join("level.dat");
-    let raw = std::fs::read(&path).map_err(|e| Error::io(&path, e))?;
-    let bytes = nbtio::decompress_auto(&raw).map_err(|e| Error::io(&path, e))?;
-    match nbt::read_named_skipping(&mut Reader::new(&bytes), "Data", &["Player", "WorldGenSettings"]) {
+    let summary = |bytes: &[u8]| match nbt::read_named_skipping(
+        &mut Reader::new(bytes),
+        "Data",
+        &["Player", "WorldGenSettings"],
+    ) {
         Ok(Some((_, root @ Nbt::Compound(_)))) => Ok(root),
-        Ok(_) => Err(Error::Format(format!("{} : NBT root is not a compound", path.display()))),
-        Err(e) => Err(Error::Format(format!("{} : NBT : {e}", path.display()))),
+        Ok(_) => Err(Error::Format("NBT root is not a compound".into())),
+        Err(e) => Err(Error::Format(format!("NBT : {e}"))),
+    };
+    level_summary(nbtio::read_dat_with(&dir.join("level.dat"), summary)?)
+}
+
+/// `Data` of a `level.dat`, its settings (features, difficulty) brought to this version from any
+/// other: what the list, the opening and the recovery of a world know about it, never written. Like
+/// in the game, a world whose `version` field is neither of the two formats it knows, or whose
+/// settings do not convert, is unreadable. The version the file was written with stays in it.
+pub fn level_summary(root: Nbt) -> Result<Nbt, Error> {
+    let data = nbtio::take(root, "Data").filter(|d| matches!(d, Nbt::Compound(_)));
+    let mut data = data.ok_or_else(|| Error::Format("level.dat without Data".into()))?;
+    if !crate::level::is_before_anvil(&data) && nbtio::int(&data, "version") != Some(crate::level::STORAGE.into()) {
+        return Err(Error::Format("level.dat of an unknown format".into()));
     }
+    let kind = rc_datafix::FileKind::LevelSummary;
+    let written = data.get("DataVersion").cloned();
+    if let rc_datafix::Outcome::Failed(failure) = nbtio::upgrade(kind, &mut data, &Default::default()) {
+        return Err(Error::Format(failure.to_string()));
+    }
+    match written {
+        Some(version) => set(&mut data, "DataVersion", version),
+        None => nbtio::remove(&mut data, "DataVersion"),
+    }
+    Ok(data)
 }
 
 /// Threads for the folder work spread over the cores (optimisation, backup copy, deletion):
@@ -116,7 +138,7 @@ fn edit_level(dir: &Path, f: impl FnOnce(&mut Nbt)) -> Result<(), Error> {
 
 /// "Edit World" → "Save": new `LevelName` (edge spaces removed).
 pub fn rename(dir: &Path, name: &str) -> Result<(), Error> {
-    edit_level(dir, |d| set(d, "LevelName", Nbt::String(name.trim().to_owned())))
+    edit_level(dir, |d| set(d, "LevelName", Nbt::String(rc_text::java_trim(name).to_owned())))
 }
 
 /// Data packs of a new world (`DataPacks`) and enabled features (`enabled_features`,
@@ -175,7 +197,7 @@ fn moved(from: &Path, to: &Path) -> bool {
 }
 
 /// Date in file names, like the game: `YYYY-MM-DD_HH-MM-SS`.
-fn file_name_date((y, mo, d, h, mi, s): (i64, u32, u32, u32, u32, u32)) -> String {
+pub(crate) fn file_name_date((y, mo, d, h, mi, s): (i64, u32, u32, u32, u32, u32)) -> String {
     format!("{y:04}-{mo:02}-{d:02}_{h:02}-{mi:02}-{s:02}")
 }
 
@@ -199,15 +221,50 @@ pub fn usable_space(dir: &Path) -> u64 {
         let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, std::ptr::null_mut(), std::ptr::null_mut()) };
         if ok != 0 { avail } else { u64::MAX }
     }
-    #[cfg(not(windows))]
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    {
+        use std::ffi::{c_char, c_int};
+        use std::os::unix::ffi::OsStrExt;
+        /// Figures of a file system as the C library gives them (same layout for the GNU library
+        /// and musl on 64 bits): size of a block and of a fragment, fragments in all, free, usable
+        /// by us, then the files, the identifier, the flags, the longest name and room to spare.
+        #[repr(C)]
+        struct FileSystem {
+            block: u64,
+            fragment: u64,
+            all: u64,
+            free: u64,
+            usable: u64,
+            rest: [u64; 16],
+        }
+        unsafe extern "C" {
+            fn statvfs(path: *const c_char, out: *mut FileSystem) -> c_int;
+        }
+        let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return u64::MAX };
+        let mut fs = FileSystem { block: 0, fragment: 0, all: 0, free: 0, usable: 0, rest: [0; 16] };
+        // SAFETY: zero-terminated string, structure at least as large as the one the call fills in.
+        let known = unsafe { statvfs(path.as_ptr(), &mut fs) } == 0;
+        if known { fs.usable.saturating_mul(fs.fragment) } else { u64::MAX }
+    }
+    #[cfg(not(any(windows, all(target_os = "linux", target_pointer_width = "64"))))]
     {
         let _ = dir;
         u64::MAX
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: the free space [`low_disk_space`] finds, on this thread.
+    pub(crate) static TEST_FREE_SPACE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 /// Less than `LOW_DISK` free under the world: warning before opening it.
 pub fn low_disk_space(dir: &Path) -> bool {
+    #[cfg(test)]
+    if let Some(free) = TEST_FREE_SPACE.get() {
+        return is_low(free);
+    }
     is_low(usable_space(dir))
 }
 
@@ -249,9 +306,62 @@ pub fn local_offset_secs() -> i64 {
         };
         -i64::from(bias) * 60
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        unix_offset_at(std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64))
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         0
+    }
+}
+
+/// Offset in seconds of the local time zone at `secs` (seconds since 1970), 0 if unknown.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn unix_offset_at(secs: i64) -> i64 {
+    use std::ffi::{c_char, c_int, c_long};
+    /// Date and time split up by the C library (same layout under Linux, macOS and the BSDs):
+    /// nine counters, offset east of UTC in seconds, name of the zone.
+    #[repr(C)]
+    struct SplitTime {
+        counters: [c_int; 9],
+        offset: c_long,
+        zone: *const c_char,
+    }
+    unsafe extern "C" {
+        fn localtime_r(secs: *const i64, out: *mut SplitTime) -> *mut SplitTime;
+    }
+    let mut split = SplitTime { counters: [0; 9], offset: 0, zone: std::ptr::null() };
+    // SAFETY: both pointers are valid for the call, which only fills in `split`.
+    let known = !unsafe { localtime_r(&secs, &mut split) }.is_null();
+    if known { split.offset } else { 0 }
+}
+
+/// Local offset (seconds) at an instant (ms).
+#[cfg(test)]
+type Zone = fn(i64) -> i64;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the local time zone, on this thread.
+    pub(crate) static TEST_ZONE: std::cell::Cell<Option<Zone>> = const { std::cell::Cell::new(None) };
+}
+
+/// Local time zone offset in seconds at instant `ms`: a date of the other season has the hour it
+/// had then, not the one today's rule would give it.
+pub fn local_offset_at(ms: i64) -> i64 {
+    #[cfg(test)]
+    if let Some(zone) = TEST_ZONE.get() {
+        return zone(ms);
+    }
+    #[cfg(unix)]
+    {
+        unix_offset_at(ms.div_euclid(1000))
+    }
+    #[cfg(not(unix))]
+    {
+        local_zone_at(ms).map_or_else(local_offset_secs, |z| z.0)
     }
 }
 
@@ -330,7 +440,7 @@ pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 
 /// Local date and time (year, month, day, hour, minute, second) of a Unix instant in ms.
 pub fn local_datetime(ms: i64) -> (i64, u32, u32, u32, u32, u32) {
-    civil_from_secs(ms.div_euclid(1000) + local_offset_secs())
+    civil_from_secs(ms.div_euclid(1000) + local_offset_at(ms))
 }
 
 /// Date and time (year, month, day, hour, minute, second) of `s` seconds since 1970.
@@ -687,9 +797,14 @@ fn list_tree(
 
 /// Optimisation progress, read by the screen while the thread works. Like the game, the chunk
 /// counters and the pass progress restart with each pass; the dimensions' progress does not.
-#[derive(Default)]
 pub struct Optimize {
-    /// 0 counting, 1 upgrading, 2 finished (last dimension worked on).
+    /// The world's dimensions, in the order they are worked on: the three of the game, then those
+    /// its settings or its data packs add.
+    pub dims: Vec<String>,
+    /// Type of the chunk generator of each (`None` when the settings say nothing of it), told to
+    /// the conversion of its block chunks.
+    pub(crate) generators: Vec<Option<String>>,
+    /// 0 counting, 1 upgrading, 2 finished (last dimension worked on), 3 failed.
     pub stage: AtomicU8,
     /// Pass: 0 none yet, otherwise rank + 1 in [`OPTIMIZE_PASSES`].
     pub pass: AtomicU8,
@@ -697,15 +812,53 @@ pub struct Optimize {
     pub total: AtomicU32,
     pub converted: AtomicU32,
     pub skipped: AtomicU32,
-    /// Progress (`f32` bits) of each dimension (Overworld, Nether, End): its region files done
-    /// over all the region files of the pass.
-    pub dim_progress: [AtomicU32; 3],
+    /// Progress (`f32` bits) of each dimension of `dims`: its region files done over all the
+    /// region files of the pass.
+    pub dim_progress: Vec<AtomicU32>,
     /// Progress (`f32` bits) of the pass, in region files.
     pub progress: AtomicU32,
     pub cancel: AtomicBool,
+    /// A chunk's conversion failed: everything stops there, like the game.
+    failed: AtomicBool,
+    /// Tests: cancelled once this many chunks of a pass are converted (0: never).
+    #[cfg(test)]
+    cancel_after: AtomicU32,
+}
+
+/// The three dimensions of the game.
+impl Default for Optimize {
+    fn default() -> Optimize {
+        Optimize::new(crate::server::DIMENSIONS.iter().map(|d| (*d).to_owned()).collect())
+    }
 }
 
 impl Optimize {
+    /// Nothing done yet on the dimensions `dims`, whose settings are not known.
+    fn new(dims: Vec<String>) -> Optimize {
+        Optimize {
+            dim_progress: dims.iter().map(|_| AtomicU32::default()).collect(),
+            generators: vec![None; dims.len()],
+            dims,
+            stage: AtomicU8::default(),
+            pass: AtomicU8::default(),
+            total: AtomicU32::default(),
+            converted: AtomicU32::default(),
+            skipped: AtomicU32::default(),
+            progress: AtomicU32::default(),
+            cancel: AtomicBool::default(),
+            failed: AtomicBool::default(),
+            #[cfg(test)]
+            cancel_after: AtomicU32::default(),
+        }
+    }
+
+    /// Nothing done yet on the dimensions of these settings.
+    fn of(settings: &crate::dims::GenSettings) -> Optimize {
+        let mut p = Optimize::new(settings.dimension_names());
+        p.generators = p.dims.iter().map(|d| settings.generator_type(d).map(str::to_owned)).collect();
+        p
+    }
+
     pub fn dim_progress(&self, k: usize) -> f32 {
         f32::from_bits(self.dim_progress[k].load(Ordering::Relaxed))
     }
@@ -713,10 +866,73 @@ impl Optimize {
     pub fn progress(&self) -> f32 {
         f32::from_bits(self.progress.load(Ordering::Relaxed))
     }
+
+    fn cancelled(&self) -> bool {
+        #[cfg(test)]
+        if (1..=self.converted.load(Ordering::Relaxed)).contains(&self.cancel_after.load(Ordering::Relaxed)) {
+            self.cancel.store(true, Ordering::Release);
+        }
+        self.cancel.load(Ordering::Acquire)
+    }
+
+    /// No other chunk is to be worked on.
+    fn stopped(&self) -> bool {
+        self.failed.load(Ordering::Acquire) || self.cancelled()
+    }
+}
+
+/// Compressed chunks an optimised region file may hold in memory before they are written, per
+/// thread: more than an ordinary full file, so that only an unusual one is written in several goes.
+const HELD_BYTES: usize = 16 << 20;
+
+/// Whether cancelling an optimisation gives up the region files being processed and the screen
+/// waits for the end of the work without freezing. `RUSTCRAFT_OPT_WORLD_OPTIMIZE_CANCEL=0`: these
+/// files are finished first, the window waiting for them (the old path, and the game's).
+pub fn optimize_cancels_at_once() -> bool {
+    rc_data::opt_switch!("RUSTCRAFT_OPT_WORLD_OPTIMIZE_CANCEL")
 }
 
 /// Passes of the optimisation in the game's order: (folder of the dimension, status key suffix).
 pub const OPTIMIZE_PASSES: [(&str, &str); 3] = [("entities", "entities"), ("poi", "poi"), ("region", "chunks")];
+
+/// What the game does to a world before it optimises it: its `level.dat` read (ours alone never
+/// falls back on its copy: the screen this starts from does not open on a damaged file), brought to
+/// this version and written back with the date of the day, the former file kept as `level.dat_old`.
+/// Returns the name of the world and the work to give to [`optimize`], its dimensions those of the
+/// world, the ones of its data packs included when the game's jar is at hand (`data`), taken by the
+/// `rules` of an opening. An error leaves every file as it was: the world is not to be optimised.
+pub fn refresh_level(
+    world: &Path,
+    data: Option<&rc_data::VersionData>,
+    rules: crate::packs::OpenRules,
+) -> Result<(String, Optimize), Error> {
+    let mut level = crate::level::Level::from_root(read_level(world, false)?)?;
+    // The same worlds as at opening.
+    let version = level.data_version;
+    if rc_datafix::requires_file_fixing(version) {
+        return Err(Error::Refused(format!(
+            "world with data version {version}: open it first with the official game 26.3"
+        )));
+    }
+    let jar = data.and_then(crate::registries::client_jar).and_then(|j| crate::registries::Jar::read(&j).ok());
+    let settings = if let Some((mut jar, data)) = jar.zip(data) {
+        let (_, packs) = crate::packs::open(&mut jar, world, level.root.get("Data"), rules);
+        if let Some(d) = nbtio::get_mut(&mut level.root, "Data") {
+            crate::packs::write_config(d, &packs);
+        }
+        let dimension_pack = crate::datapack::DataPack::dimensions_from_jar(&jar);
+        crate::dims::GenSettings::read_under(world, &jar, data).with_pack_dimensions(&dimension_pack)
+    } else {
+        crate::dims::GenSettings::read(world)
+    };
+    settings.check()?;
+    crate::save::refresh_level_root(&mut level.root, None);
+    // A failed write only reaches the log, like the game: the chunks are optimised all the same.
+    if let Err(e) = write_level(world, &level.root) {
+        eprintln!("world optimisation: level.dat not written: {e}");
+    }
+    Ok((level.name, Optimize::of(&settings)))
+}
 
 /// Optimisation ("Optimize World"), three passes like the game: entity chunks, points of
 /// interest, then block chunks, each dimension in turn. A pass counts the region files holding
@@ -724,17 +940,19 @@ pub const OPTIMIZE_PASSES: [(&str, &str); 3] = [("entities", "entities"), ("poi"
 /// heights and light and rewrites the chunk ("converted") when any was there. Data from an older
 /// version is converted and rewritten ("converted", `rc-datafix`). A chunk left unchanged (and one
 /// older than the conversion covers, left as is) is "skipped", which ends that file (see
-/// [`optimize_file`]). Cancelling stops after the region files being processed.
+/// [`optimize_file`]). A chunk whose conversion fails, or damaged past its first bytes, stops
+/// everything, like the game: what was rewritten before it stays so. Cancelling leaves the region files being processed as they were.
 /// The region files of a dimension are shared among `RUSTCRAFT_THREADS` threads (default: the
 /// logical cores), one file per thread at a time; the dimensions stay one after the other, like the
 /// game's progress bars. `RUSTCRAFT_OPT_PARALLEL_WORLD_OPTIMIZE=0`: a single thread (the old path).
 pub fn optimize(world: &Path, erase_cache: bool, p: &Optimize) {
     let parallel = rc_data::opt_switch!("RUSTCRAFT_OPT_PARALLEL_WORLD_OPTIMIZE");
-    optimize_with(world, erase_cache, p, if parallel { worker_threads() } else { 1 });
+    let hold = if optimize_cancels_at_once() { HELD_BYTES } else { 0 };
+    optimize_with(world, erase_cache, p, if parallel { worker_threads() } else { 1 }, hold);
 }
 
-fn optimize_with(world: &Path, erase_cache: bool, p: &Optimize, threads: usize) {
-    let dims = crate::server::DIMENSIONS;
+fn optimize_with(world: &Path, erase_cache: bool, p: &Optimize, threads: usize, hold: usize) {
+    let dims = &p.dims;
     for (rank, (folder, _)) in OPTIMIZE_PASSES.iter().enumerate() {
         for c in [&p.total, &p.converted, &p.skipped] {
             c.store(0, Ordering::Relaxed);
@@ -747,7 +965,7 @@ fn optimize_with(world: &Path, erase_cache: bool, p: &Optimize, threads: usize) 
             _ => rc_datafix::FileKind::Chunk,
         };
         let files: Vec<Vec<(PathBuf, Vec<usize>)>> =
-            dims.iter().map(|d| region_files(&crate::world::dimension_dir(world, d).join(folder))).collect();
+            dims.iter().map(|d| region_files(&crate::world::dimension_dir(world, d).join(folder), p)).collect();
         for f in files.iter().flatten() {
             p.total.fetch_add(f.1.len() as u32, Ordering::Relaxed);
         }
@@ -760,11 +978,18 @@ fn optimize_with(world: &Path, erase_cache: bool, p: &Optimize, threads: usize) 
                 // Files finished, under the lock so that the shown progress only grows.
                 let done = std::sync::Mutex::new(0usize);
                 // Only block chunks are converted with their dimension, like the game.
-                let pass = OptimizePass { kind, erase, dimension: (kind == rc_datafix::FileKind::Chunk).then_some(dims[k]) };
+                let context = if kind == rc_datafix::FileKind::Chunk {
+                    rc_datafix::Context { dimension: Some(&dims[k]), generator: p.generators[k].as_deref() }
+                } else {
+                    rc_datafix::Context::default()
+                };
+                let pass = OptimizePass { kind, erase, context, hold };
                 let work = || {
-                    while !p.cancel.load(Ordering::Acquire) {
+                    while !p.stopped() {
                         let Some((path, chunks)) = list.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
-                        optimize_file(path, chunks, pass, p);
+                        if !optimize_file(path, chunks, pass, p) {
+                            break;
+                        }
                         let mut d = done.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         *d += 1;
                         p.dim_progress[k].store((*d as f32 / all).to_bits(), Ordering::Relaxed);
@@ -781,7 +1006,10 @@ fn optimize_with(world: &Path, erase_cache: bool, p: &Optimize, threads: usize) 
                         }
                     });
                 }
-                p.stage.store(2, Ordering::Release);
+                p.stage.store(if p.failed.load(Ordering::Acquire) { 3 } else { 2 }, Ordering::Release);
+            }
+            if p.stopped() {
+                return;
             }
             start += list.len();
         }
@@ -789,21 +1017,22 @@ fn optimize_with(world: &Path, erase_cache: bool, p: &Optimize, threads: usize) 
 }
 
 /// Region files (`r.<x>.<z>.mca`) of `dir` holding chunks, with their chunks in the game's order
-/// (a column of the region after the other).
-fn region_files(dir: &Path) -> Vec<(PathBuf, Vec<usize>)> {
+/// (a column of the region after the other): those it counts as stored, a chunk with a damaged
+/// header being left out of the count and of the work. Cancelled: the files counted so far.
+fn region_files(dir: &Path, p: &Optimize) -> Vec<(PathBuf, Vec<usize>)> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut out = Vec::new();
     for e in rd.flatten() {
+        if p.cancelled() {
+            break;
+        }
         let path = e.path();
-        if region_coords(&path).is_none() {
-            continue;
-        }
+        let Some((rx, rz)) = region_coords(&path) else { continue };
         let Ok(r) = RegionFile::open(&path, false) else { continue };
-        let mut have = [false; 1024];
-        for i in r.present() {
-            have[i] = true;
-        }
-        let chunks: Vec<usize> = (0..32).flat_map(|x| (0..32).map(move |z| x + 32 * z)).filter(|&i| have[i]).collect();
+        let chunks: Vec<usize> = (0..32)
+            .flat_map(|x| (0..32).map(move |z| x + 32 * z))
+            .filter(|&i| r.holds_chunk(i, rx * 32 + (i % 32) as i32, rz * 32 + (i / 32) as i32))
+            .collect();
         if !chunks.is_empty() {
             out.push((path, chunks));
         }
@@ -813,46 +1042,94 @@ fn region_files(dir: &Path) -> Vec<(PathBuf, Vec<usize>)> {
 
 /// What a pass of the optimisation does to each chunk of its folder.
 #[derive(Clone, Copy)]
-struct OptimizePass {
+struct OptimizePass<'a> {
     kind: rc_datafix::FileKind,
     /// Block chunks: stored heights and light removed.
     erase: bool,
-    /// The dimension a block chunk's conversion is told about.
-    dimension: Option<&'static str>,
+    /// What a block chunk's conversion is told about.
+    context: rc_datafix::Context<'a>,
+    /// Compressed bytes of a file held before they are written (0: each chunk written at once).
+    hold: usize,
+}
+
+/// Rewritten chunk of a region file waiting to be written: index, position, compressed bytes.
+type Held = (usize, i32, i32, Vec<u8>);
+
+fn write_held(r: &mut RegionFile, held: &mut Vec<Held>) {
+    for (i, cx, cz, stream) in held.drain(..) {
+        let _ = r.write_compressed(i, cx, cz, &stream);
+    }
 }
 
 /// One region file of a pass. Like the game, its chunks are worked through in order while they are
 /// "converted" (rewritten: a chunk of an older data version converted, or its cache erased): the
 /// first one left unchanged (one older than the conversion covers included) is counted "skipped"
 /// and ends the file, the chunks after it are neither read, rewritten nor counted.
-fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass, p: &Optimize) {
-    let Some((rx, rz)) = region_coords(path) else { return };
+/// That rule makes a file stopped halfway impossible to finish later: its first chunk, up to date by
+/// then, would end it at once. The game never leaves one, cancelling waits for the file. Here the
+/// chunks are written together at the end, so cancelling before leaves the file untouched for the
+/// next optimisation (`false`). Past `pass.hold` bytes they are written and the file is finished.
+/// A chunk that does not convert, or whose data are damaged past their first bytes, stops the whole
+/// optimisation, neither converted nor skipped (`false` too, those before it written). Where there is
+/// nothing to read from the start, it is one more chunk "skipped".
+fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass<'_>, p: &Optimize) -> bool {
+    let Some((rx, rz)) = region_coords(path) else { return true };
     let Ok(mut r) = RegionFile::open(path, true) else {
         p.skipped.fetch_add(u32::from(!chunks.is_empty()), Ordering::Relaxed);
-        return;
+        return true;
     };
+    let mut held: Vec<Held> = Vec::new();
+    let mut held_bytes = 0;
+    let mut writing = pass.hold == 0;
+    let mut finished = true;
     let mut encoder = nbtio::RootEncoder::default();
-    let context = rc_datafix::Context { dimension: pass.dimension, generator: None };
     for &i in chunks {
+        if !writing && p.stopped() {
+            return false;
+        }
         let (cx, cz) = (rx * 32 + (i % 32) as i32, rz * 32 + (i / 32) as i32);
-        let converted = match r.read(i, cx, cz) {
+        let stop = |why: &dyn std::fmt::Display| {
+            eprintln!("world optimisation stopped at chunk {cx} {cz} of {}: {why}", path.display());
+            p.failed.store(true, Ordering::Release);
+        };
+        let read = match r.read(i, cx, cz) {
+            Err(crate::region::Unreadable::Inflate(_)) => r.read_until_damage(i, cx, cz),
+            read => read,
+        };
+        let converted = match read {
             Ok(Some(bytes)) => match nbtio::parse_root(&bytes) {
                 Ok(mut root) => {
-                    let upgraded = match rc_datafix::upgrade(pass.kind, &mut root, &context) {
+                    let upgraded = match nbtio::upgrade(pass.kind, &mut root, &pass.context) {
                         rc_datafix::Outcome::Upgraded(_) => Some(true),
                         rc_datafix::Outcome::Current | rc_datafix::Outcome::Newer(_) => Some(false),
                         rc_datafix::Outcome::TooOld(_) => None,
+                        rc_datafix::Outcome::Failed(failure) => {
+                            stop(&failure);
+                            finished = false;
+                            break;
+                        }
                     };
                     // `|` and not `||`: the cache goes from a converted chunk too.
                     let changed = upgraded.is_some_and(|u| u | (pass.erase && erase_chunk_cache(&mut root)));
-                    // Counted as soon as it is sent to be written, like the game (a failed
+                    // Counted as soon as it is ready to be written, like the game (a failed
                     // write only reaches its log).
-                    changed && {
-                        let _ = r.write(i, cx, cz, &encoder.encode(&root));
-                        true
+                    if changed {
+                        let stream = nbtio::zlib(&encoder.encode(&root));
+                        held_bytes += stream.len();
+                        held.push((i, cx, cz, stream));
+                        writing |= held_bytes > pass.hold;
+                        if writing {
+                            write_held(&mut r, &mut held);
+                        }
                     }
+                    changed
                 }
-                Err(_) => false,
+                Err(_) if nbtio::holds_no_root(&bytes) => false,
+                Err(damage) => {
+                    stop(&damage);
+                    finished = false;
+                    break;
+                }
             },
             _ => false,
         };
@@ -862,8 +1139,10 @@ fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass, p: &Optimize
         }
         p.converted.fetch_add(1, Ordering::Relaxed);
     }
+    write_held(&mut r, &mut held);
     // A file whose first chunk was skipped was never written: nothing to force.
     let _ = r.close_with(crate::save::skip_clean_region_sync());
+    finished
 }
 
 /// Region of a file named exactly `r.<x>.<z>.mca` (optional minus sign and digits only).
@@ -895,75 +1174,35 @@ fn erase_chunk_cache(root: &mut Nbt) -> bool {
     had
 }
 
-/// Visible flat world preset (`flat_level_generator_preset`, tag `visible`).
-#[derive(Debug, Clone)]
-pub struct FlatPreset {
-    pub id: String,
-    /// Displayed item (`minecraft:grass_block`).
-    pub display: String,
-    /// `settings` compound of the flat generator.
-    pub settings: Nbt,
-}
+pub use crate::world_presets::{CreationData, FlatPreset, creation_data, load_for_creation};
 
-/// Data of the creation screens read from the jar: biomes, flat presets.
-#[derive(Debug, Clone, Default)]
-pub struct CreationData {
-    pub biomes: Vec<String>,
-    pub flat_presets: Vec<FlatPreset>,
-}
-
-fn json_nbt(j: &rc_worldgen::json::Json) -> Nbt {
-    use rc_worldgen::json::Json;
-    match j {
-        Json::Null => Nbt::Compound(Vec::new()),
-        Json::Bool(b) => Nbt::Byte(i8::from(*b)),
-        Json::Num(s) => s.parse::<i32>().map(Nbt::Int).unwrap_or_else(|_| Nbt::Double(s.parse().unwrap_or(0.0))),
-        Json::Str(s) => Nbt::String(s.clone()),
-        Json::Arr(a) => Nbt::List(a.iter().map(json_nbt).collect()),
-        Json::Obj(m) => Nbt::Compound(m.iter().map(|(k, v)| (k.to_owned(), json_nbt(v))).collect()),
-    }
-}
-
-/// Biomes and flat presets of the game (jar reading: to be done off the display thread).
-pub fn creation_data(data: &rc_data::VersionData) -> Result<CreationData, Error> {
-    let jar = crate::registries::client_jar(data).ok_or_else(|| Error::Refused("game jar not found".into()))?;
-    let pack = rc_worldgen::data::DataPack::from_jar(&jar).map_err(|e| Error::Format(e.to_string()))?;
-    let mut biomes = pack.ids("biome");
-    biomes.sort();
-    const VISIBLE: [&str; 9] = [
-        "classic_flat",
-        "tunnelers_dream",
-        "water_world",
-        "overworld",
-        "snowy_kingdom",
-        "bottomless_pit",
-        "desert",
-        "redstone_ready",
-        "the_void",
-    ];
-    let order: Vec<String> = pack
-        .json("tags/worldgen/flat_level_generator_preset", "minecraft:visible")
-        .ok()
-        .and_then(|j| j.get("values").and_then(|v| v.as_array()).map(|a| a.to_vec()))
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
-        .unwrap_or_else(|| VISIBLE.iter().map(|s| format!("minecraft:{s}")).collect());
-    let flat_presets = order
-        .into_iter()
-        .filter_map(|id| {
-            let j = pack.json("flat_level_generator_preset", &id).ok()?;
-            Some(FlatPreset {
-                display: j.get("display").and_then(|d| d.as_str()).unwrap_or("minecraft:stone").to_owned(),
-                settings: json_nbt(j.get("settings")?),
-                id,
-            })
-        })
-        .collect();
-    Ok(CreationData { biomes, flat_presets })
-}
+#[cfg(test)]
+#[path = "tests_ecarts_fl_m7.rs"]
+mod tests_ecarts_fl_m7;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The local offset follows the system's time zone outside Windows too: it was always 0 there,
+    /// so screenshots, backups and command block outputs were dated in UTC. The C library reads
+    /// `TZ` once, hence a second process under its own zone (5:30 east of UTC).
+    #[cfg(unix)]
+    #[test]
+    fn local_offset_follows_the_time_zone() {
+        const ZONE: &str = "TEST-05:30";
+        if rc_data::env_str!("TZ").is_some_and(|zone| zone == ZONE) {
+            assert_eq!(local_offset_secs(), 19_800);
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "storage::tests::local_offset_follows_the_time_zone"])
+            .env("TZ", ZONE)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"), "the second process ran the check");
+    }
 
     fn level_file(name: &str) -> Vec<u8> {
         let root = Nbt::Compound(vec![(
@@ -1076,7 +1315,7 @@ mod tests {
         let first_file = [(0, true, now), (1, true, now - 1), (33, false, now), (34, true, now)];
         put("minecraft:overworld", "region", "r.0.0.mca", &first_file);
         put("minecraft:overworld", "region", "r.0.0.mca.bak", &[(0, true, now)]);
-        put("minecraft:the_nether", "region", "r.0.0.mca", &[(5, true, 3700), (6, true, now)]);
+        put("minecraft:the_nether", "region", "r.0.0.mca", &[(5, true, nbtio::UNCONVERTED), (6, true, now)]);
         put("minecraft:overworld", "entities", "r.0.0.mca", &[(0, false, now), (1, false, now)]);
         let p = Optimize::default();
         optimize(&world, true, &p);
@@ -1107,18 +1346,18 @@ mod tests {
         )
         .unwrap();
         let too_old = read(&mut nether, 5);
-        assert!(too_old.get("Heightmaps").is_some() && too_old.get("DataVersion") == Some(&Nbt::Int(3700)), "left as is");
+        assert!(too_old.get("Heightmaps").is_some() && too_old.get("DataVersion") == Some(&Nbt::Int(nbtio::UNCONVERTED)), "left as is");
         assert!(read(&mut nether, 6).get("Heightmaps").is_some(), "after the too old one: left as is");
         // Without erasing: nothing rewritten (everything converted already), the first chunk of
         // each file skipped.
         let p = Optimize::default();
         optimize(&world, false, &p);
         assert_eq!((n(&p.total), n(&p.converted), n(&p.skipped)), (6, 0, 2));
-        // Cancelled before starting: counted, nothing processed.
+        // Cancelled before starting: nothing counted nor processed.
         let p = Optimize::default();
         p.cancel.store(true, Ordering::Relaxed);
         optimize(&world, true, &p);
-        assert_eq!((n(&p.total), n(&p.converted) + n(&p.skipped)), (6, 0));
+        assert_eq!((n(&p.total), n(&p.converted) + n(&p.skipped)), (0, 0));
         assert_eq!(region_coords(Path::new("r.-1.+2.mca")), None);
         assert_eq!(region_coords(Path::new("r.-1.2.mca")), Some((-1, 2)));
         assert_eq!(region_coords(Path::new("r.1.2.3.mca")), None);
@@ -1164,7 +1403,7 @@ mod tests {
             while threads <= cores.min(FILES as usize) {
                 fill();
                 let t = std::time::Instant::now();
-                optimize_with(&world, true, &Optimize::default(), threads);
+                optimize_with(&world, true, &Optimize::default(), threads, HELD_BYTES);
                 eprintln!("pass {pass}: optimise + erase, {threads} threads: {:?}", t.elapsed());
                 threads *= 2;
             }
@@ -1337,7 +1576,7 @@ mod tests {
             let world = dir.join(name);
             build(&world);
             let p = Optimize::default();
-            optimize_with(&world, true, &p, threads);
+            optimize_with(&world, true, &p, threads, HELD_BYTES);
             let n = |a: &AtomicU32| a.load(Ordering::Relaxed);
             let progress = [p.dim_progress(0), p.dim_progress(1), p.dim_progress(2), p.progress()];
             ((n(&p.total), n(&p.converted), n(&p.skipped)), progress, read_back(&world))
@@ -1361,6 +1600,8 @@ mod tests {
         let player = Nbt::Compound(vec![("CustomName".into(), Nbt::String("MARK".into()))]);
         let data = Nbt::Compound(vec![
             ("Player".into(), player),
+            ("DataVersion".into(), Nbt::Int(4900)),
+            ("version".into(), Nbt::Int(19133)),
             ("LevelName".into(), Nbt::String("Old".into())),
             ("WorldGenSettings".into(), Nbt::Compound(vec![("seed".into(), Nbt::Long(3))])),
         ]);
@@ -1370,9 +1611,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("level.dat"), nbtio::gzip(&raw)).unwrap();
         assert!(read_level(&dir, false).is_err());
-        let root = read_level_summary(&dir).unwrap();
-        let want = Nbt::Compound(vec![("LevelName".into(), Nbt::String("Old".into()))]);
-        assert_eq!(root.get("Data"), Some(&want));
+        let data = read_level_summary(&dir).unwrap();
+        assert_eq!(data.get("LevelName"), Some(&Nbt::String("Old".into())));
+        assert!(data.get("Player").is_none() && data.get("WorldGenSettings").is_none());
         std::fs::write(dir.join("level.dat"), nbtio::gzip(&raw[..at])).unwrap();
         assert!(read_level_summary(&dir).is_err(), "truncated");
     }
@@ -1402,6 +1643,7 @@ mod tests {
             ("recipeBook".into(), Nbt::Compound(vec![("recipes".into(), recipes)])),
         ]);
         let data = Nbt::Compound(vec![
+            ("version".into(), Nbt::Int(19133)),
             ("LevelName".into(), Nbt::String("Old".into())),
             ("LastPlayed".into(), Nbt::Long(5)),
             ("Player".into(), player),

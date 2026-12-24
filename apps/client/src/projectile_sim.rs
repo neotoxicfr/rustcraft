@@ -6,6 +6,7 @@
 //! exact point of the ray (collision shapes); entity hits stay with the server (it
 //! resyncs or removes the projectile).
 
+use std::cell::Cell;
 use std::f64::consts::PI;
 
 use rc_physics::body::{Bobber, BobberTick, Body, Follow, clip_blocks};
@@ -41,6 +42,12 @@ enum Family {
 /// from its type name (old path).
 fn family_of(e: &Entity, by_facts: bool) -> Option<Family> {
     if by_facts { family_of_motion(e.facts.motion) } else { family(&e.kind) }
+}
+
+/// The entity is a projectile simulated on both sides, server and client. The eye of ender is not:
+/// this client moves it along its speed, but only the server changes that speed.
+pub(crate) fn simulated(e: &Entity) -> bool {
+    !matches!(family_of(e, kind_id_filters_on()), None | Some(Family::Eye))
 }
 
 fn family_of_motion(m: MotionFamily) -> Option<Family> {
@@ -123,6 +130,8 @@ fn take_body(e: &mut Entity, dims: &[[f32; 4]], fast_lava: bool) -> Box<Body> {
     b.on_ground = e.on_ground;
     b.no_gravity = e.meta_bool(5);
     b.fast_lava = fast_lava;
+    // The game limits a pearl's speed in a bubble column, no other projectile's.
+    b.uncapped_columns = e.kind != "ender_pearl";
     b
 }
 
@@ -205,23 +214,24 @@ impl Trail<'_> {
 }
 
 /// Eyes of a Loyalty trident's thrower (id given at spawn): the local player while alive and not a
-/// spectator, otherwise a living entity of the table.
+/// spectator, otherwise a living entity of the table, at its current size (scale included).
 fn thrower_eye(ents: &Entities, me: &Follow, id: i32) -> Option<[f64; 3]> {
     if id == me.id {
         return me.eligible().then(|| [me.pos[0], me.pos[1] + me.eye, me.pos[2]]);
     }
     let o = ents.map.get(&id)?;
-    (o.death_time == 0).then(|| [o.pos[0], o.pos[1] + f64::from(o.dims(&ents.dims)[1]), o.pos[2]])
+    o.alive().then(|| [o.pos[0], o.pos[1] + f64::from(o.size(&ents.dims).eye), o.pos[2]])
 }
 
-/// Hooked entity of a bobber (id + 1 in data 8): its feet raised by 0.8 of its height.
+/// Hooked entity of a bobber (id + 1 in data 8): its feet raised by 0.8 of its current height (scale
+/// included).
 fn hook_point(ents: &Entities, me: &Follow, bobber: &Entity) -> Option<(i32, [f64; 3])> {
     let id = bobber.meta_int(8).filter(|&v| v > 0)? - 1;
     if id == me.id {
         return Some((id, [me.pos[0], me.pos[1] + player_height(me.eye) * 0.8, me.pos[2]]));
     }
     let o = ents.map.get(&id)?;
-    let h = f64::from(o.dims(&ents.dims)[0]);
+    let h = f64::from(o.size(&ents.dims).h);
     Some((id, [o.pos[0], o.pos[1] + h * 0.8, o.pos[2]]))
 }
 
@@ -229,10 +239,25 @@ fn hook_point(ents: &Entities, me: &Follow, bobber: &Entity) -> Option<(i32, [f6
 /// entities of the bobbers.
 type PullPoints = Vec<(i32, [f64; 3])>;
 
-/// Thrower eyes of the Loyalty tridents and points of the bobber hooks, in table order. One walk
-/// that reads the facts of each type.
-fn throwers_and_hooks(ents: &Entities, me: &Follow) -> (PullPoints, PullPoints) {
-    let (mut owners, mut hooks) = (Vec::new(), Vec::new());
+/// Lists of one tick, kept from one tick to the next: with their capacity, arrows stuck in blocks,
+/// tridents on their way back and hooked bobbers allocate nothing.
+#[derive(Default)]
+struct TickLists {
+    owners: PullPoints,
+    hooks: PullPoints,
+    /// Collision boxes of the block an arrow's tip is in.
+    boxes: Vec<rc_physics::Aabb>,
+    /// Spits that disappear at the end of the tick.
+    gone: Vec<i32>,
+}
+
+thread_local! {
+    static TICK_LISTS: Cell<TickLists> = Cell::default();
+}
+
+/// Thrower eyes of the Loyalty tridents and points of the bobber hooks, in table order, added to
+/// `owners` and `hooks`. One walk that reads the facts of each type.
+fn throwers_and_hooks(ents: &Entities, me: &Follow, owners: &mut PullPoints, hooks: &mut PullPoints) {
     for e in ents.map.values() {
         if e.facts.trident && e.meta_byte(11) > 0 {
             owners.extend(thrower_eye(ents, me, e.data).map(|p| (e.data, p)));
@@ -240,16 +265,14 @@ fn throwers_and_hooks(ents: &Entities, me: &Follow) -> (PullPoints, PullPoints) 
             hooks.extend(hook_point(ents, me, e));
         }
     }
-    (owners, hooks)
 }
 
 /// `throwers_and_hooks` by two walks that compare type names (old path, test reference).
-fn throwers_and_hooks_by_name(ents: &Entities, me: &Follow) -> (PullPoints, PullPoints) {
+fn throwers_and_hooks_by_name(ents: &Entities, me: &Follow, owners: &mut PullPoints, hooks: &mut PullPoints) {
     let tridents = ents.map.values().filter(|e| e.kind == "trident" && e.meta_byte(11) > 0);
-    let owners = tridents.filter_map(|e| thrower_eye(ents, me, e.data).map(|p| (e.data, p))).collect();
+    owners.extend(tridents.filter_map(|e| thrower_eye(ents, me, e.data).map(|p| (e.data, p))));
     let bobbers = ents.map.values().filter(|e| e.kind == "fishing_bobber");
-    let hooks = bobbers.filter_map(|e| hook_point(ents, me, e)).collect();
-    (owners, hooks)
+    hooks.extend(bobbers.filter_map(|e| hook_point(ents, me, e)));
 }
 
 /// One client tick of the known projectiles. `me`: local player (possible thrower of a trident,
@@ -291,9 +314,13 @@ fn tick_projectiles(
 ) {
     let mut fx = Trail { ps };
     let mut seed = *shared_seed;
-    let mut boxes = Vec::new();
-    let mut gone = Vec::new();
-    let (owners, hooks) = if by_facts { throwers_and_hooks(ents, &me) } else { throwers_and_hooks_by_name(ents, &me) };
+    let mut lists = TICK_LISTS.take();
+    let TickLists { owners, hooks, boxes, gone } = &mut lists;
+    owners.clear();
+    hooks.clear();
+    gone.clear();
+    let find_points = if by_facts { throwers_and_hooks } else { throwers_and_hooks_by_name };
+    find_points(ents, &me, owners, hooks);
     for (&id, e) in ents.map.iter_mut() {
         let Some(fam) = family_of(e, by_facts) else { continue };
         if e.vehicle.is_some() {
@@ -322,7 +349,7 @@ fn tick_projectiles(
                 if physics {
                     let c = b.pos.map(|v| v.floor() as i32);
                     boxes.clear();
-                    w.collision(c[0], c[1], c[2], &mut boxes);
+                    w.collision(c[0], c[1], c[2], boxes);
                     let inside = boxes.iter().any(|x| {
                         (0..3).all(|k| {
                             let p = b.pos[k] - f64::from(c[k]);
@@ -453,15 +480,14 @@ fn tick_projectiles(
                 let movement = b.vel;
                 let to = add(b.pos, movement);
                 face_motion(e, movement);
-                // Touches something other than air (block, plant, fluid) or is in water: the
-                // spit disappears.
+                // No air left in its box, or in water: the spit disappears.
                 let bb = b.bounding_box();
                 let lo = bb.min.map(|v| v.floor() as i32);
                 let hi = bb.max.map(|v| v.floor() as i32);
-                let solid = (lo[0]..=hi[0]).any(|x| {
-                    (lo[1]..=hi[1]).any(|y| (lo[2]..=hi[2]).any(|z| !phys.is_air(w.state(x, y, z).unwrap_or(0))))
+                let air = (lo[0]..=hi[0]).any(|x| {
+                    (lo[1]..=hi[1]).any(|y| (lo[2]..=hi[2]).any(|z| phys.is_air(w.state(x, y, z).unwrap_or(0))))
                 });
-                if solid || b.was_in_water() {
+                if !air || b.was_in_water() {
                     gone.push(id);
                     put_body(e, b);
                     continue;
@@ -542,9 +568,10 @@ fn tick_projectiles(
         put_body(e, b);
     }
     *shared_seed = seed;
-    for id in gone {
+    for id in gone.drain(..) {
         ents.map.remove(&id);
     }
+    TICK_LISTS.set(lists);
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@ use crate::server::Server;
 
 pub fn load(m: &mut Mob, e: &Nbt) {
     // End recorded, otherwise old `AngerTime`, otherwise −1; the
-    // target read back also becomes the current target (resolved at the first tick).
+    // target read back also becomes the current target if it is there at the first tick.
     m.anger_end = match e.get("anger_end_time").and_then(super::super::mob::f64_of) {
         Some(t) => t as i64,
         None => -1,
@@ -19,6 +19,7 @@ pub fn load(m: &mut Mob, e: &Nbt) {
     m.pig.had_target = false;
     if let Some(u) = nbtio::uuid(e.get("angry_at")) {
         m.pig.anger_uuid = Some(u);
+        m.anger_relink = true;
     }
 }
 
@@ -59,13 +60,16 @@ fn start_timer(s: &Server, m: &mut Mob) {
 
 /// The species' own server AI step of the zombified piglin.
 pub fn custom_ai_step(s: &mut Server, m: &mut Mob) {
-    // Target read back from a save: found again at the first tick.
+    // Anger reference read back from a save: its entity is found again whenever it is loaded, but
+    // becomes the current target only if it is there at the first tick after the load.
+    let first = std::mem::take(&mut m.anger_relink);
     if m.anger_target.is_none()
         && let Some(u) = m.pig.anger_uuid
         && let Some(e) = s.pig_ent_of(u)
     {
         m.anger_target = Some(e);
-        if m.target.is_none() {
+        if first && m.target.is_none() {
+            before_set_target(m, Some(e));
             m.target = Some(e);
         }
     }
@@ -118,7 +122,9 @@ fn update_persistent_anger(s: &mut Server, m: &mut Mob) {
         }
         start_timer(s, m);
     }
-    if pat.is_some() && !is_angry(s, m) && (target.is_none() || !target.is_some_and(|t| valid_player(s, t))) {
+    // Anger at someone, even if their entity is not loaded, and expired: end.
+    let angry_at_someone = pat.is_some() || m.pig.anger_uuid.is_some();
+    if angry_at_someone && !is_angry(s, m) && target.is_none_or(|t| !valid_player(s, t)) {
         m.stop_being_angry();
     }
     if pat == Some(Ent::Player) && (s.game_mode == 1 || s.game_mode == 3 || s.level.difficulty_id() == 0) {
@@ -170,5 +176,62 @@ impl Server {
         pig.removed = true;
         self.add_mob(n);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests_g3f13::{finish, open};
+
+    /// A zombified piglin read back angry at `target` until `end`, not in the world's list.
+    fn read_back(s: &mut Server, target: u128, end: i64) -> Mob {
+        let mut m = s.new_mob(Kind::ZombifiedPiglin, [4.5, -60.0, 0.5], 0.0);
+        let saved = [("anger_end_time".into(), Nbt::Long(end)), ("angry_at".into(), nbtio::uuid_nbt(target))];
+        load(&mut m, &Nbt::Compound(saved.to_vec()));
+        m
+    }
+
+    /// The anger names a mob whose chunk is not loaded: it ends at its time all the same, and that
+    /// mob showing up later is left alone. Fails on the code before (the expiry waited for the
+    /// entity: the reference stayed, and the mob became the target with a new timer).
+    #[test]
+    fn an_anger_whose_target_is_not_loaded_still_expires() {
+        let (mut p, dir) = open("zpiglin-expiry");
+        let mut cow = p.s.new_mob(Kind::Cow, [6.5, -60.0, 0.5], 0.0);
+        cow.uuid = 0x1234;
+        let end = p.s.time + 5;
+        let mut m = read_back(&mut p.s, cow.uuid, end);
+        custom_ai_step(&mut p.s, &mut m);
+        assert_eq!((m.pig.anger_uuid, m.anger_end), (Some(0x1234), end), "the anger runs until its end");
+        p.s.time = end;
+        custom_ai_step(&mut p.s, &mut m);
+        assert_eq!((m.pig.anger_uuid, m.anger_end), (None, -1), "the anger expired");
+        p.s.add_mob(cow);
+        custom_ai_step(&mut p.s, &mut m);
+        assert_eq!((m.target, m.anger_target, m.anger_end), (None, None, -1), "calm");
+        finish(p, dir);
+    }
+
+    /// The entity of the anger becomes the target when it is there at the first tick, with the
+    /// deferred sound and the first call for help drawn; loaded later, it is only recognised.
+    /// Fails on the code before (target taken whenever the entity showed up, call at once).
+    #[test]
+    fn the_anger_read_back_retargets_only_at_the_first_tick() {
+        let (mut p, dir) = open("zpiglin-relink");
+        let mut cow = p.s.new_mob(Kind::Cow, [6.5, -60.0, 0.5], 0.0);
+        cow.uuid = 0x1234;
+        let cow_id = Ent::Mob(cow.id);
+        let end = p.s.time + 500;
+        let mut late = read_back(&mut p.s, cow.uuid, end);
+        custom_ai_step(&mut p.s, &mut late);
+        p.s.add_mob(cow);
+        custom_ai_step(&mut p.s, &mut late);
+        assert_eq!((late.target, late.anger_target, late.anger_end), (None, Some(cow_id), end), "recognised only");
+        let mut present = read_back(&mut p.s, 0x1234, end);
+        custom_ai_step(&mut p.s, &mut present);
+        assert_eq!((present.target, present.anger_target), (Some(cow_id), Some(cow_id)));
+        assert!((79..120).contains(&present.pig.ticks_until_alert), "call in {}", present.pig.ticks_until_alert);
+        finish(p, dir);
     }
 }

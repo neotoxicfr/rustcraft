@@ -24,9 +24,19 @@ pub(crate) fn heft(kind: &str) -> Heft {
     }
 }
 
+/// The push of one opening shulker or shulker box during a tick.
+pub(crate) struct LidPush {
+    /// Zone its opening sweeps.
+    pub area: Aabb,
+    /// Movement of what is found there.
+    pub by: [f64; 3],
+    /// What the shulker rides, which it does not push.
+    pub vehicle: Option<i32>,
+}
+
 /// Opening of the shulkers (their collision box depends on it), and for each one that opens
 /// further this tick, the zone its opening sweeps and the movement of what is found there.
-pub(crate) fn shulker_peeks(ents: &mut Entities) -> Vec<(Aabb, [f64; 3])> {
+pub(crate) fn shulker_peeks(ents: &mut Entities) -> Vec<LidPush> {
     let mut out = Vec::new();
     for e in ents.map.values_mut().filter(|e| e.kind == "shulker") {
         let target = f32::from(e.meta_byte(17)) * 0.01;
@@ -41,8 +51,8 @@ pub(crate) fn shulker_peeks(ents: &mut Entities) -> Vec<(Aabb, [f64; 3])> {
         let (from, to) = (crate::entities::shulker_physical(old), crate::entities::shulker_physical(e.peek));
         let push = (to - from) * e.attribute_scale();
         if push > 0.0 {
-            let d = e.shulker_step().map(|s| f64::from(s as f32 * push));
-            out.push((e.shulker_zone(from, to), d));
+            let by = e.shulker_step().map(|s| f64::from(s as f32 * push));
+            out.push(LidPush { area: e.shulker_zone(from, to), by, vehicle: e.vehicle });
         }
     }
     out
@@ -52,13 +62,13 @@ pub(crate) fn shulker_peeks(ents: &mut Entities) -> Vec<(Aabb, [f64; 3])> {
 /// player (`me`, if they can be pushed) and to the bodies simulated here, with collisions.
 pub(crate) fn shulker_push(
     ents: &mut Entities,
-    zones: &[(Aabb, [f64; 3])],
+    zones: &[LidPush],
     me: Option<(&mut rc_physics::Player, &dyn rc_physics::World)>,
     w: &dyn rc_physics::World,
     t: &rc_physics::Tables,
 ) {
     if let Some((p, pw)) = me {
-        for (area, d) in zones {
+        for LidPush { area, by: d, .. } in zones {
             if p.bounding_box().intersects(area) {
                 p.shove(*d, pw, t);
             }
@@ -68,7 +78,7 @@ pub(crate) fn shulker_push(
         let k = heft(&e.kind);
         let Some(b) = e.motion.as_deref_mut() else { continue };
         (b.pos, b.vel, b.on_ground) = (e.pos, e.velocity, e.on_ground);
-        for (area, d) in zones {
+        for LidPush { area, by: d, .. } in zones {
             if b.bounding_box().intersects(area) {
                 b.shove(*d, w, t, k);
             }
@@ -101,18 +111,28 @@ pub(crate) struct MotionContext<'a> {
     pub stepped_on: &'a mut dyn FnMut([i32; 3], u32),
 }
 
+thread_local! {
+    /// Players orbs can follow, kept between ticks so that the list does not allocate again.
+    static PLAYERS: std::cell::RefCell<Vec<Follow>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Emptied buffers of [`Colliders`], handed back to the next call of [`colliders`].
+    static SPARE_BOXES: std::cell::RefCell<Vec<Vec<Aabb>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// One client tick of the simulated bodies.
 pub(crate) fn tick(ents: &mut Entities, w: &dyn rc_physics::World, t: &rc_physics::Tables, cx: MotionContext) {
     static SEED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x9e37_79b9_7f4a_7c15);
     let mut seed = SEED.load(std::sync::atomic::Ordering::Relaxed);
     // Players that orbs can follow (the nearest-player search ignores spectators,
     // a dying follow stays followed).
-    let mut players = vec![cx.me];
+    // Only orbs read the list: it stays empty (and the kept buffer untouched) without any.
+    let mut players = PLAYERS.take();
+    players.clear();
     if ents.map.values().any(|e| e.kind == "experience_orb") {
+        players.push(cx.me);
         for (id, e) in &ents.map {
             if e.kind == "player" {
-                let eye = f64::from(e.dims(&ents.dims)[1]);
-                let (spectator, dead) = ((cx.spectator)(e.uuid), e.death_time > 0);
+                let eye = f64::from(e.size(&ents.dims).eye);
+                let (spectator, dead) = ((cx.spectator)(e.uuid), !e.alive());
                 players.push(Follow { id: *id, pos: e.pos, eye, spectator, dead });
             }
         }
@@ -180,6 +200,7 @@ pub(crate) fn tick(ents: &mut Entities, w: &dyn rc_physics::World, t: &rc_physic
         e.on_ground = ground;
     }
     SEED.store(seed, std::sync::atomic::Ordering::Relaxed);
+    PLAYERS.set(players);
     for id in gone {
         ents.map.remove(&id);
     }
@@ -188,8 +209,8 @@ pub(crate) fn tick(ents: &mut Entities, w: &dyn rc_physics::World, t: &rc_physic
 /// Boxes of the solid entities known to the client (boats and rafts, living shulkers depending on
 /// their opening, adult living happy ghasts that are immobilized, or under a player `viewer_y` who
 /// is above their box), except entity `exclude` (the moving vehicle).
-pub(crate) fn colliders(ents: &Entities, exclude: Option<i32>, viewer_y: Option<f64>) -> Vec<rc_physics::Aabb> {
-    let mut out = Vec::new();
+pub(crate) fn colliders(ents: &Entities, exclude: Option<i32>, viewer_y: Option<f64>) -> Colliders {
+    let mut out = Colliders(SPARE_BOXES.with_borrow_mut(Vec::pop).unwrap_or_default());
     for (&id, e) in &ents.map {
         if Some(id) == exclude {
             continue;
@@ -200,24 +221,61 @@ pub(crate) fn colliders(ents: &Entities, exclude: Option<i32>, viewer_y: Option<
             continue;
         }
         if k == "shulker" {
-            if e.death_time > 0 {
+            if !e.alive() {
                 continue;
             }
             // Scaled cube pushed toward the face opposite the attachment (`Entity::shulker_box`).
-            out.push(e.shulker_box());
+            out.0.push(e.shulker_box());
             continue;
         }
         // Current box (type size, baby and scale attribute included).
         let b = e.bounding_box(&ents.dims, &|_| None, false).1;
         if k == "happy_ghast" {
-            let ok = e.death_time == 0 && !e.baby() && (viewer_y.is_some_and(|y| y >= b.max[1]) || e.meta_bool(18));
+            let ok = e.alive() && !e.baby() && (viewer_y.is_some_and(|y| y >= b.max[1]) || e.meta_bool(18));
             if !ok {
                 continue;
             }
         }
-        out.push(b);
+        out.0.push(b);
     }
     out
+}
+
+/// Boxes returned by [`colliders`]: read as a slice, and the buffer goes back to the spare ones
+/// when dropped, so that the calls of a tick (several, while a boat or a shulker is loaded) do
+/// not allocate once the first one has.
+pub(crate) struct Colliders(Vec<rc_physics::Aabb>);
+
+impl Colliders {
+    /// The boxes of `it`, in a spare buffer.
+    pub(crate) fn of(it: impl Iterator<Item = rc_physics::Aabb>) -> Self {
+        let mut out = Colliders(SPARE_BOXES.with_borrow_mut(Vec::pop).unwrap_or_default());
+        out.0.extend(it);
+        out
+    }
+}
+
+impl std::ops::Deref for Colliders {
+    type Target = [rc_physics::Aabb];
+    fn deref(&self) -> &[rc_physics::Aabb] {
+        &self.0
+    }
+}
+
+impl Drop for Colliders {
+    fn drop(&mut self) {
+        let mut spare = std::mem::take(&mut self.0);
+        spare.clear();
+        // Few calls overlap (a tick holds two at most); more would only be hoarded capacity.
+        if spare.capacity() > 0 {
+            let _ = SPARE_BOXES.try_with(|s| {
+                let mut s = s.borrow_mut();
+                if s.len() < 4 {
+                    s.push(spare);
+                }
+            });
+        }
+    }
 }
 
 #[cfg(test)]
@@ -264,7 +322,7 @@ mod tests {
         let aside = rc_physics::Player::new([3.5, 66.0, 0.5], 0.0, 0.0);
         for _ in 0..25 {
             let zones = shulker_peeks(&mut ents);
-            assert!(!zones.iter().any(|(a, _)| aside.bounding_box().intersects(a)), "player beside the shulker swept");
+            assert!(!zones.iter().any(|z| aside.bounding_box().intersects(&z.area)), "player beside the shulker swept");
             shulker_push(&mut ents, &zones, Some((&mut on, &Air)), &Air, &t);
         }
         assert!((ents.map[&1].peek - 1.0).abs() < 1e-6, "shulker not open");
@@ -280,5 +338,60 @@ mod tests {
         assert_eq!(heft("experience_orb"), Heft::ORB);
         assert_eq!(heft("tnt").slow_h, 0.500_001);
         assert_eq!(heft("falling_block"), Heft::BLOCK);
+    }
+
+    /// The solid boxes of a tick are read from a buffer handed back by the previous call: a
+    /// loaded, motionless boat used to cost a new allocation per call. The boxes themselves are
+    /// the same whatever the buffer held before.
+    #[test]
+    fn colliders_reuse_the_buffer_of_the_previous_call() {
+        let mut ents = Entities { type_names: vec!["minecraft:oak_boat".into()], ..Default::default() };
+        for id in 1..=5 {
+            let at = [f64::from(id) * 4.0, 64.0, 0.5];
+            let add = AddEntity { id, uuid: id as u128, kind: 0, pos: at, velocity: [0.0; 3], pitch: 0.0, yaw: 0.0, head_yaw: 0.0, data: 0 };
+            ents.apply(EntityEvent::Add(Box::new(add)));
+        }
+        let first = colliders(&ents, None, None);
+        assert_eq!(first.len(), 5, "one box per boat");
+        let boxes: Vec<_> = first.to_vec();
+        drop(first);
+        // Nothing solid left: the answer is empty but the capacity of the first call is kept.
+        let empty = colliders(&Entities::default(), None, None);
+        assert!(empty.is_empty());
+        assert!(empty.0.capacity() >= 5, "buffer not handed back (capacity {})", empty.0.capacity());
+        drop(empty);
+        let again = colliders(&ents, None, None);
+        let sorted = |v: &[Aabb]| {
+            let mut v = v.to_vec();
+            v.sort_by(|a, b| a.min[0].total_cmp(&b.min[0]));
+            v
+        };
+        assert_eq!(sorted(&again), sorted(&boxes));
+        // Two live answers at once (as in a tick) never share a buffer.
+        let other = colliders(&ents, Some(1), None);
+        assert_eq!((again.len(), other.len()), (5, 4));
+    }
+
+    /// The list of players that orbs follow is kept between ticks (it used to be a new `Vec`
+    /// per tick, even without any orb), and an orb still finds the local player in it.
+    #[test]
+    fn tick_keeps_the_player_list_for_orbs() {
+        let d = rc_data::load_or_prepare("26.3", |_| {}).expect("26.3 data missing");
+        let t = rc_physics::Tables::new(&d);
+        let mut ents = Entities { type_names: vec!["minecraft:experience_orb".into()], ..Default::default() };
+        let add = AddEntity { id: 7, uuid: 7, kind: 0, pos: [0.5, 66.0, 0.5], velocity: [0.0; 3], pitch: 0.0, yaw: 0.0, head_yaw: 0.0, data: 0 };
+        ents.apply(EntityEvent::Add(Box::new(add)));
+        let me = Follow { id: 1, pos: [0.5, 64.0, 0.5], eye: 1.62, spectator: false, dead: false };
+        let mut particles = crate::particles::Particles::new(crate::particles::tests::assets(), &d);
+        let mut stepped = |_: [i32; 3], _: u32| {};
+        let spectator = |_: u128| false;
+        PLAYERS.set(Vec::new());
+        // The first tick of an orb only registers it: the second one moves it.
+        for _ in 0..2 {
+            let cx = MotionContext { me, fast_lava: false, spectator: &spectator, particles: &mut particles, stepped_on: &mut stepped };
+            tick(&mut ents, &Air, &t, cx);
+        }
+        assert!(PLAYERS.with_borrow(Vec::capacity) >= 1, "list dropped after the tick");
+        assert!(ents.map[&7].velocity != [0.0; 3] || ents.map[&7].pos != [0.5, 66.0, 0.5], "orb did not move");
     }
 }

@@ -1,0 +1,9 @@
+{
+    generatorOptions: {
+        biome: "minecraft:modified_badlands_plateau",
+        layers: [{block: "minecraft:stone", height: 1}],
+        structures: {}
+    },
+    generatorName: "flat",
+    DataVersion: 1505
+}

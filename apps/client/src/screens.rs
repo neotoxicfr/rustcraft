@@ -2,17 +2,23 @@
 //! and keyboard input → clicks, prediction and sending of `container_click`, rendering (background, slots, items,
 //! highlight, carried item, drag preview, tooltip).
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Instant;
 
+use hashbrown::HashMap;
 use rc_proto_v777::container::ComponentHasher;
 use rc_proto_v777::item::ItemStack;
 use rc_text::{Component, StyledChar};
+use winit::event::MouseButton;
 
 use crate::gui::{Blend, Gui};
 use crate::hud::HotbarItems;
 use crate::inventory::PlayerInventory;
 use crate::menu::{self, Kind, Menu, Rules};
-use crate::tooltips::shared_cache;
+use crate::tooltips::{Audience, shared_cache};
+
+pub(crate) mod narration;
 
 /// Protocol click: slot, button, mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +26,22 @@ pub struct Click {
     pub slot: i16,
     pub button: i8,
     pub mode: i32,
+}
+
+/// Clock of the double clicks: every press counts, those a button, the recipe book or a tab takes
+/// included, whatever the mouse button.
+#[derive(Default)]
+pub struct ClickClock {
+    last: Option<(Instant, MouseButton)>,
+    /// The last press came less than 250 ms after another one of the same button.
+    pub quick: bool,
+}
+
+impl ClickClock {
+    pub fn press(&mut self, button: MouseButton, now: Instant) {
+        self.quick = self.last.is_some_and(|(t, b)| b == button && now.duration_since(t).as_millis() < 250);
+        self.last = Some((now, button));
+    }
 }
 
 struct Drag {
@@ -35,6 +57,8 @@ pub(crate) struct Cached {
     /// Place of the stack and chosen bundle item at this rendering.
     pub(crate) hold: (crate::stack::Hold, i32),
     pub(crate) layers: Vec<rc_assets::item::Layer>,
+    /// Identity of `layers`, folded into `key` (buffer kept from one rendering to the next).
+    identity: Vec<u64>,
     pub(crate) key: u64,
     pub(crate) bar: Option<(i32, u32)>,
 }
@@ -48,7 +72,10 @@ pub struct Screens {
     /// Slots and type of the last drag sent (prediction of phase 2).
     pub drag_sent: Vec<usize>,
     skip_release: bool,
-    last_press: Option<(Instant, usize)>,
+    pub clicks: ClickClock,
+    /// Slot under the last press that no button nor the recipe book took.
+    last_slot: Option<usize>,
+    /// The last press was the second one of a double click.
     double: bool,
     /// Stack of the last slot moved by Shift-click (filter of Shift + double click).
     last_quick_moved: Option<ItemStack>,
@@ -61,6 +88,8 @@ pub struct Screens {
     advanced_tooltips: bool,
     /// Recipe book of the screen: (visible, narrow screen) (`creative-inventory.md` § 11.1).
     pub book: (bool, bool),
+    /// The mouse is over the chosen tab of that book: a click there is not outside the screen.
+    pub over_chosen_tab: bool,
     /// Entity of the local player, drawn in the inventory (interface model).
     pub player_model: Option<i32>,
 }
@@ -88,7 +117,8 @@ impl Rules for ItemRules<'_> {
         rc_assets::item::StackView::max_stack_size(&view).clamp(1, 99)
     }
     fn equip_slot(&self, s: &ItemStack) -> u8 {
-        usize::try_from(s.item).ok().and_then(|i| self.infos.get(i)).map_or(0, |i| i.equip_slot)
+        let info = usize::try_from(s.item).ok().and_then(|i| self.infos.get(i));
+        crate::stack::equip_code(s, info, self.ids.equippable)
     }
     /// Fuel: the stack carries `cooking_fuel` (patch, else default not removed).
     fn is_fuel(&self, s: &ItemStack) -> bool {
@@ -184,12 +214,53 @@ pub(crate) fn current(inv: &PlayerInventory) -> (Kind, &[Option<ItemStack>], i32
     }
 }
 
+/// Cells of the crafter grid that are switched off (bit = slot), 0 for any other menu.
+pub(crate) fn disabled_cells(inv: &PlayerInventory) -> u16 {
+    match &inv.container {
+        Some(c) if c.kind == Kind::Special(crate::menu_special::Sp::Crafter) => {
+            (0..9).filter(|&i| c.props[i] == 1).fold(0, |m, i| m | 1 << i)
+        }
+        _ => 0,
+    }
+}
+
 /// Corner of the screen image and its size (§ 4.1); shifted to the right if the recipe book
 /// is visible on a wide enough screen.
 pub(crate) fn origin(gui: &Gui, kind: Kind, n: usize, book: (bool, bool)) -> (i32, i32, i32, i32) {
     let (w, h) = menu::image_size(kind, n);
     let gx = if book.0 && !book.1 { 177 + (gui.width as i32 - w - 200) / 2 } else { (gui.width as i32 - w) / 2 };
     (gx, (gui.height as i32 - h) / 2, w, h)
+}
+
+/// Position `(mx, my)` from the corner of a screen of size `(w, h)` where a click throws the item
+/// held: around the screen, around its `book` too, but not on the chosen tab of the book.
+fn outside_screen((mx, my): (i32, i32), (w, h): (i32, i32), book: bool, over_chosen_tab: bool) -> bool {
+    let in_book = book && (mx > -147 && mx < 0 && my > 0 && my < h || over_chosen_tab);
+    (mx < 0 || my < 0 || mx >= w || my >= h) && !in_book
+}
+
+/// Mouse button used on a screen with slots, and what the key assignments make of it.
+#[derive(Clone, Copy, Debug)]
+pub struct ScreenButton<'a> {
+    /// `keys::mouse_index`: 0 left, 1 right, 2 middle, 3 and more the side buttons.
+    pub index: u8,
+    /// "Pick Block" is bound to it.
+    pub picks: bool,
+    /// Hotbar slots its keys swap the hovered one with (40: the offhand).
+    pub swaps: &'a [i8],
+}
+
+impl ScreenButton<'_> {
+    /// Its number in a click: the side buttons are counted from 4.
+    pub fn number(self) -> i8 {
+        i8::try_from(if self.index < 3 { self.index } else { self.index.saturating_add(1) }).unwrap_or(i8::MAX)
+    }
+}
+
+/// Click of one step of a key (`ScreenKeys::steps`) over slot `s`: an empty slot is only swapped.
+pub(crate) fn key_on_slot(inv: &PlayerInventory, s: usize, keys: &crate::keys::ScreenKeys) -> Option<Click> {
+    let (button, mode) = keys.click(inv.carried.is_some())?;
+    (mode == 2 || current(inv).1.get(s)?.is_some()).then_some(Click { slot: s as i16, button, mode })
 }
 
 impl Screens {
@@ -208,13 +279,13 @@ impl Screens {
     /// Hovered slot (§ 4.2) and cursor outside the image.
     fn hovered(&self, gui: &Gui, inv: &PlayerInventory, mouse: (f32, f32)) -> (Option<usize>, bool) {
         let (kind, slots, _, _) = current(inv);
-        if self.book.0 && self.book.1 {
-            return (None, false);
-        }
         let (gx, gy, w, h) = origin(gui, kind, slots.len(), self.book);
         let (mx, my) = (mouse.0.floor() as i32 - gx, mouse.1.floor() as i32 - gy);
-        let in_book = self.book.0 && mx > -147 && mx < 0 && my > 0 && my < h;
-        let outside = (mx < 0 || my < 0 || mx >= w || my >= h) && !in_book;
+        let outside = outside_screen((mx, my), (w, h), self.book.0, self.over_chosen_tab);
+        // A book shown alone (narrow screen) covers the slots.
+        if self.book.0 && self.book.1 {
+            return (None, outside);
+        }
         let hit = (0..slots.len()).find(|&i| {
             let d = menu::slot_def(kind, i, slots.len());
             mx >= d.x - 1 && mx < d.x + 17 && my >= d.y - 1 && my < d.y + 17
@@ -226,8 +297,11 @@ impl Screens {
     pub fn show(&mut self) {
         self.open = true;
         self.drag = None;
-        self.skip_release = false;
+        // The release of the button that opened the screen is not a click in it.
+        self.skip_release = true;
         self.double = false;
+        self.clicks = ClickClock::default();
+        self.last_slot = None;
         self.titles = None;
     }
 
@@ -242,44 +316,64 @@ impl Screens {
         self.advanced_tooltips = on;
     }
 
-    /// Button press (0 left, 1 right, 2 middle).
+    /// Button press.
     pub fn press(
         &mut self,
         gui: &Gui,
         inv: &PlayerInventory,
-        button: u8,
+        button: ScreenButton<'_>,
         mouse: (f32, f32),
         shift: bool,
         creative: bool,
     ) -> Vec<Click> {
         let (slot, outside) = self.hovered(gui, inv, mouse);
-        if button == 0
-            && let Some(s) = slot
-        {
-            self.double = self.last_press.is_some_and(|(t, l)| l == s && t.elapsed().as_millis() < 250);
-            self.last_press = Some((Instant::now(), s));
+        self.press_at(inv, button, slot, outside, shift, creative)
+    }
+
+    /// Press of `button` over `slot` (or `outside` the screen), already counted by the clock of the
+    /// clicks. Double click: a quick press over the slot of the last press that got here. A button that
+    /// neither clicks (left, right) nor clones (creative mode) acts like a key on the hovered slot:
+    /// every hotbar key bound to it swaps.
+    pub(crate) fn press_at(
+        &mut self,
+        inv: &PlayerInventory,
+        button: ScreenButton<'_>,
+        slot: Option<usize>,
+        outside: bool,
+        shift: bool,
+        creative: bool,
+    ) -> Vec<Click> {
+        self.double = self.clicks.quick && slot == self.last_slot;
+        self.last_slot = slot;
+        self.skip_release = false;
+        let clones = creative && button.picks;
+        if button.index > 1 && !clones {
+            let Some(s) = slot.filter(|_| inv.carried.is_none()) else { return Vec::new() };
+            return button.swaps.iter().map(|&to| Click { slot: s as i16, button: to, mode: 2 }).collect();
         }
         if self.drag.is_some() {
             return Vec::new();
         }
         if inv.carried.is_some() {
-            if (button < 2 || creative) && (slot.is_some() || outside) {
-                self.drag = Some(Drag { button, kind: button.min(2), slots: Vec::new() });
+            if slot.is_some() || outside {
+                self.drag = Some(Drag { button: button.index, kind: button.index.min(2), slots: Vec::new() });
             }
             return Vec::new();
         }
         // Shift-click with an empty hand: stack of the slot retained (empty if the slot is).
         if shift
-            && button < 2
+            && !clones
             && let Some(s) = slot
         {
             self.last_quick_moved = current(inv).1.get(s).cloned().flatten();
         }
-        let click = match (slot, button) {
-            (Some(s), 2) if creative => Some(Click { slot: s as i16, button: 2, mode: 3 }),
-            (Some(s), 0 | 1) => Some(Click { slot: s as i16, button: button as i8, mode: i32::from(shift) }),
-            (None, 0 | 1) if outside => Some(Click { slot: -999, button: button as i8, mode: 4 }),
-            _ => None,
+        let number = button.number();
+        let click = match slot {
+            Some(s) if clones => Some(Click { slot: s as i16, button: number, mode: 3 }),
+            Some(s) => Some(Click { slot: s as i16, button: number, mode: i32::from(shift) }),
+            // Cloning nothing changes nothing, but the click is sent all the same.
+            None if outside => Some(Click { slot: -999, button: number, mode: if clones { 3 } else { 4 } }),
+            None => None,
         };
         self.skip_release = click.is_some();
         click.into_iter().collect()
@@ -295,7 +389,8 @@ impl Screens {
         let (kind, taken, dk) = (current(inv).0, drag.slots.len(), drag.kind);
         let mut carried = inv.carried.clone();
         let mut slots = current(inv).1.to_vec();
-        let m = Menu { kind, slots: &mut slots, carried: &mut carried, rules, creative: true, trade: None };
+        let disabled = disabled_cells(inv);
+        let m = Menu { kind, slots: &mut slots, carried: &mut carried, rules, creative: true, trade: None, disabled };
         if m.drag_accepts(s, dk, taken, true)
             && let Some(d) = &mut self.drag
         {
@@ -308,21 +403,32 @@ impl Screens {
         &mut self,
         gui: &Gui,
         inv: &PlayerInventory,
-        button: u8,
+        button: ScreenButton<'_>,
         mouse: (f32, f32),
         shift: bool,
     ) -> Vec<Click> {
         let (slot, outside) = self.hovered(gui, inv, mouse);
+        self.release_at(inv, button, slot, outside, shift)
+    }
+
+    pub(crate) fn release_at(
+        &mut self,
+        inv: &PlayerInventory,
+        button: ScreenButton<'_>,
+        slot: Option<usize>,
+        outside: bool,
+        shift: bool,
+    ) -> Vec<Click> {
         let (kind, slots) = (current(inv).0, current(inv).1);
+        // A press of another button since undoes the double click.
         if self.double
-            && button == 0
+            && self.clicks.quick
+            && button.index == 0
             && let Some(s) = slot
             && pick_all_allowed(kind, s, slots.len())
         {
             self.double = false;
-            self.last_press = None;
             self.drag = None;
-            self.skip_release = false;
             if !shift {
                 return vec![Click { slot: s as i16, button: 0, mode: 6 }];
             }
@@ -334,28 +440,19 @@ impl Screens {
             self.sweep = Some((slot_group(kind, s, slots.len()), last.clone(), 0));
             return Vec::new();
         }
-        if button == 0 {
-            self.double = false;
+        // Another button than the drag's: the game gives the drag up, nothing is distributed, and
+        // the release of the drag's own button does nothing either.
+        if self.drag.as_ref().is_some_and(|d| d.button != button.index) {
+            self.drag = None;
+            self.skip_release = true;
+            return Vec::new();
         }
-        if let Some(drag) = self.drag.take() {
-            if drag.button != button {
-                return Vec::new();
-            }
-            if drag.slots.is_empty() {
-                let target = match slot {
-                    Some(s) => s as i16,
-                    None if outside => -999,
-                    None => return Vec::new(),
-                };
-                if button == 2 {
-                    return vec![Click { slot: target, button: 2, mode: 3 }];
-                }
-                let mode = i32::from(shift && target >= 0);
-                if mode == 1 {
-                    self.last_quick_moved = slot.and_then(|s| slots.get(s).cloned().flatten());
-                }
-                return vec![Click { slot: target, button: button as i8, mode }];
-            }
+        if std::mem::take(&mut self.skip_release) {
+            return Vec::new();
+        }
+        if let Some(drag) = self.drag.take()
+            && !drag.slots.is_empty()
+        {
             let k = (drag.kind as i8) << 2;
             let mut out = vec![Click { slot: -999, button: k, mode: 5 }];
             out.extend(drag.slots.iter().map(|&s| Click { slot: s as i16, button: k | 1, mode: 5 }));
@@ -363,10 +460,20 @@ impl Screens {
             self.drag_sent = drag.slots;
             return out;
         }
-        if std::mem::take(&mut self.skip_release) {
+        // An item on the cursor is put down where the button comes up, whatever the press aimed at.
+        // On the background of the screen the click still goes to the server, with slot -1.
+        if inv.carried.is_none() {
             return Vec::new();
         }
-        Vec::new()
+        let target = if outside { -999 } else { slot.map_or(-1, |s| s as i16) };
+        if button.picks {
+            return vec![Click { slot: target, button: button.number(), mode: 3 }];
+        }
+        let quick = shift && target != -999;
+        if quick {
+            self.last_quick_moved = slot.and_then(|s| slots.get(s).cloned().flatten());
+        }
+        vec![Click { slot: target, button: button.number(), mode: i32::from(quick) }]
     }
 
     /// Next Shift-click of the Shift + double click: first slot, starting from the last one examined,
@@ -391,28 +498,17 @@ impl Screens {
         }
     }
 
-    /// Key on hover: 1-9 (`digit` 0..8), F (40) swap; Q (Ctrl: whole stack) drops.
+    /// One step of a key on hover: 1-9 (`digit` 0..8), F (40) swap; Q (Ctrl: whole stack)
+    /// drops; "Pick Block" clones.
     pub fn key(
         &self,
         gui: &Gui,
         inv: &PlayerInventory,
         mouse: (f32, f32),
-        digit: Option<i8>,
-        drop: Option<bool>,
+        keys: &crate::keys::ScreenKeys,
     ) -> Option<Click> {
-        if self.drag.is_some() {
-            return None;
-        }
         let (Some(s), _) = self.hovered(gui, inv, mouse) else { return None };
-        if let Some(d) = digit {
-            return inv.carried.is_none().then_some(Click { slot: s as i16, button: d, mode: 2 });
-        }
-        let all = drop?;
-        (inv.carried.is_none() && current(inv).1.get(s)?.is_some()).then_some(Click {
-            slot: s as i16,
-            button: i8::from(all),
-            mode: 4,
-        })
+        key_on_slot(inv, s, keys)
     }
 
     /// Local prediction then sending of the click (§ 2, § 1.6). `after_prediction` runs between
@@ -428,6 +524,7 @@ impl Screens {
         after_prediction: &mut dyn FnMut(&mut PlayerInventory),
     ) {
         let start = inv.container.as_ref().map(|c| c.player_start());
+        let disabled = disabled_cells(inv);
         let (kind, window, state) = {
             let (k, _, w, s) = current(inv);
             (k, w, s)
@@ -444,7 +541,7 @@ impl Screens {
             let _ = link.send_bundle_item_selected(i as i32, -1);
         }
         let before = slots.clone();
-        let mut m = Menu { kind, slots, carried, rules, creative, trade };
+        let mut m = Menu { kind, slots, carried, rules, creative, trade, disabled };
         if c.mode == 5 {
             if c.button & 3 == 2 {
                 let cases = std::mem::take(&mut self.drag_sent);
@@ -656,7 +753,9 @@ impl Screens {
         if let Some((cases, k)) = &preview {
             let mut carried = inv.carried.clone();
             let mut tmp = slots.to_vec();
-            let m = Menu { kind, slots: &mut tmp, carried: &mut carried, rules: &rules, creative: true, trade: None };
+            let disabled = disabled_cells(inv);
+            let m =
+                Menu { kind, slots: &mut tmp, carried: &mut carried, rules: &rules, creative: true, trade: None, disabled };
             for &i in cases {
                 if let Some((cnt, capped)) = m.drag_share(i, *k, cases.len()) {
                     let before = slots[i].as_ref().map_or(0, |c| c.count);
@@ -674,7 +773,10 @@ impl Screens {
                 match shown {
                     Some(st) => {
                         let d = menu::slot_def(kind, i, n);
-                        refresh_held(&mut self.cache[i], st, it, models, d.x + d.y * w, crate::stack::menu_hold(inv, i));
+                        let mut hold = crate::stack::menu_hold(inv, i);
+                        // What a grid would give is not yet anyone's (inventory, crafting table, crafter).
+                        hold.fake = d.craft_result || kind == Kind::Special(crate::menu_special::Sp::Crafter) && i == 45;
+                        refresh_held(&mut self.cache[i], st, it, models, d.x + d.y * w, hold);
                     }
                     None => self.cache[i] = None,
                 }
@@ -718,7 +820,7 @@ impl Screens {
             let (x, y) = (mx.floor() - 8.0, my.floor() - 8.0);
             if preview.is_some() && remaining <= 0 {
                 gui.next_layer();
-                let chars = crate::gui::plain("§e0");
+                let chars = count_text(0, true);
                 let tw = rc_text::width(gui, &chars);
                 gui.text(queue, &chars, x + 17.0 - tw as f32, y + 9.0, 0xffff_ffff, true, 0);
             } else {
@@ -768,6 +870,16 @@ pub(crate) fn refresh(
     refresh_held(cache, st, it, models, seed, crate::stack::Hold::NONE);
 }
 
+/// Refreshes a stack shown without belonging to anyone ([`crate::stack::Hold::fake`]).
+pub(crate) fn refresh_fake(
+    cache: &mut Option<Cached>,
+    st: &ItemStack,
+    it: &HotbarItems<'_>,
+    models: &rc_assets::item::ItemModels,
+) {
+    refresh_held(cache, st, it, models, 0, crate::stack::Hold::FAKE);
+}
+
 /// Refreshes a placed stack (menu slot, cursor): also redone when its place or the chosen
 /// item of its bundle change.
 pub(crate) fn refresh_held(
@@ -785,16 +897,47 @@ pub(crate) fn refresh_held(
     let info = usize::try_from(st.item).ok().and_then(|i| it.infos.get(i));
     let name = usize::try_from(st.item).ok().and_then(|i| it.names.get(i)).map_or("", String::as_str);
     let view = crate::stack::StackRef { stack: st, info, ids: it.ids, data: it.data, hold };
-    let (mut layers, mut key) = match cache.take() {
-        Some(c) => (c.layers, Vec::new()),
-        None => (Vec::new(), Vec::new()),
-    };
-    layers.clear();
+    let (stack, mut layers, mut identity) = reused(cache.take(), st);
     if let Some(model) = view.model() {
-        models.layers(name, &model, &view, it.env, seed, &mut layers, &mut key);
+        let nobody = crate::stack::NoHolder(it.env, "gui");
+        let env: &dyn rc_assets::item::EvalEnv = if hold.fake { &nobody } else { it.env };
+        models.layers(name, &model, &view, env, seed, &mut layers, &mut identity);
     }
-    let key = crate::cache_key::item_layers_key(&key);
-    *cache = Some(Cached { stack: st.clone(), tick: it.env.tick, hold: held, layers, key, bar: view.durability_bar() });
+    let key = crate::cache_key::item_layers_key(&identity);
+    *cache = Some(Cached { stack, tick: it.env.tick, hold: held, layers, identity, key, bar: view.durability_bar() });
+}
+
+/// What a new rendering of `st` takes over from the previous one: the stack kept, copied again only
+/// if it changed (a new tick alone does not), and the two buffers, emptied.
+fn reused(previous: Option<Cached>, st: &ItemStack) -> (ItemStack, Vec<rc_assets::item::Layer>, Vec<u64>) {
+    let Some(mut c) = previous else { return (st.clone(), Vec::new(), Vec::new()) };
+    if c.stack != *st {
+        c.stack = st.clone();
+    }
+    c.layers.clear();
+    c.identity.clear();
+    (c.stack, c.layers, c.identity)
+}
+
+/// Texts of [`count_text`], by count and capped or not.
+type CountTexts = HashMap<(i32, bool), Rc<[StyledChar]>>;
+
+/// Most counts kept by [`count_text`]: every count of a stack, plain and capped, fits.
+const MAX_COUNT_TEXTS: usize = 256;
+
+/// Styled text of a count drawn on a stack, yellow when it is capped (drag). Kept once made: the
+/// same counts are drawn on every frame, and the text depends on nothing else.
+fn count_text(count: i32, capped: bool) -> Rc<[StyledChar]> {
+    thread_local! {
+        static TEXTS: RefCell<CountTexts> = RefCell::default();
+    }
+    TEXTS.with_borrow_mut(|texts| {
+        if texts.len() >= MAX_COUNT_TEXTS && !texts.contains_key(&(count, capped)) {
+            texts.clear();
+        }
+        let make = || crate::gui::plain(&if capped { format!("§e{count}") } else { count.to_string() }).into();
+        texts.entry((count, capped)).or_insert_with(make).clone()
+    })
 }
 
 /// Durability bar and count (`hud.md` § 3.5); capped count written in yellow.
@@ -805,8 +948,7 @@ pub(crate) fn decorate(gui: &mut Gui, queue: &wgpu::Queue, c: &Cached, x: f32, y
     }
     crate::hud::cooldown_veil(gui, &c.stack, x, y);
     if count != 1 {
-        let s = if capped { format!("§e{count}") } else { count.to_string() };
-        let chars = crate::gui::plain(&s);
+        let chars = count_text(count, capped);
         let tw = rc_text::width(gui, &chars);
         gui.text(queue, &chars, x + 17.0 - tw as f32, y + 9.0, 0xffff_ffff, true, 0);
     }
@@ -840,7 +982,7 @@ pub(crate) fn tooltip_lines(
     lang: &rc_text::Lang,
     advanced: bool,
 ) -> Vec<Vec<StyledChar>> {
-    tooltip_components(st, it, enchantments, advanced)
+    tooltip_components(st, it, enchantments, advanced, Audience::current())
         .iter()
         .map(|c| rc_text::styled_chars(&rc_text::flatten(c, lang)))
         .collect()
@@ -861,14 +1003,15 @@ pub(crate) struct SearchIndexKey {
 /// Tooltip lines for a search index (creative, recipe book), like the game:
 /// plain text of each line (item in the text → its fallback text), valid § codes
 /// removed, no blanks at the edges, lowercase; empty lines discarded. The game builds its search
-/// trees with the normal tooltip, never the advanced one (F3+H): the index does not depend on it.
+/// trees with the normal tooltip, never the advanced one (F3+H), and for nobody: the index depends on
+/// neither that setting, the player nor the world.
 pub(crate) fn tooltip_search_lines(
     st: &ItemStack,
     it: &HotbarItems<'_>,
     enchantments: &[String],
     lang: &rc_text::Lang,
 ) -> Vec<String> {
-    tooltip_components(st, it, enchantments, false)
+    tooltip_components(st, it, enchantments, false, Audience::NOBODY)
         .iter()
         .map(|c| search_line(c, lang))
         .filter(|l| !l.is_empty())
@@ -894,7 +1037,13 @@ fn search_line_indexes_object_fallback() {
     assert_eq!(search_line(&name, &rc_text::Lang::default()), "épée [item/diamond]");
 }
 
-fn tooltip_components(st: &ItemStack, it: &HotbarItems<'_>, enchantments: &[String], advanced: bool) -> Vec<Component> {
+fn tooltip_components(
+    st: &ItemStack,
+    it: &HotbarItems<'_>,
+    enchantments: &[String],
+    advanced: bool,
+    audience: Audience,
+) -> Vec<Component> {
     use crate::stack::DataComponent;
     use rc_proto::Reader;
     use rc_proto::varint::read_varint;
@@ -903,7 +1052,7 @@ fn tooltip_components(st: &ItemStack, it: &HotbarItems<'_>, enchantments: &[Stri
     // Tooltip entirely hidden (`tooltip_display.hide_tooltip`): only the operator
     // warning remains.
     if crate::tooltips::hidden(&view) {
-        return crate::tooltips::hidden_lines(&view);
+        return crate::tooltips::hidden_lines(&view, audience);
     }
     let mut out = vec![view.display_name()];
     // Map (`maps.md` § 9): in place of the `map_id` component, before the enchantments.
@@ -913,7 +1062,7 @@ fn tooltip_components(st: &ItemStack, it: &HotbarItems<'_>, enchantments: &[Stri
         out.extend(crate::maps::tooltip(id, post, named, advanced));
     }
     // Potion, enchantments, dye, caption, attributes, unbreakable, advanced lines.
-    crate::tooltips::details(&view, enchantments, &SINGLE_LEVEL, advanced, &mut out);
+    crate::tooltips::details(&view, enchantments, &SINGLE_LEVEL, advanced, audience, &mut out);
     out
 }
 
@@ -1095,6 +1244,9 @@ impl SwordInTwoLanguages {
 }
 
 #[cfg(test)]
+mod click_tests;
+
+#[cfg(test)]
 mod tooltip_tests {
     use super::{tooltip_height, tooltip_sprites};
 
@@ -1120,6 +1272,41 @@ mod tooltip_tests {
         let mut coal = st("coal");
         coal.removed.push(ids.of("minecraft:cooking_fuel").unwrap());
         assert!(!r.is_fuel(&coal));
+    }
+
+    /// A new tick alone keeps the stack copied at the previous rendering (its components are not
+    /// copied again) and the buffers; another content replaces the copy.
+    #[test]
+    fn a_new_tick_keeps_the_memoised_stack() {
+        use super::{Cached, reused};
+        use rc_proto_v777::item::ItemStack;
+        let stack = |count| ItemStack { item: 1, count, added: vec![(1, vec![7u8; 16].into())], removed: Vec::new() };
+        let (copy, layers, mut identity) = reused(None, &stack(3));
+        let components = copy.added[0].1.as_ptr();
+        identity.extend([1, 2, 3]);
+        let hold = (crate::stack::Hold::NONE, -1);
+        let cached =
+            |stack, layers, identity| Some(Cached { stack, tick: 1, hold, layers, identity, key: 0, bar: None });
+        let (copy, layers, identity) = reused(cached(copy, layers, identity), &stack(3));
+        assert_eq!(copy.added[0].1.as_ptr(), components, "same stack: not copied again");
+        assert!(identity.is_empty() && identity.capacity() >= 3, "buffer emptied, not dropped");
+        let (copy, ..) = reused(cached(copy, layers, identity), &stack(4));
+        assert_eq!(copy, stack(4));
+    }
+
+    /// Count texts are those styled afresh, plain or yellow, and made once.
+    #[test]
+    fn count_texts_are_made_once() {
+        use super::count_text;
+        for count in [0, 2, 64, 99, -1, i32::MAX] {
+            assert_eq!(*count_text(count, false), *crate::gui::plain(&count.to_string()));
+            assert_eq!(*count_text(count, true), *crate::gui::plain(&format!("§e{count}")));
+        }
+        assert!(std::rc::Rc::ptr_eq(&count_text(64, false), &count_text(64, false)));
+        // More counts than kept: the text asked for is still the right one.
+        for count in 0..1000 {
+            assert_eq!(count_text(count, false).len(), count.to_string().len());
+        }
     }
 
     #[test]

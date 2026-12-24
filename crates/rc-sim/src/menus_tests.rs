@@ -64,12 +64,12 @@ impl Env for TestEnv<'_> {
     }
     fn smelted(&mut self, _count: i32) {}
     fn is_fuel(&self, s: &Stack) -> bool {
-        self.w.items.default_component(s, "minecraft:cooking_fuel").is_some()
+        self.w.items.stack_component(s, "minecraft:cooking_fuel").is_some()
     }
     fn can_smelt(&self, s: &Stack, _kind: u8) -> bool {
         self.w.recipes.cooking(&self.w.items, crate::recipes::CookKind::Smelting, s).is_some()
     }
-    fn hashed(&self, _s: Option<&Stack>) -> Option<HashedStack> {
+    fn hashed(&self, _s: Option<&Stack>) -> Option<FingerprintedStack> {
         None
     }
 }

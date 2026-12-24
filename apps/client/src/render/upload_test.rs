@@ -43,8 +43,10 @@ pub(crate) fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
     // A software adapter (WARP, llvmpipe) is not the real GPU these proofs are about.
     let hardware = adapter.filter(|a| a.get_info().device_type != wgpu::DeviceType::Cpu);
     let adapter = rc_testdata::need(hardware, "hardware GPU adapter")?;
-    // Blend of float targets requested if it exists, like the client (improved transparency).
-    let required_features = adapter.features() & wgpu::Features::FLOAT32_BLENDABLE;
+    // Blend and filtering of float images requested if they exist, like the client (improved transparency, depth read by
+    // the effects of packs).
+    let float32 = wgpu::Features::FLOAT32_BLENDABLE | wgpu::Features::FLOAT32_FILTERABLE;
+    let required_features = adapter.features() & float32;
     let desc = wgpu::DeviceDescriptor { required_features, ..Default::default() };
     Some(pollster::block_on(adapter.request_device(&desc)).expect("device"))
 }
@@ -197,6 +199,9 @@ struct Script<'a> {
     rng: Rng,
     model: Model,
     gpu: Option<Gpu<'a>>,
+    /// Each frame waits for the GPU to finish before the next: every chunk is back before the
+    /// next frame takes one, so the counters no longer depend on how fast the GPU runs.
+    drained: bool,
 }
 
 impl<'a> Script<'a> {
@@ -218,7 +223,7 @@ impl<'a> Script<'a> {
                 scratch: [buffer(device, 4096), buffer(device, 4096)],
             }
         });
-        Script { rng: Rng(0x9e37_79b9_7f4a_7c15), model, gpu }
+        Script { rng: Rng(0x9e37_79b9_7f4a_7c15), model, gpu, drained: false }
     }
 
     /// Write `w` of the frame into target `t`; odd writes fill the transit in place.
@@ -335,7 +340,10 @@ impl<'a> Script<'a> {
         enc.copy_buffer_to_buffer(g.layer.buffer().expect("written"), 0, &g.log, row + PROBE, PROBE);
         enc.copy_buffer_to_buffer(&g.late, late_at, &g.log, row + 2 * PROBE, PROBE);
         g.up.submit(g.queue, enc.finish());
-        if frame % 3 == 2 {
+        if self.drained {
+            // Delivers the mapping callbacks of the chunks of this frame.
+            g.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).expect("GPU wait");
+        } else if frame % 3 == 2 {
             // Rhythm of a frame loop (a few frames in flight).
             let _ = g.device.poll(wgpu::PollType::Poll);
         }
@@ -363,7 +371,14 @@ impl<'a> Script<'a> {
 /// Plays the script on the GPU (`gpu` = Some) or on the CPU model; returns the final contents and
 /// the counters.
 fn play(gpu: Option<(&wgpu::Device, &wgpu::Queue, Paths, Sabotage)>) -> (Vec<Vec<u8>>, Stats) {
+    play_paced(gpu, false)
+}
+
+/// [`play`]; `drained`: each frame waits for the GPU, so that the chunk counters are the same
+/// whatever the GPU's speed and the machine's load.
+fn play_paced(gpu: Option<(&wgpu::Device, &wgpu::Queue, Paths, Sabotage)>, drained: bool) -> (Vec<Vec<u8>>, Stats) {
     let mut s = Script::new(gpu);
+    s.drained = drained;
     for frame in 0..FRAMES {
         s.writes(frame);
         s.layer(frame);
@@ -406,9 +421,19 @@ fn ring_writes_match_queue_writes() {
         assert_eq!(s.writes, old_stats.writes, "{name}: same writes");
         stats.push(s);
     }
-    let [before, _, growth, single, adaptive, merged, all] = stats.try_into().expect("seven paths");
-    assert!(before.transits * 4 < before.writes, "ring: chunks recycled ({before:?})");
-    assert!(adaptive.transits < before.transits, "adaptive chunks: fewer disposable transits");
+    let [before, _, growth, single, _, merged, all] = stats.try_into().expect("seven paths");
+    // Transits created depend on when the chunks come back: counted on runs where every frame
+    // waits for the GPU (the contents compared all the same).
+    let drained = |name: &str, paths: Paths| {
+        let (got, s) = play_paced(Some((&device, &queue, paths, Sabotage::default())), true);
+        eprintln!("{name}, frames waited for: {s:?}");
+        assert_eq!(first_difference(&got, &expected), None, "{name} (frames waited for) differs from the model");
+        s
+    };
+    let (before_drained, adaptive_drained) =
+        (drained("ring before", Paths::RING_BEFORE), drained("adaptive chunk", SCRIPT_PATHS[4].1));
+    assert!(before_drained.transits * 4 < before_drained.writes, "ring: chunks recycled ({before_drained:?})");
+    assert!(adaptive_drained.transits < before_drained.transits, "adaptive chunks: fewer disposable transits");
     assert!(merged.copies < before.copies, "merged copies: fewer GPU copies");
     assert!(growth.command_buffers < before.command_buffers, "growth in transit: fewer command buffers");
     assert!(single.command_buffers < before.command_buffers, "single command buffer: fewer command buffers");
@@ -693,8 +718,15 @@ fn random_texture_write<'t>(
 
 /// 50 frames of texture writes (the whole light map, then random regions of the three textures)
 /// through `paths`; the light map is copied into a log in every frame's encoder. Returns every
-/// texture read back, the log, and the counters.
-fn play_textures(device: &wgpu::Device, queue: &wgpu::Queue, paths: Paths, unpadded_rows: bool) -> (Vec<u8>, Stats) {
+/// texture read back, the log, and the counters. `drained`: each frame waits for the GPU (chunk
+/// counters independent of its speed).
+fn play_textures(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    paths: Paths,
+    unpadded_rows: bool,
+    drained: bool,
+) -> (Vec<u8>, Stats) {
     const LIGHT_ROW: u64 = 256;
     let mut rng = Rng(7);
     let mut up = paths.uploader(device);
@@ -724,6 +756,9 @@ fn play_textures(device: &wgpu::Device, queue: &wgpu::Queue, paths: Paths, unpad
             size,
         );
         up.submit(queue, enc.finish());
+        if drained {
+            device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).expect("GPU wait");
+        }
     }
     let mut out: Vec<u8> = textures.iter().flat_map(|t| read_texture(device, queue, t)).collect();
     out.extend(read(device, queue, &log));
@@ -733,22 +768,60 @@ fn play_textures(device: &wgpu::Device, queue: &wgpu::Queue, paths: Paths, unpad
 #[test]
 fn ring_texture_writes_match_queue_texture_writes() {
     let Some((device, queue)) = gpu() else { return };
-    let (expected, queue_stats) = play_textures(&device, &queue, Paths::RING_BEFORE, false);
+    let (expected, queue_stats) = play_textures(&device, &queue, Paths::RING_BEFORE, false, false);
     assert!(expected.iter().any(|&b| b != 0), "textures written");
-    let (got, ring_stats) = play_textures(&device, &queue, Paths::ALL_ON, false);
+    let (got, ring_stats) = play_textures(&device, &queue, Paths::ALL_ON, false, false);
     eprintln!("queue texture writes: {queue_stats:?}; ring: {ring_stats:?}");
     let first = got.iter().zip(&expected).position(|(a, b)| a != b);
     assert!(got.len() == expected.len() && first.is_none(), "ring texture writes differ at byte {first:?}");
     assert_eq!(queue_stats.transits, queue_stats.writes, "queue path: one transit per texture write");
+    // Chunks recycled: counted on a run whose frames wait for the GPU (when they come back
+    // otherwise depends on its speed).
+    let (got, ring_stats) = play_textures(&device, &queue, Paths::ALL_ON, false, true);
+    assert!(got == expected, "ring texture writes (frames waited for) differ");
     assert!(ring_stats.transits * 4 < ring_stats.writes, "ring: chunks recycled ({ring_stats:?})");
     // Sabotage: rows staged without their 256-byte padding must show.
-    let (bad, _) = play_textures(&device, &queue, Paths::ALL_ON, true);
+    let (bad, _) = play_textures(&device, &queue, Paths::ALL_ON, true, false);
     assert!(bad != expected, "missing row padding not detected");
 }
 
+/// A texture write larger than the largest chunk whose staged rows end off a 4-byte word (1-byte
+/// texels, 4,097 per row) gets a transit of its own: the buffer mapped at creation is rounded up to a
+/// whole word (the driver refuses it otherwise: the old size failed right here) and the texels
+/// arrive whole.
+#[test]
+fn a_large_texture_write_ending_off_a_word_arrives_whole() {
+    let Some((device, queue)) = gpu() else { return };
+    let size = wgpu::Extent3d { width: 4097, height: 2049, depth_or_array_layers: 1 };
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let (row, rows) = (u64::from(size.width), u64::from(size.height));
+    let padded = row.next_multiple_of(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
+    assert!((rows - 1) * padded + row > super::MAX_CHUNK, "the write must not fit a chunk");
+    let data = Rng(11).bytes(row * rows);
+    let mut up = Paths::ALL_ON.uploader(&device);
+    let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.width), rows_per_image: None };
+    up.write_texture(&queue, tex.as_image_copy(), &data, layout, size);
+    let mut enc = up.frame_encoder();
+    let back = buffer(&device, padded * rows);
+    let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded as u32), rows_per_image: None };
+    enc.copy_texture_to_buffer(tex.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &back, layout }, size);
+    up.submit(&queue, enc.finish());
+    let got: Vec<u8> = read(&device, &queue, &back).chunks(padded as usize).flat_map(|r| &r[..row as usize]).copied().collect();
+    assert!(got == data, "texels differ after a large write ending off a word");
+}
+
 /// The rules of use are enforced (debug builds and tests): a late write to a buffer already written
-/// at the head of the frame encoder, and a queue write after a ring write of the same buffer, are
-/// refused; the same late write is fine when the frame encoder holds no writes.
+/// at the head of the frame encoder or copied from there, and a queue write after a ring write of
+/// the same buffer, are refused; the same late write is fine when the frame encoder holds no writes.
 #[test]
 fn rules_of_use_are_checked() {
     let Some((device, queue)) = gpu() else { return };
@@ -766,6 +839,15 @@ fn rules_of_use_are_checked() {
     up.write(&queue, &target, 0, &[1; 16]);
     let mixed = catch_unwind(AssertUnwindSafe(|| up.write_layer(&queue, &target, &[2; 16])));
     assert!(mixed.is_err(), "queue write after a ring write of the same buffer accepted");
+    // A growth copy at the head of the frame encoder, then a late write to its source: the late
+    // transit would run first and the copy would read the new value (the copy made alone, or the
+    // frame encoder of its own, reads the old one).
+    let bigger = buffer(&device, 8192);
+    let mut up = Paths::ALL_ON.uploader(&device);
+    up.copy_buffer(&queue, &target, 0, &bigger, 0, 4096);
+    let _enc = up.frame_encoder();
+    let late = catch_unwind(AssertUnwindSafe(|| up.write(&queue, &target, 0, &[2; 16])));
+    assert!(late.is_err(), "late write to the source of a growth copy at the head of the frame encoder accepted");
 }
 
 /// What a bench frame writes.

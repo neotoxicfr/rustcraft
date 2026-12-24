@@ -3,6 +3,7 @@
 //! scrolling and alpha (exact distance to the camera, rain level) are
 //! computed in the shader on every frame.
 
+use glam::Vec3;
 use rc_assets::texture::Image;
 
 /// Column: center (relative to the camera's integer origin in x, z), bottom and top, half-widths,
@@ -16,6 +17,35 @@ pub struct Inst {
     pub p: [f32; 4],
     pub light: u32,
     pub kind: u32,
+}
+
+/// Position and texture coordinates.
+type Corner = ([f32; 3], [f32; 2]);
+
+impl Inst {
+    /// Corners of the column as `weather.wgsl` makes them, with their texture coordinates, and its opacity: left and
+    /// right at the top, right and left at the bottom.
+    pub(crate) fn corners(&self, frame: &Frame, eye: Vec3) -> ([Corner; 4], u8) {
+        let ([x, z, bottom, top], [half_x, half_z], p) = (self.pos, self.half, self.p);
+        let ([ticks, short, ..], [partial_tick, level, radius2, _]) = (frame.ticks, frame.f);
+        let (across, down, most) = if self.kind == 0 {
+            let turn = -((ticks + p[1] as u32) as f32 + partial_tick) / 32.0 * p[0];
+            (0.0, turn % 32.0, 1.0)
+        } else {
+            let elapsed = ticks as f32 + partial_tick;
+            let fall = -(short as f32 + partial_tick) / 512.0;
+            (p[0] + elapsed * 0.01 * p[1], fall + (p[2] + elapsed * p[3] * 0.001), 0.8)
+        };
+        let corner = |right: bool, high: bool| {
+            let side = if right { 1.0 } else { -1.0 };
+            let (y, seen) = if high { (top, bottom) } else { (bottom, top) };
+            let at = [x + half_x * side, y, z + half_z * side];
+            (at, [across + f32::from(u8::from(right)), seen * 0.25 + down])
+        };
+        let away = ((x - eye.x).powi(2) + (z - eye.z).powi(2)) / radius2;
+        let opacity = (most + away.min(1.0) * (0.5 - most)) * level;
+        ([corner(false, true), corner(true, true), corner(true, false), corner(false, false)], (opacity * 255.0) as u8)
+    }
 }
 
 /// Frame uniform: (t & 131071, t & 511), then tick fraction, rain level, radius².
@@ -121,8 +151,8 @@ impl WeatherRenderer {
     }
 
     /// Border then weather, stage `f` of improved transparency; group 0 must be bound.
-    pub fn draw_oit(&self, pass: &mut wgpu::RenderPass<'_>, f: crate::oit::Frame<'_>) {
-        let Some([weather, border]) = &self.oit else { return };
+    pub fn draw_border_oit(&self, pass: &mut wgpu::RenderPass<'_>, f: crate::oit::Frame<'_>) {
+        let Some([_, border]) = &self.oit else { return };
         if let Some(bind) = &self.wall.bind
             && !self.wall.order.is_empty()
         {
@@ -133,6 +163,11 @@ impl WeatherRenderer {
                 pass.draw(q * 6..q * 6 + 6, 0..1);
             }
         }
+    }
+
+    /// Rain and snow in the stage `f`; group 0 bound.
+    pub fn draw_oit(&self, pass: &mut wgpu::RenderPass<'_>, f: crate::oit::Frame<'_>) {
+        let Some([weather, _]) = &self.oit else { return };
         let (Some(binds), Some((buf, _))) = (&self.binds, &self.buf) else { return };
         let (rain, snow) = self.counts;
         if rain + snow == 0 {
@@ -258,7 +293,7 @@ impl WeatherRenderer {
         self.pending = Some(images);
     }
 
-    pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, _up: &mut crate::render::upload::Uploader) {
+    pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, up: &mut crate::render::upload::Uploader) {
         if let Some(img) = self.pending.take() {
             // Nearest neighbor, repeat, no mipmap (§ 1.8).
             let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -288,11 +323,11 @@ impl WeatherRenderer {
                 self.wall.set_texture(device, queue, f);
             }
         }
-        self.wall.upload(queue);
+        self.wall.upload(queue, up);
         if self.counts == (0, 0) {
             return;
         }
-        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.frame));
+        up.write(queue, &self.uniform, 0, bytemuck::bytes_of(&self.frame));
         if !self.dirty {
             return;
         }
@@ -309,7 +344,7 @@ impl WeatherRenderer {
             self.buf = Some((b, cap));
         }
         if let Some((b, _)) = &self.buf {
-            queue.write_buffer(b, 0, bytemuck::cast_slice(&self.insts));
+            up.write(queue, b, 0, bytemuck::cast_slice(&self.insts));
         }
     }
 
@@ -420,30 +455,10 @@ impl Wall {
         }
     }
 
-    /// `misc/forcefield.png` with 4 mipmap levels (2 × 2 average), linear minification,
+    /// `misc/forcefield.png` with 4 mipmap levels that keep as much of it opaque as the image, linear minification,
     /// nearest magnification, repeat.
     fn set_texture(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, img: &Image) {
-        let mut levels = vec![img.clone()];
-        while levels.len() < 5 {
-            let p = levels.last().expect("non-empty");
-            if p.width < 2 || p.height < 2 {
-                break;
-            }
-            let (w, h) = (p.width / 2, p.height / 2);
-            let mut rgba = vec![0u8; (w * h * 4) as usize];
-            for y in 0..h {
-                for x in 0..w {
-                    for c in 0..4 {
-                        let at = |dx: u32, dy: u32| {
-                            u32::from(p.rgba[(((2 * y + dy) * p.width + 2 * x + dx) * 4 + c) as usize])
-                        };
-                        rgba[((y * w + x) * 4 + c) as usize] =
-                            ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8;
-                    }
-                }
-            }
-            levels.push(Image { width: w, height: h, rgba });
-        }
+        let levels = rc_assets::mip::generate(img.clone(), 4, rc_assets::mip::Strategy::Auto, 0.0);
         let size = wgpu::Extent3d { width: img.width, height: img.height, depth_or_array_layers: 1 };
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("border"),
@@ -493,14 +508,14 @@ impl Wall {
         }));
     }
 
-    fn upload(&mut self, queue: &wgpu::Queue) {
+    fn upload(&mut self, queue: &wgpu::Queue, up: &mut crate::render::upload::Uploader) {
         if self.order.is_empty() {
             return;
         }
-        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.frame));
+        up.write(queue, &self.uniform, 0, bytemuck::bytes_of(&self.frame));
         if self.dirty {
             self.dirty = false;
-            queue.write_buffer(&self.buf, 0, bytemuck::cast_slice(&self.verts));
+            up.write(queue, &self.buf, 0, bytemuck::cast_slice(&self.verts));
         }
     }
 

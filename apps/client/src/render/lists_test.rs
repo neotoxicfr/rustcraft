@@ -95,6 +95,7 @@ fn column(
         view_epoch: 0,
         version: next_version(),
         trans_slot: None,
+        in_pack: None,
     }
 }
 
@@ -231,8 +232,11 @@ fn draw_lists_match_the_old_build_along_a_trajectory() {
     assert!(ties > 0 && merged > 0, "trajectory without ties or merges: it proves nothing");
     assert!(hits > 200 && hits < 550, "frames served by the cached order: {hits} (both paths must serve)");
     // Fingerprint of the old path on this trajectory (fixed trial seed): changes if the
-    // construction itself changes.
-    assert_eq!(digest, EXPECTED_DIGEST, "trajectory fingerprint: {digest:#018x}");
+    // construction itself changes. Frozen on Windows only: the cameras' planes go through the C
+    // library's sine and cosine, whose last bits differ from one platform to another.
+    if cfg!(windows) {
+        assert_eq!(digest, EXPECTED_DIGEST, "trajectory fingerprint: {digest:#018x}");
+    }
 }
 
 const EXPECTED_DIGEST: u64 = 0x88c4_1e8e_1e14_3620;
@@ -1020,6 +1024,45 @@ fn bench_motion(
     (spent.as_secs_f64() * 1e6 / f64::from(frames), reused, rebuilt)
 }
 
+/// With buffer reuse, the selection's buffers keep their room from one build to the next, empty
+/// (they borrowed the last frame's columns): under a still camera, on the cached order and on the
+/// old order sorted every frame, no build after the first allocates them again. They used to be
+/// made anew at every build.
+#[test]
+fn selection_buffers_keep_their_room_between_builds() {
+    let (cols, reached) = world_with_air(&mut Lcg(SEED), 8);
+    for paths in [ALL_SERIAL, ListPaths { reuse_buffers: true, ..ListPaths::OLD }] {
+        let mut out = Lists::default();
+        let mut room = None;
+        for f in 0..5 {
+            let eye = [0.5, 70.0, 0.5];
+            let (origin, pl) = planes(eye, 30.0, 10.0, 8.0 * 16.0);
+            let input = ListIn {
+                columns: &cols,
+                reached: &reached,
+                planes: &pl,
+                origin,
+                eye,
+                min_y: MIN_Y,
+                sections: SECTIONS,
+                face_vertices: 4,
+                split_draws: false,
+                sections_generation: 1,
+                columns_rev: 1,
+            };
+            let (drawn, _) = build(&input, &mut out, paths, || {});
+            let s = &out.scratch;
+            assert!(drawn > 0 && s.visible.is_empty() && s.candidates.is_empty(), "{paths:?}, build {f}");
+            assert!(s.visible.capacity() >= drawn, "{paths:?}, build {f}: room of the visible columns not kept");
+            let now = (s.visible.as_ptr(), s.visible.capacity(), s.candidates.as_ptr(), s.candidates.capacity());
+            if let Some(before) = room {
+                assert_eq!(now, before, "{paths:?}, build {f}: selection buffers allocated again");
+            }
+            room = Some(now);
+        }
+    }
+}
+
 /// Share of the column selection in a build (`cargo test --release -p rc-app --bin rustcraft
 /// lists_phase_bench -- --ignored --nocapture`): world with ground and air, rotation in place,
 /// distance 32, every serial path on; one core.
@@ -1049,8 +1092,10 @@ fn lists_phase_bench() {
             let t = std::time::Instant::now();
             std::hint::black_box(build(&input, &mut whole, paths, || {}));
             t_whole += t.elapsed();
+            let (mut candidates, mut visible) = (Vec::new(), Vec::new());
             let t = std::time::Instant::now();
-            std::hint::black_box(select_visible(&input, &mut selection, paths).len());
+            select_visible(&input, &mut selection, paths, &mut candidates, &mut visible);
+            std::hint::black_box(visible.len());
             t_selection += t.elapsed();
         }
         let us = |d: std::time::Duration| d.as_secs_f64() * 1e6 / 400.0;

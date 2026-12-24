@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 /// Folders kept (the rest of the pack serves the registries and is not kept).
-const KEPT: [&str; 43] = [
+const KEPT: [&str; 47] = [
     // Dimensions declared by data packs, merged into the world's own at opening.
     "dimension/",
     // G6-F01: jukebox songs (duration, comparator output).
@@ -22,6 +22,8 @@ const KEPT: [&str; 43] = [
     "worldgen/feature/",
     "worldgen/placed_feature/",
     "tags/worldgen/feature/",
+    // Block state providers named by the effects of the enchantments.
+    "worldgen/block_state_provider/",
     // F07: structures (own spawn lists, enlarged boxes); F08: monument.
     "worldgen/structure/",
     // S7: enchantments and their tags (enchanting table, anvil, loot, enchanted offers of
@@ -32,8 +34,10 @@ const KEPT: [&str; 43] = [
     "tags/banner_pattern/",
     "enchantment/",
     "tags/enchantment/",
-    // S6: dimension types (scale, logical height, rules).
+    // S6: dimension types (scale, logical height, rules), the timelines they name.
     "dimension_type/",
+    "timeline/",
+    "tags/timeline/",
     // F05: merchant trades.
     "trade_set/",
     "villager_trade/",
@@ -47,6 +51,8 @@ const KEPT: [&str; 43] = [
     "item_modifier/",
     // G6-F17: nested sets of loot tables (`#tag`), slot sources of the `slots` entries.
     "tags/loot_table/",
+    // Recipe tags named by the advancement criteria (`recipe_unlocked`, `recipe_crafted`).
+    "tags/recipe/",
     "slot_source/",
     "tags/slot_source/",
     // S4: spawn lists of biomes, mob variants.
@@ -126,11 +132,35 @@ pub struct DataPack {
     structure_spawns: Cache<Option<Arc<SpawnOverride>>>,
     /// S7: enchantment definitions built on first request.
     pub(crate) ench: std::sync::OnceLock<crate::enchanting::Enchants>,
+    /// Enchantments acting where their wearer stands or as it ticks, on first request.
+    worn: std::sync::OnceLock<Vec<String>>,
     /// Tags of a data-driven registry folder, all resolved at its first request.
     tags: Mutex<HashMap<Box<str>, Arc<FolderTags>>>,
     /// Loot table of each block, by block id: `None` until the block is first broken,
     /// `Some(None)` when it has no table. A new pack starts empty.
     block_tables: Mutex<Vec<Option<Option<Arc<Value>>>>>,
+}
+
+thread_local! {
+    /// Named definitions this thread is evaluating, the outermost first ([`DataPack::enter`]).
+    static EVALUATED: std::cell::RefCell<Vec<*const Value>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A named definition being evaluated, until it is dropped ([`DataPack::enter`]).
+pub(crate) struct Entered(Arc<Value>);
+
+impl std::ops::Deref for Entered {
+    type Target = Value;
+    fn deref(&self) -> &Value {
+        &self.0
+    }
+}
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        let at = Arc::as_ptr(&self.0);
+        EVALUATED.with_borrow_mut(|stack| stack.retain(|&e| e != at));
+    }
 }
 
 /// Resolved tags of one registry folder: tag name (`ns:path`) → members (`ns:path`), in order.
@@ -139,6 +169,18 @@ pub(crate) type FolderTags = BTreeMap<String, Arc<[String]>>;
 impl DataPack {
     pub(crate) fn from_jar(jar: &crate::registries::Jar) -> DataPack {
         DataPack { files: kept_files(jar).collect(), ..DataPack::default() }
+    }
+
+    /// The dimensions and dimension types of the pack stack alone: the height of the player's
+    /// world is needed before the rest is loaded.
+    pub(crate) fn dimensions_from_jar(jar: &crate::registries::Jar) -> DataPack {
+        let files = ["dimension", "dimension_type"]
+            .iter()
+            .flat_map(|dir| {
+                jar.resources_in(dir).into_iter().map(move |(id, _, bytes)| (Self::key(dir, &id), bytes.clone()))
+            })
+            .collect();
+        DataPack { files, ..DataPack::default() }
     }
 
     /// This pack after a data reload on the pack stack `jar`: recipes, loot data and tags come
@@ -160,15 +202,19 @@ impl DataPack {
         }
     }
 
-    /// Adds or replaces one file of a loaded pack (tests); parsed copies, resolved tags and the
-    /// enchantment definitions built from them are dropped.
+    /// Adds or replaces one file of a loaded pack (tests); parsed copies (JSON, NBT, spawn
+    /// lists), resolved tags and the enchantment definitions built from them are dropped.
     #[cfg(test)]
     pub fn insert_test_file(&mut self, key: &str, json: &str) {
         self.files.insert(key.to_owned(), Arc::from(json.as_bytes()));
         self.cache.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
+        self.nbt.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
+        self.biome_spawns.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
+        self.structure_spawns.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
         self.block_tables.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
         self.tags.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
         self.ench.take();
+        self.worn.take();
     }
 
     fn key(dir: &str, id: &str) -> String {
@@ -185,6 +231,21 @@ impl DataPack {
         let v = self.files.get(&Self::key(dir, id)).and_then(|b| serde_json::from_slice::<Value>(b).ok()).map(Arc::new);
         self.cache.lock().unwrap_or_else(|e| e.into_inner()).insert(q.owned(), v.clone());
         v
+    }
+
+    /// Definition `dir/<id>` to evaluate; `None` when the pack has none, or when this thread is
+    /// already evaluating it: a predicate, a provider, an item modifier or a slot source reaching itself
+    /// has no result, and following it would overflow the stack. The game refuses to load a data
+    /// pack holding one; here only the loop is cut.
+    pub(crate) fn enter(&self, dir: &str, id: &str) -> Option<Entered> {
+        let definition = self.get(dir, id)?;
+        EVALUATED.with_borrow_mut(|stack| {
+            let at = Arc::as_ptr(&definition);
+            (!stack.contains(&at)).then(|| {
+                stack.push(at);
+                Entered(definition)
+            })
+        })
     }
 
     /// Loot table `table_key` of block `block_id` (the key the game gives the block, `None` for
@@ -267,6 +328,20 @@ impl DataPack {
         hit.cloned().unwrap_or_else(|| Arc::from(Vec::new()))
     }
 
+    /// Goes through the definitions a holder set names: a list, one lone definition, or the members
+    /// of a `#tag` of the folder `dir`, in order. `f` gets each one where it is written (a tag's
+    /// members where the pack keeps them); the walk stops at the first `false`, which is returned.
+    pub(crate) fn every_holder(&self, dir: &str, set: &Value, f: &mut dyn FnMut(&Value) -> bool) -> bool {
+        match set {
+            Value::Null => true,
+            Value::Array(list) => list.iter().all(f),
+            Value::String(id) if id.starts_with('#') => {
+                self.tag(dir, id).iter().all(|m| self.enter(dir, m).is_none_or(|p| f(&p)))
+            }
+            one => f(one),
+        }
+    }
+
     /// Every tag of the registry folder `dir`, resolved as [`Self::tag`] says, by tag name
     /// (`ns:path`): built at the folder's first request, then kept.
     pub(crate) fn folder_tags(&self, dir: &str) -> Arc<FolderTags> {
@@ -287,8 +362,23 @@ impl DataPack {
         t
     }
 
+    /// The enchantments with an effect `tick` or `location_changed` (Soul Speed, Frost Walker): the
+    /// only ones an entity's worn items are looked over for at each of its ticks.
+    pub(crate) fn worn_enchantments(&self) -> &[String] {
+        self.worn.get_or_init(|| {
+            let acts = |v: &Value| ["minecraft:tick", "minecraft:location_changed"].iter().any(|k| v["effects"].get(k).is_some());
+            self.all("enchantment").into_iter().filter(|(_, v)| acts(v)).map(|(id, _)| id).collect()
+        })
+    }
+
     /// All files of a folder: (identifier, contents), in identifier order.
     pub fn all(&self, dir: &str) -> Vec<(String, Value)> {
+        let read = |(id, b): (String, &Arc<[u8]>)| Some((id, serde_json::from_slice(b).ok()?));
+        self.texts(dir).into_iter().filter_map(read).collect()
+    }
+
+    /// All files of a folder, unread: (identifier, bytes), in identifier order.
+    pub(crate) fn texts(&self, dir: &str) -> Vec<(String, &Arc<[u8]>)> {
         let prefix = format!("{dir}/");
         let mut out = Vec::new();
         for (k, b) in &self.files {
@@ -297,9 +387,7 @@ impl DataPack {
                 None => ("minecraft", k.as_str()),
             };
             let Some(id) = path.strip_prefix(&prefix) else { continue };
-            if let Ok(v) = serde_json::from_slice::<Value>(b) {
-                out.push((format!("{ns}:{id}"), v));
-            }
+            out.push((format!("{ns}:{id}"), b));
         }
         out.sort_by(|a, b| {
             let (an, ap) = a.0.split_once(':').unwrap_or(("", &a.0));
@@ -338,6 +426,38 @@ pub(crate) struct SpawnOverride {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file replaced in a test pack is read anew by every kept copy: NBT, biome and structure
+    /// spawn lists. Fails on the code before (those three caches kept the first reading).
+    #[test]
+    fn a_replaced_test_file_drops_every_kept_copy() {
+        let biome = |weight: i64| {
+            format!(
+                r#"{{"attributes":{{"minecraft:gameplay/natural_mob_spawns":{{"argument":{{"spawns_by_category":{{"monster":[{{"weight":{weight}}}]}}}}}}}}}}"#
+            )
+        };
+        let structure = |weight: i64| {
+            format!(
+                r#"{{"spawn_overrides":{{"monster":{{"bounding_box":"piece","spawns":[{{"weight":{weight}}}]}}}}}}"#
+            )
+        };
+        let mut pack = DataPack::from_files(&[
+            ("trial_spawner/a", r#"{"v":1}"#),
+            ("worldgen/biome/b", &biome(1)),
+            ("worldgen/structure/s", &structure(1)),
+        ]);
+        let read = |pack: &DataPack| {
+            let nbt = pack.get_nbt("trial_spawner", "a").and_then(|n| n.get("v")?.as_i64());
+            let spawns = pack.biome_spawns("b", "monster")[0]["weight"].as_i64();
+            let over = pack.structure_spawns("s", "monster").and_then(|o| o.spawns[0]["weight"].as_i64());
+            (nbt, spawns, over)
+        };
+        assert_eq!(read(&pack), (Some(1), Some(1), Some(1)));
+        pack.insert_test_file("trial_spawner/a", r#"{"v":2}"#);
+        pack.insert_test_file("worldgen/biome/b", &biome(2));
+        pack.insert_test_file("worldgen/structure/s", &structure(2));
+        assert_eq!(read(&pack), (Some(2), Some(2), Some(2)));
+    }
 
     /// L10: tags of a registry folder read like the game's tag loader: `{id, required}`
     /// members, nested tags, duplicates dropped (first kept), a missing required member

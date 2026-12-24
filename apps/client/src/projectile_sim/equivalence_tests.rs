@@ -199,6 +199,47 @@ fn sabotaged_motion_fact_is_caught() {
     assert!(differing_ticks(heavier) > 0);
 }
 
+type FindPoints = fn(&Entities, &Follow, &mut PullPoints, &mut PullPoints);
+
+/// A zombie twice its size: the trident comes back to its raised eyes, the bobber hangs at 0.8 of
+/// its raised height, like the game, which reads the size the scale attribute gives. Its natural
+/// size changes neither point.
+#[test]
+fn pull_points_follow_the_scale_of_the_entity() {
+    let data = data();
+    let names = data.registry("minecraft:entity_type").expect("type registry").entries.clone();
+    let mut ents = Entities { type_names: names.clone(), dims: data.entity_dims.clone(), local: ME, ..Default::default() };
+    let me = Follow { id: ME, pos: [0.0; 3], eye: 1.62, spectator: false, dead: false };
+    for (id, kind, owner) in [(1, "minecraft:zombie", 0), (2, "minecraft:trident", 1), (3, "minecraft:fishing_bobber", ME)] {
+        let kind = names.iter().position(|n| n == kind).expect(kind) as i32;
+        let pos = [0.5, 64.0, 0.5];
+        let add = AddEntity {
+            id,
+            uuid: id as u128,
+            kind,
+            pos,
+            velocity: [0.0; 3],
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
+            data: owner,
+        };
+        ents.apply(EntityEvent::Add(Box::new(add)));
+    }
+    ents.apply(EntityEvent::Data { id: 2, values: vec![(11, Meta::Byte(3))] });
+    ents.apply(EntityEvent::Data { id: 3, values: vec![(8, Meta::Int(1 + 1))] });
+    let [height, eye, ..] = ents.map[&1].dims(&ents.dims);
+    for scale in [1.0f32, 2.0] {
+        ents.map.get_mut(&1).expect("zombie").scale = scale;
+        for find_points in [throwers_and_hooks as FindPoints, throwers_and_hooks_by_name] {
+            let (mut owners, mut hooks) = (Vec::new(), Vec::new());
+            find_points(&ents, &me, &mut owners, &mut hooks);
+            assert_eq!(owners, [(1, [0.5, 64.0 + f64::from(eye * scale), 0.5])], "eyes at scale {scale}");
+            assert_eq!(hooks, [(1, [0.5, 64.0 + f64::from(height * scale) * 0.8, 0.5])], "hook at scale {scale}");
+        }
+    }
+}
+
 /// Movement family of every type of the 26.3 registry: facts and names agree.
 #[test]
 fn motion_family_of_every_registry_type_matches_the_names() {
@@ -213,4 +254,35 @@ fn motion_family_of_every_registry_type_matches_the_names() {
     assert!(mismatched.is_empty(), "{mismatched:?}");
     let projectiles = names.iter().filter(|n| family(n.strip_prefix("minecraft:").unwrap_or(n)).is_some()).count();
     assert_eq!(projectiles, 20, "simulated projectile types");
+}
+
+/// A spit skimming the ground, or a plant, flies on: it only disappears once its box holds no air
+/// at all. Before: gone from the screen at the first block it brushed.
+#[test]
+fn a_spit_only_disappears_without_any_air() {
+    let data = data();
+    let phys = rc_physics::Tables::new(&data);
+    let floor = Floor { stone: data.blocks.iter().find(|b| b.name == "minecraft:stone").expect("stone").default_state };
+    let names = data.registry("minecraft:entity_type").expect("type registry").entries.clone();
+    let kind = names.iter().position(|n| n == "minecraft:llama_spit").expect("llama_spit") as i32;
+    let mut ents = Entities { type_names: names, dims: data.entity_dims.clone(), local: ME, ..Default::default() };
+    for (id, y) in [(1, 63.95), (2, 62.5)] {
+        let add = AddEntity {
+            id,
+            uuid: id as u128,
+            kind,
+            pos: [0.5, y, 0.5],
+            velocity: [0.5, 0.0, 0.0],
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
+            data: 0,
+        };
+        ents.apply(EntityEvent::Add(Box::new(add)));
+    }
+    let me = Follow { id: ME, pos: [0.0, 64.0, 0.0], eye: 1.62, spectator: false, dead: false };
+    let mut ps = Particles::new(crate::particles::tests::assets(), &data);
+    tick_projectiles(&mut ents, &phys, &floor, me, 1000, false, &hashbrown::HashMap::new(), &mut ps, &mut 7, true);
+    assert!(ents.map.contains_key(&1), "gone while skimming the ground");
+    assert!(!ents.map.contains_key(&2), "still shown inside the stone");
 }

@@ -88,11 +88,11 @@ impl Server {
     }
 
     /// The wind charge's own damage on the entity it hits (before its burst).
-    pub(crate) fn wind_hurts_entity(&mut self, p: &Proj, t: Ent, living: bool) {
+    pub(crate) fn wind_hurts_entity(&mut self, p: &mut Proj, t: Ent, living: bool) {
         let owner = self.proj_owner(p);
         self.set_last_hurt_mob(owner, living.then_some(t));
         if self.proj_damage(t, "minecraft:wind_charge", 1.0, owner, (-p.vel[0], -p.vel[2])) {
-            self.post_attack_by(t, owner, "minecraft:wind_charge"); // G5-F02d, G5-F04: player or mob
+            self.post_attack_by(t, owner, "minecraft:wind_charge", Some(p)); // G5-F02d, G5-F04: player or mob
         }
     }
 
@@ -136,6 +136,8 @@ impl Server {
                 }));
             }
             self.proj_deflect_reverse(p, [1.0; 3]);
+            // A fireball or a skull leaves with half its thrust.
+            p.accel *= 0.5;
             p.last_deflected_by = Some(Ent::Mob(id));
         }
         true
@@ -254,6 +256,8 @@ impl Server {
         self.explosion_projectiles(center, radius, uuid, kb_mult, false);
         self.blast_push_still(center, radius, kb_mult);
         // 3. Triggered blocks (shuffled order on the world random).
+        #[cfg(test)]
+        crate::compare_probe::order_as_the_game(&mut blast_cells);
         self.mobs.rng.shuffle(&mut blast_cells);
         for p in blast_cells.iter().copied() {
             self.wind_trigger_block(p);
@@ -274,11 +278,11 @@ impl Server {
         self.send_explosion(ex, player_kb, &peers);
         for (who, kb) in peers {
             if let Some(kb) = kb {
-                self.as_player(who, |sv| sv.add_player_vel(kb));
+                self.as_player(who, |sv| sv.player_add_velocity(kb));
             }
         }
         if let Some(kb) = player_kb {
-            self.add_player_vel(kb);
+            self.player_add_velocity(kb);
         }
     }
 
@@ -325,11 +329,11 @@ impl Server {
         cells
     }
 
-    /// The burst reaching the installed player (spectators and the dead excluded): impact point
-    /// and cause, fall grace of a player's wind charge; its knockback, unless it flies in
+    /// The burst reaching the installed player (spectators, the dead and a player standing in
+    /// another world than the burst's excluded): impact point and cause, fall grace of a player's wind charge; its knockback, unless it flies in
     /// creative mode (the packet then carries none).
     fn wind_burst_player(&mut self, center: [f64; 3], double: f64, kb_mult: f64, cause: Option<&'static str>) -> Option<[f64; 3]> {
-        if self.game_mode == 3 || !self.ent_alive(Ent::Player) {
+        if self.game_mode == 3 || !self.ent_alive(Ent::Player) || !self.player_stands_here() {
             return None;
         }
         let (Some(pos), Some(eye), Some(bb)) = (self.ent_pos(Ent::Player), self.ent_eye(Ent::Player), self.ent_bbox(Ent::Player))
@@ -354,29 +358,23 @@ impl Server {
         (!(self.game_mode == 1 && self.flying)).then(|| dir.map(|v| v * kp))
     }
 
-    /// Server velocity of the installed player increased (the client applies the knockback of
-    /// the explosion packet itself).
-    pub(crate) fn add_player_vel(&mut self, kb: [f64; 3]) {
-        let v = self.mobs.player_vel;
-        self.mobs.player_vel = [v[0] + kb[0], v[1] + kb[1], v[2] + kb[2]];
-    }
-
     /// The reaction to an explosion in "trigger" mode: levers, buttons, doors and trapdoors openable by
     /// the wind charge, fence gates, lit candles.
     fn wind_trigger_block(&mut self, p: [i32; 3]) {
         let s = self.st(p);
-        let name = self.state_name(s).trim_start_matches("minecraft:").to_owned();
+        // Sorted from the borrowed name: no string per cell of the burst.
+        let Some(trigger) = Trigger::of(self.state_name(s)) else { return };
         let prop = |k: PropKey| self.view().get(s, k);
         let powered = prop(PropKey::Powered) == Some("true");
         let waterlogged = prop(PropKey::Waterlogged) == Some("true");
-        if name == "lever" {
+        if trigger == Trigger::Lever {
             // Sound and event in the common toggle.
             self.lever_pull(p, s);
-        } else if name.ends_with("_button") {
+        } else if trigger == Trigger::Button {
             if !powered {
                 self.button_press(p, s, None);
             }
-        } else if name.ends_with("_door") && name != "iron_door" {
+        } else if trigger == Trigger::Door {
             if prop(PropKey::Half) == Some("lower") && !powered {
                 let open = prop(PropKey::Open) == Some("true");
                 if let Some(n) = self.with_prop(s, PropKey::Open, if open { "false" } else { "true" }) {
@@ -389,7 +387,7 @@ impl Server {
                 }
                 self.openable_sound(p, s, !open, None);
             }
-        } else if name.ends_with("_trapdoor") && name != "iron_trapdoor" {
+        } else if trigger == Trigger::Trapdoor {
             if !powered {
                 let open = prop(PropKey::Open) == Some("true");
                 if let Some(n) = self.with_prop(s, PropKey::Open, if open { "false" } else { "true" }) {
@@ -400,7 +398,7 @@ impl Server {
                 }
                 self.openable_sound(p, s, !open, None);
             }
-        } else if name.ends_with("_fence_gate") {
+        } else if trigger == Trigger::Gate {
             if !powered {
                 let open = prop(PropKey::Open) == Some("true");
                 if let Some(n) = self.with_prop(s, PropKey::Open, if open { "false" } else { "true" }) {
@@ -408,18 +406,89 @@ impl Server {
                 }
                 self.openable_sound(p, s, !open, None);
             }
-        } else if name == "bell" {
+        } else if trigger == Trigger::Bell {
             // The bell ringing attempt without direction: the block's.
             self.bell_attempt_ring(p, None, None);
-        } else if name == "beehive" || name == "bee_nest" {
+        } else if trigger == Trigger::Hive {
             crate::mobs::wild::hive::anger_nearby(self, p);
-        } else if (name.ends_with("candle") || name.ends_with("candle_cake")) && prop(PropKey::Lit) == Some("true")
-        {
+        } else if trigger == Trigger::Candle && prop(PropKey::Lit) == Some("true") {
             if let Some(n) = self.with_prop(s, PropKey::Lit, "false") {
                 self.set_update(p, n);
             }
             self.block_sound(p, "minecraft:block.candle.extinguish", 1.0, 1.0);
             self.game_event_block("minecraft:block_change", p, None, None);
+        }
+    }
+}
+
+/// What a burst in "trigger" mode does to a block, sorted by its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trigger {
+    Lever,
+    Button,
+    /// Doors other than iron.
+    Door,
+    /// Trapdoors other than iron.
+    Trapdoor,
+    Gate,
+    Bell,
+    /// Beehives and bee nests.
+    Hive,
+    /// Candles and candle cakes (put out when lit).
+    Candle,
+}
+
+impl Trigger {
+    fn of(name: &str) -> Option<Trigger> {
+        let name = name.trim_start_matches("minecraft:");
+        Some(if name == "lever" {
+            Trigger::Lever
+        } else if name.ends_with("_button") {
+            Trigger::Button
+        } else if name.ends_with("_door") && name != "iron_door" {
+            Trigger::Door
+        } else if name.ends_with("_trapdoor") && name != "iron_trapdoor" {
+            Trigger::Trapdoor
+        } else if name.ends_with("_fence_gate") {
+            Trigger::Gate
+        } else if name == "bell" {
+            Trigger::Bell
+        } else if name == "beehive" || name == "bee_nest" {
+            Trigger::Hive
+        } else if name.ends_with("candle") || name.ends_with("candle_cake") {
+            Trigger::Candle
+        } else {
+            return None;
+        })
+    }
+}
+
+#[cfg(test)]
+mod trigger_tests {
+    use super::Trigger;
+
+    /// The blocks a burst triggers, sorted by name: iron doors and trapdoors stay shut, air and
+    /// stone are left alone.
+    #[test]
+    fn burst_triggers_are_sorted_by_name() {
+        let cases = [
+            ("minecraft:lever", Some(Trigger::Lever)),
+            ("minecraft:stone_button", Some(Trigger::Button)),
+            ("minecraft:oak_door", Some(Trigger::Door)),
+            ("minecraft:iron_door", None),
+            ("minecraft:spruce_trapdoor", Some(Trigger::Trapdoor)),
+            ("minecraft:iron_trapdoor", None),
+            ("minecraft:birch_fence_gate", Some(Trigger::Gate)),
+            ("minecraft:bell", Some(Trigger::Bell)),
+            ("minecraft:beehive", Some(Trigger::Hive)),
+            ("minecraft:bee_nest", Some(Trigger::Hive)),
+            ("minecraft:candle", Some(Trigger::Candle)),
+            ("minecraft:red_candle_cake", Some(Trigger::Candle)),
+            ("minecraft:air", None),
+            ("minecraft:stone", None),
+        ];
+        for (name, want) in cases {
+            assert_eq!(Trigger::of(name), want, "{name}");
         }
     }
 }

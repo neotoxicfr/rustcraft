@@ -1,0 +1,11 @@
+# Played before each scene of tools/testmap/scenarios-blocks: nothing moves but the build, near (4000, 4000).
+gamerule advance_time false
+gamerule advance_weather false
+gamerule spawn_mobs false
+gamerule random_tick_speed 0
+gamerule spawn_wandering_traders false
+time set noon
+distance 4
+tp AgentS6 4040 -60 4040
+load 249 249 252 252
+seed 1

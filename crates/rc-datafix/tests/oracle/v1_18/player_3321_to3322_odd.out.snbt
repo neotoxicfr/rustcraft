@@ -1,0 +1,27 @@
+{
+    ShoulderEntityLeft: {
+        id: "minecraft:parrot",
+        Effects: [],
+        ActiveEffects: [{Duration: 3L, FactorCalculationData: {ticks_active: -4}}]
+    },
+    CustomPotionEffects: [
+        {Duration: -2147483648, FactorCalculationData: {ticks_active: -1}},
+        {FactorCalculationData: 5},
+        {FactorCalculationData: {ticks_active: 0}},
+        {
+            HiddenEffect: {FactorCalculationData: {}},
+            Duration: "3",
+            FactorCalculationData: {ticks_active: 2}
+        },
+        5
+    ],
+    DataVersion: 3321,
+    Effects: [],
+    ActiveEffects: [1L, 2L],
+    Inventory: [
+        {id: "minecraft:tipped_arrow", tag: {CustomPotionEffects: []}},
+        {id: "minecraft:suspicious_stew", tag: {CustomPotionEffects: 5}},
+        {id: "minecraft:potion", tag: {CustomPotionEffects: [1b, 2b]}},
+        {id: "minecraft:potion", tag: 3}
+    ]
+}

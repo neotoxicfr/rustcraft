@@ -135,7 +135,8 @@ fn loading(pass: usize) {
     let len = all.len();
     all = (0..len).map(|i| all[(i * 7919) % len]).collect();
     let mut full =
-        ProgressPaths::forced(ProgressPaths::NEW, || crate::progress::Progress::new(tree.clone(), &world, 9));
+        ProgressPaths::forced(ProgressPaths::NEW, || crate::progress::Progress::new(tree.clone(), &world, 9, ""))
+            .expect("no file yet");
     for &(a, c) in &all {
         full.grant(a, c);
     }
@@ -144,7 +145,8 @@ fn loading(pass: usize) {
     std::fs::write(&file, full.to_json(4000)).unwrap();
     for (case, paths) in case_paths() {
         let (us, allocs) = time(1, 5, || {
-            let mut read = ProgressPaths::forced(paths, || crate::progress::Progress::new(tree.clone(), &world, 9));
+            let mut read = ProgressPaths::forced(paths, || crate::progress::Progress::new(tree.clone(), &world, 9, ""))
+                .expect("current files");
             assert_eq!(read.order.len(), tree.list.len());
             let _ = read.flush();
         });
@@ -178,16 +180,24 @@ struct GlobalPoolBusy(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
 impl GlobalPoolBusy {
     fn start() -> GlobalPoolBusy {
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        for _ in 0..rayon::current_num_threads() {
-            let stop = stop.clone();
+        let busy = GlobalPoolBusy(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let threads = rayon::current_num_threads();
+        let (started, seen) = std::sync::mpsc::channel();
+        for _ in 0..threads {
+            let (stop, started) = (busy.0.clone(), started.clone());
             rayon::spawn(move || {
+                let _ = started.send(());
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                     std::hint::spin_loop();
                 }
             });
         }
-        GlobalPoolBusy(stop)
+        // `spawn` only queues: the first measures would find threads still free.
+        for _ in 0..threads {
+            let limit = std::time::Duration::from_secs(120);
+            seen.recv_timeout(limit).expect("a thread of the global pool did not start spinning within 120 s");
+        }
+        busy
     }
 }
 

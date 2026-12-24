@@ -1,0 +1,30 @@
+[package]
+name = "rc-pack-shaders"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Shaders and screen effects that resource packs replace: what changes, without any graphics card"
+
+[dependencies]
+hashbrown.workspace = true
+libloading.workspace = true
+naga.workspace = true
+rayon.workspace = true
+rc-assets.workspace = true
+rc-data.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+# What wgpu does with the modules on each system, for the tests without a card.
+naga = { workspace = true, features = ["hlsl-out", "spv-out"] }
+png.workspace = true
+pollster.workspace = true
+rc-testdata.workspace = true
+wgpu = { workspace = true, features = ["naga-ir"] }
+
+[lints]
+workspace = true

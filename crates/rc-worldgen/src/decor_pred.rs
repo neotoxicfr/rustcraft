@@ -1,6 +1,9 @@
 //! Value and height providers, block predicates, rule tests, state providers
 //! (`generation-decoration.md` § 3.5, 3.6, 4).
 
+use std::fmt::Display;
+use std::ops::RangeInclusive;
+
 use hashbrown::HashMap;
 
 use crate::Error;
@@ -29,16 +32,61 @@ pub fn get_f32(j: &Json, k: &str) -> Result<f32, Error> {
     j.get(k).and_then(Json::as_f32).ok_or_else(|| bad(format!("float {k}")))
 }
 
-pub fn opt_f32(j: &Json, k: &str, d: f32) -> f32 {
-    j.get(k).and_then(Json::as_f32).unwrap_or(d)
+pub fn get_bool(j: &Json, k: &str) -> Result<bool, Error> {
+    j.get(k).and_then(Json::as_bool).ok_or_else(|| bad(format!("boolean {k}")))
 }
 
-pub fn opt_i32(j: &Json, k: &str, d: i32) -> i32 {
-    j.get(k).and_then(Json::as_i32).unwrap_or(d)
+/// Optional field: its default when it is not written. Written wrong, it is refused, like by the
+/// game (never replaced by the default).
+pub(crate) fn optional<T>(j: &Json, k: &str, default: T, read: impl Fn(&Json) -> Option<T>) -> Result<T, Error> {
+    match j.get(k) {
+        None | Some(Json::Null) => Ok(default),
+        Some(v) => read(v).ok_or_else(|| bad(format!("value of {k}"))),
+    }
 }
 
-pub fn opt_bool(j: &Json, k: &str, d: bool) -> bool {
-    j.get(k).and_then(Json::as_bool).unwrap_or(d)
+pub fn opt_f32(j: &Json, k: &str, d: f32) -> Result<f32, Error> {
+    optional(j, k, d, Json::as_f32)
+}
+
+pub fn opt_f64(j: &Json, k: &str, d: f64) -> Result<f64, Error> {
+    optional(j, k, d, Json::as_f64)
+}
+
+pub fn opt_i32(j: &Json, k: &str, d: i32) -> Result<i32, Error> {
+    optional(j, k, d, Json::as_i32)
+}
+
+pub fn opt_bool(j: &Json, k: &str, d: bool) -> Result<bool, Error> {
+    optional(j, k, d, Json::as_bool)
+}
+
+/// The value read for the field `k`, refused outside the bounds the game gives that field.
+pub fn within<T: PartialOrd + Display>(k: &str, v: Result<T, Error>, bounds: RangeInclusive<T>) -> Result<T, Error> {
+    let v = v?;
+    if bounds.contains(&v) {
+        Ok(v)
+    } else {
+        Err(bad(format!("{k}: {v} out of {}..={}", bounds.start(), bounds.end())))
+    }
+}
+
+pub fn i32_in(j: &Json, k: &str, lo: i32, hi: i32) -> Result<i32, Error> {
+    within(k, get_i32(j, k), lo..=hi)
+}
+
+/// Probability, from 0 to 1.
+pub fn chance(j: &Json, k: &str) -> Result<f32, Error> {
+    within(k, get_f32(j, k), 0.0..=1.0)
+}
+
+pub fn opt_chance(j: &Json, k: &str, d: f32) -> Result<f32, Error> {
+    within(k, opt_f32(j, k, d), 0.0..=1.0)
+}
+
+/// Weight of an entry of a weighted list.
+pub fn weight(entry: &Json) -> Result<i32, Error> {
+    i32_in(entry, "weight", 0, i32::MAX)
 }
 
 pub fn vec3(j: Option<&Json>) -> Result<[i32; 3], Error> {
@@ -71,6 +119,21 @@ impl<T> Weighted<T> {
     pub fn new(items: Vec<(T, i32)>) -> Self {
         let total = items.iter().map(|i| i.1).sum();
         Weighted { items, total }
+    }
+
+    /// The entries of a definition: their total weight must stay an integer.
+    pub fn read(items: Vec<(T, i32)>) -> Result<Self, Error> {
+        let total: i64 = items.iter().map(|i| i64::from(i.1)).sum();
+        if total > i64::from(i32::MAX) {
+            return Err(bad("weights too large"));
+        }
+        Ok(Self::new(items))
+    }
+
+    /// Same, where the game refuses a list nothing can be drawn from.
+    pub fn read_drawable(items: Vec<(T, i32)>) -> Result<Self, Error> {
+        let list = Self::read(items)?;
+        if list.total == 0 { Err(bad("weighted list without any entry to draw")) } else { Ok(list) }
     }
 
     pub fn pick(&self, r: &mut DecoRng) -> Option<&T> {
@@ -108,34 +171,50 @@ impl IntP {
             return Ok(IntP::Const(v));
         }
         let t = ty(j).ok_or_else(|| bad("integer provider"))?;
+        // Bounds in the wrong order would leave no value to draw: refused.
+        let span = |lo: &str, hi: &str| -> Result<(i32, i32), Error> {
+            let (min, max) = (get_i32(j, lo)?, get_i32(j, hi)?);
+            if max < min { Err(bad(format!("{hi} {max} below {lo} {min}"))) } else { Ok((min, max)) }
+        };
+        let bounds = || span("min_inclusive", "max_inclusive");
         Ok(match t {
             "constant" => IntP::Const(get_i32(j, "value")?),
-            "uniform" => IntP::Uniform(get_i32(j, "min_inclusive")?, get_i32(j, "max_inclusive")?),
-            "biased_to_bottom" => IntP::Biased(get_i32(j, "min_inclusive")?, get_i32(j, "max_inclusive")?),
-            "very_biased_to_bottom" => IntP::VeryBiased(get_i32(j, "min_inclusive")?, get_i32(j, "max_inclusive")?),
-            "clamped" => IntP::Clamped(
-                Box::new(IntP::parse(j.get("source").ok_or_else(|| bad("source"))?)?),
-                get_i32(j, "min_inclusive")?,
-                get_i32(j, "max_inclusive")?,
-            ),
-            "clamped_normal" => IntP::ClampedNormal {
-                mean: get_f32(j, "mean")?,
-                dev: get_f32(j, "deviation")?,
-                min: get_i32(j, "min_inclusive")?,
-                max: get_i32(j, "max_inclusive")?,
-            },
+            "uniform" => bounds().map(|(min, max)| IntP::Uniform(min, max))?,
+            "biased_to_bottom" => bounds().map(|(min, max)| IntP::Biased(min, max))?,
+            "very_biased_to_bottom" => bounds().map(|(min, max)| IntP::VeryBiased(min, max))?,
+            "clamped" => {
+                let (min, max) = bounds()?;
+                IntP::Clamped(Box::new(IntP::parse(j.get("source").ok_or_else(|| bad("source"))?)?), min, max)
+            }
+            "clamped_normal" => {
+                let (min, max) = bounds()?;
+                IntP::ClampedNormal { mean: get_f32(j, "mean")?, dev: get_f32(j, "deviation")?, min, max }
+            }
             "weighted_list" => {
                 let mut items = Vec::new();
                 for e in j.get("distribution").and_then(Json::as_array).ok_or_else(|| bad("distribution"))? {
-                    items.push((IntP::parse(e.get("data").ok_or_else(|| bad("data"))?)?, get_i32(e, "weight")?));
+                    items.push((IntP::parse(e.get("data").ok_or_else(|| bad("data"))?)?, weight(e)?));
                 }
-                IntP::Weighted(Weighted::new(items))
+                IntP::Weighted(Weighted::read_drawable(items)?)
             }
             "trapezoid" => {
-                IntP::Trapezoid { min: get_i32(j, "min")?, max: get_i32(j, "max")?, plateau: opt_i32(j, "plateau", 0) }
+                let ((min, max), plateau) = (span("min", "max")?, get_i32(j, "plateau")?);
+                if plateau > max.wrapping_sub(min) {
+                    return Err(bad("plateau wider than the span"));
+                }
+                IntP::Trapezoid { min, max, plateau }
             }
             t => return Err(bad(format!("integer provider {t}"))),
         })
+    }
+
+    /// Field `k`, whose values must all stay in `min..=max`: the game refuses the others at load.
+    pub fn field(j: &Json, k: &str, min: i32, max: i32) -> Result<IntP, Error> {
+        let p = IntP::parse(j.get(k).ok_or_else(|| bad(k.to_owned()))?)?;
+        if p.min_value() < min || p.max_value() > max {
+            return Err(bad(format!("{k} out of {min}..={max}")));
+        }
+        Ok(p)
     }
 
     pub fn sample(&self, r: &mut DecoRng) -> i32 {
@@ -243,20 +322,41 @@ impl FloatP {
             return Ok(FloatP::Const(v));
         }
         let t = ty(j).ok_or_else(|| bad("float provider"))?;
+        let span = || -> Result<(f32, f32), Error> {
+            let (min, max) = (get_f32(j, "min")?, get_f32(j, "max")?);
+            if max < min { Err(bad(format!("max {max} below min {min}"))) } else { Ok((min, max)) }
+        };
         Ok(match t {
             "constant" => FloatP::Const(get_f32(j, "value")?),
-            "uniform" => FloatP::Uniform(get_f32(j, "min_inclusive")?, get_f32(j, "max_exclusive")?),
-            "clamped_normal" => FloatP::ClampedNormal {
-                mean: get_f32(j, "mean")?,
-                dev: get_f32(j, "deviation")?,
-                min: get_f32(j, "min")?,
-                max: get_f32(j, "max")?,
-            },
+            "uniform" => {
+                let (min, max) = (get_f32(j, "min_inclusive")?, get_f32(j, "max_exclusive")?);
+                if max <= min {
+                    return Err(bad(format!("max_exclusive {max} not above min_inclusive {min}")));
+                }
+                FloatP::Uniform(min, max)
+            }
+            "clamped_normal" => {
+                let (min, max) = span()?;
+                FloatP::ClampedNormal { mean: get_f32(j, "mean")?, dev: get_f32(j, "deviation")?, min, max }
+            }
             "trapezoid" => {
-                FloatP::Trapezoid { min: get_f32(j, "min")?, max: get_f32(j, "max")?, plateau: get_f32(j, "plateau")? }
+                let ((min, max), plateau) = (span()?, get_f32(j, "plateau")?);
+                if plateau > max - min {
+                    return Err(bad("plateau wider than the span"));
+                }
+                FloatP::Trapezoid { min, max, plateau }
             }
             t => return Err(bad(format!("float provider {t}"))),
         })
+    }
+
+    /// Field `k`, whose values must all stay in `min..=max`: the game refuses the others at load.
+    pub fn field(j: &Json, k: &str, min: f32, max: f32) -> Result<FloatP, Error> {
+        let p = FloatP::parse(j.get(k).ok_or_else(|| bad(k.to_owned()))?)?;
+        if p.min_value() < min || p.max_value() > max {
+            return Err(bad(format!("{k} out of {min}..={max}")));
+        }
+        Ok(p)
     }
 
     pub fn sample(&self, r: &mut DecoRng) -> f32 {
@@ -284,6 +384,14 @@ impl FloatP {
             FloatP::Trapezoid { min, .. } => *min,
         }
     }
+
+    pub fn max_value(&self) -> f32 {
+        match self {
+            FloatP::Const(v) => *v,
+            FloatP::Uniform(_, b) => *b,
+            FloatP::ClampedNormal { max, .. } | FloatP::Trapezoid { max, .. } => *max,
+        }
+    }
 }
 
 // ---------------------------------------------------------------- Heights
@@ -306,13 +414,15 @@ pub struct GenCtx {
 
 impl Anchor {
     pub fn parse(j: &Json) -> Result<Anchor, Error> {
-        if let Some(v) = j.get("absolute").and_then(Json::as_i32) {
+        // Heights a dimension can have.
+        let at = |k: &str| j.get(k).and_then(Json::as_i32).filter(|v| (-2032..=2031).contains(v));
+        if let Some(v) = at("absolute") {
             Ok(Anchor::Absolute(v))
-        } else if let Some(v) = j.get("above_bottom").and_then(Json::as_i32) {
+        } else if let Some(v) = at("above_bottom") {
             Ok(Anchor::AboveBottom(v))
-        } else if let Some(v) = j.get("below_top").and_then(Json::as_i32) {
+        } else if let Some(v) = at("below_top") {
             Ok(Anchor::BelowTop(v))
-        } else if let Some(v) = j.get("relative_to_sea_level").and_then(Json::as_i32) {
+        } else if let Some(v) = at("relative_to_sea_level") {
             Ok(Anchor::SeaLevel(v))
         } else {
             Err(bad("vertical anchor"))
@@ -343,20 +453,19 @@ impl HeightP {
     pub fn parse(j: &Json) -> Result<HeightP, Error> {
         let Some(t) = ty(j) else { return Ok(HeightP::Const(Anchor::parse(j)?)) };
         let a = |k: &str| Anchor::parse(j.get(k).ok_or_else(|| bad(k.to_owned()))?);
+        let inner = || within("inner", opt_i32(j, "inner", 1), 1..=i32::MAX);
         Ok(match t {
             "constant" => HeightP::Const(a("value")?),
             "uniform" => HeightP::Uniform(a("min_inclusive")?, a("max_inclusive")?),
-            "biased_to_bottom" => HeightP::Biased(a("min_inclusive")?, a("max_inclusive")?, opt_i32(j, "inner", 1)),
-            "very_biased_to_bottom" => {
-                HeightP::VeryBiased(a("min_inclusive")?, a("max_inclusive")?, opt_i32(j, "inner", 1))
-            }
-            "trapezoid" => HeightP::Trapezoid(a("min_inclusive")?, a("max_inclusive")?, opt_i32(j, "plateau", 0)),
+            "biased_to_bottom" => HeightP::Biased(a("min_inclusive")?, a("max_inclusive")?, inner()?),
+            "very_biased_to_bottom" => HeightP::VeryBiased(a("min_inclusive")?, a("max_inclusive")?, inner()?),
+            "trapezoid" => HeightP::Trapezoid(a("min_inclusive")?, a("max_inclusive")?, opt_i32(j, "plateau", 0)?),
             "weighted_list" => {
                 let mut items = Vec::new();
                 for e in j.get("distribution").and_then(Json::as_array).ok_or_else(|| bad("distribution"))? {
-                    items.push((HeightP::parse(e.get("data").ok_or_else(|| bad("data"))?)?, get_i32(e, "weight")?));
+                    items.push((HeightP::parse(e.get("data").ok_or_else(|| bad("data"))?)?, weight(e)?));
                 }
-                HeightP::Weighted(Weighted::new(items))
+                HeightP::Weighted(Weighted::read_drawable(items)?)
             }
             t => return Err(bad(format!("height provider {t}"))),
         })
@@ -448,7 +557,9 @@ impl Blockset {
             Json::Str(s) => add(s, &mut out)?,
             Json::Arr(a) => {
                 for e in a {
-                    add(e.as_str().ok_or_else(|| bad("block list"))?, &mut out)?;
+                    // Blocks only: a tag stands alone, never in a list.
+                    let name = e.as_str().filter(|n| !n.starts_with('#')).ok_or_else(|| bad("block list"))?;
+                    add(name, &mut out)?;
                 }
             }
             _ => return Err(bad("block set")),
@@ -521,13 +632,50 @@ pub struct ParseCtx<'a> {
     pub data: &'a DecorData,
     pub biome_index: &'a HashMap<String, u16>,
     pub providers: HashMap<String, Provider>,
+    /// Named providers being read, outermost first: one that refers back to itself is a cycle.
+    pub resolving: Vec<String>,
+}
+
+/// Block tag of a field that names it (no `#`). `None`: a tag no pack defines, which the game reads
+/// and finds nothing in.
+fn tag_field(j: &Json, k: &str, b: &Blocks) -> Result<Option<u16>, Error> {
+    let name = j.get(k).and_then(Json::as_str).filter(|n| !n.starts_with('#')).ok_or_else(|| bad(k.to_owned()))?;
+    Ok(b.tag(name))
+}
+
+/// Offset from the tested position, 16 blocks at most on each axis.
+fn offset(j: Option<&Json>) -> Result<[i32; 3], Error> {
+    let o = vec3(j)?;
+    if o.iter().all(|c| (-16..=16).contains(c)) { Ok(o) } else { Err(bad("offset beyond 16 blocks")) }
+}
+
+/// Biomes of a set: one, a list, or a tag. Those the generator does not hold never match.
+fn biome_set(j: Option<&Json>, c: &ParseCtx) -> Result<Vec<u16>, Error> {
+    let mut names = Vec::new();
+    let one = |n: &str| match n.starts_with('#') {
+        false if c.data.raw("biome", &crate::data::full_id(n)).is_some() => Ok(crate::data::full_id(n)),
+        _ => Err(Error::Missing(format!("biome {n}"))),
+    };
+    match j {
+        Some(Json::Str(s)) if s.starts_with('#') => {
+            names = c.data.biomes_tagged(&s[1..]).ok_or_else(|| Error::Missing(format!("biome tag {s}")))?;
+        }
+        Some(Json::Str(s)) => names.push(one(s)?),
+        Some(Json::Arr(a)) => {
+            for n in a {
+                names.push(one(n.as_str().ok_or_else(|| bad("biomes"))?)?);
+            }
+        }
+        _ => return Err(bad("biomes")),
+    }
+    Ok(names.iter().filter_map(|n| c.biome_index.get(n.as_str()).copied()).collect())
 }
 
 impl Pred {
     pub fn parse(j: &Json, c: &ParseCtx) -> Result<Pred, Error> {
         let b = c.b;
         let t = ty(j).ok_or_else(|| bad("predicate without type"))?;
-        let off = || vec3(j.get("offset"));
+        let off = || offset(j.get("offset"));
         let list = |k: &str| -> Result<Vec<Pred>, Error> {
             j.get(k)
                 .and_then(Json::as_array)
@@ -539,29 +687,17 @@ impl Pred {
         Ok(match t {
             // "Unobstructed": the game tests the entities in the cell itself (the offset is read
             // but never applied) and the generation region has no entity: always true.
-            "true" | "unobstructed" => Pred::True,
+            "true" => Pred::True,
+            "unobstructed" => vec3(j.get("offset")).map(|_| Pred::True)?,
             "matching_blocks" => {
                 Pred::Blocks(off()?, Blockset::parse(j.get("blocks").ok_or_else(|| bad("blocks"))?, b)?)
             }
-            "matching_block_tag" => {
-                let tag = j.get("tag").and_then(Json::as_str).ok_or_else(|| bad("tag"))?;
-                Pred::Tag(off()?, b.tag(tag).ok_or_else(|| Error::Missing(format!("tag {tag}")))?)
-            }
+            "matching_block_tag" => match (off()?, tag_field(j, "tag", b)?) {
+                (o, Some(tag)) => Pred::Tag(o, tag),
+                (_, None) => Pred::Any(Vec::new()),
+            },
             "matching_fluids" => Pred::Fluids(off()?, parse_fluids(j.get("fluids").ok_or_else(|| bad("fluids"))?, b)?),
-            "matching_biomes" => {
-                let mut v = Vec::new();
-                let add = |n: &str, v: &mut Vec<u16>| {
-                    if let Some(&i) = crate::data::with_full_id(n, |f| c.biome_index.get(f)) {
-                        v.push(i);
-                    }
-                };
-                match j.get("biomes") {
-                    Some(Json::Str(s)) => add(s, &mut v),
-                    Some(Json::Arr(a)) => a.iter().filter_map(Json::as_str).for_each(|s| add(s, &mut v)),
-                    _ => return Err(bad("biomes")),
-                }
-                Pred::Biomes(v)
-            }
+            "matching_biomes" => Pred::Biomes(biome_set(j.get("biomes"), c)?),
             "has_sturdy_face" => Pred::Sturdy(
                 off()?,
                 Dir::from_name(j.get("direction").and_then(Json::as_str).ok_or_else(|| bad("direction"))?)
@@ -575,11 +711,14 @@ impl Pred {
                 Anchor::parse(j.get("min_inclusive").ok_or_else(|| bad("min"))?)?,
                 Anchor::parse(j.get("max_inclusive").ok_or_else(|| bad("max"))?)?,
             ),
-            "volume_match" => Pred::Volume(
-                vec3(j.get("min"))?,
-                vec3(j.get("max"))?,
-                Box::new(Pred::parse(j.get("match").ok_or_else(|| bad("match"))?, c)?),
-            ),
+            "volume_match" => {
+                let corner = |k: &str| offset(Some(j.get(k).ok_or_else(|| bad(k.to_owned()))?));
+                let (min, max) = (corner("min")?, corner("max")?);
+                if (0..3).any(|i| min[i] > max[i]) {
+                    return Err(bad("volume_match: min above max"));
+                }
+                Pred::Volume(min, max, Box::new(Pred::parse(j.get("match").ok_or_else(|| bad("match"))?, c)?))
+            }
             "all_of" => Pred::All(list("predicates")?),
             "any_of" => Pred::Any(list("predicates")?),
             "not" => Pred::Not(Box::new(Pred::parse(j.get("predicate").ok_or_else(|| bad("predicate"))?, c)?)),
@@ -663,10 +802,7 @@ impl Rule {
             "always_true" => Rule::Always,
             "block_match" => Rule::Block(block("block")?),
             "blockstate_match" => Rule::State(b.parse_state(j.get("block_state").ok_or_else(|| bad("block_state"))?)?),
-            "tag_match" => {
-                let n = j.get("tag").and_then(Json::as_str).ok_or_else(|| bad("tag"))?;
-                Rule::Tag(b.tag(n).ok_or_else(|| Error::Missing(format!("tag {n}")))?)
-            }
+            "tag_match" => tag_field(j, "tag", b)?.map_or(Rule::Any(Vec::new()), Rule::Tag),
             "random_block_match" => Rule::RandomBlock(block("block")?, get_f32(j, "probability")?),
             "random_blockstate_match" => Rule::RandomState(
                 b.parse_state(j.get("block_state").ok_or_else(|| bad("block_state"))?)?,
@@ -736,67 +872,85 @@ fn states_list(j: &Json, b: &Blocks) -> Result<Vec<State>, Error> {
     j.as_array().ok_or_else(|| bad("state list"))?.iter().map(|s| b.parse_state(s)).collect()
 }
 
-fn noise_p(j: &Json, b: &Blocks) -> Result<NoiseP, Error> {
-    let seed = j.get("seed").and_then(|v| match v {
-        Json::Num(n) => n.parse::<i64>().ok(),
-        _ => None,
-    });
-    let seed = seed.ok_or_else(|| bad("seed"))?;
+/// A list the provider indexes at random: the game's codec refuses it empty.
+fn non_empty(v: Vec<State>, what: &str) -> Result<Vec<State>, Error> {
+    if v.is_empty() { Err(bad(format!("empty {what}"))) } else { Ok(v) }
+}
+
+fn positive(j: &Json, k: &str) -> Result<f32, Error> {
+    let v = get_f32(j, k)?;
+    if v > 0.0 { Ok(v) } else { Err(bad(format!("{k} must be positive"))) }
+}
+
+/// Noise settings; `states` is the list the noise picks from (required by `noise` and
+/// `dual_noise`, absent from `noise_threshold`).
+fn noise_p(j: &Json, b: &Blocks, picks_states: bool) -> Result<NoiseP, Error> {
+    let seed = j.get("seed").and_then(Json::as_i64).ok_or_else(|| bad("seed"))?;
     let params = NormalNoise::from_json(j.get("noise").ok_or_else(|| bad("noise"))?)?;
     let noise = params.create(&mut Rng::legacy(seed));
     Ok(NoiseP {
         noise,
-        scale: get_f32(j, "scale")?,
-        states: j.get("states").map(|s| states_list(s, b)).transpose()?.unwrap_or_default(),
+        scale: positive(j, "scale")?,
+        states: if picks_states {
+            non_empty(states_list(j.get("states").ok_or_else(|| bad("states"))?, b)?, "states")?
+        } else {
+            j.get("states").map(|s| states_list(s, b)).transpose()?.unwrap_or_default()
+        },
     })
 }
 
 impl Provider {
     pub fn parse(j: &Json, c: &mut ParseCtx) -> Result<Provider, Error> {
         if let Json::Str(s) = j {
-            // Identifier of the provider registry, otherwise bare state.
+            // Always an identifier of the provider registry: a lone block is written `{id: …}`.
             let full = crate::data::full_id(s);
             if let Some(p) = c.providers.get(&full) {
                 return Ok(p.clone());
             }
             if c.data.raw("block_state_provider", &full).is_some() {
+                if c.resolving.contains(&full) {
+                    return Err(bad(format!("circular state provider {full}")));
+                }
                 let pj = c.data.json("block_state_provider", &full)?;
-                let p = Provider::parse(&pj, c)?;
+                c.resolving.push(full.clone());
+                let p = Provider::parse(&pj, c);
+                c.resolving.pop();
+                let p = p?;
                 c.providers.insert(full, p.clone());
                 return Ok(p);
             }
-            return Ok(Provider::Simple(c.b.parse_state(j)?));
+            return Err(Error::Missing(format!("block state provider {full}")));
         }
         let Some(t) = ty(j) else { return Ok(Provider::Simple(c.b.parse_state(j)?)) };
         let b = c.b;
         Ok(match t {
-            "simple" | "simple_state_provider" => {
+            "simple" => {
                 Provider::Simple(b.parse_state(j.get("state").ok_or_else(|| bad("state"))?)?)
             }
-            "weighted" | "weighted_state_provider" => {
+            "weighted" => {
                 let mut items = Vec::new();
                 for e in j.get("entries").and_then(Json::as_array).ok_or_else(|| bad("entries"))? {
-                    items.push((b.parse_state(e.get("data").ok_or_else(|| bad("data"))?)?, get_i32(e, "weight")?));
+                    items.push((b.parse_state(e.get("data").ok_or_else(|| bad("data"))?)?, weight(e)?));
                 }
-                Provider::Weighted(Weighted::new(items))
+                Provider::Weighted(Weighted::read_drawable(items)?)
             }
             "random_block" => {
                 Provider::RandomBlock(Blockset::parse(j.get("blocks").ok_or_else(|| bad("blocks"))?, b)?.list)
             }
-            "randomized_int" | "randomized_int_state_provider" => Provider::RandomizedInt {
+            "randomized_int" => Provider::RandomizedInt {
                 source: Box::new(Provider::parse(j.get("source").ok_or_else(|| bad("source"))?, c)?),
                 pp: c.b.prop(j.get("property").and_then(Json::as_str).ok_or_else(|| bad("property"))?),
                 prop: j.get("property").and_then(Json::as_str).ok_or_else(|| bad("property"))?.to_owned(),
                 values: IntP::parse(j.get("values").ok_or_else(|| bad("values"))?)?,
             },
-            "rotated" | "rotated_block_provider" => Provider::Rotated {
+            "rotated" => Provider::Rotated {
                 source: Box::new(Provider::parse(j.get("state").ok_or_else(|| bad("state"))?, c)?),
-                dir: j.get("direction").and_then(Json::as_str).and_then(Dir::from_name),
+                dir: optional(j, "direction", None, |d| d.as_str().and_then(Dir::from_name).map(Some))?,
             },
             "copy_properties" => {
                 Provider::CopyProps(Box::new(Provider::parse(j.get("source").ok_or_else(|| bad("source"))?, c)?))
             }
-            "rule_based" | "rule_based_state_provider" => {
+            "rule_based" => {
                 let mut rules = Vec::new();
                 for r in j.get("rules").and_then(Json::as_array).ok_or_else(|| bad("rules"))? {
                     let p = Pred::parse(r.get("if_true").ok_or_else(|| bad("if_true"))?, c)?;
@@ -809,18 +963,18 @@ impl Provider {
                 };
                 Provider::RuleBased { rules, fallback }
             }
-            "noise" | "noise_provider" => Provider::Noise(noise_p(j, b)?),
-            "noise_threshold" | "noise_threshold_provider" => Provider::NoiseThreshold {
-                n: noise_p(j, b)?,
-                threshold: get_f32(j, "threshold")?,
-                high_chance: get_f32(j, "high_chance")?,
+            "noise" => Provider::Noise(noise_p(j, b, true)?),
+            "noise_threshold" => Provider::NoiseThreshold {
+                n: noise_p(j, b, false)?,
+                threshold: within("threshold", get_f32(j, "threshold"), -1.0..=1.0)?,
+                high_chance: chance(j, "high_chance")?,
                 default: b.parse_state(j.get("default_state").ok_or_else(|| bad("default_state"))?)?,
-                low: states_list(j.get("low_states").ok_or_else(|| bad("low_states"))?, b)?,
-                high: states_list(j.get("high_states").ok_or_else(|| bad("high_states"))?, b)?,
+                low: non_empty(states_list(j.get("low_states").ok_or_else(|| bad("low_states"))?, b)?, "low_states")?,
+                high: non_empty(states_list(j.get("high_states").ok_or_else(|| bad("high_states"))?, b)?, "high_states")?,
             },
-            "dual_noise" | "dual_noise_provider" => {
-                let n = noise_p(j, b)?;
-                let seed = n_seed(j)?;
+            "dual_noise" => {
+                let n = noise_p(j, b, true)?;
+                let seed = j.get("seed").and_then(Json::as_i64).ok_or_else(|| bad("seed"))?;
                 let slow = NormalNoise::from_json(j.get("slow_noise").ok_or_else(|| bad("slow_noise"))?)?
                     .create(&mut Rng::legacy(seed));
                 let v = j.get("variety").ok_or_else(|| bad("variety"))?;
@@ -828,13 +982,14 @@ impl Provider {
                     Json::Arr(a) if a.len() == 2 => {
                         (a[0].as_i32().ok_or_else(|| bad("variety"))?, a[1].as_i32().ok_or_else(|| bad("variety"))?)
                     }
-                    Json::Num(_) => {
-                        let x = v.as_i32().ok_or_else(|| bad("variety"))?;
-                        (x, x)
-                    }
+                    _ if v.as_i32().is_some() => v.as_i32().map(|x| (x, x)).ok_or_else(|| bad("variety"))?,
                     _ => (get_i32(v, "min_inclusive")?, get_i32(v, "max_inclusive")?),
                 };
-                Provider::DualNoise { n, variety, slow, slow_scale: get_f32(j, "slow_scale")? }
+                // The game's range codec: 1 to 64, ordered.
+                if variety.0 < 1 || variety.1 > MAX_VARIETY || variety.0 > variety.1 {
+                    return Err(bad(format!("variety [{}, {}]", variety.0, variety.1)));
+                }
+                Provider::DualNoise { n, variety, slow, slow_scale: positive(j, "slow_scale")? }
             }
             t => return Err(bad(format!("state provider {t}"))),
         })
@@ -910,15 +1065,7 @@ impl Provider {
             Provider::DualNoise { n, variety, slow, slow_scale } => {
                 let ss = f64::from(*slow_scale);
                 let sv = |q: [i32; 3]| slow.get(f64::from(q[0]) * ss, f64::from(q[1]) * ss, f64::from(q[2]) * ss);
-                let v = f64::from(sv(p));
-                let local = clamped_map_d(v, -1.0, 1.0, f64::from(variety.0), f64::from(variety.1 + 1)) as i32;
-                let mut cand: [State; 16] = [0; 16];
-                let k = local.clamp(0, 16) as usize;
-                for (i, c) in cand.iter_mut().enumerate().take(k) {
-                    let ii = i as i32;
-                    *c = NoiseP::pick(&n.states, sv([p[0] + ii * 54545, p[1], p[2] + ii * 34234]));
-                }
-                NoiseP::pick(&cand[..k], n.value(p, f64::from(n.scale)))
+                dual_pick(&n.states, *variety, p, sv, n.value(p, f64::from(n.scale)))
             }
         })
     }
@@ -933,13 +1080,21 @@ impl Provider {
     }
 }
 
-fn n_seed(j: &Json) -> Result<i64, Error> {
-    j.get("seed")
-        .and_then(|v| match v {
-            Json::Num(n) => n.parse::<i64>().ok(),
-            _ => None,
-        })
-        .ok_or_else(|| bad("seed"))
+/// Longest `variety` the game's codec accepts.
+const MAX_VARIETY: i32 = 64;
+
+/// `dual_noise`: the slow noise sets how many candidates (`variety`) are drawn, each from the slow
+/// noise at a shifted position; the fast noise value then picks among them.
+fn dual_pick(states: &[State], variety: (i32, i32), p: [i32; 3], slow: impl Fn([i32; 3]) -> f32, fast: f32) -> State {
+    let local = clamped_map_d(f64::from(slow(p)), -1.0, 1.0, f64::from(variety.0), f64::from(variety.1 + 1)) as i32;
+    // One more than the longest range: the map reaches its upper end when the noise passes 1.
+    let mut cand: [State; MAX_VARIETY as usize + 1] = [0; MAX_VARIETY as usize + 1];
+    let k = local.clamp(1, MAX_VARIETY + 1) as usize;
+    for (i, c) in cand.iter_mut().enumerate().take(k) {
+        let ii = i as i32;
+        *c = NoiseP::pick(states, slow([p[0] + ii * 54545, p[1], p[2] + ii * 34234]));
+    }
+    NoiseP::pick(&cand[..k], fast)
 }
 
 pub fn clamped_map_d(v: f64, a: f64, b: f64, c: f64, d: f64) -> f64 {
@@ -967,4 +1122,97 @@ pub fn clamped_map_f(v: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
 /// Property of dynamic name (read).
 pub fn prop_of(b: &Blocks, name: &str) -> Option<Prop> {
     b.prop(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blocks() -> Option<Blocks> {
+        let jar = rc_testdata::need(
+            rc_data::locate("26.3").ok().map(|i| i.client_jar).filter(|p| p.is_file()),
+            "jar client 26.3",
+        )?;
+        let v = rc_testdata::version_data()?;
+        Blocks::new(&v, &DecorData::from_jar(&jar).expect("decoration data")).ok()
+    }
+
+    const NOISE: &str = r#""noise":{"base_octave":0,"base_amplitude":1.0},"scale":0.05,"seed":7"#;
+
+    fn parse(b: &Blocks, data: &DecorData, text: &str) -> Result<Provider, Error> {
+        let biomes = HashMap::new();
+        let mut c = ParseCtx { b, data, biome_index: &biomes, providers: HashMap::new(), resolving: Vec::new() };
+        Provider::parse(&crate::json::parse(text).expect("json"), &mut c)
+    }
+
+    /// Candidates beyond sixteen are drawn: with a fast noise at the top of its range the last
+    /// candidate answers, so a list cut at sixteen would give another state.
+    #[test]
+    fn dual_noise_draws_every_candidate() {
+        let states: Vec<State> = (1..=64).collect();
+        // At the origin the slow noise is 1.0 (every candidate wanted); candidate `i` is read at
+        // an offset of `i * 54545` and sits in the middle of the state of index `i`.
+        let slow = |q: [i32; 3]| {
+            if q == [0, 0, 0] { 1.0 } else { -1.0 + (2.0 * (q[0] / 54545) as f32 + 1.0) / 64.0 }
+        };
+        // `variety.1 + 1` candidates when the slow noise tops out; the last one is state `k`.
+        for variety in [(16, 16), (17, 17), (40, 40), (1, 1)] {
+            let k = variety.1 as State + 1;
+            assert_eq!(dual_pick(&states, variety, [0, 0, 0], slow, 0.9999), k, "{variety:?}");
+        }
+    }
+
+    #[test]
+    fn dual_noise_variety_is_checked_when_read() {
+        let Some(b) = blocks() else { return };
+        let d = DecorData::default();
+        let make = |variety: &str, states: &str| {
+            format!(
+                r#"{{"type":"dual_noise","variety":{variety},"slow_noise":{{"base_octave":0,"base_amplitude":1.0}},"slow_scale":1.0,{NOISE},"states":{states}}}"#
+            )
+        };
+        let one = r#"["minecraft:stone"]"#;
+        assert!(parse(&b, &d, &make("[1,64]", one)).is_ok());
+        assert!(parse(&b, &d, &make("[17,17]", one)).is_ok());
+        for bad_range in ["[0,3]", "[1,65]", "[5,4]", "[-2,2]"] {
+            assert!(matches!(parse(&b, &d, &make(bad_range, one)), Err(Error::Format(_))), "{bad_range}");
+        }
+        assert!(matches!(parse(&b, &d, &make("[1,3]", "[]")), Err(Error::Format(_))));
+    }
+
+    #[test]
+    fn providers_that_index_a_list_refuse_it_empty() {
+        let Some(b) = blocks() else { return };
+        let d = DecorData::default();
+        let noise = format!(r#"{{"type":"noise",{NOISE},"states":[]}}"#);
+        assert!(matches!(parse(&b, &d, &noise), Err(Error::Format(_))));
+        let threshold = |low: &str, high: &str| {
+            format!(
+                r#"{{"type":"noise_threshold",{NOISE},"threshold":0.0,"high_chance":0.5,"default_state":"minecraft:stone","low_states":{low},"high_states":{high}}}"#
+            )
+        };
+        let one = r#"["minecraft:dirt"]"#;
+        assert!(parse(&b, &d, &threshold(one, one)).is_ok());
+        assert!(matches!(parse(&b, &d, &threshold("[]", one)), Err(Error::Format(_))));
+        assert!(matches!(parse(&b, &d, &threshold(one, "[]")), Err(Error::Format(_))));
+    }
+
+    #[test]
+    fn named_providers_that_refer_to_each_other_are_refused() {
+        let Some(b) = blocks() else { return };
+        let mut d = DecorData::default();
+        d.insert("block_state_provider/minecraft:a", r#""minecraft:b""#.to_owned());
+        d.insert("block_state_provider/minecraft:b", r#""minecraft:a""#.to_owned());
+        d.insert("block_state_provider/minecraft:me", r#""minecraft:me""#.to_owned());
+        d.insert("block_state_provider/minecraft:ok", r#"{"type":"simple","state":"minecraft:stone"}"#.to_owned());
+        d.insert("block_state_provider/minecraft:via", r#""minecraft:ok""#.to_owned());
+        for name in ["minecraft:a", "minecraft:b", "minecraft:me"] {
+            let e = parse(&b, &d, &format!("\"{name}\"")).unwrap_err();
+            assert!(e.to_string().contains("circular"), "{name}: {e}");
+        }
+        // A chain that ends is not a cycle, and the same name twice in one provider is not either.
+        assert!(matches!(parse(&b, &d, r#""minecraft:via""#), Ok(Provider::Simple(_))));
+        let twice = r#"{"type":"rule_based","fallback":"minecraft:ok","rules":[{"if_true":{"type":"true"},"then":"minecraft:ok"}]}"#;
+        assert!(parse(&b, &d, twice).is_ok());
+    }
 }

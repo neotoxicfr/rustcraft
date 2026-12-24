@@ -5,7 +5,7 @@
 use crate::Error;
 use crate::decor::Ctx;
 use crate::decor_blocks::{BlockId, Blocks, Dir, State};
-use crate::decor_pred::{Blockset, IntP, ParseCtx, Pred, Provider, get_i32, opt_bool};
+use crate::decor_pred::{Blockset, IntP, ParseCtx, Pred, Provider, i32_in, opt_bool};
 use crate::decor_region::add;
 use crate::decor_rng::DecoRng;
 use crate::feature::Pillar;
@@ -90,8 +90,8 @@ pub fn parse_delta(j: &Json, c: &mut ParseCtx) -> Result<Delta, Error> {
     Ok(Delta {
         contents: b.parse_state(need(j, "contents")?)?,
         rim: b.parse_state(need(j, "rim")?)?,
-        size: IntP::parse(need(j, "size")?)?,
-        rim_size: IntP::parse(need(j, "rim_size")?)?,
+        size: IntP::field(j, "size", 0, 16)?,
+        rim_size: IntP::field(j, "rim_size", 0, 16)?,
         cannot_replace,
     })
 }
@@ -107,7 +107,7 @@ pub fn parse_fungus(j: &Json, c: &mut ParseCtx) -> Result<HugeFungus, Error> {
         hat_vines: b.block(hat) == id("nether_wart_block")?,
         decor: b.parse_state(need(j, "decor_state")?)?,
         replaceable: Pred::parse(need(j, "replaceable_blocks")?, c)?,
-        planted: opt_bool(j, "planted", false),
+        planted: opt_bool(j, "planted", false)?,
         vines_head: id("weeping_vines")?,
         vines_plant: b.default_state(id("weeping_vines_plant")?),
     })
@@ -117,8 +117,8 @@ pub fn parse_patchy(j: &Json, c: &mut ParseCtx) -> Result<PatchySquare, Error> {
     Ok(PatchySquare {
         block: Provider::parse(need(j, "block")?, c)?,
         project_through: Pred::parse(need(j, "project_through")?, c)?,
-        size: IntP::parse(need(j, "size")?)?,
-        max_projection: get_i32(j, "max_projection_height")?,
+        size: IntP::field(j, "size", 1, 16)?,
+        max_projection: i32_in(j, "max_projection_height", 0, i32::MAX)?,
     })
 }
 
@@ -127,9 +127,9 @@ pub fn parse_spread(j: &Json, c: &mut ParseCtx) -> Result<NeighborSpread, Error>
         block: Provider::parse(need(j, "block")?, c)?,
         accepted: Blockset::parse(need(j, "accepted_neighbors")?, c.b)?,
         can_replace: Pred::parse(need(j, "can_replace")?, c)?,
-        attempts: IntP::parse(need(j, "attempts")?)?,
-        xz: IntP::parse(need(j, "xz_offset")?)?,
-        y: IntP::parse(need(j, "y_offset")?)?,
+        attempts: IntP::field(j, "attempts", 1, 3000)?,
+        xz: IntP::field(j, "xz_offset", -16, 16)?,
+        y: IntP::field(j, "y_offset", -16, 16)?,
     })
 }
 
@@ -138,7 +138,7 @@ pub fn parse_blobs(j: &Json, c: &mut ParseCtx) -> Result<ReplaceBlobs, Error> {
     Ok(ReplaceBlobs {
         target: block_of(b, need(j, "target")?)?,
         state: b.parse_state(need(j, "state")?)?,
-        radius: IntP::parse(need(j, "radius")?)?,
+        radius: IntP::field(j, "radius", 0, 12)?,
     })
 }
 
@@ -148,10 +148,10 @@ pub fn parse_columns(j: &Json, c: &mut ParseCtx) -> Result<SteppedColumns, Error
         continue_through: Pred::parse(need(j, "continue_through")?, c)?,
         can_replace: Pred::parse(need(j, "can_replace")?, c)?,
         cannot_place_on: Blockset::parse(need(j, "cannot_place_on")?, c.b)?,
-        cluster_reach: IntP::parse(need(j, "cluster_reach")?)?,
-        column_count: IntP::parse(need(j, "column_count")?)?,
-        column_reach: IntP::parse(need(j, "column_reach")?)?,
-        height: IntP::parse(need(j, "height")?)?,
+        cluster_reach: IntP::field(j, "cluster_reach", 0, 13)?,
+        column_count: IntP::field(j, "column_count", 1, 150)?,
+        column_reach: IntP::field(j, "column_reach", 0, 3)?,
+        height: IntP::field(j, "height", 1, 10)?,
     })
 }
 
@@ -630,4 +630,43 @@ pub fn block_pile(cx: &mut Ctx, pr: &Provider, rng: &mut DecoRng, o: [i32; 3]) -
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::decor_blocks::{Blocks, Dir};
+    use crate::decor_data::DecorData;
+    use crate::decor_pred::ParseCtx;
+    use crate::feature::{Feature, Registry};
+
+    /// A pillar only goes up or down, and says which: a horizontal one never meets the height
+    /// limit that ends its loop (it used to load, then loop forever). Game data absent: skipped.
+    #[test]
+    fn pillar_direction_must_be_vertical() {
+        let Some(jar) = rc_testdata::need(
+            rc_data::locate("26.3").ok().map(|i| i.client_jar).filter(|p| p.is_file()),
+            "jar client 26.3",
+        ) else {
+            return;
+        };
+        let Some(v) = rc_testdata::version_data() else { return };
+        let data = DecorData::from_jar(&jar).expect("decoration data");
+        let b = Blocks::new(&v, &data).expect("blocks");
+        let biome_index = Default::default();
+        let mut c = ParseCtx { b: &b, data: &data, biome_index: &biome_index, providers: Default::default(), resolving: Vec::new() };
+        let mut reg = Registry::default();
+        let pillar = |direction: &str| {
+            let text =
+                format!(r#"{{"type": "minecraft:single_block_pillar", "block": {{"id": "minecraft:basalt"}}{direction}}}"#);
+            crate::json::parse(&text).expect("json")
+        };
+        for (direction, expected) in [(r#", "direction": "up""#, Dir::Up), (r#", "direction": "down""#, Dir::Down)] {
+            let id = reg.feature_ref(&pillar(direction), &mut c).expect(direction);
+            let Feature::Pillar(p) = &reg.features[id.0 as usize] else { panic!("not a pillar") };
+            assert_eq!(p.dir, expected);
+        }
+        for direction in [r#", "direction": "east""#, r#", "direction": "north""#, ""] {
+            assert!(reg.feature_ref(&pillar(direction), &mut c).is_err(), "{direction:?}");
+        }
+    }
 }

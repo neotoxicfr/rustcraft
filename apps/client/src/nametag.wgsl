@@ -33,7 +33,13 @@ struct Out {
     // 0 = flat fill, otherwise glyph page + 1.
     @location(2) @interpolate(flat) mode: u32,
     @location(3) fogd: vec2<f32>,
+    // 1 = "see-through" mode: neither light nor fog.
+    @location(4) @interpolate(flat) see: u32,
 };
+
+// Bit of the light: "see-through" mode; bit of the mode: glyph that this mode does not blend.
+const SEE_THROUGH: u32 = 0x80000000u;
+const GREY_PAGE: u32 = 0x10000u;
 
 // One instance per glyph: corners (top-left, bottom-left, bottom-right, top-right) in font
 // pixels, placed facing the camera at 0.025 block per pixel (y downwards).
@@ -110,12 +116,16 @@ fn place(
     let right = k >= 2u;
     let x = select(rect.x, rect.y, right) + select(0.0, skew, bottom);
     let y = select(rect.z, rect.w, bottom);
-    let pos = anchor + axes.right.xyz * (0.025 * x) - axes.up.xyz * (0.025 * y);
+    // What is behind the text is a hundredth of a pixel further: improved transparency tells the two apart.
+    let behind = select(0.0, 0.00025, mode == 0u);
+    let pos = anchor + axes.right.xyz * (0.025 * x) - axes.up.xyz * (0.025 * y) - cross(axes.right.xyz, axes.up.xyz) * behind;
     var o: Out;
     o.pos = cam.view_proj * vec4<f32>(pos, 1.0);
     o.uv = vec2<f32>(select(uvr.x, uvr.z, right), select(uvr.y, uvr.w, bottom));
+    o.see = select(0u, 1u, (light & SEE_THROUGH) != 0u);
     let luv = clamp(vec2<f32>(f32(light & 0xffu), f32((light >> 8u) & 0xffu)) / 256.0 + 1.0 / 32.0, vec2<f32>(1.0 / 32.0), vec2<f32>(31.0 / 32.0));
-    o.color = vec4<f32>(color.rgb * textureSampleLevel(lightmap, lightmap_sampler, luv, 0.0).rgb, color.a);
+    let lit = color.rgb * textureSampleLevel(lightmap, lightmap_sampler, luv, 0.0).rgb;
+    o.color = vec4<f32>(select(lit, color.rgb, o.see == 1u), color.a);
     o.mode = mode;
     let d = pos - cam.eye.xyz;
     o.fogd = vec2<f32>(length(d), max(length(d.xz), abs(d.y)));
@@ -132,10 +142,13 @@ fn linear_fog(d: f32, s: f32, e: f32) -> f32 {
 fn fs(i: Out) -> @location(0) vec4<f32> {
     var c = i.color;
     if i.mode != 0u {
-        c = textureSampleLevel(glyphs, nearest, i.uv, i.mode - 1u, 0.0) * c;
+        c = textureSampleLevel(glyphs, nearest, i.uv, (i.mode & (GREY_PAGE - 1u)) - 1u, 0.0) * c;
     }
     if c.a < 0.1 {
         discard;
+    }
+    if i.see == 1u {
+        return vec4<f32>(c.rgb, select(c.a, 1.0, (i.mode & GREY_PAGE) != 0u));
     }
     let v = max(linear_fog(i.fogd.x, cam.fog.x, cam.fog.y), linear_fog(i.fogd.y, cam.fog.z, cam.fog.w));
     return vec4<f32>(mix(c.rgb, cam.fog_color.rgb, v * cam.fog_color.a), c.a);

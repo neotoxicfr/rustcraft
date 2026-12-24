@@ -22,12 +22,14 @@ pub enum AGoal {
     BreathAir,
     FindLiquid,
     Treasure { stuck: bool },
-    SwimWithPlayer { on: bool },
+    /// `player`: entity id of the swimmer accompanied, whoever the dolphin's own target is.
+    SwimWithPlayer { player: Option<i32> },
     Jump { interval: i32, breached: bool },
     MoveToItem { cooldown: i32 },
     PlayWithItems,
-    /// The objective of following a player's mount (nautilus ridden by the player; no flag).
-    FollowRidden { following: bool, recalc: i32, toward: bool },
+    /// The objective of following a vehicle a player steers (boat, raft, nautilus; no flag):
+    /// `player`, the entity id of the followed player.
+    FollowRidden { player: Option<i32>, recalc: i32, toward: bool },
 }
 
 impl AGoal {

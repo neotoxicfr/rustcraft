@@ -16,6 +16,7 @@ mod world_tests;
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
+use super::allies::Party;
 use super::goals::{Goal, TBase, Who};
 use super::mob::{Ent, Mob};
 use super::species::{Category, Info, Kind, info as base_info};
@@ -82,8 +83,9 @@ pub fn handles(k: Kind) -> bool {
 
 /// The game's "enemy" interface: monsters, slime, magma cube, phantom (not the sulfur cube).
 pub fn is_enemy(k: Kind) -> bool {
-    // F09: the zombie nautilus (monster category) is not an "enemy".
-    k.is_monster() && k != Kind::SulfurCube && !super::sealife::handles(k)
+    // The zombie nautilus, the zombie horse and the camel husk (monster category) are not
+    // "enemies".
+    k.is_monster() && k != Kind::SulfurCube && !super::sealife::handles(k) && !super::mounts::handles(k)
 }
 
 // ---------- Own state ----------
@@ -196,8 +198,9 @@ pub enum GolemGoal {
     VillageStroll { wanted: [f64; 3] },
     /// Iron: hold out a poppy to a villager or a copper golem (400 ticks).
     OfferFlower { entity: Option<Ent>, tick: i32 },
-    /// Iron: defend the village against a player with a bad reputation.
-    DefendVillage { base: TBase, potential: Option<Ent> },
+    /// Iron: defend the village against a player with a bad reputation (`potential`: that
+    /// player's entity id, the host or a guest).
+    DefendVillage { base: TBase, potential: Option<i32> },
     /// Snow: ranged attack (speed 1.25, interval 20, radius 10).
     Ranged { target: Option<Ent>, attack_time: i32, see_time: i32 },
 }
@@ -431,9 +434,13 @@ impl Server {
     }
 
     /// Cube pushed by an iron golem: contact damage to the golem if the
-    /// cube can hurt (melee range, direct sight).
+    /// cube can hurt (melee range, direct sight). A common team without friendly fire spares the
+    /// golem; with it (a team's default) being allies changes nothing.
     pub(crate) fn cube_pushed_by_golem(&mut self, cube: &mut Mob, golem: &mut Mob) {
         if golem.kind != Kind::IronGolem || !cube.kind.is_cube() || !cube.can_deal_damage() || !cube.alive() {
+            return;
+        }
+        if !self.teams_allow_damage(Party::Mob(cube), Party::Mob(golem)) {
             return;
         }
         let r = f64::from(2.04f32).sqrt() - f64::from(0.6f32);

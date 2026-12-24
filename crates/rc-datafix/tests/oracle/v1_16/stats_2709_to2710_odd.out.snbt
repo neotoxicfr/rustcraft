@@ -1,0 +1,8 @@
+{
+    DataVersion: 2709,
+    stats: {
+        "minecraft:custom": {"minecraft:play_time": 9, "Play One": 1},
+        "minecraft:mined": {"minecraft:play_one_minute": 1}
+    },
+    "minecraft:custom": {play_one_minute: 1}
+}

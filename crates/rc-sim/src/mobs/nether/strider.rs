@@ -319,10 +319,9 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> bool {
     if !consumed {
         return equip_saddle(s, m, slot);
     }
-    if food {
+    if food && !m.x.silent {
         let p = 1.0 + (m.rng.next_float() - m.rng.next_float()) * 0.2;
-        let at = m.pos();
-        s.world_sound("minecraft:entity.strider.eat", 6, at, 1.0, p);
+        s.mob_sound(m, "minecraft:entity.strider.eat", 1.0, p);
     }
     true
 }
@@ -342,18 +341,12 @@ pub fn pig_interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> boo
 fn animal_interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str, food: bool) -> bool {
     if food {
         if m.age == 0 && m.in_love <= 0 {
-            if s.game_mode != 1 {
-                s.consume_held(slot);
-            }
-            m.in_love = 600;
-            m.love_cause = true;
-            s.mob_event(m, 18);
+            s.feed_from(slot);
+            s.fall_in_love(m);
             return true;
         }
         if m.is_baby() && !m.mount.age_locked {
-            if s.game_mode != 1 {
-                s.consume_held(slot);
-            }
+            s.feed_from(slot);
             let secs = super::super::mounts::feeding_secs(-m.age);
             super::super::mounts::age_up(m, secs, true);
             return true;
@@ -541,6 +534,7 @@ impl Server {
         if !ok {
             self.award_stat("minecraft:used", &id, 1);
         } else {
+            self.mobs.interaction_swing = crate::mobs::brains::InteractSwing::ServerOnly;
             let before = self.slots[slot].clone();
             self.hurt_item(slot, wear);
             if self.slots[slot].is_none()

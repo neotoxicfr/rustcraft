@@ -93,7 +93,8 @@ impl Notice {
         let by = check_y + cb.h + 8;
         let (keyboard, focus) = (self.panel.keyboard, self.panel.focus);
         self.panel = Panel::new(vec![
-            Widget::new(MESSAGE, Kind::TextArea(Box::new(area)), (w - area_w) / 2, top + 9 + 8 + 12, area_w, area_h, Vec::new()),
+            Widget::new(MESSAGE, Kind::TextArea(Box::new(area)), (w - area_w) / 2, top + 9 + 8 + 12, area_w, area_h, Vec::new())
+                .named(message),
             cb,
             Widget::button(ACCEPT, w / 2 - 154, by, 150, &yes),
             Widget::button(REFUSE, w / 2 + 4, by, 150, &no),
@@ -117,15 +118,29 @@ impl Notice {
         (self.kind == NoticeKind::Multiplayer).then_some((false, false))
     }
 
+    fn title_key(&self) -> &'static str {
+        match self.kind {
+            NoticeKind::Multiplayer => "multiplayerWarning.header",
+            NoticeKind::Conduct(_) => "multiplayer.codeOfConduct.title",
+        }
+    }
+
+    /// Title and message on two lines, then the components.
+    pub(crate) fn narrate(&self, out: &mut crate::narrator::Reader<'_>) {
+        let message = match &self.kind {
+            NoticeKind::Multiplayer => tr(out.lang, "multiplayerWarning.message", &[]),
+            NoticeKind::Conduct(text) => text.clone(),
+        };
+        out.title(&[&format!("{}\n{message}", tr(out.lang, self.title_key(), &[]))]);
+        self.panel.narrate(out, true);
+    }
+
     pub fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, o: &Options, mouse: Option<(f32, f32)>, time: f64) {
         self.layout(gui);
         gui.next_layer();
         widgets::menu_background(gui, o.i("menuBackgroundBlurriness"), false);
         gui.next_layer();
-        let key = match self.kind {
-            NoticeKind::Multiplayer => "multiplayerWarning.header",
-            NoticeKind::Conduct(_) => "multiplayer.codeOfConduct.title",
-        };
+        let key = self.title_key();
         let keep = gui.keeps_translated_texts();
         let title = self.title.get(gui, keep, |gui| chars(&format!("§l{}", tr(&gui.lang, key, &[]))));
         widgets::centered(gui, q, title, gui.width as i32 / 2, self.title_y, 0xffff_ffff);
@@ -140,6 +155,10 @@ const SOUNDS: u32 = 2;
 const ACCESSIBILITY: u32 = 3;
 const LANGUAGE: u32 = 4;
 const CONTINUE: u32 = 5;
+const TEXT: u32 = 6;
+
+/// Width of the framed text (margin of 4 inside).
+const TEXT_WIDTH: i32 = 374;
 
 /// Request of the welcome screen.
 #[derive(Debug, Clone, PartialEq)]
@@ -147,7 +166,12 @@ pub enum OnboardOut {
     /// Options screen to open on top (the welcome screen stays underneath); the end of the exit fade
     /// is seen at draw time (`finished`).
     Menu(Vec<crate::menus::Id>),
+    /// Narrator option changed by its button.
+    Narrator,
 }
+
+/// Images shown before the welcome text is said, like the game.
+const FRAMES_BEFORE_VOICE: u32 = 40;
 
 pub struct Onboarding {
     pub panel: Panel,
@@ -159,6 +183,10 @@ pub struct Onboarding {
     text_y: i32,
     fade_in: Option<Instant>,
     fade_out: Option<Instant>,
+    /// The narrator has a voice: its button is active and gets the focus.
+    voice: bool,
+    /// Images shown since it has one, up to the welcome text (said once).
+    frames: u32,
 }
 
 impl Default for Onboarding {
@@ -171,6 +199,8 @@ impl Default for Onboarding {
             text_y: 0,
             fade_in: None,
             fade_out: None,
+            voice: false,
+            frames: 0,
         }
     }
 }
@@ -187,7 +217,8 @@ impl Onboarding {
         self.built_for = Some(gui.text_context());
         let (w, h) = size;
         let t = |k: &str| tr(&gui.lang, k, &[]);
-        self.lines = rc_text::wrap(gui, &chars(&t("accessibility.onboarding.screen.title")), 374.0);
+        let text = t("accessibility.onboarding.screen.title");
+        self.lines = rc_text::wrap(gui, &chars(&text), (TEXT_WIDTH - 8) as f32);
         let text_h = 9 * self.lines.len() as i32 + 8;
         let content_h = 4 + 8 + text_h + 8 + 4 + 4 + 2 * 28;
         let top = (90 + 30).min(h - 33 - content_h);
@@ -208,8 +239,11 @@ impl Onboarding {
             )),
         );
         narrator.active = false;
-        let keyboard = self.panel.keyboard;
+        let (keyboard, focus) = (self.panel.keyboard, self.panel.focus);
+        let frame = Kind::Area { sound: false, outline: false, extra: 0 };
         self.panel = Panel::new(vec![
+            // The text takes the focus, first.
+            Widget::new(TEXT, frame, (w - TEXT_WIDTH) / 2, self.text_y - 4, TEXT_WIDTH, text_h, Vec::new()).named(text),
             narrator,
             // Text and icon buttons of the game; tooltips of the language and accessibility.
             Widget::new(SOUNDS, Kind::IconText("icon/music_notes", 16, 16), x1, gy, 150, 20, chars(&t("options.sounds"))),
@@ -228,15 +262,50 @@ impl Onboarding {
             Widget::button(CONTINUE, w / 2 - 75, h - 26, 150, &t("gui.continue")),
         ]);
         self.panel.keyboard = keyboard;
+        self.panel.focus = focus;
     }
 
-    pub fn handle(&mut self, events: &[Event], escape: bool) -> Option<OnboardOut> {
+    /// State of the narrator at each image: value on its button, active and given the focus when it
+    /// has a voice.
+    pub(crate) fn set_narrator(&mut self, gui: &Gui, o: &Options, voice: bool) {
+        self.layout(gui);
+        if voice && !self.voice && self.panel.focus.is_none() {
+            self.panel.focus_widget(NARRATOR);
+        }
+        self.voice = voice;
+        if let Some(w) = self.panel.get_mut(NARRATOR) {
+            w.active = voice;
+            w.msg = chars(&crate::menus::narrator_label(&gui.lang, o, voice));
+            let mut next = o.clone();
+            crate::narrator::Status::step(&mut next, 1);
+            w.say(|s| s.next = Some(crate::menus::narrator_label(&gui.lang, &next, voice)));
+        }
+    }
+
+    /// Whether to say the welcome text now: once, after some images, when the window is the active
+    /// one and there is a voice, whatever the option.
+    pub(crate) fn speaks(&mut self, window_active: bool) -> bool {
+        if !self.voice || self.frames > FRAMES_BEFORE_VOICE {
+            return false;
+        }
+        let ready = self.frames == FRAMES_BEFORE_VOICE;
+        if !ready || window_active {
+            self.frames += 1;
+        }
+        ready && window_active
+    }
+
+    pub fn handle(&mut self, o: &mut Options, events: &[Event], escape: bool) -> Option<OnboardOut> {
         use crate::menus::Id;
         if self.fade_out.is_some() {
             return None;
         }
         for e in events {
             match e {
+                Event::Cycle(NARRATOR, dir) => {
+                    crate::narrator::Status::step(o, *dir);
+                    return Some(OnboardOut::Narrator);
+                }
                 Event::Press(SOUNDS) => return Some(OnboardOut::Menu(vec![Id::Options, Id::Sounds])),
                 Event::Press(ACCESSIBILITY) => return Some(OnboardOut::Menu(vec![Id::Options, Id::Accessibility])),
                 Event::Press(LANGUAGE) => return Some(OnboardOut::Menu(vec![Id::Options, Id::Language])),
@@ -285,6 +354,15 @@ impl Onboarding {
         let w = gui.width as i32;
         let a = ((alpha * 255.0) as u32) << 24;
         if a != 0 {
+            let focused = self.panel.focus.and_then(|i| self.panel.widgets.get(i)).is_some_and(|w| w.id == TEXT);
+            let (x, y, h) = ((w - TEXT_WIDTH) / 2, self.text_y - 4, 9 * self.lines.len() as i32 + 8);
+            let (x0, y0, x1, y1) = (x as f32, y as f32, (x + TEXT_WIDTH) as f32, (y + h) as f32);
+            let border = a | if focused { 0xff_ffff } else { 0xa0_a0a0 };
+            gui.fill(x0 + 1.0, y0 + 1.0, x1 - 1.0, y1 - 1.0, a);
+            gui.fill(x0, y0, x1, y0 + 1.0, border);
+            gui.fill(x0, y1 - 1.0, x1, y1, border);
+            gui.fill(x0, y0 + 1.0, x0 + 1.0, y1 - 1.0, border);
+            gui.fill(x1 - 1.0, y0 + 1.0, x1, y1 - 1.0, border);
             for (k, l) in self.lines.iter().enumerate() {
                 widgets::centered(gui, q, l, w / 2, self.text_y + 9 * k as i32, a | 0xff_ffff);
             }
@@ -381,24 +459,21 @@ impl crate::App {
     /// with the box ticked, otherwise erased), then acceptance or disconnection.
     pub(crate) fn conduct_answer(&mut self, text: &str, accepted: bool, remember: bool) {
         if let Some((name, ip)) = self.menus.world.server.clone() {
-            let dir = crate::servers::game_dir();
-            let mut list = crate::servers::ServerList::load(&dir);
-            if let Some(e) =
-                list.visible.iter_mut().chain(list.hidden.iter_mut()).find(|e| e.name == name && e.ip == ip)
-            {
+            let written = crate::servers::ServerList::edit(&crate::servers::game_dir(), |list| {
+                let mut entries = list.visible.iter_mut().chain(list.hidden.iter_mut());
+                let Some(e) = entries.find(|e| e.name == name && e.ip == ip) else { return false };
                 e.accepted_code_of_conduct =
                     if accepted && remember { crate::servers::java_string_hash(text) } else { 0 };
                 eprintln!("code of conduct: accepted {accepted}, remembered {}", e.accepted_code_of_conduct != 0);
-                if let Err(e) = list.save(&dir) {
-                    eprintln!("servers.dat: {e}");
-                }
+                true
+            });
+            if let Err(e) = written {
+                eprintln!("servers.dat: {e}");
             }
         }
         if accepted {
             let _ = self.session.link.send_accept_code_of_conduct();
-            if self.front.in_world && !self.front.is_open() && !self.menus.is_open() {
-                self.grab(true);
-            }
+            self.mouse_to_game();
         } else {
             self.front.kicked = Some(rc_text::Component::translate("multiplayer.disconnect.code_of_conduct", vec![]));
             self.session_end("code of conduct refused");

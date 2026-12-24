@@ -165,8 +165,9 @@ pub fn opts() -> Opts {
     })
 }
 
-/// Default I/O mode (micro-bench `examples/jar.rs`, see `docs/perf.md`).
-const DEFAULT_IO: Io = Io::Mmap;
+/// Default I/O mode (micro-bench `examples/jar.rs`, see `docs/perf.md`): mapped on Windows, where
+/// [`open_for_map`] keeps writers off during the read; read in one block elsewhere, where nothing does.
+const DEFAULT_IO: Io = if cfg!(windows) { Io::Mmap } else { Io::Read };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Key {
@@ -217,11 +218,29 @@ impl AsRef<[u8]> for Mapped {
     }
 }
 
+/// Opens the jar to be mapped. On Windows no other handle may write to it while this one is open
+/// (readers, and replacement by renaming, stay allowed) and a mapped file cannot be truncated, so
+/// the mapped bytes stay those of the opening; the opening fails while a writer holds the jar.
+fn open_for_map(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        const FILE_SHARE_DELETE: u32 = 4;
+        o.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
+    }
+    o.open(path)
+}
+
 #[allow(unsafe_code)]
 fn map(f: &std::fs::File) -> std::io::Result<memmap2::Mmap> {
-    // SAFETY: the jar of an installed version is never rewritten in place (the launcher writes a
-    // new file then renames it); a modification during the read would return
-    // inconsistent bytes, which the CRC check of each entry reports as an unreadable entry.
+    // SAFETY: on Windows `f` comes from `open_for_map` and stays open for the whole read: no other
+    // handle can write to the jar and a mapped file cannot be truncated, so the bytes do not change
+    // under the read. Elsewhere nothing keeps a writer off and the mapping is used only when chosen
+    // explicitly (`RUSTCRAFT_OPT_JARIO=mmap`, see `DEFAULT_IO`): a jar rewritten in place during the
+    // read would give inconsistent bytes, or a fault if it were truncated.
     unsafe { memmap2::Mmap::map(f) }
 }
 
@@ -240,7 +259,10 @@ pub fn build(path: &Path, o: Opts) -> Result<JarIndex, JarError> {
             Ok(parallel(z, o))
         }
         Io::Mmap => {
-            let f = std::fs::File::open(path).map_err(JarError::Io)?;
+            // Refused while another handle writes to the jar: read in one block instead (that
+            // path reports a missing or unreadable file itself).
+            // `f` stays open until the end of the arm, after the read.
+            let Ok(f) = open_for_map(path) else { return build(path, Opts { io: Io::Read, ..o }) };
             let m = Mapped(Arc::new(map(&f).map_err(JarError::Io)?));
             let z = zip::ZipArchive::new(std::io::Cursor::new(m)).map_err(zip_err)?;
             Ok(parallel(z, o))
@@ -394,6 +416,53 @@ mod tests {
             "fingerprint {d} ({}) instead of {EXPECTED:?}: record it in jar.rs if the jar changed",
             first.files.len()
         );
+    }
+
+    /// Removes the folder at the end of the test, even if it fails (`rc_testdata::scratch`
+    /// depends on this crate).
+    struct Gone(PathBuf);
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A two-entry jar in a fresh folder.
+    fn small_jar(tag: &str) -> (Gone, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("rc-jar-{tag}-{}", std::process::id()));
+        let gone = Gone(dir.clone());
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("small.jar");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&p).unwrap());
+        for (name, text) in [("data/a.json", "{}"), ("assets/b.png", "x")] {
+            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut z, text.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+        (gone, p)
+    }
+
+    /// While the jar is open for mapping no other handle may write to it, so the mapped bytes
+    /// cannot change under the read; readers stay allowed.
+    #[cfg(windows)]
+    #[test]
+    fn mapped_jar_keeps_writers_off() {
+        let (_gone, p) = small_jar("writers");
+        let f = open_for_map(&p).unwrap();
+        assert!(std::fs::File::open(&p).is_ok(), "a reader is refused");
+        assert!(std::fs::OpenOptions::new().write(true).open(&p).is_err(), "a writer is let in while mapped");
+        drop(f);
+        assert!(std::fs::OpenOptions::new().write(true).open(&p).is_ok(), "the jar stays locked");
+    }
+
+    /// A jar someone holds open for writing is still read (in one block), with the same index.
+    #[test]
+    fn jar_open_for_writing_is_still_indexed() {
+        let (_gone, p) = small_jar("held");
+        let want = build(&p, Opts { io: Io::File, filter: true, threads: 1 }).unwrap();
+        assert_eq!(want.files.keys().collect::<Vec<_>>(), ["data/a.json"]);
+        let _writer = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+        assert_eq!(build(&p, Opts { io: Io::Mmap, filter: true, threads: 2 }).unwrap(), want);
     }
 
     #[test]

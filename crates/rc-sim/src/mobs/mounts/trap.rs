@@ -5,13 +5,15 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
+use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::AddEntity;
 
 use super::super::jrand::JRand;
-use super::super::mob::{Ent, Mob};
+use super::super::mob::Mob;
 use super::super::spawn::{Group, Reason};
 use super::super::species::Kind;
 use super::handles;
+use crate::commands::ents::E;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -23,17 +25,30 @@ pub struct Bolt {
     pub uuid: u128,
     life: i32,
     flashes: i32,
-    rng: JRand,
+    pub(crate) rng: JRand,
     pub(crate) pos: [f64; 3],
+    /// Yaw, pitch and kept fields (tags, name…): from the compound of `/summon` or a command.
+    pub(crate) rot: [f32; 2],
+    pub(crate) kept: crate::common_fields::Kept,
     visual: bool,
-    /// Thrown by the player (channeling): `channeled_lightning` progress on every strike.
-    cause: bool,
-    /// Cells set on fire and entities struck.
+    /// Entity id of the player who called it (channeling): `channeled_lightning` progress on every
+    /// strike.
+    pub(crate) cause: Option<i32>,
+    /// Cells set on fire, and living entities struck by entity id (players and mobs share them).
     fires: i32,
-    hit: Vec<Ent>,
+    hit: Vec<i32>,
     /// Rank in the entity walk (`walk::next_rank`); spent (removed after the walk).
     pub(crate) rank: u64,
-    removed: bool,
+    pub(crate) removed: bool,
+    /// Clients holding it.
+    pub(crate) observers: crate::mobs::track::Observers,
+}
+
+impl Bolt {
+    /// The bolt has not ended: commands still name it.
+    pub(crate) fn lives(&self) -> bool {
+        !self.removed
+    }
 }
 
 /// Registry name of the lightning bolt entity.
@@ -41,8 +56,8 @@ pub(crate) const LIGHTNING_BOLT: &str = "minecraft:lightning_bolt";
 
 /// An entity compound of a lightning bolt. The game never saves one, so a compound read from an
 /// entity file (written by an older Rustcraft) is left out instead of being announced again.
-pub(crate) fn is_lightning_bolt(entity: &rc_proto::nbt::Nbt) -> bool {
-    entity.get("id").and_then(rc_proto::nbt::Nbt::as_str) == Some(LIGHTNING_BOLT)
+pub(crate) fn is_lightning_bolt(entity: &Nbt) -> bool {
+    entity.get("id").and_then(Nbt::as_str) == Some(LIGHTNING_BOLT)
 }
 
 impl Server {
@@ -77,13 +92,16 @@ impl Server {
             && !self.bname([p[0], p[1] - 1, p[2]]).ends_with("lightning_rod");
         if trap {
             let mut h = self.new_mob(Kind::SkeletonHorse, p.map(f64::from), 0.0);
+            // Placed without a yaw, like the riders and mounts below: it keeps the small one it was
+            // built with.
+            h.yaw = h.head_yaw;
             h.mount.trap = true;
             Self::add_trap_goal(&mut h);
             h.age = 0;
             self.add_mob(h);
         }
         let at = [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
-        self.add_bolt(at, trap, false);
+        self.add_bolt(at, trap, None, None);
     }
 
     /// Closest lightning rod (128 blocks, top of its
@@ -148,57 +166,93 @@ impl Server {
         best.map(|b| b.1)
     }
 
-    /// The lightning bolt `id` while it lives (commands name it, place it and read its UUID).
+    /// The lightning bolt `id` while it lives.
+    #[cfg(test)]
     pub(crate) fn live_bolt(&self, id: i32) -> Option<&Bolt> {
-        self.mobs.mounts.bolts.iter().find(|b| b.id == id && !b.removed)
+        self.mobs.mounts.bolts.iter().find(|b| b.id == id && b.lives())
     }
 
     /// Visual lightning (skeleton horse trap).
     pub(crate) fn spawn_bolt(&mut self, pos: [f64; 3]) {
-        self.add_bolt(pos, true, false);
+        self.add_bolt(pos, true, None, None);
     }
 
-    /// Real lightning (channeling: `cause` = thrown by the player; `/summon`: no cause). Returns
-    /// its entity identifier.
+    /// Real lightning (`cause` = called by the installed player).
+    /// Returns its entity identifier.
+    #[cfg(test)]
     pub(crate) fn spawn_lightning(&mut self, pos: [f64; 3], cause: bool) -> i32 {
-        self.add_bolt(pos, false, cause)
+        self.spawn_lightning_by(pos, cause.then_some(self.player_id))
+    }
+
+    /// Real lightning called by the player of entity `cause` (Channeling).
+    pub(crate) fn spawn_lightning_by(&mut self, pos: [f64; 3], cause: Option<i32>) -> i32 {
+        self.add_bolt(pos, false, cause, None)
+    }
+
+    /// `/summon` of a lightning bolt: struck like a thunderstorm's (no one caused it), with what
+    /// every entity reads of its compound `n` (UUID, rotation, name, tags, silence…). It has no
+    /// field of its own there, and is never saved. Returns its entity identifier.
+    pub(crate) fn summon_lightning(&mut self, pos: [f64; 3], n: Option<&Nbt>) -> i32 {
+        self.add_bolt(pos, false, None, n)
     }
 
     /// Lightning entity sent to the client, ticked by `bolts_tick`, removed at end of life.
-    fn add_bolt(&mut self, pos: [f64; 3], visual: bool, cause: bool) -> i32 {
+    fn add_bolt(&mut self, pos: [f64; 3], visual: bool, cause: Option<i32>, n: Option<&Nbt>) -> i32 {
         self.next_entity += 1;
         let id = self.next_entity;
         let mut rng = JRand::from_time(i64::from(id));
         let _seed = rng.next_long();
         let flashes = rng.next_int_bound(3) + 1;
-        let uuid = (id as u128) << 64 | 0x4200_0000_0000_0000;
-        let add = AddEntity {
-            id,
-            uuid,
-            kind: self.entity_kind_id("minecraft:lightning_bolt"),
-            pos,
-            velocity: [0.0; 3],
-            pitch: 0.0,
-            yaw: 0.0,
-            head_yaw: 0.0,
-            data: 0,
-        };
-        let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
-        self.mobs.mounts.bolts.push(Bolt {
+        let drawn = (id as u128) << 64 | 0x4200_0000_0000_0000;
+        let uuid = n.and_then(|n| crate::nbtio::uuid(n.get("UUID"))).unwrap_or(drawn);
+        let rot = n.map(crate::nbtio::entity_rot).unwrap_or_default();
+        let kept = n.map(crate::common_fields::Kept::read).unwrap_or_default();
+        if let Some(n) = n {
+            self.load_portal_cooldown(id, n);
+        }
+        let mut b = Bolt {
             id,
             uuid,
             life: 2,
             flashes,
             rng,
             pos,
+            rot,
+            kept,
             visual,
             cause,
             fires: 0,
             hit: Vec::new(),
             rank: crate::walk::next_rank(),
             removed: false,
-        });
+            observers: Default::default(),
+        };
+        self.bolt_show(&mut b);
+        self.mobs.mounts.bolts.push(b);
         id
+    }
+
+    /// The clients that now see lightning bolt `b` are given it, those that no longer do lose it.
+    pub(crate) fn bolt_show(&self, b: &mut Bolt) {
+        let at = (!b.removed).then(|| self.shown_from(b.pos, 16));
+        let add = || AddEntity {
+            id: b.id,
+            uuid: b.uuid,
+            kind: self.entity_kind_id("minecraft:lightning_bolt"),
+            pos: b.pos,
+            velocity: [0.0; 3],
+            pitch: b.rot[1],
+            yaw: b.rot[0],
+            head_yaw: 0.0,
+            data: 0,
+        };
+        b.observers = self.update_shown(b.observers, b.id, at, |s| {
+            let _ = s.send(Event::Entity(EntityEvent::Add(Box::new(add()))));
+            let values = b.kept.announced_data(b.kept.shared_flags(0));
+            if !values.is_empty() {
+                let _ = s.send(Event::Entity(EntityEvent::Data { id: b.id, values }));
+            }
+        });
     }
 
     /// The lightning bolts as their own walk (tests).
@@ -257,14 +311,16 @@ impl Server {
         }
     }
 
-    /// Spent lightning bolts, after the entity walk.
+    /// Lightning bolts spent or killed, after the entity walk: their scores go with them.
     pub(crate) fn bolts_post(&mut self) {
-        if !self.mobs.mounts.bolts.iter().any(|b| b.removed) {
+        let gone: Vec<Bolt> = self.mobs.mounts.bolts.extract_if(.., |b| b.removed).collect();
+        if gone.is_empty() {
             return;
         }
-        let gone: Vec<i32> = self.mobs.mounts.bolts.iter().filter(|b| b.removed).map(|b| b.id).collect();
-        self.mobs.mounts.bolts.retain(|b| !b.removed);
-        let _ = self.send(Event::Entity(EntityEvent::Remove(gone)));
+        for b in &gone {
+            self.entity_scores_removed(b.uuid);
+        }
+        self.tell_gone(&gone.iter().map(|b| (b.id, b.observers)).collect::<Vec<_>>());
     }
 
     /// Fire on the lightning's cell then `extra` neighboring cells drawn (±1), if
@@ -292,24 +348,44 @@ impl Server {
         }
     }
 
-    /// Lightning disappearance: `lightning_strike` criterion of the player within 256 blocks, with
-    /// as witnesses the living entities of the ±15 box (height +6) that were not struck.
+    /// Lightning disappearance: `lightning_strike` criterion of each player of this world within
+    /// 256 blocks, with as witnesses the living entities of the ±15 box (height +6) that were not
+    /// struck.
     fn bolt_vanish_trigger(&mut self, b: &Bolt) {
         let area = rc_physics::Aabb {
             min: [b.pos[0] - 15.0, b.pos[1] - 15.0, b.pos[2] - 15.0],
             max: [b.pos[0] + 15.0, b.pos[1] + 21.0, b.pos[2] + 15.0],
         };
-        let mut viewers: Vec<Ent> = self
-            .mobs
-            .list
-            .iter()
-            .filter(|m| m.alive() && m.touches(&area) && !b.hit.contains(&Ent::Mob(m.id)))
-            .map(|m| Ent::Mob(m.id))
-            .collect();
-        if !self.life.vit.dead && self.player_aabb().intersects(&area) && !b.hit.contains(&Ent::Player) {
-            viewers.push(Ent::Player);
+        let mut viewers: Vec<i32> =
+            self.mobs.list.iter().filter(|m| m.alive() && m.touches(&area)).map(|m| m.id).collect();
+        if !self.life.vit.dead && self.player_aabb().intersects(&area) {
+            viewers.push(self.player_id);
         }
-        self.trig_lightning_strike(b.pos, b.fires, &b.hit, &viewers);
+        viewers.extend(self.lan_peers().iter().filter(|o| o.bbox.intersects(&area)).map(|o| o.id));
+        viewers.retain(|id| !b.hit.contains(id));
+        let told = |sv: &mut Server| {
+            let (hit, viewers) = (sv.living_named_by_ids(&b.hit), sv.living_named_by_ids(&viewers));
+            sv.trig_lightning_strike(b.pos, b.fires, &hit, &viewers);
+        };
+        told(self);
+        let others: Vec<i32> = self.lan_others_here().map(|c| c.player_id).collect();
+        for id in others {
+            self.on_player_by_id(id, told);
+        }
+    }
+
+    /// The living entities of these ids, as the criteria of the installed player name them.
+    fn living_named_by_ids(&self, ids: &[i32]) -> Vec<E> {
+        let named = |&id: &i32| {
+            if id == self.player_id {
+                E::Player
+            } else if self.other_player(id).is_some() {
+                E::OtherPlayer(id)
+            } else {
+                E::Mob(id)
+            }
+        };
+        ids.iter().map(named).collect()
     }
 
     /// Lightning rod struck: powered, neighbors notified, extinguished 8 ticks later,
@@ -438,14 +514,14 @@ impl Server {
         Some(self.data.blocks[id as usize].first_state + (s - first))
     }
 
-    /// Lightning strike on the entities of its box: mobs, the player, items, orbs, the
-    /// decorations that react (cushions, mannequins) and minecarts.
+    /// Lightning strike on the entities of its box: mobs, the players of this world, items, orbs,
+    /// the decorations that react (cushions, mannequins) and minecarts.
     fn bolt_strike_entities(&mut self, b: &mut Bolt) {
         let area = rc_physics::Aabb {
             min: [b.pos[0] - 3.0, b.pos[1] - 3.0, b.pos[2] - 3.0],
             max: [b.pos[0] + 3.0, b.pos[1] + 9.0, b.pos[2] + 3.0],
         };
-        let mut hit: Vec<Ent> = Vec::new();
+        let mut hit: Vec<i32> = Vec::new();
         let n = self.mobs.list.len();
         for i in 0..n {
             let inside = self.mobs.list.get(i).is_some_and(|m| m.alive() && m.touches(&area));
@@ -453,13 +529,20 @@ impl Server {
                 continue;
             }
             let Some(mut m) = self.mobs.list.take(i) else { continue };
-            hit.push(Ent::Mob(m.id));
+            hit.push(m.id);
             super::super::surface::thunder_hit(self, &mut m, b.uuid);
             self.mobs.list.put(i, m);
         }
         if !self.life.vit.dead && self.player_aabb().intersects(&area) {
-            hit.push(Ent::Player);
+            hit.push(self.player_id);
             self.player_thunder_hit();
+        }
+        // The other players of this world, each struck on its own side.
+        for o in self.lan_peers() {
+            if o.bbox.intersects(&area) {
+                hit.push(o.id);
+                self.as_player(o.who, Server::player_thunder_hit);
+            }
         }
         // Slots, not ids: a struck item may spill new ones, which only go after the last slot.
         let items: Vec<usize> = (0..self.life.drops.len())
@@ -470,7 +553,7 @@ impl Server {
             .collect();
         for k in items {
             lightning_fire(&mut self.life.drops[k].fire);
-            self.item_hurt_at(k, "minecraft:lightning_bolt", 5.0, false);
+            self.item_hurt_at(k, "minecraft:lightning_bolt", 5.0, None);
         }
         let orbs: Vec<usize> = (0..self.life.orbs.len())
             .filter(|&k| {
@@ -480,17 +563,52 @@ impl Server {
             .collect();
         for k in orbs {
             lightning_fire(&mut self.life.orbs[k].fire);
-            self.orb_hurt_at(k, "minecraft:lightning_bolt", 5.0);
+            self.orb_hurt_at(k, "minecraft:lightning_bolt", 5.0, None);
         }
         self.decorations_struck_by_lightning(&area);
         self.carts_struck_by_lightning(&area);
-        for e in &hit {
-            if !b.hit.contains(e) {
-                b.hit.push(*e);
+        self.lightning_hits_other_entities(&area);
+        for id in &hit {
+            if !b.hit.contains(id) {
+                b.hit.push(*id);
             }
         }
-        if b.cause {
-            self.s8_channeled(&hit);
+        if let Some(thrower) = b.cause {
+            self.on_player_by_id(thrower, |sv| {
+                let victims = sv.living_named_by_ids(&hit);
+                sv.s8_channeled(&victims);
+            });
+        }
+    }
+
+    /// A strike on what remains in its box: a crystal explodes, a shulker bullet breaks, the other
+    /// projectiles burn a little longer and, like a falling block, send their velocity again.
+    fn lightning_hits_other_entities(&mut self, area: &rc_physics::Aabb) {
+        let crystals = self.mobs.end.crystals.iter().filter(|c| !c.removed && c.bbox().intersects(area));
+        let crystals: Vec<i32> = crystals.map(|c| c.id).collect();
+        for id in crystals {
+            self.crystal_hurt(id, "minecraft:lightning_bolt", None);
+        }
+        let struck = |p: &crate::projectiles::Proj| !p.removed && p.bbox().intersects(area);
+        // By id: a bullet that breaks may be heard, and what hears it may change the list.
+        let ids: Vec<i32> = self.proj.list.iter().filter(|p| struck(p)).map(|p| p.id).collect();
+        for id in ids {
+            if let Some(i) = self.proj.list.iter().position(|p| p.id == id && !p.removed) {
+                self.with_projectile_out_of_slot(i, |sv, p| {
+                    lightning_fire(&mut p.fire);
+                    sv.proj_hurt(p);
+                });
+            }
+        }
+        for h in self.proj.hooks.iter_mut().flatten().filter(|h| struck(&h.p)) {
+            lightning_fire(&mut h.p.fire);
+            h.p.sync_velocity |= !h.p.common.protected();
+        }
+        for e in &mut self.bs.entities.list {
+            let falling = matches!(e.kind, crate::blocks::entities::EntKind::Falling(_));
+            if falling && !e.removed && !e.common.protected() && Server::entity_box(e).intersects(area) {
+                e.track.sync_velocity = true;
+            }
         }
     }
 
@@ -521,10 +639,13 @@ impl Server {
         h.age = 0;
         self.spawn_bolt(h.pos());
         let mut sk = self.trap_skeleton(h);
-        self.mob_start_riding(&mut sk, h, false);
+        if self.mob_start_riding(&mut sk, h, false) {
+            self.mob_mount_event(sk.id, h);
+        }
         self.add_mob(sk);
         for _ in 0..3 {
             let mut o = self.new_mob(Kind::SkeletonHorse, h.pos(), 0.0);
+            o.yaw = o.head_yaw;
             let mut g = Group::default();
             self.finalize_spawn(&mut o, Reason::SpawnEgg, &mut g);
             o.set_pos(h.pos());
@@ -533,7 +654,9 @@ impl Server {
             o.mount.set_flag(super::FLAG_TAME, true);
             o.age = 0;
             let mut s2 = self.trap_skeleton(&o);
-            self.mob_start_riding(&mut s2, &mut o, false);
+            if self.mob_start_riding(&mut s2, &mut o, false) {
+                self.mob_mount_event(s2.id, &o);
+            }
             let push = [h.rng.triangle(0.0, 1.1485), 0.0, h.rng.triangle(0.0, 1.1485)];
             o.vel = [o.vel[0] + push[0], o.vel[1], o.vel[2] + push[2]];
             o.needs_sync = true;
@@ -548,6 +671,7 @@ impl Server {
     /// `mob_spawn_equipment` (horse's local difficulty, skeleton's random).
     fn trap_skeleton(&mut self, horse: &Mob) -> Mob {
         let mut s = self.new_mob(Kind::Skeleton, horse.pos(), 0.0);
+        s.yaw = s.head_yaw;
         let mut g = Group::default();
         self.finalize_spawn(&mut s, Reason::SpawnEgg, &mut g);
         s.set_pos(horse.pos());
@@ -632,9 +756,12 @@ impl Server {
     /// Natural husk (10% if the space is free): camel husk ridden, parched at the back.
     pub(crate) fn husk_camel_jockey(&mut self, husk: &mut Mob) {
         let mut c = self.new_mob(Kind::CamelHusk, husk.pos(), 0.0);
+        c.yaw = c.head_yaw;
         let mut g = Group::default();
         self.finalize_spawn(&mut c, Reason::Natural, &mut g);
-        self.mob_start_riding(husk, &mut c, true);
+        if self.mob_start_riding(husk, &mut c, true) {
+            self.mob_mount_event(husk.id, &c);
+        }
         let mut p = self.new_mob(Kind::Parched, husk.pos(), husk.yaw);
         p.pitch = 0.0;
         let mut g = Group::default();
@@ -700,6 +827,7 @@ mod w9_tests {
     use super::super::super::mob::Ent;
     use super::super::super::species::Kind;
     use crate::blocks::probe::{Probe, state_string};
+    use crate::commands::ents::E;
 
     fn probe(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
         let (world, data) = (crate::tests::test_world()?, rc_testdata::version_data()?);
@@ -751,7 +879,7 @@ mod w9_tests {
         assert_eq!(state_string(&p.s, p.s.get([210, -59, 210])), "minecraft:air", "visual lightning: fire");
         p.s.spawn_lightning([210.5, -59.0, 210.5], false);
         step(&mut p, 3);
-        assert!(p.s.mob_ref(creeper).is_none_or(|m| m.powered), "charged creeper");
+        assert!(p.s.mob_ref(creeper).is_some_and(|m| m.powered && !m.removed), "charged creeper, still there");
         assert!(p.s.mob_ref(pig).is_none_or(|m| m.removed), "pig converted");
         let zp = p.s.mobs.list.iter().filter(|m| m.kind == Kind::ZombifiedPiglin).count();
         assert_eq!(zp, 1, "a zombified piglin");
@@ -759,7 +887,6 @@ mod w9_tests {
         p.s.spawn_lightning([205.5, -59.0, 205.5], false);
         step(&mut p, 2);
         assert_eq!(state_string(&p.s, p.s.get([205, -60, 205])), "minecraft:copper_block", "scraped copper");
-        let _ = Ent::Player;
         finish(p, dir);
     }
 
@@ -946,6 +1073,7 @@ mod w9_tests {
             uuid: rc_client::offline_uuid("AgentW9"),
             info: rc_proto_v777::play::ClientInformation { view_distance: 6, ..Default::default() },
             sim_distance: 12,
+            packs: Default::default(),
         };
         crate::tests::solo_slot();
         let (session, handle) = crate::start(opts, data.clone()).expect("solo");
@@ -990,12 +1118,16 @@ mod w9_tests {
         let mut p = Probe::open(&dir, data);
         let want: Vec<(i32, i32)> = (-6..=5).flat_map(|x| (-6..=5).map(move |z| (x, z))).collect();
         p.s.ensure_loaded(&want);
+        // A chunk still missing at the anti-hang guard fails the survey: written without it, the
+        // comparison would take its animals for a generation difference.
         let t = Instant::now();
-        while t.elapsed() < Duration::from_secs(180) {
+        loop {
             p.s.poll_gen();
-            if want.iter().all(|c| p.s.chunks.get(c).is_some_and(Option::is_some)) {
+            let missing: Vec<_> = want.iter().filter(|c| !p.s.chunks.get(*c).is_some_and(Option::is_some)).collect();
+            if missing.is_empty() {
                 break;
             }
+            assert!(t.elapsed() < Duration::from_secs(600), "chunks not generated, no survey written: {missing:?}");
             std::thread::sleep(Duration::from_millis(50));
         }
         let mut lines: Vec<String> =
@@ -1208,13 +1340,13 @@ mod w9_tests {
         };
         let v = mob(&mut p, Kind::Villager, [214.5, -59.0, 210.5]);
         let bolt = [210.5, -59.0, 210.5];
-        p.s.trig_lightning_strike(bolt, 1, &[], &[Ent::Mob(v)]);
+        p.s.trig_lightning_strike(bolt, 1, &[], &[E::Mob(v)]);
         assert!(!p.s.prog.done(a), "fire placed: no advancement");
         p.s.trig_lightning_strike(bolt, 0, &[], &[]);
         assert!(!p.s.prog.done(a), "no witness: no advancement");
-        p.s.trig_lightning_strike(bolt, 0, &[Ent::Mob(v)], &[]);
+        p.s.trig_lightning_strike(bolt, 0, &[E::Mob(v)], &[]);
         assert!(!p.s.prog.done(a), "villager struck: no advancement");
-        p.s.trig_lightning_strike(bolt, 0, &[], &[Ent::Mob(v)]);
+        p.s.trig_lightning_strike(bolt, 0, &[], &[E::Mob(v)]);
         assert!(p.s.prog.done(a), "no fire, villager witness");
         finish(p, dir);
     }

@@ -12,12 +12,13 @@ use crate::small_layers::READ_BACK;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
-    pos: [f32; 3],
-    color: u32,
-    light: u32,
+    pub(crate) pos: [f32; 3],
+    pub(crate) color: u32,
+    pub(crate) light: u32,
 }
 
 /// A rope: start, end (world), sag.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rope {
     pub start: [f64; 3],
     pub end: [f64; 3],
@@ -27,6 +28,8 @@ pub struct Rope {
 /// What the end-point calculation reads from the renderer.
 pub struct Ctx<'a> {
     pub pt: f32,
+    /// World time (a camel sitting down or standing up).
+    pub game_time: i64,
     /// Dimensions per type (width, height, eyes, label).
     pub table: &'a [[f32; 4]],
     /// Id of the local player and its main arm (option `mainHand`).
@@ -75,7 +78,7 @@ fn square(p: [f64; 4], w: f64, h: f64) -> [[f64; 3]; 4] {
 }
 
 /// Attachment offset `D` of a single rope (§ 1.4).
-fn attach(e: &Entity, w: f64, h: f64, eye: f64) -> [f64; 3] {
+fn attach(e: &Entity, ctx: &Ctx<'_>, w: f64, h: f64, eye: f64) -> [f64; 3] {
     let k = e.kind.as_str();
     let (fy, fz) = match k {
         "allay" => (0.6, 0.1),
@@ -87,8 +90,13 @@ fn attach(e: &Entity, w: f64, h: f64, eye: f64) -> [f64; 3] {
         "iron_golem" => (0.875, 0.4),
         "copper_golem" => (0.75, 0.0),
         "llama" | "trader_llama" => (0.75, 0.5),
-        // Camel rider anchor: approximated by 0.79 × H (not animated here).
-        "camel" | "camel_husk" => return [0.0, h * 0.79 - 0.2 * if e.baby() { 0.5 } else { 1.0 }, 0.56 * w],
+        // Below the driver's seat, which follows a camel sitting down or standing up.
+        "camel" | "camel_husk" => {
+            let age: f32 = if e.baby() { 0.6 } else { 1.0 };
+            let pose = crate::entity_render::camel_pose(e, ctx.game_time);
+            let seat = crate::riding::camel_seat_height(h, age, e.baby(), true, pose, ctx.pt);
+            return [0.0, seat - f64::from(0.2 * age), 0.56 * w];
+        }
         "happy_ghast" => return [0.0; 3],
         "sulfur_cube" => return [0.0, h / 2.0, 0.0],
         _ if is_boat(k) => return [0.0, 0.88 * h, 0.64 * w],
@@ -162,8 +170,14 @@ fn pitch_rot(v: [f64; 3], a: f64) -> [f64; 3] {
     [v[0], v[1] * c + v[2] * s, v[2] * c - v[1] * s]
 }
 
-/// Ropes between the held entity and its holder.
-pub fn ropes(held: &Entity, holder: &Entity, holder_id: i32, ctx: &Ctx<'_>) -> Vec<Rope> {
+/// Ropes between the held entity and its holder: one, or the four corners of a square.
+pub fn ropes(held: &Entity, holder: &Entity, holder_id: i32, ctx: &Ctx<'_>) -> impl Iterator<Item = Rope> + use<> {
+    let (corners, n) = rope_ends(held, holder, holder_id, ctx);
+    corners.into_iter().take(n)
+}
+
+/// Ropes of [`ropes`] (the first ones of the array) and their count.
+fn rope_ends(held: &Entity, holder: &Entity, holder_id: i32, ctx: &Ctx<'_>) -> ([Rope; 4], usize) {
     let pt = ctx.pt;
     let p = held.render_pos(pt);
     let (w, h, eye) = size(held, ctx.table);
@@ -176,16 +190,18 @@ pub fn ropes(held: &Entity, holder: &Entity, holder_id: i32, ctx: &Ctx<'_>) -> V
         let hbody = f64::from(rot_lerp(pt, holder.body_o, holder.body));
         let from = square(sq, w, h);
         let to = square([-0.03125, 0.4375, 0.46875, 0.03125], hw, hh);
-        return (0..4)
-            .map(|i| Rope { start: add(p, yaw_rot(from[i], body)), end: add(hp, yaw_rot(to[i], hbody)), sag: false })
-            .collect();
+        let corner =
+            |i| Rope { start: add(p, yaw_rot(from[i], body)), end: add(hp, yaw_rot(to[i], hbody)), sag: false };
+        return (std::array::from_fn(corner), 4);
     }
-    let start = add(p, yaw_rot(attach(held, w, h, eye), body));
-    vec![Rope { start, end: grip(holder, ctx, holder_id), sag: true }]
+    let start = add(p, yaw_rot(attach(held, ctx, w, h, eye), body));
+    ([Rope { start, end: grip(holder, ctx, holder_id), sag: true }; 4], 1)
 }
 
 /// Step of a rope.
 const STEPS: usize = 24;
+/// Vertices of a rope: six between two pairs of the strip, which goes there and back.
+pub(crate) const ROPE_VERTICES: usize = (2 * (STEPS + 1) - 1) * 6;
 
 /// Vertices of a rope (triangles), lights (block, sky) at both ends.
 pub fn geometry(rope: &Rope, light: [(u8, u8); 2], origin: [i32; 2], out: &mut Vec<Vertex>) {
@@ -218,22 +234,27 @@ pub fn geometry(rope: &Rope, light: [(u8, u8); 2], origin: [i32; 2], out: &mut V
         c(0.5) | c(0.4) << 8 | c(0.3) << 16 | 0xff << 24
     };
     let v = |p: [f64; 3], light: u32, color: u32| Vertex { pos: [p[0] as f32, p[1] as f32, p[2] as f32], color, light };
-    // Ribbon A: (x − ox, y + 0.05, z + oz), (x + ox, y, z − oz), dark at even steps;
-    // ribbon B: (x − ox, y, z + oz), (x + ox, y + 0.05, z − oz), dark at odd steps.
-    for ribbon in 0..2 {
-        let pair = |k: usize| {
-            let (c, l) = step(k);
-            let col = color(k.is_multiple_of(2) == (ribbon == 0));
-            let (ya, yb) = if ribbon == 0 { (0.05, 0.0) } else { (0.0, 0.05) };
-            (v([c[0] - ox, c[1] + ya, c[2] + oz], l, col), v([c[0] + ox, c[1] + yb, c[2] - oz], l, col))
-        };
-        let mut prev = pair(0);
-        for k in 1..=STEPS {
-            let cur = pair(k);
-            out.extend_from_slice(&[prev.0, prev.1, cur.0, prev.1, cur.1, cur.0]);
-            prev = cur;
-        }
+    // Ribbon A, there: (x − ox, y + 0.05, z + oz), (x + ox, y, z − oz), dark at even steps;
+    // ribbon B, back: (x − ox, y, z + oz), (x + ox, y + 0.05, z − oz), dark at odd steps.
+    let pair = |back: bool, k: usize| {
+        let (c, l) = step(k);
+        let col = color(k.is_multiple_of(2) != back);
+        let (ya, yb) = if back { (0.0, 0.05) } else { (0.05, 0.0) };
+        (v([c[0] - ox, c[1] + ya, c[2] + oz], l, col), v([c[0] + ox, c[1] + yb, c[2] - oz], l, col))
+    };
+    // The way of the strip counts: a triangle has the colour of its first vertex.
+    let mut prev = pair(false, 0);
+    for (back, k) in (1..=STEPS).map(|k| (false, k)).chain((0..=STEPS).rev().map(|k| (true, k))) {
+        let cur = pair(back, k);
+        out.extend_from_slice(&[prev.0, prev.1, cur.0, prev.1, cur.1, cur.0]);
+        prev = cur;
     }
+}
+
+/// The vertices of a rope (its triangles, [`ROPE_VERTICES`]) as the strip they come from.
+pub(crate) fn strip(rope: &[Vertex]) -> impl Iterator<Item = &Vertex> {
+    let pairs = rope.as_chunks::<6>().0;
+    pairs.iter().flat_map(|[a, b, ..]| [a, b]).chain(pairs.last().into_iter().flat_map(|[_, _, a, _, b, _]| [a, b]))
 }
 
 /// Draw pass of the frame's ropes.
@@ -318,7 +339,7 @@ mod tests {
         let rope = Rope { start: [0.0, 2.0, 0.0], end: [4.0, 0.0, 0.0], sag: true };
         let mut v = Vec::new();
         geometry(&rope, [(15, 15), (0, 15)], [0, 0], &mut v);
-        assert_eq!(v.len(), 2 * STEPS * 6);
+        assert_eq!(v.len(), ROPE_VERTICES);
         // Lower arrival: y = dy − dy·(1 − p)²; halfway −2 + 2·0.25 = −1.5 → 0.5 absolute.
         let mid = v.iter().filter(|x| (x.pos[0] - 2.0).abs() < 1e-4).map(|x| x.pos[1]).fold(f32::MAX, f32::min);
         assert!((mid - 0.5).abs() < 1e-4, "{mid}");
@@ -335,7 +356,7 @@ mod tests {
         geometry(&Rope { start: [3.5, 70.0, -2.5], end: [3.5, 64.0, -2.5], sag: true }, [(15, 15); 2], [0, 0], &mut v);
         assert!(v.is_empty());
         geometry(&Rope { start: [3.5, 70.0, -2.5], end: [3.5, 64.0, -2.49], sag: true }, [(15, 15); 2], [0, 0], &mut v);
-        assert_eq!(v.len(), 2 * STEPS * 6);
+        assert_eq!(v.len(), ROPE_VERTICES);
     }
 
     /// Local player in subjective view: rope held in front of the eyes, on the main arm's side,
@@ -350,7 +371,7 @@ mod tests {
         me.yaw_o = 0.0;
         let table = [[0.6, 1.8, 1.62, 0.0]];
         let eye = size(&me, &table).2;
-        let mut ctx = Ctx { pt: 1.0, table: &table, local: 7, local_left: false, first_person: true };
+        let mut ctx = Ctx { pt: 1.0, game_time: 0, table: &table, local: 7, local_left: false, first_person: true };
         // Seen yaw: 90 + 0.5 × (0 − 90) = 45°; offset (−0.39; −0.6; 0.3) rotated by 45°.
         let g = grip(&me, &ctx, 7);
         let (s, c) = (-45f64).to_radians().sin_cos();
@@ -367,6 +388,28 @@ mod tests {
         assert_ne!(grip(&me, &ctx, 7), l);
         ctx.first_person = true;
         assert_ne!(grip(&me, &ctx, 8), l);
+    }
+
+    /// One sagging rope to an ordinary holder; four straight ones, corner to corner in the same
+    /// order at both ends, from a mount to a happy ghast.
+    #[test]
+    fn one_rope_or_the_four_of_a_square() {
+        let at = |kind: &str, x: f64| {
+            let mut e = crate::debug_render::tests::test_entity(kind);
+            (e.pos, e.pos_o) = ([x, 64.0, 0.0], [x, 64.0, 0.0]);
+            e
+        };
+        let table = [[1.0, 2.0, 1.5, 0.0]];
+        let ctx = Ctx { pt: 1.0, game_time: 0, table: &table, local: 7, local_left: false, first_person: false };
+        let single: Vec<Rope> = ropes(&at("horse", 0.0), &at("leash_knot", 3.0), 9, &ctx).collect();
+        assert_eq!(single.iter().map(|r| r.sag).collect::<Vec<_>>(), [true]);
+        let four: Vec<Rope> = ropes(&at("horse", 0.0), &at("happy_ghast", 3.0), 9, &ctx).collect();
+        let (from, to) =
+            (square([0.04, 0.52, 0.23, 0.87], 1.0, 2.0), square([-0.03125, 0.4375, 0.46875, 0.03125], 1.0, 2.0));
+        let want: Vec<Rope> = (0..4)
+            .map(|i| Rope { start: add([0.0, 64.0, 0.0], from[i]), end: add([3.0, 64.0, 0.0], to[i]), sag: false })
+            .collect();
+        assert_eq!(four, want);
     }
 
     #[test]

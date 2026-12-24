@@ -149,23 +149,6 @@ pub fn baby_dims(k: Kind) -> (f32, f32, f32) {
     }
 }
 
-/// "Vehicle" attachment of the passenger (−0.7; babies: own attachment 0.1875).
-pub fn vehicle_attach(r: &Mob) -> Option<f64> {
-    matches!(r.kind, Kind::Piglin | Kind::PiglinBrute | Kind::ZombifiedPiglin)
-        .then(|| if r.is_baby() { 0.1875 } else { 0.7 })
-}
-
-/// Declared "passenger" attachment point (hoglin, zoglin: 1.49375; babies 0.875; piglins).
-pub fn passenger_point(v: &Mob) -> Option<[f64; 3]> {
-    let baby = v.is_baby();
-    Some(match v.kind {
-        Kind::Hoglin | Kind::Zoglin => [0.0, if baby { 0.875 } else { 1.493_75 }, 0.0],
-        Kind::Piglin | Kind::PiglinBrute if !baby => [0.0, 2.0125, 0.0],
-        Kind::ZombifiedPiglin if !baby => [0.0, 2.0, 0.0],
-        _ => return None,
-    })
-}
-
 // ---------- Own state ----------
 
 /// Piglin inventory.
@@ -188,7 +171,8 @@ pub struct Pig {
     pub xp_reward: i32,
     /// Hoglin: "baby" state at the last age threshold applied (adult at construction).
     pub boundary_baby: bool,
-    pub inventory: Vec<Stack>,
+    /// Bag, a slot emptied by a command staying in its place (`gear::bag_mut`).
+    pub inventory: Vec<Option<Stack>>,
     /// Activity at the previous tick (sound on change).
     pub last_act: Option<Act>,
     /// Zombified piglin: deferred anger sound, next call to the others.
@@ -201,10 +185,10 @@ pub struct Pig {
     /// deferred to the start of the next tick.
     pub pending_hurt_by: Vec<Ent>,
     /// Spear: position at the start of the previous tick, known velocity, recent victims
-    /// of the tip (entity, game tick).
+    /// of the tip (entity id, game tick).
     pub last_known: Option<[f64; 3]>,
     pub known_speed: [f64; 3],
-    pub stabbed: Vec<(Ent, i64)>,
+    pub stabbed: Vec<(i32, i64)>,
 }
 
 pub fn define_data(m: &mut Mob) {
@@ -233,10 +217,6 @@ pub fn define_data(m: &mut Mob) {
 }
 
 pub fn sync_data(m: &mut Mob) {
-    // Item in use (crossbow drawn, spear lowered): flag 1 of index 8, right hand.
-    if matches!(m.kind, Kind::Piglin | Kind::ZombifiedPiglin) {
-        m.set(8, Meta::Byte(i8::from(m.use_ticks >= 0)));
-    }
     match m.kind {
         Kind::Piglin => {
             m.set(16, Meta::Bool(m.pig.immune));
@@ -287,7 +267,7 @@ pub fn load(m: &mut Mob, e: &Nbt) {
             set_piglin_baby(m, m.baby);
             m.pig.cannot_hunt = flag("CannotHunt");
             m.pig.inventory = match e.get("Inventory") {
-                Some(Nbt::List(l)) => l.iter().filter_map(Stack::from_nbt).take(INVENTORY_SIZE).collect(),
+                Some(Nbt::List(l)) => l.iter().filter_map(Stack::from_nbt).map(Some).collect(),
                 _ => Vec::new(),
             };
         }
@@ -374,7 +354,7 @@ pub fn save(m: &Mob, e: &mut Nbt) {
         Kind::Piglin => {
             set(e, "IsBaby", Nbt::Byte(i8::from(m.baby)));
             set(e, "CannotHunt", Nbt::Byte(i8::from(m.pig.cannot_hunt)));
-            let inv: Vec<Nbt> = m.pig.inventory.iter().map(|s| s.to_nbt(None)).collect();
+            let inv: Vec<Nbt> = m.pig.inventory.iter().flatten().map(|s| s.to_nbt(None)).collect();
             if inv.is_empty() {
                 nbtio::remove(e, "Inventory");
             } else {
@@ -389,11 +369,12 @@ pub fn save(m: &Mob, e: &mut Nbt) {
         Kind::ZombifiedPiglin => zombified::save(m, e),
         _ => {}
     }
-    // Base damage (hoglin: 0.5 baby / 6; baby zoglin: 0.5) registered with the attributes.
+    // Base damage (hoglin: 0.5 baby / 6; baby zoglin: 0.5) registered with the attributes. An
+    // entry already written by the attributes (same base, with its permanent modifiers) is kept.
     if matches!(m.kind, Kind::Hoglin | Kind::Zoglin)
         && let Some(Nbt::List(list)) = nbtio::get_mut(e, "attributes")
+        && !list.iter().any(|a| a.get("id").and_then(Nbt::as_str) == Some("minecraft:attack_damage"))
     {
-        list.retain(|a| a.get("id").and_then(Nbt::as_str) != Some("minecraft:attack_damage"));
         list.push(Nbt::Compound(vec![
             ("id".into(), Nbt::String("minecraft:attack_damage".into())),
             ("base".into(), Nbt::Double(m.attrs.attack.base)),
@@ -515,7 +496,12 @@ pub fn walk_target_value(s: &Server, m: &Mob, p: [i32; 3]) -> Option<f32> {
     if m.kind != Kind::Hoglin {
         return None;
     }
-    let near = m.bm.brain.as_ref().and_then(|b| b.mem.pig.nearest_repellent.get()).is_some_and(|r| {
+    // During the brain's tick the brain is out of the mob: the world's copy of the repellent is read.
+    let repellent = match m.bm.brain.as_ref() {
+        Some(b) => b.mem.pig.nearest_repellent.get(),
+        None => s.mobs.pig.ticking_repellent.and_then(|(id, r)| (id == m.id).then_some(r)),
+    };
+    let near = repellent.is_some_and(|r| {
         let d = [f64::from(r[0] - p[0]), f64::from(r[1] - p[1]), f64::from(r[2] - p[2])];
         d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 64.0
     });
@@ -604,13 +590,10 @@ pub fn zombifies_here(s: &Server, p: [f64; 3]) -> bool {
 /// Boolean environment attribute: biome, otherwise dimension type, otherwise default value.
 pub fn env_bool(s: &Server, bp: [i32; 3], key: &str, default: bool) -> bool {
     // Read on the stored biome cell, without the block zoom.
-    let biome = s.stored_biome_str(bp);
-    if let Some(v) = s.life.pack.get("worldgen/biome", biome)
-        && let Some(b) = v["attributes"][key].as_bool()
-    {
-        return b;
-    }
-    s.dim_attribute(&s.dim.name, key).and_then(|v| v.as_bool()).unwrap_or(default)
+    let dimension = s.dim_rule(&s.dim.name, key, default);
+    let Some(biome) = s.life.pack.get("worldgen/biome", s.stored_biome_str(bp)) else { return dimension };
+    let own = crate::dims::attribute(&biome, key);
+    own.map_or(dimension, |v| super::illagers::patrol::bool_attribute_layer(v, dimension))
 }
 
 /// Neither immune nor without AI, "zombified piglins" attribute true (Overworld, End).
@@ -645,6 +628,8 @@ pub fn custom_ai_step(s: &mut Server, m: &mut Mob) {
         }
     }
     let Some(mut b) = m.bm.brain.take() else { return };
+    // The hoglin's sensor refreshes this copy when it runs ([`walk_target_value`]).
+    s.mobs.pig.ticking_repellent = b.mem.pig.nearest_repellent.get().map(|r| (m.id, r));
     s.bz_brain_tick(m, &mut b);
     match m.kind {
         Kind::Piglin => s.piglin_update_activity(m, &mut b),
@@ -676,16 +661,23 @@ pub fn post_tick(_s: &mut Server, m: &mut Mob) {
     }
 }
 
-/// World state of the family: range of the targeting conditions shared by all the
-/// game's sensors (static: the last mob whose sensor ticked sets it).
+/// World state of the family.
 #[derive(Debug, Clone)]
 pub struct PigWorld {
+    /// Range of the targeting conditions shared by all the game's sensors (static: the last mob
+    /// whose sensor ticked sets it).
     pub sensor_range: f64,
+    /// The mob whose brain is ticking and the repellent that brain remembers: the brain is out
+    /// of the mob then, and the walk values of its position searches still need it. One for the
+    /// world, so that the other mobs do not carry it.
+    pub ticking_repellent: Option<(i32, [i32; 3])>,
+    /// Entities touched by the tip of the spear being used (buffer kept between uses).
+    pub spear_hits: Vec<Ent>,
 }
 
 impl Default for PigWorld {
     fn default() -> PigWorld {
-        PigWorld { sensor_range: 16.0 }
+        PigWorld { sensor_range: 16.0, ticking_repellent: None, spear_hits: Vec::new() }
     }
 }
 
@@ -783,7 +775,7 @@ fn react_to_hurt(s: &mut Server, m: &mut Mob, by: Ent) {
 /// Death: piglin inventory dropped (rule `mob_drops`).
 pub fn on_death(s: &mut Server, m: &mut Mob) {
     if m.kind == Kind::Piglin && s.rule("minecraft:mob_drops", true) {
-        for st in std::mem::take(&mut m.pig.inventory) {
+        for st in std::mem::take(&mut m.pig.inventory).into_iter().flatten() {
             s.drop_at_height(m, st, 0.0);
         }
     }
@@ -807,7 +799,7 @@ impl Server {
                 }
                 if m.kind == Kind::Piglin {
                     self.piglin_cancel_admiring(m);
-                    for st in std::mem::take(&mut m.pig.inventory) {
+                    for st in std::mem::take(&mut m.pig.inventory).into_iter().flatten() {
                         self.drop_at_height(m, st, 0.0);
                     }
                 }
@@ -843,11 +835,16 @@ impl Server {
                 if pacified && self.item_tag(item, "minecraft:hoglin_food") && m.age == 0 {
                     return Some(false);
                 }
-                let r = self.bz_animal_interact(m, slot, item);
-                if r == Some(true) {
+                // Then the common animal feeding (its food tag, love or growth): any interaction
+                // that uses the item makes the hoglin persistent.
+                let used = match self.bz_animal_interact(m, slot, item) {
+                    Some(r) => r,
+                    None => self.animal_food_interact(m, slot, item),
+                };
+                if used {
                     m.persistent = true;
                 }
-                r
+                Some(used)
             }
             _ => None,
         }

@@ -5,11 +5,11 @@
 use crate::Error;
 use crate::decor::Ctx;
 use crate::decor_blocks::Dir;
-use crate::decor_pred::Weighted;
+use crate::decor_pred::{ParseCtx, Weighted, i32_in, weight};
 use crate::decor_region::Hm;
 use crate::decor_rng::DecoRng;
 use crate::json::Json;
-use crate::structure_place::{Placing, place_template};
+use crate::structure_place::{Placing, place_template, processor_list};
 use crate::template::{BBox, Mirror, Rot, Settings, zero_position};
 
 #[derive(Debug, Clone)]
@@ -29,21 +29,28 @@ fn rot_of(s: &str) -> Option<Rot> {
 }
 
 impl TemplateCfg {
-    pub fn parse(j: &Json) -> Result<TemplateCfg, Error> {
+    pub fn parse(j: &Json, c: &ParseCtx) -> Result<TemplateCfg, Error> {
+        let bad = |w: &str| Error::Format(format!("template: {w}"));
         let mut items = Vec::new();
-        for e in j.get("templates").and_then(Json::as_array).unwrap_or(&[]) {
-            let d = e.get("data").unwrap_or(e);
-            let id = crate::data::full_id(d.get("id").and_then(Json::as_str).unwrap_or(""));
-            let rots = match d.get("rotations").and_then(Json::as_array) {
-                Some(a) => a.iter().filter_map(|r| r.as_str().and_then(rot_of)).collect(),
+        for e in j.get("templates").and_then(Json::as_array).ok_or_else(|| bad("templates"))? {
+            let d = e.get("data").ok_or_else(|| bad("data"))?;
+            let id = crate::data::full_id(d.get("id").and_then(Json::as_str).ok_or_else(|| bad("id"))?);
+            let rots = match d.get("rotations") {
+                Some(a) => a
+                    .as_array()
+                    .ok_or_else(|| bad("rotations"))?
+                    .iter()
+                    .map(|r| r.as_str().and_then(rot_of).ok_or_else(|| bad("rotation")))
+                    .collect::<Result<_, _>>()?,
                 None => Rot::ALL.to_vec(),
             };
-            items.push(((id, rots), e.get("weight").and_then(Json::as_i32).unwrap_or(1)));
+            items.push(((id, rots), weight(e)?));
         }
-        Ok(TemplateCfg {
-            templates: Weighted::new(items),
-            processors: j.get("processors").cloned().unwrap_or(Json::Null),
-        })
+        let processors = match j.get("processors") {
+            Some(p) => processor_list(p, c.data, c.b)?,
+            None => Json::Null,
+        };
+        Ok(TemplateCfg { templates: Weighted::read(items)?, processors })
     }
 }
 
@@ -57,22 +64,34 @@ pub struct FossilCfg {
 }
 
 impl FossilCfg {
-    pub fn parse(j: &Json) -> Result<FossilCfg, Error> {
-        let list = |k: &str| -> Vec<String> {
-            j.get(k)
+    /// The two template lists are paired by index: as in the game, each must be a non-empty list
+    /// of identifiers and both must have the same length.
+    pub fn parse(j: &Json, c: &ParseCtx) -> Result<FossilCfg, Error> {
+        let bad = |w: &str| Error::Format(format!("fossil: {w}"));
+        let list = |k: &str| -> Result<Vec<String>, Error> {
+            let v = j
+                .get(k)
                 .and_then(Json::as_array)
-                .unwrap_or(&[])
+                .ok_or_else(|| bad(k))?
                 .iter()
-                .filter_map(Json::as_str)
-                .map(crate::data::full_id)
-                .collect()
+                .map(|e| e.as_str().map(crate::data::full_id).ok_or_else(|| bad(&format!("{k}: not an identifier"))))
+                .collect::<Result<Vec<_>, _>>()?;
+            if v.is_empty() {
+                return Err(bad(&format!("{k}: empty list")));
+            }
+            Ok(v)
         };
+        let (fossils, overlays) = (list("fossil_structures")?, list("overlay_structures")?);
+        if fossils.len() != overlays.len() {
+            return Err(bad("fossil and overlay lists of different lengths"));
+        }
+        let procs = |k: &str| processor_list(j.get(k).ok_or_else(|| bad(k))?, c.data, c.b);
         Ok(FossilCfg {
-            fossils: list("fossil_structures"),
-            overlays: list("overlay_structures"),
-            fossil_procs: j.get("fossil_processors").cloned().unwrap_or(Json::Null),
-            overlay_procs: j.get("overlay_processors").cloned().unwrap_or(Json::Null),
-            max_empty: j.get("max_empty_corners_allowed").and_then(Json::as_i32).unwrap_or(0),
+            fossils,
+            overlays,
+            fossil_procs: procs("fossil_processors")?,
+            overlay_procs: procs("overlay_processors")?,
+            max_empty: i32_in(j, "max_empty_corners_allowed", 0, 7)?,
         })
     }
 }
@@ -162,4 +181,39 @@ pub fn place_fossil(cx: &mut Ctx, c: &FossilCfg, rng: &mut DecoRng, origin: [i32
     s.procs = crate::structure_place::ProcChain::of(procs.get(&c.overlay_procs, b));
     place_template(cx.r, b, &templates.transforms, cx.d.seed, &over, target, target, &s, rng, 260);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FossilCfg, ParseCtx};
+    use crate::chunkgen::WorldData;
+
+    fn parse(w: &WorldData, fossils: &str, overlays: &str) -> Result<FossilCfg, crate::Error> {
+        let text = format!(
+            r#"{{"fossil_structures": {fossils}, "overlay_structures": {overlays},
+                "fossil_processors": [], "overlay_processors": [], "max_empty_corners_allowed": 4}}"#
+        );
+        let biome_index = Default::default();
+        let (b, data) = (&w.blocks, &w.decor);
+        let c = ParseCtx { b, data, biome_index: &biome_index, providers: Default::default(), resolving: Vec::new() };
+        FossilCfg::parse(&crate::json::parse(&text).expect("json"), &c)
+    }
+
+    /// The lists are paired by index: a non-identifier entry, an empty list or two lengths that
+    /// differ are refused at loading (they used to be filtered, shifting the pairs).
+    #[test]
+    fn fossil_lists_stay_paired() {
+        let Some(w) = crate::structure::tests::world_data() else { return };
+        let c = parse(w, r#"["a", "b", "c"]"#, r#"["oa", "ob", "oc"]"#).expect("paired lists");
+        assert_eq!(c.fossils, ["minecraft:a", "minecraft:b", "minecraft:c"]);
+        assert_eq!(c.overlays, ["minecraft:oa", "minecraft:ob", "minecraft:oc"]);
+        for (fossils, overlays) in [
+            (r#"["a", false, "c"]"#, r#"["oa", "ob", "oc"]"#),
+            (r#"["a", "b"]"#, r#"["oa", "ob", "oc"]"#),
+            ("[]", "[]"),
+            (r#""a""#, r#"["oa"]"#),
+        ] {
+            assert!(parse(w, fossils, overlays).is_err(), "{fossils} / {overlays}");
+        }
+    }
 }

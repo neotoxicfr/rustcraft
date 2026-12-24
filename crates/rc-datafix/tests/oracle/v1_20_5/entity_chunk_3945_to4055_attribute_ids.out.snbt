@@ -1,0 +1,73 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3945,
+    Entities: [
+        {
+            attributes: [
+                {id: "minecraft:jump_strength", base: 0.7d},
+                {id: "minecraft:max_health", base: 20.0d},
+                {id: "mod:generic.x", base: 1.0d},
+                {id: "armor", base: 1.0d}
+            ],
+            id: "minecraft:horse"
+        },
+        {
+            attributes: [
+                {id: "minecraft:spawn_reinforcements"},
+                {id: "minecraft:sneaking_speed"},
+                {id: "minecraft:generic.luck"},
+                {id: "minecraft:"},
+                {id: "minecraft:armor"},
+                {id: "generic.maxHealth"},
+                {id: "minecraft:maxHealth"},
+                {id: "Generic.armor"},
+                {id: 5},
+                {},
+                5,
+                "generic.armor"
+            ],
+            id: "minecraft:zombie"
+        },
+        {
+            Attributes: [{id: "generic.armor", Name: "too late"}],
+            attributes: {id: "generic.armor"},
+            id: "minecraft:pig",
+            Passengers: [{attributes: [{id: "minecraft:armor"}], id: "minecraft:bat"}]
+        },
+        {attributes: [1, 2], id: "minecraft:cow"},
+        {
+            Item: {
+                count: 1,
+                components: {
+                    "minecraft:attribute_modifiers": {
+                        show_in_tooltip: 0b,
+                        modifiers: [
+                            {
+                                amount: 1.0d,
+                                id: "generic.kept",
+                                type: "minecraft:block_break_speed",
+                                operation: "add_value"
+                            },
+                            {type: 5},
+                            5
+                        ]
+                    },
+                    "minecraft:block_entity_data": {
+                        components: {"minecraft:attribute_modifiers": {modifiers: [{type: "minecraft:armor"}]}},
+                        id: "minecraft:chest"
+                    }
+                },
+                id: "minecraft:stick"
+            },
+            id: "minecraft:item"
+        },
+        {
+            Item: {
+                count: 1,
+                components: {"minecraft:attribute_modifiers": [{type: "generic.armor"}]},
+                id: "minecraft:stick"
+            },
+            id: "minecraft:item"
+        }
+    ]
+}

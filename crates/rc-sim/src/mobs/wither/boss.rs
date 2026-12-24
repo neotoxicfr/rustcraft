@@ -10,8 +10,9 @@ use super::super::jrand::JRand;
 use super::super::mob::{Ent, Mob};
 use super::super::mth;
 use super::super::species::Kind;
-use super::{INVULNERABLE_TICKS, display_name, powered, silent};
+use super::{INVULNERABLE_TICKS, powered, silent};
 use crate::blocks::rules::*;
+use crate::lan::Audience;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -39,17 +40,18 @@ fn net_id(s: &Server, e: Ent) -> i32 {
     }
 }
 
-/// Side heads at 1.3 blocks on either side of the body (index 3 ≡ index 1).
+/// Side heads at 1.3 blocks (times the wither's scale) on either side of the body (index 3 ≡
+/// index 1).
 pub fn head_x(m: &Mob, i: i32) -> f64 {
     if i <= 0 {
         return m.pos()[0];
     }
     let a = (m.body_yaw + (180 * (i - 1)) as f32) * mth::DEG;
-    m.pos()[0] + f64::from(mth::cos(a)) * 1.3
+    m.pos()[0] + f64::from(mth::cos(a)) * 1.3 * m.scale
 }
 
 pub fn head_y(m: &Mob, i: i32) -> f64 {
-    m.pos()[1] + f64::from(if i <= 0 { 3.0f32 } else { 2.2f32 })
+    m.pos()[1] + f64::from(if i <= 0 { 3.0f32 } else { 2.2f32 } * m.scale as f32)
 }
 
 pub fn head_z(m: &Mob, i: i32) -> f64 {
@@ -57,7 +59,7 @@ pub fn head_z(m: &Mob, i: i32) -> f64 {
         return m.pos()[2];
     }
     let a = (m.body_yaw + (180 * (i - 1)) as f32) * mth::DEG;
-    m.pos()[2] + f64::from(mth::sin(a)) * 1.3
+    m.pos()[2] + f64::from(mth::sin(a)) * 1.3 * m.scale
 }
 
 /// A float draw between two bounds.
@@ -225,25 +227,17 @@ fn side_heads(s: &mut Server, m: &mut Mob) {
 }
 
 /// Living entities targetable by a head (box inflated by 20 / 8 / 20, range 20, sight,
-/// excluding undead): mobs in list order, then the player.
-fn nearby_targets(s: &Server, m: &mut Mob) -> Vec<Ent> {
+/// excluding undead): mobs in list order, then the player. Only the accepted ones are kept, inline:
+/// a head that finds nobody (a player behind a wall) searches again every 10 to 19 ticks.
+fn nearby_targets(s: &Server, m: &mut Mob) -> smallvec::SmallVec<[Ent; 16]> {
     let bb = m.bbox();
     let area = rc_physics::Aabb {
         min: [bb.min[0] - 20.0, bb.min[1] - 8.0, bb.min[2] - 20.0],
         max: [bb.max[0] + 20.0, bb.max[1] + 8.0, bb.max[2] + 20.0],
     };
-    let mut cands: Vec<Ent> = s
-        .mobs
-        .list
-        .iter()
-        .filter(|o| o.id != m.id && !o.kind.undead() && o.touches(&area))
-        .map(|o| Ent::Mob(o.id))
-        .collect();
-    if s.player_aabb().intersects(&area) {
-        cands.push(Ent::Player);
-    }
-    cands.retain(|e| s.targeting_ok(m, *e, true, 20.0, true, true));
-    cands
+    let mobs = s.mobs.list.iter().filter(|o| !o.kind.undead() && o.touches(&area)).map(|o| Ent::Mob(o.id));
+    let player = s.player_aabb().intersects(&area).then_some(Ent::Player);
+    mobs.chain(player).filter(|&e| s.targeting_ok(m, e, true, 20.0, true, true)).collect()
 }
 
 /// Toward the middle of the eye height; the center
@@ -285,7 +279,8 @@ fn destroy_blocks(s: &mut Server, m: &mut Mob) {
             for x in b[0] - w..=b[0] + w {
                 let p = [x, y, z];
                 if can_destroy(s, p) {
-                    destroyed = s.mob_destroy_block(p, true, m.id) || destroyed;
+                    s.hive_blown(p, true); // The bees come out before the loot.
+                    destroyed = s.mob_destroy_block(p, true, m) || destroyed;
                 }
             }
         }
@@ -307,7 +302,7 @@ fn by_friend(s: &Server, by: Option<Ent>) -> bool {
     // During its own melee the attacker is out of the list: its type is in `killer`.
     matches!(by, Some(Ent::Mob(id)) if s.mobs.wither.ticking == Some(id)
         || s.mob_ref(id).is_some_and(|o| o.kind.undead())
-        || s.mobs.killer.as_ref().is_some_and(|k| k.2 == id && k.1.undead()))
+        || s.mobs.killer.as_ref().is_some_and(|k| k.id == id && k.kind.undead()))
 }
 
 /// The wither's server-side damage computation before the common damage; `Some(false)`: hit refused.
@@ -344,53 +339,75 @@ pub fn before_hurt(s: &Server, m: &mut Mob, ty: &str, by: Option<Ent>) -> Option
 
 // ---------- Boss bar ----------
 
+// The bar has no list of players of its own: it is shown to exactly the players paired with the
+// wither (`track`), each given it right after the wither and losing it right before.
+
 fn send_bar(s: &Server, m: &Mob, op: BossOp) {
     let _ = s.send(Event::Boss(BossEvent { id: m.wither.bar, op }));
 }
 
-/// Sent to the registered players if it changes.
-fn set_progress(s: &Server, m: &mut Mob, p: f32) {
-    if p != m.wither.bar_progress {
-        m.wither.bar_progress = p;
-        if m.wither.bar_shown {
-            send_bar(s, m, BossOp::Progress(p));
-        }
+/// Change of the bar sent to the players holding it, whoever is being sent to at the moment.
+fn send_bar_to_holders(s: &Server, m: &Mob, op: BossOp) {
+    if m.track.paired() {
+        s.to_audience(Audience::of(m.track.observers()), || send_bar(s, m, op));
     }
 }
 
-/// After network tracking: player registered when they see the wither,
-/// removed otherwise; custom name changed.
-pub fn bar_track(s: &Server, m: &mut Mob) {
+/// Sent to the players holding the bar if it changes.
+fn set_progress(s: &Server, m: &mut Mob, p: f32) {
+    if p != m.wither.bar_progress {
+        m.wither.bar_progress = p;
+        send_bar_to_holders(s, m, BossOp::Progress(p));
+    }
+}
+
+/// Name of the bar: the wither's displayed name (type or custom name, team) as it is now. Called
+/// right when the wither is built, read or given a custom name, and at no other time: a team joined
+/// or left afterwards, even in the same tick, does not show. The players holding the bar are told.
+pub fn refresh_bar_name(s: &Server, m: &mut Mob) {
     if m.kind != Kind::Wither {
         return;
     }
-    if m.custom_name != m.wither.bar_custom {
-        m.wither.bar_custom = m.custom_name.clone();
-        m.wither.bar_name = display_name(m);
-        if m.wither.bar_shown {
-            send_bar(s, m, BossOp::Name(Some(m.wither.bar_name.clone())));
-        }
+    let name = crate::commands::text::to_nbt(&s.mob_display(m));
+    if name != m.wither.bar_name {
+        m.wither.bar_name = name.clone();
+        send_bar_to_holders(s, m, BossOp::Name(Some(name)));
     }
-    let want = m.track.paired() && !m.removed;
-    if want && !m.wither.bar_shown {
-        m.wither.bar_shown = true;
-        let op = BossOp::Add {
-            name: Some(m.wither.bar_name.clone()),
-            progress: m.wither.bar_progress,
-            color: BAR_COLOR,
-            style: BAR_STYLE,
-            flags: BAR_FLAGS,
-        };
-        send_bar(s, m, op);
-    } else if !want && m.wither.bar_shown {
-        m.wither.bar_shown = false;
+}
+
+/// The wither was just paired with the players being sent to: they get its bar.
+pub fn bar_shown(s: &Server, m: &Mob) {
+    if m.kind != Kind::Wither {
+        return;
+    }
+    let op = BossOp::Add {
+        name: Some(m.wither.bar_name.clone()),
+        progress: m.wither.bar_progress,
+        color: BAR_COLOR,
+        style: BAR_STYLE,
+        flags: BAR_FLAGS,
+    };
+    send_bar(s, m, op);
+}
+
+/// The wither leaves the players being sent to: they lose its bar.
+pub fn bar_hidden(s: &Server, m: &Mob) {
+    if m.kind == Kind::Wither {
         send_bar(s, m, BossOp::Remove);
     }
 }
 
-/// Wither removed from the world: the player leaves the bar.
-pub fn bar_removed(s: &Server, bar: u128) {
-    let _ = s.send(Event::Boss(BossEvent { id: bar, op: BossOp::Remove }));
+/// The wither leaves the world (or this one): every player holding its bar loses it.
+pub fn bar_removed(s: &Server, m: &Mob) {
+    if m.kind == Kind::Wither {
+        send_bar_to_holders(s, m, BossOp::Remove);
+    }
+}
+
+/// Bar of `m` if it is a wither whose bar the player of seat `seat` (`None`: the host) holds.
+pub fn bar_held_by(m: &Mob, seat: Option<usize>) -> Option<u128> {
+    let held = m.kind == Kind::Wither && seat.map_or_else(|| m.track.seen(), |k| m.track.has_guest(k));
+    held.then_some(m.wither.bar)
 }
 
 // ---------- Death ----------
@@ -429,9 +446,15 @@ impl Server {
         }
     }
 
-    /// Same rule on the player's death.
+    /// Same rule on the player's death: the mob of the killing hit (it may be out of the list),
+    /// before the one remembered; never when a player is credited.
     pub(crate) fn wither_rose_player(&mut self) {
-        if self.wither_credit(self.mobs.player_hurt_by, false) {
+        let by_player = self.recent_player_attacker().is_some();
+        let by_wither = match self.prog.attacker.as_deref() {
+            Some(killer) => !by_player && killer.kind == Kind::Wither,
+            None => self.wither_credit(self.mobs.player_hurt_by, by_player),
+        };
+        if by_wither {
             let p = self.pos;
             self.wither_rose_at(p);
         }

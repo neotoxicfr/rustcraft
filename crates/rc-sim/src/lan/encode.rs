@@ -18,10 +18,12 @@ use crate::server::Server;
 pub struct EncState {
     /// Last window opened (`container_close`).
     pub window: i32,
+    /// Number of the next message of a player: a client leaves on a gap.
+    pub next_message: i32,
 }
 
 /// Packet: identifier then body.
-fn pk(id: i32, f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+pub(super) fn pk(id: i32, f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     let mut w = Vec::with_capacity(32);
     write_varint(&mut w, id);
     f(&mut w);
@@ -73,7 +75,7 @@ fn opt_nbt(w: &mut Vec<u8>, n: Option<&Nbt>) {
 }
 
 /// Text component (NBT network form).
-fn text(w: &mut Vec<u8>, c: &rc_text::Component) {
+pub(super) fn text(w: &mut Vec<u8>, c: &rc_text::Component) {
     let n = crate::commands::text::to_nbt(c);
     nbt::write(w, Some(&n));
 }
@@ -203,12 +205,11 @@ fn particle_options(w: &mut Vec<u8>, opts: &str, p: &Particle) {
             p.state.encode(w);
             p.scale.encode(w);
         }
-        "item" => {
-            write_varint(w, p.item.max(1));
-            write_varint(w, 1);
-            write_varint(w, 0);
-            write_varint(w, 0);
-        }
+        "item" => match &p.item {
+            Some(s) => template(w, s),
+            // Item 1, once, without components: a template is never empty.
+            None => [1, 1, 0, 0].into_iter().for_each(|v| write_varint(w, v)),
+        },
         "vibration" => {
             use rc_proto_v777::entity::VibDest;
             let (dest, ticks) = p.vib.unwrap_or((VibDest::Block([0, 0, 0]), 0));
@@ -627,13 +628,10 @@ impl Server {
                 l.online_mode.encode(w);
                 l.enforces_secure_chat.encode(w);
             })),
-            Event::Respawn { keep, .. } => {
-                let info = self.lan_spawn_info();
-                out.push(pk(ids.respawn, |w| {
-                    spawn_info(w, &info);
-                    w.push(*keep);
-                }));
-            }
+            Event::Respawn { spawn, keep, .. } => out.push(pk(ids.respawn, |w| {
+                spawn_info(w, spawn);
+                w.push(*keep);
+            })),
             Event::Time { game_time, clocks } => {
                 let names = self.regs.entries("minecraft:world_clock");
                 out.push(pk(ids.set_time, |w| {
@@ -665,6 +663,7 @@ impl Server {
                 text(w, c);
                 true.encode(w);
             })),
+            Event::SilentActionBar(c) => out.push(pk(ids.action_bar, |w| text(w, c))),
             Event::Commands(_) => {
                 if let Some(body) = crate::lan::commands_body(self, self.cmd.op) {
                     out.push(pk(ids.commands, |w| w.extend_from_slice(&body)));
@@ -868,7 +867,7 @@ impl Server {
             Event::UpdateRecipes(r) => {
                 out.push(pk(ids.update_recipes, |w| crate::lan::recipes::update_recipes(self, w, r)))
             }
-            Event::Recipes(r) => crate::lan::recipes::recipe_event(self, &ids, r, out),
+            Event::Recipes(r) => crate::lan::recipes::recipe_event(&ids, r, out),
             Event::Entity(e) => self.entity_packets(&ids, e, out),
             Event::SpawnPosition { dimension, pos } => out.push(pk(ids.spawn_position, |w| {
                 write_str(w, dimension);
@@ -1057,6 +1056,20 @@ impl Server {
                     w.extend_from_slice(&holder.to_be_bytes());
                 }))
             }
+            // Way of an improved minecart since its last send.
+            Event::Misc(rc_client::misc::Misc::MinecartSteps { id, steps }) => {
+                out.push(pk(ids.move_minecart_along_track, |w| {
+                    write_varint(w, *id);
+                    write_varint(w, steps.len() as i32);
+                    for s in steps {
+                        vec3d(w, s.pos);
+                        vec3d(w, s.vel);
+                        angle(w, s.yaw);
+                        angle(w, s.pitch);
+                        s.weight.encode(w);
+                    }
+                }))
+            }
             // G3-F08: screen effects imposed by `/posteffect` (list of identifiers).
             Event::Misc(rc_client::misc::Misc::PostEffects(list)) => out.push(pk(ids.post_effects, |w| {
                 write_varint(w, list.len() as i32);
@@ -1120,9 +1133,31 @@ impl Server {
         self.life.vit.last_death.as_ref().map(|(d, p)| (d.clone(), BlockPos { x: p[0], y: p[1], z: p[2] }))
     }
 
+    /// The spawn information's flat flag, as the game sets it: the whole save's (its overworld
+    /// generated flat), the same in every dimension, not the current dimension's generator.
+    pub(crate) fn spawn_info_flat(&self) -> bool {
+        self.wgs.is_flat(crate::dims::OVERWORLD)
+    }
+
+    /// The spawn information's sea level, as the game sets it: the current dimension's generator's
+    /// (Nether 32, End 0, flat −63, otherwise 63), not one drawn from the flat flag.
+    pub(crate) fn spawn_info_sea_level(&self) -> i32 {
+        crate::mobs::surface::sea_level(self)
+    }
+
+    /// The current player's client joins the world it is now in, keeping of its player what `keep`
+    /// says.
+    pub(crate) fn send_respawn(&mut self, keep: u8) {
+        let _ = self.send(Event::Respawn {
+            spawn: Box::new(self.lan_spawn_info()),
+            height: self.current_height(),
+            dimension: self.dimension_type_of(&self.dim.name),
+            keep,
+        });
+    }
+
     /// Spawn information of the current player (`respawn`).
     pub(crate) fn lan_spawn_info(&self) -> rc_proto_v777::config::SpawnInfo {
-        let flat = self.is_flat();
         let t = self.dimension_type_of(&self.dim.name);
         let dt = self.regs.entries("minecraft:dimension_type").iter().position(|n| *n == t).unwrap_or(0) as i32;
         rc_proto_v777::config::SpawnInfo {
@@ -1131,11 +1166,11 @@ impl Server {
             hashed_seed: crate::server::sha256_seed(self.seed()),
             game_mode: self.game_mode,
             previous_game_mode: self.pdata.previous_game_mode,
-            debug: false,
-            flat,
+            debug: self.debug_world,
+            flat: self.spawn_info_flat(),
             last_death: self.last_death_pos(),
             portal_cooldown: self.dims.player.cooldown,
-            sea_level: if flat { -63 } else { 63 },
+            sea_level: self.spawn_info_sea_level(),
         }
     }
 }
@@ -1572,6 +1607,24 @@ fn trail_options_round_trip() {
     assert!(r.is_empty());
 }
 
+/// A guest receives the item of a particle with its components (they were dropped), read back by
+/// the client's decoder.
+#[cfg(test)]
+#[test]
+fn item_options_round_trip() {
+    let items = rc_proto_v777::item::ItemCodec::new(&["minecraft:item_model".to_owned()], &[]);
+    let codec = rc_proto_v777::entity::MetaCodec::new(items, &["minecraft:item".to_owned()]);
+    let mut p = Particle::plain(0);
+    let model = b"\x05stick".to_vec().into_boxed_slice();
+    p.item = Some(Box::new(ItemStack { item: 5, count: 1, added: vec![(0, model)], removed: Vec::new() }));
+    let mut w = Vec::new();
+    write_varint(&mut w, 0);
+    particle_options(&mut w, "item", &p);
+    let mut r = rc_proto::Reader::new(&w);
+    assert_eq!(codec.particle(&mut r).expect("decoded"), p);
+    assert!(r.is_empty());
+}
+
 /// L10: a guest receives the water blocks and burst impulse of the geyser particles (they were
 /// zeros) and the block destination of a vibration, read back by the client's decoder.
 #[cfg(test)]
@@ -1594,6 +1647,36 @@ fn geyser_and_vibration_options_round_trip() {
         assert_eq!(codec.particle(&mut r).expect("decoded"), p, "{opts}");
         assert!(r.is_empty(), "{opts}");
     }
+}
+
+/// The spawn information tells the save's flat flag in every dimension and the sea level of the
+/// dimension's own generator, like the game: in a flat save, the overworld says flat and −63, the
+/// Nether flat and 32, the End flat and 0. Before: the Nether and the End said not flat, sea 63.
+#[cfg(test)]
+#[test]
+fn spawn_info_flat_flag_and_sea_level_follow_the_game() {
+    use crate::dims::{END, NETHER};
+    let (mut p, _dir) = crate::other_dimension_send_tests::new_world("spawn-info-sea-level");
+    let read = |s: &crate::server::Server| {
+        let info = s.lan_spawn_info();
+        (info.flat, info.sea_level)
+    };
+    assert_eq!(read(&p.s), (true, -63), "overworld");
+    assert_eq!(p.s.in_world(NETHER, |s| read(s)), (true, 32), "nether");
+    assert_eq!(p.s.in_world(END, |s| read(s)), (true, 0), "end");
+}
+
+/// The host's own client is told the save's flat flag when it changes dimension, like the guests'
+/// (its fog and its horizon follow the flag). Before: not flat outside the overworld.
+#[cfg(test)]
+#[test]
+fn spawn_info_flat_flag_of_the_hosts_client() {
+    use crate::other_dimension_send_tests::{new_world, run};
+    let flags = |events: Vec<Event>| -> Vec<bool> {
+        events.iter().filter_map(|e| if let Event::Respawn { spawn, .. } = e { Some(spawn.flat) } else { None }).collect()
+    };
+    let (mut p, _dir) = new_world("host-flat-flag");
+    assert_eq!(flags(run(&mut p, "execute in minecraft:the_nether run tp @a 0.5 80 0.5")), [true], "travel");
 }
 
 #[cfg(test)]

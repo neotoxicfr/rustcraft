@@ -67,6 +67,8 @@ fn lent_entity_type_matches_the_copy() {
 fn location_walk(paths: ProgressPaths, tag: &str) -> Option<Vec<(usize, usize)>> {
     let (world, data) = (crate::tests::test_world()?, rc_testdata::version_data()?);
     let dir = crate::tests::fresh_copy(&world, tag);
+    // No criterion granted yet, whatever the players of the test world did.
+    let _ = std::fs::remove_dir_all(dir.join("players").join("advancements"));
     let mut p = ProgressPaths::forced(paths, || Probe::open(&dir, Arc::new(data)));
     p.s.loaded = true;
     p.s.game_mode = 0;

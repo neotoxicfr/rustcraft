@@ -1,0 +1,106 @@
+{
+    DataVersion: 4291,
+    block_entities: [
+        {
+            id: "minecraft:banner",
+            CustomName: {
+                text: "root",
+                extra: [
+                    {
+                        text: "a",
+                        clickEvent: {action: "open_url", value: "https://example.com/a?b=c#d"}
+                    },
+                    {text: "a", clickEvent: {action: "open_url", value: "http://x"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "HTTPS://X.Y:80/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "hTTp://a"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "example.com"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "ftp://a"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "mailto:a@example.com"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "HTTP://a b"}},
+                    {text: "a", clickEvent: {action: "open_url", value: " http://a"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a "}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/\""}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/<b>"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/\\"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/^"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/`"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/{b}"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/|"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/%41"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/%4"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/%zz"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/%"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/é"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://é/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/ "}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/ "}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/　"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http:"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http:#a"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http:///x"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://?a"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://#a"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "https:x"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http:?q"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://[::1]/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://[::1]:80/a"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://[::1]x/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://[1.2.3]/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://[::1/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a[b]/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/[b]"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/?[b]"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/#[b]"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http:x[b]"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/#b#c"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a_b.c"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://h:x"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://h:80:90/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://u:p@h/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://u@h@i/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a//b"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http:/a"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/?b?c"}},
+                    {
+                        text: "a",
+                        clickEvent: {action: "open_url", value: "http://a/a:b;c=d,e!f$g&h'(i)*+~"}
+                    },
+                    {text: "a", clickEvent: {action: "open_url", value: ""}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "://a"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "1http://a"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http//a"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a\u007f"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a/\n"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://-a-/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://."}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://a..b/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://256.1.1.1/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://%41/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://[fe80::1%25eth0]/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://[fe80::1%eth0]/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://[v1.a]/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://[]/"}},
+                    {
+                        text: "a",
+                        clickEvent: {action: "open_url", value: "http://[1:2:3:4:5:6:7:8]/"}
+                    },
+                    {
+                        text: "a",
+                        clickEvent: {action: "open_url", value: "http://[1:2:3:4:5:6:7:8:9]/"}
+                    },
+                    {text: "a", clickEvent: {action: "open_url", value: "http://[::1.2.3.4]/"}},
+                    {text: "a", clickEvent: {action: "open_url", value: "http://[g::1]/"}},
+                    {text: "a", clickEvent: {action: "open_url"}},
+                    {text: "a", clickEvent: {action: "open_url", value: 5}},
+                    {
+                        text: "a",
+                        clickEvent: {action: "open_url", value: "http://a", url: "old", x: 1}
+                    }
+                ]
+            }
+        }
+    ]
+}

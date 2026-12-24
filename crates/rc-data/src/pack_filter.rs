@@ -10,6 +10,15 @@ pub struct Filter {
     patterns: Vec<(Option<fancy_regex::Regex>, Option<fancy_regex::Regex>)>,
 }
 
+/// Same patterns, in the same order.
+impl PartialEq for Filter {
+    fn eq(&self, other: &Filter) -> bool {
+        let text = |r: &Option<fancy_regex::Regex>| r.as_ref().map(|r| r.as_str().to_owned());
+        let texts = |f: &Filter| f.patterns.iter().map(|(a, b)| (text(a), text(b))).collect::<Vec<_>>();
+        texts(self) == texts(other)
+    }
+}
+
 impl Filter {
     /// The game tests the namespace and the path separately: the filter applies to a
     /// namespace if ONE pattern accepts it, and hides a path there if ONE pattern (perhaps another) accepts it.
@@ -64,7 +73,8 @@ pub(crate) fn java_pattern(p: &str) -> String {
 pub fn filter(meta: &Value) -> Option<Filter> {
     let block = meta.get("filter")?.get("block")?.as_array()?;
     let pat = |o: &serde_json::Map<String, Value>, k: &str| -> Option<Option<fancy_regex::Regex>> {
-        match o.get(k) {
+        // A `null` counts as absent.
+        match o.get(k).filter(|v| !v.is_null()) {
             None => Some(None),
             Some(v) => {
                 let src = v.as_str()?;
@@ -105,6 +115,8 @@ mod tests {
         assert!(f.hides_file("assets/a/x.png"));
         assert!(!f.hides_file("pack.png"));
         assert!(filter(&serde_json::json!({"filter":{}})).is_none());
+        let f = filter(&serde_json::json!({"filter":{"block":[{"namespace":null,"path":"^x"}]}})).expect("null");
+        assert!(f.hides("any", "x") && !f.hides("any", "y"));
     }
 
     #[test]

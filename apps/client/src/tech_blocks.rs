@@ -16,9 +16,13 @@ use crate::environ::WorldView;
 mod cells;
 #[cfg(test)]
 mod cells_tests;
+pub(crate) mod client_entity;
 
+#[cfg(test)]
+pub(crate) use cells::CellInstance;
+pub(crate) use cells::MARKER_LINE_WIDTH;
 pub use cells::ShowAirCells;
-use cells::{Classifier, MARKER_LINE_WIDTH, marker_corners, marker_style};
+use cells::{Classifier, marker_corners, marker_style};
 
 /// Display duration of a `/test pos` position.
 const HIGHLIGHT_TIME: Duration = Duration::from_secs(10);
@@ -352,8 +356,9 @@ pub struct TechBlocks {
     /// Block entity type (registry index) → type tracked.
     types: Vec<Option<TechKind>>,
     pub map: HashMap<[i32; 3], Tech>,
-    /// Raw data received (F3+I on the client side, Shift).
-    pub raw: HashMap<[i32; 3], Nbt>,
+    /// Raw data received for the block entities of every type, by chunk (F3+I on the client side,
+    /// Shift; block data an adventure predicate asks for).
+    raw: HashMap<[i32; 2], HashMap<[i32; 3], Nbt>>,
     transaction: i32,
     pending: Option<(i32, Pending)>,
     /// Tests registry (margins, required tests).
@@ -362,6 +367,9 @@ pub struct TechBlocks {
     highlights: HashMap<[i32; 3], (String, Instant)>,
     /// Marker kind of every block state (invisible blocks of the save areas).
     marker_kinds: Vec<u8>,
+    /// Plain text of the error markers of each test instance, kept between frames with the text
+    /// context (language, fonts, keys) it was made for.
+    error_texts: HashMap<[i32; 3], (Option<crate::gui::TextContext>, Vec<String>)>,
 }
 
 impl TechBlocks {
@@ -381,6 +389,7 @@ impl TechBlocks {
     pub fn clear(&mut self) {
         self.map.clear();
         self.raw.clear();
+        self.error_texts.clear();
         self.highlights.clear();
     }
 
@@ -413,18 +422,38 @@ impl TechBlocks {
             TechKind::TestInstance => Tech::TestInstance(TestInstance::from_nbt(n)),
         };
         self.map.insert(pos, t);
-        if let Some(n) = nbt {
-            self.raw.insert(pos, n.clone());
+        self.error_texts.remove(&pos);
+    }
+
+    /// Raw data of the block entity at `pos`, as last received.
+    pub fn raw(&self, pos: [i32; 3]) -> Option<&Nbt> {
+        self.raw.get(&[pos[0] >> 4, pos[2] >> 4])?.get(&pos)
+    }
+
+    /// Data received for the block entity at `pos`. Absent: the block is back to its defaults,
+    /// nothing of the old data stays.
+    fn keep_raw(&mut self, pos: [i32; 3], nbt: Option<Nbt>) {
+        let chunk = [pos[0] >> 4, pos[2] >> 4];
+        match nbt {
+            Some(n) => {
+                self.raw.entry(chunk).or_default().insert(pos, n);
+            }
+            None => {
+                if let Some(c) = self.raw.get_mut(&chunk) {
+                    c.remove(&pos);
+                }
+            }
         }
     }
 
-    pub fn load_chunk(&mut self, cx: i32, cz: i32, list: &[rc_proto_v777::chunk::BlockEntity]) {
+    pub fn load_chunk(&mut self, cx: i32, cz: i32, list: Vec<rc_proto_v777::chunk::BlockEntity>) {
         self.forget_chunk(cx, cz);
         for be in list {
+            let pos = [cx * 16 + i32::from(be.x), i32::from(be.y), cz * 16 + i32::from(be.z)];
             if let Some(k) = self.kind(be.kind) {
-                let pos = [cx * 16 + i32::from(be.x), i32::from(be.y), cz * 16 + i32::from(be.z)];
                 self.put(pos, k, be.data.as_ref());
             }
+            self.keep_raw(pos, be.data);
         }
     }
 
@@ -432,19 +461,22 @@ impl TechBlocks {
         if let Some(k) = self.kind(kind) {
             self.put(pos, k, nbt);
         }
+        self.keep_raw(pos, nbt.cloned());
     }
 
     pub fn forget_chunk(&mut self, cx: i32, cz: i32) {
         let inside = |p: &[i32; 3]| p[0] >> 4 == cx && p[2] >> 4 == cz;
         self.map.retain(|p, _| !inside(p));
-        self.raw.retain(|p, _| !inside(p));
+        self.raw.remove(&[cx, cz]);
+        self.error_texts.retain(|p, _| !inside(p));
     }
 
     /// Block replaced: its data leaves if the block changes type.
     pub fn on_block_change(&mut self, pos: [i32; 3], same_block: bool) {
         if !same_block {
             self.map.remove(&pos);
-            self.raw.remove(&pos);
+            self.keep_raw(pos, None);
+            self.error_texts.remove(&pos);
         }
     }
 
@@ -624,9 +656,14 @@ pub fn draw_markers(
         if i.errors.is_empty() || !in_range(t, *pos, eye, render_distance) {
             continue;
         }
-        for (p, text) in &i.errors {
-            let s = rc_text::plain_string(text, &gui.lang);
-            mark(lines, gui, queue, origin, *p, ERROR_FILL, &s);
+        let context = gui.text_context();
+        let (made_for, texts) = tech.error_texts.entry(*pos).or_default();
+        if *made_for != Some(context) {
+            *texts = i.errors.iter().map(|(_, text)| rc_text::plain_string(text, &gui.lang)).collect();
+            *made_for = Some(context);
+        }
+        for ((p, _), text) in i.errors.iter().zip(texts.iter()) {
+            mark(lines, gui, queue, origin, *p, ERROR_FILL, text);
         }
     }
     for (p, (text, _)) in &tech.highlights {
@@ -669,24 +706,34 @@ impl crate::App {
                     let _ = self.session.link.send_block_entity_tag_query(t, pos);
                     return;
                 }
-                let tag = if add_nbt { self.tech.raw.get(&pos).cloned() } else { None };
+                let tag = if add_nbt { self.tech.raw(pos).cloned() } else { None };
                 self.copy_block_command(pos, &state, tag.as_ref());
                 self.feedback("debug.inspect.client.block");
             }
             crate::pick::Hit::Entity { id, .. } => {
-                let Some(e) = self.entities.map.get(&id) else { return };
-                let (kind, pos) = (format!("minecraft:{}", e.kind), e.pos);
+                let (Some((e, _)), Some(pos)) = (self.entities.aimed(id), self.aimed_feet(id)) else { return };
+                let kind = format!("minecraft:{}", e.kind);
                 if add_nbt && pull {
                     let t = self.next_query(Pending::Entity { id: kind, pos });
                     let _ = self.session.link.send_entity_tag_query(t, id);
                     return;
                 }
-                // Client-side entity data not reconstructed: command without data.
-                copy_entity_command(&kind, pos, None);
+                let tag = add_nbt.then(|| self.client_entity_tag(e));
+                copy_entity_command(&kind, pos, tag.as_ref());
                 self.feedback("debug.inspect.client.entity");
             }
             crate::pick::Hit::Miss => {}
         }
+    }
+
+    /// Data of `e` as the client knows it.
+    fn client_entity_tag(&self, e: &crate::entities::Entity) -> Nbt {
+        let render = self.renderer.as_ref().and_then(|r| r.entities.as_ref());
+        client_entity::tag(e, &self.entities, &client_entity::Names {
+            stacks: crate::hotbars::Names::of(&self.data, &self.creative_rec, crate::item_ids::indexed_name_lookups()),
+            variant: &|registry, id| render?.variant_name(registry, id).map(str::to_owned),
+            fixed: &|registry, id| self.data.registry(registry)?.entries.get(usize::try_from(id).ok()?).cloned(),
+        })
     }
 
     fn next_query(&mut self, p: Pending) -> i32 {
@@ -724,12 +771,15 @@ impl crate::App {
 }
 
 fn copy_entity_command(id: &str, pos: [f64; 3], tag: Option<&Nbt>) {
+    crate::debug_sys::set_clipboard(&entity_command(id, pos, tag));
+}
+
+pub(crate) fn entity_command(id: &str, pos: [f64; 3], tag: Option<&Nbt>) -> String {
     let p = format!("{} {} {}", java_fixed2(pos[0]), java_fixed2(pos[1]), java_fixed2(pos[2]));
-    let cmd = match tag {
+    match tag {
         Some(t) => format!("/summon {id} {p} {}", snbt_pretty_entity(t)),
         None => format!("/summon {id} {p}"),
-    };
-    crate::debug_sys::set_clipboard(&cmd);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1035,6 +1085,25 @@ fn pretty(n: &Nbt, o: &mut String, depth: u32, removed: &[&str]) {
 mod tests {
     use super::*;
 
+    /// Column sent again over the one still held (respawn in the same world): the same list, neither
+    /// doubled nor left with a block that is no longer sent.
+    #[test]
+    fn a_column_loaded_again_has_the_list_it_is_sent() {
+        let mut tech = TechBlocks { types: vec![Some(TechKind::Structure)], ..Default::default() };
+        let sent = |x: u8| rc_proto_v777::chunk::BlockEntity { x, z: 3, y: 64, kind: 0, data: None };
+        let held = |t: &TechBlocks| {
+            let mut all: Vec<_> = t.map.keys().copied().collect();
+            all.sort_unstable();
+            all
+        };
+        for _ in 0..2 {
+            tech.load_chunk(1, 0, vec![sent(2), sent(5)]);
+            assert_eq!(held(&tech), [[18, 64, 3], [21, 64, 3]]);
+        }
+        tech.load_chunk(1, 0, vec![sent(5)]);
+        assert_eq!(held(&tech), [[21, 64, 3]]);
+    }
+
     #[test]
     fn java_numbers() {
         assert_eq!(java_float(1.0), "1.0");
@@ -1104,6 +1173,32 @@ mod tests {
             ("text".into(), Nbt::String("Expected stone".into())),
         ])]);
         Nbt::Compound(vec![("data".into(), Nbt::Compound(data)), ("errors".into(), errors)])
+    }
+
+    /// Data that stop coming leave nothing of the old data behind: the shown settings fall back
+    /// to the defaults, and so must the raw data that Shift+F3+I copies.
+    #[test]
+    fn data_update_without_nbt_drops_the_raw_data() {
+        let (pos, other) = ([1, 64, 2], [3, 64, 4]);
+        let data = Nbt::Compound(vec![("mode".into(), Nbt::String("log".into()))]);
+        let mut tech = TechBlocks { types: vec![Some(TechKind::Test), None], ..Default::default() };
+        tech.on_data(pos, 0, Some(&data));
+        tech.on_data(other, 0, Some(&data));
+        assert_eq!(tech.raw(pos), Some(&data));
+        tech.on_data(pos, 0, None);
+        assert_eq!(tech.map.get(&pos), Some(&Tech::Test(2, String::new())));
+        assert!(tech.raw(pos).is_none(), "old data kept after an update without data");
+        assert_eq!(tech.raw(other), Some(&data), "another block untouched");
+        // A block entity that draws nothing here (a sign, a head) keeps its data too, until its
+        // block or its chunk leaves.
+        tech.on_data(pos, 1, Some(&data));
+        assert_eq!(tech.raw(pos), Some(&data), "a type without a drawing");
+        tech.on_block_change(pos, true);
+        assert_eq!(tech.raw(pos), Some(&data), "same block, another state");
+        tech.on_block_change(pos, false);
+        assert!(tech.raw(pos).is_none(), "block replaced");
+        tech.forget_chunk(0, 0);
+        assert!(tech.raw(other).is_none(), "chunk gone");
     }
 
     #[test]

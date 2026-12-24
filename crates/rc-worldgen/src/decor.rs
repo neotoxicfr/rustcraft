@@ -65,6 +65,7 @@ pub struct BiomeClimate {
 }
 
 /// Data prepared once per world (seed, dimension).
+#[derive(Clone)]
 pub struct Decorator {
     pub reg: Registry,
     /// "Pale moss patch" feature resolved once (`RUSTCRAFT_OPT_DECOR_IDS`).
@@ -97,7 +98,8 @@ impl std::fmt::Debug for Decorator {
 pub struct Ctx<'c, 'a> {
     pub r: &'c mut Region<'a>,
     pub d: &'c Decorator,
-    stacks: Vec<Vec<([i32; 3], u16)>>,
+    /// Pending positions of the placements, each with the index of its next modifier.
+    stacks: Vec<Vec<([i32; 3], u32)>>,
     positions: Vec<Vec<[i32; 3]>>,
     pub missing: BTreeMap<String, u32>,
     pub tree: crate::tree::Scratch,
@@ -108,11 +110,11 @@ impl<'c, 'a> Ctx<'c, 'a> {
         Ctx { r, d, stacks: Vec::new(), positions: Vec::new(), missing: BTreeMap::new(), tree: Default::default() }
     }
 
-    pub fn take_stack(&mut self) -> Vec<([i32; 3], u16)> {
+    pub fn take_stack(&mut self) -> Vec<([i32; 3], u32)> {
         self.stacks.pop().unwrap_or_default()
     }
 
-    pub fn give_stack(&mut self, mut v: Vec<([i32; 3], u16)>) {
+    pub fn give_stack(&mut self, mut v: Vec<([i32; 3], u32)>) {
         v.clear();
         self.stacks.push(v);
     }
@@ -197,6 +199,32 @@ impl FlatAdjust {
     }
 }
 
+/// Reads the feature `j` (registry id or inline definition) into `reg`. A feature type the game does
+/// not have is an error here (while decorating it only places nothing).
+fn read_feature(
+    reg: &mut Registry,
+    data: &DecorData,
+    blocks: &Blocks,
+    biome_index: &HashMap<String, u16>,
+    j: &Json,
+) -> Result<crate::feature::FeatureId, Error> {
+    let mut c = ParseCtx { b: blocks, data, biome_index, providers: HashMap::new(), resolving: Vec::new() };
+    let known = reg.features.len();
+    let id = reg.feature_ref(j, &mut c)?;
+    for added in &reg.features[known..] {
+        if let crate::feature::Feature::Unsupported(name) = added {
+            return Err(Error::Missing(format!("feature type {name}")));
+        }
+    }
+    Ok(id)
+}
+
+/// Checks a feature written in a command as the game does when it reads the command: before any
+/// dimension is known.
+pub fn check_feature(data: &DecorData, blocks: &Blocks, j: &Json) -> Result<(), Error> {
+    read_feature(&mut Registry::default(), data, blocks, &HashMap::new(), j).map(|_| ())
+}
+
 impl Decorator {
     /// `biome_names`: possible biomes of the source, in its order (that of the chunk indices).
     pub fn new(data: &DecorData, blocks: &Blocks, biome_names: &[String], seed: i64) -> Result<Decorator, Error> {
@@ -217,7 +245,7 @@ impl Decorator {
     ) -> Result<Decorator, Error> {
         let biome_index: HashMap<String, u16> =
             biome_names.iter().enumerate().map(|(i, n)| (crate::data::full_id(n), i as u16)).collect();
-        let mut c = ParseCtx { b: blocks, data, biome_index: &biome_index, providers: HashMap::new() };
+        let mut c = ParseCtx { b: blocks, data, biome_index: &biome_index, providers: HashMap::new(), resolving: Vec::new() };
         let mut reg = Registry::default();
         let mut per_biome: Vec<Vec<Vec<PlacedId>>> = Vec::new();
         let mut climate = Vec::new();
@@ -383,6 +411,22 @@ impl Decorator {
 
     pub fn geode_noise(&self) -> &crate::noise::NoiseStack {
         &self.geode
+    }
+
+    /// A copy of this decorator that also knows the feature `j` (registry id or inline
+    /// definition), for `/place feature`: the decorator only holds the features its biomes, the
+    /// structures and the live world use.
+    pub fn with_feature(
+        &self,
+        data: &DecorData,
+        blocks: &Blocks,
+        j: &Json,
+    ) -> Result<(Decorator, crate::feature::FeatureId), Error> {
+        let biome_index: HashMap<String, u16> =
+            self.biome_names.iter().enumerate().map(|(i, n)| (crate::data::full_id(n), i as u16)).collect();
+        let mut more = self.clone();
+        let id = read_feature(&mut more.reg, data, blocks, &biome_index, j)?;
+        Ok((more, id))
     }
 
     #[inline]

@@ -8,9 +8,9 @@
 //!   tick by itself, to set against "guest-in-nether");
 //! - "world-visit-round-trip": one visit to the Nether and back (two world exchanges), per call.
 //!
-//! Nanoseconds and allocations per tick (the test allocator's count for this thread), and the
-//! world exchanges per tick (deterministic count). The cases take turns within each round, so
-//! that a loaded machine disturbs them alike. Run alone:
+//! Nanoseconds and allocations per tick (the test allocator's count for this thread; not with
+//! `memstats`, which replaces it), and the world exchanges per tick (deterministic count). The
+//! cases take turns within each round, so that a loaded machine disturbs them alike. Run alone:
 //! `cargo test --release -p rc-sim bench_guest_worlds -- --ignored --nocapture --test-threads=1`.
 
 use std::time::Instant;
@@ -30,7 +30,8 @@ fn server_tick(p: &mut Probe) {
     p.s.game_tick();
     p.s.lan_tick();
     p.s.tick += 1;
-    let _ = p.take_events();
+    // Emptied in place: collecting them would put the bench's own vector into the count.
+    p.session.events.try_iter().for_each(drop);
 }
 
 /// A world whose guest stands at the origin of `world`, its chunks around loaded.
@@ -79,15 +80,19 @@ fn bench_guest_worlds() {
             for _ in 0..TICKS {
                 server_tick(p);
             }
-            ns[k].push(start.elapsed().as_nanos() as f64 / f64::from(TICKS));
-            allocs[k].push((allocations() - before) as f64 / f64::from(TICKS));
+            // Both read before the samples are stored: a vector growing is not the server's.
+            let (elapsed, allocated) = (start.elapsed(), allocations() - before);
+            ns[k].push(elapsed.as_nanos() as f64 / f64::from(TICKS));
+            allocs[k].push(allocated as f64 / f64::from(TICKS));
             swaps[k] = (p.s.chunk_map_swaps - swaps_before) as f64 / f64::from(TICKS);
         }
     }
     for (k, (case, p)) in cases.iter_mut().enumerate() {
         report(BENCH, case, "ns_per_tick", median(&ns[k]));
         report(BENCH, case, "ns_per_tick_best", ns[k].iter().copied().fold(f64::INFINITY, f64::min));
-        report(BENCH, case, "allocs_per_tick", median(&allocs[k]));
+        if !cfg!(feature = "memstats") {
+            report(BENCH, case, "allocs_per_tick", median(&allocs[k]));
+        }
         report(BENCH, case, "world_exchanges_per_tick", swaps[k]);
         p.s.lan_close();
     }

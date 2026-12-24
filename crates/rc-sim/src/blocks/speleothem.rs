@@ -212,7 +212,7 @@ impl Server {
 
     /// Fluid feeding a stalactite: walked up from `p` (same block, pointing down) to the first
     /// other block (the root), then the cell above it: mud gives water (unless water
-    /// evaporates in this dimension), otherwise its fluid if it is a source. Returns (cell,
+    /// evaporates there), otherwise its fluid if it is a source. Returns (cell,
     /// fluid: 0 none, 1 water, 2 lava, its state); `None` if `s` is not a stalactite or the
     /// root is not found within 10 blocks.
     fn drip_source(&self, s: u32, p: P) -> Option<(P, u8, u32)> {
@@ -228,7 +228,7 @@ impl Server {
             if v.block(st) != block {
                 let a = above(q);
                 let at = self.get(a);
-                let fluid = if v.block(at) == self.bs.t.id.mud && self.dim.name != "minecraft:the_nether" {
+                let fluid = if v.block(at) == self.bs.t.id.mud && !self.water_evaporates_at(a) {
                     1
                 } else {
                     match self.fluid_of(at) {
@@ -275,7 +275,7 @@ impl Server {
     /// the root dries into clay (entities raised, "block changed" with the clay); otherwise a
     /// cauldron that takes the fluid below the tip gets a tick in 50 + the fall height. Event
     /// 1504 at the tip in both cases.
-    fn dripstone_transfer(&mut self, s: u32, p: P, r: f32) {
+    pub(crate) fn dripstone_transfer(&mut self, s: u32, p: P, r: f32) {
         if r > DRIP_WATER || self.view().block(self.get(above(p))) == self.view().block(s) {
             return;
         }
@@ -386,8 +386,9 @@ pub(crate) trait SpeleothemRules: BlockReader {
 
     /// Does block `block` hold at `p` with the tip towards `tip`?
     fn spel_valid_at(&self, p: P, block: u16, tip: Dir) -> bool {
-        let b = self.get(rel(p, tip.opposite()));
-        self.view().sturdy(b, tip) || (self.spel_with_dir(b, tip) && self.view().block(b) == block)
+        let bp = rel(p, tip.opposite());
+        let b = self.get(bp);
+        self.view().sturdy(b, tip) && self.lid_bears(bp, tip) || (self.spel_with_dir(b, tip) && self.view().block(b) == block)
     }
 
     /// Survival of a placed state (shape and placement rule).

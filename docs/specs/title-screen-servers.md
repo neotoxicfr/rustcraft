@@ -255,6 +255,9 @@ encryption.
 - Final state: protocol of the response = 777 → "succeeded", otherwise "incompatible".
 - Disconnect before any response → MOTD `cannot_connect`, empty status text, then attempt of the
   legacy ping (§ 3.5).
+- Disconnect after the response but before the pong → no legacy ping and no final state: the row
+  keeps the MOTD, the player count (never the version) and the icon received, with the picture and
+  the tooltip of a query in progress, and no players tooltip.
 
 ### 3.3 Response JSON
 
@@ -349,6 +352,8 @@ Sent only after the modern ping fails, on a new TCP connection (without framing)
   world, if the player is a spectator or dead; maximum delay **30 s** since `login`. The screen
   closes on the next tick (close delay 0 in multiplayer) and the client then signals to the
   server that the player has loaded (packet `player_loaded`).
+- Another screen opened by the server meanwhile takes its place: the welcome of the demo for good, a
+  dialog until it closes. The wait goes on without its screen (stopped while the game is paused).
 
 ## Uncertain points
 

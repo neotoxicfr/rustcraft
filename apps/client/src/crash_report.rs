@@ -1,66 +1,61 @@
 //! Crash reports in the game's format, written to `crash-reports/crash-<date>-client.txt` in the
-//! game folder: header and randomly drawn remark, time, description, error, then the
-//! faulty thread's section and the system details. A single formatter for the panic (any thread,
-//! integrated server included), the deliberate F3+C crash and the profiling `system.txt`.
+//! game folder (`-server.txt` for the integrated server): header and randomly drawn remark, time,
+//! description, error, then the faulty thread's section and the system details. A single formatter
+//! for the panic (any thread, integrated server included), the deliberate F3+C crash and the
+//! profiling `system.txt`.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// Header remarks (game text), chosen by the clock in nanoseconds.
-const COMMENTS: [&str; 34] = [
-    "Who set us up the TNT?",
-    "Everything's going to plan. No, really, that was supposed to happen.",
-    "Uh... Did I do that?",
-    "Oops.",
-    "Why did you do that?",
-    "I feel sad now :(",
-    "My bad.",
-    "I'm sorry, Dave.",
-    "I let you down. Sorry :(",
-    "On the bright side, I bought you a teddy bear!",
-    "Daisy, daisy...",
-    "Oh - I know what I did wrong!",
-    "Hey, that tickles! Hehehe!",
-    "I blame Dinnerbone.",
-    "You should try our sister game, Minceraft!",
-    "Don't be sad. I'll do better next time, I promise!",
-    "Don't be sad, have a hug! <3",
-    "I just don't know what went wrong :(",
-    "Shall we play a game?",
-    "Quite honestly, I wouldn't worry myself about that.",
-    "I bet Cylons wouldn't have this problem.",
-    "Sorry :(",
-    "Surprise! Haha. Well, this is awkward.",
-    "Would you like a cupcake?",
-    "Hi. I'm Minecraft, and I'm a crashaholic.",
-    "Ooh. Shiny.",
-    "This doesn't make any sense!",
-    "Why is it breaking :(",
-    "Don't do that.",
-    "Ouch. That hurt :(",
-    "You're mean.",
-    "This is a token for 1 free hug. Redeem at your nearest Mojangsta: [~~HUG~~]",
-    "There are four lights!",
-    "But it works on my machine.",
+/// Header remarks, chosen by the clock in nanoseconds. Our own wording: the game draws one from
+/// a list of its own, which stays out of the repository (clean room).
+const COMMENTS: [&str; 20] = [
+    "Somebody unwrapped a None.",
+    "The borrow checker saw this coming.",
+    "That was not in the plan.",
+    "A panic, but a polite one.",
+    "The blocks are fine. The code, less so.",
+    "Not my finest tick.",
+    "It compiled, and still.",
+    "Well, that went sideways.",
+    "Back to the crafting table.",
+    "Let us pretend this never happened.",
+    "This is why we write tests.",
+    "The redstone was innocent.",
+    "One more thing for the list.",
+    "Stack trace attached, dignity not included.",
+    "Nobody expected that, least of all me.",
+    "Maybe turn the world off and on again.",
+    "The chunk was loaded. The logic was not.",
+    "A creeper would have made less mess.",
+    "The code does not sleep, but it does stop.",
+    "Something, somewhere, returned an Err.",
 ];
 
-/// Header remarks of the profiler results (game text).
-const PROFILE_COMMENTS: [&str; 15] = [
-    "I'd Rather Be Surfing",
-    "Shiny numbers!",
-    "Am I not running fast enough? :(",
-    "I'm working as hard as I can!",
-    "Will I ever be good enough for you? :(",
-    "Speedy. Zoooooom!",
-    "Hello world",
-    "40% better than a crash report.",
-    "Now with extra numbers",
-    "Now with less numbers",
-    "Now with the same numbers",
-    "You should add flames to things, it makes them go faster!",
-    "Do you feel the need for... optimization?",
-    "*cracks redstone whip*",
-    "Maybe if you treated it better then it'll have more motivation to work faster! Poor server.",
+/// Header remarks of the profiler results (our own wording, like `COMMENTS`).
+const PROFILE_COMMENTS: [&str; 10] = [
+    "Counting every tick so you do not have to.",
+    "Fresh numbers, still warm.",
+    "Where did all the milliseconds go?",
+    "Measured twice, optimised once.",
+    "Every frame has a story.",
+    "Hot paths ahead.",
+    "Benchmarks never lie. Mostly.",
+    "Faster than yesterday, hopefully.",
+    "The flame graph says hello.",
+    "Numbers first, opinions later.",
+];
+
+/// Header remarks of the reports on a chunk not read or not written (our own wording too).
+const CHUNK_COMMENTS: [&str; 8] = [
+    "This chunk went for a walk.",
+    "Sixteen by sixteen blocks of regret.",
+    "A copy of your world is never a bad idea.",
+    "The disk said no.",
+    "Some sectors have a mind of their own.",
+    "There used to be a hill here.",
+    "Handle your region files with care.",
+    "Bedrock is hard, storage is harder.",
 ];
 
 /// Kind of report: header title and remarks.
@@ -68,6 +63,7 @@ const PROFILE_COMMENTS: [&str; 15] = [
 pub enum Kind {
     Crash,
     Profile,
+    ChunkIo,
 }
 
 /// Common header (`---- <title> ----`, remark, empty line); `nanos` draws the remark.
@@ -75,6 +71,7 @@ pub fn header(kind: Kind, nanos: u128) -> String {
     let (title, list): (&str, &[&str]) = match kind {
         Kind::Crash => ("Minecraft Crash Report", &COMMENTS),
         Kind::Profile => ("Minecraft Profiler Results", &PROFILE_COMMENTS),
+        Kind::ChunkIo => ("Minecraft Chunk IO Error Report", &CHUNK_COMMENTS),
     };
     format!("---- {title} ----\n// {}\n\n", list[(nanos % list.len() as u128) as usize])
 }
@@ -132,10 +129,18 @@ pub fn format(c: &Crash<'_>, system: &[(String, String)], time: &str, nanos: u12
     s
 }
 
-/// Writes the report into `crash-reports` in the game folder; returns its path.
-pub fn save(text: &str) -> Option<PathBuf> {
+/// File of the report of a crash of `thread`: the integrated server's thread has its own name, like
+/// the game's.
+fn file_name(stamp: &str, thread: &str) -> String {
+    let side = if thread == "singleplayer" { "server" } else { "client" };
+    format!("crash-{stamp}-{side}.txt")
+}
+
+/// Writes the report of a crash of `thread` into `crash-reports` in the game folder; returns its
+/// path.
+fn save(text: &str, thread: &str) -> Option<PathBuf> {
     let dir = crate::servers::game_dir().join("crash-reports");
-    let path = dir.join(format!("crash-{}-client.txt", crate::debug_keys::file_stamp()));
+    let path = dir.join(file_name(&crate::debug_keys::file_stamp(), thread));
     std::fs::create_dir_all(&dir).ok()?;
     std::fs::write(&path, text).ok()?;
     Some(path)
@@ -149,7 +154,7 @@ pub fn now_text() -> String {
 
 /// Report written now (current time and remark); returns its path.
 pub fn write(c: &Crash<'_>) -> Option<PathBuf> {
-    save(&format(c, &system(), &now_text(), nanos()))
+    save(&format(c, &system(), &now_text(), nanos()), c.thread)
 }
 
 /// Process panic hook (main thread, integrated server, background threads): the
@@ -183,6 +188,13 @@ pub fn install_hook() {
 mod tests {
     use super::*;
 
+    /// The crash of the integrated server is not filed as the client's.
+    #[test]
+    fn a_server_crash_has_its_own_file_name() {
+        assert_eq!(file_name("2026-12-23_10.00.00", "singleplayer"), "crash-2026-12-23_10.00.00-server.txt");
+        assert_eq!(file_name("2026-12-23_10.00.00", "main"), "crash-2026-12-23_10.00.00-client.txt");
+    }
+
     /// Game layout: header, remark, time, description, error, 87-dash line,
     /// thread section then system details with tabs.
     #[test]
@@ -192,7 +204,8 @@ mod tests {
         let sys = [("Minecraft Version".to_owned(), "26.3".to_owned()), ("CPUs".to_owned(), "8".to_owned())];
         let text = format(&c, &sys, "2026-10-24 12:00:00", 3);
         let want = format!(
-            "---- Minecraft Crash Report ----\n// Oops.\n\nTime: 2026-10-24 12:00:00\nDescription: Unexpected error\n\n\
+            "---- Minecraft Crash Report ----\n// A panic, but a polite one.\n\n\
+             Time: 2026-10-24 12:00:00\nDescription: Unexpected error\n\n\
              panic: boom\n\tat src/main.rs:10:5\n\n\n\
              A detailed walkthrough of the error, its code path and all known details is as follows:\n{}\n\n\
              -- Head --\nThread: main\nStacktrace:\n\tat src/main.rs:10:5\n\n\
@@ -200,9 +213,12 @@ mod tests {
             "-".repeat(87)
         );
         assert_eq!(text, want);
-        assert_eq!(format(&c, &sys, "t", 34 + 3), text.replace("2026-10-24 12:00:00", "t"));
+        assert_eq!(format(&c, &sys, "t", COMMENTS.len() as u128 + 3), text.replace("2026-10-24 12:00:00", "t"));
         let ended = Crash { error: "panic: boom\n\tat src/main.rs:10:5\n", ..c };
         assert_eq!(format(&ended, &sys, "2026-10-24 12:00:00", 3), text, "final line break already present");
-        assert_eq!(header(Kind::Profile, 16), "---- Minecraft Profiler Results ----\n// Shiny numbers!\n\n");
+        assert_eq!(
+            header(Kind::Profile, PROFILE_COMMENTS.len() as u128 + 1),
+            "---- Minecraft Profiler Results ----\n// Fresh numbers, still warm.\n\n"
+        );
     }
 }

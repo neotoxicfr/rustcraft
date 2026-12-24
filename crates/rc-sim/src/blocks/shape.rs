@@ -13,45 +13,7 @@ impl Server {
     pub(crate) fn shape_of(&mut self, s: u32, kind: Kind, p: P, dir: Dir, np: P, ns: u32) -> u32 {
         let v = self.view();
         match kind {
-            Kind::Wire => self.wire_update_shape(s, p, dir, ns),
-            Kind::Repeater => {
-                if dir == Dir::Down && !v.rigid_up(ns) {
-                    self.air()
-                } else if dir.axis() != v.facing(s).axis() {
-                    let locked = self.repeater_locked(p, s);
-                    self.view().set_bool(s, PropKey::Locked, locked)
-                } else {
-                    s
-                }
-            }
-            Kind::Comparator => {
-                if dir == Dir::Down && !v.rigid_up(ns) {
-                    self.air()
-                } else {
-                    s
-                }
-            }
             Kind::Observer => self.observer_update_shape(s, p, dir),
-            Kind::RedstoneTorch | Kind::Torch => {
-                if dir == Dir::Down && !v.center_up(self.support_state(below(p))) {
-                    self.air()
-                } else {
-                    s
-                }
-            }
-            Kind::RedstoneWallTorch | Kind::WallTorch => {
-                let f = v.facing(s);
-                if dir.opposite() == f && !self.wall_attach(p, f) { self.air() } else { s }
-            }
-            // The grindstone is not here: it holds without support.
-            Kind::Lever | Kind::Button { .. } => {
-                let c = super::redstone::connected_dir(&v, s);
-                if c.opposite() == dir && !self.face_attach(p, c.opposite()) { self.air() } else { s }
-            }
-            Kind::Plate { .. } | Kind::WeightedPlate { .. } => {
-                let b = self.support_state(below(p));
-                if dir == Dir::Down && !(v.rigid_up(b) || v.center_up(b)) { self.air() } else { s }
-            }
             Kind::PistonHead => {
                 if dir.opposite() == v.facing(s) && !self.piston_head_survives(s, p) {
                     self.air()
@@ -88,6 +50,150 @@ impl Server {
                     self.schedule_tick(p, b, 1);
                 }
                 s
+            }
+            Kind::SugarCane | Kind::Cactus => {
+                if !self.can_survive(s, p) {
+                    let b = v.block(s);
+                    self.schedule_tick(p, b, 1);
+                }
+                s
+            }
+            Kind::Farmland => {
+                if dir == Dir::Up && !self.can_survive(s, p) {
+                    let b = v.block(s);
+                    self.schedule_tick(p, b, 1);
+                }
+                s
+            }
+            Kind::GrowingHead { up } => self.growing_update_shape(s, p, dir, ns, true, up),
+            Kind::GrowingBody { up } => self.growing_update_shape(s, p, dir, ns, false, up),
+            Kind::Support(sup) => self.support_update_shape(sup, s, p, dir),
+            Kind::Bamboo { sapling } => self.bamboo_update_shape(s, p, dir, ns, sapling),
+            Kind::Scaffolding => {
+                let b = v.block(s);
+                self.schedule_tick(p, b, 1);
+                s
+            }
+            Kind::BigDripleaf | Kind::BigDripleafStem => self.dripleaf_update_shape(s, kind, p, dir, ns),
+            Kind::ChorusFlower | Kind::ChorusPlant => self.chorus_update_shape(s, kind, p, dir, ns),
+            Kind::HangingMoss => self.hanging_moss_update_shape(s, p),
+            Kind::Speleothem { .. } => self.speleothem_update_shape(s, p, dir), // G6-F09a
+            Kind::PotentSulfur => self.potent_sulfur_update_shape(s, p),     // G6-F09a
+            // Beehive: a neighbouring fire makes the bees come out.
+            Kind::Beehive => {
+                if v.kind(self.get(np)) == Kind::Fire {
+                    self.hive_fire_near(p);
+                }
+                s
+            }
+            // Covered dirt path: turns back into dirt on the next tick (like
+            // farmland).
+            _ if dir == Dir::Up && v.block(s) == self.bs.t.block_id("minecraft:dirt_path") => {
+                if !self.can_survive(s, p) {
+                    let b = v.block(s);
+                    self.schedule_tick(p, b, 1);
+                }
+                s
+            }
+            _ => self.still_shape(s, kind, p, dir, np, ns),
+        }
+    }
+
+    pub(crate) fn chest_other_half(&self, s: u32, p: P) -> Option<P> {
+        let v = self.view();
+        if v.kind(s) != Kind::Chest || v.get(s, PropKey::Type).is_none_or(|t| t == "single") {
+            return None;
+        }
+        Some(rel(p, self.chest_connected_dir(s)))
+    }
+
+    /// The half that makes a double chest with the one at `p` (state `s`): the neighbour it points
+    /// to, when that is the same block of the opposite type, facing the same way, with its block
+    /// entity. Otherwise the chest counts as a single one.
+    pub(crate) fn chest_partner(&self, s: u32, p: P) -> Option<P> {
+        let other = self.chest_other_half(s, p)?;
+        let (v, o) = (self.view(), self.get(other));
+        let paired = v.block(o) == v.block(s)
+            && v.get(o, PropKey::Type).is_some_and(|t| t != "single" && Some(t) != v.get(s, PropKey::Type))
+            && v.facing(o) == v.facing(s)
+            && self.be_get(other).is_some();
+        paired.then_some(other)
+    }
+
+    /// Raw light (max of sky, block) at `p`, without sky darkening.
+    pub(crate) fn raw_brightness(&self, p: P) -> i32 {
+        let (sky, block) = self.light(p);
+        i32::from(sky.max(block))
+    }
+
+    /// Sky light (`sky`) or block light stored at `p` (the reading of [`Server::light`]).
+    pub(crate) fn light_at(&self, p: P, sky: bool) -> i32 {
+        let (sky_level, block_level) = self.light(p);
+        i32::from(if sky { sky_level } else { block_level })
+    }
+}
+
+/// Survival, attachment and connection rules, shared by the server and the client's
+/// placement prediction (one source, read through [`BlockReader`]).
+pub(crate) trait ShapeRules: BlockReader {
+    /// "Snowable" block (grass, podzol, mycelium).
+    fn snowy_block(&self, s: u32) -> bool {
+        matches!(self.state_name(s), "minecraft:grass_block" | "minecraft:podzol" | "minecraft:mycelium")
+    }
+
+    /// Grass, podzol, mycelium `s` whose neighbour above became `ns`: snowy according to it (tag
+    /// `snow`); `None` for any other block or side.
+    fn snowy_shape(&self, s: u32, dir: Dir, ns: u32) -> Option<u32> {
+        let v = self.view();
+        let snowy = || self.tag("minecraft:snow", v.block(ns));
+        (dir == Dir::Up && self.snowy_block(s)).then(|| v.set_bool(s, PropKey::Snowy, snowy()))
+    }
+
+    /// Shape update of a block that only changes its state (no tick, no draw): new state, air when
+    /// it no longer holds. Read by the server and by the client's prediction.
+    fn still_shape(&self, s: u32, kind: Kind, p: P, dir: Dir, np: P, ns: u32) -> u32 {
+        let v = self.view();
+        match kind {
+            Kind::Wire => self.wire_update_shape(s, p, dir, ns),
+            Kind::Repeater => {
+                if dir == Dir::Down && !(v.rigid_up(ns) && self.lid_bears(np, Dir::Up)) {
+                    self.air_state()
+                } else if dir.axis() != v.facing(s).axis() {
+                    let locked = self.repeater_locked(p, s);
+                    self.view().set_bool(s, PropKey::Locked, locked)
+                } else {
+                    s
+                }
+            }
+            Kind::Comparator => {
+                if dir == Dir::Down && !(v.rigid_up(ns) && self.lid_bears(np, Dir::Up)) {
+                    self.air_state()
+                } else {
+                    s
+                }
+            }
+            Kind::RedstoneTorch | Kind::Torch => {
+                if dir == Dir::Down
+                    && !(v.center_up(self.support_state(below(p))) && self.lid_bears(below(p), Dir::Up))
+                {
+                    self.air_state()
+                } else {
+                    s
+                }
+            }
+            Kind::RedstoneWallTorch | Kind::WallTorch => {
+                let f = v.facing(s);
+                if dir.opposite() == f && !self.wall_attach(p, f) { self.air_state() } else { s }
+            }
+            // The grindstone is not here: it holds without support.
+            Kind::Lever | Kind::Button { .. } => {
+                let c = super::redstone::connected_dir(&v, s);
+                if c.opposite() == dir && !self.face_attach(p, c.opposite()) { self.air_state() } else { s }
+            }
+            Kind::Plate { .. } | Kind::WeightedPlate { .. } => {
+                let b = self.support_state(below(p));
+                let holds = (v.rigid_up(b) || v.center_up(b)) && self.lid_bears(below(p), Dir::Up);
+                if dir == Dir::Down && !holds { self.air_state() } else { s }
             }
             Kind::Fence => {
                 if dir.horizontal() {
@@ -142,15 +248,18 @@ impl Server {
                 let half = v.get(s, PropKey::Half).unwrap_or("lower");
                 let lower = half == "lower";
                 if dir.axis() != 1 || lower != (dir == Dir::Up) {
-                    if lower && dir == Dir::Down && !v.sturdy(self.support_state(below(p)), Dir::Up) {
-                        self.air()
+                    if lower
+                        && dir == Dir::Down
+                        && !(v.sturdy(self.support_state(below(p)), Dir::Up) && self.lid_bears(below(p), Dir::Up))
+                    {
+                        self.air_state()
                     } else {
                         s
                     }
                 } else if matches!(v.kind(ns), Kind::Door { .. }) && v.get(ns, PropKey::Half) != Some(half) {
                     self.view().set(ns, PropKey::Half, half)
                 } else {
-                    self.air()
+                    self.air_state()
                 }
             }
             Kind::Bed => {
@@ -162,7 +271,7 @@ impl Server {
                         let occ = v.get_bool(ns, PropKey::Occupied);
                         self.view().set_bool(s, PropKey::Occupied, occ)
                     } else {
-                        self.air()
+                        self.air_state()
                     }
                 } else {
                     s
@@ -177,7 +286,7 @@ impl Server {
                 } else if self.can_survive(s, p) {
                     s
                 } else {
-                    self.air()
+                    self.air_state()
                 }
             }
             Kind::Bush
@@ -193,7 +302,7 @@ impl Server {
                 if self.can_survive(s, p) {
                     s
                 } else {
-                    self.air()
+                    self.air_state()
                 }
             }
             Kind::AttachedStem => {
@@ -204,24 +313,24 @@ impl Server {
                         || (mine.contains("melon") && n == "minecraft:melon")
                 };
                 if !fruit_ok && dir == v.facing(s) {
-                    let stem = self.bs.t.pair[v.block(s) as usize];
+                    let stem = self.table().pair[v.block(s) as usize];
                     self.view().set_int(self.view().default_state(stem), PropKey::Age, 7)
                 } else if self.can_survive(s, p) {
                     s
                 } else {
-                    self.air()
+                    self.air_state()
                 }
             }
             Kind::Cocoa => {
                 if dir == v.facing(s) && !self.tag_id(crate::tag_bits::TagId::SupportsCocoa, v.block(ns)) {
-                    self.air()
+                    self.air_state()
                 } else {
                     s
                 }
             }
             Kind::Ladder => {
                 let f = v.facing(s);
-                if dir.opposite() == f && !self.wall_attach(p, f) { self.air() } else { s }
+                if dir.opposite() == f && !self.wall_attach(p, f) { self.air_state() } else { s }
             }
             Kind::Lantern => {
                 let hanging = v.get_bool(s, PropKey::Hanging);
@@ -229,8 +338,8 @@ impl Server {
                 if c.opposite() == dir {
                     let support = self.get(rel(p, dir));
                     let ok = if hanging { v.center_down(support) } else { v.center_up(support) };
-                    if !ok {
-                        return self.air();
+                    if !(ok && self.lid_bears(rel(p, dir), c)) {
+                        return self.air_state();
                     }
                 }
                 s
@@ -239,7 +348,7 @@ impl Server {
                 if dir == Dir::Down
                     && !self.view().info(self.support_state(below(p))).has(rc_data::flags::LEGACY_SOLID)
                 {
-                    self.air()
+                    self.air_state()
                 } else {
                     s
                 }
@@ -249,46 +358,32 @@ impl Server {
                 if dir.opposite() == f
                     && !self.view().info(self.support_state(rel(p, f.opposite()))).has(rc_data::flags::LEGACY_SOLID)
                 {
-                    self.air()
+                    self.air_state()
                 } else {
                     s
                 }
             }
-            Kind::SugarCane | Kind::Cactus => {
-                if !self.can_survive(s, p) {
-                    let b = v.block(s);
-                    self.schedule_tick(p, b, 1);
-                }
-                s
-            }
-            Kind::Farmland => {
-                if dir == Dir::Up && !self.can_survive(s, p) {
-                    let b = v.block(s);
-                    self.schedule_tick(p, b, 1);
-                }
-                s
-            }
             Kind::Fire => {
                 if self.can_survive(s, p) {
                     let age = v.get_int(s, PropKey::Age);
-                    let f = self.fire_state_for(p);
-                    if self.view().block(f) == self.bs.t.id.fire { self.view().set_int(f, PropKey::Age, age) } else { f }
+                    let f = self.fire_state_at(p);
+                    if self.view().block(f) == self.table().id.fire { self.view().set_int(f, PropKey::Age, age) } else { f }
                 } else {
-                    self.air()
+                    self.air_state()
                 }
             }
             Kind::SoulFire => {
                 if self.tag_id(crate::tag_bits::TagId::SoulFireBaseBlocks, v.block(self.support_state(below(p)))) {
                     v.default_state(v.block(s))
                 } else {
-                    self.air()
+                    self.air_state()
                 }
             }
             Kind::Chest => self.chest_shape(s, dir, ns),
             Kind::Rail | Kind::PoweredRail | Kind::DetectorRail => s,
             Kind::TripwireHook => {
                 if dir.opposite() == v.facing(s) && !self.hook_survives(s, p) {
-                    self.air()
+                    self.air_state()
                 } else {
                     s
                 }
@@ -304,51 +399,21 @@ impl Server {
             Kind::NoteBlock if dir.axis() == 1 => self.note_with_instrument(s, p),
             Kind::Vine => self.vine_update_shape(s, p, dir),
             Kind::Multiface => self.multiface_update_shape(s, p, dir),
-            Kind::GrowingHead { up } => self.growing_update_shape(s, p, dir, ns, true, up),
-            Kind::GrowingBody { up } => self.growing_update_shape(s, p, dir, ns, false, up),
-            Kind::Support(sup) => self.support_update_shape(sup, s, p, dir),
-            Kind::Bamboo { sapling } => self.bamboo_update_shape(s, p, dir, ns, sapling),
-            Kind::Scaffolding => {
-                let b = v.block(s);
-                self.schedule_tick(p, b, 1);
-                s
-            }
-            Kind::BigDripleaf | Kind::BigDripleafStem => self.dripleaf_update_shape(s, kind, p, dir, ns),
-            Kind::ChorusFlower | Kind::ChorusPlant => self.chorus_update_shape(s, kind, p, dir, ns),
             Kind::Bell => self.bell_update_shape(s, p, dir, np, ns),
             // Huge mushroom: the face against the same block goes out (never relit).
             Kind::HugeMushroom if v.block(ns) == v.block(s) => v.set_bool(s, dir.key(), false),
-            Kind::HangingMoss => self.hanging_moss_update_shape(s, p),
-            Kind::Speleothem { .. } => self.speleothem_update_shape(s, p, dir), // G6-F09a
-            Kind::PotentSulfur => self.potent_sulfur_update_shape(s, p),     // G6-F09a
             Kind::PaleMossCarpet => self.moss_carpet_update_shape(s, p),
             // Campfire: signal (high smoke) depending on the hay bale below.
             Kind::Campfire if dir == Dir::Down => {
-                let hay = v.block(ns) == self.bs.t.block_id("minecraft:hay_block");
+                let hay = v.block(ns) == self.table().block_id("minecraft:hay_block");
                 v.set_bool(s, PropKey::SignalFire, hay)
-            }
-            // Beehive: a neighbouring fire makes the bees come out.
-            Kind::Beehive => {
-                if v.kind(self.get(np)) == Kind::Fire {
-                    self.hive_fire_near(p);
-                }
-                s
-            }
-            // Covered dirt path: turns back into dirt on the next tick (like
-            // farmland).
-            _ if dir == Dir::Up && v.block(s) == self.bs.t.block_id("minecraft:dirt_path") => {
-                if !self.can_survive(s, p) {
-                    let b = v.block(s);
-                    self.schedule_tick(p, b, 1);
-                }
-                s
             }
             _ => s,
         }
     }
 
-    /// Linked halves of a double plant: the half that loses its sister → air; the lower one also tests
-    /// its survival when the block below changes.
+    /// Linked halves of a double plant: the half that loses its sister → air; both test their
+    /// survival when anything changes around them, as any plant does.
     fn double_plant_shape(&self, s: u32, p: P, dir: Dir, ns: u32) -> u32 {
         let v = self.view();
         let half = v.get(s, PropKey::Half).unwrap_or("lower");
@@ -357,9 +422,9 @@ impl Server {
             || lower != (dir == Dir::Up)
             || (v.block(ns) == v.block(s) && v.get(ns, PropKey::Half) != Some(half))
         {
-            if lower && dir == Dir::Down && !self.can_survive(s, p) { self.air() } else { s }
+            if self.can_survive(s, p) { s } else { self.air_state() }
         } else {
-            self.air()
+            self.air_state()
         }
     }
 
@@ -399,7 +464,7 @@ impl Server {
     }
 
     /// Default state `target` that takes the values of the common properties of `from`.
-    pub(crate) fn with_props_of(&self, target: u32, from: u32) -> u32 {
+    fn with_props_of(&self, target: u32, from: u32) -> u32 {
         let v = self.view();
         let mut out = target;
         for (name, values, i) in v.props_sorted(from) {
@@ -408,30 +473,6 @@ impl Server {
         out
     }
 
-    pub(crate) fn chest_other_half(&self, s: u32, p: P) -> Option<P> {
-        let v = self.view();
-        if v.kind(s) != Kind::Chest || v.get(s, PropKey::Type).is_none_or(|t| t == "single") {
-            return None;
-        }
-        Some(rel(p, self.chest_connected_dir(s)))
-    }
-
-    /// Raw light (max of sky, block) at `p`, without sky darkening.
-    pub(crate) fn raw_brightness(&self, p: P) -> i32 {
-        let (sky, block) = self.light(p);
-        i32::from(sky.max(block))
-    }
-
-    /// Sky light (`sky`) or block light stored at `p` (the reading of [`Server::light`]).
-    pub(crate) fn light_at(&self, p: P, sky: bool) -> i32 {
-        let (sky_level, block_level) = self.light(p);
-        i32::from(if sky { sky_level } else { block_level })
-    }
-}
-
-/// Survival, attachment and connection rules, shared by the server and the client's
-/// placement prediction (one source, read through [`BlockReader`]).
-pub(crate) trait ShapeRules: BlockReader {
     /// Does the block hold in place?
     fn can_survive(&self, s: u32, p: P) -> bool {
         let v = self.view();
@@ -472,7 +513,11 @@ pub(crate) trait ShapeRules: BlockReader {
                     bb == v.block(s) && v.get(b, PropKey::Half) == Some("lower")
                 } else if v.block(s) == self.table().id.tall_seagrass {
                     let f = self.fluid_at(p);
-                    v.sturdy(b, Dir::Up) && !veg("minecraft:cannot_support_seagrass") && f.kind == 1 && f.source
+                    v.sturdy(b, Dir::Up)
+                        && self.lid_bears(bp, Dir::Up)
+                        && !veg("minecraft:cannot_support_seagrass")
+                        && f.kind == 1
+                        && f.source
                 } else if v.has(s, PropKey::Facing) {
                     // Small dripleaf: block of its tag, or vegetation ground under a
                     // source water.
@@ -498,7 +543,7 @@ pub(crate) trait ShapeRules: BlockReader {
                 } else if veg("minecraft:support_override_snow_layer") {
                     true
                 } else {
-                    let full_top = self.face_full_up(b);
+                    let full_top = self.face_full_up(b) && self.lid_keeps_face(bp, Dir::Up);
                     full_top || (bb == self.table().id.snow && v.get_int(b, PropKey::Layers) == 8)
                 }
             }
@@ -530,7 +575,7 @@ pub(crate) trait ShapeRules: BlockReader {
                     && !v.info(self.get(above(p))).has(rc_data::flags::LIQUID)
             }
             Kind::Farmland => !v.legacy_solid(self.get(above(p))) || self.maintains_farmland(p),
-            Kind::Fire => v.sturdy(b, Dir::Up) || self.fire_valid_location(p),
+            Kind::Fire => v.sturdy(b, Dir::Up) && self.lid_bears(bp, Dir::Up) || self.fire_valid_location(p),
             Kind::TripwireHook => self.hook_survives(s, p),
             Kind::Vine => self.vine_survives(s, p),
             Kind::Multiface => self.multiface_survives(s, p),
@@ -562,12 +607,12 @@ pub(crate) trait ShapeRules: BlockReader {
 
     fn wall_attach(&self, p: P, facing: Dir) -> bool {
         let q = rel(p, facing.opposite());
-        self.view().sturdy(self.support_state(q), facing)
+        self.view().sturdy(self.support_state(q), facing) && self.lid_bears(q, facing)
     }
 
     fn face_attach(&self, p: P, toward: Dir) -> bool {
         let q = rel(p, toward);
-        self.view().sturdy(self.support_state(q), toward.opposite())
+        self.view().sturdy(self.support_state(q), toward.opposite()) && self.lid_bears(q, toward.opposite())
     }
 
     fn connection_exception(&self, s: u32) -> bool {

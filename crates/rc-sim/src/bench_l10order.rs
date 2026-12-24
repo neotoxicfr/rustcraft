@@ -23,7 +23,9 @@ fn scene(tag: &str, family_of: impl Fn(usize) -> usize) {
             "minecraft:item ~ ~ ~ {Item:{id:\"minecraft:stone\",count:1},PickupDelay:32767s}",
             "minecraft:experience_orb ~ ~ ~ {Value:1}",
             "minecraft:pig ~ ~ ~ {NoAI:1b}",
-            "minecraft:arrow ~ ~1 ~",
+            // An arrow stuck in the ground goes away after 1,200 ticks: counted from far below 0,
+            // its life outlasts the 2,060 ticks of the scene.
+            "minecraft:arrow ~ ~1 ~ {life:-30000s}",
             "minecraft:minecart ~ ~ ~",
         ]
     };
@@ -40,14 +42,17 @@ fn scene(tag: &str, family_of: impl Fn(usize) -> usize) {
         p.s.game_tick();
         p.s.tick += 1;
     }
-    let count = p.s.life.drops.len()
-        + p.s.bs.entities.list.len()
-        + p.s.life.orbs.len()
-        + p.s.mobs.list.iter().count()
-        + p.s.proj.list.len()
-        + p.s.carts.list.len();
+    let count = |p: &Probe| {
+        p.s.life.drops.len()
+            + p.s.bs.entities.list.len()
+            + p.s.life.orbs.len()
+            + p.s.mobs.list.iter().count()
+            + p.s.proj.list.len()
+            + p.s.carts.list.len()
+    };
     let ticks = 400;
     let mut all = Vec::new();
+    let mut counts = vec![count(&p)];
     for _ in 0..5 {
         let t = std::time::Instant::now();
         for _ in 0..ticks {
@@ -56,9 +61,11 @@ fn scene(tag: &str, family_of: impl Fn(usize) -> usize) {
             let _ = p.take_events();
         }
         all.push(t.elapsed().as_secs_f64() * 1.0e6 / f64::from(ticks));
+        counts.push(count(&p));
     }
     let shown: Vec<String> = all.iter().map(|us| format!("{us:.0}")).collect();
-    eprintln!("bench_l10order {tag}: µs per server tick {} ({count} entities)", shown.join(" "));
+    // Before the first series, then after each: a series is only comparable at a constant count.
+    eprintln!("bench_l10order {tag}: µs per server tick {} (entities {counts:?})", shown.join(" "));
     finish(p, dir);
 }
 
@@ -110,6 +117,7 @@ fn bench_l10order_rejoin() {
 #[test]
 #[ignore = "measurement bench"]
 fn bench_l10order_walk() {
+    crate::mobs::index::set_verify(false);
     eprintln!(
         "bench_l10order sizes: item {} orb {} tracker {} stack {}",
         std::mem::size_of::<crate::drops::ItemEnt>(),

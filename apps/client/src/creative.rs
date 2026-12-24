@@ -21,6 +21,10 @@ pub struct Received {
     enchantment_names: Vec<String>,
     enchantment_max_levels: Vec<Option<i32>>,
     banner_patterns: Vec<String>,
+    /// Trim materials (id order).
+    pub trim_materials: Vec<String>,
+    trim_patterns: Vec<String>,
+    songs: Vec<String>,
     /// Tags per registry: registry → (tag → ids).
     tags: HashMap<String, Vec<(String, Vec<i32>)>>,
     /// Incremented on every change (compared with the last parameter set, § 3.1).
@@ -41,9 +45,18 @@ impl Received {
             "minecraft:instrument" => self.instruments = names(),
             "minecraft:enchantment" => {
                 self.enchantment_names = names();
-                self.enchantment_max_levels = entries.iter().map(|(_, nbt)| int(nbt, "max_level")).collect();
+                // The game's registry refuses a maximum level outside 1..=255 (the connection
+                // fails); such a value is ignored here, so a hostile one cannot make the book
+                // lists unbounded (`creative-inventory.md` § 3.2).
+                let level = |n: &Option<rc_proto::nbt::Nbt>| {
+                    n.as_ref()?.get("max_level")?.as_i64().filter(|v| (1..=255).contains(v)).map(|v| v as i32)
+                };
+                self.enchantment_max_levels = entries.iter().map(|(_, nbt)| level(nbt)).collect();
             }
             "minecraft:banner_pattern" => self.banner_patterns = names(),
+            "minecraft:trim_material" => self.trim_materials = names(),
+            "minecraft:trim_pattern" => self.trim_patterns = names(),
+            "minecraft:jukebox_song" => self.songs = names(),
             _ => return,
         }
         self.generation += 1;
@@ -70,6 +83,9 @@ impl Received {
             "minecraft:instrument" => &self.instruments,
             "minecraft:enchantment" => &self.enchantment_names,
             "minecraft:banner_pattern" => &self.banner_patterns,
+            "minecraft:trim_material" => &self.trim_materials,
+            "minecraft:trim_pattern" => &self.trim_patterns,
+            "minecraft:jukebox_song" => &self.songs,
             _ => &[],
         }
     }
@@ -458,6 +474,24 @@ mod tests {
             // A bare tag name reads the `minecraft` namespace.
             assert_eq!(idx.query("#minecraft:log", &tags, once), (vec![2], vec!["logs".to_owned()]));
         }
+    }
+
+    /// Maximum enchantment levels outside the game's 1..=255 are ignored: a hostile server cannot
+    /// make the per-level book lists unbounded.
+    #[test]
+    fn received_enchantment_levels_stay_in_the_game_range() {
+        use rc_proto::nbt::Nbt::{Compound, Int, Long};
+        let entry = |name: &str, level| (name.to_owned(), Some(Compound(vec![("max_level".into(), level)])));
+        let mut r = Received::default();
+        r.registry("minecraft:enchantment", &[
+            entry("a:huge", Int(i32::MAX)),
+            entry("a:zero", Int(0)),
+            entry("a:over", Int(256)),
+            entry("a:wrapped", Long((1 << 32) + 5)),
+            entry("a:ok", Int(255)),
+            (String::from("a:none"), None),
+        ]);
+        assert_eq!(r.enchantment_max_levels, [None, None, None, None, Some(255), None]);
     }
 
     /// Stacks differing by an added or a removed component stay apart, the count does not count,

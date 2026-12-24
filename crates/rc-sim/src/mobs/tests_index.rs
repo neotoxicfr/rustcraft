@@ -140,6 +140,25 @@ fn index_equals_scan() {
     }
 }
 
+/// Two mobs with the same identifier and UUID, the first dead and the second alive: the search
+/// with a predicate returns the second one itself (not the first, and not a copy of it).
+#[test]
+fn find_uuid_where_tells_duplicates_apart() {
+    let mut mobs = Mobs::default();
+    let mut dead = Mob::new(Kind::Zombie, 7, 0x1007, [1.0, 64.0, 1.0], 0.0, JRand::new(1));
+    dead.health = 0.0;
+    let alive = Mob::new(Kind::Zombie, 7, 0x1007, [2.0, 64.0, 2.0], 0.0, JRand::new(2));
+    assert!(alive.health > 0.0);
+    mobs.push(Box::new(dead));
+    mobs.push(Box::new(alive));
+    let (first, second) = (mobs.list.get(0).expect("first"), mobs.list.get(1).expect("second"));
+    let found = mobs.find_uuid_where(0x1007, |o| o.health > 0.0).expect("the living duplicate");
+    assert!(std::ptr::eq(found, second), "the dead duplicate (or a copy) was returned");
+    let any = mobs.find_uuid_where(0x1007, |_| true).expect("first duplicate");
+    assert!(std::ptr::eq(any, first), "without a filter the first one comes first");
+    assert!(mobs.find_uuid_where(0x1007, |_| false).is_none());
+}
+
 /// Sabotage of the index: a wrong hint that the read did not check would be seen.
 #[test]
 fn index_sabotage_vu() {
@@ -434,7 +453,8 @@ fn prefilter_same_neighbours() {
                 list.iter().flatten().filter(|o| o.alive() && o.bbox().intersects(&bb)).map(|o| o.id).collect();
             let new: Vec<i32> = list.iter().flatten().filter(|o| o.alive() && o.touches(&bb)).map(|o| o.id).collect();
             assert_eq!(old, new, "neighbours of {} ({:?})", m.id, m.kind);
-            pairs += old.len();
+            // Contacts between two different mobs only (a living mob always touches itself).
+            pairs += old.iter().filter(|&&id| id != m.id).count();
         }
     }
     assert!(pairs > 10_000, "too few contacts ({pairs}): worlds too sparse to prove anything");

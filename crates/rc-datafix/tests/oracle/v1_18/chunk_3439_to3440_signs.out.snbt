@@ -1,0 +1,42 @@
+{
+    block_entities: [
+        {
+            id: "minecraft:sign",
+            Text1: "{\"text\":\"x\"}",
+            front_text: {
+                messages: ["{\"text\":\"x\"}", "{\"text\":\"x\"}", "{\"text\":\"x\"}", "{\"text\":\"x\"}"]
+            }
+        },
+        {
+            back_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            },
+            _filtered_correct: 1b,
+            is_waxed: 0b,
+            id: "minecraft:hanging_sign",
+            front_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            }
+        },
+        {
+            back_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            },
+            _filtered_correct: 1b,
+            is_waxed: 0b,
+            id: "minecraft:hanging_sign",
+            front_text: {
+                color: "black",
+                messages: ["{\"text\":\"x\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            }
+        }
+    ],
+    DataVersion: 3439
+}

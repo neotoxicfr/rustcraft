@@ -144,7 +144,7 @@ impl Reply<'_> {
     fn answer(&self, latency_ms: u64) -> Result<PingOutcome, StatusError> {
         let status = status::parse_status_json(&self.json());
         let compatible = self.protocol == rc_proto_v777::PROTOCOL;
-        Ok(PingOutcome::Modern(status::Pinged { status, latency_ms, compatible }))
+        Ok(PingOutcome::Modern(status::Pinged { status, latency_ms: Some(latency_ms), compatible }))
     }
 }
 
@@ -163,7 +163,7 @@ fn deliver(screen: &Multiplayer, id: u64, answer: Result<PingOutcome, StatusErro
 
 /// Anti-hang guard of the waits on the machine's sockets and threads: never the normal path of a
 /// test, which waits for its condition.
-const GUARD: Duration = Duration::from_secs(120);
+pub(super) const GUARD: Duration = Duration::from_secs(120);
 
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let guard = Instant::now() + GUARD;
@@ -423,6 +423,42 @@ fn kept_row_texts_are_the_texts_built_every_frame() {
     assert_eq!(kept_builds, 5 * 5 + 2);
 }
 
+/// A server that answers the status and never the ping: like the game, the row shows its MOTD
+/// and its players (not the version, even of another protocol) and keeps its icon, while the
+/// status picture and its tooltip stay those of a query in progress. (The row used to say that
+/// the server could not be reached.)
+#[test]
+fn status_without_a_pong_keeps_the_row_in_progress() {
+    let lang = rc_text::Lang::default();
+    let icon = png_icon(64, 4);
+    for protocol in [rc_proto_v777::PROTOCOL, 47] {
+        let reply = Reply {
+            motd: "Hello".into(),
+            players: Some((7, 20, &["Zoé"])),
+            version: "Some version",
+            protocol,
+            favicon: Some(&icon),
+        };
+        let mut answer = reply.answer(0);
+        if let Ok(PingOutcome::Modern(pinged)) = &mut answer {
+            pinged.latency_ms = None;
+        }
+        let mut row = Row::new(ServerEntry::new("s", "s.example"));
+        row.set_ping(Ping::Pinging);
+        assert!(row.take_answer(answer), "new icon to save");
+        assert_eq!(row.entry.icon.as_ref(), Some(&icon));
+        // No players tooltip: it is for finished queries only.
+        assert!(matches!(row.ping, Ping::NoPong(_)), "{:?}", row.ping);
+        let texts = RowTexts::new(&Fixed, &lang, "s", &row.ping, ROW_W - 4);
+        assert_eq!(texts.motd_lines, [styled(&Component::text("Hello"), &lang)]);
+        assert_eq!(texts.status, player_count(Some((7, 20)), &lang), "protocol {protocol}");
+        for ms in (0..800).step_by(100) {
+            assert_eq!(status_sprite(&row.ping, 1, ms), status_sprite(&Ping::Pinging, 1, ms));
+        }
+        assert_eq!(status_tooltip(&row.ping, &lang), status_tooltip(&Ping::Pinging, &lang));
+    }
+}
+
 // --- Writes of servers.dat ---
 
 /// Eight servers answer in the same frame with a new icon: one write of `servers.dat` instead of
@@ -670,6 +706,27 @@ fn lan_worlds_are_found_again_after_each_refresh() {
     }
     stop.store(true, Ordering::Relaxed);
     announcer.join().expect("announcer");
+}
+
+/// A world of the local network is joined as such (its host lets in an account it cannot check, the
+/// window title names it), a server of the file is not.
+#[test]
+fn a_lan_row_joins_a_lan_world() {
+    let mut screen = Multiplayer::open(scratch("lan-row"), ALL_ON);
+    screen.rows = vec![Row::new(ServerEntry::new("Server", "server.example.com"))];
+    screen.lan_worlds = vec![("Somebody - World".into(), "127.0.0.1:25565".into())];
+    let mut joined = |row| {
+        let mut list = crate::widgets::List::new(0, 0, 300, 100, 300, 36);
+        list.selected = Some(row);
+        screen.panel.list = Some(list);
+        match screen.join_selected() {
+            Some(Out::Join(e)) => Some((e.ip, e.lan)),
+            _ => None,
+        }
+    };
+    assert_eq!(joined(0), Some(("server.example.com".to_owned(), false)));
+    assert_eq!(joined(1), None, "the line of the search");
+    assert_eq!(joined(2), Some(("127.0.0.1:25565".to_owned(), true)));
 }
 
 // --- Whole screen, on the GPU interface ---

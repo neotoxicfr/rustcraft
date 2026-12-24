@@ -12,6 +12,8 @@ use rc_data::Aabb;
 use rc_proto_v777::entity::{AddEntity, Meta};
 use rc_proto_v777::item::ItemStack;
 
+mod ecarts_m23;
+
 /// Fixed generator (xorshift 64): the scene depends only on the seed.
 struct Rng(u64);
 
@@ -251,7 +253,7 @@ impl Scene {
         let reach = pick::AttackReach { min: 2.0, max: 4.5, margin: 0.125 };
         let open = [-3.0e7, 3.0e7, -3.0e7, 3.0e7];
         let attack =
-            pick::pick_attack(self.eye, self.dir, reach, 0.0, 4.5, open, &shape, &pick::no_interaction, rebuild(list));
+            pick::pick_attack(self.eye, self.eye, self.dir, reach, 0.0, 4.5, open, &shape, &pick::no_interaction, rebuild(list));
         [normal, attack]
     }
 }
@@ -264,22 +266,23 @@ fn camera_box(eye: [f64; 3]) -> Aabb {
     Aabb { min: [eye[0] - 0.3, eye[1] - 1.62, eye[2] - 0.3], max: [eye[0] + 0.3, eye[1] + 0.18, eye[2] + 0.3] }
 }
 
-/// A candidate as bits: id, box, radius, same vehicle as the camera, section.
-type Snapshot = (i32, [u64; 6], u64, bool, [i32; 3]);
+/// A candidate as bits: id, box, radius, same vehicle as the camera, aimed at from inside, section.
+type Snapshot = (i32, [u64; 6], u64, [bool; 2], Option<[i32; 3]>);
 
 fn snapshot(c: &Candidate) -> Snapshot {
     let b = [c.bb.min[0], c.bb.min[1], c.bb.min[2], c.bb.max[0], c.bb.max[1], c.bb.max[2]];
-    (c.id, b.map(f64::to_bits), c.radius.to_bits(), c.same_vehicle, c.section)
+    (c.id, b.map(f64::to_bits), c.radius.to_bits(), [c.same_vehicle, c.from_inside], c.section)
 }
 
 fn rebuild(list: &[Snapshot]) -> impl Iterator<Item = Candidate> + '_ {
-    list.iter().map(|&(id, b, r, same_vehicle, section)| {
+    list.iter().map(|&(id, b, r, [same_vehicle, from_inside], section)| {
         let b = b.map(f64::from_bits);
         Candidate {
             id,
             bb: Aabb { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] },
             radius: f64::from_bits(r),
             same_vehicle,
+            from_inside,
             section,
         }
     })
@@ -315,6 +318,47 @@ fn targets_match_the_old_code_frame_after_frame() {
         assert_eq!(differ, 0, "{paths:?}: frames that differ");
         assert!(aimed > 1_000, "{paths:?}: the scene aims at too few entities ({aimed})");
     }
+}
+
+/// The neighbours of the player, looked for every tick, and the crosshair read the same kept box: a
+/// frame holding a map (1 block wide, 0.75 without) is aimed at by its edge whichever asked first,
+/// and even when another reader says it holds none.
+#[test]
+fn neighbours_leave_the_box_of_a_framed_map_alone() {
+    let data = data();
+    let mut s = Scene::new(&data, 15, 0);
+    let map = s.map_item.clone();
+    assert!(map.is_some(), "map_id component missing");
+    for (id, kind) in [(1, "item_frame"), (2, "glow_item_frame")] {
+        let pos = [f64::from(id) * 2.0 - 2.5, 65.5, 2.96875];
+        // Hung on a wall to the south.
+        let kind = type_id(&s.ents.type_names, kind);
+        let add = AddEntity { id, uuid: id as u128, kind, pos, velocity: [0.0; 3], pitch: 0.0, yaw: 0.0, head_yaw: 0.0, data: 2 };
+        s.ents.apply(EntityEvent::Add(Box::new(add)));
+        s.ents.apply(EntityEvent::Data { id, values: vec![(9, Meta::Item(map.clone()))] });
+    }
+    let paths = TargetPaths { kind_flags: true, cached_boxes: true };
+    let scores = crate::scoreboard::Scoreboard::default();
+    let look = |s: &Scene, holds_a_map: &dyn Fn(&Entity) -> bool| -> Vec<f64> {
+        let mut out = Vec::new();
+        let teams = (&scores, &s.players, "Me");
+        crate::player_env::nearby(&s.ents, s.eye, teams, &|_| false, (&|_| None, holds_a_map), &mut out);
+        out.iter().map(|n| n.bb.max[0] - n.bb.min[0]).collect()
+    };
+    let old = s.candidates(TargetPaths::OLD);
+    assert_eq!(old.len(), 2);
+    let rule = |e: &Entity| crate::debug_render::framed_map(e, &s.ids);
+    // Neighbours first, then the crosshair, then the neighbours again.
+    assert_eq!(look(&s, &rule), [1.0, 1.0]);
+    assert_eq!(s.candidates(paths), old);
+    assert_eq!(look(&s, &|_| false), [0.75, 0.75]);
+    assert_eq!(s.candidates(paths), old, "after a reader that knows no map");
+    assert_eq!(look(&s, &rule), [1.0, 1.0]);
+    // The edge of the map, outside the box of an empty frame: 0.44 from its centre.
+    s.eye = [-0.5 + 0.44, 65.5, 0.5];
+    look(&s, &|_| false);
+    let hits = s.hits(&s.candidates(paths));
+    assert!(matches!(hits[0], Hit::Entity { id: 1, .. }), "{:?}", hits[0]);
 }
 
 /// Sabotage: a box key that forgets the scale attribute keeps a stale box; the proof sees it.

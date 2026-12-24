@@ -9,13 +9,14 @@ use std::borrow::Borrow;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::Error;
-use crate::biome::{BiomeSource, ClimateList, quantize};
+use crate::{Error, PackOverlay};
+use crate::biome::{BiomeSource, ChunkBiomes, ClimateList, quantize};
+use crate::blend::{Blend, OldChunk};
 use crate::data::{DataPack, full_id};
 use crate::decor::{DecorStats, Decorator};
 use crate::decor_blocks::{Blocks, State};
 use crate::decor_data::DecorData;
-use crate::decor_region::{DecoChunk, FINAL_HMS, Hm, Region};
+use crate::decor_region::{DecoChunk, FINAL_HMS, Hm, OldStep, Region};
 use crate::json::Json;
 use crate::palette::{AIR, BlockId};
 use crate::proto::ProtoTerrain;
@@ -33,6 +34,8 @@ pub struct WorldData {
     pub blocks: Arc<Blocks>,
     /// Structure templates (read on demand).
     pub templates: Arc<crate::template::Templates>,
+    /// The data packs these data were read under.
+    pub packs: Arc<PackOverlay>,
     /// Biome parameter lists already parsed, per preset (`RUSTCRAFT_OPT_SHARED_CLIMATE_LISTS`).
     climate_lists: std::sync::Mutex<Vec<(String, ClimateList)>>,
     /// Processor lists shared by every generator of these data (`RUSTCRAFT_OPT_SHARED_PROC_LISTS`).
@@ -49,19 +52,34 @@ impl WorldData {
     /// `jar`: client (or server) jar; `reports`: `reports/` folder of the official data
     /// generator (biome parameter lists), if it exists.
     pub fn load(jar: &Path, reports: Option<&Path>, v: &rc_data::VersionData) -> Result<Self, Error> {
+        Self::load_with_packs(jar, reports, v, &Arc::default())
+    }
+
+    /// [`WorldData::load`] under the data packs of a world.
+    pub fn load_with_packs(
+        jar: &Path,
+        reports: Option<&Path>,
+        v: &rc_data::VersionData,
+        packs: &Arc<PackOverlay>,
+    ) -> Result<Self, Error> {
         let mut pack = DataPack::from_jar(jar)?;
         if let Some(r) = reports {
             pack.add_reports(r)?;
         }
-        let decor = DecorData::from_jar(jar)?;
+        let mut decor = DecorData::from_jar(jar)?;
+        if !packs.is_empty() {
+            pack.apply(packs)?;
+            decor.apply(packs);
+        }
         let blocks = Arc::new(Blocks::new(v, &decor)?);
-        let templates =
-            Arc::new(crate::template::Templates::for_world(decor.files_of("template"), &blocks, blocks_key(jar, v)));
+        let key = blocks_key(jar, v) + &packs.digest();
+        let templates = Arc::new(crate::template::Templates::for_world(decor.files_of("template"), &blocks, key));
         Ok(WorldData {
             pack: Arc::new(pack),
             decor,
             blocks,
             templates,
+            packs: packs.clone(),
             climate_lists: Default::default(),
             proc_lists: Default::default(),
         })
@@ -70,6 +88,9 @@ impl WorldData {
     /// Biome parameter list of a preset (report of the data generator): parsed once per world
     /// data, then copied for each generator, which is far cheaper than parsing the report again.
     fn climate_list(&self, preset: &str) -> Result<ClimateList, Error> {
+        // A data pack may name one of the game's two lists otherwise.
+        let named = self.pack.json("multi_noise_biome_source_parameter_list", preset).ok();
+        let preset = named.as_ref().and_then(|j| j.get("preset")).and_then(Json::as_str).unwrap_or(preset);
         if !crate::opt::shared_climate_lists() {
             return ClimateList::from_report(&self.pack, preset);
         }
@@ -94,13 +115,18 @@ impl WorldData {
     /// Data shared by all the users of the same jar in the process (dimension generators,
     /// spawn point search, `/locate`, `/place`): built once as long as
     /// a user holds them (the cache only keeps a weak reference: nothing stays in
-    /// memory once the world is closed). The data depend only on the jar, the reports and the
-    /// version, never on the world (its data packs do not touch generation here).
+    /// memory once the world is closed). The data depend on the jar, the reports, the version and
+    /// what the world's data packs change of them (`packs`).
     /// `RUSTCRAFT_OPT_WORLDDATA_SHARE=0`: each call reloads (old path).
-    pub fn shared(jar: &Path, reports: Option<&Path>, v: &rc_data::VersionData) -> Result<Arc<Self>, Error> {
+    pub fn shared(
+        jar: &Path,
+        reports: Option<&Path>,
+        v: &rc_data::VersionData,
+        packs: &Arc<PackOverlay>,
+    ) -> Result<Arc<Self>, Error> {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if !*ON.get_or_init(|| rc_data::env_str!("RUSTCRAFT_OPT_WORLDDATA_SHARE") != Some("0")) {
-            return Self::load(jar, reports, v).map(Arc::new);
+            return Self::load_with_packs(jar, reports, v, packs).map(Arc::new);
         }
         type Key = (std::path::PathBuf, Option<std::path::PathBuf>, String, usize, usize);
         static CACHE: std::sync::Mutex<Vec<(Key, std::sync::Weak<WorldData>)>> = std::sync::Mutex::new(Vec::new());
@@ -115,10 +141,13 @@ impl WorldData {
         // one.
         let mut c = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         c.retain(|(_, w)| w.strong_count() > 0);
-        if let Some(wd) = c.iter().find(|(k, _)| *k == key).and_then(|(_, w)| w.upgrade()) {
+        let same = |(k, w): &(Key, std::sync::Weak<WorldData>)| {
+            if *k == key { w.upgrade().filter(|wd| wd.packs == *packs) } else { None }
+        };
+        if let Some(wd) = c.iter().find_map(same) {
             return Ok(wd);
         }
-        let wd = Arc::new(Self::load(jar, reports, v)?);
+        let wd = Arc::new(Self::load_with_packs(jar, reports, v, packs)?);
         c.push((key, Arc::downgrade(&wd)));
         Ok(wd)
     }
@@ -134,7 +163,8 @@ fn blocks_key(jar: &Path, v: &rc_data::VersionData) -> String {
 /// Generator of a dimension as described by the world settings.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GenSpec {
-    /// Noise settings (`minecraft:overworld`…) and biome source.
+    /// Noise settings (`minecraft:overworld`…, or their JSON when the world writes them in place)
+    /// and biome source.
     Noise {
         settings: String,
         source: SourceSpec,
@@ -148,6 +178,8 @@ pub enum GenSpec {
 pub enum SourceSpec {
     /// Named parameter list (`minecraft:overworld`, `minecraft:nether`).
     MultiNoise(String),
+    /// Parameter list written in place: its JSON.
+    MultiNoiseList(Json),
     TheEnd,
     Fixed(String),
     /// Checkerboard: biomes (identifiers or `#tag`, in order) and scale.
@@ -185,7 +217,27 @@ impl FlatSpec {
             structure_overrides: Some(vec!["minecraft:strongholds".into(), "minecraft:villages".into()]),
         }
     }
+
+    /// Refuses the layers the game refuses to read (a thickness outside 0..=4064, or a total
+    /// above 4064: the span of heights a dimension can have), before any layer is expanded block
+    /// by block: a thickness read from a world's settings can be anything.
+    pub fn check_layers(&self) -> Result<(), Error> {
+        let mut total = 0i64;
+        for (name, n) in &self.layers {
+            if !(0..=FLAT_LAYERS_MAX).contains(&i64::from(*n)) {
+                return Err(Error::Format(format!("flat layer {name}: thickness {n} outside 0..={FLAT_LAYERS_MAX}")));
+            }
+            total += i64::from(*n);
+        }
+        if total > FLAT_LAYERS_MAX {
+            return Err(Error::Format(format!("flat layers: total thickness {total} above {FLAT_LAYERS_MAX}")));
+        }
+        Ok(())
+    }
 }
+
+/// Highest thickness of a flat world's layer, and of all its layers together.
+const FLAT_LAYERS_MAX: i64 = 4064;
 
 enum Kind {
     Noise(Box<TerrainGenerator>),
@@ -342,11 +394,47 @@ pub struct DimGen {
     spawn_targets: Vec<SpawnTarget>,
     /// Structures (world with structures, noise generator).
     pub structures: Option<Arc<crate::structure::StructureGen>>,
-    /// What it takes to build the regeneration generator below y = 0 (noise world going down
-    /// below 0): data, settings, biome source.
-    retro_parts: Option<Box<(Arc<DataPack>, String, BiomeSource)>>,
-    /// Regeneration generator (and its state table), built at the first converted chunk.
+    /// What it takes to build the two generators below (noise world): data, settings, biome source.
+    old_terrain_parts: Option<Box<(Arc<DataPack>, String, BiomeSource)>>,
+    /// Regeneration generator below y = 0 (and its state table), built at the first converted chunk.
     retro_gen: std::sync::OnceLock<Option<RetroGen>>,
+    /// Generator of the chunks that blend into old terrain, built at the first of them.
+    blending_gen: std::sync::OnceLock<Option<Box<TerrainGenerator>>>,
+}
+
+/// An old chunk as the generation around it sees it.
+#[derive(Debug, Clone)]
+pub struct OldNeighbour {
+    /// What the new terrain blends into; `None`: the old terrain was not kept, only the biomes were.
+    pub edges: Option<Arc<OldChunk>>,
+    /// Biomes of its whole column ([`DecoChunk::biomes`]).
+    pub biomes: Vec<u16>,
+    /// Its part below 0 is still to be made (its biomes too).
+    pub without_band: bool,
+}
+
+/// Gives the old chunk at a position, `None` for a chunk of this version.
+pub type OldAround<'a> = dyn Fn((i32, i32)) -> Option<Arc<OldNeighbour>> + Sync + 'a;
+
+/// What a chunk near old ones is made from: the old chunks, and the biomes of the 3 × 3 chunks as
+/// they really are ([`DimGen::prepare_biomes_near_old`]).
+#[derive(Clone, Copy)]
+pub struct OldSurroundings<'a> {
+    pub old: &'a OldAround<'a>,
+    pub biomes: &'a BiomeCache,
+}
+
+impl OldSurroundings<'_> {
+    /// What the chunk `at` blends into, `None` out of reach of every old chunk.
+    fn blend(&self, at: (i32, i32)) -> Option<Arc<Blend>> {
+        Blend::around(at, |p| (self.old)(p)?.edges.clone()).map(Arc::new)
+    }
+}
+
+impl std::fmt::Debug for OldSurroundings<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "OldSurroundings({} chunks with biomes)", self.biomes.chunks.len())
+    }
 }
 
 type RetroGen = (Box<TerrainGenerator>, Vec<State>);
@@ -398,24 +486,41 @@ fn parse_param(j: &Json) -> Option<(i64, i64)> {
 }
 
 impl DimGen {
-    /// `dimension`: `minecraft:overworld`… (world height); `decorate`: decoration active
-    /// (disabled for flat worlds without features).
+    /// Generator of one of the game's dimensions (`minecraft:overworld`…), at its usual height.
     pub fn new(w: &WorldData, spec: &GenSpec, dimension: &str, seed: i64) -> Result<Self, Error> {
-        let (min_y, height) = world_height(dimension);
+        Self::with_height(w, spec, dimension, world_height(dimension), seed)
+    }
+
+    /// Generator of a dimension whose world has the given bottom and height (`min_y`, `height`):
+    /// its dimension type decides them, not its name nor its noise settings.
+    pub fn with_height(
+        w: &WorldData,
+        spec: &GenSpec,
+        dimension: &str,
+        (min_y, height): (i32, i32),
+        seed: i64,
+    ) -> Result<Self, Error> {
         let dimension = full_id(dimension);
         match spec {
             GenSpec::Noise { settings, source } => {
+                let (pack, settings) = if settings.starts_with('{') {
+                    let mut pack = DataPack::clone(&w.pack);
+                    pack.insert("noise_settings/minecraft:written_in_place", settings.clone());
+                    (Arc::new(pack), "minecraft:written_in_place")
+                } else {
+                    (w.pack.clone(), settings.as_str())
+                };
                 let src = match source {
                     SourceSpec::MultiNoise(p) => BiomeSource::MultiNoise(w.climate_list(p)?),
+                    SourceSpec::MultiNoiseList(j) => BiomeSource::MultiNoise(ClimateList::from_json(j, false)?),
                     SourceSpec::TheEnd => BiomeSource::TheEnd,
                     SourceSpec::Fixed(b) => BiomeSource::Fixed(full_id(b)),
                     SourceSpec::Checkerboard { biomes, scale } => {
                         BiomeSource::checkerboard(&crate::biome::biome_list(&w.decor, biomes), *scale)?
                     }
                 };
-                let retro_parts = (min_y < crate::decor_region::RETRO_BAND.1)
-                    .then(|| Box::new((w.pack.clone(), full_id(settings), src.clone())));
-                let mut t = TerrainGenerator::new(&w.pack, &full_id(settings), src, seed, min_y, height)?;
+                let old_terrain_parts = Some(Box::new((pack.clone(), full_id(settings), src.clone())));
+                let mut t = TerrainGenerator::new(&pack, &full_id(settings), src, seed, min_y, height)?;
                 let to_state = (0..t.blocks.len())
                     .map(|i| {
                         let name = t.blocks.name(i as u16);
@@ -423,7 +528,7 @@ impl DimGen {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 let final_map_bits = to_state.iter().map(|&s| w.blocks.facts(s).hm).collect();
-                let spawn_targets = Self::spawn_targets(&w.pack, settings, &mut t)?;
+                let spawn_targets = Self::spawn_targets(&pack, settings, &mut t)?;
                 let biome_names = t.biome_names.clone();
                 let mut deco = Decorator::new(&w.decor, &w.blocks, &biome_names, seed)?;
                 deco.templates = Some(w.templates.clone());
@@ -448,11 +553,14 @@ impl DimGen {
                     biome_names,
                     spawn_targets,
                     structures: None,
-                    retro_parts,
+                    old_terrain_parts,
                     retro_gen: std::sync::OnceLock::new(),
+                    blending_gen: std::sync::OnceLock::new(),
                 })
             }
             GenSpec::Flat(f) => {
+                // Checked once here: `enable_structures` expands the same settings again.
+                f.check_layers()?;
                 let mut layers = Vec::new();
                 for (name, n) in &f.layers {
                     let s = crate::data::with_full_id(name, |n| w.blocks.state_from_str(n))
@@ -500,8 +608,9 @@ impl DimGen {
                     biome_names,
                     spawn_targets: Vec::new(),
                     structures: None,
-                    retro_parts: None,
+                    old_terrain_parts: None,
                     retro_gen: std::sync::OnceLock::new(),
+                    blending_gen: std::sync::OnceLock::new(),
                 })
             }
             GenSpec::Debug => Ok(DimGen {
@@ -522,8 +631,9 @@ impl DimGen {
                 biome_names: vec!["minecraft:plains".into()],
                 spawn_targets: Vec::new(),
                 structures: None,
-                retro_parts: None,
+                old_terrain_parts: None,
                 retro_gen: std::sync::OnceLock::new(),
+                blending_gen: std::sync::OnceLock::new(),
             }),
         }
     }
@@ -653,16 +763,46 @@ impl DimGen {
         }
     }
 
+    /// The `starts` of [`Self::structures_nbt`] alone, as their pieces are now (empty without
+    /// structures).
+    pub fn starts_nbt(&self, cx: i32, cz: i32) -> rc_proto::nbt::Nbt {
+        match (&self.structures, self.structure_terrain()) {
+            (Some(sg), Some(t)) => crate::structure_nbt::chunk_starts(sg, cx, cz, t, &self.blocks, None),
+            _ => rc_proto::nbt::Nbt::Compound(Vec::new()),
+        }
+    }
+
     /// Writes into the chunk's `structures` compound the current state of its starts' pieces that
     /// placement changed (kept height, chest or spawner placed), as the game saves its live start.
-    /// Called after a decoration for the region and before the chunk leaves as a full chunk: a
-    /// stronghold corridor far from the starting chunk is placed outside its region. Not when a
-    /// proto-chunk is written: that moment depends on evictions, and the file would with it.
-    pub fn refresh_placement_state(&self, c: &mut DecoChunk) {
-        let (Some(sg), Some(t)) = (&self.structures, self.structure_terrain()) else { return };
+    /// Called after a decoration for the region, for the starting chunk of a spider corridor placed
+    /// farther, and before the chunk leaves as a full chunk: a stronghold corridor far from the
+    /// starting chunk is placed outside its region. Not when a proto-chunk is written: that moment
+    /// depends on evictions, and the file would with it. Returns whether anything changed.
+    pub fn refresh_placement_state(&self, c: &mut DecoChunk) -> bool {
         let (cx, cz) = (c.cx, c.cz);
-        if let Some(s) = &mut c.structures {
-            crate::structure_nbt::refresh_placement_state(sg, cx, cz, t, &self.blocks, s);
+        c.structures.as_mut().is_some_and(|s| self.refresh_structures(cx, cz, s))
+    }
+
+    /// [`Self::refresh_placement_state`] on the `structures` compound of chunk (cx, cz) alone.
+    pub fn refresh_structures(&self, cx: i32, cz: i32, structures: &mut rc_proto::nbt::Nbt) -> bool {
+        let (Some(sg), Some(t)) = (&self.structures, self.structure_terrain()) else { return false };
+        crate::structure_nbt::refresh_placement_state(sg, cx, cz, t, &self.blocks, structures)
+    }
+
+    /// Takes back the placement state recorded in the `structures` compound of chunk (cx, cz)
+    /// (`structure_nbt::restore_placement_state`).
+    pub fn restore_structures(&self, cx: i32, cz: i32, structures: &rc_proto::nbt::Nbt) {
+        if let (Some(sg), Some(t)) = (&self.structures, self.structure_terrain()) {
+            crate::structure_nbt::restore_placement_state(sg, cx, cz, t, &self.blocks, structures);
+        }
+    }
+
+    /// A spider corridor born in chunk `start` crosses chunk `over`, its spawner placed or not
+    /// (`structure_nbt::spider_corridor_over`); false without structures.
+    pub fn spider_corridor_over(&self, start: (i32, i32), over: (i32, i32), placed: bool) -> bool {
+        match (&self.structures, self.structure_terrain()) {
+            (Some(sg), Some(t)) => crate::structure_nbt::spider_corridor_over(sg, start, over, placed, t, &self.blocks),
+            _ => false,
         }
     }
 
@@ -778,8 +918,10 @@ impl DimGen {
     }
 
     /// New chunk at status `terrain` with its `structures` compound (`saved`: the compound of a
-    /// proto-chunk read from disk, kept as is). Its references are walked once, for the beard of
-    /// the terrain and for the compound, then handed back for [`Self::decorate_reusing`].
+    /// proto-chunk read from disk, kept as is; without `References`, its references were not
+    /// computed yet and are added, see [`with_references`]). Its references are walked once, for
+    /// the beard of the terrain and for the compound, then handed back for
+    /// [`Self::decorate_reusing`].
     pub fn terrain_with_structures(
         &self,
         cx: i32,
@@ -792,7 +934,10 @@ impl DimGen {
         else {
             // Old path: a walk inside the terrain, another for the compound.
             let mut c = self.terrain(cx, cz, cache, None);
-            c.structures = Some(saved.unwrap_or_else(|| self.structures_nbt(cx, cz)));
+            c.structures = Some(match saved {
+                Some(s) => with_references(s, || self.structures_nbt(cx, cz)),
+                None => self.structures_nbt(cx, cz),
+            });
             return (c, None);
         };
         // Counted before the walk: a clear during it must leave these references stale.
@@ -806,9 +951,11 @@ impl DimGen {
             // Flat and debug worlds: the structures do not shape the terrain.
             Kind::Flat { .. } | Kind::Debug => self.terrain(cx, cz, cache, None),
         };
-        c.structures = Some(saved.unwrap_or_else(|| {
-            crate::structure_nbt::chunk_structures_from(sg, cx, cz, t, &self.blocks, None, &references)
-        }));
+        let fresh = || crate::structure_nbt::chunk_structures_from(sg, cx, cz, t, &self.blocks, None, &references);
+        c.structures = Some(match saved {
+            Some(s) => with_references(s, fresh),
+            None => fresh(),
+        });
         let kept = self
             .reference_use
             .kept_for_decoration
@@ -871,7 +1018,7 @@ impl DimGen {
     fn retro_gen(&self) -> Option<&RetroGen> {
         self.retro_gen
             .get_or_init(|| {
-                let p = self.retro_parts.as_ref()?;
+                let p = self.old_terrain_parts.as_ref().filter(|_| self.min_y < crate::decor_region::RETRO_BAND.1)?;
                 let t = TerrainGenerator::retro(&p.0, &p.1, p.2.clone(), self.seed).ok()?;
                 if t.biome_names != self.biome_names {
                     return None;
@@ -884,13 +1031,83 @@ impl DimGen {
             .as_ref()
     }
 
+    /// Generator of the chunks that blend into old terrain (built at first need): the ordinary one
+    /// with the blending functions, same blocks in the same order.
+    fn blending_gen(&self) -> Option<&TerrainGenerator> {
+        self.blending_gen
+            .get_or_init(|| {
+                let p = self.old_terrain_parts.as_ref()?;
+                let height = (self.min_y, self.height);
+                let t = TerrainGenerator::with_blending(&p.0, &p.1, p.2.clone(), self.seed, height, true).ok()?;
+                let states: Option<Vec<State>> =
+                    (0..t.blocks.len()).map(|i| self.blocks.state_from_str(t.blocks.name(i as u16))).collect();
+                (t.biome_names == self.biome_names && states? == self.to_state).then(|| Box::new(t))
+            })
+            .as_deref()
+    }
+
+    /// Puts in `near` the biomes of `targets` and of the chunks around them as the chunks have
+    /// them: those of an old chunk, those of the noise bent by the old terrain in reach elsewhere.
+    /// `base`: the biomes of the source, already prepared for the same targets.
+    pub fn prepare_biomes_near_old(
+        &self,
+        near: &mut BiomeCache,
+        base: &BiomeCache,
+        targets: &[(i32, i32)],
+        old: &OldAround<'_>,
+    ) {
+        use rayon::prelude::*;
+        let Kind::Noise(t) = &self.kind else { return };
+        near.as_they_are = true;
+        let around = |(x, z): (i32, i32), reach: i32| {
+            (-reach..=reach).flat_map(move |dx| (-reach..=reach).map(move |dz| (x + dx, z + dz)))
+        };
+        let mut wanted: Vec<(i32, i32)> = targets.iter().flat_map(|&p| around(p, 1)).collect();
+        wanted.retain(|p| !near.chunks.contains_key(p));
+        wanted.sort_unstable();
+        wanted.dedup();
+        let made: Vec<_> = wanted
+            .par_iter()
+            .map(|&p| {
+                let source = || t.chunk_biomes(p.0, p.1);
+                let mut biomes = base.chunks.get(&p).cloned().unwrap_or_else(source);
+                self.bend_biomes(p, &mut biomes, old);
+                (p, biomes)
+            })
+            .collect();
+        near.chunks.extend(made);
+        for p in targets.iter().flat_map(|&p| around(p, 8)) {
+            if let Some(&cave_biome) = base.carver.get(&p) {
+                near.carver.insert(p, cave_biome);
+            }
+        }
+    }
+
+    /// The biomes chunk `at` really has, from those of the noise.
+    fn bend_biomes(&self, at: (i32, i32), biomes: &mut ChunkBiomes, old: &OldAround<'_>) {
+        let itself = old(at);
+        if let Some(c) = itself.as_ref().filter(|c| !c.without_band) {
+            biomes.data.copy_from_slice(&c.biomes);
+            return;
+        }
+        if let Some(blend) = Blend::around(at, |p| old(p)?.edges.clone()) {
+            blend.bend_biomes([at.0 * 4, biomes.min_qy, at.1 * 4], &mut biomes.data);
+        }
+        if let Some(c) = itself {
+            self.keep_old_biomes(&c.biomes, &mut biomes.data);
+        }
+    }
+
     /// Regeneration below y = 0 of an old converted chunk (`below_zero_retrogen`): biomes of
     /// the −64..−1 band (cave biomes of the noise kept, otherwise the old biome of the column at
     /// y = 0), terrain of the band (noise, surface, aquifers, caves) under the kept old blocks,
     /// old bedrock (y 0 to 4) changed to deepslate, columns without bedrock emptied over
-    /// the band, height maps redone. `None`: not a converted chunk, or generator without
-    /// band below 0. The blend with the old terrain is not reproduced.
-    pub fn retro_terrain(&self, old: &DecoChunk) -> Option<DecoChunk> {
+    /// the band, height maps redone. The starts born in the band join the recorded ones and shape
+    /// its terrain. A chunk without terrain gets a whole new one under its old biomes, one without
+    /// decoration is an ordinary chunk from here on ([`OldStep`]). `None`: not a converted chunk,
+    /// or generator without band below 0. `around`: the old chunks and the biomes around, for the
+    /// blending; without it the chunk is made as if it was alone.
+    pub fn retro_terrain(&self, old: &DecoChunk, around: Option<OldSurroundings<'_>>) -> Option<DecoChunk> {
         let retro = old.retro.as_ref()?;
         let (t, to_state) = self.retro_gen()?;
         let (lo, hi) = crate::decor_region::RETRO_BAND;
@@ -898,26 +1115,26 @@ impl DimGen {
             return None;
         }
         let (cx, cz) = (old.cx, old.cz);
-        let mut cache = BiomeCache::default();
-        t.prepare_biomes(&mut cache, &[(cx, cz)]);
-        let retained: Vec<bool> = t.biome_names.iter().map(|n| RETAINED_RETRO_BIOMES.contains(&n.as_str())).collect();
-        let qy0 = (0 - old.min_y) >> 2;
-        let band_biomes = {
-            let cb = cache.chunks.get_mut(&(cx, cz))?;
-            for qy in 0..cb.height_q {
-                for qz in 0..4 {
-                    for qx in 0..4 {
-                        let i = ((qy * 4 + qz) * 4 + qx) as usize;
-                        if !retained.get(cb.data[i] as usize).copied().unwrap_or(false) {
-                            cb.data[i] = old.biomes[((qy0 * 4 + qz) * 4 + qx) as usize];
-                        }
-                    }
-                }
+        let mut alone = BiomeCache::default();
+        let (blend, biomes) = match around {
+            Some(a) => (a.blend((cx, cz)), a.biomes),
+            None => {
+                self.prepare_biomes(&mut alone, &[(cx, cz)]);
+                self.keep_old_biomes(&old.biomes, &mut alone.chunks.get_mut(&(cx, cz))?.data);
+                (None, &alone)
             }
-            cb.data.clone()
         };
-        let p = t.generate(cx, cz, &cache, None);
         let mut c = old.clone();
+        let references = self.add_structures(&mut c);
+        let beard = self.structures.as_ref().zip(references).and_then(|(sg, r)| self.beard(sg, cx, cz, &r));
+        let beard = beard.as_ref().map(|b| b as &dyn StructureDensity);
+        if retro.reached == OldStep::NoTerrain {
+            let mut whole = self.noise_terrain_blended((cx, cz), biomes, beard, blend)?;
+            (whole.structures, whole.keep, whole.entities) = (c.structures, c.keep, c.entities);
+            whole.end_retro();
+            return Some(whole);
+        }
+        let p = t.generate_blended((cx, cz), biomes, beard, blend);
         let b = &self.blocks;
         if self.conversion.skip_air_sections {
             // The old blocks of the band are overwritten, plain air sections included.
@@ -927,7 +1144,8 @@ impl DimGen {
                 *dst = to_state[id as usize];
             }
         }
-        c.biomes[..band_biomes.len()].copy_from_slice(&band_biomes);
+        let band = 16 * ((hi - lo) >> 2) as usize;
+        c.biomes[..band].copy_from_slice(&biomes.chunks.get(&(cx, cz))?.data[..band]);
         let deepslate = b.default_state(b.block_id("deepslate")?);
         let bedrock = b.block_id("bedrock")?;
         for y in 0..=4 {
@@ -951,10 +1169,11 @@ impl DimGen {
                 }
             }
         }
-        for i in 0..256 {
-            c.heights[Hm::WorldSurfaceWg as usize][i] = p.world_surface_wg[i] as i16;
-            c.heights[Hm::OceanFloorWg as usize][i] = p.ocean_floor_wg[i] as i16;
-        }
+        // Generation maps of the whole column, read from the final blocks: the game computes them
+        // from the old blocks when it reads the chunk, only raises them while it fills the band,
+        // then drops them to the bottom in an emptied column whose top was in the band; that ends
+        // on the same heights.
+        c.prime_maps(b, &[Hm::WorldSurfaceWg, Hm::OceanFloorWg]);
         for &m in &p.post_processing {
             let sec = (m >> 16) as i32;
             let (x, y, z) = ((m & 15) as i32, ((m >> 4) & 15) as i32, ((m >> 8) & 15) as i32);
@@ -964,7 +1183,110 @@ impl DimGen {
             p.recycle_blocks();
         }
         c.prime_final_heightmaps(b);
+        if retro.reached == OldStep::Terrain {
+            c.end_retro();
+        }
         Some(c)
+    }
+
+    /// Biomes of an old chunk whose part below 0 is being made, from those of the noise (`biomes`):
+    /// down there the cave biomes stay, every other cell takes the old biome of its column at y = 0;
+    /// above, all of them are the old ones.
+    fn keep_old_biomes(&self, old: &[u16], biomes: &mut [u16]) {
+        let retained: Vec<bool> =
+            self.biome_names.iter().map(|n| RETAINED_RETRO_BIOMES.contains(&n.as_str())).collect();
+        let layer = ((-self.min_y) >> 2) as usize * 16;
+        let (band, above) = biomes.split_at_mut(layer);
+        for (i, biome) in band.iter_mut().enumerate() {
+            if !retained.get(usize::from(*biome)).copied().unwrap_or(false) {
+                *biome = old[layer + i % 16];
+            }
+        }
+        above.copy_from_slice(&old[layer..]);
+    }
+
+    /// Whole terrain of the chunk under the biomes `cache`, in the old terrain `blend`.
+    fn noise_terrain_blended(
+        &self,
+        (cx, cz): (i32, i32),
+        cache: &BiomeCache,
+        structures: Option<&dyn StructureDensity>,
+        blend: Option<Arc<Blend>>,
+    ) -> Option<DecoChunk> {
+        let Kind::Noise(ordinary) = &self.kind else { return None };
+        let t = if blend.is_some() { self.blending_gen().unwrap_or(ordinary) } else { ordinary };
+        let p = t.generate_blended((cx, cz), cache, structures, blend);
+        let c = self.convert_noise_terrain(t, &p, cache);
+        if self.conversion.reuse_proto_buffer {
+            p.recycle_blocks();
+        }
+        Some(c)
+    }
+
+    /// [`Self::terrain_with_structures`] of a chunk near old ones.
+    pub fn terrain_near_old(
+        &self,
+        (cx, cz): (i32, i32),
+        around: OldSurroundings<'_>,
+        saved: Option<rc_proto::nbt::Nbt>,
+    ) -> (DecoChunk, Option<TerrainReferences>) {
+        // Counted before the walk: a clear during it must leave these references stale.
+        let start_cache_clears = self.structures.as_ref().map(|sg| sg.starts_clears());
+        let mut c = DecoChunk::new(cx, cz, self.min_y, 0);
+        let references = self.add_structures(&mut c);
+        let beard = self.structures.as_ref().zip(references.as_ref()).and_then(|(sg, r)| self.beard(sg, cx, cz, r));
+        let beard = beard.as_ref().map(|b| b as &dyn StructureDensity);
+        let Some(mut made) = self.noise_terrain_blended((cx, cz), around.biomes, beard, around.blend((cx, cz))) else {
+            return self.terrain_with_structures(cx, cz, around.biomes, saved);
+        };
+        let mut fresh = || c.structures.take().unwrap_or_else(|| self.structures_nbt(cx, cz));
+        made.structures = Some(match saved {
+            Some(s) => with_references(s, fresh),
+            None => fresh(),
+        });
+        let kept = start_cache_clears.zip(references).filter(|_| self.reference_use.kept_for_decoration).map(
+            |(start_cache_clears, references)| TerrainReferences { chunk: (cx, cz), references, start_cache_clears },
+        );
+        (made, kept)
+    }
+
+    /// The starts born in the chunk `c` and its references to those around, added to its
+    /// `structures` compound next to the recorded ones; returns the references.
+    fn add_structures(&self, c: &mut DecoChunk) -> Option<References> {
+        let (sg, t) = (self.structures.as_ref()?, self.structure_terrain()?);
+        let references = sg.references(c.cx, c.cz, t, &self.blocks);
+        let fresh = crate::structure_nbt::chunk_structures_from(sg, c.cx, c.cz, t, &self.blocks, None, &references);
+        c.structures = Some(match c.structures.take() {
+            Some(saved) => crate::structure_nbt::added_to_recorded(saved, fresh),
+            None => fresh,
+        });
+        Some(references)
+    }
+
+    /// The seed may place a structure start in the chunk `chunk` (its biome may still refuse it).
+    pub fn may_start_a_structure(&self, chunk: (i32, i32)) -> bool {
+        let structures = self.structures.as_ref().zip(self.structure_terrain());
+        structures.is_some_and(|(sg, t)| sg.any_structure_chunk(chunk.0, chunk.1, t))
+    }
+
+    /// The chunk `chunk` is on the disk: it holds the starts of its `structures` compound, told
+    /// before anything around it is generated, and `drawn` of those of the seed.
+    pub fn limit_starts(
+        &self,
+        chunk: (i32, i32),
+        structures: Option<&rc_proto::nbt::Nbt>,
+        drawn: crate::structure::DrawnStarts,
+    ) {
+        let Some((sg, t)) = self.structures.as_ref().zip(self.structure_terrain()) else { return };
+        if sg.is_limited(chunk) {
+            return;
+        }
+        let recorded =
+            structures.map(|s| crate::structure_read::recorded_starts(sg, &self.blocks, chunk, s)).unwrap_or_default();
+        // Most chunks: nothing recorded where nothing would be drawn.
+        if !recorded.is_empty() || sg.any_structure_chunk(chunk.0, chunk.1, t) {
+            sg.limit_starts(chunk, crate::structure::OldStarts { recorded, drawn });
+        }
     }
 
     /// Decorates the central chunk of the 3×3 (z then x increasing order, centre at 4).
@@ -985,6 +1307,10 @@ impl DimGen {
         };
         // The game adds these after the decoration step, whatever the generator.
         mark_old_chunk_borders(&mut r.chunks, &self.blocks);
+        let centre = &mut r.chunks[4];
+        if centre.retro.as_ref().is_some_and(|retro| retro.reached == OldStep::Decorated) {
+            centre.end_retro();
+        }
         stats
     }
 
@@ -1007,19 +1333,28 @@ impl DimGen {
     /// Decoration step of the central chunk of `r`: features, and the structures placed with them.
     fn place_features(&self, r: &mut Region, kept: Option<&TerrainReferences>) -> DecorStats {
         let Some(d) = &self.deco else { return DecorStats::default() };
-        let retro_mask: [bool; 9] = std::array::from_fn(|i| r.chunks[i].retro.is_some());
-        // Scattered pieces and shipwrecks only occupy their starting chunk and its neighbours,
-        // always in the region of whoever places them: their recorded state (kept height) is
-        // re-read before, the current state rewritten after.
-        if let (Some(sg), Some(t)) = (&self.structures, self.structure_terrain()) {
-            for c in &r.chunks {
-                if let Some(s) = &c.structures {
-                    crate::structure_nbt::restore_placement_state(sg, c.cx, c.cz, t, &self.blocks, s);
-                }
-            }
-        }
         match (&self.structures, self.structure_terrain()) {
             (Some(sg), Some(t)) => {
+                // Scattered pieces and shipwrecks only occupy their starting chunk and its
+                // neighbours, always in the region of whoever places them: their recorded state
+                // (kept height) is re-read before, the current state rewritten after, both on the
+                // start lists held here, which the placement uses too. Another task's insertion
+                // can empty the start cache at any time: a list it let go before this one was
+                // taken holds other pieces, never restored, whose placement is not seen.
+                // The spider corridors of a mineshaft come from farther: the caller has read back
+                // the flag of those born outside the region (generation thread,
+                // `read_back_far_corridors`), and writes it again after.
+                let held: Vec<HeldStarts> = r
+                    .chunks
+                    .iter()
+                    .filter_map(|c| {
+                        let s = c.structures.as_ref()?;
+                        let live =
+                            crate::structure_nbt::placement_state_starts(sg, c.cx, c.cz, t, &self.blocks, s)?;
+                        crate::structure_nbt::restore_placement_state_in(sg, &live, s);
+                        Some(((c.cx, c.cz), live))
+                    })
+                    .collect();
                 // Checked here, after the scattered pieces were re-read above: reading them can
                 // clear the start cache.
                 let kept = kept
@@ -1032,13 +1367,20 @@ impl DimGen {
                         &walked
                     }
                 };
+                let with_held = with_held_lists(references, &held);
+                let references = with_held.as_ref().unwrap_or(references);
                 let stats = if self.reference_use.borrowed_starts {
-                    place_structures_while_decorating(d, r, sg, t, referenced_starts(references), &retro_mask)
+                    place_structures_while_decorating(d, r, sg, t, referenced_starts(references))
                 } else {
-                    place_structures_while_decorating(d, r, sg, t, referenced_starts_cloned(references), &retro_mask)
+                    place_structures_while_decorating(d, r, sg, t, referenced_starts_cloned(references))
                 };
+                // Only these chunks' compounds record pieces with a placement state.
                 for c in r.chunks.iter_mut() {
-                    self.refresh_placement_state(c);
+                    if let Some((_, live)) = held.iter().find(|(p, _)| *p == (c.cx, c.cz))
+                        && let Some(s) = &mut c.structures
+                    {
+                        crate::structure_nbt::refresh_placement_state_in(sg, live, s);
+                    }
                 }
                 stats
             }
@@ -1099,36 +1441,18 @@ impl DimGen {
 }
 
 /// Decoration of the region's central chunk with the pieces of its referenced starts placed at
-/// each step (`retro_mask`: converted chunks of the 3×3, see [`retro_reject_starts`]).
+/// each step.
 fn place_structures_while_decorating<S: Borrow<Start>>(
     d: &Decorator,
     r: &mut Region,
     sg: &StructureGen,
     t: &TerrainGenerator,
-    mut referenced: Vec<(usize, Vec<S>)>,
-    retro_mask: &[bool; 9],
+    referenced: Vec<(usize, Vec<S>)>,
 ) -> DecorStats {
-    retro_reject_starts(&mut referenced, (r.cx, r.cz), retro_mask);
     let mut place = |step: usize, cx: &mut crate::decor::Ctx, rng: &mut crate::decor_rng::DecoRng, seed: i64| {
         crate::structure_place::place_step(cx, sg, t, &referenced, step, rng, seed);
     };
     d.decorate_with(r, Some(&mut place))
-}
-
-/// Rejection of the starts of a converted chunk (`below_zero_retrogen`): the game refuses any start
-/// whose box leaves the −64..−1 band. `mask`: converted chunks
-/// of the 3×3 (centre at 4). A start born outside the 3×3 follows the state of the central chunk
-/// (old converted worlds are in one piece; the state of the distant ones is not known here).
-fn retro_reject_starts<S: Borrow<Start>>(refs: &mut [(usize, Vec<S>)], center: (i32, i32), mask: &[bool; 9]) {
-    let (lo, hi) = crate::decor_region::RETRO_BAND;
-    for (_, v) in refs.iter_mut() {
-        v.retain(|s| {
-            let s: &Start = s.borrow();
-            let (dx, dz) = (s.cx - center.0, s.cz - center.1);
-            let retro = if dx.abs() <= 1 && dz.abs() <= 1 { mask[((dz + 1) * 3 + dx + 1) as usize] } else { mask[4] };
-            !retro || (s.bbox.min[1] >= lo && s.bbox.max[1] < hi)
-        });
-    }
 }
 
 /// Horizontal neighbours in the game's order (north, east, south, west): index in the 3×3 and
@@ -1182,51 +1506,59 @@ fn mark_border_block(c: &mut DecoChunk, b: &Blocks, leaves: Option<u16>, p: [i32
     }
 }
 
+/// `structures` compound read from a proto-chunk: kept as is, except that a compound without
+/// `References` (saved at status `structure_starts`, before its reference step: the reader leaves
+/// them out) gets those of `fresh`, as the game adds them when it carries on with that chunk. Its
+/// recorded starts stay.
+fn with_references(saved: rc_proto::nbt::Nbt, fresh: impl FnOnce() -> rc_proto::nbt::Nbt) -> rc_proto::nbt::Nbt {
+    use rc_proto::nbt::Nbt;
+    match saved {
+        Nbt::Compound(mut fields) if !fields.iter().any(|(k, _)| k == "References") => {
+            if let Nbt::Compound(new) = fresh()
+                && let Some(refs) = new.into_iter().find(|(k, _)| k == "References")
+            {
+                fields.insert(0, refs);
+            }
+            Nbt::Compound(fields)
+        }
+        other => other,
+    }
+}
+
+/// A chunk and its start list, held for the whole placement.
+type HeldStarts = ((i32, i32), Arc<Vec<Start>>);
+
+/// `references` with each list born in a chunk of `held` replaced by the held list, when the walk
+/// handed out another one (the start cache was emptied since it was taken: its pieces are fresh
+/// copies that never received the restored state); `None` when every such list is already held.
+fn with_held_lists(references: &References, held: &[HeldStarts]) -> Option<References> {
+    let held_for = |list: &Arc<Vec<Start>>| {
+        let s = list.first()?;
+        held.iter().find(|(p, _)| *p == (s.cx, s.cz)).map(|(_, h)| h)
+    };
+    let stale = |list: &&Arc<Vec<Start>>| held_for(list).is_some_and(|h| !Arc::ptr_eq(h, list));
+    if held.is_empty() || !references.values().flatten().any(|l| stale(&l)) {
+        return None;
+    }
+    Some(
+        references
+            .iter()
+            .map(|(&k, lists)| (k, lists.iter().map(|l| held_for(l).unwrap_or(l).clone()).collect()))
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 #[path = "generator_sharing_tests.rs"]
 mod generator_sharing_tests;
 
 #[cfg(test)]
+#[path = "near_old_tests.rs"]
+mod near_old_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    fn start_at(cx: i32, cz: i32, y0: i32, y1: i32) -> crate::structure::Start {
-        crate::structure::Start {
-            structure: 0,
-            cx,
-            cz,
-            pieces: Vec::new(),
-            bbox: crate::template::BBox::new([cx * 16, y0, cz * 16], [cx * 16 + 5, y1, cz * 16 + 5]),
-        }
-    }
-
-    /// Converted chunk: a start whose box leaves −64..−1 is rejected, a start born
-    /// in a non-converted neighbour of the 3×3 stays, a non-converted chunk rejects nothing.
-    /// Borrowed starts (the decoration's path) and owned copies (old path) alike.
-    #[test]
-    fn retro_chunks_reject_starts_outside_the_band() {
-        let mut mask = [false; 9];
-        mask[4] = true;
-        mask[5] = true; // (1, 0) converted
-        let starts = vec![
-            start_at(0, 0, -60, -2),  // in the band: kept
-            start_at(0, 0, -60, 10),  // exceeds y = −1: rejected
-            start_at(1, 0, -70, -2),  // under −64: rejected
-            start_at(-1, 0, -60, 40), // non-converted neighbour: kept
-            start_at(5, 5, -60, 40),  // outside the 3×3: follows the centre, rejected
-        ];
-        let mut borrowed: Vec<(usize, Vec<&Start>)> = vec![(0, starts.iter().collect())];
-        retro_reject_starts(&mut borrowed, (0, 0), &mask);
-        let kept: Vec<(i32, i32)> = borrowed[0].1.iter().map(|s| (s.cx, s.cz)).collect();
-        assert_eq!(kept, vec![(0, 0), (-1, 0)]);
-        let mut owned = vec![(0usize, starts.clone())];
-        retro_reject_starts(&mut owned, (0, 0), &mask);
-        let kept: Vec<(i32, i32)> = owned[0].1.iter().map(|s| (s.cx, s.cz)).collect();
-        assert_eq!(kept, vec![(0, 0), (-1, 0)]);
-        let mut plain = vec![(0usize, vec![start_at(0, 0, -60, 10)])];
-        retro_reject_starts(&mut plain, (0, 0), &[false; 9]);
-        assert_eq!(plain[0].1.len(), 1);
-    }
 
     /// Grid of the "debug" world: odd positive cells, index x·width + z, air elsewhere
     /// and past the last state (width and height rounded up in floating point).
@@ -1246,5 +1578,128 @@ mod tests {
         let last = (n as i32 - 1) / width;
         assert_eq!(debug_state_at(last * 2 + 1, (n as i32 - 1 - last * width) * 2 + 1, n, air), (n - 1) as State);
         assert_eq!(debug_state_at(last * 2 + 1, (width - 1) * 2 + 1, n, air), air);
+    }
+
+    use crate::structure::tests::{dim, world_data};
+    use rc_proto::nbt::Nbt;
+
+    fn flat(layers: &[(&str, i32)]) -> GenSpec {
+        GenSpec::Flat(FlatSpec { layers: layers.iter().map(|&(n, k)| (n.to_owned(), k)).collect(), ..FlatSpec::classic() })
+    }
+
+    /// Flat layers the game refuses to read are refused before being expanded block by block:
+    /// a total above 4064 (the limit itself is accepted), a negative thickness, a huge one.
+    #[test]
+    fn flat_layers_beyond_the_height_span_are_refused() {
+        let Some(w) = world_data() else { return };
+        let made = |layers: &[(&str, i32)]| DimGen::new(w, &flat(layers), "minecraft:overworld", 0).is_ok();
+        assert!(made(&[("minecraft:stone", 4000), ("minecraft:dirt", 64)]));
+        assert!(!made(&[("minecraft:stone", 4000), ("minecraft:dirt", 65)]));
+        assert!(!made(&[("minecraft:stone", -1)]));
+        assert!(!made(&[("minecraft:stone", i32::MAX)]));
+    }
+
+    /// A proto-chunk's compound without `References` (saved before its reference step) keeps its
+    /// starts and gets the references of a new chunk; one with references keeps them, on both
+    /// paths of the terrain.
+    #[test]
+    fn saved_starts_get_their_missing_references() {
+        let Some(w) = world_data() else { return };
+        let mut dg = dim(w, None);
+        let (x, z) = (-40..40)
+            .flat_map(|x| (-40..40).map(move |z| (x, z)))
+            .find(|&(x, z)| !dg.structure_starts(x, z).is_empty())
+            .expect("a start near the origin");
+        let fresh = dg.structures_nbt(x, z);
+        assert!(matches!(fresh.get("References"), Some(Nbt::Compound(r)) if !r.is_empty()), "{fresh:?}");
+        let Nbt::Compound(fields) = fresh.clone() else { unreachable!() };
+        let without = Nbt::Compound(fields.iter().filter(|(k, _)| k != "References").cloned().collect());
+        let empty = Nbt::Compound(
+            fields.into_iter().map(|(k, v)| if k == "References" { (k, Nbt::Compound(Vec::new())) } else { (k, v) }).collect(),
+        );
+        let cache = BiomeCache::default();
+        for one_walk in [true, false] {
+            dg.reference_use.one_walk_for_terrain = one_walk;
+            let got = dg.terrain_with_structures(x, z, &cache, Some(without.clone())).0.structures.unwrap();
+            assert_eq!(got.get("References"), fresh.get("References"), "one walk {one_walk}");
+            assert_eq!(got.get("starts"), without.get("starts"), "one walk {one_walk}");
+            let kept = dg.terrain_with_structures(x, z, &cache, Some(empty.clone())).0.structures.unwrap();
+            assert_eq!(kept, empty, "one walk {one_walk}");
+        }
+    }
+
+    /// Regeneration below y = 0: the generation maps are those of the whole final column (old
+    /// blocks above y = 0 included), and a column emptied over the band with no old block above
+    /// is at the bottom.
+    #[test]
+    fn regeneration_below_zero_generation_maps_follow_the_column() {
+        let Some(w) = world_data() else { return };
+        let spec = GenSpec::Noise {
+            settings: "minecraft:overworld".into(),
+            source: SourceSpec::MultiNoise("minecraft:overworld".into()),
+        };
+        let dg = DimGen::new(w, &spec, "minecraft:overworld", 1).unwrap();
+        let mut cache = BiomeCache::default();
+        dg.prepare_biomes(&mut cache, &[(0, 0)]);
+        let mut old = dg.terrain(0, 0, &cache, None);
+        let air = dg.blocks.default_state(dg.blocks.k.air);
+        for y in 0..old.min_y + old.height {
+            let i = old.index(0, y, 0);
+            old.blocks[i] = air;
+        }
+        old.retro = Some(crate::decor_region::Retro { missing_bedrock: vec![1, 0, 0, 0], ..Default::default() });
+        let c = dg.retro_terrain(&old, None).expect("regeneration");
+        for hm in [Hm::WorldSurfaceWg, Hm::OceanFloorWg] {
+            assert_eq!(i32::from(c.heights[hm as usize][0]), c.min_y, "{hm:?}: emptied column");
+            let kept = 5 + 5 * 16;
+            assert!(c.heights[hm as usize][kept] > 0, "{hm:?}: {} under the old terrain", c.heights[hm as usize][kept]);
+        }
+    }
+
+    /// The start cache emptied at each insertion (another task's work, here made constant), on a
+    /// swamp hut: the list its decoration holds stays the cache's, and the height kept when the hut
+    /// was placed is recorded.
+    #[test]
+    fn placement_state_recorded_when_the_start_cache_empties() {
+        let Some(w) = world_data() else { return };
+        let mut dg = dim(w, Some(12345));
+        let sg = Arc::get_mut(dg.structures.as_mut().unwrap()).unwrap();
+        // One table: any insertion empties the whole cache.
+        sg.reset_start_cache(false);
+        sg.set_start_table_capacity(0);
+        let (sg, t) = (dg.structures.clone().unwrap(), dg.structure_terrain().unwrap());
+        let (cx, cz) = (0..200)
+            .flat_map(|r: i32| {
+                (-r..=r).flat_map(move |x| (-r..=r).map(move |z| (x, z))).filter(move |(x, z)| x.abs() == r || z.abs() == r)
+            })
+            .find(|&(x, z)| {
+                let starts = dg.structure_starts(x, z);
+                starts.iter().any(|s| sg.defs[s.structure].id == "minecraft:swamp_hut")
+            })
+            .expect("a swamp hut");
+        // The list held stays through the emptyings of a whole walk; let go, it leaves.
+        let held = dg.structure_starts(cx, cz);
+        let alone = Arc::downgrade(&held);
+        drop(sg.references(cx, cz, t, &dg.blocks));
+        assert!(Arc::ptr_eq(&held, &dg.structure_starts(cx, cz)), "a held list left the cache");
+        drop(held);
+        drop(sg.references(cx + 40, cz, t, &dg.blocks));
+        assert!(alone.upgrade().is_none(), "a list nobody holds stayed in the cache");
+        let ring: [(i32, i32); 9] = std::array::from_fn(|i| (cx + i as i32 % 3 - 1, cz + i as i32 / 3 - 1));
+        let mut cache = BiomeCache::default();
+        dg.prepare_biomes(&mut cache, &ring);
+        let mut chunks = ring.map(|(x, z)| {
+            let mut c = dg.terrain(x, z, &cache, None);
+            c.structures = Some(dg.structures_nbt(x, z));
+            c
+        });
+        let height = |c: &DecoChunk| {
+            let start = c.structures.as_ref()?.get("starts")?.get("minecraft:swamp_hut")?;
+            let Some(Nbt::List(children)) = start.get("Children") else { return None };
+            children[0].get("HPos").and_then(Nbt::as_i64)
+        };
+        assert_eq!(height(&chunks[4]), Some(-1), "recorded before any placement");
+        dg.decorate(chunks.each_mut());
+        assert!(height(&chunks[4]).is_some_and(|h| h >= 0), "kept height not recorded: {:?}", chunks[4].structures);
     }
 }

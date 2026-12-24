@@ -90,13 +90,25 @@ fn victim_finds_attacker_mid_tick() {
     c.equipment[6] = Some(Stack { id: "minecraft:stone".into(), count: 1, components: None });
     c.vel = [0.0; 3];
     let mut common = c.clone();
+    // The zombie looks level along +x, at the cube (the aimed knockback reads the attacker's gaze).
+    let zi = p.s.mob_index(z3).unwrap();
+    let zm = p.s.mobs.list.get_mut(zi).unwrap();
+    (zm.yaw, zm.pitch) = (-90.0, 0.0);
     let zpos = p.s.mob_ref(z3).unwrap().pos();
     let (xd, zd) = (zpos[0] - common.pos()[0], zpos[2] - common.pos()[2]);
     Server::knockback(&mut common, 0.4, xd, zd);
     melee(&mut p.s, z3, cube);
     let got = p.s.mob_ref(cube).unwrap().vel;
+    // A missing knockback leaves the velocity at zero, which also differs from the common one.
+    if got == [0.0; 3] {
+        bad.push("sulfur cube knockback: none applied".into());
+    }
     if got == common.vel {
         bad.push("sulfur cube knockback: common knockback applied".into());
+    }
+    // The zombie stands at lower x: the cube is thrown towards +x.
+    if got[0] <= 0.0 {
+        bad.push(format!("sulfur cube knockback: not pushed away from the attacker: {got:?}"));
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }

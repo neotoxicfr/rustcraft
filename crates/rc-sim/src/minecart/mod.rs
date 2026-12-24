@@ -2,6 +2,7 @@
 //! hopper, spawner and command block minecarts. "Old" behaviour of game 26.3 (that
 //! of a world without the `minecart_improvements` experiment): movement on rails, leaving the rail,
 //! pushes, mounting, damage and breaking, contents and loot, variants, save in the game's format.
+//! With the experiment: `improved`.
 //!
 //! Minecarts read with a chunk are taken out of the frozen entities (`Server.entities`) and
 //! simulated here; commands still see them as "other" entities (`E::Other`).
@@ -9,8 +10,9 @@
 //! The boats and rafts share this vehicle structure (`CKind::Boat`, their own code in
 //! `crate::boat`): the game builds both on one vehicle base and one container base.
 
+pub(crate) mod improved;
 mod physics;
-mod save;
+pub(crate) mod save;
 mod track;
 pub(crate) mod use_;
 mod variants;
@@ -22,7 +24,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
 use crate::mobs::jrand::JRand;
-use crate::mobs::mob::{Ent, Passenger};
+use crate::mobs::mob::Passenger;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -179,6 +181,8 @@ pub struct Cart {
     pub no_gravity: bool,
     pub silent: bool,
     pub invulnerable: bool,
+    /// Ticks left of a temporary invulnerability (`invulnerable_time`).
+    pub invulnerable_time: i32,
     // --- Container (chest, hopper). ---
     pub items: Vec<Option<Stack>>,
     pub loot: Option<String>,
@@ -190,8 +194,10 @@ pub struct Cart {
     pub fuse: i32,
     pub power_base: f32,
     pub speed_factor: f32,
-    /// Lit by a source (author of the explosion): `Some(None)` for an anonymous source.
-    pub ignition: Option<Option<Ent>>,
+    /// Lit by a source (author of the explosion): `Some(None)` for an anonymous source. A player
+    /// is named by its entity id, like a passenger: it may no longer be the installed one when
+    /// the fuse runs out.
+    pub ignition: Option<Option<Passenger>>,
     // --- Hopper. ---
     pub enabled: bool,
     /// Item taken during this tick.
@@ -202,10 +208,16 @@ pub struct Cart {
     pub pending_command: Option<([f64; 3], [f32; 2])>,
     // --- Boat. ---
     pub boat: crate::boat::BoatState,
+    // --- Improved behaviour. ---
+    pub(crate) improved: improved::Improved,
+    /// Lead that holds it (a boat only: a minecart takes none).
+    pub leash: Option<Box<crate::mobs::leash::Leash>>,
     // --- Passengers. ---
     pub passengers: Vec<Passenger>,
-    /// Passengers not simulated (NBT kept as is).
-    pub foreign: Vec<Nbt>,
+    /// Ticks before it may get on a vehicle by itself (a boat: 60 once it got off one, never saved).
+    pub boarding_cooldown: i32,
+    /// Passengers not simulated, in the order read.
+    pub foreign: Vec<KeptPassenger>,
     /// Fields kept as is (name, tags, spawner, command…), simulated keys removed.
     pub nbt: Nbt,
     pub rng: JRand,
@@ -218,6 +230,15 @@ pub struct Cart {
     pub piston_deltas: rc_physics::piston::PistonDeltas,
     /// Rank in the entity walk (`walk::next_rank`), stamped when it enters the list.
     pub(crate) rank: u64,
+}
+
+/// Passenger not simulated.
+#[derive(Debug, Clone)]
+pub struct KeptPassenger {
+    /// Its compound, kept as read.
+    pub nbt: Nbt,
+    /// Simulated passengers seated before it when it was read (entity ids): the order is saved.
+    pub after: Vec<i32>,
 }
 
 /// Minecarts of the open world (exchanged with the dimension, like projectiles).
@@ -240,6 +261,8 @@ pub struct Carts {
     /// A boat may be in the list: set when one enters it, recomputed before each tick. The solid
     /// entity searches (every entity's move) skip the list when it holds no boat.
     pub any_boat: bool,
+    /// Mobs touched by the rolling minecart being ticked (buffer kept from one tick to the next).
+    touched: Vec<i32>,
 }
 
 /// `RUSTCRAFT_OPT_SKIP_VEHICLES_WITHOUT_BOATS` (default on): the solid entity searches skip the
@@ -253,15 +276,17 @@ pub(crate) fn skip_vehicles_without_boats() -> bool {
 pub struct PlayerCart {
     /// Minecart ridden by the player.
     pub vehicle: Option<i32>,
-    /// Closing in progress: the player's minecart is not written into the chunks.
-    pub unloading: bool,
 }
 
 impl Cart {
-    /// Movement known to the server (old behaviour): the velocity, its horizontal part capped at
-    /// 0.4 per tick; none for a velocity that is not a number.
-    pub(crate) fn known_movement(&self) -> [f64; 3] {
+    /// Its own movement known to the server: its velocity for a boat or an `improved` minecart; for
+    /// one of the old behaviour with its horizontal part capped at 0.4 per tick, none for a velocity
+    /// that is not a number.
+    pub(crate) fn known_movement(&self, improved: bool) -> [f64; 3] {
         let v = self.vel;
+        if improved || self.kind.is_boat() {
+            return v;
+        }
         if v.iter().any(|c| c.is_nan()) {
             return [0.0; 3];
         }
@@ -308,6 +333,7 @@ impl Cart {
             no_gravity: false,
             silent: false,
             invulnerable: false,
+            invulnerable_time: 0,
             items: vec![None; kind.container_size()],
             loot: None,
             loot_seed: 0,
@@ -322,7 +348,10 @@ impl Cart {
             last_activated: 0,
             pending_command: None,
             boat: crate::boat::BoatState::default(),
+            improved: improved::Improved::default(),
+            leash: None,
             passengers: Vec::new(),
+            boarding_cooldown: 0,
             foreign: Vec::new(),
             nbt: Nbt::Compound(Vec::new()),
             rng,
@@ -352,6 +381,11 @@ impl Cart {
 
     pub fn block_pos(&self) -> [i32; 3] {
         self.pos.map(|v| v.floor() as i32)
+    }
+
+    /// Entity `id`, neither a mob nor a player, sits in it.
+    pub(crate) fn carries(&self, id: i32) -> bool {
+        self.passengers.contains(&Passenger::Other(id))
     }
 
     /// Occupied vehicle.
@@ -499,9 +533,7 @@ impl Server {
     pub(crate) fn cart_add(&mut self, mut c: Cart) {
         c.sync_hurt();
         c.sync_display();
-        if self.cart_visible(&c) {
-            self.cart_pair(&mut c);
-        }
+        self.cart_update_observers(&mut c);
         self.cart_push(Box::new(c));
     }
 
@@ -550,10 +582,12 @@ impl Server {
             return;
         }
         let id = cart.id;
-        cart.known_speed = std::array::from_fn(|k| cart.pos[k] - cart.old_pos[k]);
+        let last = cart.improved.tick_start.take().unwrap_or(cart.old_pos);
+        cart.known_speed = std::array::from_fn(|k| cart.pos[k] - last[k]);
         cart.old_pos = cart.pos;
         cart.yaw_o = cart.yaw;
         cart.tick_count += 1;
+        cart.invulnerable_time -= i32::from(cart.invulnerable_time > 0);
         self.carts.ticking_index = Some(i);
         self.cart_tick(&mut cart);
         self.carts.ticking_index = None;
@@ -561,6 +595,11 @@ impl Server {
             *slot = Some(cart);
         }
         self.cart_run_pending_command(id);
+        // Carried itself: back on its seat before what it carries ticks and sits.
+        if let Some(vid) = self.rides.vehicle_of(id) {
+            self.back_on_seat(vid, id);
+            self.boat_holds_rider(vid, id);
+        }
         self.cart_tick_passengers(id);
     }
 
@@ -574,25 +613,15 @@ impl Server {
         for slot in self.carts.list.iter_mut() {
             if slot.as_ref().is_some_and(|c| c.removed) {
                 let c = slot.take().expect("minecart");
-                if c.track.seen {
-                    gone.push(c.id);
-                }
+                gone.push((c.id, c.track.observers));
                 removed.push(c);
             }
         }
         self.carts.list.retain(Option::is_some);
         for c in removed {
+            self.entity_scores_removed(c.uuid);
             self.cart_release_passengers(&c);
         }
-        if !gone.is_empty() {
-            let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Remove(gone)));
-        }
-    }
-
-    /// Dimension change: minecarts forgotten by the client.
-    pub(crate) fn carts_forget_tracking(&mut self) {
-        for c in self.carts.list.iter_mut().flatten() {
-            c.track.seen = false;
-        }
+        self.tell_gone(&gone);
     }
 }

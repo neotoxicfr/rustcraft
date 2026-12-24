@@ -32,6 +32,43 @@ pub struct NetStats {
     /// Tick time samples (ns: full, method, tasks, wait), not yet read. Fixed-size entries: the
     /// graph only reads these four values, and no sample needs an allocation of its own.
     pub samples: Mutex<Vec<TickSample>>,
+    /// Large packets handed to the shared pool.
+    pub(crate) pool: PoolWait,
+}
+
+/// How long the large packets waited for the shared pool, and how long it then worked on them: the
+/// figures that would tell whether they should be read elsewhere (perf log only).
+#[derive(Debug, Default)]
+pub(crate) struct PoolWait {
+    packets: AtomicU64,
+    waited_us: AtomicU64,
+    longest_wait_us: AtomicU64,
+    worked_us: AtomicU64,
+}
+
+impl PoolWait {
+    pub(crate) fn count(&self, waited: std::time::Duration, worked: std::time::Duration) {
+        let waited = waited.as_micros() as u64;
+        self.packets.fetch_add(1, Ordering::Relaxed);
+        self.waited_us.fetch_add(waited, Ordering::Relaxed);
+        self.longest_wait_us.fetch_max(waited, Ordering::Relaxed);
+        self.worked_us.fetch_add(worked.as_micros() as u64, Ordering::Relaxed);
+    }
+
+    /// Line of the end of a connection; `None` without any large packet.
+    pub(crate) fn summary(&self) -> Option<String> {
+        let packets = self.packets.load(Ordering::Relaxed);
+        let ms = |us: &AtomicU64| us.load(Ordering::Relaxed) as f64 / 1e3;
+        (packets > 0).then(|| {
+            format!(
+                "network: {packets} large packets read on the pool, waited {:.3} ms on average and {:.3} ms at \
+                 most, read in {:.3} ms on average",
+                ms(&self.waited_us) / packets as f64,
+                ms(&self.longest_wait_us),
+                ms(&self.worked_us) / packets as f64
+            )
+        })
+    }
 }
 
 /// Tick time sample: full, method, tasks, wait (ns).
@@ -63,8 +100,11 @@ impl NetStats {
         std::mem::take(&mut *lock(&self.pongs))
     }
 
-    pub fn take_samples(&self) -> Vec<TickSample> {
-        std::mem::take(&mut *lock(&self.samples))
+    /// Hands every waiting sample to `f`, oldest first, then forgets them. The buffer keeps its
+    /// capacity: the integrated server pushes a sample every tick, and taking the buffer away
+    /// made the next push allocate again.
+    pub fn drain_samples(&self, f: impl FnMut(TickSample)) {
+        lock(&self.samples).drain(..).for_each(f);
     }
 
     fn push_sample(&self, s: TickSample) {
@@ -136,8 +176,15 @@ impl NetStats {
 
     /// Debug sample: array of longs then type (0 = tick time). Only its first four values are
     /// kept: the graph ignores a shorter sample and reads nothing beyond the fourth.
+    /// Like the game, the whole announced array is read (a negative length, or one longer than
+    /// the bytes left, is a decoding error).
     pub(crate) fn debug_sample(&self, r: &mut Reader<'_>) -> rc_proto::Result<()> {
-        let n = read_varint(r)?.clamp(0, 64) as usize;
+        let len = read_varint(r)?;
+        let max = r.remaining() / 8;
+        let n = usize::try_from(len)
+            .ok()
+            .filter(|&n| n <= max)
+            .ok_or_else(|| rc_proto::Error::LengthOutOfRange { len: len.into(), max })?;
         let mut first = [0i64; 4];
         for i in 0..n {
             let v = i64::decode(r)?;
@@ -181,13 +228,66 @@ mod tests {
             s.debug_sample(&mut r).unwrap();
             assert!(r.is_empty(), "the whole packet is read");
         }
-        assert_eq!(s.take_samples(), vec![[1, 2, 3, 4], [8, 9, 10, 11], [12, 13, 14, 15]]);
-        assert!(s.take_samples().is_empty());
+        assert_eq!(taken(&s), vec![[1, 2, 3, 4], [8, 9, 10, 11], [12, 13, 14, 15]]);
+        assert!(taken(&s).is_empty());
         // At most 1024 samples wait for the graph; the newest ones are dropped.
         for i in 0..1030 {
             s.push_tick_sample([i, 0, 0, 0]);
         }
-        let kept = s.take_samples();
+        let kept = taken(&s);
         assert_eq!((kept.len(), kept[0][0], kept[1023][0]), (1024, 0, 1023));
+    }
+
+    #[test]
+    fn pool_waits_are_summed_up_at_the_end() {
+        let pool = PoolWait::default();
+        assert_eq!(pool.summary(), None);
+        let ms = std::time::Duration::from_millis;
+        pool.count(ms(2), ms(1));
+        pool.count(ms(7), ms(4));
+        let want = "network: 2 large packets read on the pool, waited 4.500 ms on average and 7.000 ms at most, \
+                    read in 2.500 ms on average";
+        assert_eq!(pool.summary().as_deref(), Some(want));
+    }
+
+    fn taken(s: &NetStats) -> Vec<TickSample> {
+        let mut out = Vec::new();
+        s.drain_samples(|v| out.push(v));
+        out
+    }
+
+    /// Reading the samples leaves the buffer its capacity: the next tick's sample is pushed
+    /// without a new allocation (the former read handed the buffer away, capacity 0).
+    #[test]
+    fn reading_the_samples_keeps_the_buffer() {
+        let s = NetStats::default();
+        s.push_tick_sample([1, 2, 3, 4]);
+        assert_eq!(taken(&s), vec![[1, 2, 3, 4]]);
+        let capacity = lock(&s.samples).capacity();
+        assert!(capacity > 0, "buffer given away");
+        s.push_tick_sample([5, 6, 7, 8]);
+        assert_eq!(lock(&s.samples).capacity(), capacity);
+    }
+
+    /// A sample of more than 64 values is read whole, like the game, before its type: the
+    /// former reading stopped at 64 and took the type from the 65th value. A length the packet
+    /// cannot hold, or a negative one, is a decoding error.
+    #[test]
+    fn long_samples_are_read_whole() {
+        let s = NetStats::default();
+        let values: Vec<i64> = (1..=65).collect();
+        let packet = debug_sample(&values, 0);
+        let mut r = Reader::new(&packet);
+        s.debug_sample(&mut r).unwrap();
+        assert!(r.is_empty(), "{} bytes left", r.remaining());
+        assert_eq!(taken(&s), vec![[1, 2, 3, 4]]);
+        for len in [3, -1] {
+            let mut packet = Vec::new();
+            write_varint(&mut packet, len);
+            [7i64, 8].iter().for_each(|v| v.encode(&mut packet));
+            write_varint(&mut packet, 0);
+            assert!(s.debug_sample(&mut Reader::new(&packet)).is_err(), "length {len} accepted");
+        }
+        assert!(taken(&s).is_empty());
     }
 }

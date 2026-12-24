@@ -12,6 +12,7 @@ use crate::commands::text::jf;
 use crate::datapack::DataPack;
 use crate::items::Items;
 use crate::player::Stack;
+use crate::progress::pred::{flag, num, whole};
 use crate::randsrc::Rand;
 
 /// Candidate of a draw: entry, weight, the part of the entry it stands for, and the modifiers
@@ -107,6 +108,21 @@ pub trait LootWorld {
     fn knows_all(&self) -> bool {
         false
     }
+    /// The world knows the entities, the damage and the place of the context, which the draw's own
+    /// fields leave out: it answers every condition about them, even one that tests nothing (an
+    /// entity that is not there fails it, and the fields cannot tell).
+    fn knows_entities(&self) -> bool {
+        false
+    }
+    /// The item predicate `p` against a stack or an empty slot (`None`: this world does not test items).
+    fn item_test(&self, _p: &Value, _s: Option<&Stack>) -> Option<bool> {
+        None
+    }
+    /// Level of enchantment `ench` the attacker of the context wears: the highest among the slots
+    /// the enchantment works in, 0 without a living attacker.
+    fn attacker_level(&self, _ench: &str) -> i32 {
+        0
+    }
     /// Score of a holder in an objective (`None`: no holder, objective or score).
     fn score(&self, _holder: ScoreHolder<'_>, _objective: &str) -> Option<i32> {
         None
@@ -125,6 +141,15 @@ pub trait LootWorld {
     }
     /// Resolved profile of the target when it is a player.
     fn entity_profile(&self, _target: &str) -> Option<Nbt> {
+        None
+    }
+    /// Text component with its contents (selector, score, NBT) resolved for the entity of a
+    /// target (`None`: no such entity, or contents that cannot be resolved).
+    fn resolve_text(&self, _target: &str, _text: &Nbt) -> Option<Nbt> {
+        None
+    }
+    /// Number or angle environment attribute `key` at the place of the context.
+    fn env_float(&self, _key: &str) -> Option<f32> {
         None
     }
     /// Components carried by the entity of a target (custom name, variants), registry order.
@@ -223,8 +248,7 @@ pub struct Ctx<'a> {
     pub killed_by_player: bool,
     pub on_fire: bool,
     pub baby: bool,
-    /// Looting level of the killer's weapon.
-    pub looting: i32,
+
     pub damage_type: Option<String>,
     /// Sheep: color (name) and sheared.
     pub sheep: Option<(String, bool)>,
@@ -398,10 +422,16 @@ fn ench_name(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
+/// Level of the enchantment `ench` the attacker of the context wears, asked of the world lent to
+/// the draw (none without a world: nobody attacked).
+fn attacker_level(ctx: &Ctx<'_>, ench: &Value) -> i32 {
+    ctx.world.map_or(0, |w| w.attacker_level(ench_name(ench)))
+}
+
 /// Chance of a `table_bonus` at enchantment level `lvl`: the numbers of `chances` (other values
 /// skipped), the last one beyond the list; `None` when there is none. Read in place.
 fn table_bonus_chance(chances: &Value, lvl: i32) -> Option<f32> {
-    let numbers = || chances.as_array().into_iter().flatten().filter_map(Value::as_f64);
+    let numbers = || chances.as_array().into_iter().flatten().filter_map(num);
     let count = numbers().count();
     numbers().nth((lvl as usize).min(count.saturating_sub(1))).map(|f| f as f32)
 }
@@ -409,8 +439,27 @@ fn table_bonus_chance(chances: &Value, lvl: i32) -> Option<f32> {
 /// Old reading (`RUSTCRAFT_OPT_LOOT_BORROWED_CONTEXT=0`): the chances copied into a list first.
 fn table_bonus_chance_listed(chances: &Value, lvl: i32) -> Option<f32> {
     let chances: Vec<f32> =
-        chances.as_array().map(|a| a.iter().filter_map(Value::as_f64).map(|f| f as f32).collect()).unwrap_or_default();
+        chances.as_array().map(|a| a.iter().filter_map(num).map(|f| f as f32).collect()).unwrap_or_default();
     chances.get((lvl as usize).min(chances.len().saturating_sub(1))).copied()
+}
+
+/// Item predicate the loot engine judges alone: items by their full names, a count, and partial
+/// predicates on enchantments by their full names.
+fn ordinary_item_pred(p: &Value) -> bool {
+    let full = |v: &Value| match v {
+        Value::String(x) => x.contains(':'),
+        Value::Array(a) => a.iter().all(|x| x.as_str().is_some_and(|x| x.contains(':'))),
+        _ => false,
+    };
+    let enchantments = |v: &Value| full(v) && !v.as_str().is_some_and(|x| x.starts_with('#'));
+    p.get("components").is_none()
+        && p.get("items").is_none_or(full)
+        && p.get("predicates").and_then(Value::as_object).is_none_or(|partial| {
+            partial.iter().all(|(k, list)| {
+                k == "minecraft:enchantments"
+                    && list.as_array().is_some_and(|l| l.iter().all(|e| enchantments(&e["enchantments"])))
+            })
+        })
 }
 
 /// Enchantment ids an item predicate's `enchantments` field names (one id or a list), in order.
@@ -425,7 +474,7 @@ fn named_enchantments(v: &Value) -> impl Iterator<Item = &str> {
 
 /// Numeric tag read as the game's boxed number, integer side: reals truncated and saturated
 /// (NaN 0), a long cut to its low 32 bits; `None` if the tag is not numeric.
-fn tag_int(n: &Nbt) -> Option<i32> {
+pub(crate) fn tag_int(n: &Nbt) -> Option<i32> {
     Some(match *n {
         Nbt::Byte(x) => x.into(),
         Nbt::Short(x) => x.into(),
@@ -463,7 +512,7 @@ impl Loot<'_> {
         match v {
             Value::Null => true,
             Value::Array(a) => a.iter().all(|c| self.cond(c, ctx, rng)),
-            Value::String(id) => match self.pack.get("predicate", id) {
+            Value::String(id) => match self.pack.enter("predicate", id) {
                 Some(p) => self.cond(&p, ctx, rng),
                 None => false,
             },
@@ -471,8 +520,8 @@ impl Loot<'_> {
                 let ty = o.get("type").and_then(Value::as_str).unwrap_or("").trim_start_matches("minecraft:");
                 match ty {
                     "inverted" => !self.cond(&v["term"], ctx, rng),
-                    "any_of" => v["terms"].as_array().is_some_and(|t| t.iter().any(|c| self.cond(c, ctx, rng))),
-                    "all_of" => v["terms"].as_array().is_none_or(|t| t.iter().all(|c| self.cond(c, ctx, rng))),
+                    "any_of" => !self.pack.every_holder("predicate", &v["terms"], &mut |c| !self.cond(c, ctx, rng)),
+                    "all_of" => self.pack.every_holder("predicate", &v["terms"], &mut |c| self.cond(c, ctx, rng)),
                     "random_chance" => {
                         let p = self.float(&v["chance"], ctx, rng);
                         rng.next_float() < p
@@ -499,25 +548,17 @@ impl Loot<'_> {
                         w.condition(v)
                     }
                     "match_tool" => match ctx.tool {
-                        Some(t) => self.item_pred(&v["predicate"], t),
+                        Some(t) => self.item_pred(&v["predicate"], t, ctx),
                         None => false,
                     },
                     "match_block" => self.match_block(v, ctx),
                     "killed_by_player" => ctx.killed_by_player,
                     "random_chance_with_enchanted_bonus" => {
-                        let lvl = ctx.looting;
+                        let lvl = attacker_level(ctx, &v["enchantment"]);
                         let c = if lvl > 0 {
-                            let e = &v["enchanted_chance"];
-                            match e.as_f64() {
-                                Some(x) => x as f32,
-                                None => {
-                                    let base = e["base"].as_f64().unwrap_or(0.0) as f32;
-                                    let per = e["per_level_above_first"].as_f64().unwrap_or(0.0) as f32;
-                                    base + per * (lvl - 1) as f32
-                                }
-                            }
+                            crate::projectiles::ench::level_value(&v["enchanted_chance"], lvl)
                         } else {
-                            v["unenchanted_chance"].as_f64().unwrap_or(0.0) as f32
+                            num(&v["unenchanted_chance"]).unwrap_or(0.0) as f32
                         };
                         rng.next_float() < c
                     }
@@ -528,7 +569,7 @@ impl Loot<'_> {
                     "float_value_check" => self.float_test(&v["test"], &v["value"], ctx, rng),
                     "damage_source_properties" | "entity_properties" | "location_check"
                         if let Some(w) = ctx.world
-                            && (w.knows_all() || !locally_known(ty, v)) =>
+                            && (w.knows_all() || w.knows_entities() || !locally_known(ty, v)) =>
                     {
                         // Non-living direct entity (fireball…): its type tested here, the
                         // rest of the predicate by the world.
@@ -669,7 +710,7 @@ impl Loot<'_> {
     /// equal, or `{min, max}` bounds (providers). The value is read first, then each bound only
     /// when the previous one passed; bounds with neither `min` nor `max` pass without reading
     /// the value (no draw), like the game's.
-    fn int_test(&self, t: &Value, value: &Value, ctx: &Ctx<'_>, rng: &mut dyn Rand) -> bool {
+    pub(crate) fn int_test(&self, t: &Value, value: &Value, ctx: &Ctx<'_>, rng: &mut dyn Rand) -> bool {
         if t.is_object() && t.get("type").is_none() {
             let (min, max) = (t.get("min"), t.get("max"));
             if min.is_none() && max.is_none() {
@@ -684,7 +725,7 @@ impl Loot<'_> {
     }
 
     /// Float test of a value check (same shapes and order as [`Self::int_test`]).
-    fn float_test(&self, t: &Value, value: &Value, ctx: &Ctx<'_>, rng: &mut dyn Rand) -> bool {
+    pub(crate) fn float_test(&self, t: &Value, value: &Value, ctx: &Ctx<'_>, rng: &mut dyn Rand) -> bool {
         if t.is_object() && t.get("type").is_none() {
             let (min, max) = (t.get("min"), t.get("max"));
             if min.is_none() && max.is_none() {
@@ -751,55 +792,49 @@ impl Loot<'_> {
         }
     }
 
-    /// Item predicate: `items`, `count`, `enchantments` component predicates.
-    pub fn item_pred(&self, p: &Value, s: Option<&Stack>) -> bool {
-        let Some(s) = s else { return p.is_null() };
+    /// Item predicate, on a stack or an empty slot (read as air of count 0). What an ordinary table
+    /// asks (full names, `count`, enchantments by name) is judged here, without an allocation; the
+    /// rest by the world when it is lent.
+    pub fn item_pred(&self, p: &Value, s: Option<&Stack>, ctx: &Ctx<'_>) -> bool {
+        use crate::progress::pred::ints;
+        if !ordinary_item_pred(p)
+            && let Some(answer) = ctx.world.and_then(|w| w.item_test(p, s))
+        {
+            return answer;
+        }
+        let (item, count) = s.map_or(("minecraft:air", 0), |s| (s.id.as_str(), s.count));
         if let Some(items) = p.get("items") {
             let ok = match items {
                 Value::String(x) => match x.strip_prefix('#') {
-                    Some(tag) => self.items.has_tag(tag, &s.id),
-                    None => *x == s.id,
+                    Some(tag) => self.items.has_tag(tag, item),
+                    None => x == item,
                 },
-                Value::Array(a) => a.iter().any(|x| x.as_str() == Some(s.id.as_str())),
+                Value::Array(a) => a.iter().any(|x| x.as_str() == Some(item)),
                 _ => false,
             };
             if !ok {
                 return false;
             }
         }
-        if let Some(c) = p.get("count") {
-            let n = i64::from(s.count);
-            let ok = match c {
-                Value::Number(x) => x.as_i64() == Some(n),
-                Value::Object(r) => {
-                    r.get("min").and_then(Value::as_i64).is_none_or(|m| n >= m)
-                        && r.get("max").and_then(Value::as_i64).is_none_or(|m| n <= m)
-                }
-                _ => true,
-            };
-            if !ok {
-                return false;
-            }
+        if !ints(p.get("count"), i64::from(count)) {
+            return false;
         }
         if let Some(list) = p.get("predicates").and_then(|x| x.get("minecraft:enchantments")).and_then(Value::as_array)
         {
+            let Some(s) = s else { return false };
             for e in list {
-                let lvl = if loot_context_borrowed() {
-                    named_enchantments(&e["enchantments"]).map(|id| self.items.enchantment(s, id)).max().unwrap_or(0)
+                let hit = |id: &str| {
+                    let lvl = self.items.enchantment(s, id);
+                    lvl != 0 && ints(e.get("levels"), i64::from(lvl))
+                };
+                let ok = if loot_context_borrowed() {
+                    named_enchantments(&e["enchantments"]).any(hit)
                 } else {
                     // Old reading: the ids copied into a list first.
                     let ids: Vec<String> = named_enchantments(&e["enchantments"]).map(str::to_owned).collect();
-                    ids.iter().map(|id| self.items.enchantment(s, id)).max().unwrap_or(0)
+                    ids.iter().any(|id| hit(id))
                 };
-                let (min, max) = match &e["levels"] {
-                    Value::Number(n) => (n.as_i64().unwrap_or(1), n.as_i64().unwrap_or(1)),
-                    Value::Object(r) => (
-                        r.get("min").and_then(Value::as_i64).unwrap_or(1),
-                        r.get("max").and_then(Value::as_i64).unwrap_or(i64::MAX),
-                    ),
-                    _ => (1, i64::MAX),
-                };
-                if lvl == 0 || i64::from(lvl) < min || i64::from(lvl) > max {
+                if !ok {
                     return false;
                 }
             }
@@ -822,30 +857,28 @@ impl Loot<'_> {
     /// Values of the entries of an aggregate provider (`inputs`: list, reference or tag of
     /// providers), evaluated in order where they are (no copy of the entries).
     fn each_input<T>(&self, v: &Value, reg: &str, mut f: impl FnMut(&Value) -> Arith<T>) -> Arith<Vec<T>> {
-        match v {
-            Value::Array(a) => a.iter().map(f).collect(),
-            Value::String(id) => match id.strip_prefix('#') {
-                Some(_) => Ok(Vec::new()),
-                None => match self.pack.get(reg, id) {
-                    Some(p) => Ok(vec![f(&p)?]),
-                    None => Ok(Vec::new()),
-                },
-            },
-            Value::Null => Ok(Vec::new()),
-            o => Ok(vec![f(o)?]),
-        }
+        let mut values = Vec::new();
+        let mut failure = None;
+        self.pack.every_holder(reg, v, &mut |x| {
+            match f(x) {
+                Ok(value) => values.push(value),
+                Err(e) => failure = Some(e),
+            }
+            failure.is_none()
+        });
+        failure.map_or(Ok(values), Err)
     }
 
     /// Value drawn from a weighted distribution (`distribution`: `data`, `weight`).
     fn weighted<'v>(&self, v: &'v Value, rng: &mut dyn Rand) -> Option<&'v Value> {
         let list = v["distribution"].as_array()?;
-        let total: i64 = list.iter().map(|e| e["weight"].as_i64().unwrap_or(0)).sum();
+        let total: i64 = list.iter().map(|e| whole(&e["weight"]).unwrap_or(0)).sum();
         if total <= 0 || total > i64::from(i32::MAX) {
             return None;
         }
         let mut k = i64::from(rng.next_int_bound(total as i32));
         for e in list {
-            k -= e["weight"].as_i64().unwrap_or(0);
+            k -= whole(&e["weight"]).unwrap_or(0);
             if k < 0 {
                 return Some(&e["data"]);
             }
@@ -896,7 +929,9 @@ impl Loot<'_> {
     pub(crate) fn int_checked(&self, v: &Value, ctx: &Ctx<'_>, rng: &mut dyn Rand) -> Arith<i32> {
         match v {
             Value::Number(n) => Ok(n.as_i64().map_or_else(|| n.as_f64().unwrap_or(0.0) as i32, |i| i as i32)),
-            Value::String(id) => match self.pack.get("context_int_provider", id) {
+            // The byte 0 or 1 of a provider written in a command.
+            Value::Bool(b) => Ok(i32::from(*b)),
+            Value::String(id) => match self.pack.enter("context_int_provider", id) {
                 Some(p) => self.int_checked(&p, ctx, rng),
                 None => Ok(0),
             },
@@ -914,7 +949,7 @@ impl Loot<'_> {
                 let one = |s: &Self, rng: &mut dyn Rand| s.int_checked(&v["input"], ctx, rng);
                 let nonzero = |b: i32| if b == 0 { Err(BY_ZERO.to_owned()) } else { Ok(b) };
                 match ty {
-                    "constant" => Ok(v["value"].as_i64().map_or(0, |x| x as i32)),
+                    "constant" => Ok(crate::progress::pred::num(&v["value"]).map_or(0, |x| x as i64 as i32)),
                     "uniform" => {
                         let a = self.int_checked(&v["min"], ctx, rng)?;
                         let b = self.int_checked(&v["max"], ctx, rng)?;
@@ -1014,7 +1049,7 @@ impl Loot<'_> {
                         Some(x) => Ok(x),
                         None => self.int_checked(&v["fallback"], ctx, rng),
                     },
-                    // `environment_attribute`: the server has no environment attribute system (0).
+                    // `environment_attribute` included: no attribute of the game is an integer.
                     _ => Ok(0),
                 }
             }
@@ -1027,7 +1062,8 @@ impl Loot<'_> {
     pub(crate) fn float_checked(&self, v: &Value, ctx: &Ctx<'_>, rng: &mut dyn Rand) -> Arith<f32> {
         match v {
             Value::Number(n) => Ok(n.as_f64().unwrap_or(0.0) as f32),
-            Value::String(id) => match self.pack.get("context_float_provider", id) {
+            Value::Bool(b) => Ok(f32::from(u8::from(*b))),
+            Value::String(id) => match self.pack.enter("context_float_provider", id) {
                 Some(p) => self.float_checked(&p, ctx, rng),
                 None => Ok(0.0),
             },
@@ -1044,7 +1080,7 @@ impl Loot<'_> {
                 };
                 let one = |s: &Self, rng: &mut dyn Rand| s.float_checked(&v["input"], ctx, rng);
                 Ok(match ty {
-                    "constant" => v["value"].as_f64().unwrap_or(0.0) as f32,
+                    "constant" => crate::progress::pred::num(&v["value"]).unwrap_or(0.0) as f32,
                     "uniform" => {
                         let a = self.float_checked(&v["min"], ctx, rng)?;
                         let b = self.float_checked(&v["max"], ctx, rng)?;
@@ -1122,7 +1158,9 @@ impl Loot<'_> {
                     // Value per level at the context's enchantment level: no loot context
                     // carries one, so level 0.
                     "enchantment_level" => crate::projectiles::ench::level_value(&v["amount"], 0),
-                    // `environment_attribute`: the server has no environment attribute system (0).
+                    "environment_attribute" => {
+                        ctx.world.zip(v["attribute"].as_str()).and_then(|(w, key)| w.env_float(key)).unwrap_or(0.0)
+                    }
                     _ => 0.0,
                 })
             }
@@ -1145,7 +1183,7 @@ impl Loot<'_> {
                 }
                 s
             }
-            Value::String(id) => match self.pack.get("item_modifier", id) {
+            Value::String(id) => match self.pack.enter("item_modifier", id) {
                 Some(m) => self.apply(&m, s, ctx, rng),
                 None => s,
             },
@@ -1156,7 +1194,7 @@ impl Loot<'_> {
                 let ty = o.get("type").and_then(Value::as_str).unwrap_or("").trim_start_matches("minecraft:");
                 match ty {
                     "set_count" => {
-                        let base = if f["add"].as_bool().unwrap_or(false) { s.count } else { 0 };
+                        let base = if flag(&f["add"]).unwrap_or(false) { s.count } else { 0 };
                         s.count = base + self.int(&f["count"], ctx, rng);
                     }
                     "apply_bonus" => {
@@ -1174,12 +1212,12 @@ impl Loot<'_> {
                                     }
                                 }
                                 "uniform_bonus_count" => {
-                                    let m = params["bonusMultiplier"].as_i64().unwrap_or(1) as i32;
+                                    let m = whole(&params["bonusMultiplier"]).unwrap_or(1) as i32;
                                     s.count + rng.next_int_bound(m * lvl + 1)
                                 }
                                 "binomial_with_bonus_count" => {
-                                    let extra = params["extra"].as_i64().unwrap_or(0) as i32;
-                                    let p = params["probability"].as_f64().unwrap_or(0.0) as f32;
+                                    let extra = whole(&params["extra"]).unwrap_or(0) as i32;
+                                    let p = crate::progress::pred::num(&params["probability"]).unwrap_or(0.0) as f32;
                                     let mut c = s.count;
                                     for _ in 0..lvl + extra {
                                         if rng.next_float() < p {
@@ -1220,8 +1258,16 @@ impl Loot<'_> {
                                     fields.push((k.to_owned(), Nbt::String(v.to_owned())));
                                 }
                             });
+                            // Added to the properties the stack already carries.
                             if !fields.is_empty() {
-                                crate::items::set_component(&mut s, "minecraft:block_state", Nbt::Compound(fields));
+                                let mut state = match crate::items::component(&s, "minecraft:block_state") {
+                                    Some(Nbt::Compound(held)) => Nbt::Compound(held.clone()),
+                                    _ => Nbt::Compound(Vec::new()),
+                                };
+                                for (k, v) in fields {
+                                    crate::nbtio::set(&mut state, &k, v);
+                                }
+                                crate::items::set_component(&mut s, "minecraft:block_state", state);
                             }
                         }
                     }
@@ -1236,7 +1282,7 @@ impl Loot<'_> {
                                     None => crate::items::set_component(
                                         &mut s,
                                         &crate::commands::args::id(k),
-                                        crate::recipes::json_to_nbt(v),
+                                        crate::items::json_data(v),
                                     ),
                                 }
                             }
@@ -1246,7 +1292,11 @@ impl Loot<'_> {
                         }
                     }
                     "sequence" => {
-                        s = self.apply(&f["functions"], s, ctx, rng);
+                        self.pack.every_holder("item_modifier", &f["functions"], &mut |x| {
+                            let taken = std::mem::replace(&mut s, Stack { id: String::new(), count: 0, components: None });
+                            s = self.apply(x, taken, ctx, rng);
+                            true
+                        });
                     }
                     // Final empty stack: a following function does not revive it.
                     "discard" => {
@@ -1255,10 +1305,11 @@ impl Loot<'_> {
                         s.components = None;
                     }
                     "enchanted_count_increase" => {
-                        if ctx.looting > 0 {
-                            let k = ctx.looting as f32 * self.float(&f["count"], ctx, rng);
+                        let level = attacker_level(ctx, &f["enchantment"]);
+                        if level > 0 {
+                            let k = level as f32 * self.float(&f["count"], ctx, rng);
                             s.count += (k + 0.5).floor() as i32;
-                            if let Some(l) = f["limit"].as_i64().filter(|l| *l > 0) {
+                            if let Some(l) = whole(&f["limit"]).filter(|l| *l > 0) {
                                 s.count = s.count.min(l as i32);
                             }
                         }
@@ -1267,7 +1318,7 @@ impl Loot<'_> {
                     // if `use_input_count`, capped at the result's stack).
                     "furnace_smelt" if ctx.smelt.is_some() => {
                         if let Some(r) = ctx.smelt.and_then(|f| f(&s)).filter(|r| r.count > 0) {
-                            let n = if f["use_input_count"].as_bool().unwrap_or(true) { s.count } else { 1 };
+                            let n = if flag(&f["use_input_count"]).unwrap_or(true) { s.count } else { 1 };
                             let max = self.items.max_stack(&r);
                             s = Stack { count: (n.saturating_mul(r.count)).min(max), ..r };
                         }
@@ -1390,13 +1441,13 @@ impl Loot<'_> {
         }
         let ty = e["type"].as_str().unwrap_or("").trim_start_matches("minecraft:");
         if !matches!(ty, "alternatives" | "sequence" | "group") {
-            let weight = e["weight"].as_i64().unwrap_or(1) as f32;
-            let quality = e["quality"].as_i64().unwrap_or(0) as f32;
+            let weight = whole(&e["weight"]).unwrap_or(1) as f32;
+            let quality = whole(&e["quality"]).unwrap_or(0) as f32;
             let w = ((weight + quality * ctx.luck).floor() as i32).max(0);
             if w == 0 && !all {
                 return true;
             }
-            let expanded = e["expand"].as_bool() == Some(true);
+            let expanded = flag(&e["expand"]) == Some(true);
             let chain = (!mods.is_empty()).then(|| mods.clone().into_boxed_slice());
             let mut push = |pick, rng: &mut dyn Rand| out(Cand { e, w, pick, mods: chain.clone() }, rng);
             match ty {
@@ -1423,6 +1474,9 @@ impl Loot<'_> {
         let r = match ty {
             "alternatives" => children.iter().any(|c| self.expand(c, ctx, rng, all, mods, out)),
             "sequence" => children.iter().all(|c| self.expand(c, ctx, rng, all, mods, out)),
+            // A group of one stands for its child, whose failure it passes on; any other group
+            // always succeeds.
+            _ if children.len() == 1 => self.expand(&children[0], ctx, rng, all, mods, out),
             _ => {
                 for c in children {
                     self.expand(c, ctx, rng, all, mods, out);
@@ -1502,10 +1556,7 @@ impl Loot<'_> {
     }
 
     /// Copies of the slots a slot source provides (`slots` entry), in order; `None` = empty slot.
-    fn slot_source(&self, v: &Value, ctx: &Ctx<'_>, depth: u32) -> Vec<Option<Stack>> {
-        if depth > 64 {
-            return Vec::new();
-        }
+    fn slot_source(&self, v: &Value, ctx: &Ctx<'_>) -> Vec<Option<Stack>> {
         let ty = v["type"].as_str().unwrap_or("").trim_start_matches("minecraft:");
         match v {
             Value::String(id) => match id.strip_prefix('#') {
@@ -1514,31 +1565,25 @@ impl Loot<'_> {
                     .pack
                     .tag("slot_source", tag)
                     .iter()
-                    .filter_map(|m| self.pack.get("slot_source", m))
-                    .flat_map(|p| self.slot_source(&p, ctx, depth + 1))
+                    .filter_map(|m| self.pack.enter("slot_source", m))
+                    .flat_map(|p| self.slot_source(&p, ctx))
                     .collect(),
-                None => match self.pack.get("slot_source", id) {
-                    Some(p) => self.slot_source(&p, ctx, depth + 1),
+                None => match self.pack.enter("slot_source", id) {
+                    Some(p) => self.slot_source(&p, ctx),
                     None => Vec::new(),
                 },
             },
-            Value::Array(a) => a.iter().flat_map(|x| self.slot_source(x, ctx, depth + 1)).collect(),
+            Value::Array(a) => a.iter().flat_map(|x| self.slot_source(x, ctx)).collect(),
             Value::Object(_) => match ty {
-                "group" => self.slot_source(&v["terms"], ctx, depth + 1),
-                // The game's item predicate on an empty slot passes only when it tests nothing.
+                "group" => self.slot_source(&v["terms"], ctx),
                 "filtered" => {
-                    let p = &v["item_filter"];
-                    let any = p.as_object().is_some_and(serde_json::Map::is_empty);
-                    let mut l = self.slot_source(&v["slot_source"], ctx, depth + 1);
-                    l.retain(|s| match s {
-                        Some(s) => self.item_pred(p, Some(s)),
-                        None => any,
-                    });
+                    let mut l = self.slot_source(&v["slot_source"], ctx);
+                    l.retain(|s| self.item_pred(&v["item_filter"], s.as_ref(), ctx));
                     l
                 }
                 "limit_slots" => {
-                    let mut l = self.slot_source(&v["slot_source"], ctx, depth + 1);
-                    l.truncate(usize::try_from(v["limit"].as_i64().unwrap_or(0)).unwrap_or(0));
+                    let mut l = self.slot_source(&v["slot_source"], ctx);
+                    l.truncate(usize::try_from(whole(&v["limit"]).unwrap_or(0)).unwrap_or(0));
                     l
                 }
                 // Slots of the block entity of the context, of one of its entities; the command
@@ -1555,7 +1600,7 @@ impl Loot<'_> {
                 }
                 "contents" => {
                     let key = crate::commands::args::id(v["component"].as_str().unwrap_or(""));
-                    let held = self.slot_source(&v["slot_source"], ctx, depth + 1);
+                    let held = self.slot_source(&v["slot_source"], ctx);
                     held.iter().flatten().flat_map(|s| held_stacks(s, &key)).collect()
                 }
                 _ => Vec::new(),
@@ -1605,7 +1650,7 @@ impl Loot<'_> {
             }
             // Non-empty copies of the slots of the source.
             "slots" => {
-                for s in self.slot_source(&e["slot_source"], ctx, 0).into_iter().flatten() {
+                for s in self.slot_source(&e["slot_source"], ctx).into_iter().flatten() {
                     out(s, rng);
                 }
             }
@@ -1803,14 +1848,7 @@ pub(crate) fn pot_faces(be: &Nbt) -> impl Iterator<Item = Stack> + '_ {
 
 /// F03: integer bounds of a predicate (exact number or `{min, max}`).
 fn int_bounds(v: &Value, x: i32) -> bool {
-    match v {
-        Value::Null => true,
-        Value::Number(n) => n.as_i64() == Some(i64::from(x)),
-        _ => {
-            let x = i64::from(x);
-            v["min"].as_i64().is_none_or(|m| x >= m) && v["max"].as_i64().is_none_or(|m| x <= m)
-        }
-    }
+    crate::progress::pred::ints(Some(v), i64::from(x))
 }
 
 // ---------- W8c: components of a block entity (collecting the components / applying the components) ----------

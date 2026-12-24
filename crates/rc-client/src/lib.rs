@@ -24,6 +24,7 @@ pub mod session;
 pub mod signing;
 pub mod status;
 pub mod sync;
+pub mod world_types;
 
 mod seq;
 
@@ -32,7 +33,7 @@ use std::sync::Arc;
 pub use conn::connect;
 use rc_proto::BlockPos;
 use rc_proto_v777::chunk::ChunkPacket;
-use rc_proto_v777::config::{DimensionHeight, Login};
+use rc_proto_v777::config::{DimensionHeight, Login, SpawnInfo};
 
 #[derive(Debug, Clone, Default)]
 pub struct Config {
@@ -50,6 +51,9 @@ pub struct Config {
     pub uuid: Option<u128>,
     /// Access token (launcher account): without it, offline connection only.
     pub token: Option<auth::AccessToken>,
+    /// Server taken from the local network part of the list: an account that cannot be verified is
+    /// then no reason to give up, its host decides (`authentication.md` § 2).
+    pub lan: bool,
 }
 
 /// Cookies of a connection: key → bytes (≤ 5120), in memory only.
@@ -110,20 +114,26 @@ pub enum Event {
         height: DimensionHeight,
         /// Biomes in the order of their network identifier.
         biomes: Vec<String>,
-        /// Dimension type (registry name) and "flat" world.
+        /// Dimension types, biomes and timelines of this server, in force until the next login.
+        types: Arc<rc_data::WorldTypes>,
+        /// Dimension type (registry name; the world's name is `login.spawn.dimension`) and
+        /// "flat" world.
         dimension: String,
         flat: bool,
     },
     Respawn {
+        /// World joined (its name, hashed seed, sea level), game mode, last death.
+        spawn: Box<SpawnInfo>,
         height: DimensionHeight,
+        /// Dimension type (registry name), several worlds may share it.
         dimension: String,
-        flat: bool,
         /// Retention flags: 1 = attributes, 2 = entity data (dimension
         /// change), 0 = death (new player).
         keep: u8,
-        /// Last death location of the player (dimension, block), from the spawn info.
-        last_death: Option<(String, [i32; 3])>,
     },
+    /// The server takes the session back to its configuration: the world is left, another `Joined`
+    /// follows on the same connection.
+    Reconfiguring,
     /// Time packet: game time and updated clocks (name, total ticks, fraction, speed).
     Time {
         game_time: i64,
@@ -146,6 +156,8 @@ pub enum Event {
         component: Box<rc_text::Component>,
         tag: ChatTag,
     },
+    /// What the narrator says of the player message emitted just before.
+    ChatNarration(Box<rc_text::Component>),
     /// Signature of the player message emitted just before (for `delete_chat`).
     ChatSignature(chat::Signature),
     /// Original signed text of the "modified" message emitted just before (tooltip of the tag).
@@ -164,8 +176,10 @@ pub enum Event {
         action: i32,
         entries: Vec<String>,
     },
-    /// Action bar text.
+    /// Message of the game shown in the action bar: the narrator says it.
     ActionBar(Box<rc_text::Component>),
+    /// Action bar text of the titles (`/title actionbar`), never said.
+    SilentActionBar(Box<rc_text::Component>),
     /// Game event (rain: types 1, 2, 7, 8).
     GameEvent {
         kind: u8,
@@ -494,6 +508,21 @@ impl Session {
         let names = protolog::Names::new(&data);
         Ok(Session { events, data, link: Arc::new(link::Link::new(None, ids, names, Cookies::default())) })
     }
+
+    /// Cuts the connection and waits for its network thread to end, dropping the events it still
+    /// had to publish: what it reports last (perf log) is written before the process exits. `false`
+    /// if it has not ended after `guard`, an anti-hang limit only.
+    pub fn close(&self, guard: std::time::Duration) -> bool {
+        self.link.disconnect();
+        let limit = std::time::Instant::now() + guard;
+        loop {
+            match self.events.recv_deadline(limit) {
+                Ok(_) => {}
+                // Its end of the channel is gone, and so is the thread.
+                Err(e) => return e == crossbeam_channel::RecvTimeoutError::Disconnected,
+            }
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -536,3 +565,7 @@ mod tests {
 
 #[cfg(test)]
 mod event_layout_tests;
+#[cfg(test)]
+mod session_close_tests;
+#[cfg(test)]
+mod tests_ecarts_m41; // what the narrator says of the messages

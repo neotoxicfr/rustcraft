@@ -93,9 +93,11 @@ pub fn signum(v: f32) -> f32 {
     if v.is_nan() || v == 0.0 { v } else { 1.0f32.copysign(v) }
 }
 
+/// Division rounded down; `i32::MIN / -1` wraps to `i32::MIN` (remainder 0), as on the game's
+/// platform.
 #[inline]
 pub fn floor_div(a: i32, b: i32) -> i32 {
-    a.div_euclid(b) - i32::from(b < 0 && a.rem_euclid(b) != 0)
+    a.wrapping_div_euclid(b) - i32::from(b < 0 && a.wrapping_rem_euclid(b) != 0)
 }
 
 #[inline]
@@ -116,7 +118,9 @@ fn mul_bound(a: f32, b: f32) -> f32 {
     if a != 0.0 && b != 0.0 { a * b } else { 0.0 }
 }
 
-// Operations named as in the spec (associated functions with two operands, not traits).
+// Operations named as in the spec (associated functions with two operands, not traits). A range is
+// not a guaranteed bound (§ 3.6): the results that leave out a possible value (signed zeros in
+// `reciprocal` and `pow`, overflowing inverse in `div`) are the game's, whose shortcuts they decide.
 #[allow(clippy::should_implement_trait)]
 impl Interval {
     pub const NAI: Interval = Interval { min: f32::NAN, max: f32::NAN, nai: true };
@@ -428,5 +432,21 @@ mod tests {
         assert_eq!(floor_mod(-7, 4), 1);
         assert_eq!(floor_div(7, -4), -2);
         assert_eq!(floor_mod(7, -4), -1);
+        assert_eq!(floor_div(i32::MIN, -1), i32::MIN);
+        assert_eq!(floor_mod(i32::MIN, -1), 0);
+        assert_eq!(floor_div(i32::MIN, -3), 715_827_882);
+        assert_eq!(floor_mod(i32::MIN, -3), -2);
+    }
+
+    /// Ranges of the game that leave out a value the function can take: kept as they are, since the
+    /// `min`/`max` shortcuts of the density functions depend on them.
+    #[test]
+    fn interval_corner_cases_are_those_of_the_game() {
+        const INF: f32 = f32::INFINITY;
+        assert_eq!(Interval::reciprocal(Interval::of(-1.0, 0.0)), Interval::of(-INF, -1.0));
+        assert_eq!(Interval::reciprocal(Interval::of(-0.0, 1.0)), Interval::of(1.0, INF));
+        let smallest = Interval::exact(f32::from_bits(1));
+        assert_eq!(Interval::div(smallest, smallest), Interval::exact(INF));
+        assert_eq!(Interval::pow(Interval::exact(-0.0), Interval::of(0.0, 2.0)), Interval::of(-1.0, 0.0));
     }
 }

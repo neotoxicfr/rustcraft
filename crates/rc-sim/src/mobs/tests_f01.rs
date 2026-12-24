@@ -10,7 +10,7 @@ use super::effects::{Effect, add};
 use super::jrand::JRand;
 use super::mob::Mob;
 use super::species::{Kind, dims};
-use super::tests::{inject, kind_id, mob_nbt, move_player, prep};
+use super::tests::{inject, kind_id, mob_nbt, move_player, prep, prep_in, replace_world, staged_copy};
 use super::variants::{arrow_effect, tracker_step};
 use crate::tests::{start_test, test_world};
 
@@ -89,6 +89,7 @@ fn drowning_tracker_timing() {
     let mut n = 0;
     while !tracker_step(&mut m, true, 600) {
         n += 1;
+        assert!(n < 2000);
     }
     assert_eq!(n, 601 + 300);
 }
@@ -136,7 +137,16 @@ fn extra_nbt_roundtrip() {
 #[test]
 fn trade_data_follows_conversion() {
     let offers = Nbt::Compound(vec![("Recipes".into(), Nbt::List(Vec::new()))]);
-    let gossips = Nbt::List(Vec::new());
+    // Two non-empty reputation entries (distinct subjects and types), in the order the
+    // villager writes them: a cure that drops or reorders them must be seen.
+    let gossip = |who: u128, ty: &str, value: i32| {
+        Nbt::Compound(vec![
+            ("Target".into(), crate::nbtio::uuid_nbt(who)),
+            ("Type".into(), Nbt::String(ty.into())),
+            ("Value".into(), Nbt::Int(value)),
+        ])
+    };
+    let gossips = Nbt::List(vec![gossip(0x1111, "minor_positive", 7), gossip(0x2222, "major_negative", 30)]);
     let mut src = Nbt::Compound(Vec::new());
     crate::nbtio::set(&mut src, "id", Nbt::String("minecraft:villager".into()));
     crate::nbtio::set(&mut src, "Xp", Nbt::Int(42));
@@ -157,6 +167,7 @@ fn trade_data_follows_conversion() {
     let e = back.save();
     assert_eq!(e.get("Xp").and_then(Nbt::as_i64), Some(42));
     assert_eq!(e.get("Offers"), Some(&offers));
+    assert_eq!(e.get("Gossips"), Some(&gossips));
 }
 
 // ---------- End to end ----------
@@ -441,6 +452,7 @@ fn phantom_swoops() {
 /// Demonstration world (`RUSTCRAFT_F01_PREP=<folder>`, `RUSTCRAFT_F01_SCENARIO=show|fight`):
 /// `show` lines up the ten species without AI in front of the player (creative); `fight` puts a husk and
 /// a cave spider in contact (survival, Normal) to see the effects in the HUD.
+/// Prepared in a copy next to the world, which then takes its place (`replace_world`).
 #[test]
 #[ignore]
 fn prep_f01_world() {
@@ -448,9 +460,7 @@ fn prep_f01_world() {
         return;
     };
     let dir = std::path::PathBuf::from(dir);
-    let tmp = dir.with_extension("src");
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::rename(&dir, &tmp).unwrap();
+    let staged = staged_copy(&dir);
     let helmet = || {
         Nbt::Compound(vec![(
             "head".into(),
@@ -489,9 +499,9 @@ fn prep_f01_world() {
             ],
         ),
     };
-    let made = prep(&tmp, "f01prep", mode, "normal", &[]);
-    move_player(&made, [210.5, -59.0, 208.5]);
-    for e in std::fs::read_dir(made.join("players").join("data")).unwrap().flatten() {
+    prep_in(&staged, mode, "normal", &[]);
+    move_player(&staged, [210.5, -59.0, 208.5]);
+    for e in std::fs::read_dir(staged.join("players").join("data")).unwrap().flatten() {
         let p = e.path();
         if p.extension().and_then(|x| x.to_str()) == Some("dat") {
             let mut pl = crate::nbtio::read_dat(&p).unwrap();
@@ -499,8 +509,7 @@ fn prep_f01_world() {
             std::fs::write(&p, crate::nbtio::gzip(&crate::nbtio::encode_root(&pl))).unwrap();
         }
     }
-    inject(&made, &ents);
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::rename(&made, &dir).unwrap();
+    inject(&staged, &ents);
+    replace_world(&dir, &staged).unwrap();
     eprintln!("world prepared: {}", dir.display());
 }

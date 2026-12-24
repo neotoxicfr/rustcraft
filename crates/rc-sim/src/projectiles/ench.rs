@@ -4,11 +4,17 @@
 //! loyalty, riptide, quick charge, flame (`projectile_spawned`), lure and luck of the sea.
 //! Values per level and conditions evaluated like the game (useful subset here).
 
+use rc_proto::nbt::Nbt;
 use serde_json::Value;
 
-use crate::items::Items;
 use crate::player::Stack;
+use crate::progress::pred::num;
+use crate::resource_id::id_eq;
 use crate::server::Server;
+
+#[cfg(test)]
+#[path = "ench_tests.rs"]
+mod tests;
 
 /// Condition context: type of the target (`this`), of the direct attacker, tool tested.
 #[derive(Debug, Clone, Copy, Default)]
@@ -30,20 +36,33 @@ pub fn slot_in_group(group: &str, slot: &str) -> bool {
     }
 }
 
-/// Level of an enchantment on a stack (`enchantments` component, item default included).
-pub fn level(items: &Items, s: &Stack, id: &str) -> i32 {
-    crate::enchanting::read_comp(items, s, "minecraft:enchantments")
-        .into_iter()
-        .find(|(k, _)| k == id)
-        .map_or(0, |(_, l)| l)
+/// The stack carries an enchantment whose definition has the effect component `component`. Its
+/// enchantments are read in place, the stack's own or else the item's default: a mob standing by
+/// armor it refuses asks at every tick.
+pub(crate) fn has_component(
+    pack: &crate::datapack::DataPack,
+    items: &crate::items::Items,
+    s: &Stack,
+    component: &str,
+) -> bool {
+    let has = |id: &str| pack.get("enchantment", id).is_some_and(|d| d["effects"].get(component).is_some());
+    if let Some(own) = crate::items::component(s, "minecraft:enchantments") {
+        // 26.3 form `{id: level}`; older form `{levels: {id: level}}`.
+        return match own.get("levels").unwrap_or(own) {
+            Nbt::Compound(levels) => levels.iter().any(|(id, level)| level.as_i64().is_some() && has(id)),
+            _ => false,
+        };
+    }
+    crate::items::component(s, "!minecraft:enchantments").is_none()
+        && items.defaults(&s.id)["minecraft:enchantments"].as_object().is_some_and(|levels| levels.keys().any(|id| has(id)))
 }
 
 /// Value per level.
 pub fn level_value(v: &Value, lvl: i32) -> f32 {
-    if let Some(n) = v.as_f64() {
+    if let Some(n) = num(v) {
         return n as f32;
     }
-    let f = |k: &str| v[k].as_f64().unwrap_or(0.0) as f32;
+    let f = |k: &str| num(&v[k]).unwrap_or(0.0) as f32;
     match v["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
         "linear" => f("base") + f("per_level_above_first") * (lvl - 1) as f32,
         "constant" => f("value"),
@@ -60,7 +79,7 @@ pub fn level_value(v: &Value, lvl: i32) -> f32 {
         "lookup" => {
             let vals = v["values"].as_array().map(Vec::as_slice).unwrap_or(&[]);
             match vals.get((lvl - 1).max(0) as usize) {
-                Some(x) if lvl >= 1 && (lvl as usize) <= vals.len() => x.as_f64().unwrap_or(0.0) as f32,
+                Some(x) if lvl >= 1 && (lvl as usize) <= vals.len() => num(x).unwrap_or(0.0) as f32,
                 _ => level_value(&v["fallback"], lvl),
             }
         }
@@ -122,9 +141,9 @@ impl Server {
             let ok = match t {
                 Value::String(s) => match s.strip_prefix('#') {
                     Some(tag) => self.entity_type_in(name, tag),
-                    None => s == name,
+                    None => id_eq(s, name),
                 },
-                Value::Array(a) => a.iter().any(|x| x.as_str() == Some(name)),
+                Value::Array(a) => a.iter().any(|x| x.as_str().is_some_and(|x| id_eq(x, name))),
                 _ => false,
             };
             if !ok {
@@ -140,9 +159,9 @@ impl Server {
         match &pred["items"] {
             Value::String(x) => match x.strip_prefix('#') {
                 Some(tag) => self.life.items.has_tag(tag, &s.id),
-                None => *x == s.id,
+                None => id_eq(x, &s.id),
             },
-            Value::Array(a) => a.iter().any(|x| x.as_str() == Some(s.id.as_str())),
+            Value::Array(a) => a.iter().any(|x| x.as_str().is_some_and(|x| id_eq(x, &s.id))),
             Value::Null => true,
             _ => false,
         }
@@ -151,8 +170,8 @@ impl Server {
     /// Effect condition (`requirements`).
     fn ench_condition(&self, c: &Value, ctx: &Ctx<'_>) -> bool {
         match c["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
-            "all_of" => c["terms"].as_array().is_none_or(|t| t.iter().all(|x| self.ench_condition(x, ctx))),
-            "any_of" => c["terms"].as_array().is_some_and(|t| t.iter().any(|x| self.ench_condition(x, ctx))),
+            "all_of" => self.life.pack.every_holder("predicate", &c["terms"], &mut |x| self.ench_condition(x, ctx)),
+            "any_of" => !self.life.pack.every_holder("predicate", &c["terms"], &mut |x| !self.ench_condition(x, ctx)),
             "inverted" => !self.ench_condition(&c["term"], ctx),
             "entity_properties" => {
                 let who = match c["entity"].as_str().unwrap_or("this") {
@@ -164,11 +183,7 @@ impl Server {
                 self.entity_matches(who, &c["predicate"])
             }
             "match_tool" => self.ench_item_matches(ctx.tool, &c["predicate"]),
-            "weather_check" => {
-                let w = &self.life.weather;
-                c["raining"].as_bool().is_none_or(|r| r == w.raining)
-                    && c["thundering"].as_bool().is_none_or(|t| t == w.thundering)
-            }
+            "weather_check" => self.p_weather(c),
             _ => false,
         }
     }
@@ -226,33 +241,18 @@ impl Server {
         v
     }
 
-    /// Effect carried by the highest level: element of the list.
+    /// Effect carried by the highest level: element of the list (an empty list carries none).
     pub(crate) fn ench_highest(&self, s: &Stack, component: &str) -> Option<Value> {
         let mut best: Option<(i32, Value)> = None;
         for (lvl, def) in self.ench_defs(s) {
             let Some(Value::Array(a)) = def["effects"].get(component) else { continue };
             if best.as_ref().is_none_or(|b| lvl > b.0)
-                && let Some(x) = a.get((lvl.clamp(1, a.len() as i32) - 1) as usize)
+                && let Some(x) = a.get(lvl.max(1) as usize - 1).or_else(|| a.last())
             {
                 best = Some((lvl, x.clone()));
             }
         }
         best.map(|b| b.1)
-    }
-
-    /// Ignition duration granted to the projectile by the weapon (`projectile_spawned` → `ignite`).
-    pub(crate) fn ench_spawn_fire(&self, s: &Stack) -> i32 {
-        let mut ticks = 0;
-        for (lvl, def) in self.ench_defs(s) {
-            let Some(Value::Array(a)) = def["effects"].get("minecraft:projectile_spawned") else { continue };
-            for x in a {
-                if x["effect"]["type"].as_str() == Some("minecraft:ignite") {
-                    let secs = level_value(&x["effect"]["duration"], lvl);
-                    ticks = ticks.max((secs * 20.0).floor() as i32);
-                }
-            }
-        }
-        ticks
     }
 }
 
@@ -286,9 +286,9 @@ impl Server {
     }
 
     /// Stack carrying an enchantment with an effect component (curse of vanishing:
-    /// `prevent_equipment_drop`).
+    /// `prevent_equipment_drop`; curse of binding: `prevent_armor_change`).
     pub(crate) fn ench_has(&self, s: &Stack, component: &str) -> bool {
-        self.ench_defs(s).iter().any(|(_, d)| d["effects"].get(component).is_some())
+        has_component(&self.life.pack, &self.life.items, s, component)
     }
 
     /// Chance to drop equipment on death, modified by `equipment_drops` effects:

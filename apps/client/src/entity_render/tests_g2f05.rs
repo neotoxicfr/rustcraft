@@ -49,7 +49,7 @@ fn ominous_spawner_grows_then_spins() {
 // Wiring through the GPU kit.
 
 /// An entity from the real registry (`kind` without namespace), with id `id`.
-fn spawn(k: &Kit, kind: &str, id: i32, edit: impl FnOnce(&mut Entity)) -> Entity {
+pub(super) fn spawn(k: &Kit, kind: &str, id: i32, edit: impl FnOnce(&mut Entity)) -> Entity {
     let names = k.r.source.registry("minecraft:entity_type").map(|r| r.entries.clone()).unwrap_or_default();
     let idx = names.iter().position(|n| *n == format!("minecraft:{kind}")).unwrap_or_else(|| panic!("{kind}"));
     let mut all = crate::entities::Entities { type_names: names, ..Default::default() };
@@ -81,7 +81,7 @@ fn draw(k: &mut Kit, e: &Entity, biome: [u32; 4]) -> Frame {
     let state = |_: i32, _: i32, _: i32| 0u32;
     let bright = |_: i32, _: i32, _: i32| 15i32;
     let tints = move |_: i32, _: i32, _: i32| biome;
-    let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.0, biome_tints: &tints };
+    let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.0, biome_tints: &tints, piglins_zombify: &|_| true };
     k.r.prepare(
         std::iter::once(e),
         0.0,
@@ -151,7 +151,9 @@ fn carried_and_falling_blocks_take_their_tints() {
     assert!(falling(&mut k, "grass_block").contains(&rgba(0xff11_2233)));
     assert!(falling(&mut k, "oak_leaves").contains(&rgba(0xff44_5566)));
     assert!(falling(&mut k, "lily_pad").contains(&rgba(0xff20_8030)));
-    assert!(falling(&mut k, "stone").iter().all(|&c| c == 0xffff_ffff));
+    // Shading of the terrain alone.
+    let grays = [0xffff_ffff, rgba(0xff7f_7f7f), rgba(0xffcc_cccc), rgba(0xff99_9999)];
+    assert!(falling(&mut k, "stone").iter().all(|c| grays.contains(c)));
     // Transient block: colours of the biome at its position.
     k.r.instances.iter_mut().for_each(Vec::clear);
     k.r.push_transient(

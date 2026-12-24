@@ -9,11 +9,13 @@ use crate::advancements::{Advancements, Frame, Progress};
 use crate::gui::{Blend, Gui};
 use crate::hud::HotbarItems;
 use crate::kept_text::Kept;
-use crate::screens::{Cached, refresh};
+use crate::screens::{Cached, refresh_fake};
 use crate::widgets::{self, Event, Panel, Widget, chars, tr};
 
+mod narration;
+
 #[cfg(test)]
-mod equivalence_tests;
+pub(crate) mod equivalence_tests;
 
 const DONE: u32 = 1;
 /// Inside of the window.
@@ -52,18 +54,15 @@ pub enum Action {
     Back,
 }
 
-/// Requested cursor shape.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Cursor {
-    Default,
-    Hand,
-    Move,
-    MoveH,
-    MoveV,
+/// Tooltip of a node, laid out for one language and one set of fonts.
+struct Layout {
+    title: Vec<Vec<StyledChar>>,
+    desc: Vec<Vec<StyledChar>>,
+    width: i32,
+    /// "x/y" counter (characters and width) of a node with several groups of criteria. The
+    /// progress of a node only changes with a rebuild of the tab, which makes the node again.
+    counter: Option<(Vec<StyledChar>, i32)>,
 }
-
-/// Tooltip of a node: title lines, description lines, width.
-type Layout = (Vec<Vec<StyledChar>>, Vec<Vec<StyledChar>>, i32);
 
 struct TabNode {
     id: String,
@@ -83,8 +82,8 @@ struct TabNode {
     shown_when_built: bool,
     obtained_when_built: bool,
     cache: Option<Cached>,
-    /// Tooltip: title lines, description lines, width (computed on first need).
-    layout: Option<Layout>,
+    /// Tooltip (computed on first need, again after a change of language or fonts).
+    layout: Kept<Layout>,
 }
 
 impl TabNode {
@@ -232,6 +231,17 @@ enum BackgroundSlot {
     Missing(String),
 }
 
+/// Pixels to write into a tab's slot: the texture's; when the texture is absent and the slot
+/// still holds another one (the tabs were reordered), a clear sprite, which is what a slot nothing
+/// was written in shows. Otherwise the previous texture would be drawn under the new tab.
+fn slot_pixels(held: &BackgroundSlot, texture: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    match texture {
+        Some(rgba) => Some(rgba),
+        None if matches!(held, BackgroundSlot::Written(_)) => Some(vec![0; 16 * 16 * 4]),
+        None => None,
+    }
+}
+
 impl Tab {
     /// Scroll in whole pixels.
     fn scroll_pixels(&self) -> (i32, i32) {
@@ -270,7 +280,7 @@ pub struct AdvancementsScreen {
     tabs: Vec<Tab>,
     selected: Option<usize>,
     generation: u64,
-    panel: Panel,
+    pub(crate) panel: Panel,
     size: (i32, i32),
     /// Opened from the pause menu.
     pub parent: bool,
@@ -281,6 +291,9 @@ pub struct AdvancementsScreen {
     fade: f32,
     /// Drag: left button held, armed, last position.
     drag: Option<(bool, (f32, f32))>,
+    /// Another screen took its place: like in the game, it no longer follows the advancements once it
+    /// is back, and a click on a tab only tells the server.
+    covered: bool,
     /// Backgrounds written into the atlas slots.
     slots: Vec<BackgroundSlot>,
     /// Font identity of the interface whose atlas the slots were written in.
@@ -288,7 +301,6 @@ pub struct AdvancementsScreen {
     /// "Advancements" title of the screen.
     screen_title: Kept<Vec<StyledChar>>,
     opts: AdvancementOpts,
-    pub cursor: Cursor,
     pub clicks: u32,
 }
 
@@ -314,8 +326,8 @@ impl AdvancementsScreen {
             hovered: None,
             fade: 0.0,
             drag: None,
+            covered: false,
             slots: vec![BackgroundSlot::Empty; rc_assets::gui::ADV_BG_SLOTS],
-            cursor: Cursor::Default,
             clicks: 0,
         };
         adv.reset_seen = false;
@@ -411,7 +423,7 @@ impl AdvancementsScreen {
                 shown_when_built: false,
                 obtained_when_built: false,
                 cache: None,
-                layout: None,
+                layout: Kept::default(),
             };
             node.shown_when_built = node.visible();
             node.obtained_when_built = node.percent() >= 1.0;
@@ -434,6 +446,9 @@ impl AdvancementsScreen {
 
     /// Model tracking: rebuild after an update, tab imposed by the server.
     fn sync(&mut self, adv: &mut Advancements) {
+        if self.covered {
+            return;
+        }
         if self.generation != adv.generation {
             self.rebuild(adv);
         }
@@ -479,11 +494,20 @@ impl AdvancementsScreen {
     }
 
     fn select(&mut self, i: usize, adv: &mut Advancements) {
-        self.selected = Some(i);
-        self.hovered = None;
+        if !self.covered {
+            self.selected = Some(i);
+            self.hovered = None;
+        }
         let root = self.tabs[i].root.clone();
         self.outgoing.push(Some(root.clone()));
         adv.selected_tab = Some(root);
+    }
+
+    /// Another screen takes its place: "screen closed" sent, and sent again when it closes for good.
+    pub fn cover(&mut self) {
+        self.covered = true;
+        self.outgoing.push(None);
+        self.drag = None;
     }
 
     pub fn press(&mut self, gui: &Gui, adv: &mut Advancements, m: (f32, f32), button: u8) -> Option<Action> {
@@ -592,8 +616,11 @@ impl AdvancementsScreen {
                 BackgroundSlot::Missing(b) if self.opts.screen_caches && *b == t.background => continue,
                 _ => {}
             }
-            let written = background_pixels(assets, &t.background)
-                .is_some_and(|rgba| gui.write_sprite(q, background_sprite(i), (16, 16), &rgba));
+            let texture = background_pixels(assets, &t.background);
+            let found = texture.is_some();
+            let written = slot_pixels(&self.slots[i], texture)
+                .is_some_and(|rgba| gui.write_sprite(q, background_sprite(i), (16, 16), &rgba))
+                && found;
             let background = t.background.clone();
             self.slots[i] =
                 if written { BackgroundSlot::Written(background) } else { BackgroundSlot::Missing(background) };
@@ -635,13 +662,12 @@ impl AdvancementsScreen {
         // Icon renders (tabs, nodes of the selected tab).
         if let Some(m) = gui.items.as_ref().map(|a| &a.models) {
             for t in &mut self.tabs {
-                refresh(&mut t.icon_cache, &t.icon, it, m, 0);
+                refresh_fake(&mut t.icon_cache, &t.icon, it, m);
             }
             if let Some(t) = self.selected.and_then(|i| self.tabs.get_mut(i)) {
-                // Every shown node, in the window or not: evaluating a clock or compass icon
-                // moves its needle, which must not stand still while the node is scrolled out.
+                // Every shown node, in the window or not: ready when it is scrolled in.
                 for n in t.nodes.iter_mut().filter(|n| n.shown(kept)) {
-                    refresh(&mut n.cache, &n.icon, it, m, 0);
+                    refresh_fake(&mut n.cache, &n.icon, it, m);
                 }
             }
         }
@@ -699,24 +725,23 @@ impl AdvancementsScreen {
                 node_tooltip(gui, q, &mut t.nodes[k], (ix, iy), scroll, g, w);
             }
         }
-        self.cursor = if self.drag.is_some_and(|d| d.0) {
-            match self.selected.and_then(|i| self.tabs.get(i)) {
-                Some(t) if t.max.0 - t.min.0 > IW && t.max.1 - t.min.1 > IH => Cursor::Move,
-                Some(t) if t.max.0 - t.min.0 > IW => Cursor::MoveH,
-                Some(t) if t.max.1 - t.min.1 > IH => Cursor::MoveV,
-                _ => Cursor::Move,
-            }
-        } else {
-            Cursor::Default
-        };
         if let Some(m) = mouse
-            && let Some(i) = self.tab_at(gui, m)
+            && let Some(i) = self.tab_at(gui, (m.0.floor(), m.1.floor()))
         {
             let TabPlace { pos: (x, y), size: (tw, th), .. } = tab_place(i);
             let tip = self.tabs[i].title_text(gui, kept);
             widgets::draw_tooltip(gui, q, std::slice::from_ref(tip), (g + x, hh + y, tw, th), Some(m));
-            if self.selected != Some(i) && self.cursor == Cursor::Default {
-                self.cursor = Cursor::Hand;
+            widgets::button_cursor(self.selected != Some(i), true);
+        }
+        // Dragging: the directions the content can go in, whatever is under the mouse.
+        if self.drag.is_some_and(|d| d.0)
+            && let Some(t) = self.selected.and_then(|i| self.tabs.get(i))
+        {
+            match (t.max.0 - t.min.0 > IW, t.max.1 - t.min.1 > IH) {
+                (true, true) => widgets::request_cursor(widgets::Cursor::ResizeAll),
+                (true, false) => widgets::request_cursor(widgets::Cursor::ResizeEw),
+                (false, true) => widgets::request_cursor(widgets::Cursor::ResizeNs),
+                (false, false) => {}
             }
         }
         let _ = h;
@@ -750,7 +775,7 @@ fn draw_tab_background(gui: &mut Gui, slot: usize, (ix, iy): (i32, i32), scroll:
     let f = |v: i32| v as f32;
     let (ox, oy) = (scroll.0 % 16, scroll.1 % 16);
     let sprite = background_sprite(slot);
-    if tiled {
+    if tiled && !gui.records_game_faces() {
         gui.sprite_tiled(sprite, f(ix), f(iy), f(ix + IW), f(iy + IH), 16.0, 16.0, f(-ox), f(-oy));
         return;
     }
@@ -922,13 +947,29 @@ fn black_outline_merged(gui: &mut Gui, l: &LinkPath) {
     }
 }
 
-/// Tooltip lines and width (§ 4.6), computed on creation.
-fn tooltip_layout(gui: &Gui, n: &TabNode) -> Layout {
-    let title = rc_text::styled_chars(&rc_text::flatten(&n.title, &gui.lang));
+/// The kept tooltip of a node: laid out on first need, and again once the language or the fonts
+/// of `gui` are not those it was laid out for (line breaks and widths follow both).
+fn kept_tooltip<'a>(
+    kept: &'a mut Kept<Layout>,
+    gui: &Gui,
+    parts: (&Component, &Component, Frame),
+    progress: Option<&Progress>,
+) -> &'a Layout {
+    kept.get(gui, true, |gui| tooltip_layout(gui, parts, progress))
+}
+
+/// Tooltip lines, width and counter (§ 4.6) of a node (title, description, frame, progress), for
+/// the language and fonts of `gui`.
+fn tooltip_layout(
+    gui: &Gui,
+    (title, description, frame): (&Component, &Component, Frame),
+    progress: Option<&Progress>,
+) -> Layout {
+    let title = rc_text::styled_chars(&rc_text::flatten(title, &gui.lang));
     let lines = rc_text::wrap(gui, &title, 163.0);
     let widest = |ls: &[Vec<StyledChar>]| ls.iter().map(|l| rc_text::width(gui, l)).max().unwrap_or(0);
     let lt = widest(&lines).max(80);
-    let groups = n.progress.as_ref().map_or(0, |p| p.requirements.len());
+    let groups = progress.map_or(0, |p| p.requirements.len());
     let lp = if groups > 1 {
         let s = tr(&gui.lang, "advancements.progress", &[groups.to_string(), groups.to_string()]);
         rc_text::width(gui, &chars(&s)) + 8
@@ -937,8 +978,8 @@ fn tooltip_layout(gui: &Gui, n: &TabNode) -> Layout {
     };
     let l = 29 + lt + lp;
     let mut colored = Component::text("");
-    colored.style.color = Some(n.frame.description_color());
-    colored.extra.push(n.description.clone());
+    colored.style.color = Some(frame.description_color());
+    colored.extra.push(description.clone());
     let desc = rc_text::styled_chars(&rc_text::flatten(&colored, &gui.lang));
     let mut best: Option<(i32, Vec<Vec<StyledChar>>)> = None;
     for delta in [0, 10, -10, 25, -25] {
@@ -955,7 +996,12 @@ fn tooltip_layout(gui: &Gui, n: &TabNode) -> Layout {
     let desc_lines = best.map(|b| b.1).unwrap_or_default();
     let desc_lines: Vec<Vec<StyledChar>> = if desc.is_empty() { Vec::new() } else { desc_lines };
     let l = l.max(widest(&desc_lines));
-    (lines, desc_lines, l + 8)
+    let counter = progress.and_then(Progress::progress_text).map(|pt| {
+        let s = chars(&tr(&gui.lang, "advancements.progress", &split2(&pt)));
+        let width = rc_text::width(gui, &s);
+        (s, width)
+    });
+    Layout { title: lines, desc: desc_lines, width: l + 8, counter }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -968,11 +1014,10 @@ fn node_tooltip(
     g: i32,
     screen_w: i32,
 ) {
-    if n.layout.is_none() {
-        n.layout = Some(tooltip_layout(gui, n));
-    }
-    let n = &*n;
-    let Some((title, desc, w)) = n.layout.as_ref() else { return };
+    // Read before `n.layout` is borrowed (the layout is kept: a new language or new fonts make it again).
+    let p = n.percent();
+    let Layout { title, desc, width: w, counter } =
+        kept_tooltip(&mut n.layout, gui, (&n.title, &n.description, n.frame), n.progress.as_ref());
     let w = *w;
     let f = |v: i32| v as f32;
     let (nl, d) = (title.len() as i32, desc.len() as i32);
@@ -989,7 +1034,6 @@ fn node_tooltip(
         let y = if above { bot - (ht + hd) } else { top };
         gui.sprite("advancements/title_box", f(ax + gt), f(ay + y), f(w), f(ht + hd), 0xffff_ffff);
     }
-    let p = n.percent();
     let a = (p * w as f32).floor() as i32;
     let (bar, frame_ok): (Option<bool>, bool) = if p >= 1.0 {
         (Some(true), true)
@@ -1026,11 +1070,9 @@ fn node_tooltip(
     for (k, l) in title.iter().enumerate() {
         gui.text(q, l, f(ax + tx), f(ay + top + 9 + 9 * k as i32), 0xffff_ffff, true, 0);
     }
-    if let Some(pt) = n.progress.as_ref().and_then(Progress::progress_text) {
-        let s = chars(&tr(&gui.lang, "advancements.progress", &split2(&pt)));
-        let lp = rc_text::width(gui, &s);
+    if let Some((s, lp)) = counter {
         let px = if left { sx + n.x - lp } else { sx + n.x + w - lp - 5 };
-        gui.text(q, &s, f(ax + px), f(ay + top + 9), 0xffff_ffff, true, 0);
+        gui.text(q, s, f(ax + px), f(ay + top + 9), 0xffff_ffff, true, 0);
     }
     let dy0 = if above { top - 9 * d + 1 } else { bot };
     for (k, l) in desc.iter().enumerate() {
@@ -1050,6 +1092,10 @@ fn split2(s: &str) -> [String; 2] {
     let (a, b) = s.split_once('/').unwrap_or((s, ""));
     [a.to_owned(), b.to_owned()]
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/advancements_screen.rs"]
+mod tests_ecarts_m30;
 
 #[cfg(test)]
 mod tests {
@@ -1111,5 +1157,55 @@ mod tests {
         }
         assert_eq!(background_sprite(0), "dyn/adv_bg/0");
         assert_eq!(background_sprite(MAX_TABS - 1), format!("dyn/adv_bg/{}", MAX_TABS - 1));
+    }
+
+    /// A node with two groups of criteria, one obtained.
+    fn two_groups() -> Progress {
+        Progress {
+            requirements: vec![vec!["a".into()], vec!["b".into()]],
+            criteria: [("a".to_owned(), Some(1)), ("b".to_owned(), None)].into_iter().collect(),
+        }
+    }
+
+    fn text_of(chars: &[StyledChar]) -> String {
+        chars.iter().map(|c| c.c).collect()
+    }
+
+    /// The kept tooltip (lines, width, "x/y" counter) is laid out once, then again after a change of
+    /// language or of fonts: it used to stay laid out for the old ones until the next rebuild of the
+    /// tab. Without an installed game or a GPU: skipped.
+    #[test]
+    fn kept_tooltip_follows_language_and_fonts() {
+        use crate::gui::tests_opt;
+        let Some(e) = tests_opt::env() else { return };
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        let lang = |json: &str| std::sync::Arc::new(rc_text::Lang::load(json.as_bytes(), None, None));
+        gui.lang = lang(r#"{"advancements.progress":"%s/%s"}"#);
+        let (title, desc, progress) = (Component::text("Title"), Component::text("Description"), two_groups());
+        let mut kept: Kept<Layout> = Kept::default();
+        let counter = |gui: &Gui, kept: &mut Kept<Layout>| {
+            let l = kept_tooltip(kept, gui, (&title, &desc, Frame::Task), Some(&progress));
+            (l.counter.as_ref().map(|(s, w)| (text_of(s), *w)), l as *const Layout)
+        };
+        let (first, at) = counter(&gui, &mut kept);
+        assert_eq!(first.as_ref().map(|c| c.0.as_str()), Some("1/2"));
+        assert_eq!(counter(&gui, &mut kept).1, at, "same language and fonts: the layout is kept");
+        gui.lang = lang(r#"{"advancements.progress":"%s of %s"}"#);
+        let (second, _) = counter(&gui, &mut kept);
+        assert_eq!(second.as_ref().map(|c| c.0.as_str()), Some("1 of 2"), "language changed");
+        assert!(second.unwrap().1 > first.unwrap().1, "the width follows the new text");
+    }
+
+    /// A slot that still holds another tab's texture is cleared when the new one is absent;
+    /// one nothing was written in, or already cleared, is left alone.
+    #[test]
+    fn missing_background_clears_a_written_slot() {
+        let blank = vec![0u8; 16 * 16 * 4];
+        let texture = vec![7u8; 16 * 16 * 4];
+        let written = BackgroundSlot::Written("minecraft:a".into());
+        assert_eq!(slot_pixels(&written, None), Some(blank));
+        assert_eq!(slot_pixels(&written, Some(texture.clone())), Some(texture));
+        assert_eq!(slot_pixels(&BackgroundSlot::Empty, None), None);
+        assert_eq!(slot_pixels(&BackgroundSlot::Missing("minecraft:b".into()), None), None);
     }
 }

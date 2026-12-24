@@ -903,8 +903,18 @@ fn generation_spawns_ask_the_generator_for_the_biome_of_a_chunk_not_arrived() {
     assert_eq!(p.s.biome_for_generation_spawns(far_corner), Some(far_generated), "never saved: the generator");
 }
 
+/// The saved biome cell of block `p` read from its section's container alone: the partial path
+/// of `saved_biome_at`, forced here whatever `RUSTCRAFT_OPT_SAVED_BIOME_PARTIAL_READ` says (that
+/// switch is process-wide and shared with the other tests, so it is never touched).
+fn saved_cell_alone(s: &crate::server::Server, p: [i32; 3]) -> Option<usize> {
+    let (section, cell) = s.biome_cell_index(p);
+    let section_y = s.dim.height.min_section() + section as i32;
+    s.dim.saved_biome_cell((p[0] >> 4, p[2] >> 4), section_y, cell, &s.data, &s.states).map(|b| b as usize)
+}
+
 /// Every biome cell of a saved chunk, read alone from its section's container, is the cell of the
-/// whole chunk read and converted (`RUSTCRAFT_OPT_SAVED_BIOME_PARTIAL_READ`).
+/// whole chunk read and converted; `saved_biome_at` agrees whichever path its switch
+/// (`RUSTCRAFT_OPT_SAVED_BIOME_PARTIAL_READ`) selects.
 fn saved_cells_read_alone_match_the_whole_chunk(p: &Probe, chunk: (i32, i32)) {
     let crate::world::Load::Loaded(whole) = p.s.dim.load_one(chunk, &p.s.data, &p.s.states) else {
         panic!("the chunk is saved complete")
@@ -915,6 +925,7 @@ fn saved_cells_read_alone_match_the_whole_chunk(p: &Probe, chunk: (i32, i32)) {
         for z in (chunk.1 * 16..chunk.1 * 16 + 16).step_by(4) {
             for x in (chunk.0 * 16..chunk.0 * 16 + 16).step_by(4) {
                 let whole_cell = p.s.biome_cell_in(&whole, [x, y, z]);
+                assert_eq!(saved_cell_alone(&p.s, [x, y, z]), whole_cell, "cell read alone at {x} {y} {z}");
                 assert_eq!(p.s.saved_biome_at([x, y, z]), whole_cell, "cell at {x} {y} {z}");
                 biomes_seen.insert(whole_cell);
             }
@@ -967,7 +978,7 @@ fn bench_saved_neighbour_biome(s: &mut crate::server::Server, corners: &[[i32; 3
     };
     let pooled = time(&|c| whole_cell(s, c, false));
     let direct = time(&|c| whole_cell(s, c, true));
-    let alone = time(&|c| s.saved_biome_at(c));
+    let alone = time(&|c| saved_cell_alone(s, c));
     println!(
         "saved neighbour not loaded ({saved} of {} saved complete), ns/read, best of 7: whole chunk pooled \
          {pooled:.1}, whole chunk direct {direct:.1}, the cell's section alone {alone:.1}",
@@ -1035,8 +1046,17 @@ fn bench_natural_spawn_pass() {
 fn bench_biome_of_a_block() {
     let Some((p, _dir)) = open("bench-biome-of-a-block") else { return };
     let seed = p.s.wgs.zoom_seed;
-    let scattered: Vec<[i32; 3]> =
-        (0..4096).map(|i| [200 + (i * 7) % 32, -60 + (i * 3) % 8, 200 + (i * 13) % 32]).collect();
+    // 4,096 distinct blocks of the 32 x 8 x 32 volume (half of it), drawn with a fixed seed; the
+    // same list serves every variant.
+    let scattered: Vec<[i32; 3]> = {
+        let mut volume: Vec<i32> = (0..32 * 8 * 32).collect();
+        let mut draw = super::jrand::JRand::new(7);
+        let total = volume.len();
+        for i in 0..4096 {
+            volume.swap(i, i + draw.next_int_bound((total - i) as i32) as usize);
+        }
+        volume[..4096].iter().map(|&n| [200 + n % 32, -60 + n / 32 % 8, 200 + n / 256]).collect()
+    };
     // Groups like the natural spawns': twelve steps of at most five blocks each way at one height.
     let mut rng = super::jrand::JRand::new(1);
     let mut group_walk = Vec::new();

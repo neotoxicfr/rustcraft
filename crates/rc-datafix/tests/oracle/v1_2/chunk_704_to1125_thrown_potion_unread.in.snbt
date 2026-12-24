@@ -1,0 +1,9 @@
+{
+    DataVersion: 704,
+    Level: {
+        Entities: [
+            {id: "ThrownPotion", Motion: [0.0d, 0.0d, 0.0d]},
+            {id: "ThrownPotion", inTile: {}, Potion: 5}
+        ]
+    }
+}

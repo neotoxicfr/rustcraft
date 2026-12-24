@@ -77,11 +77,23 @@ impl Server {
     /// Loot container opened (`by_player`: player's luck) or broken: table drawn, contents
     /// written, table forgotten. Returns false if there was no table.
     pub(crate) fn unpack_loot(&mut self, p: [i32; 3], by_player: bool) -> bool {
-        let Some(be) = self.block_entity(p) else { return false };
+        let sealed = self.block_entity(p).filter(|be| be.get("LootTable").is_some());
+        let Some(mut be) = sealed.cloned() else { return false };
+        let Some(table) = self.unpack_loot_of(&mut be, p, by_player) else { return false };
+        if let Some(old) = self.be_get_mut(p) {
+            *old = be;
+        }
+        if by_player {
+            self.s9_container_loot(&table); // S9
+        }
+        true
+    }
+
+    /// `unpack_loot` on the block entity itself, in place at `p` or taken away from there. Returns
+    /// the table drawn.
+    pub(crate) fn unpack_loot_of(&mut self, be: &mut Nbt, p: [i32; 3], by_player: bool) -> Option<String> {
         // Identifier read like the game (`chests/x` → `minecraft:chests/x`).
-        let Some(table) = be.get("LootTable").and_then(Nbt::as_str).map(crate::commands::args::id) else {
-            return false;
-        };
+        let table = be.get("LootTable").and_then(Nbt::as_str).map(crate::commands::args::id)?;
         let seed = be.get("LootTableSeed").and_then(Nbt::as_i64).unwrap_or(0);
         let id = be.get("id").and_then(Nbt::as_str).unwrap_or("").to_owned();
         // Decorated pot: a single slot, kept under the key `item` (no `Items` list).
@@ -89,25 +101,20 @@ impl Server {
         let size = if pot { 1 } else { loot_size(&id).unwrap_or(27) };
         let mut items = if pot { vec![be.get("item").and_then(Stack::from_nbt)] } else { read_items(be, size) };
         self.fill_loot(&table, seed, by_player, &mut items, p);
-        if let Some(be) = self.block_entity_mut(p, &id) {
-            crate::nbtio::remove(be, "LootTable");
-            crate::nbtio::remove(be, "LootTableSeed");
-            if pot {
-                match items.first().cloned().flatten() {
-                    Some(s) => crate::nbtio::set(be, "item", s.to_nbt(None)),
-                    None => crate::nbtio::remove(be, "item"),
-                }
-            } else {
-                write_items(be, &items);
+        crate::nbtio::remove(be, "LootTable");
+        crate::nbtio::remove(be, "LootTableSeed");
+        if pot {
+            match items.first().cloned().flatten() {
+                Some(s) => crate::nbtio::set(be, "item", s.to_nbt(None)),
+                None => crate::nbtio::remove(be, "item"),
             }
+        } else {
+            write_items(be, &items);
         }
         if crate::life::s2log() {
             eprintln!("singleplayer: loot {table} (seed {seed}) at {p:?}");
         }
-        if by_player {
-            self.s9_container_loot(&table); // S9
-        }
-        true
+        Some(table)
     }
 
     /// Draw of a loot table into `items`: fixed seed, otherwise the table's sequence,
@@ -138,7 +145,7 @@ impl Server {
                 let tag_fn = |tag: &str, name: &str| self.block_name_tagged(tag, name);
                 let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &tag_fn };
                 // Chest context: the opening player is `this`, origin at the centre of the block.
-                let view = self.loot_world(crate::progress::pred::Ctx {
+                let view = self.loot_world_with_entities(crate::progress::pred::Ctx {
                     this: by_player.then_some(crate::progress::pred::Who::E(crate::commands::ents::E::Player)),
                     origin: Some(p.map(|c| f64::from(c) + 0.5)),
                     ..Default::default()
@@ -178,15 +185,20 @@ impl Server {
         *items = generated;
     }
 
+    /// A still sealed container (block or vehicle) refused to a spectator: red message above the
+    /// hotbar.
+    pub(crate) fn tell_spectator_cannot_open(&self) {
+        let mut msg = rc_text::Component::translate("container.spectatorCantOpen", Vec::new());
+        msg.style.color = Some(0xFF5555);
+        let _ = self.send(rc_client::Event::ActionBar(Box::new(msg)));
+    }
+
     /// Before opening: loot drawn; a spectator cannot open a still
     /// sealed container (true: opening refused).
     pub(crate) fn loot_before_open(&mut self, positions: &[[i32; 3]]) -> bool {
         let sealed = positions.iter().any(|p| self.block_entity(*p).is_some_and(|b| b.get("LootTable").is_some()));
         if sealed && self.game_mode == 3 {
-            // Red message above the hotbar.
-            let mut msg = rc_text::Component::translate("container.spectatorCantOpen", Vec::new());
-            msg.style.color = Some(0xFF5555);
-            let _ = self.send(rc_client::Event::ActionBar(Box::new(msg)));
+            self.tell_spectator_cannot_open();
             return true;
         }
         for p in positions {
