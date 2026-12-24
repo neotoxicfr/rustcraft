@@ -287,7 +287,7 @@ fn prepare_saved_data(level: &mut Nbt, _: &Step<'_>) {
 mod tests {
     use super::*;
     use crate::tests::snbt::{nbt, sorted};
-    use crate::{Context, FileKind, Outcome, convert};
+    use crate::{Context, FileKind, Outcome, upgrade_to};
 
     /// Values the reference cases leave out: the version of the file, the field to look at, and
     /// what the official converter makes of it.
@@ -327,7 +327,7 @@ mod tests {
         ];
         for (kind, from, old, field, new) in cases {
             let mut data = nbt(old);
-            assert_eq!(convert(kind, &mut data, from, from + 1, &Context::default()), Outcome::Upgraded(from), "{old}");
+            assert_eq!(upgrade_to(kind, &mut data, from, from + 1, &Context::default()), Outcome::Upgraded(from), "{old}");
             assert_eq!(data.get(field).map(sorted), Some(sorted(&nbt(new))), "{old}");
         }
     }

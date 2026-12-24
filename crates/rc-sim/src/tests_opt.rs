@@ -147,7 +147,12 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// Then ECART-M06: ground items and falling blocks save the UUID the clients know them by, no longer
 /// one made from their identifier, the only cause of the change (with the former UUIDs
 /// 5be7ceef…6dc4, 713 comes back, measured).
-const EXPECTED_NEW: (&str, usize) = ("3398a1633de41d4b6097a088eb0924f5e0e613b69ebbaf4d930ac385229f7e60", 713);
+/// Then ECART-AM-6: the minecarts, items and arrows a new chunk brings live as soon as it is there, like
+/// the mobs already did, instead of at the next opening. The chest minecart of a mineshaft then takes a
+/// seed of the thread's sequence: the creatures drawn and the worlds entered after it get other ones,
+/// and their moves and random ticks change. The only cause of the change (with the mobs alone living at
+/// once 3398a163…7e60, 713 comes back, measured).
+const EXPECTED_NEW: (&str, usize) = ("a05fc6931b664adf26cc969be957dec43d8e59e5327bca0243c7938c0ae0f5fb", 714);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -354,7 +359,9 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// cause of the change (without it bbf937cd…9a53, 373 comes back, measured).
 /// Then ECART-M12: the `AbsorptionAmount` of the mobs (see `EXPECTED_NEW`), the only cause of the
 /// change (without it ef079458…08ee, 373 comes back, measured).
-const EXPECTED_MECH: (&str, usize) = ("280ce6d7997720cc1431ce8fe71aeb7c96c824cd3bfe5d01fb9fe0c5520f30f7", 373);
+/// Then ECART-AM-6: the minecarts a new chunk brings live at once (see `EXPECTED_NEW`), the only cause
+/// of the change (without it 280ce6d7…30f7, 373 comes back, measured).
+const EXPECTED_MECH: (&str, usize) = ("0ff2d11b6ae702bc6f88afad89ae6772a00608e94f103a7d916d4b67d7e0bd25", 376);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
@@ -570,7 +577,10 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// ee305b5e…4250, 1244 comes back under every variant (measured).
 /// Then ECART-M06, the UUID of the ground items (see `EXPECTED_NEW`): with the former ones 10ba28e5…1ead,
 /// 1244 comes back under every variant (measured).
-const EXPECTED_REGIONS: (&str, usize) = ("77e3c7dfa4999d483a1842ceafaae1705c6789085dae92c7d517fcc05a0a438b", 1244);
+/// Then ECART-AM-6, the minecarts a new chunk brings live at once (see `EXPECTED_NEW`): entity chunks,
+/// and 11 chunks of the Nether whose creatures moved otherwise; without it 77e3c7df…438b, 1244 comes
+/// back (measured on the first variant).
+const EXPECTED_REGIONS: (&str, usize) = ("de7fc7ee3b80de5d0351f2739f77b4e52c26203f8b5ac8fa30cec45b7ad042e4", 1245);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and

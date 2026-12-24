@@ -12,7 +12,7 @@ use rc_proto::nbt::Nbt;
 
 use crate::{Error, nbtio};
 
-/// Files the conversion does not cover yet, met by [`read`]: the world opens without them, and
+/// Files that could not be converted (see [`Outcome::TooOld`]), met by [`read`]: the world opens without them, and
 /// nothing is written over them ([`is_kept`]).
 static KEPT: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
@@ -33,8 +33,8 @@ pub(crate) fn forget_kept(world: &Path) {
 
 /// Root compound of a saved data file, at the current data version. `None`: no file, or, like in the
 /// game, one that is damaged or whose conversion fails, which only reaches the log: the world goes
-/// on without it and its next save takes its place. A file older than the conversion covers is not
-/// read either, but stays on the disk.
+/// on without it and its next save takes its place. A file whose conversion lacks the tables of the
+/// game ([`Outcome::TooOld`]) is not read either, but stays on the disk.
 pub(crate) fn read(path: &Path, kind: SavedData) -> Option<Nbt> {
     kept().remove(path);
     let mut root = match nbtio::read_dat(path) {
@@ -47,7 +47,7 @@ pub(crate) fn read(path: &Path, kind: SavedData) -> Option<Nbt> {
     };
     let kind = FileKind::SavedData(kind);
     let from = rc_datafix::data_version(&root, kind);
-    match nbtio::upgrade_or_unchanged(kind, &mut root, from, &Default::default()) {
+    match nbtio::upgrade_from(kind, &mut root, from, &Default::default()) {
         Outcome::Current | Outcome::Newer(_) | Outcome::Upgraded(_) => Some(root),
         Outcome::Failed(failure) => {
             eprintln!("singleplayer: saved data unreadable: {}: {failure}", path.display());
@@ -86,7 +86,7 @@ pub(crate) fn current_json(kind: FileKind, path: &Path, text: Vec<u8>) -> Result
         // Every other field is an advancement.
         nbtio::remove(&mut root, "DataVersion");
     }
-    match nbtio::upgrade_or_unchanged(kind, &mut root, from, &Default::default()) {
+    match nbtio::upgrade_from(kind, &mut root, from, &Default::default()) {
         Outcome::Current | Outcome::Newer(_) | Outcome::Upgraded(_) => Ok(json_text(&root).into_bytes()),
         Outcome::Failed(failure) => {
             Err(Error::PlayerProgressNotConverted { path: path.to_owned(), failure: Box::new(failure) })

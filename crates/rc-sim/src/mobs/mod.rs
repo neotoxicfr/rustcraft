@@ -476,6 +476,9 @@ impl Server {
         let mut m = Mob::new(kind, id, uuid, [0.0; 3], 0.0, rng);
         let mut e = e.clone();
         let passengers = mounts::riding::take_passengers(&mut e);
+        if let Some(owned) = self.owner_identified(kind, &e) {
+            e = owned;
+        }
         m.load(&e);
         persistent_anger::load_ticks_left(&mut m, &e, self.time);
         self.enderman_load_carried(&mut m, &e);

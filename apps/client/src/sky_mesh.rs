@@ -386,6 +386,20 @@ pub fn cloud_faces(
     cloud_codes(map, cx, cz, cells, side, flat, |i, k, code| out.push(pack_face(i, k, code)));
 }
 
+/// Cloud faces as the programs of the game read them, same order as [`cloud_mesh`]: three signed bytes a face, the cell
+/// halved along x then z, then the direction (bits 0 to 2), a face seen from inside (4), the tint of the top (5) and what
+/// the halves leave of z (6) and x (7).
+pub fn cloud_bytes(map: &CloudMap, key: &CloudKey) -> Vec<i8> {
+    let mut out = Vec::new();
+    cloud_codes(map, key.cx, key.cz, CloudCells::Scan(key.radius), key.side, key.flat, |i, k, code| {
+        let flag = |flag: u32, bit: u32| u32::from(code & flag != 0) << bit;
+        let odd = (k & 1) << 6 | (i & 1) << 7;
+        let flags = code & 7 | flag(FACE_INSIDE, 4) | flag(FACE_TOP, 5) | odd as u32;
+        out.extend([(i >> 1) as i8, (k >> 1) as i8, flags as u8 as i8]);
+    });
+    out
+}
+
 /// Code of an empty slot of a cell instance.
 #[cfg(test)]
 pub const CELL_EMPTY: u32 = 0xff;

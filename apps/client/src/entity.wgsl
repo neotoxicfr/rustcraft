@@ -145,8 +145,13 @@ fn linear_fog(d: f32, s: f32, e: f32) -> f32 {
     return (d - s) / (e - s);
 }
 
+// Fog without the color's alpha factor (lightning and rays: color × (1 − value)).
+fn fog_raw(d: vec2<f32>) -> f32 {
+    return max(linear_fog(d.x, cam.fog.x, cam.fog.y), linear_fog(d.y, cam.fog.z, cam.fog.w));
+}
+
 fn fog_value(d: vec2<f32>) -> f32 {
-    return max(linear_fog(d.x, cam.fog.x, cam.fog.y), linear_fog(d.y, cam.fog.z, cam.fog.w)) * cam.fog_color.a;
+    return fog_raw(d) * cam.fog_color.a;
 }
 
 fn apply_fog(c: vec3<f32>, d: vec2<f32>) -> vec3<f32> {
@@ -316,6 +321,16 @@ fn fs_eyes(i: Out) -> @location(0) vec4<f32> {
     return vec4<f32>(apply_fog(t.rgb, i.fogd), t.a);
 }
 
+// Lightning: color and alpha erased by the fog, which adds nothing to what is behind.
+fn bolt_color(i: Out) -> vec4<f32> {
+    return textureSampleLevel(sheet, nearest, i.uv, 0.0) * i.color * (1.0 - fog_raw(i.fogd));
+}
+
+@fragment
+fn fs_bolt(i: Out) -> @location(0) vec4<f32> {
+    return bolt_color(i);
+}
+
 // Cutout with dissolve (dying dragon): mask at the same UV, offset by (dx, dy) pixels
 // encoded as i16 in the overlay word (no overlay for this type); rejected if the alpha of the
 // color is below the mask's, then opaque.
@@ -395,10 +410,14 @@ fn fs_gbeam(i: FreeOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     return vec4<f32>(apply_fog(rgb, i.fogd), 1.0);
 }
 
-// Rays: vertex color alone (additive blend).
+// Rays (additive blend): vertex color alone, erased by the fog like the lightning.
+fn rays_color(i: FreeOut) -> vec4<f32> {
+    return i.color * (1.0 - fog_raw(i.fogd));
+}
+
 @fragment
 fn fs_rays(i: FreeOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(apply_fog(i.color.rgb, i.fogd), i.color.a);
+    return rays_color(i);
 }
 
 // Ground shadows: texture × alpha, fog; position moved closer to the camera by 1/4096

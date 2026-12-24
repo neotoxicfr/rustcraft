@@ -44,6 +44,8 @@ pub(in crate::entity_render) struct MovingBlock {
 pub(in crate::entity_render) struct MovingFaces {
     /// First vertex, in the object mesh buffer, of each face drawn so far.
     first: HashMap<u32, u32>,
+    /// First vertices of those without a hole in their image, for the shaders of the packs.
+    pub solid: hashbrown::HashSet<u32>,
     /// Faces of the block being drawn.
     picked: Vec<u32>,
 }
@@ -145,6 +147,9 @@ impl EntityRenderer {
         }
         self.item_dirty = true;
         self.objects.moving_faces.first.insert(q, first);
+        if quad.layer == Layer::Solid {
+            self.objects.moving_faces.solid.insert(first);
+        }
         first
     }
 }

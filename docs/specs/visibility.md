@@ -86,14 +86,14 @@ the order down, up, north, south, west, east.
   - not depth-tested, so the section never hid them: glowing outlines, see-through labels and text
     displays, "always in front" debug traces;
   - fog-piercing, the section used to hide them and the game shows them through its fog: no fog
-    in their shader (world border wall, filled faces of the debug overlays), or a blend that adds
-    to the pixel (lightning, energy swirl of a charged creeper or of the wither's armour, death
-    rays of the dragon: fog colour added to fog colour is twice as bright) or multiplies it
-    (mining cracks). While one of them reaches as far as a hidden section can stand (the nearer
+    in their shader (world border wall, filled faces and points of the debug overlays), or a blend that adds
+    to the pixel (energy swirl of a charged creeper or of the wither's armour: fog colour added to
+    fog colour is twice as bright; lightning and death rays of the dragon, which the fog erases, are counted
+    too, by caution) or multiplies it (mining cracks). While one of them reaches as far as a hidden section can stand (the nearer
     end of the two fogs, rounded up like the reach), every section is drawn, under every switch.
     Measured from the eye: the energy swirl (twice the entity's box around its feet) and the
     cracks (their vertices, at most 32 blocks away); taken as infinitely far: the wall, the debug
-    faces, lightning, the dragon's rays and whatever the shaders of a pack draw in the world
+    faces and points, lightning, the dragon's rays and whatever the shaders of a pack draw in the world
     (`resource-packs.md` § 6.3). A crack under the crosshair or a wither fought at close range in
     the Nether does not stop the cull.
 - Improved transparency: a fog-coloured translucent fragment that a hidden section used to cover

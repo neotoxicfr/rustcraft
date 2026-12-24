@@ -19,6 +19,11 @@ use super::post_chain::{Compiler, guarded};
 use super::uniforms::{Block, FrameValues};
 use crate::options::Options;
 
+/// Sun, moon and flash of the End.
+pub(crate) const CELESTIALS: &str = "minecraft:celestials";
+pub(crate) const BLOCKS: &str = "minecraft:blocks";
+pub(crate) const ITEMS: &str = "minecraft:items";
+pub(crate) const PARTICLES: &str = "minecraft:particles";
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// `limit`: longest side of an image on this card. The game also bounds it by what one allocation of the card holds at four
@@ -40,11 +45,16 @@ pub(crate) fn read_by(family: Family) -> &'static [&'static str] {
             "minecraft:blocks",
             "minecraft:chests",
             "minecraft:decorated_pot",
+            // Of the shapes that the outlines go around.
+            "minecraft:items",
             "minecraft:paintings",
             "minecraft:shield_patterns",
             "minecraft:shulker_boxes",
         ],
         Family::Interface => &["minecraft:banner_patterns", "minecraft:gui", "minecraft:map_decorations"],
+        Family::Items => &[BLOCKS, ITEMS],
+        Family::Particles => &[BLOCKS, ITEMS, PARTICLES],
+        Family::Sky => &[CELESTIALS],
         _ => &[],
     }
 }
@@ -123,9 +133,13 @@ impl Atlases {
 
     /// See [`SpriteAtlas::tick`]. `values`: those of the frame.
     pub fn tick(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, values: &FrameValues) {
+        let mut animated = self.made.values_mut().filter(|(atlas, _)| atlas.is_animated()).peekable();
+        if animated.peek().is_none() {
+            return;
+        }
         queue.write_buffer(&self.globals, 0, &padded(values));
         let mut encoder = device.create_command_encoder(&Default::default());
-        for (atlas, _) in self.made.values_mut() {
+        for (atlas, _) in animated {
             atlas.tick(device, &self.programs, &mut encoder);
         }
         queue.submit([encoder.finish()]);
@@ -346,6 +360,11 @@ impl SpriteAtlas {
         let (texture, levels, blocks, animated) = atlas?;
         places.sprites.values_mut().for_each(|sprite| sprite.images = Vec::new());
         Ok(SpriteAtlas { places, texture, levels, blocks, stride: stride as u32, animated })
+    }
+
+    /// Something changes with [`SpriteAtlas::tick`].
+    pub fn is_animated(&self) -> bool {
+        !self.animated.is_empty()
     }
 
     /// One more tick for the animated images, those that change drawn again. The game does it once for a frame during

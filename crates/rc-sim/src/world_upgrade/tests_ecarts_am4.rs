@@ -33,7 +33,7 @@ fn folder(tag: &str) -> PathBuf {
 fn a_world_from_before_1_2_is_refused_everywhere() {
     let world = folder("before-anvil");
     // Without the format's say, each of these versions would be taken.
-    for version in [CURRENT_VERSION, rc_datafix::OLDEST_CONVERTIBLE - 1, -1] {
+    for version in [CURRENT_VERSION, nbtio::UNCONVERTED, -1] {
         let data = [("version", Nbt::Int(19132)), ("DataVersion", Nbt::Int(version)), ("LevelName", text("Old"))];
         let level = write_level(&world, &data);
         assert!(matches!(Level::read(&world), Err(Error::Refused(_))), "{version}: played");
@@ -149,18 +149,12 @@ fn files_are_moved_before_a_world_opens_without_the_screens() {
             ("singleplayer_uuid", owner(7)),
         ]
     };
-    let old = write_level(&world, &fields(4898));
+    write_level(&world, &fields(4898));
     let (uuid, upgraded) = crate::server::ready_to_open(&world);
     assert_eq!(uuid, Some(7));
-    if rc_datafix::OLDEST_CONVERTIBLE > 4898 {
-        assert!(upgraded.is_err_and(|e| e.to_string().contains("4898")));
-        assert_eq!(std::fs::read(world.join("level.dat")).unwrap(), old);
-        assert!(world.join("level.dat_old").exists());
-    } else {
-        upgraded.expect("upgraded");
-        assert_eq!(Level::read(&world).unwrap().data_version, CURRENT_VERSION);
-        assert!(!world.join("level.dat_old").exists());
-    }
+    upgraded.expect("upgraded");
+    assert_eq!(Level::read(&world).unwrap().data_version, CURRENT_VERSION);
+    assert!(!world.join("level.dat_old").exists());
     assert!(!world.join(WORK_FOLDER).exists());
     // Nothing to do on a world of today, whose lock stays free for the server.
     let current = write_level(&world, &fields(CURRENT_VERSION));

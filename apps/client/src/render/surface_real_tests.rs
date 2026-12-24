@@ -6,7 +6,9 @@
 //!
 //! Not covered here, to see in a launched client: minimise and restore, exclusive fullscreen.
 
-use std::sync::Arc;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use winit::application::ApplicationHandler;
@@ -19,12 +21,13 @@ use winit::window::Window;
 use super::{PresentationSurface, configure_surface};
 use crate::gpu_backend::GpuContext;
 
-const APIS: [(&str, wgpu::Backends); 2] = [("Vulkan", wgpu::Backends::VULKAN), ("DirectX 12", wgpu::Backends::DX12)];
+pub(in crate::render) const APIS: [(&str, wgpu::Backends); 2] =
+    [("Vulkan", wgpu::Backends::VULKAN), ("DirectX 12", wgpu::Backends::DX12)];
 
 /// Hidden windows created at the first turn of the event loop, one per API: a window that held
 /// the swap chain of one API is not always accepted by the other.
 #[derive(Default)]
-struct HiddenWindows(Vec<Arc<Window>>);
+pub(in crate::render) struct HiddenWindows(pub Vec<Arc<Window>>);
 
 impl ApplicationHandler for HiddenWindows {
     fn resumed(&mut self, el: &ActiveEventLoop) {
@@ -36,6 +39,40 @@ impl ApplicationHandler for HiddenWindows {
     }
 
     fn window_event(&mut self, _: &ActiveEventLoop, _: winit::window::WindowId, _: winit::event::WindowEvent) {}
+}
+
+type Desktop<'a> = (&'a mut EventLoop<()>, &'a mut HiddenWindows);
+type Job = Box<dyn FnOnce(Option<Desktop<'_>>) + Send>;
+
+/// Runs `job` with the hidden windows, on the thread that owns them: a process has one event loop at most, which its
+/// tests share. The caller holds the graphics card (`gpu_serial`). `None`: no desktop session.
+pub(in crate::render) fn with_hidden_windows<T: Send + 'static>(
+    job: impl FnOnce(&mut EventLoop<()>, &mut HiddenWindows) -> T + Send + 'static,
+) -> Option<T> {
+    static OWNER: OnceLock<Sender<Job>> = OnceLock::new();
+    let owner = OWNER.get_or_init(|| {
+        let (jobs, waiting) = channel::<Job>();
+        std::thread::spawn(move || {
+            let mut event_loop = EventLoop::builder().with_any_thread(true).build().ok();
+            let mut windows = HiddenWindows::default();
+            if let Some(event_loop) = &mut event_loop {
+                let _ = event_loop.pump_app_events(Some(Duration::ZERO), &mut windows);
+            }
+            let mut event_loop = event_loop.filter(|_| windows.0.len() == APIS.len());
+            for job in waiting {
+                job(event_loop.as_mut().map(|event_loop| (event_loop, &mut windows)));
+            }
+        });
+        jobs
+    });
+    let (done, result) = channel();
+    let run = move |desktop: Option<Desktop<'_>>| {
+        let run = || desktop.map(|(event_loop, windows)| job(event_loop, windows));
+        let _ = done.send(catch_unwind(AssertUnwindSafe(run)));
+    };
+    owner.send(Box::new(run)).expect("thread of the hidden windows");
+    let result = result.recv().expect("thread of the hidden windows").unwrap_or_else(|panic| resume_unwind(panic));
+    rc_testdata::need(result, "hidden windows (desktop session)")
 }
 
 /// A real surface with what the renderer keeps beside it.
@@ -188,22 +225,19 @@ fn session(
 #[test]
 fn a_real_surface_is_reconfigured_and_handed_over_with_an_image_acquired_ahead() {
     crate::render::upload::tests::gpu_serial();
-    let event_loop = EventLoop::builder().with_any_thread(true).build().ok();
-    let Some(mut event_loop) = rc_testdata::need(event_loop, "event loop (desktop session)") else { return };
-    let mut windows = HiddenWindows::default();
-    let _ = event_loop.pump_app_events(Some(Duration::ZERO), &mut windows);
-    let all_windows = (windows.0.len() == APIS.len()).then_some(());
-    let Some(()) = rc_testdata::need(all_windows, "hidden windows (desktop session)") else { return };
+    with_hidden_windows(sessions_on_real_surfaces);
+}
 
+fn sessions_on_real_surfaces(event_loop: &mut EventLoop<()>, windows: &mut HiddenWindows) {
     for (index, (name, backends)) in APIS.into_iter().enumerate() {
         for acquire_next in [false, true] {
             let window = windows.0[index].clone();
             let _ = window.request_inner_size(PhysicalSize::new(320, 240));
-            let _ = event_loop.pump_app_events(Some(Duration::ZERO), &mut windows);
+            let _ = event_loop.pump_app_events(Some(Duration::ZERO), windows);
             let gpu = crate::gpu_backend::open_on_one_api(&window, backends);
             let Some(gpu) = rc_testdata::need(gpu, &format!("hardware {name} adapter")) else { break };
             let surface = RealSurface::of_a_new_renderer(gpu, window);
-            let presented = session(surface, &mut event_loop, &mut windows, acquire_next);
+            let presented = session(surface, event_loop, windows, acquire_next);
             // More than 11 only when a timeout left a last presentation without the next image.
             assert!(presented >= 11, "{name}, next image acquired ahead: {acquire_next}, {presented} presented");
             eprintln!("{name}: {presented} frames presented, next image acquired ahead: {acquire_next}");

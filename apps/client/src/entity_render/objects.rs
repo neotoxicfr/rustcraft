@@ -120,7 +120,7 @@ pub(super) struct Objects {
     block_meshes: HashMap<u32, usize>,
     named_meshes: HashMap<&'static str, usize>,
     /// Groups (tint, first vertex, count) of each mesh.
-    meshes: Vec<Vec<(i32, u32, u32)>>,
+    pub(super) meshes: Vec<Vec<(i32, u32, u32)>>,
     /// Translucent mesh (at least one quad of the translucent layer), parallel to `meshes`.
     mesh_translucent: Vec<bool>,
     /// Item ids by name (default stacks of projectiles).
@@ -165,7 +165,7 @@ pub(super) struct Objects {
     pub(super) guardian_eyes: hashbrown::HashMap<i32, [f32; 2]>,
     /// Shared pose and kept placements of the primed TNT.
     primed_tnt: primed_tnt::TntDrawState,
-    moving_faces: moving_block::MovingFaces,
+    pub(super) moving_faces: moving_block::MovingFaces,
 }
 
 /// Colours of a block drawn as an entity: position-less colours of its tint sources
@@ -211,7 +211,7 @@ pub struct TextDraw {
 /// Lightning slots kept in the mesh buffer.
 const BOLT_SLOTS: usize = 16;
 /// Vertices of a lightning bolt: 4 layers × 14 segments × 4 quads × 6.
-const BOLT_VERTS: u32 = 4 * 14 * 4 * 6;
+pub(super) const BOLT_VERTS: u32 = 4 * 14 * 4 * 6;
 
 /// Geometry of a lightning bolt (§ 11) in blocks: quads (4 corners) in drawing order.
 fn bolt_quads(seed: u64) -> Vec<[[f32; 3]; 4]> {
@@ -263,6 +263,11 @@ fn bolt_quads(seed: u64) -> Vec<[[f32; 3]; 4]> {
 }
 
 impl Objects {
+    /// Names, in the packs, of the images `#block/<i>`.
+    pub(super) fn block_sprites(&self) -> &[String] {
+        self.blocks.as_ref().map_or(&[], |blocks| &blocks.texture_names)
+    }
+
     #[cfg(test)]
     pub(super) fn block_models(&self) -> Option<Arc<rc_assets::BlockModels>> {
         self.blocks.clone()
@@ -1231,7 +1236,9 @@ impl EntityRenderer {
         }
         self.item_dirty = true;
         let i = self.objects.meshes.len();
-        self.objects.meshes.push(vec![(-1, first, self.item_verts.len() as u32 - first)]);
+        // A pack may leave no face to a frame: the next mesh made starts at the same vertex, and is none of a frame.
+        let count = self.item_verts.len() as u32 - first;
+        self.objects.meshes.push(if count > 0 { vec![(-1, first, count)] } else { Vec::new() });
         // Named models (frame): opaque type of the game, with the solids.
         self.objects.mesh_translucent.push(false);
         self.objects.named_meshes.insert(name, i);
@@ -1490,17 +1497,8 @@ impl EntityRenderer {
     /// 16 gateway): camera-relative vertices, taken over into the frame's portals.
     fn push_portal_cube(&mut self, m: Mat4, layers: u32) {
         use crate::block_fx::PortalVertex;
-        let v =
-            |x: f32, y: f32, z: f32| PortalVertex { pos: m.transform_point3(Vec3::new(x, y, z)).to_array(), layers };
-        let faces = [
-            [v(0.0, 0.0, 0.0), v(1.0, 0.0, 0.0), v(1.0, 0.0, 1.0), v(0.0, 0.0, 1.0)],
-            [v(0.0, 1.0, 0.0), v(0.0, 1.0, 1.0), v(1.0, 1.0, 1.0), v(1.0, 1.0, 0.0)],
-            [v(0.0, 0.0, 0.0), v(0.0, 1.0, 0.0), v(1.0, 1.0, 0.0), v(1.0, 0.0, 0.0)],
-            [v(0.0, 0.0, 1.0), v(1.0, 0.0, 1.0), v(1.0, 1.0, 1.0), v(0.0, 1.0, 1.0)],
-            [v(0.0, 0.0, 0.0), v(0.0, 0.0, 1.0), v(0.0, 1.0, 1.0), v(0.0, 1.0, 0.0)],
-            [v(1.0, 0.0, 0.0), v(1.0, 1.0, 0.0), v(1.0, 1.0, 1.0), v(1.0, 0.0, 1.0)],
-        ];
-        for q in faces {
+        for corners in super::blocks::portal_corners(0.0, 1.0) {
+            let q = corners.map(|corner| PortalVertex { pos: m.transform_point3(corner).to_array(), layers });
             self.objects.portals.extend([0, 1, 2, 0, 2, 3].map(|k| q[k]));
         }
     }
@@ -2481,9 +2479,9 @@ impl EntityRenderer {
     /// After the frame's lines have been filled: fishing lines (black, line width
     /// of the window: max(2.5; width / 1920 × 2.5) pixels).
     pub fn push_fishing_lines(&self, lines: &mut crate::debug_render::DebugLines, window_width: u32) {
-        let width = (window_width as f32 / 1920.0 * 2.5).max(2.5);
+        let width = crate::outline::line_width(window_width);
         for &(a, b) in &self.objects.lines {
-            lines.line(crate::debug_render::Layer::Depth, a, b, 0xff00_0000, width);
+            lines.string(a, b, width);
         }
     }
 }

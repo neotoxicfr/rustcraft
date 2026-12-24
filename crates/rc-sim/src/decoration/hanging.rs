@@ -28,16 +28,9 @@ pub(crate) fn framed_map_of(e: &Nbt) -> Option<(Stack, P)> {
     Some((e.get("Item").and_then(Stack::from_nbt)?, block_pos_of(e)))
 }
 
-/// Whether `Stack::from_nbt(item)` gives a stack (an identifier, not air, a positive count), told
-/// without building it.
-fn holds_stack(item: &Nbt) -> bool {
-    item.get("id").and_then(Nbt::as_str).is_some_and(|id| id != "minecraft:air")
-        && int(item, "count").unwrap_or(1) as i32 > 0
-}
-
 /// The kind of a frame's compound that holds an item (`None`: empty frame, other entity).
 fn garnished_frame(e: &Nbt) -> Option<DKind> {
-    kind_of(e).filter(|k| k.frame() && e.get("Item").is_some_and(holds_stack))
+    kind_of(e).filter(|k| k.frame() && e.get("Item").is_some_and(Stack::readable))
 }
 
 fn center(b: &Aabb) -> [f64; 3] {
@@ -607,7 +600,7 @@ impl Server {
             if found.is_some() {
                 return None;
             }
-            let item = e.get("Item").is_some_and(holds_stack);
+            let item = e.get("Item").is_some_and(Stack::readable);
             found = Some(if item { (int(e, "ItemRotation").unwrap_or(0) as i32) % 8 + 1 } else { 0 });
         }
         found

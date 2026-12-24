@@ -131,7 +131,7 @@ Common to all:
 - **Cracks**: if the position has a destroy stage (`interactions.md` § 2, highest stage, **without**
   the 32-block limit of ordinary blocks), the renderers marked "crack" below redraw their model a
   second time with the crack texture (same projected UVs as in `interactions.md` § 2.2, from the
-  block position), drawn right after.
+  block position), once every solid model of the frame is drawn (moments in the same § 2.2).
 - No renderer depends on the graphics quality; only the chunk fade-in difference (§ 5) and the
   ranges (§ 5) hide them.
 
@@ -255,8 +255,8 @@ Angle `a` = `seg × 22.5` (on the ground / on the ceiling) or `rot_y(facing)` (o
   `entity/banner/base` dyed with the base colour (colour of the **block**) at order 1, then at most
   **16** layers from `patterns` (sprite `entity/banner/<asset_id>`, tint = diffuse colour of the
   layer's dye, table in `items.md` § 1.4) at orders `i + 2`, "banner pattern" render type
-  (translucent, `entities.md` § 3.2). Crack on pole/bar and on the flag at order
-  `layer_count + 2`.
+  (translucent, `entities.md` § 3.2, but drawn with the solid models). Crack on pole/bar and on the
+  flag at order `layer_count + 2`: over the patterns.
 - Footprint: the flag hangs below the block (standing banner: from the top of the pole ≈ 2 blocks).
 
 ### 4.5 Heads and skulls (`skull`)
@@ -336,7 +336,8 @@ Items drawn like item stacks (`items.md`), block light:
     section colour; "opaque beam" pipeline (no blending, depth written).
   - Halo: unrotated square of half-side `0.25 k`; `v` up to `h + (−1 + off)`; same colour with
     alpha 32/255; "translucent beam" pipeline (classic blending, no depth write).
-  - Texture `textures/entity/beacon/beacon_beam.png` repeated; full light; fog applied; no
+  - Texture `textures/entity/beacon/beacon_beam.png` repeated; full light; fog applied, by the
+    depth in front of the camera and not by the distance; no
     diffuse lighting.
 - The beacon block itself: block model.
 
@@ -354,8 +355,9 @@ Items drawn like item stacks (`items.md`), block light:
   shader `rendertype_end_portal.fsh` of the resources). Each layer `M_i` = uniform scale
   `(4.5 − i/4) × 2`, in-plane rotation by angle `(4321 i² + 9 i) × 2` degrees, translation
   `(17/i, (2 + i/1.5) × 1.5 × G)` where `G = (game_time mod 24000 + pt) / 24000`, applied after
-  a scale of 0.5 and an offset of 0.25 of the projected frame. Result: layers of dots that scroll
-  at different speeds (parallax). Opaque, fog applied, alpha 1.
+  a scale of 0.5 and an offset of 0.25 of the projected frame. The projected frame has its origin at the
+  bottom left of the screen, and the images are read as they are: the top row of an image is at the bottom.
+  Result: layers of dots that scroll at different speeds (parallax). Opaque, fog applied, alpha 1.
 - No light and no crack.
 
 ### 4.11 End gateway (`end_gateway`)

@@ -220,7 +220,7 @@ fn statistics_are_converted() {
     };
     for (version, name) in [(OLD, "ocean_monument_map"), (4786, "ocean_monument_map"), (DATA_VERSION, "ocean_explorer_map")] {
         write(&stats_file(&world, "A"), file(version).as_bytes());
-        let stats = crate::stats::Stats::read(&world, rc_client::offline_uuid("A")).expect("statistics");
+        let stats = crate::stats::Stats::read(&world, rc_client::offline_uuid("A"), "A").expect("statistics");
         assert_eq!(stats.get("minecraft:used", &format!("minecraft:{name}")), 3, "version {version}");
     }
 }
@@ -254,10 +254,9 @@ fn advancements_keep_their_order() {
 fn players_whose_progress_is_not_converted_do_not_enter() {
     let marker = nbtio::CONVERTS_FOR;
     let failing = format!(r#"{{"{marker}":"x","stats":{{}},"DataVersion":{OLD}}}"#);
-    // The dirt path was renamed after this version.
-    let too_old = r#"{"stats":{"minecraft:mined":{"minecraft:grass_path":1}},"DataVersion":2586}"#.to_owned();
+    let too_old = r#"{"stats":{"minecraft:mined":{"minecraft:grass_path":1}},"DataVersion":7}"#.to_owned();
     let refused = "multiplayer.disconnect.invalid_player_data";
-    let cases = [("stats", &failing, refused), ("stats", &too_old, "data version 2586"), ("advancements", &failing, refused)];
+    let cases = [("stats", &failing, refused), ("stats", &too_old, "data version 7"), ("advancements", &failing, refused)];
     let file = |dir: &Path, folder: &str, name: &str| {
         let uuid = nbtio::uuid_text(rc_client::offline_uuid(name));
         dir.join("players").join(folder).join(format!("{uuid}.json"))
@@ -329,9 +328,9 @@ fn structure_starts_are_read_converted() {
     };
     write_raw(&path, (100, 100), &chunk(100, OLD));
     write_raw(&path, (101, 100), &failing(chunk(101, OLD)));
-    // Before 1.18: under `Level`, its structures under other names.
+    // Too old to be converted: under `Level`, its structures under other names.
     let before = r#"{Level: {xPos: 102, zPos: 100, Status: "full", Structures: {Starts: {Village: {id: "Village"}}}}}"#;
-    write_raw(&path, (102, 100), &with_version(snbt(before), 2586));
+    write_raw(&path, (102, 100), &with_version(snbt(before), TOO_OLD));
     let mut p = Probe::open(&dir, data);
     let recorded = |p: &Probe, x: i32| {
         let starts = p.s.dim.stored_starts((x, 100))?;
@@ -360,15 +359,15 @@ fn a_new_map_takes_no_old_map_number() {
     let (dir, data) = flat_world("map-counter");
     let maps = minecraft_data(&dir).join("maps");
     let old_maps: Vec<Vec<u8>> = (0..4)
-        .map(|n| dat(&with_version(snbt(&format!("{{data: {{xCenter: {n}, zCenter: 0, dimension: 0}}}}")), 1631)))
+        .map(|n| dat(&with_version(snbt(&format!("{{data: {{xCenter: {n}, zCenter: 0, dimension: 0}}}}")), TOO_OLD)))
         .collect();
     for (n, bytes) in old_maps.iter().enumerate() {
         write(&maps.join(format!("{n}.dat")), bytes);
     }
     let counter = maps.join("last_id.dat");
-    write(&counter, &dat(&with_version(snbt("{map: 3s}"), 1631)));
+    write(&counter, &dat(&with_version(snbt("{map: 3s}"), TOO_OLD)));
     let mut p = Probe::open(&dir, data.clone());
-    assert!(p.s.map_get(0).is_none(), "a map of 1.13 read as one of today");
+    assert!(p.s.map_get(0).is_none(), "a map too old to convert read as one of today");
     assert_eq!(p.s.map_create(500.0, 500.0, 0, true, false), 4);
     p.s.save(true);
     drop(p);
@@ -390,7 +389,7 @@ fn a_new_map_takes_no_old_map_number() {
 fn a_world_made_anew_forgets_the_files_to_keep() {
     let (dir, data) = flat_world("made-anew");
     let map = minecraft_data(&dir).join("maps").join("0.dat");
-    write(&map, &dat(&with_version(snbt("{data: {xCenter: 0, zCenter: 0, dimension: 0}}"), 1631)));
+    write(&map, &dat(&with_version(snbt("{data: {xCenter: 0, zCenter: 0, dimension: 0}}"), TOO_OLD)));
     let mut p = Probe::open(&dir, data.clone());
     assert!(p.s.map_get(0).is_none());
     assert!(crate::saved_data::is_kept(&map));

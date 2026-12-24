@@ -448,7 +448,7 @@ Sound: `ui.toast.challenge_complete`. Key: `key.advancements` (L).
 - Distances: counted on every movement according to the state (swimming, underwater, on water, ladder, crouching, sprinting, walking, flying, falling, vehicle) with the game's rules (rounding to the centimetre, thresholds).
 - Scoreboard criteria `minecraft.<type>:<id>` updated with the statistic; `deathCount`, `totalKillCount`, `teamkill.*` too (`playerKillCount`, `killedByTeam.*`: not yet, fights between players are not simulated).
 - "Time since rest": this counter also feeds the phantom spawner (`mobs/phantom.rs`), no separate file any more.
-- `award_stats`: sent on `client_command` action 1, with only the statistics changed since the last send (all of them on joining the game). Save `players/stats/<uuid>.json`: `{"stats": {"minecraft:<type>": {"minecraft:<id>": n}}, "DataVersion": N}`.
+- `award_stats`: sent on `client_command` action 1, with only the statistics changed since the last send (all of them on joining the game). Save `players/stats/<uuid>.json`: `{"stats": {"minecraft:<type>": {"minecraft:<id>": n}}, "DataVersion": N}`. Before 1.7.6 the file had the player's name: without a `<uuid>.json`, `players/stats/<name>.json` is renamed to it (or read and written where it is when that fails), host and guests alike. Quirk of the game: only names of `[-._a-z0-9]` are looked for, so the file of a name with a capital stays there unread.
 
 ---
 

@@ -390,7 +390,7 @@ pub struct Pois {
     pending: Vec<Change>,
     /// Chunks to rewrite into `poi/`.
     dirty: HashSet<(i32, i32)>,
-    /// Chunks that `poi/` holds in a version the conversion does not cover, or whose conversion
+    /// Chunks that `poi/` holds from before 1.13, without the tables of the game, or whose conversion
     /// failed: never written over. What is known of them here comes from their blocks.
     pub(crate) too_old: HashSet<(i32, i32)>,
     seq: u64,

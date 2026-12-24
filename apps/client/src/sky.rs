@@ -259,6 +259,14 @@ pub struct SkyFrame {
     pub clouds: Option<CloudFrame>,
 }
 
+/// Clouds of a frame: the cells, those that are seen, their colour and where the first one is from the camera.
+pub(crate) struct CloudsOfFrame<'a> {
+    pub map: &'a Arc<CloudMap>,
+    pub key: CloudKey,
+    pub color: [f32; 4],
+    pub offset: [f32; 3],
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct CloudFrame {
     /// Color already brought down to 8 bits per channel.
@@ -330,6 +338,8 @@ pub struct Sky {
     binds: Vec<wgpu::BindGroup>,
     cloud_map: Option<Arc<CloudMap>>,
     cloud_key: Option<CloudKey>,
+    /// Colour of the clouds of the frame, and their first cell from the camera; `None` without clouds.
+    clouds_shown: Option<([f32; 4], [f32; 3])>,
     /// Camera position in the cloud plane at the last frame (before the wrap), for its motion.
     cloud_eye: Option<(f64, f64)>,
     has_bodies: bool,
@@ -700,6 +710,7 @@ impl Sky {
             binds,
             cloud_map,
             cloud_key: None,
+            clouds_shown: None,
             cloud_eye: None,
             has_bodies: assets.celestial.len() >= 9,
             bodies: celestial,
@@ -910,6 +921,7 @@ impl Sky {
     ) {
         let rad = |d: f32| d * (std::f32::consts::PI / 180.0);
         self.draw = [false; 7];
+        self.clouds_shown = None;
         if let Some((flash, ax, ay)) = f.end {
             if self.has_end {
                 let c = 40.0 / 255.0;
@@ -993,6 +1005,7 @@ impl Sky {
             }
             self.write(queue, CLOUDS, sky_vp, c.color, [-fx, low, -fz, c.cloud_end]);
             self.draw[CLOUDS] = self.cloud_n > 0;
+            self.clouds_shown = Some((c.color, [-fx, low, -fz]));
         }
         if let Unif::Slots(s) = &mut self.unif {
             s.flush(up, queue);
@@ -1037,6 +1050,12 @@ impl Sky {
             pass.set_vertex_buffer(0, self.star_vb.slice(..));
             pass.draw(0..self.star_count.min(self.star_vb_len), 0..1);
         }
+    }
+
+    /// The clouds that [`Self::prepare`] was given, for whoever draws them another way.
+    pub(crate) fn clouds(&self) -> Option<CloudsOfFrame<'_>> {
+        let (color, offset) = self.clouds_shown?;
+        Some(CloudsOfFrame { map: self.cloud_map.as_ref()?, key: self.cloud_key?, color, offset })
     }
 
     /// Clouds (after the translucent terrain), from the closest to the farthest.
