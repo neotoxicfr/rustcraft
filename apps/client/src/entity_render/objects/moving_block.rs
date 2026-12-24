@@ -7,7 +7,9 @@
 //!
 //! The faces of a block (light, shading, tint) only change with the light around it, while it is
 //! drawn many frames in a row: `MOVING_BLOCK_FACES_KEPT` keeps them, and compares the light it read once
-//! the world has been written to. The order of blending faces follows the camera, every frame.
+//! the world has been written to. The order of blending faces follows the camera, every frame; each
+//! is a draw of its own, so those that turn their back on the camera, which the pipeline would drop,
+//! are not sent.
 
 use std::sync::Arc;
 
@@ -80,6 +82,7 @@ struct KeptFace {
     color: u32,
     light: u32,
     centre: Vec3,
+    normal: Vec3,
     /// Rank among the faces of the model, between two blending faces as far.
     rank: u32,
     /// Distance key of the frame, for a block that blends.
@@ -133,6 +136,20 @@ fn far_key(pose: &Mat4, centre: Vec3, eye: Vec3) -> u64 {
     far_to_near_key(f64::from(pose.transform_point3(centre).distance_squared(eye)))
 }
 
+pub(in crate::entity_render) fn face_normal(quad: &rc_assets::bake::BakedQuad) -> Vec3 {
+    let [a, b, c, d] = quad.pos.map(Vec3::from);
+    (c - a).cross(d - b).normalize_or_zero()
+}
+
+/// How far behind the plane of a face the camera must be for the face to be left out: the bobbing of
+/// the view moves the camera a little without `eye` knowing.
+const BEHIND: f32 = 0.5;
+
+/// Whether a face of the block under `pose`, which only moves it, turns its back on the camera.
+fn turned_away(pose: &Mat4, centre: Vec3, normal: Vec3, eye: Vec3) -> bool {
+    (eye - pose.transform_point3(centre)).dot(normal) < -BEHIND
+}
+
 impl EntityRenderer {
     /// Places a moving block; `light`: raw light (block, sky) of a cell; `biome_colours`: tints of
     /// the reference cell, read only if the state takes one.
@@ -168,6 +185,8 @@ impl EntityRenderer {
             };
             let base = self.mats.len() as u32;
             self.mats.push(PartMat::new(&pose));
+            // The programs of a pack may move the corners: they get every face.
+            let backs_dropped = translucent && !self.entities_handed_over();
             let mut near = NearLight { centre: b.cell, read: light, cells: [None; 27] };
             let mut made = Vec::with_capacity(faces.len());
             let block_tint = tint;
@@ -183,9 +202,13 @@ impl EntityRenderer {
                 let first = self.moving_face_vertices(q, quad);
                 let rect = corners.map(|(light, _)| f32::from(light));
                 let light = u32::from(corners[0].0) | LIGHT_FLAT | LIGHT_CORNERS;
-                self.instances[pass].push((src, first, 6, Instance { base, rect, color, light, overlay: NEUTRAL }));
+                let (centre, normal) = (face_centre(quad), face_normal(quad));
+                if !(backs_dropped && turned_away(&pose, centre, normal, self.eye)) {
+                    let inst = Instance { base, rect, color, light, overlay: NEUTRAL };
+                    self.instances[pass].push((src, first, 6, inst));
+                }
                 let rank = ranks.iter().position(|&r| r == q).unwrap_or_default() as u32;
-                made.push(KeptFace { first, rect, color, light, centre: face_centre(quad), rank, far: 0 });
+                made.push(KeptFace { first, rect, color, light, centre, normal, rank, far: 0 });
             }
             let moving = &mut self.objects.moving_faces;
             if self.opt.moving_block_faces_kept && moving.kept.len() < MAX_KEPT_BLOCKS {
@@ -217,6 +240,7 @@ impl EntityRenderer {
             return false;
         }
         let tint = self.world_tint(&[b.state], biome_colours);
+        let backs_dropped = !self.entities_handed_over();
         let moving = &mut self.objects.moving_faces;
         let Some(kept) = moving.kept.get_mut(&key) else { return false };
         let same_light = |(i, was): (usize, &Option<(u8, u8)>)| {
@@ -242,8 +266,10 @@ impl EntityRenderer {
             }
             kept.faces.sort_unstable_by_key(|f| (f.far, f.rank));
         }
-        let src = kept.src;
-        self.instances[kept.pass].extend(kept.faces.iter().map(|&KeptFace { first, rect, color, light, .. }| {
+        let (src, eye) = (kept.src, self.eye);
+        let backs_dropped = backs_dropped && kept.pass == PASS_ITEM_TRANSLUCENT;
+        let sent = kept.faces.iter().filter(|f| !(backs_dropped && turned_away(&pose, f.centre, f.normal, eye)));
+        self.instances[kept.pass].extend(sent.map(|&KeptFace { first, rect, color, light, .. }| {
             (src, first, 6, Instance { base, rect, color, light, overlay: NEUTRAL })
         }));
         true

@@ -20,6 +20,8 @@ mod primed_tnt;
 
 pub(super) use moving_block::MovingBlock;
 pub(crate) use moving_block::TerrainLook;
+#[cfg(test)]
+pub(super) use moving_block::face_normal as moving_face_normal;
 
 /// Quad of a named block model: positions as a fraction of a block, UV as a fraction of the texture
 /// `tex` (atlas name), normal, tint index.

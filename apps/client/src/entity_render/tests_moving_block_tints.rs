@@ -265,3 +265,36 @@ fn kept_faces_follow_the_light_the_tint_and_the_look() {
     }
     assert_eq!(k.r.objects.moving_faces.kept_count(), 0);
 }
+
+/// Faces that turn their back on the camera are left out of a block that blends, never one that can be
+/// seen: from above, a slime block keeps the tops of its two cubes and not their bottoms; close to
+/// the plane of a face, the face stays. The normals point outwards, as the culling of the pipeline wants.
+#[test]
+fn only_the_backs_of_blending_faces_are_left_out() {
+    let Some(mut k) = kit() else { return };
+    let state = state_with(&k, "slime_block", &[]);
+    let models = k.r.objects.block_models().expect("models");
+    let mut faces = Vec::new();
+    models.select(state, [0; 3], [0; 3], &mut faces);
+    for &q in &faces {
+        let quad = &models.quads[q as usize];
+        assert!(objects::moving_face_normal(quad).dot(Vec3::from(quad.dir.normal())) > 0.99, "face {q}");
+    }
+    let block = objects::MovingBlock { state, pose: Mat4::IDENTITY, cell: [0; 3], seed_cell: [0; 3] };
+    let mut sent = |eye: Vec3| {
+        k.r.eye = eye;
+        clear(&mut k.r);
+        assert!(k.r.push_moving_block(&block, &|_, _, _| (15, 15), || BIOME));
+        placed(&k.r).0.len()
+    };
+    let all = faces.len();
+    assert_eq!(all, 12, "two cubes");
+    // Above the middle: the two bottoms only, the sides being less than half a block away.
+    for _ in 0..2 {
+        assert_eq!(sent(Vec3::new(0.5, 5.0, 0.5)), all - 2);
+        // Off a corner: three faces of each cube.
+        assert_eq!(sent(Vec3::new(5.0, 5.0, 5.0)), all / 2);
+        // Inside, everything stays within the margin.
+        assert_eq!(sent(Vec3::splat(0.5)), all);
+    }
+}
