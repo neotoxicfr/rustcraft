@@ -1036,9 +1036,7 @@ impl Server {
 
     /// Block entity removed with its side effects (`set_block` without `SKIP_BE_SIDE_EFFECTS`:
     /// player, explosion, `destroy` modes, mobs): furnace or brewing stand forgotten, container
-    /// contents thrown. The contents are consumed, so a second call does nothing: the player's
-    /// break calls it before its loot (the game throws the contents at the removal, before the
-    /// loot of the block), then the removal finds nothing left.
+    /// contents thrown, and consumed.
     pub(crate) fn container_broken(&mut self, p: [i32; 3]) {
         if self.brewer_broken(p) {
             return; // S7

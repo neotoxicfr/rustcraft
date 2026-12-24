@@ -132,6 +132,8 @@ pub(crate) struct Sim {
     /// L9-TICK: packed block entities of the loaded chunks (positions, in promotion order),
     /// waiting for their chunk's neighbours to be loaded.
     pub packed: HashMap<(i32, i32), Vec<P>>,
+    /// Block entity of the block the player has just broken, which its loot still reads.
+    pub broken: Option<(P, rc_proto::nbt::Nbt)>,
 }
 
 /// Kept state of a ticking block entity (G6-F01).
@@ -213,6 +215,7 @@ impl Sim {
             be_ticks: HashMap::new(),
             brushing: HashMap::new(),
             packed: HashMap::new(),
+            broken: None,
         }
     }
 }
@@ -990,7 +993,9 @@ impl Server {
     }
 
     pub(crate) fn be_get(&self, p: P) -> Option<&rc_proto::nbt::Nbt> {
-        let i = self.be_index(p)?;
+        let Some(i) = self.be_index(p) else {
+            return self.bs.broken.as_ref().filter(|(at, _)| *at == p).map(|(_, held)| held);
+        };
         self.chunks.get(&(p[0] >> 4, p[2] >> 4))?.as_ref()?.block_entities.get(i)
     }
 

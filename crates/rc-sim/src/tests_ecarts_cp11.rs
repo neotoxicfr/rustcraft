@@ -80,6 +80,18 @@ fn an_enlarged_map_is_finished_by_the_click_that_takes_it() {
     }
 }
 
+/// The experience of a creaking heart is drawn before its resin. Before: after it, another amount.
+#[test]
+fn a_creaking_heart_gives_its_experience_first() {
+    let (mut p, _dir) = new_world("cp11-heart");
+    for (n, resin, xp) in [(1, 2, 20), (2, 3, 23)] {
+        seeded(&mut p, n);
+        run(&mut p, "setblock 0 -60 2 creaking_heart[natural=true] strict");
+        assert!(p.s.player_destroy_block(AT));
+        assert_eq!((fallen(&mut p), experience(&mut p)), (vec![format!("resin_clump*{resin}")], xp), "seed {n}");
+    }
+}
+
 /// A count a table draws below zero is nothing, to which Looting adds. Before: Looting first made up
 /// for what was missing, and a magma cube gave less cream.
 #[test]
