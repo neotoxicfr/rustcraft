@@ -67,7 +67,7 @@ pub(crate) fn hold(path: &Path) -> Option<Held> {
     #[cfg(unix)]
     let held = {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0)).expect("file to hold");
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).expect("file to hold");
         Held { path: path.to_owned() }
     };
     let held = std::fs::File::open(path).is_err().then_some(held);

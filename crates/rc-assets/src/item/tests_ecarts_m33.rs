@@ -150,6 +150,7 @@ fn dated(test: &str, property: &str, case: &str) -> ItemModels {
 }
 
 /// The case of the date is taken (it draws nothing), on a system set to UTC.
+#[cfg(windows)]
 fn taken(models: &ItemModels, now: i64) -> bool {
     let (mut layers, mut key) = (Vec::new(), Vec::new());
     let env = V { now: Some(now), ..V::default() };
