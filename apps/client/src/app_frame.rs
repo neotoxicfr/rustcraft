@@ -968,6 +968,7 @@ impl App {
             // 3D interface models requested when drawing the screens (`special.rs`).
             special::push_models(er, &mut self.entities, items, pt);
         }
+        r.begin_world_texts();
         // Text of the visible signs (faces collected by the block-entity render) and displays;
         // the camera lets them leave out the faces turned away.
         if let Some(er) = &r.entities {

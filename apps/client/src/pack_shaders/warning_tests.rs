@@ -54,7 +54,6 @@ fn each_family_has_its_case() {
     for (programs, chains) in [
         (&[terrain][..], &[][..]),
         (&free[..2], &[]),
-        (&[text], &["mine:good"]),
         // Drawn with in part: the light and improved transparency are ours.
         (&["minecraft:core/screenquad", "minecraft:core/blit_screen"], &[]),
     ] {
@@ -64,6 +63,8 @@ fn each_family_has_its_case() {
             assert_eq!(of(programs, chains, Some(why), EVERYTHING), Some(case), "{programs:?} {chains:?}");
         }
     }
+    // The text is drawn, slower than ours.
+    assert_eq!(of(&[text], &["mine:good"], None, DRAWN), Some(Case::Slower));
     // The effects are drawn, those of the pack and those it hides from the game.
     assert_eq!(of(&["minecraft:post/invert"], &["mine:good", "minecraft:invert"], None, DRAWN), None);
     // So are those with a moment of their own, and the full-screen copies. They were said to be ignored.

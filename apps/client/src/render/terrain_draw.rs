@@ -350,7 +350,7 @@ impl Renderer {
         }
         // Debug (F3+B, F3+G, F3+F6 tracers): with the outlines, before the translucent
         // terrain (the water in front tints the lines).
-        self.debug_lines.draw(pass, crate::debug_render::Layer::Depth);
+        self.debug_lines.draw_in_the_world(pass, |pass| self.pack_draws(Family::WorldText, Layer::Last, pass));
     }
 
     /// Entities of a part of the frame: 0 the world, 1 the hand, 2 the totem, 3 the interface. Group 0

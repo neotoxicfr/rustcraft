@@ -19,11 +19,12 @@
 
 use hashbrown::HashMap;
 
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use rc_text::StyledChar;
 
 use crate::glyph_pool::{DrawSplitter, GlyphPool, PoolUpload, PooledRun, RefDraw, draw_refs};
 use crate::gui::Gui;
+use crate::pack_shaders::text::{Face, Kept, Mode, Part, is_live};
 use crate::render::upload::Uploader;
 use crate::small_layers::SmallLayerOptions;
 
@@ -266,19 +267,25 @@ impl Lists {
         self.cache.clear();
     }
 
-    fn sync(&mut self, version: u64) {
-        if self.version != version {
+    /// `true`: everything was forgotten.
+    fn sync(&mut self, version: u64) -> bool {
+        let other = self.version != version;
+        if other {
             self.version = version;
             self.forget();
         }
+        other
     }
 
-    fn set_background(&mut self, opacity: f32) {
+    /// The same.
+    fn set_background(&mut self, opacity: f32) -> bool {
         let colors = tag_colors(opacity);
-        if colors != self.colors {
+        let other = colors != self.colors;
+        if other {
             self.colors = colors;
             self.forget();
         }
+        other
     }
 
     fn clear(&mut self) {
@@ -410,7 +417,13 @@ pub struct NameTags {
     oit_set: Option<crate::oit::Set>,
     /// Form of the vertex shader (also that of the improved-transparency pipelines).
     shader_options: SmallLayerOptions,
+    /// Tags for the shaders of the packs, by entity: made of their name and of whether it sneaks; those that something may
+    /// hide, then those that nothing hides.
+    kept: Kept<i32, (NameSource, bool), [Vec<Face>; 2]>,
 }
+
+/// Blocks for a unit of the text of a tag.
+const TAG_SCALE: f32 = 0.025;
 
 pub(crate) fn glyphs(verts: &[crate::gui::Vertex]) -> Vec<Glyph> {
     // Triangles (0, 1, 2, 2, 3, 0): corners 0, 1, 2 then 3 at the fifth vertex.
@@ -557,6 +570,7 @@ impl NameTags {
             camera_layout: camera_layout.clone(),
             oit_set: None,
             shader_options,
+            kept: Kept::default(),
         }
     }
 
@@ -608,13 +622,17 @@ impl NameTags {
 
     /// Layouts forgotten if `version` (teams) changed.
     pub fn sync(&mut self, version: u64) {
-        self.lists.sync(version);
+        if self.lists.sync(version) {
+            self.kept.clear();
+        }
     }
 
     /// Background opacity from the options (`backgroundForChatOnly`, `textBackgroundOpacity`); the
     /// kept tags are redone if it changes.
     pub fn set_background(&mut self, opacity: f32) {
-        self.lists.set_background(opacity);
+        if self.lists.set_background(opacity) {
+            self.kept.clear();
+        }
     }
 
     /// No tag this frame.
@@ -625,6 +643,7 @@ impl NameTags {
     /// Start of frame: camera axes (right, up).
     pub fn begin(&mut self, right: Vec3, up: Vec3) {
         self.lists.begin(right, up);
+        self.kept.begin();
     }
 
     /// A tag: entity `id`, name (`source`, `chars` computed only if the layout must be
@@ -642,6 +661,9 @@ impl NameTags {
         discrete: bool,
         light: (u8, u8),
     ) {
+        if gui.world_texts().is_some() {
+            return self.push_to_packs(gui, queue, (id, source, discrete), chars, anchor, light);
+        }
         self.lists.push_with(id, source, anchor, discrete, light, |(text, background)| {
             let chars = chars(&gui.lang);
             let (normal, see) = if discrete {
@@ -654,6 +676,39 @@ impl NameTags {
             };
             (normal, see, chars.iter().any(|c| c.style.obfuscated))
         });
+    }
+
+    /// [`NameTags::push`] for the shaders of the packs.
+    fn push_to_packs(
+        &mut self,
+        gui: &mut Gui,
+        queue: &wgpu::Queue,
+        (id, source, discrete): (i32, NameRef<'_>, bool),
+        chars: impl FnOnce(&rc_text::Lang) -> Vec<StyledChar>,
+        anchor: Vec3,
+        (block, sky): (u8, u8),
+    ) {
+        let (text, background) = self.lists.colors;
+        let same = |(name, sneaks): &(NameSource, bool)| *sneaks == discrete && name.is(source);
+        let faces = self.kept.laid(gui.sheets_stamp(), id, same, || {
+            let chars = chars(&gui.lang);
+            let blended = gui.centred_faces(queue, &chars, text, background);
+            let faces =
+                if discrete { [blended, Vec::new()] } else { [gui.centred_faces(queue, &chars, u32::MAX, 0), blended] };
+            ((NameSource::new(source), discrete), faces, is_live(&chars))
+        });
+        let [right, up] = self.lists.right_up.map(|[x, y, z, _]| Vec3::new(x, y, z) * TAG_SCALE);
+        let towards_the_reader = right.cross(up) / TAG_SCALE;
+        let pose =
+            Mat4::from_cols(right.extend(0.0), -up.extend(0.0), towards_the_reader.extend(0.0), anchor.extend(1.0));
+        let pack = |least: u8| (u32::from(block.max(least)) * 16) | ((u32::from(sky.max(least)) * 16) << 8);
+        let Some(texts) = gui.world_texts() else { return };
+        if discrete {
+            texts.add(Part::of(text, background, Part::Names), Mode::Normal, (&pose, pack(0)), &faces[0]);
+        } else {
+            texts.add(Part::Opaque, Mode::Normal, (&pose, pack(2)), &faces[0]);
+            texts.add(Part::SeeThrough, Mode::SeeThrough, (&pose, pack(0)), &faces[1]);
+        }
     }
 
     /// Upload of the frame; `glyph_gen` and `view`: generation and view of the glyph sheet.

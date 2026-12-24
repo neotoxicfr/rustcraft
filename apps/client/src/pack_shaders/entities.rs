@@ -325,7 +325,7 @@ thread_local! {
 
 /// Ranks of the faces from the farthest to the nearest, by the middle of two opposite corners; at the same distance,
 /// as they come. `flat`: by their height over the screen.
-fn far_to_near(vertices: &[Vertex], flat: bool) -> Vec<u32> {
+pub(super) fn far_to_near(vertices: &[Vertex], flat: bool) -> Vec<u32> {
     let distance = |face: &[Vertex; 4]| {
         let middle = (Vec3::from(face[0].position) + Vec3::from(face[2].position)) / 2.0;
         if flat { -middle.z } else { middle.length_squared() }

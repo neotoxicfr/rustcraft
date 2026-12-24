@@ -11,6 +11,7 @@ pub(crate) mod draws;
 pub(crate) mod entities;
 pub(crate) mod gui;
 pub(crate) mod pipelines;
+pub(crate) mod text;
 pub(crate) mod uniforms;
 pub(crate) mod vertices;
 

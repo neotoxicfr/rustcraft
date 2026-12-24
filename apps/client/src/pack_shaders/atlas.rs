@@ -45,6 +45,8 @@ pub(crate) fn read_by(family: Family) -> &'static [&'static str] {
             "minecraft:shulker_boxes",
         ],
         Family::Interface => &["minecraft:banner_patterns", "minecraft:gui", "minecraft:map_decorations"],
+        // The sprites in a text; those of the other atlases are images of their own.
+        Family::InterfaceText | Family::WorldText => &["minecraft:gui"],
         _ => &[],
     }
 }

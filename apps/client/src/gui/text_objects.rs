@@ -232,12 +232,14 @@ impl Gui {
                 };
                 // Unreadable skin (resources absent): missing texture, advance 8 like the
                 // measure (the game always has a default skin).
-                let Some(rgba) = self.head_pixels(key, uuid, body) else {
+                let Some((face, hat_layer)) = self.head_pixels(key, uuid, body) else {
                     return self.atlas.sprites.get(MISSING_SPRITE).copied();
                 };
+                let rgba = crate::tablist::compose(&face, &hat_layer, key.1, false);
                 if !self.write_sprite(queue, &format!("dyn/text_head/{i}"), (8, 8), &rgba) {
                     return self.atlas.sprites.get(MISSING_SPRITE).copied();
                 }
+                self.write_head(queue, &self.objects.head_sprites[i], &face, &hat_layer);
                 self.objects.head_slots[i].0 = Some(key);
                 i
             }
@@ -246,10 +248,10 @@ impl Gui {
         self.objects.head_sprites.get(slot).copied()
     }
 
-    /// 8 × 8 pixels of a head: skin received, otherwise forced skin or default skin.
-    fn head_pixels(&self, key: HeadKey, uuid: u128, body: &str) -> Option<Vec<u8>> {
+    /// 8 × 8 pixels of the face and of the hat of a head: skin received, otherwise forced skin or default skin.
+    fn head_pixels(&self, key: HeadKey, uuid: u128, body: &str) -> Option<(Vec<u8>, Vec<u8>)> {
         let o = &self.objects;
-        let (face, hat_layer) = match o.skins.get(&key.0).filter(|_| key.2 != 0 && key.2 != u32::MAX) {
+        Some(match o.skins.get(&key.0).filter(|_| key.2 != 0 && key.2 != u32::MAX) {
             Some(s) => (s.0.clone(), s.1.clone()),
             None => {
                 let assets = o.assets.as_deref()?;
@@ -261,8 +263,7 @@ impl Gui {
                 };
                 crate::tablist::face_parts(&img?)?
             }
-        };
-        Some(crate::tablist::compose(&face, &hat_layer, key.1, false))
+        })
     }
 }
 

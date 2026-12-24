@@ -23,7 +23,7 @@ use crate::entity_render::{items_3d_lights, world_lights};
 use crate::gpu_time::Role;
 use crate::options::Options;
 use crate::pack_shaders::copies::FullScreen;
-use crate::pack_shaders::draws::{Draws, Layer};
+use crate::pack_shaders::draws::{Draws, Layer, Phase};
 use crate::pack_shaders::entities::View;
 use crate::pack_shaders::gui::PackImages;
 use crate::pack_shaders::pipelines::{self, Family, PackShaders};
@@ -175,17 +175,20 @@ impl Renderer {
         if let Some(packs) = &mut self.pack_shaders {
             packs.begin(&values, oit_on);
             // The families drawn this way are recorded here.
+            let world = View {
+                projection: proj,
+                rotation: sky_view,
+                eye: local,
+                fog: Some(&env.fog),
+                lights: directions(world_lights(self.shade == rc_mesh::wire::SHADE_NETHER)),
+                flat: false,
+                rows: None,
+            };
+            let hand = View { projection: perspective(self.view.hud_fov), ..world };
+            let light = packs.light_view(&self.lightmap);
+            let gui = &self.gui;
+            let texts = |packs: &mut _, hand, view: &View<'_>| gui.record_world_texts(packs, hand, view, &light);
             if let Some(e) = self.entities.as_mut().filter(|_| entities_by_packs) {
-                let world = View {
-                    projection: proj,
-                    rotation: sky_view,
-                    eye: local,
-                    fog: Some(&env.fog),
-                    lights: directions(world_lights(self.shade == rc_mesh::wire::SHADE_NETHER)),
-                    flat: false,
-                    rows: None,
-                };
-                let hand = View { projection: perspective(self.view.hud_fov), ..world };
                 let still = View { rotation: glam::Mat4::IDENTITY, eye: glam::Vec3::ZERO, fog: None, ..hand };
                 let totem = View { lights: directions(items_3d_lights()), ..still };
                 let of_screens = directions(crate::special::entity_in_ui_lights());
@@ -193,7 +196,17 @@ impl Renderer {
                 let screen = View { lights: of_screens, flat: true, rows, ..still };
                 let screens = screen_projection.map(|projection| View { projection, ..screen });
                 let views = [Some(world), self.view.hand.then_some(hand), self.view.hand.then_some(totem), screens];
-                e.record_for_packs((&self.device, &self.queue), packs, &self.lightmap, views);
+                e.record_for_packs((&self.device, &self.queue), packs, &light, views, |packs, part, view| {
+                    if part <= 1 {
+                        texts(packs, part == 1, view);
+                    }
+                });
+            } else {
+                texts(packs, false, &world);
+                if self.view.hand {
+                    packs.draws.new_batch();
+                    texts(packs, true, &hand);
+                }
             }
             if let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama) {
                 p.record(packs, size);
@@ -667,7 +680,8 @@ impl Renderer {
             left_out.extend(packs.load_atlases((&self.device, &self.queue), &shaders.replaced, atlases, settings));
         }
         self.pack_shaders = packs.filter(|packs| !packs.families.is_empty());
-        let given = [Family::Interface, Family::Portals].map(|family| self.drawn_by_packs(family));
+        let drawn = |family| self.pack_shaders.as_ref().is_some_and(|packs| packs.families.contains_key(&family));
+        let given = [Family::Interface, Family::InterfaceText, Family::Portals, Family::WorldText].map(drawn);
         let atlases = self.pack_shaders.as_ref().and_then(|packs| packs.atlases.as_ref());
         self.gui.give_to_packs(&self.queue, &alone, atlases, given);
         left_out
@@ -716,6 +730,27 @@ impl Renderer {
             pass.set_bind_group(0, &self.bind, &[]);
         }
         drawn
+    }
+
+    /// The texts of the debug displays that nothing hides. The game has emptied the depth before them: they are put in
+    /// front of all that it holds.
+    pub(super) fn packs_draw_front_texts(&self, pass: &mut wgpu::RenderPass<'_>) -> bool {
+        if !self.drawn_by_packs(Family::WorldText) {
+            return false;
+        }
+        let whole = PassViewport::full((self.config.width, self.config.height));
+        whole.with_depth(1.0, 1.0).set(pass);
+        self.pack_draws(Family::WorldText, Layer::OnTop, pass);
+        whole.set(pass);
+        true
+    }
+
+    /// Starts the texts of the world of a frame, before anything lays one out: the shaders of the packs or our own draw
+    /// them all.
+    pub fn begin_world_texts(&mut self) {
+        let improved = self.improves_transparency();
+        let of_packs = self.pack_shaders.as_ref().is_some_and(|packs| packs.will_draw(Family::WorldText, improved));
+        self.gui.begin_world_texts(of_packs);
     }
 
     fn pack_draws_lists(&self) -> Option<&Draws> {
@@ -845,7 +880,9 @@ impl Renderer {
             pass.set_bind_group(0, &self.hand_bind, &[]);
             self.draw_entities(e, 1, &self.hand_bind, pass);
             // Names of the held map's decorations, same camera.
-            self.text_displays.draw_hand(pass);
+            if !self.pack_draws(Family::WorldText, Layer::Hand(Phase::Translucent), pass) {
+                self.text_displays.draw_hand(pass);
+            }
         }
         // Screen effects over the hand (the camera overlays, between vignette and crosshair, come
         // with the interface, under the menu blur like the rest of the HUD).

@@ -43,6 +43,7 @@ const DRAWN: &[&str] = &[
     "rendertype_entity_shadow",
     "rendertype_outline",
     "rendertype_water_mask",
+    "text",
 ];
 /// Stands for the screen effects in [`DRAWN`].
 const EFFECTS: &str = "post_effect";

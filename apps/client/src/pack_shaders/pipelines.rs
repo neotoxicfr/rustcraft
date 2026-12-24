@@ -63,7 +63,8 @@ impl Family {
 }
 
 /// Families that the frame draws from [`PackShaders`]. Whoever adds one adds its programs to those of `warning.rs`.
-pub(crate) const DRAWN: &[Family] = &[Family::Entities, Family::Interface, Family::Panorama];
+pub(crate) const DRAWN: &[Family] =
+    &[Family::Entities, Family::Interface, Family::InterfaceText, Family::Panorama, Family::WorldText];
 
 /// Family of a pipeline of the game; `None`: whole-screen passes, which belong to no family.
 pub(super) fn family(pipeline: &Pipeline) -> Option<Family> {
@@ -143,6 +144,8 @@ pub(crate) struct PackShaders {
     /// Of the frame.
     improved_transparency: bool,
     values: FrameValues,
+    /// Colours of the light levels, and their view.
+    light: Option<(wgpu::Texture, wgpu::TextureView)>,
 }
 
 /// Pipelines of a family, by the last part of their name.
@@ -213,6 +216,7 @@ impl PackShaders {
             of_staged,
             improved_transparency: false,
             values: FrameValues::default(),
+            light: None,
         };
         let packs = (!packs.families.is_empty()).then_some(packs);
         (packs, of_packs(&shaders.replaced, fallen))
@@ -259,6 +263,14 @@ impl PackShaders {
     pub fn begin(&mut self, values: &FrameValues, improved_transparency: bool) {
         (self.improved_transparency, self.values) = (improved_transparency, *values);
         self.draws.begin(values);
+    }
+
+    /// View of the colours of the light levels: the same from one frame to the next, the bindings are kept by it.
+    pub fn light_view(&mut self, lightmap: &wgpu::Texture) -> wgpu::TextureView {
+        if self.light.as_ref().is_none_or(|(known, _)| known != lightmap) {
+            self.light = None;
+        }
+        self.light.get_or_insert_with(|| (lightmap.clone(), lightmap.create_view(&Default::default()))).1.clone()
     }
 
     /// See [`Atlases::tick`]; with the values of the last frame.

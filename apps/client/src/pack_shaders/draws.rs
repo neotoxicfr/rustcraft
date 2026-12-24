@@ -24,6 +24,8 @@ pub(crate) enum Layer {
     Last,
     /// Over the world, whatever hides it.
     Front,
+    /// Over [`Layer::Front`]: what the debug displays show on top.
+    OnTop,
     /// Hand of the player.
     Hand(Phase),
     /// Item that stands before the eyes: the totem.

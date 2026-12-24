@@ -1,6 +1,6 @@
 //! The interface for the shaders of the packs: the shapes of a frame are recorded as the faces of the game, with its
-//! corners in their order, its colours of 8 bits, its images, and its scissor instead of our clipping. The text stays
-//! ours, in its place between them.
+//! corners in their order, its colours of 8 bits, its images, and its scissor instead of our clipping; so is the text
+//! (`game_text.rs`). Either stays ours, in its place, if the packs do not replace its programs.
 
 use std::ops::Range;
 
@@ -8,12 +8,14 @@ use glam::{Mat4, Vec3};
 use rc_assets::texture::Image;
 
 use super::aside::{Aside, Asides};
+use super::game_text::Pages;
 use super::{Blend, Gui, NETHER_PORTAL, Scaling, Sprite, Vertex, argb};
 use crate::overlays::GuiOverlay;
 use crate::pack_shaders::atlas::Atlases;
 use crate::pack_shaders::draws::{Draws, Layer, Sampling, Texture, Vertices};
 use crate::pack_shaders::gui::{END_IMAGES, ScreenImages};
 use crate::pack_shaders::pipelines::{Family, PackShaders};
+use crate::pack_shaders::text::Sheet;
 use crate::pack_shaders::uniforms::{Block, FrameValues, Transforms};
 use crate::pack_shaders::vertices;
 
@@ -29,6 +31,8 @@ enum Reads {
     End,
     /// What was drawn aside.
     Aside(Aside),
+    /// What a text shows: glyphs, lines or objects.
+    Text(Sheet),
 }
 
 /// What the faces of a draw share.
@@ -52,16 +56,21 @@ enum Step {
 
 /// The faces of a frame, and what they show.
 pub(crate) struct GameFaces {
-    images: ScreenImages,
+    pub(super) images: ScreenImages,
     /// Every shape is the packs'; otherwise the sky of the End alone.
     shapes: bool,
+    /// So is every text of the screens.
+    pub(super) text: bool,
+    /// So may be those of the world.
+    world_text: bool,
+    pub(super) pages: Pages,
     end: Option<[u32; 2]>,
     /// By number, from 1, in the vertices of the layers.
     kinds: Vec<Kind>,
     vertices: Vec<vertices::Vertex>,
     draws: Vec<(Kind, Range<usize>)>,
-    /// Layer and draws.
-    by_layer: Vec<(usize, Range<usize>)>,
+    /// Layer and draws: of the shapes, then of the text.
+    by_layer: [Vec<(usize, Range<usize>)>; 2],
     /// In their order, each with the number of our own ranges drawn before.
     steps: Vec<(usize, Step)>,
     /// First rank of each of `draws` in the list of the packs, then the end of the list.
@@ -100,15 +109,17 @@ fn rounded_down(color: [f32; 4]) -> [f32; 4] {
 }
 
 impl Gui {
-    /// From now on, the shapes and the sky of the End go to the shaders of the packs or not, with these images.
+    /// From now on, the shapes, the text, the sky of the End and the texts of the world go to the shaders of the packs or
+    /// not, with these images.
     pub fn give_to_packs(
         &mut self,
         queue: &wgpu::Queue,
         alone: &[(String, Image, Sampling)],
         atlases: Option<&Atlases>,
-        [shapes, portals]: [bool; 2],
+        [shapes, text, portals, world_text]: [bool; 4],
     ) {
-        self.packs = (shapes || portals).then(|| {
+        self.sheets_stamp += 1;
+        self.packs = (shapes || text || portals || world_text).then(|| {
             let images = ScreenImages::new((&self.device, queue), alone, atlases, &self.atlas.sprites);
             let rank = |name| {
                 let sprite = self.atlas.sprites.get(name)?;
@@ -118,11 +129,14 @@ impl Gui {
             Box::new(GameFaces {
                 images,
                 shapes,
+                text,
+                world_text,
+                pages: Pages::default(),
                 end,
                 kinds: Vec::new(),
                 vertices: Vec::new(),
                 draws: Vec::new(),
-                by_layer: Vec::new(),
+                by_layer: Default::default(),
                 steps: Vec::new(),
                 ranks: Vec::new(),
                 asides: Asides::default(),
@@ -134,6 +148,7 @@ impl Gui {
     pub fn follow_atlases(&mut self, atlases: &Atlases) {
         if let Some(packs) = &mut self.packs {
             packs.images.follow(atlases);
+            self.sheets_stamp += 1;
         }
     }
 
@@ -152,20 +167,60 @@ impl Gui {
 
     fn game_face(&mut self, name: &'static str, reads: Reads, p: [[f32; 2]; 4], uv: [[f32; 2]; 4], c: [[f32; 4]; 4]) {
         self.keep_apart(true);
-        let (k, clip) = (self.pose, self.clip);
-        let Some(packs) = &mut self.packs else { return };
-        let scissor = clip.map(|[x0, y0, x1, y1]| {
-            let whole = |v: f32| (v * k).floor() as i32;
-            let (left, top) = (whole(x0), whole(y0));
-            [left, top, left + whole(x1 - x0), top + whole(y1 - y0)]
-        });
-        let kind = Kind { pipeline: name, reads, scissor };
+        let face = self.numbered((name, reads), p, 0.0, uv, c);
+        self.layers.last_mut().expect("layer").1.extend(face.into_iter().flatten());
+    }
+
+    /// Something of a text of the screens, over the shapes of its layer.
+    pub(super) fn game_glyph(&mut self, sheet: Sheet, p: [[f32; 2]; 4], depth: f32, uv: [[f32; 2]; 4], c: [f32; 4]) {
+        let grey = matches!(sheet, Sheet::Page { grey: true, .. });
+        let name = if grey { "gui_text_grayscale" } else { "gui_text" };
+        let face = self.numbered((name, Reads::Text(sheet)), p, depth, uv, [c; 4]);
+        self.layers.last_mut().expect("layer").2.extend(face.into_iter().flatten());
+    }
+
+    /// Corners of a face with the number of its kind.
+    fn numbered(
+        &mut self,
+        (pipeline, reads): (&'static str, Reads),
+        p: [[f32; 2]; 4],
+        depth: f32,
+        uv: [[f32; 2]; 4],
+        c: [[f32; 4]; 4],
+    ) -> Option<[Vertex; 4]> {
+        let (k, scissor) = (self.pose, self.scissor());
+        let packs = self.packs.as_mut()?;
+        let kind = Kind { pipeline, reads, scissor };
         if packs.kinds.last() != Some(&kind) {
             packs.kinds.push(kind);
         }
-        let number = packs.kinds.len() as u32;
-        let vertex = |i: usize| Vertex { pos: p[i].map(|v| v * k), uv: uv[i], color: c[i], mode: [0, number] };
-        self.layers.last_mut().expect("layer").1.extend((0..4).map(vertex));
+        let mode = [depth.to_bits(), packs.kinds.len() as u32];
+        Some(std::array::from_fn(|i| Vertex { pos: p[i].map(|v| v * k), uv: uv[i], color: c[i], mode }))
+    }
+
+    /// What can be seen, in whole units; `None`: everything.
+    fn scissor(&self) -> Option<[i32; 4]> {
+        let k = self.pose;
+        self.clip.map(|[x0, y0, x1, y1]| {
+            let whole = |v: f32| (v * k).floor() as i32;
+            let (left, top) = (whole(x0), whole(y0));
+            [left, top, left + whole(x1 - x0), top + whole(y1 - y0)]
+        })
+    }
+
+    /// Lays out a text of the screens. The game does not record a text that its scissor hides whole; it does not look at
+    /// each glyph.
+    pub(super) fn text_among_faces(&mut self, lay_out: impl FnOnce(&mut Gui) -> f32) -> f32 {
+        let first = self.layers.last().map_or(0, |layer| layer.2.len());
+        let end = lay_out(self);
+        let screen = [0, 0, self.width as i32, self.height as i32];
+        if let (Some(scissor), Some((_, _, text))) = (self.scissor(), self.layers.last_mut())
+            && text.len() > first
+            && is_empty(both(both(scissor, screen), bounds(&text[first..])))
+        {
+            text.truncate(first);
+        }
+        end
     }
 
     fn blend(&self) -> Blend {
@@ -375,35 +430,40 @@ impl Gui {
         let Some(packs) = &mut self.packs else { return };
         packs.vertices.clear();
         packs.draws.clear();
-        packs.by_layer.clear();
+        packs.by_layer.iter_mut().for_each(Vec::clear);
         packs.steps.clear();
         let screen = [0, 0, self.width as i32, self.height as i32];
-        for (rank, (_, shapes, _)) in self.layers.iter_mut().enumerate() {
-            if shapes.first().is_none_or(|vertex| vertex.mode[1] == 0) {
-                continue;
-            }
-            let first = packs.draws.len();
-            for face in shapes.as_chunks::<4>().0 {
-                let mut kind = packs.kinds[face[0].mode[1] as usize - 1];
-                kind.scissor = kind.scissor.map(|r| both(r, screen));
-                // The game does not record what its scissor hides.
-                if kind.scissor.is_some_and(|scissor| is_empty(both(scissor, bounds(face)))) {
+        for (rank, (_, shapes, text)) in self.layers.iter_mut().enumerate() {
+            for (of_text, faces) in [shapes, text].into_iter().enumerate() {
+                // Our own text has numbers of its own.
+                let ours = faces.first().is_none_or(|vertex| vertex.mode[1] == 0);
+                if ours || of_text == 1 && !packs.text {
                     continue;
                 }
-                let start = packs.vertices.len();
-                packs.vertices.extend(face.iter().map(|vertex| vertices::Vertex {
-                    position: [vertex.pos[0], vertex.pos[1], 0.0],
-                    color: vertex.color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8),
-                    uv: vertex.uv,
-                    ..Default::default()
-                }));
-                match packs.draws[first..].last_mut() {
-                    Some((last, faces)) if *last == kind => faces.end = start + 4,
-                    _ => packs.draws.push((kind, start..start + 4)),
+                let first = packs.draws.len();
+                for face in faces.as_chunks::<4>().0 {
+                    let [depth, number] = face[0].mode;
+                    let mut kind = packs.kinds[number as usize - 1];
+                    kind.scissor = kind.scissor.map(|r| both(r, screen));
+                    // The game does not record what its scissor hides.
+                    if of_text == 0 && kind.scissor.is_some_and(|scissor| is_empty(both(scissor, bounds(face)))) {
+                        continue;
+                    }
+                    let start = packs.vertices.len();
+                    packs.vertices.extend(face.iter().map(|vertex| vertices::Vertex {
+                        position: [vertex.pos[0], vertex.pos[1], f32::from_bits(depth)],
+                        color: vertex.color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8),
+                        uv: vertex.uv,
+                        ..Default::default()
+                    }));
+                    match packs.draws[first..].last_mut() {
+                        Some((last, faces)) if *last == kind => faces.end = start + 4,
+                        _ => packs.draws.push((kind, start..start + 4)),
+                    }
                 }
+                faces.clear();
+                packs.by_layer[of_text].push((rank, first..packs.draws.len()));
             }
-            shapes.clear();
-            packs.by_layer.push((rank, first..packs.draws.len()));
         }
         packs.asides.append(&mut self.layers);
     }
@@ -424,7 +484,11 @@ impl Gui {
         packs.ranks.clear();
         for (kind, faces) in &packs.draws {
             packs.ranks.push(shaders.draws.len(LIST.0, LIST.1));
-            let family = if kind.reads == Reads::End { Family::Portals } else { Family::Interface };
+            let family = match kind.reads {
+                Reads::End => Family::Portals,
+                Reads::Text(_) => Family::InterfaceText,
+                _ => Family::Interface,
+            };
             // Improved transparency only changes how the world is drawn.
             let pipelines = shaders.families.get(&family);
             let image = |rank: u32| {
@@ -437,6 +501,7 @@ impl Gui {
                 Reads::Items => [items.map(|view| (view, REPEATED)), None],
                 Reads::Aside(kind) => [packs.asides.view(kind).map(|view| (view, REPEATED)), None],
                 Reads::End => packs.end.map_or([None, None], |end| end.map(image)),
+                Reads::Text(sheet) => [packs.sheet(sheet).map(|view| (view, Sampling::default())), None],
             };
             let named = ["Sampler0", "Sampler1"].into_iter().zip(given);
             let given =
@@ -444,7 +509,7 @@ impl Gui {
             let given: Vec<Texture<'_>> = given.collect();
             let wanted = match kind.reads {
                 Reads::Nothing => 0,
-                Reads::Image(_) | Reads::Items | Reads::Aside(_) => 1,
+                Reads::Image(_) | Reads::Items | Reads::Aside(_) | Reads::Text(_) => 1,
                 Reads::End => 2,
             };
             let Some(pipeline) = pipelines.and_then(|pipelines| pipelines.get(kind.pipeline)).cloned() else {
@@ -527,11 +592,18 @@ impl GameFaces {
 
     /// New texels of the sprite of ours at this place.
     pub(super) fn write(&self, queue: &wgpu::Queue, device: &wgpu::Device, s: &Sprite, rgba: &[u8]) {
-        if self.shapes
+        if (self.shapes || self.text || self.world_text)
             && let Some(rank) = self.images.sprites.get(&(s.x, s.y))
         {
             self.images.list[*rank as usize].write(device, queue, (s.width, s.height), rgba);
         }
+    }
+
+    /// Notes the text of layer `rank`, which comes after `ranges` ranges of ours; `true`: there is some.
+    pub(super) fn reach_text(&mut self, rank: usize, ranges: usize) -> bool {
+        let text = self.by_layer[1].binary_search_by_key(&rank, |(layer, _)| *layer);
+        self.steps.extend(text.map(|i| (ranges, Step::Faces(self.by_layer[1][i].1.clone()))));
+        text.is_ok()
     }
 
     /// Notes what comes before the text of layer `rank`, after `ranges` ranges of ours; `true`: something does.
@@ -543,8 +615,8 @@ impl GameFaces {
                 self.steps.push((ranges, step));
             }
         }
-        if let Ok(i) = self.by_layer.binary_search_by_key(&rank, |(layer, _)| *layer) {
-            self.steps.push((ranges, Step::Faces(self.by_layer[i].1.clone())));
+        if let Ok(i) = self.by_layer[0].binary_search_by_key(&rank, |(layer, _)| *layer) {
+            self.steps.push((ranges, Step::Faces(self.by_layer[0][i].1.clone())));
         }
         self.asides.reach(rank, ranges) || self.steps.len() > before
     }
@@ -602,10 +674,10 @@ fn is_empty([left, top, right, bottom]: [i32; 4]) -> bool {
     left >= right || top >= bottom
 }
 
-/// Whole units around a face, whatever way it is turned.
-fn bounds(face: &[Vertex; 4]) -> [i32; 4] {
+/// Whole units around some faces, whatever way they are turned.
+fn bounds(faces: &[Vertex]) -> [i32; 4] {
     let along = |axis: usize| {
-        let (low, high) = face.iter().fold((f32::MAX, f32::MIN), |(low, high), vertex| {
+        let (low, high) = faces.iter().fold((f32::MAX, f32::MIN), |(low, high), vertex| {
             let v = vertex.pos[axis];
             (low.min(v), high.max(v))
         });

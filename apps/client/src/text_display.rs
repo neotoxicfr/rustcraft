@@ -31,6 +31,7 @@ use crate::glyph_pool::{
 };
 use crate::gui::Gui;
 use crate::nametag::{Glyph, glyphs};
+use crate::pack_shaders::text::{Face, Kept, Mode, Part, is_live};
 use crate::render::upload::Uploader;
 use crate::small_layers::SmallLayerOptions;
 
@@ -169,6 +170,15 @@ fn with_opacity(g: Glyph, opacity: u32) -> Glyph {
     Glyph { color: (g.color & 0x00ff_ffff) | a << 24, ..g }
 }
 
+/// Frame of a text of this size, in font pixels.
+fn base_matrix(d: &TextDraw, width: f32, height: f32) -> Mat4 {
+    if d.label != u32::MAX {
+        crate::entity_render::map_label_matrix(d.m, width)
+    } else {
+        d.m * Mat4::from_translation(Vec3::new(1.0 - width / 2.0, -height, 0.0))
+    }
+}
+
 /// Horizontal offset of a line of width `lw` in a block of width `w` (flags 8:
 /// left, 16: right, otherwise centered).
 fn align(flags: i8, w: i32, lw: i32) -> f32 {
@@ -224,11 +234,7 @@ impl FrameOut {
     fn emit(&mut self, d: &TextDraw, c: &DisplayLayout, default_background: u32) {
         let see = d.flags & 2 != 0;
         let light = if see { SEE_THROUGH } else { d.light };
-        let base = if d.label != u32::MAX {
-            crate::entity_render::map_label_matrix(d.m, c.width)
-        } else {
-            d.m * Mat4::from_translation(Vec3::new(1.0 - c.width / 2.0, -c.height, 0.0))
-        };
+        let base = base_matrix(d, c.width, c.height);
         if !d.hand && self.turned_away(&base, c) {
             return;
         }
@@ -559,6 +565,16 @@ pub struct TextDisplays {
     oit_set: Option<crate::oit::Set>,
     /// Form of the vertex shader (also that of the improved-transparency pipelines).
     shader_options: SmallLayerOptions,
+    /// Layouts for the shaders of the packs: names of the map decorations by rank, displays by entity. Made of a text, of
+    /// its colour and of the one behind its lines.
+    kept: Kept<(bool, i32), (LayoutKey, [u32; 2]), PackLayout>,
+}
+
+/// Faces of all the lines of a text, its width and its height.
+struct PackLayout {
+    faces: Vec<Face>,
+    width: f32,
+    height: f32,
 }
 
 const INSTANCE_ATTRS: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
@@ -712,6 +728,7 @@ impl TextDisplays {
             camera_layout: camera_layout.clone(),
             oit_set: None,
             shader_options,
+            kept: Kept::default(),
         }
     }
 
@@ -785,11 +802,16 @@ impl TextDisplays {
         view: &BackFaceTest,
     ) {
         self.lists.begin();
+        self.kept.begin();
         self.lists.fonts = gui.font_generation();
         self.lists.out.back_faces = self.lists.skip_back_faces.then_some(*view);
         for d in draws {
             if d.label != u32::MAX {
                 let Some(text) = labels.get(d.label as usize) else { continue };
+                if gui.world_texts().is_some() {
+                    self.push_to_packs(gui, queue, d, (Some(text), i32::MAX, 0), default_background);
+                    continue;
+                }
                 let layout = || build(gui, queue, (Some(text.clone()), i32::MAX, 0));
                 self.lists.push_label(d, text, default_background, layout);
                 continue;
@@ -799,9 +821,61 @@ impl TextDisplays {
             else {
                 continue;
             };
+            if gui.world_texts().is_some() {
+                self.push_to_packs(gui, queue, d, (t.text.as_ref(), t.line_width, t.flags), default_background);
+                continue;
+            }
             let layout = || build(gui, queue, (t.text.clone(), t.line_width, t.flags));
             self.lists.push_entity(d, (&t.text, t.line_width, t.flags), default_background, layout);
         }
+    }
+
+    /// A display or the name of a map decoration for the shaders of the packs, whichever way it is turned.
+    fn push_to_packs(
+        &mut self,
+        gui: &mut Gui,
+        queue: &wgpu::Queue,
+        d: &TextDraw,
+        (text, line_width, flags): (Option<&rc_proto::nbt::Nbt>, i32, i8),
+        default_background: u32,
+    ) {
+        let is_label = d.label != u32::MAX;
+        let background = if d.flags & 4 != 0 { default_background } else { d.background };
+        // The game lays the background of a name with its line, that of a display alone.
+        let (color, behind) = (u32::from(d.opacity) << 24 | 0xff_ffff, if is_label { background } else { 0 });
+        let same = |((of, width, with), colors): &(LayoutKey, [u32; 2])| {
+            of.as_ref() == text && (*width, *with) == (line_width, flags) && *colors == [color, behind]
+        };
+        let id = if is_label { d.label as i32 } else { d.id };
+        let laid = self.kept.laid(gui.sheets_stamp(), (is_label, id), same, || {
+            let key = (text.cloned(), line_width, flags);
+            let (lines, width, height) = lines(gui, &key);
+            let shadow = flags & 1 != 0;
+            let lay_out = |(chars, at): &(Vec<_>, _)| gui.text_faces(queue, chars, *at, color, shadow, behind, [0.0; 2]).0;
+            let live = lines.iter().any(|(chars, _)| is_live(chars));
+            let faces = lines.iter().flat_map(lay_out).collect();
+            ((key, [color, behind]), PackLayout { faces, width, height }, live)
+        });
+        let pose = base_matrix(d, laid.width, laid.height);
+        let see = d.flags & 2 != 0;
+        let mode = match (see, is_label) {
+            (true, _) => Mode::SeeThrough,
+            (_, true) => Mode::Normal,
+            _ => Mode::Nearer,
+        };
+        let blended = match (d.hand, see) {
+            (true, _) => Part::Hand,
+            (_, true) => Part::SeeThrough,
+            _ => Part::Others,
+        };
+        let part = if blended == Part::Others { Part::of(color, behind, blended) } else { blended };
+        let place = (&pose, d.light);
+        let alone = (!is_label && background != 0)
+            .then(|| gui.background_face(queue, [-1.0, -1.0, laid.width, laid.height], background))
+            .flatten();
+        let Some(texts) = gui.world_texts() else { return };
+        texts.add(blended, mode, place, alone.as_slice());
+        texts.add(part, mode, place, &laid.faces);
     }
 
     /// Upload of the frame; `glyph_gen` and `view`: generation and view of the glyph sheet.
@@ -940,27 +1014,36 @@ impl TextDisplays {
     }
 }
 
-/// Layout: split to the line width (empty text: no line), lines of
-/// 9 + 1 pixels, alignment, shadow separated from the text. True second if the text is obfuscated.
-fn build(gui: &mut Gui, queue: &wgpu::Queue, key: LayoutKey) -> (DisplayLayout, bool) {
-    let (nbt, line_width, flags) = &key;
+/// A line of a text and where it starts.
+type PlacedLine = (Vec<rc_text::StyledChar>, [f32; 2]);
+
+/// Lines of a text and where they start, then its width and its height: split to the line width (empty text: no line),
+/// lines of 9 + 1 pixels, alignment.
+fn lines(gui: &Gui, (nbt, line_width, flags): &LayoutKey) -> (Vec<PlacedLine>, f32, f32) {
     let chars = nbt
         .as_ref()
         .and_then(rc_text::from_nbt)
         .map(|c| rc_text::styled_chars(&rc_text::flatten(&c, &gui.lang)))
         .unwrap_or_default();
-    let lines = if chars.is_empty() { Vec::new() } else { rc_text::wrap(&*gui, &chars, *line_width as f32) };
-    let widths: Vec<i32> = lines.iter().map(|l| rc_text::width(&*gui, l)).collect();
+    let lines = if chars.is_empty() { Vec::new() } else { rc_text::wrap(gui, &chars, *line_width as f32) };
+    let widths: Vec<i32> = lines.iter().map(|l| rc_text::width(gui, l)).collect();
     let width = widths.iter().copied().max().unwrap_or(0);
     let height = lines.len() as f32 * 10.0 - 1.0;
-    let obfuscated = chars.iter().any(|c| c.style.obfuscated);
+    let place = |(i, lw)| [align(*flags, width, lw), i as f32 * 10.0];
+    let places: Vec<[f32; 2]> = widths.into_iter().enumerate().map(place).collect();
+    (lines.into_iter().zip(places).collect(), width as f32, height)
+}
+
+/// Layout, its shadow separated from the text. True second if the text is obfuscated.
+fn build(gui: &mut Gui, queue: &wgpu::Queue, key: LayoutKey) -> (DisplayLayout, bool) {
+    let (lines, width, height) = lines(gui, &key);
+    let flags = key.2;
+    let obfuscated = lines.iter().any(|(line, _)| line.iter().any(|c| c.style.obfuscated));
     let (mut shadow, mut text) = (Vec::new(), Vec::new());
-    for (i, (line, &lw)) in lines.iter().zip(&widths).enumerate() {
+    for (line, [dx, dy]) in &lines {
         if line.is_empty() {
             continue;
         }
-        let dx = align(*flags, width, lw);
-        let dy = i as f32 * 10.0;
         let place = |mut g: Glyph| {
             g.rect[0] += dx;
             g.rect[1] += dx;
@@ -978,7 +1061,7 @@ fn build(gui: &mut Gui, queue: &wgpu::Queue, key: LayoutKey) -> (DisplayLayout, 
         };
         text.extend(main.into_iter().map(place));
     }
-    (DisplayLayout::new(key, shadow, text, width as f32, height), obfuscated)
+    (DisplayLayout::new(key, shadow, text, width, height), obfuscated)
 }
 
 #[cfg(test)]

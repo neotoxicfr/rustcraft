@@ -18,6 +18,7 @@ use rc_physics::Aabb;
 
 use crate::entities::{Entity, Kind, dragon_parts};
 use crate::nametag::Glyph;
+use crate::pack_shaders::text::{self, Kept, Mode, Part};
 use crate::render::FrameVisibility;
 use crate::render::upload::Uploader;
 use crate::render::upload::per_frame::FrameBuffer;
@@ -87,6 +88,8 @@ struct Caches {
     /// Glyphs laid out per text (white), and generation of the sheet.
     glyphs: HashMap<String, Vec<Glyph>>,
     glyph_gen: u32,
+    /// Texts laid out for the shaders of the packs, by colour too.
+    faces: Kept<(String, u32), (), Vec<text::Face>>,
 }
 
 pub struct DebugLines {
@@ -122,7 +125,7 @@ pub struct DebugLines {
     /// Invisible blocks of the structure blocks' save areas (one GPU instance per cell).
     pub(crate) show_air: crate::tech_blocks::ShowAirCells,
     /// Axes of the text panel (right, up).
-    right_up: [[f32; 4]; 2],
+    pub(crate) right_up: [[f32; 4]; 2],
     /// Instance ranges sent, per list; number of faces and glyphs sent.
     ranges: [std::ops::Range<u32>; 5],
     face_count: u32,
@@ -485,6 +488,7 @@ impl DebugLines {
         self.front_texts.clear();
         self.opaque_faces = false;
         self.opaque_texts = false;
+        self.cache.faces.begin();
         self.show_air.begin_frame();
     }
 
@@ -596,9 +600,20 @@ impl DebugLines {
 
     /// Text centred on `pos`, growing downwards from it, `scale` = style scale (0.32 by
     /// default: 0.02 block per font pixel).
-    fn text(&mut self, gui: &mut crate::gui::Gui, queue: &wgpu::Queue, pos: [f32; 3], s: &str, color: u32, scale: f32) {
+    pub(crate) fn text(
+        &mut self,
+        gui: &mut crate::gui::Gui,
+        queue: &wgpu::Queue,
+        pos: [f32; 3],
+        s: &str,
+        color: u32,
+        scale: f32,
+    ) {
         let c = rgba(color);
         self.opaque_texts |= c[3] == 255;
+        if gui.world_texts().is_some() {
+            return self.text_to_packs(gui, queue, Part::Traces, pos, s, color, scale);
+        }
         self.texts.extend(text_glyphs(&mut self.cache, gui, queue, pos, s, c, scale));
     }
 
@@ -612,11 +627,39 @@ impl DebugLines {
         color: u32,
         scale: f32,
     ) {
+        if gui.world_texts().is_some() {
+            return self.text_to_packs(gui, queue, Part::OnTop, pos, s, color, scale);
+        }
         if self.cache.glyph_gen != gui.glyph_gen {
             self.cache.glyphs.clear();
             self.cache.glyph_gen = gui.glyph_gen;
         }
         self.front_texts.extend(text_glyphs(&mut self.cache, gui, queue, pos, s, rgba(color), scale));
+    }
+
+    /// Either of them for the shaders of the packs.
+    #[allow(clippy::too_many_arguments)]
+    fn text_to_packs(
+        &mut self,
+        gui: &mut crate::gui::Gui,
+        queue: &wgpu::Queue,
+        part: Part,
+        pos: [f32; 3],
+        s: &str,
+        color: u32,
+        scale: f32,
+    ) {
+        let faces = self.cache.faces.laid(gui.sheets_stamp(), (s.to_owned(), color), |()| true, || {
+            let chars = rc_text::styled_chars(&rc_text::flatten(&rc_text::Component::text(s), &gui.lang));
+            ((), gui.centred_faces(queue, &chars, color, 0), text::is_live(&chars))
+        });
+        let k = scale / 16.0;
+        let [right, up] = self.right_up.map(|[x, y, z, _]| glam::Vec3::new(x, y, z));
+        let axes = [right, -up, right.cross(up)].map(|axis| (axis * k).extend(0.0));
+        let pose = glam::Mat4::from_cols(axes[0], axes[1], axes[2], glam::Vec3::from(pos).extend(1.0));
+        if let Some(texts) = gui.world_texts() {
+            texts.add(part, Mode::Normal, (&pose, text::FULL_LIGHT), faces);
+        }
     }
 
     /// Sends the frame's lists through the uploader (its transit ring under
@@ -767,7 +810,7 @@ impl DebugLines {
         pass.draw(0..6, 0..self.text_count);
     }
 
-    fn draw_front_texts(&self, pass: &mut wgpu::RenderPass<'_>, writes_depth: bool) {
+    pub fn draw_front_texts(&self, pass: &mut wgpu::RenderPass<'_>, writes_depth: bool) {
         let (Some(buf), Some((bind, _))) = (self.text_buffer.buffer(), &self.text_bind) else { return };
         if self.front_text_count == 0 {
             return;
@@ -778,30 +821,44 @@ impl DebugLines {
         pass.draw(0..6, self.text_count..self.text_count + self.front_text_count);
     }
 
-    /// Drawing of a list; group 0 (world camera) must be bound. `Depth` follows the game's
-    /// order: each kind of overlay is drawn at its first appearance in the sequence "opaque
-    /// group (faces, lines, texts), translucent group (faces, lines, texts)", the kinds
-    /// already seen being grouped with their first appearance.
+    /// The layer [`Layer::Depth`], in the game's order: each kind of overlay is drawn at its first appearance in the
+    /// sequence "opaque group (faces, lines, texts), translucent group (faces, lines, texts)", the kinds already seen being
+    /// grouped with their first appearance. `packs_draw_texts`: `true` if the shaders of the packs drew them.
+    pub fn draw_in_the_world(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        packs_draw_texts: impl Fn(&mut wgpu::RenderPass<'_>) -> bool,
+    ) {
+        let texts = |pass: &mut _| {
+            if !packs_draw_texts(pass) {
+                self.draw_texts(pass);
+            }
+        };
+        if self.opaque_faces {
+            self.draw_faces(pass);
+        }
+        self.draw_segments(pass, OPAQUE, 0);
+        self.show_air.draw(pass, &self.bind);
+        if self.opaque_texts {
+            texts(pass);
+        }
+        if !self.opaque_faces {
+            self.draw_faces(pass);
+        }
+        self.draw_segments(pass, TRANSLUCENT, 1);
+        if !self.opaque_texts {
+            texts(pass);
+        }
+    }
+
+    /// Drawing of a list; group 0 (world camera) must be bound.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, layer: Layer) {
         match layer {
-            Layer::Depth => {
-                if self.opaque_faces {
-                    self.draw_faces(pass);
-                }
-                self.draw_segments(pass, OPAQUE, 0);
-                self.show_air.draw(pass, &self.bind);
-                if self.opaque_texts {
-                    self.draw_texts(pass);
-                }
-                if !self.opaque_faces {
-                    self.draw_faces(pass);
-                }
-                self.draw_segments(pass, TRANSLUCENT, 1);
-                if !self.opaque_texts {
-                    self.draw_texts(pass);
-                }
+            Layer::Depth => self.draw_in_the_world(pass, |_| false),
+            Layer::Front => {
+                self.draw_front_lines(pass, false);
+                self.draw_front_texts(pass, false);
             }
-            Layer::Front => self.draw_front(pass, false),
             Layer::Crosshair => {
                 // Its black border, then its colours a little nearer: both hidden by the hand in front of them.
                 let std::ops::Range { start, end } = self.ranges[CROSSHAIR];
@@ -812,12 +869,12 @@ impl DebugLines {
         }
     }
 
-    /// The layer [`Layer::Front`]. `writes_depth`: over the depth of the world, for the effects that read it.
-    pub fn draw_front(&self, pass: &mut wgpu::RenderPass<'_>, writes_depth: bool) {
+    /// Segments of the layer [`Layer::Front`]; its texts come after. `writes_depth`: over the depth of the world, for the
+    /// effects that read it.
+    pub fn draw_front_lines(&self, pass: &mut wgpu::RenderPass<'_>, writes_depth: bool) {
         let pipeline = if writes_depth { 3 } else { 2 };
         self.draw_segments(pass, FRONT_OPAQUE, pipeline);
         self.draw_segments(pass, FRONT_TRANSLUCENT, pipeline);
-        self.draw_front_texts(pass, writes_depth);
     }
 
     /// 3D crosshair, one block in front of the eye and along the axes of the world: its black border, then its colours.

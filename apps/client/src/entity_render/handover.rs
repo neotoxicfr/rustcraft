@@ -35,7 +35,6 @@ pub(super) struct Handover {
     images: Vec<Known>,
     under: HashMap<([u32; 2], Reader), Option<usize>>,
     on_card: Option<Images>,
-    lightmap: Option<(wgpu::Texture, wgpu::TextureView)>,
     /// Atlases that the images were looked up in.
     stamp: u32,
     /// Faces of the models: ours are on the card only.
@@ -407,13 +406,15 @@ impl EntityRenderer {
     }
 
     /// Records what the last upload left to the packs. `lightmap`: colours of the light levels; `views`: what the world,
-    /// the hand, the totem and the screens are seen through. Starts a batch for each after the world.
+    /// the hand, the totem and the screens are seen through. Starts a batch for each after the world. `with`: records what
+    /// goes with a part, by rank, in its batch.
     pub(crate) fn record_for_packs(
         &mut self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         packs: &mut PackShaders,
-        lightmap: &wgpu::Texture,
+        lightmap: &wgpu::TextureView,
         views: [Option<View<'_>>; 4],
+        with: impl Fn(&mut PackShaders, usize, &View<'_>),
     ) {
         let Some(mut kept) = self.for_packs.take() else { return };
         let stamp = packs.atlases.as_ref().map_or(0, |atlases| atlases.stamp);
@@ -429,12 +430,6 @@ impl EntityRenderer {
             kept.find(&self.atlas, middle(rect), Reader::Other)
         });
         kept.on_card.get_or_insert_with(|| Images::new(device, queue));
-        let seen = || (lightmap.clone(), lightmap.create_view(&Default::default()));
-        // The same view from one frame to the next: the bindings are kept by it.
-        let lightmap = match kept.lightmap.take() {
-            Some(known) if known.0 == *lightmap => known,
-            _ => seen(),
-        };
         let mut faces = Faces::default();
         for (part, view) in views.iter().enumerate() {
             let Some(view) = view else { continue };
@@ -454,11 +449,11 @@ impl EntityRenderer {
                 if let Some(copies) = from.copies {
                     queue.submit([copies.finish()]);
                 }
-                record(&kept, packs, &lightmap.1, (part, view), glints, &mut faces);
+                record(&kept, packs, lightmap, (part, view), glints, &mut faces);
             }
+            with(packs, part, view);
         }
         packs.draws.set_rows(None);
-        kept.lightmap = Some(lightmap);
         self.for_packs = Some(kept);
     }
 
