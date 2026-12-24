@@ -22,6 +22,11 @@ struct Camera {
 @group(1) @binding(1) var nearest: sampler;
 @group(1) @binding(2) var<storage, read> faces: array<mat4x4<f32>>;
 
+// Bits of the mode: second stroke of a bold glyph; underline or strikethrough. The game puts them a hair in front of the
+// glyphs: near the reader, the second strokes of the outline are over the first ones of the text.
+const SECOND_STROKE: u32 = 0x20000u;
+const LINE: u32 = 0x40000u;
+
 struct Out {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -107,7 +112,8 @@ fn place(
     let right = k >= 2u;
     let x = select(rect.x, rect.y, right) + select(0.0, skew, bottom);
     let y = select(rect.z, rect.w, bottom);
-    let pos = (faces[face] * vec4<f32>(x, y, 0.0, 1.0)).xyz;
+    let z = select(select(0.0, 0.001, (mode & SECOND_STROKE) != 0u), 0.01, (mode & LINE) != 0u);
+    let pos = (faces[face] * vec4<f32>(x, y, z, 1.0)).xyz;
     var o: Out;
     o.pos = cam.view_proj * vec4<f32>(pos, 1.0);
     o.uv = vec2<f32>(select(uvr.x, uvr.z, right), select(uvr.y, uvr.w, bottom));
@@ -129,7 +135,7 @@ fn linear_fog(d: f32, s: f32, e: f32) -> f32 {
 fn fs(i: Out) -> @location(0) vec4<f32> {
     var c = i.color;
     if i.mode != 0u {
-        c = textureSampleLevel(glyphs, nearest, i.uv, i.mode - 1u, 0.0) * c;
+        c = textureSampleLevel(glyphs, nearest, i.uv, (i.mode & 0xffffu) - 1u, 0.0) * c;
     }
     if c.a < 0.1 {
         discard;

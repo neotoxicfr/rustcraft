@@ -24,12 +24,12 @@ use crate::overlays::{GuiOverlay, Overlays};
 use crate::panorama::{Panorama, PanoramaAssets};
 use crate::render::upload::Uploader;
 
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const WHITE: [u8; 4] = [255; 4];
 const RED: [u8; 4] = [255, 0, 0, 255];
 const GREEN: [u8; 4] = [0, 255, 0, 255];
 /// What a drawing starts from.
-const BEHIND: [u8; 4] = [51, 102, 153, 255];
+pub(super) const BEHIND: [u8; 4] = [51, 102, 153, 255];
 const OVERLAYS: [&str; 6] = [
     "minecraft:misc/vignette",
     "minecraft:misc/nausea",
@@ -39,9 +39,9 @@ const OVERLAYS: [&str; 6] = [
     "minecraft:gui/title/background/panorama_overlay",
 ];
 
-type Card = (wgpu::Backend, wgpu::Device, wgpu::Queue);
+pub(super) type Card = (wgpu::Backend, wgpu::Device, wgpu::Queue);
 
-fn game(install: &Install) -> Assets {
+pub(super) fn game(install: &Install) -> Assets {
     Assets::for_install(&install.client_jar, &[], None).expect("game")
 }
 
@@ -52,21 +52,21 @@ fn images(assets: &Assets, shaders: &PackShaderSources, drawn: &[Family]) -> Opt
 }
 
 /// An interface of ours, with the icon of a sword.
-fn our_gui(env: &Env) -> Gui {
+pub(super) fn our_gui(env: &Env) -> Gui {
     let sword = rc_assets::item::ItemModels::load(&env.assets, ["minecraft:diamond_sword"]);
     gui_with_item_models(env, ALL, Some(sword))
 }
 
 /// An interface drawn with the shaders of packs.
-struct Screen {
-    env: Env,
-    gui: Gui,
-    packs: PackShaders,
-    up: Uploader,
+pub(super) struct Screen {
+    pub env: Env,
+    pub gui: Gui,
+    pub packs: PackShaders,
+    pub up: Uploader,
 }
 
 impl Screen {
-    fn new((_, device, queue): &Card, assets: Assets, shaders: &PackShaderSources, drawn: &[Family]) -> Screen {
+    pub fn new((_, device, queue): &Card, assets: Assets, shaders: &PackShaderSources, drawn: &[Family]) -> Screen {
         let env = Env { device: device.clone(), queue: queue.clone(), assets };
         let mut gui = our_gui(&env);
         let images = images(&env.assets, shaders, drawn).expect("the interface is replaced");
@@ -76,12 +76,14 @@ impl Screen {
         let left_out = packs.load_atlases((device, queue), &shaders.replaced, images.atlases, images.settings);
         assert_eq!(left_out, BTreeSet::new());
         assert!(packs.atlases.is_some());
-        gui.give_to_packs(queue, &images.alone, packs.atlases.as_ref(), [true, drawn.contains(&Family::Portals)]);
+        let given = [Family::Interface, Family::InterfaceText, Family::Portals, Family::WorldText];
+        let given = given.map(|family| packs.families.contains_key(&family));
+        gui.give_to_packs(queue, &images.alone, packs.atlases.as_ref(), given);
         Screen { env, gui, packs, up: Uploader::new(device, true) }
     }
 
     /// What the frame made by `draw`, two pixels to a unit, gives to the packs.
-    fn faces(&mut self, draw: impl FnOnce(&mut Gui)) -> Vec<Recorded> {
+    pub fn faces(&mut self, draw: impl FnOnce(&mut Gui)) -> Vec<Recorded> {
         self.gui.scale_option = 2;
         self.gui.begin(W, H);
         draw(&mut self.gui);
@@ -94,7 +96,7 @@ impl Screen {
     }
 
     /// The frame begun in `gui`, and how many times the overlays and the models were called for.
-    fn draw(&mut self) -> (Vec<u8>, [u32; 2]) {
+    pub fn draw(&mut self) -> (Vec<u8>, [u32; 2]) {
         self.draw_with(None)
     }
 
@@ -189,7 +191,7 @@ fn draw_icons(device: &wgpu::Device, queue: &wgpu::Queue, gui: &mut Gui, up: &mu
 }
 
 /// Our way.
-fn draw_ours(env: &Env, gui: &mut Gui, up: &mut Uploader) -> Vec<u8> {
+pub(super) fn draw_ours(env: &Env, gui: &mut Gui, up: &mut Uploader) -> Vec<u8> {
     draw_ours_with(env, gui, up, None)
 }
 
@@ -267,7 +269,7 @@ fn picture(
     copy.get_mapped_range(..).expect("mapped").to_vec()
 }
 
-fn texel(image: &[u8], x: u32, y: u32) -> [u8; 4] {
+pub(super) fn texel(image: &[u8], x: u32, y: u32) -> [u8; 4] {
     image.as_chunks().0[(y * W + x) as usize]
 }
 
@@ -282,7 +284,7 @@ fn far(found: &[u8], expected: &[u8], limit: u8) -> Vec<(u32, u32)> {
 
 /// The pixels that `counts` keeps are within `limit` in every channel.
 #[track_caller]
-fn assert_near(what: &str, found: &[u8], expected: &[u8], limit: u8, counts: impl Fn(u32, u32) -> bool) {
+pub(super) fn assert_near(what: &str, found: &[u8], expected: &[u8], limit: u8, counts: impl Fn(u32, u32) -> bool) {
     let far: Vec<(u32, u32)> = far(found, expected, limit).into_iter().filter(|(x, y)| counts(*x, *y)).collect();
     if let Some(&(x, y)) = far.first() {
         let (a, b) = (texel(found, x, y), texel(expected, x, y));
@@ -373,13 +375,13 @@ fn icons_and_parts_of_sprites_are_drawn_like_ours() {
     }
 }
 
-fn corners(face: &[Vertex]) -> [[f32; 2]; 4] {
+pub(super) fn corners(face: &[Vertex]) -> [[f32; 2]; 4] {
     assert_eq!(face.len(), 4);
     std::array::from_fn(|i| [face[i].position[0], face[i].position[1]])
 }
 
 /// Corners of a face from the top left one, down first.
-fn around([left, top, width, height]: [f32; 4]) -> [[f32; 2]; 4] {
+pub(super) fn around([left, top, width, height]: [f32; 4]) -> [[f32; 2]; 4] {
     let (right, bottom) = (left + width, top + height);
     [[left, top], [left, bottom], [right, bottom], [right, top]]
 }
@@ -585,7 +587,7 @@ fn moving(install: &Install, name: &str) -> String {
 }
 
 /// A program of the game with something more to do in the end.
-fn ending(install: &Install, name: &str, more: &str) -> String {
+pub(super) fn ending(install: &Install, name: &str, more: &str) -> String {
     let text = game(install).read(&format!("assets/minecraft/shaders/core/{name}")).expect("program of the game");
     let mut text = String::from_utf8(text).expect("text");
     let end = text.rfind('}').expect("end of the program");
@@ -927,7 +929,7 @@ fn the_sky_of_the_end_goes_to_the_portals() {
         assert_eq!(packs.families.keys().collect::<Vec<_>>(), [&Family::Portals]);
         packs.load_atlases((&card.1, &card.2), &alone.replaced, images.atlases, images.settings);
         assert!(packs.atlases.is_none());
-        screen.gui.give_to_packs(&card.2, &images.alone, None, [false, true]);
+        screen.gui.give_to_packs(&card.2, &images.alone, None, [false, false, true, false]);
         assert!(!screen.gui.records_game_faces());
         screen.packs = packs;
         sky(&mut screen.gui);
@@ -1043,7 +1045,7 @@ fn atlases_only_exist_for_the_families_that_read_them() {
         assert!(screen.gui.records_game_faces());
         screen.draw();
         // What the renderer does at a load without packs.
-        screen.gui.give_to_packs(queue, &[], None, [false; 2]);
+        screen.gui.give_to_packs(queue, &[], None, [false; 4]);
         screen.packs = packs;
         settle();
         assert_eq!(held(device).unwrap_or_default(), [0, 0], "{backend:?}");

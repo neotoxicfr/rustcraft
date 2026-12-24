@@ -11,6 +11,10 @@
 //! start of a frame when they exceed both the live ones and 4096: the pool holds at most
 //! live + max(live, 4096) glyphs; the GPU buffer (power of 2) never shrinks.
 
+use std::ops::Range;
+
+use glam::Vec3;
+
 use crate::nametag::Glyph;
 use crate::render::upload::Uploader;
 
@@ -219,6 +223,65 @@ impl DrawSplitter {
             out.push(self.open);
         }
     }
+}
+
+/// Kinds of the texts that the walls do not hide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Through {
+    Name,
+    Display,
+}
+
+/// One of them in the list of its kind: its origin, and what it takes of that list.
+#[derive(Clone, Debug)]
+pub(crate) struct SeenText {
+    pub place: Vec3,
+    pub range: Range<u32>,
+}
+
+/// The texts that the walls do not hide, by kind and rank, as the game draws them: names and displays together, from the
+/// farthest origin to the nearest; at the same distance, in the order they came.
+pub(crate) fn through_walls(names: &[SeenText], displays: &[SeenText], eye: Vec3) -> Vec<(Through, u32)> {
+    let of = |kind, texts: &[SeenText]| {
+        let far = |(rank, text): (usize, &SeenText)| (text.place.distance_squared(eye), (kind, rank as u32));
+        texts.iter().enumerate().map(far).collect::<Vec<_>>()
+    };
+    let mut all = of(Through::Display, displays);
+    all.extend(of(Through::Name, names));
+    all.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+    all.into_iter().map(|(_, text)| text).collect()
+}
+
+/// What the list `mine` draws at each turn, that is until a text of the other kind comes: `lay` prepares the texts of these
+/// ranks one after another. Empty at the turns of the other kind.
+pub(crate) fn turns(
+    order: &[(Through, u32)],
+    mine: Through,
+    mut lay: impl FnMut(&mut dyn Iterator<Item = usize>) -> Range<u32>,
+) -> Vec<Range<u32>> {
+    let turn = |texts: &[(Through, u32)]| {
+        if texts[0].0 == mine { lay(&mut texts.iter().map(|(_, rank)| *rank as usize)) } else { 0..0 }
+    };
+    order.chunk_by(|a, b| a.0 == b.0).map(turn).collect()
+}
+
+/// Turns of a list that holds the glyphs themselves, which it puts in the same order.
+pub(crate) fn turns_of_glyphs<T: Copy>(
+    order: &[(Through, u32)],
+    mine: Through,
+    glyphs: &mut Vec<T>,
+    seen: &mut Vec<SeenText>,
+) -> Vec<Range<u32>> {
+    let (old, texts) = (std::mem::take(glyphs), std::mem::take(seen));
+    turns(order, mine, |ranks| {
+        let start = glyphs.len() as u32;
+        for SeenText { place, range } in ranks.map(|rank| &texts[rank]) {
+            let first = glyphs.len() as u32;
+            glyphs.extend_from_slice(&old[range.start as usize..range.end as usize]);
+            seen.push(SeenText { place: *place, range: first..glyphs.len() as u32 });
+        }
+        start..glyphs.len() as u32
+    })
 }
 
 /// Distance from the font origin to the farthest corner of `glyphs` (font pixels).

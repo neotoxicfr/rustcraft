@@ -13,6 +13,7 @@ pub(crate) mod images;
 pub(crate) mod pipelines;
 pub(crate) mod post_chain;
 pub(crate) mod sky;
+pub(crate) mod text;
 pub(crate) mod uniforms;
 pub(crate) mod vertices;
 
@@ -140,6 +141,8 @@ mod tests_ecarts_sh08;
 pub(crate) mod tests_ecarts_sh09;
 #[cfg(test)]
 mod tests_ecarts_sh10;
+#[cfg(test)]
+mod tests_ecarts_sh11;
 #[cfg(test)]
 pub(crate) mod tests_ecarts_sh12;
 #[cfg(test)]
