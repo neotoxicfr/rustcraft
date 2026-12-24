@@ -987,6 +987,9 @@ impl Server {
             return;
         }
         self.life.fx.sent_flags = Some(flags);
+        if forced && self.lan.is_some() {
+            self.entity_data.borrow_mut().tell_again(0, Meta::Byte(flags));
+        }
         let _ = self.send(Event::Entity(EntityEvent::Data {
             id: self.player_id,
             values: vec![(0, Meta::Byte(flags))],

@@ -1309,7 +1309,7 @@ fn guest_vitals(t: &T) -> (f32, i32) {
 /// One tick of the integrated server: world and host, then the guests.
 pub(super) fn server_tick(t: &mut T) {
     t.s.game_tick();
-    t.s.lan_tick();
+    t.s.lan_guests_tick();
     t.s.tick += 1;
 }
 

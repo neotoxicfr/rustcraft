@@ -367,7 +367,7 @@ fn guest_view_from_tick_gives_the_same_snapshot() {
         }
         t.s.pos[2] += 0.25;
         t.s.game_tick();
-        t.s.lan_tick();
+        t.s.lan_guests_tick();
         let kept = t.s.waypoints.guest_views.clone();
         assert_eq!(kept.len(), 2, "both guests' views kept at tick {tick}");
         let from_ticks = snapshot(&mut t);

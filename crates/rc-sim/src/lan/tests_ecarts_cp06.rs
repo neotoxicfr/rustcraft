@@ -3,7 +3,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::Reader;
-use rc_proto_v777::entity::Delta;
+use rc_proto_v777::entity::{Delta, Meta};
 
 use super::tests_g3f05::{
     FLOOR, G, T, body, drain, guest_packets, host_sound_ids, id_of, ids, join, open, publish, server_tick,
@@ -83,7 +83,6 @@ fn a_guest_arrives_with_the_packets_of_the_game_in_its_order() {
         "waypoint",
         "screen effects",
         "inventory",
-        "entity data",
     ];
     assert_eq!(arrival(&t, &packets), expected);
 
@@ -161,7 +160,9 @@ fn a_new_player_is_told_its_first_attributes_and_no_absorption() {
     assert_eq!(told, [expected.map(|id| (id, 0)).to_vec()]);
     let data = packets.iter().filter(|p| id_of(p) == i.set_entity_data);
     let of_own = data.filter(|p| rc_proto::varint::read_varint(&mut Reader::new(body(p))).ok() == Some(own));
-    assert_eq!(of_own.count(), 0, "nothing of its own entity changed");
+    let of_own: Vec<_> = of_own.map(|p| body(p)[1..].to_vec()).collect();
+    let health_and_skin = [9, 3, 0x41, 0xa0, 0, 0, 16, 0, 0x7f, 0xff];
+    assert_eq!(of_own, [health_and_skin], "what makes it other than a new entity, then nothing");
 }
 
 /// The attributes the packets tell of entity `of`: their number, the count of their modifiers.
@@ -192,13 +193,18 @@ fn a_guest_is_told_its_attributes_as_they_change() {
     let id = |t: &T, name: &str| t.s.data.registry_id("minecraft:attribute", name).expect("an attribute") as i32;
     let worn = crate::player::Stack { id: "minecraft:diamond_chestplate".into(), count: 1, components: None };
     t.s.as_guest(0, |s| s.slots[6] = Some(worn));
-    server_tick(&mut t);
+    // Changed by its own tick, told by the next tracking pass, one tick in two.
+    for _ in 0..3 {
+        server_tick(&mut t);
+    }
     let (armor, toughness) = (id(&t, "minecraft:armor"), id(&t, "minecraft:armor_toughness"));
     let mut worn = vec![(armor, 1), (toughness, 1)];
     worn.sort_unstable();
     assert_eq!(attributes(&t, &guest_packets(&g), own), [worn.clone()]);
     t.s.as_guest(0, |s| s.slots[6] = None);
-    server_tick(&mut t);
+    for _ in 0..3 {
+        server_tick(&mut t);
+    }
     worn.iter_mut().for_each(|a| a.1 = 0);
     assert_eq!(attributes(&t, &guest_packets(&g), own), [worn]);
 }
@@ -297,7 +303,7 @@ fn told(tracker: &mut PlayerTracker, places: &[PlayerPlace]) -> Vec<String> {
 /// took; at rest, every 60 ticks. Fails on the code before (its whole place every tick, nothing at rest).
 #[test]
 fn a_walk_is_told_one_tick_in_two() {
-    let mut tracker = PlayerTracker::new(&at(0.0));
+    let mut tracker = PlayerTracker::new(&at(0.0), "minecraft:overworld");
     let walk: Vec<_> = (1..=5).map(|i| at(f64::from(i) * 0.125)).collect();
     assert_eq!(
         told(&mut tracker, &walk),
@@ -314,7 +320,7 @@ fn a_walk_is_told_one_tick_in_two() {
 #[test]
 fn the_other_moves_of_a_player() {
     let turned = PlayerPlace { yaw: 90.0, ..at(0.0) };
-    let mut tracker = PlayerTracker::new(&at(0.0));
+    let mut tracker = PlayerTracker::new(&at(0.0), "minecraft:overworld");
     let _ = told(&mut tracker, &[at(0.0); 2]);
     assert_eq!(told(&mut tracker, &[turned; 2]), ["move  Some((90.0, 0.0))", ""]);
     let jump = PlayerPlace { on_ground: false, ..turned };
@@ -399,6 +405,67 @@ fn the_steps_of_the_mobs_say_how_long_they_last() {
     let ticks: Vec<_> = pig.iter().map(|d| if let Delta::Step(ticks, _) = d { *ticks } else { 0 }).collect();
     assert_eq!(ticks[1..], vec![3; ticks.len() - 1], "{pig:?}");
     assert!(of("minecraft:shulker").iter().all(|d| matches!(d, Delta::Linear(_))));
+}
+
+// ---- when it is told ----
+
+/// An open world with a guest in game, ready to play, two blocks from the host, both told of each other.
+fn beside_the_host(tag: &str) -> (T, G) {
+    let mut t = open(tag);
+    publish(&mut t, false);
+    let g = join(&mut t, "Guest", 2);
+    t.s.as_guest(0, |s| (s.loaded, s.teleport) = (true, None));
+    for _ in 0..4 {
+        server_tick(&mut t);
+    }
+    let _ = (guest_packets(&g), drain(&t));
+    (t, g)
+}
+
+fn guest_id(t: &T) -> i32 {
+    t.s.lan.as_ref().and_then(|l| l.guests[0].ctx.as_ref()).expect("the guest").player_id
+}
+
+/// The values of entity `of` the host is told in the next tick, and how many packets of them the guest gets.
+fn data_of_next_tick(t: &mut T, g: &G, of: i32) -> (Vec<(u8, Meta)>, usize) {
+    server_tick(t);
+    let values = drain(t).into_iter().filter_map(|e| match e {
+        Event::Entity(EntityEvent::Data { id, values }) if id == of => Some(values),
+        _ => None,
+    });
+    let entity_data = ids(t).set_entity_data;
+    let of_it = |p: &Vec<u8>| {
+        id_of(p) == entity_data && rc_proto::varint::read_varint(&mut Reader::new(body(p))).ok() == Some(of)
+    };
+    (values.flatten().collect(), guest_packets(g).iter().filter(|p| of_it(p)).count())
+}
+
+/// Shift goes with the tracking of the very tick it is received in, the pose it gives with the next
+/// one's; the player who crouches is told both, like those who see it. Fails on the code before (both
+/// in one packet, at the end of the tick, and nothing to the player itself).
+#[test]
+fn a_crouch_is_told_in_two_ticks_to_everyone() {
+    let (mut t, g) = beside_the_host("cp06-crouch");
+    let id = guest_id(&t);
+    t.s.as_guest(0, |s| s.sneaking = true);
+    assert_eq!(data_of_next_tick(&mut t, &g, id), (vec![(0, Meta::Byte(2))], 1));
+    assert_eq!(data_of_next_tick(&mut t, &g, id), (vec![(6, Meta::Pose(5))], 1));
+    assert_eq!(data_of_next_tick(&mut t, &g, id), (vec![], 0));
+}
+
+/// What a player holds is told by its own tick, not by the tracking of the next one.
+#[test]
+fn a_held_item_is_told_in_the_tick_it_changes() {
+    let (mut t, _g) = beside_the_host("cp06-held");
+    let id = guest_id(&t);
+    let sword = crate::player::Stack { id: "minecraft:iron_sword".into(), count: 1, components: None };
+    t.s.as_guest(0, |s| s.slots[36 + s.held as usize] = Some(sword));
+    let mut told = || {
+        server_tick(&mut t);
+        let mine = |e: &Event| matches!(e, Event::Entity(EntityEvent::Equipment { id: of, .. }) if *of == id);
+        drain(&t).iter().filter(|e| mine(e)).count()
+    };
+    assert_eq!([told(), told()], [1, 0]);
 }
 
 // ---- footsteps ----

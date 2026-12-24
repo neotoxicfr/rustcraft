@@ -65,7 +65,7 @@ fn step(p: &mut Probe, ticks: usize) {
             guest.net.keep_time = Some(never);
         }
         p.s.game_tick();
-        p.s.lan_tick();
+        p.s.lan_guests_tick();
         p.s.tick += 1;
     }
 }

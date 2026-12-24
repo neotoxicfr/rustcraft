@@ -894,13 +894,16 @@ impl Server {
     /// to a world (a custom boss bar): it leaves whatever world the server works in.
     pub(crate) fn send_to_players(&self, e: Event) -> bool {
         // Synced values of the installed player's own entity: remembered as its clients hold
-        // them; its own client receives them at once, the other players at the tracking pass with
-        // the rest of the tick's changes (`lan_broadcast_players`).
+        // them; the host receives its own at once, the other players at the tracking pass with the
+        // rest of the changes, a guest its own included (`lan_broadcast_players`).
         if let Event::Entity(EntityEvent::Data { id, values }) = &e
             && *id == self.player_id
         {
             let world_open = self.lan.is_some();
             self.entity_data.borrow_mut().record(values, world_open);
+            if self.installed_seat().is_some() {
+                return true;
+            }
             return if world_open { self.send_to_current(e) } else { self.peer.send(e) };
         }
         if self.lan.is_some() {
@@ -1715,6 +1718,7 @@ impl Server {
         // The players' velocities their hurts asked for, with the entity tracking: before anything
         // moves this tick, after the players' own tick of the last one.
         self.send_requested_velocities();
+        self.lan_broadcast_players();
         // Entity walk (`walk.rs`): every entity of the world in the order it joined the
         // world's list, every kind together, the player's world part at its rank (mining, demo,
         // menu broadcast, advancements sent); then the player's health, pushes and pickups.
@@ -1842,7 +1846,7 @@ impl Server {
             self.game_tick();
             self.light_async.in_turn = false;
             if self.lan.is_some() {
-                self.lan_tick(); // S9: guests
+                self.lan_guests_tick(); // S9: guests
             }
             // Every move of the tick done (host, guests, entities): locator bar waypoints.
             self.waypoints_tick();

@@ -810,7 +810,10 @@ impl Server {
         if !out.is_empty() {
             out.sort_unstable_by_key(|a| a.id);
             self.note_own_attributes(&out);
-            let _ = self.send(rc_client::Event::Attributes { entity: self.player_id, attributes: out });
+            // A guest is told at the tracking pass too, like the game's players.
+            if self.installed_seat().is_none() {
+                let _ = self.send(rc_client::Event::Attributes { entity: self.player_id, attributes: out });
+            }
         }
     }
 }

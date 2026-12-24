@@ -1122,7 +1122,7 @@ fn a_player_wears_body_armor_and_a_saddle() {
     result(&mut p, "item replace entity @s hotbar.0 from entity Guest armor.body");
     assert_eq!(p.s.slots[36], Some(stack("wolf_armor", 1)));
 
-    p.s.lan_broadcast_players();
+    p.s.lan_guests_tick();
     let guest = p.s.as_player(Some(0), |s| s.player_id);
     let shown = p.take_events().into_iter().find_map(|e| match e {
         Event::Entity(rc_client::EntityEvent::Equipment { id, slots }) if id == guest => Some(slots),

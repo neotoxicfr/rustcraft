@@ -476,7 +476,8 @@ fn a_players_attributes_reach_the_other_players() {
     for _ in 0..3 {
         t.s.lan_tick();
     }
-    assert_eq!(attribute_packets(&t, &g, host, "minecraft:scale"), vec![Some(2.0)], "told at pairing");
+    // Never told to anyone before: by the pairing, then with the changes of the same pass.
+    assert_eq!(attribute_packets(&t, &g, host, "minecraft:scale"), vec![Some(2.0); 2], "told at pairing");
     assert!(run(&mut t, "attribute @s minecraft:scale base set 0.5"));
     t.s.sync_attributes();
     assert!(attribute_packets(&t, &g, host, "minecraft:scale").is_empty(), "nothing before the tracking pass");

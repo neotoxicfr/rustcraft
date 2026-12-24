@@ -230,24 +230,6 @@ pub(crate) fn guest_level(allow_commands: bool, guest_commands: bool) -> u8 {
     if allow_commands && guest_commands { 2 } else { 0 }
 }
 
-/// One change of a player told to each of its observers at the tracking pass.
-#[derive(Clone)]
-enum PlayerChange {
-    Entity(EntityEvent),
-    /// The player's synced attributes changed this tick.
-    Attributes(Vec<rc_proto_v777::play::Attribute>),
-}
-
-impl PlayerChange {
-    /// The event that tells it about the player entity `id`.
-    fn into_event(self, id: i32) -> Event {
-        match self {
-            PlayerChange::Entity(e) => Event::Entity(e),
-            PlayerChange::Attributes(attributes) => Event::Attributes { entity: id, attributes },
-        }
-    }
-}
-
 /// Other player seen from the current player: their seat (`None`: the host), position, the box of
 /// their pose, dead, game mode.
 pub(crate) type OtherPlayer = (Option<usize>, [f64; 3], rc_physics::Aabb, bool, i32);
@@ -1570,14 +1552,20 @@ impl Server {
         }
     }
 
-    /// Guest tick (player-specific parts) then broadcast of the positions and
-    /// equipment of each player to the others.
-    pub(crate) fn lan_tick(&mut self) {
+    /// The guests' own ticks, after the worlds, then what the players show each other at once.
+    pub(crate) fn lan_guests_tick(&mut self) {
         self.lan_keep_alive();
         let n = self.lan.as_ref().map_or(0, |l| l.guests.len());
         for i in 0..n {
             self.as_guest(i, |sv| sv.guest_tick());
         }
+        self.lan_end_of_players_tick();
+    }
+
+    /// The guests' ticks and the tracking the next tick begins with, for the tests which tick no world.
+    #[cfg(test)]
+    pub(crate) fn lan_tick(&mut self) {
+        self.lan_guests_tick();
         self.lan_broadcast_players();
     }
 
@@ -1691,11 +1679,15 @@ impl Server {
     /// distance), in a chunk the observer has received, and visible to them (a spectator
     /// is only seen by spectators; a spectator sees every player who is not looking through
     /// another entity; a player removed from the world, dead for 20 ticks, neither is seen nor
-    /// sees). Pairing: add, data that differ from the defaults, equipment (`pair_player`); then
-    /// the moves since the last send (`PlayerTracker::tick`), the changed data in one packet, and
-    /// equipment, to the observers already paired. A player entity replaced by a respawn is removed
-    /// from its observers and paired again as the new entity; as an observer, it is told every
-    /// player it saw again.
+    /// sees). Pairing: add, data that differ from the defaults, attributes, equipment
+    /// (`pair_player`); then, to every observer, the moves since the last send
+    /// (`PlayerTracker::tick`), the changed data in one packet and the changed attributes, which a
+    /// guest is told of itself too. A player entity replaced by a respawn is removed from its
+    /// observers and paired again as the new entity; as an observer, it is told every player it saw
+    /// again.
+    ///
+    /// Before anything of the world moves, like the game's: the players as their packets have just
+    /// left them and as their own ticks left them the tick before.
     pub(crate) fn lan_broadcast_players(&mut self) {
         // The trackers, and the working buffer of the last pass, emptied, taken out while the players
         // are borrowed: a pass where nothing changes allocates nothing.
@@ -1720,7 +1712,9 @@ impl Server {
             if replaced.contains(&t.id) {
                 trackers.remove(&t.id);
             }
-            trackers.entry(t.id).or_insert_with(|| PlayerTracker::new(&t.place));
+            t.track_in_its_world(&mut trackers);
+            // Set by the player's packets.
+            t.entity_data.borrow_mut().set_shared_flags(entity_data::BY_PACKET, t.shared_flags);
         }
         let mut out: Vec<(Option<usize>, Event)> = Vec::new();
         let blocks = self.shown_blocks(PLAYER_TRACKING);
@@ -1744,60 +1738,104 @@ impl Server {
                 }
             }
         }
-        // Changes since the last tick, to the observers paired before this pass (the new ones
-        // were just told every value).
-        let mut new_equipment: Vec<(i32, Vec<Option<Stack>>)> = Vec::new();
+        // Changes since the last tick. An observer paired just above was given the state last told
+        // to the others: it hears of them too.
         for t in &list {
             let id = t.id;
-            let mut evs = Vec::new();
             // Every value written since the last send, in one packet like the game's tracker, then
             // the attributes changed since.
             let values = t.entity_data.borrow_mut().take_unsent();
             let tracker = trackers.get_mut(&id).expect("made above");
-            if let Some(moves) = tracker.tick(id, &t.place, !values.is_empty()) {
-                // A new observer was given the state last told to the others: its moves too.
-                let mut tell = |e: Option<EntityEvent>| {
-                    let Some(e) = e else { return };
-                    for v in list.iter().filter(|v| pairs.contains(&(v.id, id)) && !l.pairs.contains(&(v.id, id))) {
-                        out.push((v.who, Event::Entity(e.clone())));
-                    }
-                    evs.push(PlayerChange::Entity(e));
-                };
-                moves.steps.into_iter().for_each(&mut tell);
-                tell(moves.head);
-                if !values.is_empty() {
-                    evs.push(PlayerChange::Entity(EntityEvent::Data { id, values }));
-                }
-                let attributes = t.entity_data.borrow_mut().take_unsent_attributes();
-                if !attributes.is_empty() {
-                    evs.push(PlayerChange::Attributes(attributes));
+            let Some(moves) = tracker.tick(id, &t.place, !values.is_empty()) else { continue };
+            // The velocity asked for goes to the player itself elsewhere; its moves never do.
+            let mut tell = |event: &dyn Fn() -> Event, to_itself: bool| {
+                let observers = list.iter().filter(|v| pairs.contains(&(v.id, id)));
+                let itself = (to_itself && t.who.is_some()).then_some(t);
+                out.extend(observers.chain(itself).map(|v| (v.who, event())));
+            };
+            for step in moves.steps.into_iter().flatten() {
+                tell(&|| Event::Entity(step.clone()), false);
+            }
+            if !values.is_empty() {
+                tell(&|| Event::Entity(EntityEvent::Data { id, values: values.clone() }), true);
+            }
+            let attributes = t.entity_data.borrow_mut().take_unsent_attributes();
+            if !attributes.is_empty() {
+                tell(&|| Event::Attributes { entity: id, attributes: attributes.clone() }, true);
+            }
+            if let Some(head) = moves.head {
+                tell(&|| Event::Entity(head.clone()), false);
+            }
+        }
+        drop(list);
+        if let Some(l) = &mut self.lan {
+            l.pairs_next = std::mem::replace(&mut l.pairs, pairs);
+            l.pairs_next.clear();
+            l.trackers = trackers;
+        }
+        for (who, e) in out {
+            self.send_to(who, e);
+        }
+    }
+
+    /// After the players' own ticks, what the game tells at once, outside its tracking: who left a
+    /// world or came into another one, and the worn equipment that changed.
+    fn lan_end_of_players_tick(&mut self) {
+        let Some((mut pairs, mut trackers)) =
+            self.lan.as_mut().map(|l| (std::mem::take(&mut l.pairs), std::mem::take(&mut l.trackers)))
+        else {
+            return;
+        };
+        let Some(l) = &self.lan else { return };
+        let mut list: SmallVec<[Shown<'_>; 1 + GUEST_SEATS]> = SmallVec::new();
+        list.push(self.shown_host());
+        list.extend(
+            l.guests
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| g.joined)
+                .filter_map(|(k, g)| Some(Shown::guest(k, g.ctx.as_deref()?))),
+        );
+        let mut out: Vec<(Option<usize>, Event)> = Vec::new();
+        for v in &list {
+            for t in list.iter().filter(|t| t.id != v.id && !v.shares_world_with(t)) {
+                if pairs.remove(&(v.id, t.id)) {
+                    out.push((v.who, Event::Entity(EntityEvent::Remove(vec![t.id]))));
                 }
             }
+        }
+        let blocks = self.shown_blocks(PLAYER_TRACKING);
+        for t in &list {
+            if trackers.contains_key(&t.id) && t.track_in_its_world(&mut trackers) {
+                for v in list.iter().filter(|v| v.id != t.id && v.sees(t, blocks)) {
+                    pairs.insert((v.id, t.id));
+                    out.push((v.who, Event::Bundle(self.pair_player(t, &trackers[&t.id]))));
+                }
+            }
+        }
+        let mut new_equipment: Vec<(i32, Vec<Option<Stack>>)> = Vec::new();
+        for t in &list {
+            let id = t.id;
+            let mut evs = Vec::new();
             // Only the changed slots are sent; two hands simply exchanged go out as one event 55
             // (the observer swaps them itself), before the other slots.
-            let before = l.equip.get(&id);
-            let equipment_changed = before.is_none_or(|b| !same_equipment(b, &t.equip));
-            if let Some(before) = before.filter(|_| equipment_changed) {
+            let before = l.equip.get(&id).map_or(&[][..], Vec::as_slice);
+            let equipment_changed = !same_equipment(before, &t.equip);
+            if equipment_changed {
                 let was = |i: usize| before.get(i).and_then(Option::as_ref);
                 let mut changed: Vec<usize> = (0..t.equip.len()).filter(|&i| t.equip[i] != was(i)).collect();
                 if changed.starts_with(&[0, 1]) && t.equip[0] == was(1) && t.equip[1] == was(0) {
-                    evs.push(PlayerChange::Entity(EntityEvent::Event { id, event: 55 }));
+                    evs.push(EntityEvent::Event { id, event: 55 });
                     changed.drain(..2);
                 }
                 if !changed.is_empty() {
                     let slots: rc_proto_v777::entity::Equipment =
                         changed.iter().map(|&i| (i as u8, self.net(t.equip[i]))).collect();
-                    evs.push(PlayerChange::Entity(EntityEvent::Equipment { id, slots }));
+                    evs.push(EntityEvent::Equipment { id, slots });
                 }
             }
-            // A replaced observer was just paired afresh: it already holds the current values.
-            let paired_before = |v: &Shown<'_>| {
-                pairs.contains(&(v.id, id)) && l.pairs.contains(&(v.id, id)) && !replaced.contains(&v.id)
-            };
-            if !replaced.contains(&id) {
-                for v in list.iter().filter(|v| paired_before(v)) {
-                    out.extend(evs.iter().map(|change| (v.who, change.clone().into_event(id))));
-                }
+            for v in list.iter().filter(|v| pairs.contains(&(v.id, id))) {
+                out.extend(evs.iter().map(|change| (v.who, Event::Entity(change.clone()))));
             }
             // Kept only when it changed: an unchanged one is not copied again every tick.
             if equipment_changed {
@@ -1806,9 +1844,7 @@ impl Server {
         }
         drop(list);
         if let Some(l) = &mut self.lan {
-            l.pairs_next = std::mem::replace(&mut l.pairs, pairs);
-            l.pairs_next.clear();
-            l.trackers = trackers;
+            (l.pairs, l.trackers) = (pairs, trackers);
             for (id, e) in new_equipment {
                 l.equip.insert(id, e);
             }
@@ -2222,6 +2258,8 @@ struct Shown<'a> {
     /// Looks through their own eyes (no spectator camera on another entity).
     own_camera: bool,
     view: i32,
+    /// Its shared flags ([`entity_data::BY_PACKET`] alone).
+    shared_flags: i8,
     /// Synced values of its entity: what pairing tells, what this tick changed.
     entity_data: &'a RefCell<entity_data::PlayerEntityData>,
     /// Its synced attributes as its own client holds them: what pairing tells.
@@ -2269,6 +2307,7 @@ impl<'a> Shown<'a> {
             removed: c.vit.removed_after_death(),
             own_camera: looks_through_own_eyes(c.prog.cmds.camera),
             view: c.view,
+            shared_flags: entity_data::by_packet(c.sneaking, c.vit.sprinting, c.proj_player.fall_flying),
             entity_data: &c.entity_data,
             attributes: &c.attrs,
             equip: worn_equipment(&c.slots, c.held),
@@ -2277,9 +2316,24 @@ impl<'a> Shown<'a> {
         }
     }
 
+    /// Are both in the same world, neither being dead and removed?
+    fn shares_world_with(&self, t: &Shown<'_>) -> bool {
+        !self.removed && !t.removed && self.world == t.world
+    }
+
+    /// The tracker of this player in the world it is in; whether it had to be made.
+    fn track_in_its_world(&self, trackers: &mut HashMap<i32, PlayerTracker>) -> bool {
+        if trackers.get(&self.id).is_some_and(|t| t.world() == self.world) {
+            return false;
+        }
+        self.entity_data.borrow_mut().start_telling();
+        trackers.insert(self.id, PlayerTracker::new(&self.place, self.world));
+        true
+    }
+
     /// Does this player (observer) see `t`, players being shown `blocks` blocks away?
     fn sees(&self, t: &Shown<'_>, blocks: i32) -> bool {
-        if self.removed || t.removed || self.world != t.world {
+        if !self.shares_world_with(t) {
             return false;
         }
         let shown = if self.spectator { t.own_camera } else { !t.spectator };
@@ -2311,6 +2365,11 @@ impl Server {
             removed: self.life.vit.removed_after_death(),
             own_camera: looks_through_own_eyes(self.prog.cmds.camera),
             view: self.view,
+            shared_flags: entity_data::by_packet(
+                self.sneaking,
+                self.life.vit.sprinting,
+                self.proj_player.fall_flying,
+            ),
             entity_data: &self.entity_data,
             attributes: &self.life.attrs,
             equip: worn_equipment(&self.slots, self.held),
@@ -2442,7 +2501,7 @@ mod own_state_tests {
         assert_eq!(last_guest(&t), (away, Some(stack("minecraft:apple", 7))), "world opened again");
     }
 
-    /// The players' tracking pass allocates nothing in a tick where nobody moved or changed
+    /// Neither half of the players' tracking allocates anything in a tick where nobody moved or changed
     /// anything, the two players paired and holding and wearing items. Before: every pass copied
     /// each player's equipment twice and built its player list and pair set anew.
     #[test]
@@ -2457,11 +2516,13 @@ mod own_state_tests {
         c.sent.insert((0, 0)); // the host's chunk received: each sees the other
         for _ in 0..3 {
             t.s.lan_broadcast_players(); // pairing, first values, working buffers grown
+            t.s.lan_end_of_players_tick();
         }
         assert_eq!(t.s.lan.as_ref().map(|l| l.pairs.len()), Some(2), "the two players paired");
         let _ = drain(&t);
         let before = crate::test_alloc::allocations();
         t.s.lan_broadcast_players();
+        t.s.lan_end_of_players_tick();
         assert_eq!(crate::test_alloc::allocations() - before, 0, "allocations in a still pass");
     }
 }

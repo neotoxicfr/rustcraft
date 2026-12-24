@@ -101,11 +101,13 @@ pub(crate) struct PlayerTracker {
     of: Tracker,
     /// Its yaw at the tick before.
     seen_yaw: i8,
+    /// The world it is tracked in.
+    world: Box<str>,
 }
 
 impl PlayerTracker {
-    /// The tracker of a player who has just come into the world, or come back to life.
-    pub(crate) fn new(p: &PlayerPlace) -> PlayerTracker {
+    /// The tracker of a player who has just come into `world`, or come back to life.
+    pub(crate) fn new(p: &PlayerPlace, world: &str) -> PlayerTracker {
         let of = Tracker {
             base: p.pos,
             last_yaw: pack_degrees(p.yaw),
@@ -114,7 +116,11 @@ impl PlayerTracker {
             was_on_ground: p.on_ground,
             ..Default::default()
         };
-        PlayerTracker { of, seen_yaw: pack_degrees(p.yaw) }
+        PlayerTracker { of, seen_yaw: pack_degrees(p.yaw), world: world.into() }
+    }
+
+    pub(crate) fn world(&self) -> &str {
+        &self.world
     }
 
     /// Where the players who see it were last told it is, and facing where: position, yaw, pitch,
