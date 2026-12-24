@@ -1174,7 +1174,7 @@ impl Server {
             id: self.player_id,
             pos: self.pos,
             eye: self.player_eye_h(),
-            spectator: self.game_mode == 3 || !self.player_ready(),
+            spectator: self.game_mode == 3 || self.player_is_hidden(),
             dead: self.life.vit.dead,
         });
         for c in self.lan_others_here() {
@@ -1182,7 +1182,7 @@ impl Server {
                 id: c.player_id,
                 pos: c.pos,
                 eye: crate::mobs::guest_dims(c).2,
-                spectator: c.game_mode == 3 || !c.world_loaded(self.tick),
+                spectator: c.game_mode == 3,
                 dead: c.vit.dead,
             });
         }
@@ -1556,7 +1556,7 @@ impl Server {
     /// After the walk: pickup by the installed player (its own tick, after the world: the host,
     /// or the first guest of a world ticked away from the host's), then removals. The other LAN
     /// guests pick up in their own tick (`lan::guest_tick`). A player hidden from the world
-    /// (absent, or gone during its tick) is not ready and picks up nothing.
+    /// (absent, or gone during its tick) picks up nothing.
     pub(crate) fn drops_post(&mut self) {
         self.pick_up_touched_drops();
         self.remove_gone_drops();
@@ -1564,9 +1564,9 @@ impl Server {
 
     /// The current player's pickups, like the game's player tick: every item its box inflated by
     /// 1 / 0.5 / 1 touches, then one touched orb drawn at random. Nothing for a dead player, a
-    /// spectator or a player whose client has not loaded the world yet.
+    /// spectator or a player hidden from this world; one whose client still loads it does pick up.
     pub(crate) fn pick_up_touched_drops(&mut self) {
-        if self.life.vit.dead || self.game_mode == 3 || !self.player_ready() {
+        if self.life.vit.dead || self.game_mode == 3 || self.player_is_hidden() {
             return;
         }
         let mut drops = std::mem::take(&mut self.life.drops);

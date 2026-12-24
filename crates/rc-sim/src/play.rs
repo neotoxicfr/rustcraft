@@ -690,6 +690,10 @@ impl Server {
             self.sleeper_moves(pos, rot);
             return;
         }
+        // Not even its look counts while its client loads the world.
+        if !self.player_ready() {
+            return;
+        }
         if let Some((y, p)) = rot
             && y.is_finite()
             && p.is_finite()
@@ -713,7 +717,7 @@ impl Server {
             }
             return;
         };
-        if target.iter().any(|v| !v.is_finite()) || !self.player_ready() {
+        if target.iter().any(|v| !v.is_finite()) {
             return;
         }
         // Pending teleport: only the rotation counts (§ 4.1).

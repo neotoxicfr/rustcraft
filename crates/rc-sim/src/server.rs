@@ -1578,9 +1578,12 @@ impl Server {
                     self.teleport = None;
                     // Counted as a movement to there which does not say it stands on the ground.
                     if !self.player_riding_any() && self.life.vit.sleeping.is_none() {
+                        // What held its body lets it go, and it is known to stand still.
+                        let _ = self.player_told_movement([0.0; 3]);
                         self.on_ground = false;
                         self.proj_player.horizontal_collision = false;
                         self.after_move(pos, false);
+                        self.note_known_movement([0.0; 3]);
                     }
                 }
             }

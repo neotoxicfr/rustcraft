@@ -1468,7 +1468,7 @@ impl Server {
 
     /// The player touches the stuck arrows (the pickup area of the items).
     pub(crate) fn proj_player_touch(&mut self) {
-        if self.life.vit.dead || self.game_mode == 3 || !self.player_ready() {
+        if self.life.vit.dead || self.game_mode == 3 || self.player_is_hidden() {
             return;
         }
         let reach = self.player_pickup_area();
