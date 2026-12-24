@@ -1650,7 +1650,10 @@ impl Server {
         let _ = self.send(Event::Abilities(self.abilities()));
         self.send_level_info();
         self.life_send_inventory();
-        let _ = self.send(Event::HeldSlot(self.held));
+        // Not after the end credits: the client of a new player starts from the first slot.
+        if keep == KEEP_ALL_DATA {
+            let _ = self.send(Event::HeldSlot(self.held));
+        }
         if t.sound {
             let _ = self.send(Event::LevelEvent { kind: 1032, pos: [0, 0, 0], data: 0, global: false });
         }
