@@ -248,8 +248,8 @@ depend on the video settings: a fault that only improved transparency would show
 Without the compiler (or the list of the pipelines, asked to the game once per version), the packs are kept and the
 server told **0**: refusing would shut the player out of a server that requires its pack. `RUSTCRAFT_PACK_SHADERS=0`
 ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use; only the screen
-effects, the full-screen copies, the sky, light and small things of the world, the entities, the items, the interface but for
-its text and the panorama (§ 6.3) are drawn with them yet.
+effects, the full-screen copies, the sky, light and small things of the world, the particles, the rain and the snow, the
+entities, the items, the interface but for its text and the panorama (§ 6.3) are drawn with them yet.
 
 **Warning** (`pack_shaders/warning.rs`; the game has none). Once the resources are applied, the server has its reply and the
 loading screen is gone, a system notification (10 s) says what the shaders of the packs change for the player. Nothing is
@@ -505,6 +505,13 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
   - Leashes: a strip of 100 vertices and a draw per rope. Beams: per image, the cores then the halos. Cracks: a draw per stage, from
     the file of the stage and not from the atlas, at three moments (`interactions.md` § 2.2). Beams, cracks, lightning and
     faces of the debug displays go from the farthest to the nearest; the rays of a dying dragon, the leashes, the portals and the lines keep their order.
+  - Particles: `opaque_particle` with the solids, then `translucent_particle`; in each, a draw per atlas (`blocks`, `items`,
+    `particles`), in the order they were born. The image of a block or of an item is looked for in `items`, then in `blocks`.
+    Four corners per face (`particles.md` § 2.4), a shriek and a vibration being two faces; `UV0` is a place in the atlas, whose
+    level 0 alone is read; colours of 8 bits, rounded down.
+  - Rain and snow: `weather`, from the files `environment/rain` and `environment/snow`, a draw each: per column, left and right at
+    the top, right and left at the bottom; the scrolling is in `UV0`, the opacity in the colour (`weather-border.md` § 1.7).
+    The column where the camera is has four vertices that show nothing in the game, and none here.
 
 ## 7. Known differences in Rustcraft
 

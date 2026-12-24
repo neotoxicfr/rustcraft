@@ -80,6 +80,8 @@ pub(crate) const DRAWN: &[Family] = &[
     Family::Beams,
     Family::Portals,
     Family::Cracks,
+    Family::Particles,
+    Family::Weather,
     Family::Light,
     Family::Interface,
     Family::Items,

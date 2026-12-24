@@ -45,6 +45,7 @@ const DRAWN: &[&str] = &[
     "item",
     "lightmap",
     "panorama",
+    "particle",
     "position_tex",
     "rendertype_beacon_beam",
     "rendertype_crumbling",
