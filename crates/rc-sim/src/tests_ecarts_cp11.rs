@@ -80,6 +80,19 @@ fn an_enlarged_map_is_finished_by_the_click_that_takes_it() {
     }
 }
 
+/// Wear past the durability (a command, a pack, an older version) counts as worn out, no more: two
+/// such swords repaired together give what two broken ones give. Before: less, or nothing.
+#[test]
+fn wear_past_the_durability_is_worn_out() {
+    let (p, _dir) = new_world("cp11-wear");
+    let items = &p.s.life.items;
+    let worn = |by: i32| stack("golden_sword", 1, &[("damage", Nbt::Int(by))]);
+    assert_eq!(items.damage(&worn(40)), 32);
+    assert_eq!(items.damage(&worn(-3)), 0);
+    assert_eq!(items.damage(&worn(20)), 20);
+    assert_eq!(items.damage(&stack("golden_sword", 1, &[])), 0);
+}
+
 /// A treasure map with nothing to show takes no slot: the rest of the chest lies as if it had never
 /// been drawn. Before: it was thrown away once the slots were shared out, and the others lay elsewhere.
 #[test]

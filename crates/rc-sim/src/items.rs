@@ -419,8 +419,10 @@ impl Items {
         self.info(&s.id).map_or(0, |i| i.max_damage as i32)
     }
 
+    /// Wear of the stack, never past its durability.
     pub fn damage(&self, s: &Stack) -> i32 {
-        component(s, "minecraft:damage").and_then(Nbt::as_i64).unwrap_or(0) as i32
+        let worn = component(s, "minecraft:damage").and_then(Nbt::as_i64).unwrap_or(0) as i32;
+        if worn == 0 { 0 } else { worn.clamp(0, self.max_damage(s).max(0)) }
     }
 
     /// Usable: durability, wear tracked, not unbreakable (§ 3.1). Wear tracked = a `damage`
