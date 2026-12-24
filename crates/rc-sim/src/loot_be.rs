@@ -255,7 +255,8 @@ pub fn collect(be: &Nbt) -> Vec<(String, Nbt)> {
             }
         }
         "minecraft:decorated_pot" => {
-            // Always there, even plain: the pot given back says so, which one crafted or created does not.
+            // Always there, even without a face (a command, a structure): the pot given back says so. One
+            // placed by hand has the four bricks of its item, and gives a stack which says nothing.
             put("minecraft:pot_decorations", be.get("sherds").cloned().unwrap_or(Nbt::Compound(Vec::new())));
             if let Some(it) = be.get("item") {
                 let one =

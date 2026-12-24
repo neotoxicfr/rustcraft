@@ -2,6 +2,8 @@
 //! the game code (S2, S4, S6, S7) to these functions, which count like the official game and
 //! trigger the corresponding criteria.
 
+use rc_proto::nbt::Nbt;
+
 use super::pred::{Dmg, Who};
 use crate::commands::ents::E;
 use crate::mobs::mob::{Ent, Mob};
@@ -80,9 +82,23 @@ impl Server {
     /// to the block placement.
     pub(crate) fn placed_components(&mut self, pos: [i32; 3], s: &Stack) {
         let op = self.can_use_game_master_blocks();
-        if let Some(comps) = &s.components
+        // The only default of an item which is not what the block starts with: the four bricks of a pot.
+        const FACES: &str = "minecraft:pot_decorations";
+        let faces = match crate::items::component(s, FACES) {
+            Some(_) => None,
+            None => self.life.items.default_component(s, FACES).map(|v| crate::recipes::json_to_nbt(&v)),
+        };
+        let with_faces = faces.map(|faces| {
+            let mut all = match &s.components {
+                Some(Nbt::Compound(own)) => own.clone(),
+                _ => Vec::new(),
+            };
+            all.push((FACES.to_owned(), faces));
+            Nbt::Compound(all)
+        });
+        if let Some(comps) = with_faces.as_ref().or(s.components.as_ref())
             && let Some(id) =
-                self.block_entity(pos).and_then(|b| b.get("id")).and_then(rc_proto::nbt::Nbt::as_str).map(str::to_owned)
+                self.block_entity(pos).and_then(|b| b.get("id")).and_then(Nbt::as_str).map(str::to_owned)
             && let Some(be) = self.block_entity_mut(pos, &id)
         {
             crate::loot::be::apply(be, comps, op);
