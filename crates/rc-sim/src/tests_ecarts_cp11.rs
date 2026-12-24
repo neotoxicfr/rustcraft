@@ -14,6 +14,7 @@ use crate::mobs::jrand::JRand;
 use crate::mobs::species::Kind;
 use crate::other_dimension_send_tests::{new_world, run};
 use crate::player::Stack;
+use crate::projectiles::{PKind, Proj};
 
 const AT: [i32; 3] = [0, -60, 2];
 
@@ -245,6 +246,36 @@ fn a_sealed_crafter_scatters_nothing() {
     assert_eq!(fallen(&mut p), ["crafter*1"]);
 }
 
+/// A furnace or a brewing stand its chunk has not woken yet (saved so by the generator, at the edge of
+/// what is loaded) throws its contents too once destroyed, and the furnace its experience. Before:
+/// nothing but the block.
+#[test]
+fn a_station_not_woken_yet_scatters_its_contents() {
+    let (mut p, _dir) = new_world("cp11-asleep");
+    let used = "RecipesUsed:{\"minecraft:iron_ingot_from_smelting_iron_ore\":10}";
+    let items = |slot: i32| format!("Items:[{{Slot:{slot}b,id:\"minecraft:diamond\",count:1}}]");
+    for (block, data, xp) in [
+        ("furnace", format!("{},{used}", items(2)), 7),
+        ("blast_furnace", items(2), 0),
+        ("smoker", items(2), 0),
+        ("brewing_stand", items(4), 0),
+    ] {
+        for asleep in [false, true] {
+            run(&mut p, &format!("setblock 0 -60 2 {block}{{{data}}}"));
+            if asleep {
+                p.s.life.furnaces.remove(&AT);
+                p.s.life.brewers.remove(&AT);
+            }
+            run(&mut p, "setblock 0 -60 2 air destroy");
+            let mut given = fallen(&mut p);
+            given.sort();
+            let mut expected = [format!("{block}*1"), "diamond*1".to_owned()];
+            expected.sort();
+            assert_eq!((given, experience(&mut p)), (expected.to_vec(), xp), "{block}, asleep {asleep}");
+        }
+    }
+}
+
 /// The state an item gives its block (honey of a hive) is not kept again in the block's data. Before:
 /// written under `components`, for good.
 #[test]
@@ -331,24 +362,117 @@ fn no_rider_comes_when_mobs_do_not_spawn() {
     assert_eq!(riders(&mut p), 0);
 }
 
-/// A frog summoned with a variant shows it, and what it kills gives its froglight, a frog without a
-/// variant included. Before: all were shown temperate, and one without a variant gave nothing.
+/// Both rules let monsters come: the creaking of a heart, at night, waits for them. Before: the heart
+/// did not read `spawn_mobs`.
+#[test]
+fn no_creaking_comes_when_mobs_do_not_spawn() {
+    let (mut p, _dir) = new_world("cp11-creaking");
+    seeded(&mut p, 1);
+    run(&mut p, "time set midnight");
+    run(&mut p, "gamerule spawn_mobs false");
+    run(&mut p, "fill 4 -60 4 4 -58 4 pale_oak_log[axis=y]");
+    run(&mut p, "setblock 4 -59 4 creaking_heart[axis=y,natural=true]");
+    let comes = |p: &mut Probe| {
+        (0..300).any(|_| {
+            p.s.game_tick();
+            p.s.tick += 1;
+            p.s.mobs.list.iter().any(|m| m.kind == Kind::Creaking)
+        })
+    };
+    assert!(!comes(&mut p), "rule off");
+    run(&mut p, "gamerule spawn_mobs true");
+    assert!(comes(&mut p), "no creaking with the rule on: the test shows nothing");
+}
+
+/// The same for the endermite of a thrown pearl. Before: the pearl did not read `spawn_mobs`.
+#[test]
+fn no_endermite_comes_when_mobs_do_not_spawn() {
+    let (mut p, _dir) = new_world("cp11-pearl");
+    let mut endermites = |rule: bool| {
+        run(&mut p, &format!("gamerule spawn_mobs {rule}"));
+        for seed in 0..100 {
+            let id = p.s.proj_new_id();
+            let mut pearl = Proj::new(PKind::EnderPearl, id, [2.5, -59.9, 2.5], stack("ender_pearl", 1, &[]));
+            pearl.owner = Some(p.s.uuid);
+            pearl.vel = [0.0, -0.5, 0.0];
+            pearl.rng = JRand::new(seed * 7919);
+            p.s.proj_add(pearl);
+            p.s.life.vit.health = 20.0;
+            for _ in 0..3 {
+                p.s.game_tick();
+                p.s.tick += 1;
+            }
+            assert!(p.s.proj.list.is_empty(), "the pearl has landed");
+        }
+        p.s.mobs.list.iter().filter(|m| m.kind == Kind::Endermite).count()
+    };
+    assert_eq!(endermites(false), 0);
+    assert!(endermites(true) > 0, "no endermite with the rule on: the test shows nothing");
+}
+
+/// The ways of writing a variant: its namespace is `minecraft` when none is written, or an empty one.
+const COLD_AND_WARM: [(&str, &str); 7] = [
+    ("variant:\"minecraft:cold\"", "cold"),
+    ("variant:\"minecraft:warm\"", "warm"),
+    ("variant:cold", "cold"),
+    ("variant:\"warm\"", "warm"),
+    ("variant:\":cold\"", "cold"),
+    ("variant:\"other:cold\"", "temperate"),
+    ("", "temperate"),
+];
+
+/// The variants of the last two of `kind` which came, in their order.
+fn last_two(p: &Probe, kind: Kind) -> [i32; 2] {
+    let mut last = p.s.mobs.list.iter().filter(|m| m.kind == kind).map(|m| (m.id, m.variant)).collect::<Vec<_>>();
+    last.sort_unstable();
+    let last = &last[last.len() - 2..];
+    [last[0].1, last[1].1]
+}
+
+/// A frog summoned with a variant, or given one by `/data merge`, shows it, and what it kills gives its
+/// froglight, a frog without a variant included; an unknown variant changes nothing. Before: all were
+/// shown temperate, one without a variant gave nothing, and a name without its namespace was unknown.
 #[test]
 fn a_summoned_frog_has_its_variant() {
     let (mut p, _dir) = new_world("cp11-frog");
     let known = p.s.regs.entries("minecraft:frog_variant").to_vec();
-    let cases = [
-        (",variant:\"minecraft:cold\"", "cold", "verdant"),
-        (",variant:\"minecraft:warm\"", "warm", "pearlescent"),
-        ("", "temperate", "ochre"),
-    ];
-    for (n, (tag, variant, light)) in cases.into_iter().enumerate() {
-        run(&mut p, &format!("summon frog 4.5 -60 2.5 {{Tags:[f{n}],NoAI:1b{tag}}}"));
-        run(&mut p, &format!("summon magma_cube 2.5 -60 2.5 {{Tags:[t{n}],Size:0}}"));
-        let frog = p.s.mobs.list.iter().rfind(|m| m.kind == Kind::Frog).expect("frog");
-        assert_eq!(known[frog.variant as usize].trim_start_matches("minecraft:"), variant);
-        run(&mut p, &format!("damage @e[tag=t{n},limit=1] 1000 mob_attack by @e[tag=f{n},limit=1]"));
-        assert_eq!(fallen(&mut p), [format!("{light}_froglight*1")], "{variant}");
+    for (n, (tag, variant)) in COLD_AND_WARM.into_iter().enumerate() {
+        let light = match variant {
+            "cold" => "verdant",
+            "warm" => "pearlescent",
+            _ => "ochre",
+        };
+        run(&mut p, &format!("summon frog 4.5 -60 2.5 {{Tags:[f{n}],NoAI:1b,{tag}}}"));
+        run(&mut p, &format!("summon frog 4.5 -60 2.5 {{Tags:[g{n}],NoAI:1b}}"));
+        if !tag.is_empty() {
+            run(&mut p, &format!("data merge entity @e[tag=g{n},limit=1] {{{tag}}}"));
+        }
+        let shown = last_two(&p, Kind::Frog);
+        for (way, frog, shown) in [("summon", "f", shown[0]), ("merge", "g", shown[1])] {
+            let tagged = format!("{frog}{n}");
+            run(&mut p, &format!("summon magma_cube 2.5 -60 2.5 {{Tags:[t{tagged}],Size:0}}"));
+            assert_eq!(known[shown as usize], format!("minecraft:{variant}"), "{way} {tag}");
+            run(&mut p, &format!("damage @e[tag=t{tagged},limit=1] 1000 mob_attack by @e[tag={tagged},limit=1]"));
+            assert_eq!(fallen(&mut p), [format!("{light}_froglight*1")], "{way} {tag}");
+        }
+    }
+}
+
+/// The same for a zombie nautilus, which has no cold variant. Before: always temperate when summoned,
+/// and a name without its namespace was unknown.
+#[test]
+fn a_summoned_zombie_nautilus_has_its_variant() {
+    let (mut p, _dir) = new_world("cp11-nautilus");
+    let known = p.s.regs.entries("minecraft:zombie_nautilus_variant").to_vec();
+    for (n, (tag, variant)) in COLD_AND_WARM.into_iter().enumerate() {
+        let variant = if variant == "warm" { "warm" } else { "temperate" };
+        run(&mut p, &format!("summon zombie_nautilus 4.5 -60 2.5 {{NoAI:1b,{tag}}}"));
+        run(&mut p, &format!("summon zombie_nautilus 4.5 -60 2.5 {{Tags:[g{n}],NoAI:1b}}"));
+        if variant == "warm" {
+            run(&mut p, &format!("data merge entity @e[tag=g{n},limit=1] {{{tag}}}"));
+        }
+        let shown = last_two(&p, Kind::ZombieNautilus).map(|v| known[v as usize].trim_start_matches("minecraft:"));
+        assert_eq!(shown, [variant; 2], "{tag}");
     }
 }
 
