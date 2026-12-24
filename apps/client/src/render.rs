@@ -1027,6 +1027,9 @@ impl Renderer {
     /// (1 = none); the three camera bindings are redone if the key changes.
     pub fn set_atlas_sampler(&mut self, mips: u32, aniso: u16) {
         let aniso = aniso.clamp(1, 16);
+        if let Some(terrain) = self.pack_shaders.as_mut().and_then(|packs| packs.terrain.as_mut()) {
+            terrain.anisotropy = aniso.ilog2() as u8;
+        }
         if self.terrain_res.key == (mips, aniso) {
             return;
         }

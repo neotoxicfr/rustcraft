@@ -690,6 +690,18 @@ fn faces_follow_the_eyes(stage: &mut Stage, api: &str) {
     assert!(orders[0].iter().all(|(key, order)| orders[1][key] != *order), "{api}: nothing moved");
 }
 
+/// The filtering of the terrain changes on the very next frame, while the player is still choosing.
+fn the_filtering_follows_the_player(stage: &mut Stage, api: &str) {
+    stage.show(&DAY, &|_| false);
+    let images = [1, 8, 1].map(|anisotropy| {
+        stage.r.set_atlas_sampler(4, anisotropy);
+        stage.frame(&DAY.env(&|_| false))
+    });
+    let changed = [&images[1], &images[2]].map(|image| unlike(&images[0], image, 8));
+    eprintln!("{api}: {changed:?} pixels changed by the filtering, then without it again");
+    assert!(changed[0] > 100 && changed[1] == 0, "{api}: {changed:?}");
+}
+
 /// Pixels whose colours differ by more than `step`.
 fn unlike(a: &[u8], b: &[u8], step: u8) -> usize {
     unlike_pixels(a, b, step).filter(|unlike| *unlike).count()
@@ -811,5 +823,6 @@ fn compare(event_loop: &mut EventLoop<()>, windows: &mut HiddenWindows, folder: 
         stage.r.set_lightmap(light, &rc_env::lightmap(&light));
         glass_goes_over_its_cracks(&mut stage, &format!("{api}, pack"));
         faces_follow_the_eyes(&mut stage, api);
+        the_filtering_follows_the_player(&mut stage, api);
     }
 }

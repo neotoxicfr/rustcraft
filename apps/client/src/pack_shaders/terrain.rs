@@ -382,6 +382,9 @@ impl Sending {
 pub(crate) struct Terrain {
     device: wgpu::Device,
     pub expander: Arc<Expander>,
+    /// Exponent of the anisotropic filtering; 0: none. It follows the choice of the player at once, when the atlas waits
+    /// for the end of the choices.
+    pub anisotropy: u8,
     pages: [Pages; 2],
     /// Faces that these indices go for, those of the opaque layers.
     in_order: (u32, wgpu::Buffer),
@@ -414,6 +417,7 @@ impl Terrain {
         Terrain {
             device: device.clone(),
             expander: Arc::new(expander),
+            anisotropy: 0,
             pages: [Pages::new(false), Pages::new(true)],
             in_order: quad_indices(device, 1 << 12),
             sections: Vec::new(),
@@ -628,19 +632,17 @@ impl PackShaders {
     pub fn load_terrain(&mut self, device: &wgpu::Device, tables: &Arc<Tables>) {
         let atlases = self.atlases.as_ref().filter(|_| self.families.contains_key(&Family::Terrain));
         let expander = atlases.and_then(|atlases| Expander::new(tables, atlases));
-        self.terrain = expander.map(|expander| Terrain::new(device, expander));
+        let anisotropy = atlases.map_or(0, Atlases::anisotropy);
+        self.terrain = expander.map(|expander| Terrain { anisotropy, ..Terrain::new(device, expander) });
     }
 
     /// What the programs of the terrain read in this frame, under the projection in use. `levels`: image of the light
     /// levels, the same one from one frame to the next.
     pub fn record_terrain(&mut self, view: &View<'_>, levels: &wgpu::Texture) {
-        if self.terrain.is_none() {
-            return;
-        }
+        let Some(anisotropy) = self.terrain.as_ref().map(|terrain| terrain.anisotropy) else { return };
         let levels = self.levels(levels);
         let Some(pencils) = self.pencils(Family::Terrain) else { return };
         let Some((atlas, image)) = pencils.atlases.and_then(|atlases| atlases.get(BLOCKS)) else { return };
-        let anisotropy = pencils.atlases.map_or(0, Atlases::anisotropy);
         let atlas = [atlas.width as i32, atlas.height as i32];
         let Pencils { pipelines, draws, .. } = pencils;
         draws.set(Block::Fog(Some(view.fog)));
