@@ -169,6 +169,14 @@ impl Server {
         (by.is_none() && told).then(|| self.loose_display(thing))
     }
 
+    /// Direction the projectile `id` pushes what it hurts (the game's `xd`, `zd`): against its
+    /// velocity; `None` for a potion and a rocket, which push away from where they are.
+    pub(crate) fn projectile_push(&self, id: i32) -> Option<(f64, f64)> {
+        let p = self.proj.list.iter().find(|p| p.id == id && !p.removed)?;
+        let away = matches!(p.kind, PKind::SplashPotion | PKind::LingeringPotion | PKind::Firework | PKind::EyeOfEnder);
+        (!away).then_some((-p.vel[0], -p.vel[2]))
+    }
+
     /// Damage of the projectile `p` on a living entity; `kb` = knockback direction (the game's `xd`, `zd`).
     pub(crate) fn proj_damage(
         &mut self,

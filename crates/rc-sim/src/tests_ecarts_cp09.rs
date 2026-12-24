@@ -931,7 +931,7 @@ fn a_thing_that_is_its_own_author_dooms_to_fall() {
         assert_eq!(said, format!("death.fell.assist(S3;{name})"), "{what}");
     }
     let by_command = hurt_then_falls(&mut p, |p| {
-        let _ = run(p, "summon snowball 12.5 -60 2.5 {NoGravity:1b}");
+        let _ = run(p, "summon snowball 12.5 -60 2.5 {NoGravity:1b,Motion:[0.1,0.0,0.0]}");
         command(p, "damage @p 2 minecraft:thrown by @e[type=snowball,limit=1]");
     });
     assert_eq!(by_command, "death.fell.assist(S3;entity.minecraft.snowball)", "its own author, whatever it is");
@@ -1070,4 +1070,26 @@ fn a_player_whose_horse_dives_stays_on_the_seat_until_its_client_accepts() {
     assert_eq!(p.s.pos, seat);
     accept(&mut p);
     assert_eq!(p.s.pos, down);
+}
+
+/// `damage ... by <projectile>` pushes along the flight of the projectile, not away from it; a
+/// potion pushes away from where it is. Before: always away.
+#[test]
+fn a_command_s_projectile_pushes_along_its_flight() {
+    let (mut p, _dir) = new_world("cp09-command-push");
+    let _ = run(&mut p, "summon pig 0.5 -60 8.5 {NoAI:1b}");
+    let mut push = |what: &str| {
+        let _ = run(&mut p, &format!("summon {what} 12.5 -60 0.5 {{NoGravity:1b,Motion:[0.0,0.0,0.1]}}"));
+        (p.s.life.vit.health, p.s.life.vit.cooldown, p.s.mobs.player_vel) = (20.0, 0, [0.0; 3]);
+        for m in p.s.mobs.list.iter_mut() {
+            (m.vel, m.damage_cooldown) = ([0.0; 3], 0);
+        }
+        let by = format!("1 minecraft:thrown by @e[type={what},limit=1]");
+        command(&mut p, &format!("damage @p {by}"));
+        command(&mut p, &format!("damage @e[type=pig,limit=1] {by}"));
+        let pig = p.s.mobs.list.iter().next().expect("a pig").vel;
+        [p.s.mobs.player_vel, pig].map(|v| [v[0], v[2]].map(|c| (c * 10.0).round() as i32))
+    };
+    assert_eq!(push("snowball"), [[0, 4], [0, 4]], "along its flight");
+    assert_eq!(push("splash_potion"), [[-4, 0], [-3, 2]], "away from it");
 }

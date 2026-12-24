@@ -640,6 +640,8 @@ impl Server {
         }
         // Position of the source: given, otherwise that of the direct entity.
         let src = at.or_else(|| direct.map(|d| self.e_pos(d)));
+        // A projectile pushes along its flight, wherever it is (but a potion and a rocket).
+        let flight = direct.and_then(|d| if let E::Other(i) = d { self.projectile_push(i) } else { None });
         let by = match causing {
             Some(E::Player) => Some(Ent::Player),
             Some(E::Mob(i)) => Some(Ent::Mob(i)),
@@ -658,7 +660,7 @@ impl Server {
                 self.on_player(e, |sv| sv.damage_with_source(E::Player, ty, amount, direct, causing, at)).unwrap_or(false)
             }
             E::Player => {
-                let dir = src.map_or((0.0, 0.0), |p| (p[0] - self.pos[0], p[2] - self.pos[2]));
+                let dir = crate::mobs::combat::hurt_knockback_dir(flight, src, self.pos);
                 // The attacking mob lives in the command's world: taken out of its list there.
                 if let Some(Ent::Mob(i)) = by
                     && let Some((k, m)) = take(self, i)
@@ -676,7 +678,7 @@ impl Server {
             E::Mob(i) => {
                 let Some((k, mut m)) = take(self, i) else { return false };
                 self.mobs.rec.direct_source = by.map(|_| direct == causing);
-                let r = self.with_thing_named(thing, |s| s.mob_hurt(&mut m, ty, amount, by, src));
+                let r = self.with_thing_named(thing, |s| s.mob_hurt_dir(&mut m, ty, amount, by, src, flight));
                 self.mobs.rec.direct_source = None;
                 self.mobs.list.put(k, m);
                 r

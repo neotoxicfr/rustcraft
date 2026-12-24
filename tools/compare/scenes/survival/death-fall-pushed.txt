@@ -109,7 +109,7 @@ client respawn
 tick 3
 seed 23
 tp AgentS6 8.3 -60 8.5
-summon minecraft:snowball 5.5 -56 5.5 {NoGravity:1b}
+summon minecraft:snowball 5.5 -56 5.5 {NoGravity:1b,Motion:[0.0,0.0,0.1]}
 damage AgentS6 2 minecraft:thrown by @e[type=snowball,limit=1]
 tick 2
 kill @e[type=!minecraft:player]
