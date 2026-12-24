@@ -12,9 +12,9 @@ use crate::small_layers::READ_BACK;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
-    pos: [f32; 3],
-    color: u32,
-    light: u32,
+    pub(crate) pos: [f32; 3],
+    pub(crate) color: u32,
+    pub(crate) light: u32,
 }
 
 /// A rope: start, end (world), sag.
@@ -200,6 +200,8 @@ fn rope_ends(held: &Entity, holder: &Entity, holder_id: i32, ctx: &Ctx<'_>) -> (
 
 /// Step of a rope.
 const STEPS: usize = 24;
+/// Vertices of a rope: six between two pairs of the strip, which goes there and back.
+pub(crate) const ROPE_VERTICES: usize = (2 * (STEPS + 1) - 1) * 6;
 
 /// Vertices of a rope (triangles), lights (block, sky) at both ends.
 pub fn geometry(rope: &Rope, light: [(u8, u8); 2], origin: [i32; 2], out: &mut Vec<Vertex>) {
@@ -232,22 +234,27 @@ pub fn geometry(rope: &Rope, light: [(u8, u8); 2], origin: [i32; 2], out: &mut V
         c(0.5) | c(0.4) << 8 | c(0.3) << 16 | 0xff << 24
     };
     let v = |p: [f64; 3], light: u32, color: u32| Vertex { pos: [p[0] as f32, p[1] as f32, p[2] as f32], color, light };
-    // Ribbon A: (x − ox, y + 0.05, z + oz), (x + ox, y, z − oz), dark at even steps;
-    // ribbon B: (x − ox, y, z + oz), (x + ox, y + 0.05, z − oz), dark at odd steps.
-    for ribbon in 0..2 {
-        let pair = |k: usize| {
-            let (c, l) = step(k);
-            let col = color(k.is_multiple_of(2) == (ribbon == 0));
-            let (ya, yb) = if ribbon == 0 { (0.05, 0.0) } else { (0.0, 0.05) };
-            (v([c[0] - ox, c[1] + ya, c[2] + oz], l, col), v([c[0] + ox, c[1] + yb, c[2] - oz], l, col))
-        };
-        let mut prev = pair(0);
-        for k in 1..=STEPS {
-            let cur = pair(k);
-            out.extend_from_slice(&[prev.0, prev.1, cur.0, prev.1, cur.1, cur.0]);
-            prev = cur;
-        }
+    // Ribbon A, there: (x − ox, y + 0.05, z + oz), (x + ox, y, z − oz), dark at even steps;
+    // ribbon B, back: (x − ox, y, z + oz), (x + ox, y + 0.05, z − oz), dark at odd steps.
+    let pair = |back: bool, k: usize| {
+        let (c, l) = step(k);
+        let col = color(k.is_multiple_of(2) != back);
+        let (ya, yb) = if back { (0.0, 0.05) } else { (0.05, 0.0) };
+        (v([c[0] - ox, c[1] + ya, c[2] + oz], l, col), v([c[0] + ox, c[1] + yb, c[2] - oz], l, col))
+    };
+    // The way of the strip counts: a triangle has the colour of its first vertex.
+    let mut prev = pair(false, 0);
+    for (back, k) in (1..=STEPS).map(|k| (false, k)).chain((0..=STEPS).rev().map(|k| (true, k))) {
+        let cur = pair(back, k);
+        out.extend_from_slice(&[prev.0, prev.1, cur.0, prev.1, cur.1, cur.0]);
+        prev = cur;
     }
+}
+
+/// The vertices of a rope (its triangles, [`ROPE_VERTICES`]) as the strip they come from.
+pub(crate) fn strip(rope: &[Vertex]) -> impl Iterator<Item = &Vertex> {
+    let pairs = rope.as_chunks::<6>().0;
+    pairs.iter().flat_map(|[a, b, ..]| [a, b]).chain(pairs.last().into_iter().flat_map(|[_, _, a, _, b, _]| [a, b]))
 }
 
 /// Draw pass of the frame's ropes.
@@ -332,7 +339,7 @@ mod tests {
         let rope = Rope { start: [0.0, 2.0, 0.0], end: [4.0, 0.0, 0.0], sag: true };
         let mut v = Vec::new();
         geometry(&rope, [(15, 15), (0, 15)], [0, 0], &mut v);
-        assert_eq!(v.len(), 2 * STEPS * 6);
+        assert_eq!(v.len(), ROPE_VERTICES);
         // Lower arrival: y = dy − dy·(1 − p)²; halfway −2 + 2·0.25 = −1.5 → 0.5 absolute.
         let mid = v.iter().filter(|x| (x.pos[0] - 2.0).abs() < 1e-4).map(|x| x.pos[1]).fold(f32::MAX, f32::min);
         assert!((mid - 0.5).abs() < 1e-4, "{mid}");
@@ -349,7 +356,7 @@ mod tests {
         geometry(&Rope { start: [3.5, 70.0, -2.5], end: [3.5, 64.0, -2.5], sag: true }, [(15, 15); 2], [0, 0], &mut v);
         assert!(v.is_empty());
         geometry(&Rope { start: [3.5, 70.0, -2.5], end: [3.5, 64.0, -2.49], sag: true }, [(15, 15); 2], [0, 0], &mut v);
-        assert_eq!(v.len(), 2 * STEPS * 6);
+        assert_eq!(v.len(), ROPE_VERTICES);
     }
 
     /// Local player in subjective view: rope held in front of the eyes, on the main arm's side,

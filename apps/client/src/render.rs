@@ -1097,19 +1097,8 @@ impl Renderer {
     /// Textures of the beams and End portals: whole images, however tall (the game draws them as
     /// plain textures, never cut into frames).
     pub fn load_block_fx(&mut self, assets: &rc_assets::Assets) {
-        let load = |p: &str| {
-            assets
-                .read(&format!("assets/minecraft/textures/{p}.png"))
-                .and_then(|b| rc_assets::texture::Image::decode_png(&b))
-                .unwrap_or_else(|| rc_assets::texture::Image { width: 1, height: 1, rgba: vec![255; 4] })
-        };
-        let imgs = [
-            load("entity/beacon/beacon_beam"),
-            load("entity/end_portal/end_gateway_beam"),
-            load("entity/end_portal/end_sky"),
-            load("entity/end_portal/end_portal"),
-        ];
-        self.block_fx.set_textures(&self.device, &self.queue, [&imgs[0], &imgs[1], &imgs[2], &imgs[3]]);
+        let images = crate::block_fx::images(assets);
+        self.block_fx.set_textures(&self.device, &self.queue, images.each_ref());
     }
 
     /// Check (`RUSTCRAFT_MESHCHECK`): fingerprint of each column uploaded, and the last
@@ -1212,19 +1201,6 @@ impl Renderer {
 
     /// Average GPU time of a frame since the last call (ms), if measured.
     /// Average CPU duration per frame since the last call (ms).
-    /// Replaces the lightmap (16 × 16 RGBA8, row = sky level).
-    pub fn set_lightmap(&self, rgba: &[u8]) {
-        self.queue.write_texture(
-            self.lightmap.as_image_copy(),
-            rgba,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(64), rows_per_image: Some(16) },
-            wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 },
-        );
-        if let Some(colors) = &self.lightmap_colors {
-            self.queue.write_buffer(colors, 0, rgba);
-        }
-    }
-
     /// Longest side of an image on this card.
     pub fn largest_image(&self) -> u32 {
         self.device.limits().max_texture_dimension_2d

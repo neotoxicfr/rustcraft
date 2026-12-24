@@ -128,7 +128,7 @@ fn of_model(layer: &str, equipment: bool, pass: usize, light: u32, image: &str) 
         1 if worn => near(Material::Cracks),
         1 if light & LIGHT_EMISSIVE != 0 => plain(Material::Emissive),
         1 if light & LIGHT_SCROLL != 0 => plain(Material::Wind),
-        1 if is_pattern(image) => plain(Material::Pattern),
+        1 | PASS_TRANSLUCENT_SOLID if is_pattern(image) => plain(Material::Pattern),
         1 => plain(Material::Translucent),
         2 => plain(Material::Eyes),
         3 => plain(Material::WaterMask),
@@ -462,22 +462,25 @@ impl EntityRenderer {
         self.for_packs = Some(kept);
     }
 
-    /// Draws a part of the frame with the shaders of the packs, around what they leave us, like in the game: what does
-    /// not blend, what blends, then the translucent items. `camera`: group 0 for our own.
+    /// Draws a part of the frame, or a half of it, with the shaders of the packs, around what they leave us, like in the
+    /// game: what does not blend, what blends, then the translucent items. `camera`: group 0 for our own.
     pub(crate) fn draw_with_packs(
         &self,
         packs: &PackShaders,
-        part: usize,
+        (part, asked): (usize, Half),
         camera: &wgpu::BindGroup,
         pass: &mut wgpu::RenderPass<'_>,
     ) {
         let replay = |stage, pass: &mut _| packs.draws.replay(Family::Entities, layer(part, stage), pass);
         for (stage, half) in [(Stage::Solid, Half::Solid), (Stage::Translucent, Half::Blended)] {
+            if asked != Half::Both && asked != half {
+                continue;
+            }
             replay(stage, pass);
             pass.set_bind_group(0, camera, &[]);
             self.draw_batches(pass, part, half);
         }
-        if part == WORLD {
+        if part == WORLD && asked != Half::Solid {
             replay(Stage::Last, pass);
         }
     }

@@ -297,8 +297,10 @@ fn assert_near(what: &str, found: &[u8], expected: &[u8], limit: u8, counts: imp
 fn the_programs_of_the_game_draw_the_same_interface() {
     let Some(install) = installed() else { return };
     let shaders = accepted_pack(&install, &witness_pack(&install, "interface"));
+    // The sky of the End is not compared to the pixel: `the_sky_of_the_end_goes_to_the_portals`.
+    let drawn: Vec<Family> = DRAWN.iter().copied().filter(|family| *family != Family::Portals).collect();
     for card in cards() {
-        let mut theirs = Screen::new(&card, game(&install), &shaders, DRAWN);
+        let mut theirs = Screen::new(&card, game(&install), &shaders, &drawn);
         let mut ours = our_gui(&theirs.env);
         for (scale, frame) in (1..=6).flat_map(|scale| [(scale, 0), (scale, 1)]) {
             let tiles = scene(&mut ours, &card.2, scale, frame);
@@ -976,7 +978,7 @@ fn the_portals_of_the_world_are_not_upside_down() {
         fx.upload(&queue, &mut up, &FxFrame { portals, ..Default::default() });
         let found = picture(&device, &queue, &mut up, |pass| {
             pass.set_bind_group(0, &camera, &[]);
-            fx.draw(pass);
+            fx.draw_portals(pass);
         });
         let (top, bottom) = (texel(&found, W / 2, H / 4), texel(&found, W / 2, H * 3 / 4));
         assert_eq!(top, [0, 0, 0, 255], "{backend:?}");

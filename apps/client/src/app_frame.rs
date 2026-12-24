@@ -683,8 +683,8 @@ impl App {
         }
         let pt = partial;
         self.env.darkness = self.video.darkness.light(pt, self.options.f("darknessEffectScale") as f32);
-        if let Some(lm) = self.env.lightmap(pt) {
-            r.set_lightmap(lm);
+        if let Some((input, lm)) = self.env.lightmap(pt) {
+            r.set_lightmap(input, lm);
             // F3+4 (`debug_charts.rs`): copy into the buffer of the previous tick.
             let log = self.debug.logs.lightmap.get_or_insert_default();
             log.clear();

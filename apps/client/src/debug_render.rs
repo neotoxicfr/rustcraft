@@ -18,6 +18,8 @@ use rc_physics::Aabb;
 
 use crate::entities::{Entity, Kind, dragon_parts};
 use crate::nametag::Glyph;
+use crate::pack_shaders::draws::Layer as Place;
+use crate::pack_shaders::pipelines::Family;
 use crate::render::FrameVisibility;
 use crate::render::upload::Uploader;
 use crate::render::upload::per_frame::FrameBuffer;
@@ -34,15 +36,16 @@ pub struct Segment {
     pub b: [f32; 3],
     /// RGBA colour (bytes, gamma space).
     pub color: [u8; 4],
+    /// In pixels. Below zero, the width of a line that the game gives with a true direction (`segment_vertex`).
     pub width: f32,
 }
 
 /// Filled face (four corners in outline order).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Face {
-    p: [[f32; 3]; 4],
-    color: [u8; 4],
+pub(crate) struct Face {
+    pub p: [[f32; 3]; 4],
+    pub color: [u8; 4],
 }
 
 /// Floating text glyph: anchor, block per font pixel.
@@ -63,12 +66,41 @@ pub enum Layer {
 }
 
 /// Segment lists: opaque depth, translucent depth, opaque front, translucent
-/// front, crosshair.
+/// front, crosshair, then fishing lines and opaque points, both of the depth.
 const OPAQUE: usize = 0;
 const TRANSLUCENT: usize = 1;
 const FRONT_OPAQUE: usize = 2;
 const FRONT_TRANSLUCENT: usize = 3;
 const CROSSHAIR: usize = 4;
+const STRINGS: usize = 5;
+const POINTS: usize = 6;
+const LISTS: usize = 7;
+
+/// Nothing is drawn nearer to the eye (also in tech_cells.wgsl).
+const NEAR: f32 = 0.05;
+
+/// Cells beyond which their cubes stay ours when the shaders of packs draw the lines: they take 1.3 kB each there, an
+/// area holds up to 48³ of them, and there may be several areas.
+const MOST_CELLS_FOR_PACKS: usize = 1 << 15;
+
+/// What a frame draws, for whoever draws it another way. Everything is relative to the camera's integer origin but the
+/// crosshair, in the frame of the view.
+pub(crate) struct Traces<'a> {
+    pub opaque: &'a [Segment],
+    pub translucent: &'a [Segment],
+    /// Always in front: opaque, then translucent.
+    pub front: [&'a [Segment]; 2],
+    /// Its black border, then its colours, one per axis of the world.
+    pub crosshair: &'a [Segment],
+    pub strings: &'a [Segment],
+    /// Segments of no length.
+    pub points: &'a [Segment],
+    /// From the farthest to the nearest.
+    pub faces: &'a [Face],
+}
+
+/// Has the shaders of packs draw a part of a family in the pass; `false`, and nothing done, if it is ours to draw.
+pub(crate) type ByPacks<'a> = &'a dyn Fn(Family, Place, &mut wgpu::RenderPass<'_>) -> bool;
 
 /// Floating text: default scale (block per font pixel = scale / 16).
 const TEXT_SCALE: f32 = 0.32;
@@ -106,12 +138,12 @@ pub struct DebugLines {
     text_sampler: wgpu::Sampler,
     text_axes: FrameBuffer,
     text_bind: Option<(wgpu::BindGroup, u32)>,
-    /// The five segment lists, one after the other (`ranges`).
+    /// The segment lists, one after the other (`ranges`).
     segment_buffer: FrameBuffer,
     face_buffer: FrameBuffer,
     /// Depth-tested glyphs, then the "always in front" ones.
     text_buffer: FrameBuffer,
-    lists: [Vec<Segment>; 5],
+    lists: [Vec<Segment>; LISTS],
     faces: Vec<Face>,
     texts: Vec<TextInst>,
     /// An opaque face or text exists (draw order, see `draw`).
@@ -124,7 +156,7 @@ pub struct DebugLines {
     /// Axes of the text panel (right, up).
     right_up: [[f32; 4]; 2],
     /// Instance ranges sent, per list; number of faces and glyphs sent.
-    ranges: [std::ops::Range<u32>; 5],
+    ranges: [std::ops::Range<u32>; LISTS],
     face_count: u32,
     text_count: u32,
     cache: Caches,
@@ -444,7 +476,9 @@ impl DebugLines {
 
     /// Improved transparency: opaque segments of the "depth" layer, with the solids.
     pub fn draw_solid(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_segments(pass, OPAQUE, 0);
+        for list in [OPAQUE, STRINGS, POINTS] {
+            self.draw_segments(pass, list, 0);
+        }
         self.show_air.draw(pass, &self.bind);
     }
 
@@ -505,14 +539,26 @@ impl DebugLines {
     /// Segment from `a` to `b` (frame relative to the camera's integer origin), filed according to its
     /// opacity.
     pub fn line(&mut self, layer: Layer, a: [f32; 3], b: [f32; 3], color: u32, width: f32) {
-        // Clipping at the plane in front of the camera (0.1 block): an end behind the eye would corrupt the
-        // projection of the quad.
-        let (mut a, mut b) = (a, b);
+        if let Some((a, b)) = self.in_view(a, b) {
+            self.push(layer, Segment { a, b, color: rgba(color), width });
+        }
+    }
+
+    /// Piece of a fishing line, from the hook to the hand: black, with the solids.
+    pub(crate) fn string(&mut self, a: [f32; 3], b: [f32; 3], width: f32) {
+        if let Some((a, b)) = self.in_view(a, b) {
+            self.lists[STRINGS].push(Segment { a, b, color: [0, 0, 0, 255], width: -width });
+        }
+    }
+
+    /// What is left of a segment in front of the camera, if anything.
+    fn in_view(&self, mut a: [f32; 3], mut b: [f32; 3]) -> Option<([f32; 3], [f32; 3])> {
+        // Clipping at the near plane: an end behind the eye would corrupt the projection of the quad.
         if let Some((eye, f)) = self.clip {
-            let d = |p: [f32; 3]| (p[0] - eye[0]) * f[0] + (p[1] - eye[1]) * f[1] + (p[2] - eye[2]) * f[2] - 0.1;
+            let d = |p: [f32; 3]| (p[0] - eye[0]) * f[0] + (p[1] - eye[1]) * f[1] + (p[2] - eye[2]) * f[2] - NEAR;
             let (da, db) = (d(a), d(b));
             if da < 0.0 && db < 0.0 {
-                return;
+                return None;
             }
             let cut = |p: [f32; 3], q: [f32; 3], dp: f32, dq: f32| {
                 let t = dp / (dp - dq);
@@ -524,10 +570,7 @@ impl DebugLines {
                 b = cut(b, a, db, da);
             }
         }
-        if a == b {
-            return;
-        }
-        self.push(layer, Segment { a, b, color: rgba(color), width });
+        (a != b).then_some((a, b))
     }
 
     fn push(&mut self, layer: Layer, s: Segment) {
@@ -545,24 +588,22 @@ impl DebugLines {
     /// Point: square of `size` pixels on screen.
     pub fn point(&mut self, layer: Layer, p: [f32; 3], color: u32, size: f32) {
         if let Some((eye, f)) = self.clip
-            && (p[0] - eye[0]) * f[0] + (p[1] - eye[1]) * f[1] + (p[2] - eye[2]) * f[2] < 0.05
+            && (p[0] - eye[0]) * f[0] + (p[1] - eye[1]) * f[1] + (p[2] - eye[2]) * f[2] < NEAR
         {
             return;
         }
-        self.push(layer, Segment { a: p, b: p, color: rgba(color), width: size });
+        let point = Segment { a: p, b: p, color: rgba(color), width: size };
+        if layer == Layer::Depth && point.color[3] == 255 {
+            self.lists[POINTS].push(point);
+        } else {
+            self.push(layer, point);
+        }
     }
 
     /// Outline of a box (12 edges).
     pub fn cuboid(&mut self, layer: Layer, min: [f32; 3], max: [f32; 3], color: u32, width: f32) {
-        let p = |i: u8| {
-            [
-                if i & 1 != 0 { max[0] } else { min[0] },
-                if i & 2 != 0 { max[1] } else { min[1] },
-                if i & 4 != 0 { max[2] } else { min[2] },
-            ]
-        };
-        for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
-            self.line(layer, p(a), p(b), color, width);
+        for [a, b] in box_edges(min, max) {
+            self.line(layer, a, b, color, width);
         }
     }
 
@@ -655,7 +696,7 @@ impl DebugLines {
         self.upload_faces(queue, up);
     }
 
-    /// The five segment lists, one after the other in their buffer.
+    /// The segment lists, one after the other in their buffer.
     fn upload_segments(&mut self, queue: &wgpu::Queue, up: &mut Uploader) {
         let mut next = 0u32;
         for (range, list) in self.ranges.iter_mut().zip(&self.lists) {
@@ -767,7 +808,8 @@ impl DebugLines {
         pass.draw(0..6, 0..self.text_count);
     }
 
-    fn draw_front_texts(&self, pass: &mut wgpu::RenderPass<'_>, writes_depth: bool) {
+    /// Texts of [`Layer::Front`], over its segments; `writes_depth`: see [`Self::draw_front_lines`].
+    pub fn draw_front_texts(&self, pass: &mut wgpu::RenderPass<'_>, writes_depth: bool) {
         let (Some(buf), Some((bind, _))) = (self.text_buffer.buffer(), &self.text_bind) else { return };
         if self.front_text_count == 0 {
             return;
@@ -778,30 +820,79 @@ impl DebugLines {
         pass.draw(0..6, self.text_count..self.text_count + self.front_text_count);
     }
 
-    /// Drawing of a list; group 0 (world camera) must be bound. `Depth` follows the game's
-    /// order: each kind of overlay is drawn at its first appearance in the sequence "opaque
-    /// group (faces, lines, texts), translucent group (faces, lines, texts)", the kinds
-    /// already seen being grouped with their first appearance.
+    /// What the frame draws, for whoever draws it another way.
+    pub(crate) fn traces(&self) -> Traces<'_> {
+        let list = |list: usize| self.lists[list].as_slice();
+        Traces {
+            opaque: list(OPAQUE),
+            translucent: list(TRANSLUCENT),
+            front: [list(FRONT_OPAQUE), list(FRONT_TRANSLUCENT)],
+            crosshair: list(CROSSHAIR),
+            strings: list(STRINGS),
+            points: list(POINTS),
+            faces: &self.faces,
+        }
+    }
+
+    /// Edges of the cubes of the show-air cells, unless there are too many of them for the shaders of packs.
+    pub(crate) fn cubes(&self) -> impl Iterator<Item = Segment> {
+        let edges = self.packs_may_draw_cubes().then(|| self.show_air.edges()).into_iter().flatten();
+        edges.filter_map(|(a, b, color)| {
+            let (a, b) = self.in_view(a, b)?;
+            Some(Segment { a, b, color: rgba(color), width: crate::tech_blocks::MARKER_LINE_WIDTH })
+        })
+    }
+
+    fn packs_may_draw_cubes(&self) -> bool {
+        self.show_air.cells().len() <= MOST_CELLS_FOR_PACKS
+    }
+
+    /// The layer [`Layer::Depth`], less what the shaders of the packs draw; group 0 (world camera) must be bound. Follows
+    /// the game's order: each kind of overlay is drawn at its first appearance in the sequence "opaque group (faces,
+    /// lines, texts, points), translucent group (faces, lines, texts)", the kinds already seen being grouped with their
+    /// first appearance.
+    pub(crate) fn draw_in_the_world(&self, pass: &mut wgpu::RenderPass<'_>, by_packs: ByPacks<'_>) {
+        let faces = |pass: &mut _| {
+            if !by_packs(Family::Debug, Place::Solid, pass) {
+                self.draw_faces(pass);
+            }
+        };
+        if self.opaque_faces {
+            faces(pass);
+        }
+        let lines = by_packs(Family::Lines, Place::Traces, pass);
+        if !lines {
+            self.draw_segments(pass, OPAQUE, 0);
+            self.draw_segments(pass, STRINGS, 0);
+        }
+        if !(lines && self.packs_may_draw_cubes()) {
+            self.show_air.draw(pass, &self.bind);
+        }
+        if self.opaque_texts {
+            self.draw_texts(pass);
+        }
+        if !by_packs(Family::Debug, Place::Traces, pass) {
+            self.draw_segments(pass, POINTS, 0);
+        }
+        if !self.opaque_faces {
+            faces(pass);
+        }
+        if !by_packs(Family::Lines, Place::BlendedTraces, pass) {
+            self.draw_segments(pass, TRANSLUCENT, 1);
+        }
+        if !self.opaque_texts {
+            self.draw_texts(pass);
+        }
+    }
+
+    /// Drawing of a list, whole; group 0 (world camera) must be bound.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, layer: Layer) {
         match layer {
-            Layer::Depth => {
-                if self.opaque_faces {
-                    self.draw_faces(pass);
-                }
-                self.draw_segments(pass, OPAQUE, 0);
-                self.show_air.draw(pass, &self.bind);
-                if self.opaque_texts {
-                    self.draw_texts(pass);
-                }
-                if !self.opaque_faces {
-                    self.draw_faces(pass);
-                }
-                self.draw_segments(pass, TRANSLUCENT, 1);
-                if !self.opaque_texts {
-                    self.draw_texts(pass);
-                }
+            Layer::Depth => self.draw_in_the_world(pass, &|_, _, _| false),
+            Layer::Front => {
+                self.draw_front_lines(pass, false);
+                self.draw_front_texts(pass, false);
             }
-            Layer::Front => self.draw_front(pass, false),
             Layer::Crosshair => {
                 // Its black border, then its colours a little nearer: both hidden by the hand in front of them.
                 let std::ops::Range { start, end } = self.ranges[CROSSHAIR];
@@ -812,12 +903,11 @@ impl DebugLines {
         }
     }
 
-    /// The layer [`Layer::Front`]. `writes_depth`: over the depth of the world, for the effects that read it.
-    pub fn draw_front(&self, pass: &mut wgpu::RenderPass<'_>, writes_depth: bool) {
+    /// Segments of [`Layer::Front`]. `writes_depth`: over the depth of the world, for the effects that read it.
+    pub fn draw_front_lines(&self, pass: &mut wgpu::RenderPass<'_>, writes_depth: bool) {
         let pipeline = if writes_depth { 3 } else { 2 };
         self.draw_segments(pass, FRONT_OPAQUE, pipeline);
         self.draw_segments(pass, FRONT_TRANSLUCENT, pipeline);
-        self.draw_front_texts(pass, writes_depth);
     }
 
     /// 3D crosshair, one block in front of the eye and along the axes of the world: its black border, then its colours.
@@ -829,8 +919,12 @@ impl DebugLines {
         let colours = [0xFFFF_0000, 0xFF00_FF00, 0xFF7F_7FFF];
         let lines = [([0xFF00_0000; 3], 4.0), (colours, 2.0)];
         for (colours, width) in lines {
-            let axis =
-                |(axis, color)| Segment { a: centre.to_array(), b: end(axis).to_array(), color: rgba(color), width };
+            let axis = |(axis, color)| Segment {
+                a: centre.to_array(),
+                b: end(axis).to_array(),
+                color: rgba(color),
+                width: -width,
+            };
             self.lists[CROSSHAIR].extend(colours.into_iter().enumerate().map(axis));
         }
     }
@@ -840,17 +934,16 @@ impl DebugLines {
         !self.lists[CROSSHAIR].is_empty()
     }
 
-    /// The frame uploaded filled faces: their shader has no fog, so they show at any distance
+    /// The frame uploaded filled faces or points: they have no fog, so they show at any distance
     /// (`render::fog_cull`).
-    pub fn draws_filled_faces(&self) -> bool {
-        self.face_count > 0
+    pub fn draws_without_fog(&self) -> bool {
+        self.face_count > 0 || !self.ranges[POINTS].is_empty()
     }
 
     pub fn has(&self, layer: Layer) -> bool {
         match layer {
             Layer::Depth => {
-                !self.ranges[OPAQUE].is_empty()
-                    || !self.ranges[TRANSLUCENT].is_empty()
+                [OPAQUE, TRANSLUCENT, STRINGS, POINTS].iter().any(|list| !self.ranges[*list].is_empty())
                     || self.face_count > 0
                     || self.text_count > 0
             }
@@ -862,6 +955,13 @@ impl DebugLines {
             Layer::Crosshair => !self.ranges[CROSSHAIR].is_empty(),
         }
     }
+}
+
+/// Edges of a box: those along x, then y, then z.
+pub(crate) fn box_edges(min: [f32; 3], max: [f32; 3]) -> [[[f32; 3]; 2]; 12] {
+    let corner = |i: u8| std::array::from_fn(|axis| if i & 1 << axis != 0 { max[axis] } else { min[axis] });
+    [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]]
+        .map(|ends| ends.map(corner))
 }
 
 /// Glyphs of a white text laid out once (cache), tinted with `c`, centred on `pos`; those a `§` code
@@ -1750,7 +1850,7 @@ pub(crate) mod tests {
     /// compared, in a frame without a glyph).
     fn expected_frame(n: usize, counts: FrameCounts, size: (u32, u32)) -> [Vec<u8>; 5] {
         let segments: Vec<Segment> =
-            (0..5).flat_map(|list| (0..counts.segments[list]).map(move |i| numbered_segment(n, list, i))).collect();
+            (0..LISTS).flat_map(|list| (0..counts.segments[list]).map(move |i| numbered_segment(n, list, i))).collect();
         let faces: Vec<Face> = (0..counts.faces).rev().map(|i| numbered_face(n, i, 1.0 + i as f32)).collect();
         let mut glyphs: Vec<TextInst> = (0..counts.texts).map(|i| numbered_glyph(n, i, 3.0)).collect();
         glyphs.extend((0..counts.front_texts).rev().map(|i| numbered_glyph(n, i, 1.0 + i as f32)));
@@ -1772,7 +1872,7 @@ pub(crate) mod tests {
     /// Elements of a test frame: segments per list, faces, depth-tested and front glyphs.
     #[derive(Clone, Copy)]
     struct FrameCounts {
-        segments: [usize; 5],
+        segments: [usize; LISTS],
         faces: usize,
         texts: usize,
         front_texts: usize,
@@ -1789,11 +1889,11 @@ pub(crate) mod tests {
         let camera = crate::render::camera_layout(&device, false);
         let counts = |segments, faces, texts, front_texts| FrameCounts { segments, faces, texts, front_texts };
         let frames = [
-            (counts([3, 0, 2, 1, 4], 2, 5, 3), (640, 480)),
-            (counts([0, 300, 0, 0, 0], 0, 0, 0), (640, 480)),
-            (counts([40, 7, 0, 90, 1], 200, 0, 60), (800, 600)),
-            (counts([0, 0, 0, 0, 2], 3, 150, 0), (800, 600)),
-            (counts([1, 1, 1, 1, 1], 1, 1, 1), (640, 480)),
+            (counts([3, 0, 2, 1, 4, 16, 2], 2, 5, 3), (640, 480)),
+            (counts([0, 300, 0, 0, 0, 0, 0], 0, 0, 0), (640, 480)),
+            (counts([40, 7, 0, 90, 1, 0, 3], 200, 0, 60), (800, 600)),
+            (counts([0, 0, 0, 0, 2, 0, 0], 3, 150, 0), (800, 600)),
+            (counts([1, 1, 1, 1, 1, 1, 1], 1, 1, 1), (640, 480)),
         ];
         let read_frames = |ring: bool, options: SmallLayerOptions| -> Vec<[Vec<u8>; 5]> {
             let mut lines = DebugLines::with_options(&device, &camera, wgpu::TextureFormat::Rgba8Unorm, options);
@@ -1802,7 +1902,7 @@ pub(crate) mod tests {
             for (n, &(c, size)) in frames.iter().enumerate() {
                 lines.clear();
                 lines.clip = Some(([0.0; 3], [0.0, 0.0, -1.0]));
-                for list in 0..5 {
+                for list in 0..LISTS {
                     lines.lists[list].extend((0..c.segments[list]).map(|i| numbered_segment(n, list, i)));
                 }
                 // Pushed nearest first: the upload must put the farthest first.

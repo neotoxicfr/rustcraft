@@ -3,14 +3,16 @@
 //! are drawn by `post_chain.rs`, the full-screen copies by `copies.rs`, the rest of the frame by families of drawings
 //! (`pipelines.rs`).
 
-pub(crate) mod copies;
-pub(crate) mod post_chain;
-
 pub(crate) mod atlas;
+pub(crate) mod copies;
 pub(crate) mod draws;
 pub(crate) mod entities;
+pub(crate) mod fx;
 pub(crate) mod gui;
+pub(crate) mod images;
 pub(crate) mod pipelines;
+pub(crate) mod post_chain;
+pub(crate) mod sky;
 pub(crate) mod uniforms;
 pub(crate) mod vertices;
 
@@ -135,8 +137,12 @@ mod tests_ecarts_sh07;
 #[cfg(test)]
 mod tests_ecarts_sh08;
 #[cfg(test)]
-mod tests_ecarts_sh09;
+pub(crate) mod tests_ecarts_sh09;
 #[cfg(test)]
 mod tests_ecarts_sh10;
 #[cfg(test)]
-mod tests_ecarts_sh13;
+pub(crate) mod tests_ecarts_sh12;
+#[cfg(test)]
+mod tests_ecarts_sh12_fx;
+#[cfg(test)]
+pub(crate) mod tests_ecarts_sh13;

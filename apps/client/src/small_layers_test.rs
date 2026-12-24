@@ -18,7 +18,7 @@ use rc_data::{Aabb, VersionData};
 
 use super::*;
 use crate::block_fx::{BeamVertex, BlockFx, FxFrame, PortalVertex};
-use crate::crack::{CrackOptions, CrackedBlock, Cracks};
+use crate::crack::{CrackOptions, CrackedBlock, Cracking, Cracks};
 use crate::debug_render::{DebugLines, Layer};
 use crate::glyph_pool::tests::{SIZE, Target, glyph_sheet_view, gpu, lit_pixels, test_projection, texture};
 use crate::leash::{LeashRenderer, Rope};
@@ -402,11 +402,13 @@ impl Scene {
                 pass.set_bind_group(0, &target.cam_bind, &[]);
             }
             if drawn[1] {
-                self.block_fx.draw(&mut pass);
+                self.block_fx.draw_portals(&mut pass);
+                self.block_fx.draw_beams(&mut pass, false);
             }
             for late in [false, true] {
                 if drawn[2] {
-                    self.cracks.draw(&mut pass, late);
+                    let which = if late { &[Cracking::Blended][..] } else { &[Cracking::Blocks, Cracking::Models] };
+                    which.iter().for_each(|which| self.cracks.draw(&mut pass, *which));
                 }
                 if drawn[3] {
                     self.outline.draw(&mut pass, late);

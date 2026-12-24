@@ -278,7 +278,8 @@ fn every_pipeline_has_its_family() {
     assert_eq!(families.iter().filter_map(count).collect::<BTreeMap<_, _>>(), BTreeMap::from(COUNTS));
 }
 
-/// The warning says that a program is drawn when all its families are: the two lists are written by hand.
+/// The warning says that a program is drawn when all its families are, wherever the game draws them: the lists are written
+/// by hand.
 #[test]
 fn the_warning_knows_the_families_that_are_drawn() {
     let Some(table) = table() else { return };
@@ -291,7 +292,8 @@ fn the_warning_knows_the_families_that_are_drawn() {
     for (name, families) in programs {
         let Some(families) = families.into_iter().collect::<Option<Vec<_>>>() else { continue };
         let drawn = families.iter().all(|family| DRAWN.contains(family));
-        assert_eq!(warning::is_drawn(name), drawn, "{name}: {families:?}");
+        let everywhere = drawn && !warning::PARTLY_DRAWN.contains(&name);
+        assert_eq!(warning::is_drawn(name), everywhere, "{name}: {families:?}");
     }
 }
 
@@ -354,7 +356,7 @@ fn a_family_is_whole_or_not_there() {
 }
 
 /// Shaders of `pack`, that the game accepts.
-pub(super) fn accepted_pack(install: &Install, pack: &Path) -> Arc<PackShaderSources> {
+pub(crate) fn accepted_pack(install: &Install, pack: &Path) -> Arc<PackShaderSources> {
     let judge = |replaced: &_| verdict_of_the_game(install, replaced);
     let (shaders, ()) = judged_beside(&over(install, pack), judge, || Some(())).expect("accepted");
     shaders.expect("shaders of the pack")
@@ -915,7 +917,7 @@ fn both_ways_of_drawing_the_solid_things_call_the_packs() {
         .map(|family| format!("{family:?}"))
         .collect();
     let classic: BTreeSet<String> = called("draw_opaque_features").intersection(&without_stages).cloned().collect();
-    assert_eq!(classic, BTreeSet::from(["Leash".to_owned()]));
+    assert_eq!(classic, BTreeSet::from(["Leash".to_owned(), "Portals".to_owned()]));
     assert!(called("draw_solid_features").is_superset(&classic));
 }
 

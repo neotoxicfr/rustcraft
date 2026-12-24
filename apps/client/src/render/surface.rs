@@ -283,7 +283,7 @@ impl Renderer {
 
 #[cfg(all(test, windows))]
 #[path = "surface_real_tests.rs"]
-mod real_surface_tests;
+pub(super) mod real_surface_tests;
 
 #[cfg(test)]
 #[path = "depth_target_test.rs"]

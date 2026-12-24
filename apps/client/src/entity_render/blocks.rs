@@ -63,6 +63,7 @@ pub(super) struct CrumblingModel {
     base: u32,
     pos: [i32; 3],
     stage: u8,
+    light: u32,
     translucent: bool,
 }
 
@@ -102,6 +103,20 @@ pub(super) fn part_normal(m: &super::PartMat, n: Vec3) -> Vec3 {
 /// Instance passes whose layers blend.
 fn blending_pass(pass: usize) -> bool {
     matches!(pass, 1 | super::PASS_TRANSLUCENT_CULL | super::PASS_TRANSLUCENT_SOLID | super::PASS_ITEM_TRANSLUCENT)
+}
+
+/// Corners of the faces of a portal cube (down, up, north, south, west, east) between two heights, from the one the game
+/// starts with: the shaders of the packs can count them.
+pub(super) fn portal_corners(y0: f32, y1: f32) -> [[Vec3; 4]; 6] {
+    let v = Vec3::new;
+    [
+        [v(0.0, y0, 1.0), v(0.0, y0, 0.0), v(1.0, y0, 0.0), v(1.0, y0, 1.0)],
+        [v(0.0, y1, 0.0), v(0.0, y1, 1.0), v(1.0, y1, 1.0), v(1.0, y1, 0.0)],
+        [v(1.0, y1, 0.0), v(1.0, y0, 0.0), v(0.0, y0, 0.0), v(0.0, y1, 0.0)],
+        [v(0.0, y1, 1.0), v(0.0, y0, 1.0), v(1.0, y0, 1.0), v(1.0, y1, 1.0)],
+        [v(0.0, y1, 0.0), v(0.0, y0, 0.0), v(0.0, y0, 1.0), v(0.0, y1, 1.0)],
+        [v(1.0, y1, 1.0), v(1.0, y0, 1.0), v(1.0, y0, 0.0), v(1.0, y1, 0.0)],
+    ]
 }
 
 /// Beam widening (beacon, test instance): flat distance from the camera to the
@@ -311,7 +326,7 @@ impl EntityRenderer {
         {
             self.blocks.crumbling_left -= 1;
             let translucent = blending_pass(pass);
-            self.blocks.crumbling.push(CrumblingModel { layer, base, pos, stage, translucent });
+            self.blocks.crumbling.push(CrumblingModel { layer, base, pos, stage, light, translucent });
         }
     }
 
@@ -416,6 +431,7 @@ impl EntityRenderer {
                         corners: q.pos.map(|p| part_point(m, Vec3::from(p) / 16.0)),
                         normal: part_normal(m, Vec3::from(q.normal)),
                         stage: model.stage,
+                        light: model.light,
                         translucent: model.translucent,
                     });
                 }
@@ -642,10 +658,12 @@ impl EntityRenderer {
             0xff00_0000 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
         };
         self.push_named(flag, "entity/banner/banner_base", m, PASS_SOLID, white, light, wave);
-        self.push_named(flag, "entity/banner/base", m, 1, argb(e.sub), light, wave);
+        // The patterns blend among the solids, on which they lie: the cracks go over them.
+        let patterned = super::PASS_TRANSLUCENT_SOLID;
+        self.push_named(flag, "entity/banner/base", m, patterned, argb(e.sub), light, wave);
         if let Data::Banner(patterns) = &e.data {
             for (sprite, color) in patterns.iter().take(16) {
-                self.push_named(flag, sprite, m, 1, argb(*color), light, wave);
+                self.push_named(flag, sprite, m, patterned, argb(*color), light, wave);
             }
         }
         true
@@ -1170,22 +1188,12 @@ impl EntityRenderer {
         true
     }
 
-    /// Faces of a portal cube (§ 4.10, 4.11) in the camera frame.
+    /// Faces of a portal cube (§ 4.10, 4.11) in the camera frame. Their corners start where the game's do.
     fn push_portal_faces(&mut self, base: Vec3, y0: f32, y1: f32, faces: u8, layers: u32) {
-        let v = |x: f32, y: f32, z: f32| PortalVertex { pos: [base.x + x, base.y + y, base.z + z], layers };
-        let quad = |q: [PortalVertex; 4], out: &mut Vec<PortalVertex>| out.extend([0, 1, 2, 0, 2, 3].map(|k| q[k]));
-        let out = &mut self.blocks.fx.portals;
-        let defs: [(u8, [PortalVertex; 4]); 6] = [
-            (0, [v(0.0, y0, 0.0), v(1.0, y0, 0.0), v(1.0, y0, 1.0), v(0.0, y0, 1.0)]),
-            (1, [v(0.0, y1, 0.0), v(0.0, y1, 1.0), v(1.0, y1, 1.0), v(1.0, y1, 0.0)]),
-            (2, [v(0.0, y0, 0.0), v(0.0, y1, 0.0), v(1.0, y1, 0.0), v(1.0, y0, 0.0)]),
-            (3, [v(0.0, y0, 1.0), v(1.0, y0, 1.0), v(1.0, y1, 1.0), v(0.0, y1, 1.0)]),
-            (4, [v(0.0, y0, 0.0), v(0.0, y0, 1.0), v(0.0, y1, 1.0), v(0.0, y1, 0.0)]),
-            (5, [v(1.0, y0, 0.0), v(1.0, y1, 0.0), v(1.0, y1, 1.0), v(1.0, y0, 1.0)]),
-        ];
-        for (d, q) in defs {
+        for (d, corners) in portal_corners(y0, y1).into_iter().enumerate() {
             if faces & (1 << d) != 0 {
-                quad(q, out);
+                let q = corners.map(|corner| PortalVertex { pos: (base + corner).to_array(), layers });
+                self.blocks.fx.portals.extend([0, 1, 2, 0, 2, 3].map(|k| q[k]));
             }
         }
     }

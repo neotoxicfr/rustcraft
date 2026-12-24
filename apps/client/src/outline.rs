@@ -82,9 +82,14 @@ pub fn shape_edges(boxes: &[Aabb]) -> Vec<Edge> {
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Segment {
-    a: [f32; 3],
-    b: [f32; 3],
+pub(crate) struct Segment {
+    pub a: [f32; 3],
+    pub b: [f32; 3],
+}
+
+/// Pixels of the lines that follow the width of the window.
+pub(crate) fn line_width(window: u32) -> f32 {
+    (window as f32 / 1920.0 * 2.5).max(2.5)
 }
 
 /// Bytes of the style uniform (`Style` in outline.wgsl).
@@ -117,7 +122,7 @@ pub struct Outline {
     count: u32,
     /// Edges per shape index.
     cache: HashMap<u16, Vec<Edge>>,
-    /// Translucent block: drawn after the translucent terrain.
+    /// The block is translucent: see [`Self::is_late`].
     pub after_translucent: bool,
     /// Layouts (camera, style) and normal outline in improved transparency (on demand).
     layouts: (wgpu::BindGroupLayout, wgpu::BindGroupLayout),
@@ -147,12 +152,17 @@ impl Outline {
         self.oit = Some(layouts.set(device, &spec));
     }
 
-    /// Improved transparency: high-contrast outline (opaque) with the solids, before or after the
-    /// translucent terrain.
+    /// Improved transparency: high-contrast outline (opaque) with the solids.
     pub fn draw_solid(&self, pass: &mut wgpu::RenderPass<'_>) {
         if self.high_contrast {
-            self.draw(pass, self.after_translucent);
+            self.draw(pass, false);
         }
+    }
+
+    /// Drawn after the translucent terrain: the outline of a translucent block, unless its lines are opaque (high
+    /// contrast), which go with the solids whatever the block.
+    pub(crate) fn is_late(&self) -> bool {
+        self.after_translucent && !self.high_contrast
     }
 
     /// Improved transparency: normal outline (translucent), stage `f`.
@@ -273,6 +283,11 @@ impl Outline {
         }
     }
 
+    /// Lines of the frame, relative to the camera's integer origin.
+    pub(crate) fn segments(&self) -> &[Segment] {
+        &self.segments
+    }
+
     /// Test sabotage: segments judged unchanged on their number alone.
     #[cfg(test)]
     pub(crate) fn sabotage_segments_judged_on_length(&mut self) {
@@ -305,7 +320,7 @@ impl Outline {
             return;
         }
         let (w, h) = (size.0 as f32, size.1.max(1) as f32);
-        let width = (w / 1920.0 * 2.5).max(2.5);
+        let width = line_width(size.0);
         // High contrast: opaque 0x57FFE1 outline on a black 7 px backdrop.
         let color = if self.high_contrast {
             [0x57 as f32 / 255.0, 1.0, 0xe1 as f32 / 255.0, 1.0]
@@ -321,10 +336,10 @@ impl Outline {
         self.segment_buffer.set(up, queue, bytemuck::cast_slice(&self.segments));
     }
 
-    /// Drawing if `after_translucent` equals `late`; group 0 (camera) is already bound.
+    /// Drawing if [`Self::is_late`] equals `late`; group 0 (camera) is already bound.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, late: bool) {
         let Some(buf) = self.segment_buffer.buffer() else { return };
-        if self.count == 0 || self.after_translucent != late {
+        if self.count == 0 || self.is_late() != late {
             return;
         }
         pass.set_vertex_buffer(0, buf.slice(..));
