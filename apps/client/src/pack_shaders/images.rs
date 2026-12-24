@@ -16,6 +16,8 @@ pub(crate) const PORTAL: &str = "entity/end_portal/end_portal";
 /// Of the beacons, of the gateways of the End.
 pub(crate) const BEAMS: [&str; 2] = ["entity/beacon/beacon_beam", "entity/end_portal/end_gateway_beam"];
 pub(crate) const FORCE_FIELD: &str = "misc/forcefield";
+pub(crate) const RAIN: &str = "environment/rain";
+pub(crate) const SNOW: &str = "environment/snow";
 /// By stage.
 pub(crate) const CRACKS: [&str; 10] = [
     "block/destroy_stage_0",
@@ -38,6 +40,7 @@ fn files_of(family: Family) -> &'static [&'static str] {
         Family::Beams => &BEAMS,
         Family::Portals => &[END_SKY, PORTAL],
         Family::Cracks => &CRACKS,
+        Family::Weather => &[RAIN, SNOW],
         _ => &[],
     }
 }

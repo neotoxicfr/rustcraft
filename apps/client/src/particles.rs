@@ -9,8 +9,10 @@
 
 use hashbrown::HashMap;
 use std::cell::RefCell;
+use std::f32::consts::PI;
 use std::time::Instant;
 
+use glam::{Mat3, Vec3};
 use rayon::prelude::*;
 use rc_assets::texture::Image;
 use rc_physics::{Aabb, Fluid};
@@ -489,6 +491,10 @@ pub struct ParticleAssets {
     /// cannot draw it (no face uses it: bell, Shulker box, barrier; or a larger texture of the
     /// second array), 0 otherwise. Markers and fragments take it before the block texture.
     state_sprite: Vec<u16>,
+    /// Identifiers of the sprites, by which the shaders of packs find them ([`ParticleAssets::name_images`]).
+    names: Vec<String>,
+    /// How many of the sprites are images of particles; the next ones are of items and blocks.
+    particle_sprites: usize,
 }
 
 // Resource cache (`rc_assets::cache`).
@@ -506,7 +512,9 @@ rc_assets::codec_struct!(ParticleAssets {
     cobweb,
     block_size,
     image,
-    state_sprite
+    state_sprite,
+    names,
+    particle_sprites
 });
 
 /// What it takes to find the model of a stack ([`Particles::item_sprites`]).
@@ -595,7 +603,7 @@ impl ParticleAssets {
     ) -> Self {
         let t = Instant::now();
         // Sprites: missing, then `textures/particle/*.png`, then item sprites.
-        let mut images: Vec<Image> = vec![Image::missing(16)];
+        let mut images: Vec<(Image, String)> = vec![(Image::missing(16), String::new())];
         let mut by_name: HashMap<String, u16> = HashMap::new();
         let prefix = "assets/minecraft/textures/particle/";
         for path in assets.list(prefix, ".png") {
@@ -608,8 +616,9 @@ impl ParticleAssets {
                 rc_assets::texture::load_still(assets, &path)
             };
             let Some(img) = img else { continue };
-            by_name.insert(format!("minecraft:{name}"), images.len() as u16);
-            images.push(img);
+            let name = format!("minecraft:{name}");
+            by_name.insert(name.clone(), images.len() as u16);
+            images.push((img, name));
         }
         let particle_sprites = images.len();
         let mut sets = vec![Vec::new(); KINDS.len()];
@@ -635,8 +644,9 @@ impl ParticleAssets {
             .baked
             .iter()
             .map(|b| {
-                *placed.entry(b.particle as usize).or_insert_with(|| {
-                    images.push(items.sprites[b.particle as usize].clone());
+                let i = b.particle as usize;
+                *placed.entry(i).or_insert_with(|| {
+                    images.push((items.sprites[i].clone(), items.sprite_names[i].clone()));
                     (images.len() - 1) as u16
                 })
             })
@@ -690,7 +700,7 @@ impl ParticleAssets {
                 let found = match tex_index.get(name) {
                     Some(&i) => first_frame(i).filter(|t| big > 0 && t.width == big).map(|t| {
                         let sprite = *copied.entry(i).or_insert_with(|| {
-                            images.push(t.clone());
+                            images.push((t.clone(), name.to_owned()));
                             (images.len() - 1) as u16
                         });
                         (sprite, true)
@@ -701,11 +711,11 @@ impl ParticleAssets {
                             let (image, block_atlas) = atlas_particle(assets, name)?;
                             let sprite = match sprite_of.get(name) {
                                 Some(&i) => *placed.entry(i).or_insert_with(|| {
-                                    images.push(items.sprites[i].clone());
+                                    images.push((items.sprites[i].clone(), name.to_owned()));
                                     (images.len() - 1) as u16
                                 }),
                                 None => {
-                                    images.push(image);
+                                    images.push((image, name.to_owned()));
                                     (images.len() - 1) as u16
                                 }
                             };
@@ -720,6 +730,7 @@ impl ParticleAssets {
             }
         }
         let missing_tex = tex_index.get(rc_assets::model::MISSING_TEXTURE).copied();
+        let (images, names): (Vec<Image>, Vec<String>) = images.into_iter().unzip();
         let translucent = images.iter().map(|i| i.transparency(0.0, 0.0, 1.0, 1.0).translucent).collect();
         let (image, rects) = pack(&images, particle_sprites);
 
@@ -798,6 +809,18 @@ impl ParticleAssets {
             block_size: models.texture_size as f32,
             image: Some(image),
             state_sprite,
+            names,
+            particle_sprites,
+        }
+    }
+
+    /// Keeps the identifiers of the images, those of the block textures of `models` after those of the sprites, only for
+    /// the shaders of packs that draw the particles (`by_packs`).
+    pub fn name_images(&mut self, models: &rc_assets::BlockModels, by_packs: bool) {
+        if by_packs {
+            self.names.extend_from_slice(&models.texture_names);
+        } else {
+            self.names = Vec::new();
         }
     }
 
@@ -4021,10 +4044,14 @@ impl Particles {
         let t0 = Instant::now();
         if let Some(img) = self.assets.image.take() {
             out.pending_atlas = Some(img);
+            let names = std::mem::take(&mut self.assets.names);
+            let of_particles = self.assets.particle_sprites;
+            out.for_packs = (!names.is_empty()).then(|| ForPacks { names, of_particles, ..Default::default() });
         }
         let (right, up, _) = crate::camera::axes(yaw, pitch);
         out.right_up = [right.extend(0.0).to_array(), up.extend(0.0).to_array()];
-        let lists = InstanceLists { opaque: &mut out.opaque, trans: &mut out.trans, layers: &out.layers };
+        let for_packs = out.for_packs.as_mut();
+        let lists = InstanceLists { opaque: &mut out.opaque, trans: &mut out.trans, layers: &out.layers, for_packs };
         self.fill_instances(lists, w, eye, pt, cull, LightPaths::from_switches());
         self.stats.prepare_s += t0.elapsed().as_secs_f64();
         self.stats.frames += 1;
@@ -4040,9 +4067,12 @@ impl Particles {
         cull: ParticleCull<'_>,
         light_paths: LightPaths,
     ) {
-        let InstanceLists { opaque, trans, layers } = lists;
+        let InstanceLists { opaque, trans, layers, mut for_packs } = lists;
         opaque.clear();
         trans.clear();
+        if let Some(packs) = &mut for_packs {
+            packs.shown.iter_mut().for_each(Vec::clear);
+        }
         let origin = [eye[0].floor(), eye[2].floor()];
         let a = &self.assets;
         let pt64 = f64::from(pt);
@@ -4111,6 +4141,12 @@ impl Particles {
             let list = if p.translucent { &mut *trans } else { &mut *opaque };
             list.push(inst);
             list.extend(second);
+            if let Some(packs) = &mut for_packs {
+                let image = if p.block_tex > 0 { a.rects.len() as u32 + p.block_tex - 1 } else { u32::from(p.sprite) };
+                let planes = 1 + usize::from(second.is_some());
+                let shown = &mut packs.shown[usize::from(p.translucent)];
+                shown.extend(std::iter::repeat_n(Shown { image, part: p.uv }, planes));
+            }
         }
     }
 }
@@ -4121,6 +4157,25 @@ struct InstanceLists<'a> {
     opaque: &'a mut Vec<Inst>,
     trans: &'a mut Vec<Inst>,
     layers: &'a [u32],
+    for_packs: Option<&'a mut ForPacks>,
+}
+
+/// What the shaders of packs read in place of our sheet and of the block textures. Only when a pack draws the particles.
+#[derive(Default)]
+pub(crate) struct ForPacks {
+    /// Identifiers of the images: this many of particles, then those of items and blocks.
+    pub names: Vec<String>,
+    pub of_particles: usize,
+    /// What each opaque instance shows, then each translucent one.
+    shown: [Vec<Shown>; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Shown {
+    /// Rank of its identifier.
+    pub image: u32,
+    /// Part of the image: left, top, right, bottom, from 0 to 1.
+    pub part: [f32; 4],
 }
 
 /// How the frame decides which particles are drawn.
@@ -4247,6 +4302,39 @@ pub struct Inst {
     tex: u32,
 }
 
+impl Inst {
+    /// The corners as `particles.wgsl` places them, in the same order: right and bottom of the image, right and top, left
+    /// and top, left and bottom. `axes`: right and up of the camera.
+    pub(crate) fn corners(&self, [right, up]: [Vec3; 2]) -> [Vec3; 4] {
+        let (mode, roll) = (self.tex >> 29, Mat3::from_rotation_z(self.roll));
+        let (right, up, roll) = match mode {
+            1 | 2 => (if mode == 1 { Vec3::X } else { Vec3::NEG_X }, Vec3::new(0.0, 0.5, -0.866_025_4), roll),
+            3 => (right, Vec3::Y, roll),
+            4 | 5 => {
+                let part = |bits: u32| (bits & 0x3fff) as f32 / 16383.0 - 0.5;
+                let pitch = part(self.tex >> 14) * PI + PI * 0.5;
+                let (yaw, tilt) = if mode == 5 { (self.roll - PI, pitch) } else { (self.roll, -pitch) };
+                let sway = Mat3::from_rotation_y(part(self.tex) * 4.0);
+                let plane = Mat3::from_rotation_y(yaw) * Mat3::from_rotation_x(tilt) * sway;
+                (plane.x_axis, plane.y_axis, Mat3::IDENTITY)
+            }
+            _ => (right, up, roll),
+        };
+        [[1.0, -1.0], [1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0]].map(|[x, y]| {
+            let corner = roll * Vec3::new(x, y, 0.0);
+            Vec3::from(self.pos) + (right * corner.x + up * corner.y) * self.size
+        })
+    }
+
+    pub(crate) fn color(&self) -> [u8; 4] {
+        self.color.to_le_bytes()
+    }
+
+    pub(crate) fn light(&self) -> u32 {
+        self.light
+    }
+}
+
 /// Size of the screen axes uniform (right and up, four floats each).
 const AXES_BYTES: u64 = 32;
 
@@ -4280,12 +4368,30 @@ pub struct ParticleRenderer {
     camera_layout: wgpu::BindGroupLayout,
     /// Translucent particles, improved transparency.
     oit: Option<crate::oit::Set>,
+    for_packs: Option<ForPacks>,
 }
 
 impl ParticleRenderer {
     /// Sheet of the particle sprites; `None` before the first frame.
     pub(crate) fn sheet(&self) -> Option<&wgpu::Texture> {
         self.atlas.as_ref()
+    }
+
+    /// `None`: no pack draws the particles.
+    pub(crate) fn for_packs(&self) -> Option<&ForPacks> {
+        self.for_packs.as_ref()
+    }
+
+    /// Opaque instances of the frame and what they show, then translucent ones; only when a pack draws them.
+    pub(crate) fn drawn_by_packs(&self) -> [impl Iterator<Item = (&Inst, Shown)>; 2] {
+        let shown = self.for_packs.as_ref().map_or([&[][..]; 2], |packs| packs.shown.each_ref().map(Vec::as_slice));
+        let [opaque, trans] = shown;
+        [(&self.opaque, opaque), (&self.trans, trans)].map(|(all, shown)| all.iter().zip(shown.iter().copied()))
+    }
+
+    /// Right and up of the camera.
+    pub(crate) fn camera_axes(&self) -> [Vec3; 2] {
+        self.right_up.map(|[x, y, z, _]| Vec3::new(x, y, z))
     }
 
     /// Pipelines of the translucent particles for improved transparency (once): culled
@@ -4422,6 +4528,7 @@ impl ParticleRenderer {
             right_up: [[0.0; 4]; 2],
             camera_layout: camera_layout.clone(),
             oit: None,
+            for_packs: None,
         }
     }
 
@@ -4563,6 +4670,8 @@ pub(crate) mod tests {
             block_size: 16.0,
             image: None,
             state_sprite: Vec::new(),
+            names: Vec::new(),
+            particle_sprites: 1,
         }
     }
 
@@ -4962,7 +5071,7 @@ pub(crate) mod tests {
         let phys = rc_physics::Tables::new(&data);
         let w = TickWorld { grid, min_y: 0, height: 16, phys: &phys, player: None, scope: None };
         let (mut opaque, mut trans) = (Vec::new(), Vec::new());
-        let lists = InstanceLists { opaque: &mut opaque, trans: &mut trans, layers: &[] };
+        let lists = InstanceLists { opaque: &mut opaque, trans: &mut trans, layers: &[], for_packs: None };
         let everything = crate::render::FrameVisibility::everything();
         p.fill_instances(lists, &w, [8.0, 8.0, 8.0], 0.4, ParticleCull::LikeEntities(&everything), paths);
         [bytemuck::cast_slice::<Inst, u8>(&opaque), bytemuck::cast_slice(&trans)].concat()
@@ -5164,7 +5273,7 @@ pub(crate) mod tests {
                         }
                         let w = TickWorld { grid: &grid, min_y: 0, height: 16, phys: &phys, player: None, scope: None };
                         let t = Instant::now();
-                        let lists = InstanceLists { opaque: &mut opaque, trans: &mut trans, layers: &[] };
+                        let lists = InstanceLists { opaque: &mut opaque, trans: &mut trans, layers: &[], for_packs: None };
                         let cull = ParticleCull::LikeEntities(&everything);
                         p.fill_instances(lists, &w, [8.0, 8.0, 8.0], 0.4, cull, paths);
                         best[n] = best[n].min(t.elapsed().as_secs_f64() * 1e6);

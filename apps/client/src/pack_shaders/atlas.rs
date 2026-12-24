@@ -21,6 +21,9 @@ use crate::options::Options;
 
 /// Sun, moon and flash of the End.
 pub(crate) const CELESTIALS: &str = "minecraft:celestials";
+pub(crate) const BLOCKS: &str = "minecraft:blocks";
+pub(crate) const ITEMS: &str = "minecraft:items";
+pub(crate) const PARTICLES: &str = "minecraft:particles";
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// `limit`: longest side of an image on this card. The game also bounds it by what one allocation of the card holds at four
@@ -47,6 +50,7 @@ pub(crate) fn read_by(family: Family) -> &'static [&'static str] {
             "minecraft:shulker_boxes",
         ],
         Family::Interface => &["minecraft:banner_patterns", "minecraft:gui", "minecraft:map_decorations"],
+        Family::Particles => &[BLOCKS, ITEMS, PARTICLES],
         Family::Sky => &[CELESTIALS],
         _ => &[],
     }

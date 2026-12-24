@@ -146,3 +146,5 @@ pub(crate) mod tests_ecarts_sh12;
 mod tests_ecarts_sh12_fx;
 #[cfg(test)]
 pub(crate) mod tests_ecarts_sh13;
+#[cfg(test)]
+mod tests_ecarts_sh14;

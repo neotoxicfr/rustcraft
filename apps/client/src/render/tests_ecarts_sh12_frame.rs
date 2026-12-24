@@ -1,5 +1,5 @@
 //! Whole frames of the renderer in a hidden window, on Vulkan and on DX12: a world with the sky, the clouds, stone and
-//! stained glass, the small things over them and the hand, drawn with the shaders of a pack that changes nothing, then
+//! stained glass, the small things over them, particles, rain and the hand, drawn with the shaders of a pack that changes nothing, then
 //! with ours. What `Renderer::render` records, when it draws it and what it gives it are the same, or the images differ.
 //! Both are drawn at the same moments: the cracks, that a wrong moment hides or shows too much, are also judged alone.
 
@@ -26,12 +26,13 @@ use crate::entity_render::{BlockFrame, ShadowWorld};
 use crate::leash::{Rope, geometry};
 use crate::pack_shaders::pipelines::PackShaders;
 use crate::pack_shaders::tests::{installed, witness_pack};
+use crate::particles::{Kind, Options, ParticleCull, Particles, TickWorld};
 use crate::render::FrameVisibility;
 use crate::render::surface::real_surface_tests::{APIS, HiddenWindows, with_hidden_windows};
 use crate::render::{RendererAssets, gpu_formats};
 use crate::resources::Loaded;
 use crate::sky::{CloudFrame, SkyFrame};
-use crate::weather_render::{WallFrame, WallVert};
+use crate::weather_render::{Frame as RainFrame, Inst as RainColumn, WallFrame, WallVert};
 
 const SIZE: (u32, u32) = (480, 320);
 const EYE: [f64; 3] = [-5.3, 20.6, 7.7];
@@ -42,7 +43,7 @@ const SECTIONS: i32 = 4;
 const COLUMNS: i32 = 3;
 
 /// What a frame shows beside the terrain. Each of them can be left out.
-const THINGS: [&str; 18] = [
+const THINGS: [&str; 26] = [
     "sky",
     "clouds",
     "border",
@@ -61,6 +62,14 @@ const THINGS: [&str; 18] = [
     "beams",
     "crosshair",
     "hand",
+    "smoke",
+    "shards of blocks",
+    "shards of items",
+    "shriek",
+    "vibration",
+    "upright particles",
+    "rain",
+    "snow",
 ];
 
 /// Under which conditions the same things are seen.
@@ -227,6 +236,8 @@ struct Stage {
     blocks: Blocks,
     tables: Arc<rc_mesh::blocks::Tables>,
     palette: rc_mesh::blocks::BiomePalette,
+    particles: Particles,
+    phys: rc_physics::Tables,
     image: std::path::PathBuf,
 }
 
@@ -252,6 +263,7 @@ impl Stage {
             sky_assets,
             gui_assets,
             entity_textures,
+            particle_assets,
             weather_images,
             pack_shaders,
             pack_images,
@@ -290,7 +302,9 @@ impl Stage {
         let left_out = r.load_pack_shaders(pack_shaders.as_deref(), pack_images, &assets);
         assert!(left_out.is_empty(), "{left_out:?}");
         let packs = r.pack_shaders.take().expect("shaders of the pack");
-        let mut stage = Stage { r, data, models, blocks, tables, palette, image: folder.join("frame.bmp") };
+        let (particles, phys) = (Particles::new(particle_assets, &data), rc_physics::Tables::new(&data));
+        let image = folder.join("frame.bmp");
+        let mut stage = Stage { r, data, models, blocks, tables, palette, particles, phys, image };
         stage.build(Pane::Glass);
         (stage, packs)
     }
@@ -476,6 +490,60 @@ impl Stage {
             wall.dirty = true;
             wall.frame = WallFrame { off: [0.0, 0.0, 0.3, 0.0], color: [0.25, 0.8, 1.0, 0.6] };
         }
+
+        let mut born = Vec::new();
+        let mut spawn = |thing: &str, options: Options, age: i32, places: &[(Kind, [f32; 3])]| {
+            if shows(thing) {
+                born.extend(places.iter().map(|(kind, [x, y, z])| (*kind, options, world(at(*x, *y, *z)), age)));
+            }
+        };
+        let plain = Options::default;
+        // Opaque, more or less so without blending, and blended.
+        for (i, kind) in [Kind::LargeSmoke, Kind::Flame, Kind::Dolphin, Kind::Cloud].into_iter().enumerate() {
+            let (x, y) = (-2.9 + 0.25 * i as f32, 0.3 + 0.2 * i as f32);
+            spawn("smoke", plain(), 2, &[(kind, [x, y, 3.0]), (kind, [x + 0.5, y, 3.2])]);
+        }
+        let tnt = state("minecraft:tnt");
+        let shards = [0, 1, 2, 3].map(|i| (Kind::Block, [2.0 + 0.2 * i as f32, -1.2 + 0.1 * i as f32, 3.0]));
+        spawn("shards of blocks", Options { state: tnt, ..plain() }, 1, &shards);
+        let shards = shards.map(|(kind, [x, y, z])| (kind, [x, y + 0.25, z]));
+        spawn("shards of blocks", Options { state: glass, ..plain() }, 1, &shards);
+        let registry = &self.data.registry("minecraft:item").expect("items").entries;
+        let gold = registry.iter().position(|name| name == "minecraft:gold_ingot").expect("gold") as i32;
+        let shards = shards.map(|(_, [x, y, z])| (Kind::Item, [x, y + 2.3, z]));
+        spawn("shards of items", Options { item: gold, ..plain() }, 1, &shards);
+        let barrier = Options { state: state("minecraft:barrier"), ..plain() };
+        spawn("shards of items", barrier, 1, &[(Kind::BlockMarker, [2.9, 1.9, 4.0])]);
+        // Each orientation; what is upright, far from the middle.
+        spawn("shriek", plain(), 15, &[(Kind::Shriek, [-2.4, -1.6, 4.0])]);
+        let upright = [[-3.0, -0.6, 3.0], [2.9, 0.4, 3.0]].map(|p| (Kind::TrialDetection, p));
+        spawn("upright particles", plain(), 5, &upright);
+        let goal = world(at(-3.0, 6.0, 1.0)).map(|c| c.floor() as i32);
+        let signal = Options { vib: Some((rc_proto_v777::entity::VibDest::Block(goal), 20)), ..plain() };
+        spawn("vibration", signal, 3, &[(Kind::Vibration, [-1.8, -1.0, 3.0])]);
+        self.particles.show_only(&born);
+        let grid = rc_world::ChunkGrid::new(2);
+        let around = TickWorld { grid: &grid, min_y: 0, height: 64, phys: &self.phys, player: None, scope: None };
+        let cull = ParticleCull::LikeEntities(&everything);
+        self.particles.prepare(&mut r.particles, &around, EYE, YAW, PITCH, 0.9, cull);
+
+        let weather = &mut r.weather;
+        weather.insts.clear();
+        let mut counts = [0; 2];
+        for (kind, thing, x, p) in
+            [(0, "rain", -1.2, [3.4, 117.0, 0.0, 0.0]), (1, "snow", 1.4, [0.3, 0.5, 0.7, -0.4])]
+        {
+            for z in [3.0, 4.5, 6.0].into_iter().filter(|_| shows(thing)) {
+                let [middle, half] = [at(x, 0.0, z), right * 0.5];
+                let pos = [middle.x, middle.z, middle.y - 7.5, middle.y + 7.25];
+                let light = (3 * 16) | ((15 * 16) << 8);
+                weather.insts.push(RainColumn { pos, half: [half.x, half.z], p, light, kind });
+                counts[kind as usize] += 1;
+            }
+        }
+        weather.counts = (counts[0], counts[1]);
+        weather.frame = RainFrame { ticks: [12_345, 12_345 & 511, 0, 0], f: [0.9, 0.9, 100.0, 0.0] };
+        weather.dirty = true;
     }
 
     /// The image of the very next frame.
@@ -613,7 +681,10 @@ fn compare(event_loop: &mut EventLoop<()>, windows: &mut HiddenWindows, folder: 
             stage.frame(&view.env(&of_the_fog));
             let (of_packs, _) = stage.sections();
             // The things that have stages of that transparency are ours as long as it is on.
-            assert_eq!(stage.r.drawn_by_packs(Family::Clouds), !view.improved_transparency, "{api}, {}", view.name);
+            for family in [Family::Clouds, Family::Particles, Family::Weather] {
+                let by_packs = stage.r.drawn_by_packs(family);
+                assert_eq!(by_packs, !view.improved_transparency, "{api}, {}: {family:?}", view.name);
+            }
             packs = stage.r.pack_shaders.take();
             // Up to 3 levels apart on the banner, whose patterns are blended one over the other.
             let (far, near) = (unlike(&found, &expected, 16), unlike(&found, &expected, 3));
