@@ -120,7 +120,9 @@ impl Server {
         if set {
             self.proj.direct_hit = Some(Box::new(p.clone()));
         }
+        let outer = self.proj.hitting.replace(p.id);
         let r = self.proj_shown_to_commands(p, f);
+        self.proj.hitting = outer;
         if set {
             self.proj.direct_hit = None;
         }
@@ -131,6 +133,7 @@ impl Server {
     /// becomes the direct entity of its explosion's damage; its compound is only built when an open
     /// criterion may read it.
     pub(crate) fn blast_direct_next(&mut self, by: Option<Ent>, id: i32, nbt: impl FnOnce(&Server) -> rc_proto::nbt::Nbt) {
+        self.proj.blast_id_next = Some(id);
         if self.direct_entity_read(by) {
             self.proj.blast_next = Some((id, nbt(self)));
         }

@@ -22,6 +22,11 @@ pub(crate) struct PlayerMotion {
     to_send: bool,
     /// Where the body was at the end of the player's own tick, before it was put back.
     swing: Option<[f64; 3]>,
+    /// It jumped, was pushed or knocked back: the others are told of it, velocity included, at the next
+    /// tracking, whichever tick it falls on.
+    needs_sync: bool,
+    /// Its client sent a movement packet since the last tracking.
+    moved: bool,
 }
 
 impl PlayerMotion {
@@ -54,7 +59,31 @@ impl PlayerMotion {
 
     /// A new player entity: nothing asks for its velocity yet.
     pub(crate) fn forget_request(&mut self) {
-        (self.to_send, self.swing) = (false, None);
+        (self.to_send, self.swing, self.needs_sync) = (false, None, false);
+    }
+
+    /// The others are to be told of its moves at the next tracking.
+    pub(crate) fn request_sync(&mut self) {
+        self.needs_sync = true;
+    }
+
+    pub(crate) fn needs_sync(&self) -> bool {
+        self.needs_sync
+    }
+
+    /// Its client sent a movement packet, its own or its vehicle's.
+    pub(crate) fn note_movement(&mut self) {
+        self.moved = true;
+    }
+
+    pub(crate) fn moved(&self) -> bool {
+        self.moved
+    }
+
+    /// The tracking has gone by; `told`: it looked at the moves.
+    pub(crate) fn tracked(&mut self, told: bool) {
+        self.moved = false;
+        self.needs_sync &= !told;
     }
 
     /// Teleported: what the tick's fall reached is of the place left, nobody is told of it.
@@ -103,6 +132,13 @@ impl Server {
         b
     }
 
+    /// A movement packet of the installed player was accepted: who sees it, whom it sees and its
+    /// waypoints are looked at again.
+    pub(crate) fn note_movement(&mut self) {
+        self.waypoints.note_movement_packet(self.player_id);
+        self.life.attrs.motion.note_movement();
+    }
+
     /// One tick of the installed player's velocity on the server's side. A passenger's is zero:
     /// its vehicle carries it.
     pub(crate) fn player_velocity_tick(&mut self) {
@@ -125,10 +161,13 @@ impl Server {
         let mut b = self.take_player_body();
         b.pos = from;
         let on_ground = std::mem::replace(&mut b.on_ground, true);
-        b.server_jump(&self.world_for_room(self.room_for_player().standing_at(from)), &self.phys);
+        let jumped = b.server_jump(&self.world_for_room(self.room_for_player().standing_at(from)), &self.phys);
         b.on_ground = on_ground;
         self.mobs.player_vel = b.vel;
         self.life.attrs.motion.body = Some(b);
+        if jumped {
+            self.life.attrs.motion.request_sync();
+        }
     }
 
     /// The installed player's velocity goes to its client at the next tracking.
@@ -145,32 +184,37 @@ impl Server {
                 ctx.is_some_and(|c| c.attrs.motion.to_send)
             };
             if asked(self) {
-                self.as_guest(i, |sv| {
-                    sv.send_requested_velocity();
-                });
+                self.as_guest(i, Server::send_requested_velocity);
             }
         }
     }
 
-    /// The installed player's velocity sent if a hurt asked for it.
-    fn send_requested_velocity(&mut self) -> bool {
-        let asked = std::mem::take(&mut self.life.attrs.motion.to_send);
-        if asked {
+    /// The installed player's velocity, sent to it and to those who see it if a hurt asked for it.
+    fn send_requested_velocity(&mut self) {
+        if std::mem::take(&mut self.life.attrs.motion.to_send) {
+            self.send_to_observers_of_current_player(self.told_velocity());
             self.send_player_velocity();
         }
-        asked
     }
 
     /// End of a blow of another player on the installed one: the velocity its hurt asked for goes
-    /// out at once, raw, and the server takes back the one from before the blow (`before`).
+    /// out at once, to it alone, and the server takes back the one from before the blow (`before`).
     pub(crate) fn send_velocity_of_blow(&mut self, before: [f64; 3]) {
-        if self.send_requested_velocity() {
+        if std::mem::take(&mut self.life.attrs.motion.to_send) {
+            self.send_player_velocity();
             self.mobs.player_vel = before;
         }
     }
 
+    /// Pushes the installed player by `v`: added to its velocity, which the others are told at the
+    /// next tracking.
+    pub(crate) fn player_push(&mut self, v: [f64; 3]) {
+        self.player_add_velocity(v);
+        self.life.attrs.motion.request_sync();
+    }
+
     /// Adds `v` to the installed player's velocity on the server's side. Its client hears of it
-    /// only through a hurt's request or an explicit send.
+    /// only through a hurt's request or an explicit send; nothing tells the others ([`Self::player_push`]).
     pub(crate) fn player_add_velocity(&mut self, v: [f64; 3]) {
         let pv = self.mobs.player_vel;
         self.mobs.player_vel = [pv[0] + v[0], pv[1] + v[1], pv[2] + v[2]];
@@ -178,16 +222,20 @@ impl Server {
 
     /// The installed player's velocity sent to its client now; a hurt's request, if any, stays.
     pub(crate) fn send_player_velocity(&self) {
+        let _ = self.send_to_current(self.told_velocity());
+    }
+
+    fn told_velocity(&self) -> rc_client::Event {
         let velocity = super::track::lp_quantize(self.mobs.player_vel);
-        let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Motion { id: self.player_id, velocity }));
+        rc_client::Event::Entity(rc_client::EntityEvent::Motion { id: self.player_id, velocity })
     }
 
     /// Impulse the server gives its player at once (enchantment): added, then sent, which answers
     /// a hurt's request as well.
     pub(crate) fn player_impulse(&mut self, v: [f64; 3]) {
         self.player_add_velocity(v);
-        self.request_player_velocity();
-        self.send_requested_velocity();
+        self.life.attrs.motion.to_send = false;
+        self.send_player_velocity();
     }
 
     /// The installed player's swing or stab knocked its target back: it stops sprinting and keeps 0.6
@@ -211,14 +259,14 @@ impl Server {
         {
             return;
         }
-        self.player_add_velocity([xa, 0.0, za]);
+        self.player_push([xa, 0.0, za]);
     }
 
     /// Entity push of the player against the mob `a`: moved apart from each other by
     /// 0.05 at most (the player on one side, the mob on the other).
     pub(crate) fn player_push_from(&mut self, a: &mut Mob) {
         let Some((xa, za)) = Self::entity_push_amount(self.pos, a.pos()) else { return };
-        self.player_add_velocity([-xa, 0.0, -za]);
+        self.player_push([-xa, 0.0, -za]);
         a.vel = [a.vel[0] + xa, a.vel[1], a.vel[2] + za];
         a.needs_sync = true;
     }
@@ -231,6 +279,7 @@ impl Server {
         if power <= 0.0 {
             return;
         }
+        self.life.attrs.motion.request_sync();
         while xd * xd + zd * zd < f64::from(1.0e-5f32) {
             xd = (self.mobs.rng.next_double() - self.mobs.rng.next_double()) * 0.01;
             zd = (self.mobs.rng.next_double() - self.mobs.rng.next_double()) * 0.01;

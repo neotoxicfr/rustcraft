@@ -68,6 +68,8 @@ pub(crate) struct PlayerPlace {
     pub gliding: bool,
     /// Carried by a vehicle.
     pub passenger: bool,
+    /// It jumped, was pushed or knocked back since the last tracking.
+    pub needs_sync: bool,
 }
 
 /// What those who see a player are told of its moves in a tick.
@@ -90,6 +92,10 @@ fn delta(d: [i16; 3], ticks: i16) -> Delta {
     if ticks == 0 { Delta::Linear(d) } else { Delta::Step(ticks.into(), d) }
 }
 
+fn section_of(pos: [f64; 3]) -> [i32; 3] {
+    super::mth::block_of(pos).map(|c| c >> 4)
+}
+
 /// Ticks between two looks at the changes of a mob.
 fn interval_of(m: &Mob) -> i32 {
     if m.kind == super::species::Kind::Allay { 2 } else { 3 }
@@ -101,6 +107,8 @@ pub(crate) struct PlayerTracker {
     of: Tracker,
     /// Its yaw at the tick before.
     seen_yaw: i8,
+    /// The chunk section it was in at the tick before.
+    section: [i32; 3],
     /// The world it is tracked in.
     world: Box<str>,
 }
@@ -113,10 +121,16 @@ impl PlayerTracker {
             last_yaw: pack_degrees(p.yaw),
             last_pitch: pack_degrees(p.pitch),
             last_head: pack_degrees(p.yaw),
+            last_vel: p.vel,
             was_on_ground: p.on_ground,
             ..Default::default()
         };
-        PlayerTracker { of, seen_yaw: pack_degrees(p.yaw), world: world.into() }
+        PlayerTracker { of, seen_yaw: pack_degrees(p.yaw), section: section_of(p.pos), world: world.into() }
+    }
+
+    /// Whether the player has gone to another chunk section since the last tick of the tracker.
+    pub(crate) fn changes_section(&self, p: &PlayerPlace) -> bool {
+        self.section != section_of(p.pos)
     }
 
     pub(crate) fn world(&self) -> &str {
@@ -131,16 +145,17 @@ impl PlayerTracker {
     }
 
     /// One tick of the tracker of player `id`, who is at `p`: what those who see it are told of its
-    /// moves, one tick in two or as soon as its data changed (`data_changed`). `None`: nothing at
-    /// all goes out in this tick.
+    /// moves, one tick in two or as soon as its data changed (`data_changed`) or it was thrown about
+    /// (`PlayerPlace::needs_sync`). `None`: nothing at all goes out in this tick.
     pub(crate) fn tick(&mut self, id: i32, p: &PlayerPlace, data_changed: bool) -> Option<PlayerMoves> {
         let (yaw, pitch) = (pack_degrees(p.yaw), pack_degrees(p.pitch));
         // The head follows at the end of the player's own tick, after this look in the game.
         let head = std::mem::replace(&mut self.seen_yaw, yaw);
+        self.section = section_of(p.pos);
         let t = &mut self.of;
         let tick = t.tick;
         t.tick += 1;
-        let pass = tick % 2 == 0 || data_changed;
+        let pass = tick % 2 == 0 || data_changed || p.needs_sync;
         let ticks = t.count_tick(pass);
         if !pass {
             return None;
@@ -178,7 +193,7 @@ impl PlayerTracker {
                 let delta = moved.then(|| delta(units.map(|v| v as i16), ticks));
                 step = Some(EntityEvent::Move(Move { id, on_ground: p.on_ground, delta, rot: turned.then(turn) }));
             }
-            if p.gliding && velocity_changed(t.last_vel, p.vel) {
+            if (p.gliding || p.needs_sync) && velocity_changed(t.last_vel, p.vel) {
                 t.last_vel = p.vel;
                 told.steps[0] = Some(EntityEvent::Motion { id, velocity: lp_quantize(p.vel) });
             }

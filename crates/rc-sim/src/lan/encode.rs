@@ -523,13 +523,16 @@ impl Server {
                 write_varint(w, *id);
                 yaw.encode(w);
             })),
-            // Damage: type kept, causes and source position unknown (absent).
-            EntityEvent::Damage { id, source } => out.push(pk(ids.damage_event, |w| {
-                write_varint(w, *id);
-                write_varint(w, *source);
-                write_varint(w, 0);
-                write_varint(w, 0);
-                false.encode(w);
+            EntityEvent::Damage(d) => out.push(pk(ids.damage_event, |w| {
+                write_varint(w, d.id);
+                write_varint(w, d.source);
+                for entity in [d.cause, d.direct] {
+                    write_varint(w, entity.map_or(0, |id| id.wrapping_add(1)));
+                }
+                d.pos.is_some().encode(w);
+                for c in d.pos.iter().flatten() {
+                    c.encode(w);
+                }
             })),
             EntityEvent::Passengers { vehicle, passengers } => out.push(pk(ids.set_passengers, |w| {
                 write_varint(w, *vehicle);

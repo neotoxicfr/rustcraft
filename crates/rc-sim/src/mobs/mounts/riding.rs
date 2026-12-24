@@ -1109,6 +1109,7 @@ impl Server {
         self.mobs.mounts.riding.last_good = v.pos();
         let moved = [to[0] - old[0], to[1] - old[1], to[2] - old[2]];
         self.note_known_movement(moved);
+        self.note_movement();
         // Its fall and its landing are those its client tells, like the player's own.
         let effect_pos = self.mob_below(&v, 0.2);
         self.land_and_fall(&mut v, moved, effect_pos);

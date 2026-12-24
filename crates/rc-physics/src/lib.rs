@@ -2080,11 +2080,11 @@ impl Player {
         }
     }
 
-    fn jump_from_ground(&mut self, w: &dyn World, t: &Tables) {
+    fn jump_from_ground(&mut self, w: &dyn World, t: &Tables) -> bool {
         let factor = self.block_jump_factor(w, t);
         let p = self.attr("minecraft:jump_strength") as f32 * factor + self.jump_boost_power();
         if p <= 1.0e-5 {
-            return;
+            return false;
         }
         self.vel[1] = f64::from(p).max(self.vel[1]);
         if self.sprinting {
@@ -2092,6 +2092,7 @@ impl Player {
             self.vel[0] += f64::from(-sin_t(r) * 0.2);
             self.vel[2] += f64::from(cos_t(r) * 0.2);
         }
+        true
     }
 
     /// The speeds too small to count, forgotten at the start of the AI step: the two horizontal
@@ -2131,10 +2132,10 @@ impl Player {
     }
 
     /// The jump a server recognizes in its player's movement (it left the ground upwards): the
-    /// velocity of a jump from where the body stands.
-    pub fn server_jump(&mut self, w: &dyn World, t: &Tables) {
+    /// velocity of a jump from where the body stands. False if it has no strength to jump.
+    pub fn server_jump(&mut self, w: &dyn World, t: &Tables) -> bool {
         self.update_support(&self.ctx(w, t));
-        self.jump_from_ground(w, t);
+        self.jump_from_ground(w, t)
     }
 
     /// Jump boost bonus: 0.1 × (amplifier + 1).

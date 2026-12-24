@@ -684,7 +684,7 @@ impl Server {
         self.s8_used(&s.id); // S9
         // Impulse: the client pushes the player; the server does the same to the velocity it keeps,
         // without sending it, and arms the spin attack.
-        self.player_add_velocity(rc_physics::riptide_push(self.yaw, self.pitch, r));
+        self.player_push(rc_physics::riptide_push(self.yaw, self.pitch, r));
         self.proj_player.spin = 20;
         self.proj_player.spin_damage = 8.0;
         self.proj_player.spin_item = self.slots[slot].clone();

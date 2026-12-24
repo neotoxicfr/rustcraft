@@ -1706,15 +1706,20 @@ impl Server {
                 continue;
             }
             let Some(c) = &g.ctx else { continue };
-            list.push(Shown::guest(k, c, &self.waypoints));
+            list.push(Shown::guest(k, c));
         }
         let replaced: SmallVec<[i32; 1 + GUEST_SEATS]> =
             list.iter().filter(|t| t.entity_data.borrow_mut().take_replaced()).map(|t| t.id).collect();
+        // Who sees whom only changes when one of the two sends a movement packet, goes to another
+        // section or comes into the world, like the game's.
+        let mut stirred: SmallVec<[i32; 1 + GUEST_SEATS]> = SmallVec::new();
         for t in &list {
             if replaced.contains(&t.id) {
                 trackers.remove(&t.id);
             }
-            t.track_in_its_world(&mut trackers);
+            if t.track_in_its_world(&mut trackers) || t.moved || trackers[&t.id].changes_section(&t.place) {
+                stirred.push(t.id);
+            }
             // Set by the player's packets, and what a blow or a command between two ticks changed.
             let mut data = t.entity_data.borrow_mut();
             data.set_shared_flags(entity_data::BY_PACKET, t.shared_flags);
@@ -1732,7 +1737,8 @@ impl Server {
                 if renewed {
                     out.push((v.who, Event::Entity(EntityEvent::Remove(vec![t.id]))));
                 }
-                if v.sees(t, blocks) || was && !renewed && v.still_shown(t, blocks, &trackers[&t.id]) {
+                let looked_at = stirred.contains(&v.id) || stirred.contains(&t.id);
+                if if looked_at { v.sees(t, blocks) } else { was && v.shares_world_with(t) } {
                     pairs.insert((v.id, t.id));
                     if !was || renewed {
                         out.push((v.who, Event::Bundle(self.pair_player(t, &trackers[&t.id]))));
@@ -1745,6 +1751,7 @@ impl Server {
         // Changes since the last tick. An observer paired just above was given the state last told
         // to the others: it hears of them too.
         // One removed from the world after its death is tracked no more, not even for itself.
+        let mut told: SmallVec<[i32; 1 + GUEST_SEATS]> = SmallVec::new();
         for t in list.iter().filter(|t| !t.removed) {
             let id = t.id;
             // Every value written since the last send, in one packet like the game's tracker, then
@@ -1752,6 +1759,7 @@ impl Server {
             let values = t.entity_data.borrow_mut().take_unsent();
             let tracker = trackers.get_mut(&id).expect("made above");
             let Some(moves) = tracker.tick(id, &t.place, !values.is_empty()) else { continue };
+            told.push(id);
             // The velocity asked for goes to the player itself elsewhere; its moves never do.
             let mut tell = |event: &dyn Fn() -> Event, to_itself: bool| {
                 let observers = list.iter().filter(|v| pairs.contains(&(v.id, id)));
@@ -1773,10 +1781,14 @@ impl Server {
             }
         }
         drop(list);
+        self.life.attrs.motion.tracked(told.contains(&self.player_id));
         if let Some(l) = &mut self.lan {
             l.pairs_next = std::mem::replace(&mut l.pairs, pairs);
             l.pairs_next.clear();
             l.trackers = trackers;
+            for c in l.guests.iter_mut().filter_map(|g| g.ctx.as_deref_mut()) {
+                c.attrs.motion.tracked(told.contains(&c.player_id));
+            }
         }
         for (who, e) in out {
             self.send_to(who, e);
@@ -1813,7 +1825,7 @@ impl Server {
                 .iter()
                 .enumerate()
                 .filter(|(_, g)| g.joined)
-                .filter_map(|(k, g)| Some(Shown::guest(k, g.ctx.as_deref()?, &self.waypoints))),
+                .filter_map(|(k, g)| Some(Shown::guest(k, g.ctx.as_deref()?))),
         );
         let mut out: Vec<(Option<usize>, Event)> = Vec::new();
         for v in &list {
@@ -2082,10 +2094,10 @@ impl Server {
         let mut q = std::mem::take(&mut self.queue);
         q.sort_by_key(|&(x, z)| (x - cx) * (x - cx) + (z - cz) * (z - cz));
         // A spectator may load nothing (`spectators_generate_chunks` false): like the host's, its
-        // client only gets the chunks already there.
+        // client only gets the chunks already there, with those around them.
         let loads = self.loads_chunks();
         // Whatever the simulation distance: the game loads them for the view alone.
-        let waits = loads && crate::zone_loading::loaded_square_on();
+        let waits = crate::zone_loading::loaded_square_on();
         if loads {
             let mut wanted = q[..n.min(q.len())].to_vec();
             for i in 0..if waits { wanted.len() } else { 0 } {
@@ -2340,9 +2352,9 @@ fn looks_through_own_eyes(camera: Option<crate::commands::ents::E>) -> bool {
 
 impl<'a> Shown<'a> {
     /// Guest `k` from its kept state.
-    fn guest(k: usize, c: &'a ctx::PlayerCtx, moves: &crate::waypoints::Waypoints) -> Shown<'a> {
+    fn guest(k: usize, c: &'a ctx::PlayerCtx) -> Shown<'a> {
         Shown {
-            moved: moves.sent_movement_packet(c.player_id),
+            moved: c.attrs.motion.moved() || !looks_through_own_eyes(c.prog.cmds.camera),
             who: Some(k),
             id: c.player_id,
             uuid: c.uuid,
@@ -2354,6 +2366,7 @@ impl<'a> Shown<'a> {
                 vel: c.player_vel,
                 gliding: c.proj_player.fall_flying,
                 passenger: c.ride.vehicle.is_some() || c.pcart.vehicle.is_some() || c.seat.is_some(),
+                needs_sync: c.attrs.motion.needs_sync(),
             },
             spectator: c.game_mode == 3,
             removed: c.vit.removed_after_death(),
@@ -2387,26 +2400,10 @@ impl<'a> Shown<'a> {
     /// Does this player (observer) see `t`, players being shown `blocks` blocks away?
     fn sees(&self, t: &Shown<'_>, blocks: i32) -> bool {
         let shown = if self.spectator { t.own_camera } else { !t.spectator };
-        shown && self.reaches(t, blocks)
-    }
-
-    /// Same world, within range, in a chunk this player has.
-    fn reaches(&self, t: &Shown<'_>, blocks: i32) -> bool {
         let from = crate::mobs::track::ShownFrom::new(t.place.pos, blocks);
-        self.shares_world_with(t)
+        shown
+            && self.shares_world_with(t)
             && from.seen_by(&crate::mobs::track::ObserverView { pos: self.place.pos, view: self.view, sent: self.sent })
-    }
-
-    /// `t`, whom this player saw, has become a spectator (or this player is one no more): like the
-    /// game's, `t` leaves its client with the next move of either only, invisible until then.
-    fn still_shown(&self, t: &Shown<'_>, blocks: i32, tracker: &PlayerTracker) -> bool {
-        let section = |p: [f64; 3]| crate::mobs::mth::block_of(p).map(|c| c >> 4);
-        t.spectator
-            && !self.spectator
-            && !self.moved
-            && !t.moved
-            && section(tracker.last_told().0) == section(t.place.pos)
-            && self.reaches(t, blocks)
     }
 }
 
@@ -2414,7 +2411,7 @@ impl Server {
     /// The host (installed, outside any swap) as the tracking of the others sees it.
     fn shown_host(&self) -> Shown<'_> {
         Shown {
-            moved: self.waypoints.sent_movement_packet(self.player_id),
+            moved: self.life.attrs.motion.moved() || !looks_through_own_eyes(self.prog.cmds.camera),
             who: None,
             id: self.player_id,
             uuid: self.uuid,
@@ -2428,6 +2425,7 @@ impl Server {
                 passenger: self.mobs.mounts.riding.vehicle.is_some()
                     || self.pcart.vehicle.is_some()
                     || self.deco.seat.is_some(),
+                needs_sync: self.life.attrs.motion.needs_sync(),
             },
             spectator: self.game_mode == 3,
             removed: self.life.vit.removed_after_death(),

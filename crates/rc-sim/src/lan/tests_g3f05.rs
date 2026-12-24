@@ -308,10 +308,13 @@ fn skin_arm_and_spectator() {
         guest_packets(&g).iter().any(|p| id_of(p) == rm && body(p)[1..].starts_with(&varint(hid)))
     };
     assert!(!removed(&mut t), "nobody has moved");
-    t.s.waypoints.note_movement_packet(hid);
+    t.s.note_movement();
     assert!(removed(&mut t), "spectator hidden");
-    // Back to survival: added again.
+    // Back to survival: added again, once either moves too.
     t.s.game_mode = 0;
+    t.s.lan_tick();
+    assert!(!guest_told(&t, &g, hid).contains(&Told::Added), "nobody has moved");
+    t.s.note_movement();
     t.s.lan_tick();
     assert!(guest_told(&t, &g, hid).contains(&Told::Added), "host added again");
 }
@@ -332,12 +335,13 @@ fn spectator_paired_later_sees_the_invisible_flag() {
     t.s.set_game_mode(3);
     t.s.vitals_tick();
     let hid = t.s.player_id;
-    t.s.waypoints.note_movement_packet(hid);
+    t.s.note_movement();
     t.s.lan_tick();
     let removed = ids(&t).remove_entities;
     assert!(guest_packets(&g).iter().any(|p| id_of(p) == removed && body(p)[1..].starts_with(&varint(hid))));
-    // The guest turns spectator in turn: the host is paired again, flags first in its data.
+    // The guest turns spectator in turn: the host is paired again as it moves, flags first in its data.
     t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap().game_mode = 3;
+    t.s.note_movement();
     t.s.lan_tick();
     let ps = guest_packets(&g);
     let (add, data) = (ids(&t).add_entity, ids(&t).set_entity_data);
@@ -490,10 +494,12 @@ fn observer_paired_later_holds_the_effect_particles_and_ambient_flag() {
     assert_eq!(held_by_host, Some(guest_with_haste), "guest already paired: told by the sync");
     // The host no longer holds the guest's chunk: the guest leaves its view, then comes back.
     t.s.sent.remove(&(0, 0));
+    t.s.note_movement();
     t.s.lan_tick();
     follow_effect_data(&mut held_by_host, host_told(&t, g.id));
     assert_eq!(held_by_host, None, "guest out of the host's view");
     t.s.sent.insert((0, 0));
+    t.s.note_movement();
     t.s.lan_tick();
     follow_effect_data(&mut held_by_host, host_told(&t, g.id));
     assert_eq!(held_by_host, Some(guest_with_haste), "guest paired again with its list");
@@ -1442,7 +1448,12 @@ pub(super) fn sound_id(t: &T, name: &str) -> i32 {
 
 /// Sound events the host received.
 pub(super) fn host_sound_ids(t: &T) -> Vec<i32> {
-    drain(t)
+    sound_ids(&drain(t))
+}
+
+/// Sound events among `events`.
+pub(super) fn sound_ids(events: &[Event]) -> Vec<i32> {
+    events
         .iter()
         .filter_map(|e| match e {
             Event::Sound(s) => match s.sound {

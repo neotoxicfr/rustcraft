@@ -1584,7 +1584,7 @@ impl Server {
                 // The game updates the player's waypoint connections on each accepted movement
                 // packet (loaded client, no teleport awaited), even one that changes nothing.
                 if self.loaded && self.teleport.is_none() {
-                    self.waypoints.note_movement_packet(self.player_id);
+                    self.note_movement();
                 }
                 let (before, was) = (self.pos, self.on_ground);
                 self.on_move(pos, rot, on_ground, horizontal_collision);

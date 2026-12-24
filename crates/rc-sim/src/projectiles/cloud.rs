@@ -505,6 +505,7 @@ impl Server {
 
     /// The effects of cloud `c` on one living entity (`by`: its owner).
     fn cloud_effects_on(&mut self, e: Ent, effects: &[Inst], by: Option<Ent>, c: &Cloud) {
+        let outer = self.proj.hitting.replace(c.id);
         for eff in effects {
             if crate::lootfn::instantaneous(&eff.id) {
                 // Indirect magic (source: the cloud, author: its owner): knockback from
@@ -514,6 +515,7 @@ impl Server {
                 self.give_ent_effect(e, eff.clone(), 1.0, Some(Who::Cloud(c)));
             }
         }
+        self.proj.hitting = outer;
     }
 }
 

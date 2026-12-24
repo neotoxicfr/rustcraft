@@ -303,6 +303,7 @@ impl Server {
         self.reset_stat("minecraft:custom", "minecraft:time_since_rest");
         let at = [f64::from(head[0]) + 0.5, f64::from(head[1]) + h + 0.125, f64::from(head[2]) + 0.5];
         self.teleport_to(at);
+        self.life.attrs.motion.request_sync();
         self.set_bed_occupied(head, true);
         // The game sets the pose here, outside its end-of-tick rule: under glass or a slab the
         // flat box no longer fits on the bed, and that rule then keeps this pose.

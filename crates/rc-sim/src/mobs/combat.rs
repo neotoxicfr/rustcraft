@@ -551,7 +551,9 @@ impl Server {
             self.bind_mob_to_installed_player(m);
         }
         if full {
-            let _ = self.send(Event::Entity(EntityEvent::Hurt { id: m.id, yaw: 0.0 }));
+            if let Some(e) = self.damage_told(m.id, ty, self.id_of(by), src) {
+                let _ = self.send(Event::Entity(EntityEvent::Damage(e)));
+            }
             if !self.dmg_tag(ty, "minecraft:no_impact") {
                 m.track.sync_velocity = true;
             }
@@ -1309,19 +1311,19 @@ impl Server {
     /// The rest of `player_hurt_by_mob`, damage `d` already scaled; `m`: copy of the mob, kept as
     /// the damage source for the time of the hit.
     fn player_hurt_by_mob_scaled(&mut self, m: Box<Mob>, ty: &str, d: f32, kb: Option<(f64, f64)>) -> bool {
-        let full = self.life.vit.cooldown <= 10;
         // W8c: without a source set by the caller (projectile, explosion), the mob hits
         // itself: position, weapon that disables the shield.
         let along_flight = self.prog.dmg_src.along_flight;
         if self.prog.dmg_src.pos.is_none() {
             self.prog.dmg_src = self.melee_src(&m, ty);
         }
+        let src = &mut self.prog.dmg_src;
+        (src.cause, src.push, src.along_flight) = (Some(m.id), kb, along_flight);
         // Recorded before the hurt, like a player's hit (`hurt_by_player`): a death inside it reads
         // its killer there.
         let before = (self.mobs.player_hurt_by, self.mobs.player_hurt_by_player, self.mobs.player_attacker_died);
         self.player_blames(&m, ty);
         self.prog.hurt_parts = None;
-        let at = self.pos;
         // Direct attacker, named in the death message ("killed by a husk").
         self.mobs.hit_by = Some(m.kind);
         self.prog.attacker = Some(m); // S9: damage source
@@ -1333,14 +1335,8 @@ impl Server {
             if self.prog.hurt_parts.is_none() {
                 (self.mobs.player_hurt_by, self.mobs.player_hurt_by_player, self.mobs.player_attacker_died) = before;
             }
-            return false;
         }
-        if full && !self.dmg_tag(ty, "minecraft:no_knockback") {
-            // Without an origin, the game still pushes, in a randomly drawn direction.
-            let (xd, zd) = self.knockback_once_up(kb, at, along_flight);
-            self.player_knockback(0.4, xd, zd);
-        }
-        true
+        ok
     }
 
     /// Who is responsible for a hurt of the installed player by the mob `m`, by the rule of any
@@ -1371,18 +1367,54 @@ impl Server {
         }
     }
 
-    /// Damage without a responsible mob on the player, with the game's default knockback: direction
-    /// `kb` (`xd`, `zd`: origin minus player, or opposite of a projectile's velocity), drawn
-    /// at random without an origin; nothing for `no_knockback` types.
+    /// Damage without a responsible mob on the player, its default knockback from the direction `kb`.
     pub(crate) fn player_hurt_kb(&mut self, ty: &str, amount: f32, kb: Option<(f64, f64)>) -> bool {
-        let full = self.life.vit.cooldown <= 10;
-        let (at, along_flight) = (self.pos, self.prog.dmg_src.along_flight);
-        let ok = self.hurt(ty, amount);
-        if ok && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
-            let (xd, zd) = self.knockback_once_up(kb, at, along_flight);
-            self.player_knockback(0.4, xd, zd);
-        }
-        ok
+        self.prog.dmg_src.push = kb;
+        self.hurt(ty, amount)
+    }
+
+    /// The entity `by` names, seen from the installed player.
+    pub(crate) fn id_of(&self, by: Option<Ent>) -> Option<i32> {
+        by.map(|e| match e {
+            Ent::Player => self.player_id,
+            Ent::Mob(id) => id,
+        })
+    }
+
+    /// `damage_event` of a hit of type `ty` on entity `id`: `by` is responsible for it; what touched
+    /// is the projectile, the fangs or the blast being resolved for the types dealt through one, `by`
+    /// itself for the others. The place `from` is only told for the blast of a bed or an anchor, which
+    /// comes from no entity. A command names all three itself.
+    pub(crate) fn damage_told(
+        &mut self,
+        id: i32,
+        ty: &str,
+        by: Option<i32>,
+        from: Option<[f64; 3]>,
+    ) -> Option<rc_proto_v777::entity::DamageEvent> {
+        let source = self.regs.entries("minecraft:damage_type").iter().position(|e| e == ty)? as i32;
+        let through = self.proj.hitting;
+        let (cause, direct, pos) = self.proj.command_source.take().unwrap_or_else(|| match ty {
+            "minecraft:falling_block"
+            | "minecraft:falling_anvil"
+            | "minecraft:falling_stalactite"
+            | "minecraft:unattributed_fireball" => (through, through, None),
+            "minecraft:arrow"
+            | "minecraft:trident"
+            | "minecraft:thrown"
+            | "minecraft:mob_projectile"
+            | "minecraft:spit"
+            | "minecraft:fireworks"
+            | "minecraft:fireball"
+            | "minecraft:wither_skull"
+            | "minecraft:wind_charge"
+            | "minecraft:indirect_magic"
+            | "minecraft:explosion"
+            | "minecraft:player_explosion" => (by, through.or(by), None),
+            "minecraft:bad_respawn_point" => (None, None, from),
+            _ => (by, by, None),
+        });
+        Some(rc_proto_v777::entity::DamageEvent { id, source, cause, direct, pos })
     }
 
     /// Takes back onto the mob `m` what the retaliation of a parried hit changed on it.
@@ -1680,15 +1712,10 @@ impl Server {
         if self.refuses_player_damage(&hit.name) {
             return (None, None);
         }
-        let ty = hit.ty.as_str();
-        let full = self.life.vit.cooldown <= 10;
         let old = self.life.vit.health;
         let (parts, ok) = self.pvp_hurt(hit);
         if !ok {
             return (parts, None);
-        }
-        if full && !self.dmg_tag(ty, "minecraft:no_knockback") {
-            self.player_knockback(0.4, hit.pos[0] - self.pos[0], hit.pos[2] - self.pos[2]);
         }
         if hit.knockback > 0.0 {
             let (s, c) = (sin(hit.yaw * DEG), cos(hit.yaw * DEG));
@@ -1713,15 +1740,10 @@ impl Server {
             self.prog.dmg_src = Default::default();
             return false;
         }
-        let full = self.life.vit.cooldown <= 10 || self.dmg_tag(ty, "minecraft:bypasses_cooldown");
         self.prog.attacker_player = Some((author.display.clone(), author.named_item.clone()));
-        let (at, along_flight) = (self.pos, self.prog.dmg_src.along_flight);
+        self.prog.dmg_src.push = kb;
         let landed = self.hurt_by_player(ty, amount, author.id);
         self.prog.attacker_player = None;
-        if landed && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
-            let (xd, zd) = self.knockback_once_up(kb, at, along_flight);
-            self.player_knockback(0.4, xd, zd);
-        }
         landed
     }
 
@@ -1734,6 +1756,7 @@ impl Server {
             direct_living: true,
             disable_secs: hit.disable_secs,
             attacker_pos: Some(hit.pos),
+            push: Some((hit.pos[0] - self.pos[0], hit.pos[2] - self.pos[2])),
             ..Default::default()
         };
         self.prog.attacker_player = Some((hit.display.clone(), hit.named_item.clone()));
@@ -1759,6 +1782,7 @@ impl Server {
         self.mobs.player_attacker_died = self.other_player(author).is_some_and(|c| c.vit.dead);
         self.mobs.player_hurt_by = None;
         self.prog.hurt_parts = None;
+        self.prog.dmg_src.cause = Some(author);
         let ok = self.hurt(ty, amount);
         if !ok && self.prog.hurt_parts.is_none() {
             (self.mobs.player_hurt_by, self.mobs.player_hurt_by_player, self.mobs.player_attacker_died) = before;
@@ -1913,12 +1937,7 @@ impl Server {
         }
         let health_before = self.life.vit.health;
         let velocity_before = self.mobs.player_vel;
-        let full = self.life.vit.cooldown <= 10;
         let (parts, hurt) = if fx.deals_damage { self.pvp_hurt(hit) } else { (None, false) };
-        let ty = hit.ty.as_str();
-        if hurt && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
-            self.player_knockback(0.4, hit.pos[0] - self.pos[0], hit.pos[2] - self.pos[2]);
-        }
         if fx.deals_knockback {
             let (s, c) = (f64::from(sin(hit.yaw * DEG)), f64::from(cos(hit.yaw * DEG)));
             for power in [0.4, hit.knockback] {

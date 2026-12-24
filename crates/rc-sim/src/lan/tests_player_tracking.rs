@@ -143,11 +143,12 @@ fn a_dead_player_leaves_and_comes_back_as_a_new_entity() {
 
     // Respawn before the end of the death animation (immediate respawn): old out, new in.
     t.s.loaded = true;
-    // The respawned host sees the guest again once the guest's chunk has reached it.
+    // The respawned host sees the guest again as it moves, once the guest's chunk has reached it.
     let guest = t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap().player_id;
     let host_told = |t: &T| super::tests_g3f05::host_told(t, guest);
     assert_eq!(host_told(&t), vec![Told::Removed], "the removed host stopped seeing the guest");
     t.s.sent.insert((0, 0));
+    t.s.note_movement();
     t.s.lan_tick();
     assert_eq!(host_told(&t).first(), Some(&Told::Added), "the host sees the guest again");
     assert!(t.s.hurt("minecraft:generic_kill", 1000.0));
@@ -415,7 +416,7 @@ fn an_armor_stand_with_a_range_shows_on_the_locator_bar() {
     assert!(run(&mut t, "attribute @e[type=armor_stand,limit=1] minecraft:waypoint_transmit_range base set 100"));
     let (id, uuid) = t.s.deco_living().into_iter().map(|d| (d.id, d.uuid)).next().expect("the armor stand");
     let _ = drain(&t);
-    t.s.waypoints.note_movement_packet(t.s.player_id);
+    t.s.note_movement();
     t.s.waypoints_sync();
     let waypoints_about_stand = |t: &T| -> Vec<(WaypointOp, WaypointPos)> {
         drain(t)
@@ -429,7 +430,7 @@ fn an_armor_stand_with_a_range_shows_on_the_locator_bar() {
     t.s.game_tick();
     t.s.tick += 1;
     let _ = drain(&t);
-    t.s.waypoints.note_movement_packet(t.s.player_id);
+    t.s.note_movement();
     t.s.waypoints_sync();
     let block = WaypointPos::Block([6, FLOOR + 1, 0]);
     assert_eq!(waypoints_about_stand(&t), vec![(WaypointOp::Track, block)], "stand {id} on the bar");

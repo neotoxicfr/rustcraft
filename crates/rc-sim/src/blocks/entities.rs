@@ -1009,8 +1009,9 @@ impl Server {
             "minecraft:falling_block"
         };
         let damage = ((n as f32 * per).floor()).min(max as f32);
-        // Living mobs and player (neither creative nor spectator) in the block's box.
+        // Living mobs and players in the block's box.
         let bb = Self::entity_box(e);
+        let outer = self.proj.hitting.replace(e.id);
         let ids: Vec<i32> = self.mobs.list.iter().filter(|m| m.alive()).map(|m| m.id).collect();
         for id in ids {
             let Some(mb) = self.ent_bbox(crate::mobs::mob::Ent::Mob(id)) else { continue };
@@ -1022,12 +1023,14 @@ impl Server {
             self.mob_hurt(&mut o, ty, damage, None, Some(e.pos));
             self.mobs.list.put(i, o);
         }
-        if !matches!(self.game_mode, 1 | 3)
-            && !self.life.vit.dead
-            && self.ent_bbox(crate::mobs::mob::Ent::Player).is_some_and(|pb| pb.intersects(&bb))
-        {
-            self.hurt(ty, damage);
+        for seat in self.seats_of_players_touching(&bb) {
+            self.as_player(seat, |sv| {
+                let from = e.pos;
+                sv.prog.dmg_src = crate::item_use::DmgSrc { pos: Some(from), ..Default::default() };
+                sv.player_hurt_kb(ty, damage, Some((from[0] - sv.pos[0], from[2] - sv.pos[2])))
+            });
         }
+        self.proj.hitting = outer;
         if anvil && damage > 0.0 && self.bs.rng.next_float() < 0.05 + n as f32 * 0.05 {
             let next = match block.as_str() {
                 "minecraft:anvil" => Some("minecraft:chipped_anvil"),

@@ -53,7 +53,7 @@ fn summoned_icon_is_sent_and_saved_with_its_full_style() {
         assert!(run(&mut t, &ranged).0, "range of {kind}");
         t.s.game_tick();
         t.s.tick += 1;
-        t.s.waypoints.note_movement_packet(t.s.player_id);
+        t.s.note_movement();
         t.s.waypoints_sync();
         let styles: Vec<String> = host_waypoints(&t)
             .into_iter()

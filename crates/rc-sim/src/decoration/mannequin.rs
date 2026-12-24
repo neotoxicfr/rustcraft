@@ -184,7 +184,9 @@ impl Server {
         };
         let pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
         if full {
-            let _ = self.send(Event::Entity(EntityEvent::Hurt { id, yaw: 0.0 }));
+            if let Some(e) = self.damage_told(id, ty, self.id_of(by), src) {
+                let _ = self.send(Event::Entity(EntityEvent::Damage(e)));
+            }
             if !self.dmg_tag(ty, "minecraft:no_impact") {
                 self.deco.live[i].track.sync_velocity = true;
             }

@@ -1272,10 +1272,7 @@ fn entity_packet(
             let (id, yaw) = en::read_hurt_animation(r)?;
             E::Hurt { id, yaw }
         }
-        EntityPacket::Damage => {
-            let (id, source) = en::read_damage_event(r)?;
-            E::Damage { id, source }
-        }
+        EntityPacket::Damage => E::Damage(en::read_damage_event(r)?),
         EntityPacket::Passengers => {
             let (vehicle, passengers) = en::read_passengers(r)?;
             E::Passengers { vehicle, passengers }

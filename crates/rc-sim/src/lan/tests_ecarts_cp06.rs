@@ -3,11 +3,11 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::Reader;
-use rc_proto_v777::entity::{Delta, Meta};
+use rc_proto_v777::entity::{DamageEvent, Delta, Meta};
 use rc_proto_v777::waypoint::{WaypointOp, WaypointPos};
 
 use super::tests_g3f05::{
-    FLOOR, G, T, body, drain, guest_packets, host_sound_ids, id_of, ids, join, open, publish, server_tick,
+    FLOOR, G, T, body, drain, guest_packets, host_sound_ids, id_of, ids, join, motion_bodies, motion_body, open, publish, server_tick,
     sound_details, sound_id,
 };
 use crate::mobs::track::{PlayerPlace, PlayerTracker};
@@ -271,6 +271,7 @@ fn at(x: f64) -> PlayerPlace {
         vel: [0.0; 3],
         gliding: false,
         passenger: false,
+        needs_sync: false,
     }
 }
 
@@ -416,7 +417,9 @@ fn beside_the_host(tag: &str) -> (T, G) {
     publish(&mut t, false);
     let g = join(&mut t, "Guest", 2);
     t.s.as_guest(0, |s| (s.loaded, s.teleport) = (true, None));
+    // The host moves: they see each other.
     for _ in 0..4 {
+        t.s.note_movement();
         server_tick(&mut t);
     }
     let _ = (guest_packets(&g), drain(&t));
@@ -887,6 +890,30 @@ fn a_chunk_beyond_the_simulation_waits_too() {
     assert_eq!(sent(&mut t), [true, true]);
 }
 
+/// A spectator who may load nothing gets the chunks that are there, those of the edge excepted: they wait
+/// for the ones around them, which it does not ask for. Fails on the code before (the edge sent as well).
+#[test]
+fn a_spectator_who_loads_nothing_is_not_sent_the_edge() {
+    let mut t = open("cp06-chunk-edge-spectator");
+    publish(&mut t, false);
+    crate::nbtio::set(&mut t.s.rules, "minecraft:spectators_generate_chunks", rc_proto::nbt::Nbt::Byte(0));
+    let g = join(&mut t, "Guest", 2);
+    t.s.as_guest(0, |s| s.game_mode = 3);
+    let sent = |t: &mut T| {
+        for _ in 0..3 {
+            let all = super::ChunkFlow { desired: 64.0, quota: 64.0, unacked: 0, max_unacked: 10 };
+            t.s.lan.as_mut().expect("open").guests[0].chunks = all;
+            t.s.as_guest(0, |s| s.send_chunks());
+        }
+        let _ = guest_packets(&g);
+        t.s.as_guest(0, |s| [(0, 0), (1, 1)].map(|p| s.sent.contains(&p)))
+    };
+    assert_eq!(sent(&mut t), [true, false]);
+    let square: Vec<_> = (0..=2).flat_map(|x| (0..=2).map(move |z| (x, z))).collect();
+    t.s.load_now(&square);
+    assert_eq!(sent(&mut t), [true, true]);
+}
+
 // ---- footsteps ----
 
 /// Position of the installed player carried by `way` in steps of a fifth of a block.
@@ -982,4 +1009,216 @@ fn the_others_hear_the_chimes_and_the_strokes_of_a_player() {
         [id(&t, "minecraft:entity.player.swim"), id(&t, "minecraft:block.stone.step")]
     );
     assert_eq!((heard[0].1, heard[1].1, heard[1].2), (0.35, 0.05, 0.8));
+}
+
+// ---- thrown about ----
+
+/// Thrown about (a jump, a push, a knockback), a player is told in the very tick, its velocity first,
+/// although the tracker would have waited for the next one; then the ticks go on from there. The velocity
+/// it had as the tracking began is not news. Fails on the code before (nothing until the next pass, and
+/// never the velocity).
+#[test]
+fn a_thrown_player_is_told_at_once() {
+    let mut tracker = PlayerTracker::new(&at(0.0), "minecraft:overworld");
+    let up = [0.0, 0.5, 0.0];
+    let thrown = PlayerPlace { vel: up, needs_sync: true, ..at(0.125) };
+    let after = PlayerPlace { needs_sync: false, ..thrown };
+    let _ = told(&mut tracker, &[at(0.0)]);
+    let steps = told(&mut tracker, &[thrown, after]);
+    let velocity = crate::mobs::track::lp_quantize(up);
+    assert_eq!(steps[0], format!("motion {velocity:?}, move 1 ticks [512, 0, 0] None"));
+    assert!(!steps[1].contains("motion"), "{steps:?}");
+
+    let falling = PlayerPlace { vel: [0.0, -0.5, 0.0], ..at(0.0) };
+    let mut tracker = PlayerTracker::new(&falling, "minecraft:overworld");
+    let steps = told(&mut tracker, &[PlayerPlace { gliding: true, ..falling }]);
+    assert!(!steps[0].contains("motion"), "{steps:?}");
+}
+
+/// Movement packet of the installed player, `up` blocks above the floor.
+fn moves(s: &mut crate::server::Server, up: f64, on_ground: bool) {
+    let pos = Some([s.pos[0], f64::from(FLOOR + 1) + up, s.pos[2]]);
+    s.handle(crate::input::Input::Move { pos, rot: None, on_ground, horizontal_collision: false });
+}
+
+/// A jump, a push, a knockback of the host: the guest is told its velocity in the tick that follows,
+/// whichever parity of the tracker it falls on, once. A velocity changed by an impulse tells nobody but
+/// the player. Fails on the code before (never told).
+#[test]
+fn the_others_are_told_how_a_player_is_thrown_whichever_tick_it_is() {
+    type Throw = fn(&mut crate::server::Server);
+    let jump: Throw = |s| moves(s, 0.42, false);
+    let push: Throw = |s| s.player_push([0.25, 0.0, 0.0]);
+    let knock: Throw = |s| s.player_knockback(0.4, 1.0, 0.0);
+    let impulse: Throw = |s| s.player_impulse([0.25, 0.0, 0.0]);
+    let (mut t, g) = beside_the_host("cp06-thrown");
+    let id = t.s.player_id;
+    for (what, throw, news) in [("jump", jump, true), ("push", push, true), ("knock", knock, true), ("impulse", impulse, false)] {
+        // Nine ticks a turn: the two of a throw fall on both parities.
+        for turn in 0..2 {
+            moves(&mut t.s, 0.0, true);
+            for _ in 0..8 {
+                server_tick(&mut t);
+            }
+            // Another velocity each turn: the one told last is not told again.
+            let before = [0.0, 0.0, 0.125 * f64::from(turn)];
+            t.s.mobs.player_vel = before;
+            let _ = (guest_packets(&g), drain(&t));
+            throw(&mut t.s);
+            let velocity = t.s.mobs.player_vel;
+            assert_ne!(velocity, before, "{what}");
+            server_tick(&mut t);
+            let expected = if news { vec![motion_body(id, velocity)] } else { vec![] };
+            assert_eq!(motion_bodies(&t, &g), expected, "{what}, turn {turn}");
+        }
+    }
+}
+
+// ---- hurt ----
+
+/// The damage events the host is told, and the ways to shake.
+fn hurts(events: &[Event]) -> (Vec<DamageEvent>, Vec<(i32, f32)>) {
+    let damage = events.iter().filter_map(|e| if let Event::Entity(EntityEvent::Damage(d)) = e { Some(*d) } else { None });
+    let shake =
+        events.iter().filter_map(|e| if let Event::Entity(EntityEvent::Hurt { id, yaw }) = e { Some((*id, *yaw)) } else { None });
+    (damage.collect(), shake.collect())
+}
+
+/// The same told to a guest.
+fn guest_hurts(t: &T, packets: &[Vec<u8>]) -> (Vec<DamageEvent>, Vec<(i32, f32)>) {
+    use rc_proto_v777::entity::{read_damage_event, read_hurt_animation};
+    let i = ids(t);
+    let of = |id: i32| packets.iter().filter(move |p| id_of(p) == id).map(|p| Reader::new(body(p)));
+    (
+        of(i.damage_event).map(|mut r| read_damage_event(&mut r).expect("damage read back")).collect(),
+        of(i.hurt_animation).map(|mut r| read_hurt_animation(&mut r).expect("shake read back")).collect(),
+    )
+}
+
+fn damage_type(t: &T, name: &str) -> i32 {
+    t.s.regs.entries("minecraft:damage_type").iter().position(|e| e == name).expect("a damage type") as i32
+}
+
+/// A guest hurt by the host: both are told the damage, its type and who dealt it; the guest alone is told
+/// which way to shake, and only for a hit that pushes; the host alone hears it, the guest's client plays
+/// its own. Fails on the code before (the shake to everyone, without a direction, and never the damage).
+#[test]
+fn a_hurt_player_and_the_others_are_told_the_damage() {
+    let (mut t, g) = beside_the_host("cp06-damage");
+    let (host, id) = (t.s.player_id, guest_id(&t));
+    super::tests_g3f05::guest_ready(&mut t, [0.5, f64::from(FLOOR + 1), 3.5]);
+    t.s.as_guest(0, |s| s.yaw = 30.0);
+    let run = |t: &mut T, command: &str| {
+        let _ = (guest_packets(&g), drain(t));
+        t.s.as_guest(0, |s| (s.life.vit.cooldown, s.life.vit.health) = (0, 20.0));
+        let src = t.s.server_source();
+        assert!(t.s.perform(src, command).0, "{command}");
+        (drain(t), guest_packets(&g))
+    };
+    let event = |t: &T, name: &str, by: Option<i32>, pos: Option<[f64; 3]>| {
+        vec![DamageEvent { id, source: damage_type(t, name), cause: by, direct: by, pos }]
+    };
+
+    // From the north: the host stands at a smaller Z. A yaw of -90 less the one of the player.
+    let by_host = format!("damage Guest 2 minecraft:player_attack by {}", super::tests_g3f05::HOST_NAME);
+    let (events, packets) = run(&mut t, &by_host);
+    let blow = event(&t, "minecraft:player_attack", Some(host), None);
+    assert_eq!(hurts(&events), (blow.clone(), vec![]));
+    let (damage, shake) = guest_hurts(&t, &packets);
+    assert_eq!(damage, blow);
+    assert!(matches!(shake[..], [(of, yaw)] if of == id && (yaw + 120.0).abs() < 1.0e-3), "{shake:?}");
+    let hurt = sound_id(&t, "minecraft:entity.player.hurt");
+    assert_eq!(super::tests_g3f05::sound_ids(&events), [hurt], "by the host");
+    assert!(!super::tests_g3f05::sounds_in(&t, &packets).contains(&hurt), "heard twice by the guest");
+
+    // Its hands on a hot thing: nobody behind it, no direction.
+    let (events, packets) = run(&mut t, "damage Guest 2 minecraft:cactus");
+    let sting = event(&t, "minecraft:cactus", None, None);
+    assert_eq!(hurts(&events), (sting.clone(), vec![]));
+    assert_eq!(guest_hurts(&t, &packets), (sting, vec![]));
+
+    // The place a command names.
+    let (events, _) = run(&mut t, "damage Guest 2 minecraft:mob_attack at 1.0 200.0 2.0");
+    assert_eq!(hurts(&events).0, event(&t, "minecraft:mob_attack", None, Some([1.0, 200.0, 2.0])));
+}
+
+/// The damage names what touched apart from who is behind it: the arrow and the host, the anvil alone, the
+/// primed TNT without an author; for a guest, a pig and a mannequin alike. Fails with the entity being
+/// resolved forgotten.
+#[test]
+fn the_damage_names_what_touched() {
+    let (mut t, g) = beside_the_host("cp06-touched");
+    let (host, uuid) = (t.s.player_id, t.s.uuid);
+    super::tests_g3f05::host_ready(&mut t, [-4.5, f64::from(FLOOR + 1), -4.5]);
+    super::tests_g3f05::guest_ready(&mut t, [3.5, f64::from(FLOOR + 1), 0.5]);
+    let id = guest_id(&t);
+    let told = |t: &mut T| {
+        for _ in 0..40 {
+            server_tick(t);
+            let (damage, _) = guest_hurts(t, &guest_packets(&g));
+            let _ = drain(t);
+            if !damage.is_empty() {
+                return damage;
+            }
+        }
+        panic!("no damage told");
+    };
+    let y = f64::from(FLOOR) + 2.0;
+    let shot = super::tests_projectiles_reach_guests::arrow(&mut t, uuid, [1.0, y, 0.5], [1.5, 0.0, 0.0]);
+    let arrow = DamageEvent { id, source: damage_type(&t, "minecraft:arrow"), cause: Some(host), direct: Some(shot), pos: None };
+    assert_eq!(told(&mut t), [arrow]);
+
+    let summon = |t: &mut T, what: &str| {
+        let src = t.s.server_source();
+        assert!(t.s.perform(src, &format!("summon minecraft:{what}")).0, "{what}");
+    };
+    // An anvil on a pig, away from the players.
+    let floor = FLOOR + 1;
+    summon(&mut t, &format!("pig 0.5 {floor} -3.5 {{NoAI:1b}}"));
+    let pig = t.s.mobs.list.iter().next().expect("the pig").id;
+    summon(&mut t, &format!("falling_block 0.5 {} -3.5 {{BlockState:{{Name:\"minecraft:anvil\"}},Time:1,HurtEntities:1b,FallHurtAmount:2.0f,FallHurtMax:40}}", floor + 4));
+    let fallen = t.s.bs.entities.list.last().expect("the anvil").id;
+    let anvil = DamageEvent {
+        id: pig,
+        source: damage_type(&t, "minecraft:falling_anvil"),
+        cause: Some(fallen),
+        direct: Some(fallen),
+        pos: None,
+    };
+    assert_eq!(told(&mut t), [anvil]);
+
+    // A primed TNT that nobody lit, near a mannequin.
+    t.s.perform(t.s.server_source(), "kill @e[type=pig]");
+    summon(&mut t, &format!("mannequin -1.5 {floor} 3.5"));
+    summon(&mut t, &format!("tnt -0.5 {floor} 3.5 {{fuse:1}}"));
+    let tnt = t.s.bs.entities.list.last().expect("the TNT").id;
+    let _ = (guest_packets(&g), drain(&t));
+    let explosion = damage_type(&t, "minecraft:explosion");
+    let damage = told(&mut t);
+    assert!(damage.len() >= 2, "the guest and the mannequin: {damage:?}");
+    assert!(damage.iter().all(|d| (d.source, d.cause, d.direct) == (explosion, None, Some(tnt))), "{damage:?} by {tnt}");
+}
+
+/// Each damage has its own sound, by what the type says; the others hear it, and those who are there when
+/// a player dies hear that too.
+#[test]
+fn the_others_hear_a_player_hurt_and_dying() {
+    let (mut t, g) = beside_the_host("cp06-hurt-sounds");
+    super::tests_g3f05::host_ready(&mut t, [0.5, f64::from(FLOOR + 1), 0.5]);
+    super::tests_g3f05::guest_ready(&mut t, [0.5, f64::from(FLOOR + 1), 3.5]);
+    for (ty, amount, sound) in [
+        ("minecraft:freeze", 1.0, "minecraft:entity.player.hurt_freeze"),
+        ("minecraft:sweet_berry_bush", 1.0, "minecraft:entity.player.hurt_sweet_berry_bush"),
+        ("minecraft:campfire", 1.0, "minecraft:entity.player.hurt_on_fire"),
+        ("minecraft:drown", 1.0, "minecraft:entity.player.hurt_drown"),
+        ("minecraft:generic", 1.0, "minecraft:entity.player.hurt"),
+        ("minecraft:generic", 100.0, "minecraft:entity.player.death"),
+    ] {
+        let _ = (guest_packets(&g), drain(&t));
+        t.s.life.vit.cooldown = 0;
+        assert!(t.s.hurt(ty, amount), "{ty}");
+        let id = sound_id(&t, sound);
+        assert!(!host_sound_ids(&t).contains(&id), "{sound} heard twice by the player");
+        assert_eq!(super::tests_g3f05::sounds_in(&t, &guest_packets(&g)), [id], "{sound}");
+    }
 }

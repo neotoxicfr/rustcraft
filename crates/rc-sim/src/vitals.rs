@@ -665,6 +665,7 @@ impl Server {
     /// Damage taken by the player (§ 2.2-2.3, without attacker); true if it landed.
     pub(crate) fn hurt(&mut self, ty: &str, amount: f32) -> bool {
         let src = std::mem::take(&mut self.prog.dmg_src); // W8c: source (shield)
+        let at = self.pos;
         if self.hurt_refused(ty) {
             return false;
         }
@@ -798,8 +799,21 @@ impl Server {
             match in_use.as_ref().filter(|_| blocked) {
                 Some(ba) => self.blocked_sound(ba),
                 None => {
-                    let _ = self.send(Event::Entity(EntityEvent::Hurt { id: self.player_id, yaw: 0.0 }));
+                    if let Some(e) = self.damage_told(self.player_id, ty, src.cause, src.pos) {
+                        self.send_to_observers_of_current_player(Event::Entity(EntityEvent::Damage(e)));
+                        let _ = self.send_to_current(Event::Entity(EntityEvent::Damage(e)));
+                    }
                 }
+            }
+        }
+        if full && (!blocked || dealt > 0.0) {
+            // Any full hurt, fire and hunger included, sends the player its velocity at the next
+            // tracking; drowning does not, nor a hit parried whole.
+            if !self.damage_tag(ty, "no_impact") {
+                self.request_player_velocity();
+            }
+            if !self.damage_tag(ty, "no_knockback") {
+                self.default_knockback(&src, at, blocked);
             }
         }
         if self.life.vit.health <= 0.0 {
@@ -807,19 +821,17 @@ impl Server {
             if !self.death_protection(ty) {
                 // G5-F04: second sound of a full hit of thorns.
                 if full {
+                    let pitch = self.player_voice_pitch();
+                    self.play_sound_for_others("minecraft:entity.player.death", 7, self.pos, 1.0, pitch);
                     self.thorns_hit_sound(ty, 7, self.pos);
                 }
                 self.die(ty);
             }
         } else if full && !blocked {
-            let pitch = 1.0 + (self.life.rng.next_float() - self.life.rng.next_float()) * 0.2;
-            self.play_sound(info.hurt_sound, 7, self.pos, 1.0, pitch);
+            // Its own client plays it on the damage event.
+            let pitch = self.player_voice_pitch();
+            self.play_sound_for_others(info.hurt_sound, 7, self.pos, 1.0, pitch);
             self.thorns_hit_sound(ty, 7, self.pos);
-        }
-        // Any full hurt, fire and hunger included, sends the player its velocity at the next
-        // tracking; drowning does not, nor a hit parried whole.
-        if full && (!blocked || dealt > 0.0) && !self.damage_tag(ty, "no_impact") {
-            self.request_player_velocity();
         }
         // Effects on injury (infestation): any hit that landed. The silverfish appear in the world
         // handed to the hit, like the game's.
@@ -833,6 +845,22 @@ impl Server {
         self.s9_player_hurt(ty, (received, dealt), d, pre_absorb - d, parried); // S9, W8c: parried part
         self.send_health();
         !blocked || dealt > 0.0
+    }
+
+    /// The knockback any full hurt gives the installed player, from where the hit of source `src`,
+    /// received at `at`, came; its client is told which way to shake unless a shield took a part.
+    fn default_knockback(&mut self, src: &crate::item_use::DmgSrc, at: [f64; 3], blocked: bool) {
+        let (xd, zd) = self.knockback_once_up(src.push, at, src.along_flight);
+        self.player_knockback(0.4, xd, zd);
+        if !blocked {
+            let yaw = (crate::mobs::mth::atan2(zd, xd) * 180.0 / f64::from(std::f32::consts::PI) - f64::from(self.yaw)) as f32;
+            let _ = self.send_to_current(Event::Entity(EntityEvent::Hurt { id: self.player_id, yaw }));
+        }
+    }
+
+    /// Pitch of the player's voice.
+    fn player_voice_pitch(&mut self) -> f32 {
+        1.0 + (self.life.rng.next_float() - self.life.rng.next_float()) * 0.2
     }
 
     /// Displayed name of a mob: custom name or type, team, "entity"
