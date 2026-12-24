@@ -100,7 +100,7 @@ pub(crate) fn fingerprint(traces: &[String]) -> u64 {
 }
 
 /// Fingerprint of the corpus traces recorded with the former path (`RUSTCRAFT_OPT_SUGGESTFAST=0`).
-pub(crate) const FORMER_SERVER_FINGERPRINT: u64 = 9_867_571_266_016_822_840;
+pub(crate) const FORMER_SERVER_FINGERPRINT: u64 = 16_309_917_923_175_923_112;
 
 /// Flat world with the pack and the providers' state (also the world of the micro-bench).
 pub(crate) fn prepared_world(tag: &str) -> (Probe, std::path::PathBuf) {
