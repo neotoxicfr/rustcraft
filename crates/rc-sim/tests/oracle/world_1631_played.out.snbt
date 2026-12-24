@@ -1,0 +1,1084 @@
+{
+    "data/minecraft/custom_boss_events.dat": {
+        data: {
+            "t:boss": {
+                PlayBossMusic: 0b,
+                CreateWorldFog: 0b,
+                Max: 10,
+                Color: "red",
+                Visible: 1b,
+                Value: 3,
+                Overlay: "progress",
+                DarkenScreen: 0b,
+                Name: {text: "Boss"},
+                Players: [[I; 1, 2, 3, 4]]
+            }
+        },
+        DataVersion: 4772
+    },
+    "data/minecraft/game_rules.dat": {
+        data: {
+            "minecraft:random_tick_speed": 0,
+            "minecraft:advance_time": 0b,
+            "minecraft:spawn_mobs": 0b,
+            "minecraft:fire_spread_radius_around_player": 0,
+            "minecraft:keep_inventory": 1b,
+            "minecraft:respawn_radius": 0,
+            "minecraft:advance_weather": 0b
+        },
+        DataVersion: 4772
+    },
+    "data/minecraft/maps/0.dat": {
+        DataVersion: 1631,
+        data: {
+            scale: 0b,
+            dimension: 0,
+            xCenter: 0,
+            zCenter: 0,
+            trackingPosition: 1b,
+            unlimitedTracking: 0b,
+            colors: [B; 4, 5],
+            banners: [{Pos: {X: 6, Y: 4, Z: 0}, Color: "white"}],
+            frames: [{Pos: {X: 14, Y: 5, Z: 7}, Rotation: 180, EntityId: 12}]
+        }
+    },
+    "data/minecraft/maps/last_id.dat": {DataVersion: 1631, data: {map: 0}},
+    "data/minecraft/scheduled_events.dat": {data: {events: []}, DataVersion: 4772},
+    "data/minecraft/scoreboard.dat": {
+        DataVersion: 1631,
+        data: {
+            Objectives: [
+                {
+                    Name: "slabs",
+                    CriteriaName: "minecraft.mined:minecraft.stone_slab",
+                    DisplayName: "{\"text\":\"Slabs\"}",
+                    RenderType: "integer"
+                }
+            ],
+            PlayerScores: [{Name: "Host", Objective: "slabs", Score: 7, Locked: 1b}],
+            DisplaySlots: {slot_1: "slabs"},
+            Teams: []
+        }
+    },
+    "data/minecraft/wandering_trader.dat": {data: {spawn_delay: 24000, spawn_chance: 25}, DataVersion: 4772},
+    "data/minecraft/weather.dat": {
+        data: {raining: 0b, thundering: 0b, thunder_time: 34000, clear_weather_time: 0, rain_time: 1200},
+        DataVersion: 4772
+    },
+    "data/minecraft/world_clocks.dat": {data: {"minecraft:overworld": {total_ticks: 54000L, paused: 0b}}, DataVersion: 4772},
+    "data/minecraft/world_gen_settings.dat": {
+        data: {
+            bonus_chest: 0b,
+            seed: 1234L,
+            generate_features: 0b,
+            dimensions: {
+                "minecraft:overworld": {
+                    type: "minecraft:overworld",
+                    generator: {
+                        settings: "minecraft:overworld",
+                        seed: 1234L,
+                        biome_source: {preset: "minecraft:overworld", type: "minecraft:multi_noise"},
+                        type: "minecraft:noise"
+                    }
+                },
+                "minecraft:the_nether": {
+                    type: "minecraft:the_nether",
+                    generator: {
+                        settings: "minecraft:nether",
+                        seed: 1234L,
+                        biome_source: {seed: 1234L, preset: "minecraft:nether", type: "minecraft:multi_noise"},
+                        type: "minecraft:noise"
+                    }
+                },
+                "minecraft:the_end": {
+                    type: "minecraft:the_end",
+                    generator: {
+                        settings: "minecraft:end",
+                        seed: 1234L,
+                        biome_source: {seed: 1234L, type: "minecraft:the_end"},
+                        type: "minecraft:noise"
+                    }
+                }
+            }
+        },
+        DataVersion: 4772
+    },
+    "DIM1/data/villages_end.dat": {DataVersion: 1631, data: {Tick: 900, Villages: []}},
+    "dimensions/minecraft/overworld/data/minecraft/world_border.dat": {
+        data: {
+            center_z: 0.0d,
+            damage_per_block: 0.2d,
+            size: 60000000.0d,
+            warning_time: 15,
+            safe_zone: 5.0d,
+            warning_blocks: 5,
+            lerp_target: 60000000.0d,
+            lerp_time: 0L,
+            center_x: 0.0d
+        },
+        DataVersion: 4772
+    },
+    "dimensions/minecraft/overworld/region/r.0.0.mca": {
+        "0 0": {
+            Status: "minecraft:empty",
+            zPos: 0,
+            block_entities: [
+                {
+                    keepPacked: 0b,
+                    x: 0,
+                    y: 4,
+                    z: 0,
+                    Items: [
+                        {count: 64, Slot: 0b, id: "minecraft:oak_log"},
+                        {
+                            count: 1,
+                            Slot: 1b,
+                            components: {
+                                "minecraft:container": [{item: {count: 3, id: "minecraft:yellow_dye"}, slot: 0}]
+                            },
+                            id: "minecraft:shulker_box"
+                        }
+                    ],
+                    id: "minecraft:chest"
+                },
+                {
+                    back_text: {
+                        color: "black",
+                        messages: [{text: ""}, {text: ""}, {text: ""}, {text: ""}],
+                        has_glowing_text: 0b
+                    },
+                    keepPacked: 0b,
+                    allow_op_features: 1b,
+                    is_waxed: 0b,
+                    x: 2,
+                    y: 4,
+                    z: 0,
+                    id: "minecraft:sign",
+                    front_text: {
+                        color: "black",
+                        messages: [{text: "a"}, {color: "green", text: "b"}, {text: ""}, {text: ""}],
+                        has_glowing_text: 0b
+                    }
+                },
+                {
+                    CustomName: {text: "Box"},
+                    keepPacked: 0b,
+                    x: 4,
+                    y: 4,
+                    z: 0,
+                    Items: [{count: 2, Slot: 7b, id: "minecraft:oak_sign"}],
+                    id: "minecraft:shulker_box"
+                },
+                {
+                    components: {
+                        "minecraft:rarity": "uncommon",
+                        "minecraft:item_name": {translate: "block.minecraft.ominous_banner"}
+                    },
+                    keepPacked: 0b,
+                    patterns: [{pattern: "minecraft:creeper", color: "lime"}],
+                    x: 6,
+                    y: 4,
+                    z: 0,
+                    id: "minecraft:banner"
+                },
+                {
+                    lit_total_time: 0s,
+                    keepPacked: 0b,
+                    cooking_time_spent: 0s,
+                    x: 10,
+                    y: 4,
+                    z: 0,
+                    Items: [{count: 5, Slot: 2b, id: "minecraft:iron_ingot"}],
+                    cooking_total_time: 200s,
+                    id: "minecraft:furnace",
+                    lit_time_remaining: 0s,
+                    RecipesUsed: {"minecraft:iron_ingot": 5}
+                },
+                {
+                    MaxNearbyEntities: 6s,
+                    RequiredPlayerRange: 0s,
+                    SpawnCount: 4s,
+                    SpawnData: {entity: {id: "minecraft:ocelot"}},
+                    MaxSpawnDelay: 800s,
+                    Delay: 700s,
+                    keepPacked: 0b,
+                    x: 12,
+                    y: 4,
+                    z: 0,
+                    id: "minecraft:mob_spawner",
+                    SpawnRange: 4s,
+                    MinSpawnDelay: 200s,
+                    SpawnPotentials: [{data: {entity: {id: "minecraft:ocelot"}}, weight: 1}]
+                },
+                {
+                    keepPacked: 0b,
+                    profile: {name: "Host", id: [I; 1, 2, 3, 4]},
+                    x: 14,
+                    y: 4,
+                    z: 0,
+                    id: "minecraft:skull"
+                },
+                {
+                    Target: [I; 0, 9, 0, 9],
+                    keepPacked: 0b,
+                    x: 4,
+                    y: 4,
+                    z: 14,
+                    id: "minecraft:conduit"
+                }
+            ],
+            LastUpdate: 100000L,
+            structures: {starts: {}, References: {}},
+            InhabitedTime: 900L,
+            xPos: 0,
+            Heightmaps: {},
+            blending_data: {max_section: 16, min_section: 0},
+            sections: [
+                {
+                    Y: 0b,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {
+                        data: [L; 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 37191016277606400, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 152143964926969922, 148764072633050248, 149045540087271556, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 163413969860703364, 148764065110560900, 148764065110560914, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 135300],
+                        palette: [
+                            {id: "minecraft:bedrock"},
+                            {id: "minecraft:dirt"},
+                            {properties: {snowy: "false"}, id: "minecraft:grass_block"},
+                            {
+                                properties: {waterlogged: "false", facing: "north", type: "single"},
+                                id: "minecraft:chest"
+                            },
+                            {id: "minecraft:air"},
+                            {
+                                properties: {waterlogged: "false", rotation: "0"},
+                                id: "minecraft:oak_sign"
+                            },
+                            {properties: {facing: "up"}, id: "minecraft:purple_shulker_box"},
+                            {properties: {rotation: "8"}, id: "minecraft:white_banner"},
+                            {
+                                properties: {note: "4", powered: "false", instrument: "harp"},
+                                id: "minecraft:note_block"
+                            },
+                            {properties: {lit: "false", facing: "south"}, id: "minecraft:furnace"},
+                            {id: "minecraft:spawner"},
+                            {properties: {rotation: "4"}, id: "minecraft:player_head"},
+                            {
+                                properties: {part: "foot", facing: "north", occupied: "false"},
+                                id: "minecraft:red_bed"
+                            },
+                            {
+                                properties: {waterlogged: "false", type: "double"},
+                                id: "minecraft:smooth_stone_slab"
+                            },
+                            {properties: {waterlogged: "false"}, id: "minecraft:conduit"},
+                            {
+                                properties: {distance: "7", persistent: "true"},
+                                id: "minecraft:oak_leaves"
+                            },
+                            {
+                                properties: {powered: "false", attached: "false", facing: "north"},
+                                id: "minecraft:tripwire_hook"
+                            },
+                            {
+                                properties: {
+                                    east: "true",
+                                    south: "true",
+                                    north: "true",
+                                    west: "true",
+                                    up: "true",
+                                    down: "true"
+                                },
+                                id: "minecraft:brown_mushroom_block"
+                            },
+                            {id: "minecraft:stone"}
+                        ]
+                    }
+                },
+                {
+                    Y: -4,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: -3,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: -2,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: -1,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 1,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 2,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 3,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 4,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 5,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 6,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 7,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 8,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 9,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 10,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 11,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 12,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 13,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 14,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 15,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 16,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 17,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 18,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 19,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                }
+            ],
+            ToBeTicked: [[], [], [], [], [], [], [], []],
+            entities: [
+                {
+                    HurtByTimestamp: 0,
+                    Riches: 3,
+                    Invulnerable: 0b,
+                    FallFlying: 0b,
+                    ForcedAge: 0,
+                    PortalCooldown: 0,
+                    AbsorptionAmount: 0.0f,
+                    DeathTime: 0s,
+                    Xp: 10,
+                    PersistenceRequired: 1b,
+                    id: "minecraft:villager",
+                    UUID: [I; 9, 0, 0, 1],
+                    Age: 0,
+                    Motion: [0.0d, 0.0d, 0.0d],
+                    Health: 10.0f,
+                    LeftHanded: 0b,
+                    Dimension: 0,
+                    OnGround: 1b,
+                    Air: 300s,
+                    Offers: {
+                        Recipes: [
+                            {
+                                maxUses: 16,
+                                uses: 3,
+                                rewardExp: 1b,
+                                buy: {count: 36, id: "minecraft:rotten_flesh"},
+                                sell: {count: 1, id: "minecraft:emerald"}
+                            }
+                        ]
+                    },
+                    fall_distance: 0.0d,
+                    NoAI: 1b,
+                    Rotation: [0.0f, 0.0f],
+                    HandItems: [{}, {}],
+                    Pos: [10.5d, 4.0d, 4.5d],
+                    Fire: -1s,
+                    ArmorItems: [{}, {}, {}, {}],
+                    CanPickUpLoot: 1b,
+                    VillagerData: {profession: "minecraft:cleric", level: 2, type: "minecraft:plains"},
+                    VillagerDataFinalized: 1b,
+                    HurtTime: 0s,
+                    Inventory: [{count: 3, id: "minecraft:bread"}],
+                    Willing: 0b
+                },
+                {
+                    HurtByTimestamp: 0,
+                    CatType: 1,
+                    Owner: [I; 1, 2, 3, 4],
+                    Sitting: 1b,
+                    Invulnerable: 0b,
+                    FallFlying: 0b,
+                    ForcedAge: 0,
+                    PortalCooldown: 0,
+                    AbsorptionAmount: 0.0f,
+                    InLove: 0,
+                    DeathTime: 0s,
+                    variant: "minecraft:black",
+                    PersistenceRequired: 1b,
+                    id: "minecraft:cat",
+                    UUID: [I; 9, 0, 0, 2],
+                    Age: 0,
+                    Motion: [0.0d, 0.0d, 0.0d],
+                    Health: 10.0f,
+                    LeftHanded: 0b,
+                    Dimension: 0,
+                    OnGround: 1b,
+                    Air: 300s,
+                    fall_distance: 0.0d,
+                    NoAI: 1b,
+                    Rotation: [0.0f, 0.0f],
+                    HandItems: [{}, {}],
+                    Pos: [4.5d, 4.0d, 5.5d],
+                    Fire: -1s,
+                    ArmorItems: [{}, {}, {}, {}],
+                    CanPickUpLoot: 0b,
+                    HurtTime: 0s
+                },
+                {
+                    HurtByTimestamp: 0,
+                    Tame: 1b,
+                    Owner: [I; 1, 2, 3, 4],
+                    saddle: {count: 1, id: "minecraft:saddle"},
+                    Invulnerable: 0b,
+                    FallFlying: 0b,
+                    ForcedAge: 0,
+                    PortalCooldown: 0,
+                    AbsorptionAmount: 0.0f,
+                    Bred: 0b,
+                    InLove: 0,
+                    EatingHaystack: 0b,
+                    DeathTime: 0s,
+                    PersistenceRequired: 1b,
+                    id: "minecraft:horse",
+                    UUID: [I; 9, 0, 0, 3],
+                    Age: 0,
+                    Motion: [0.0d, 0.0d, 0.0d],
+                    Health: 10.0f,
+                    equipment: {
+                        saddle: {count: 1, id: "minecraft:saddle"},
+                        body: {count: 1, id: "minecraft:iron_horse_armor"}
+                    },
+                    LeftHanded: 0b,
+                    Dimension: 0,
+                    OnGround: 1b,
+                    Air: 300s,
+                    fall_distance: 0.0d,
+                    NoAI: 1b,
+                    Rotation: [0.0f, 0.0f],
+                    HandItems: [{}, {}],
+                    Variant: 257,
+                    drop_chances: {body: 2.0f, saddle: 2.0f},
+                    body_armor_item: {count: 1, id: "minecraft:iron_horse_armor"},
+                    Pos: [2.5d, 4.0d, 10.5d],
+                    Fire: -1s,
+                    ArmorItems: [{}, {}, {}, {}],
+                    Temper: 4,
+                    CanPickUpLoot: 0b,
+                    attributes: [{id: "minecraft:jump_strength", base: 0.7d}],
+                    HurtTime: 0s
+                },
+                {
+                    Motion: [0.0d, 0.0d, 0.0d],
+                    CustomDisplayTile: 1b,
+                    DisplayState: {
+                        properties: {waterlogged: "false", type: "top"},
+                        id: "minecraft:smooth_stone_slab"
+                    },
+                    Invulnerable: 0b,
+                    Dimension: 0,
+                    OnGround: 1b,
+                    Air: 300s,
+                    fall_distance: 0.0d,
+                    PortalCooldown: 0,
+                    Rotation: [0.0f, 0.0f],
+                    DisplayOffset: 6,
+                    Pos: [7.5d, 4.0d, 11.5d],
+                    Fire: -1s,
+                    Items: [{count: 1, Slot: 3b, id: "minecraft:music_disc_wait"}],
+                    id: "minecraft:chest_minecart",
+                    UUID: [I; 9, 0, 0, 6]
+                },
+                {
+                    Motion: [0.0d, 0.0d, 0.0d],
+                    Facing: 5b,
+                    block_pos: [I; 14, 5, 7],
+                    ItemRotation: 2b,
+                    Invulnerable: 0b,
+                    Dimension: 0,
+                    OnGround: 1b,
+                    Air: 300s,
+                    fall_distance: 0.0d,
+                    PortalCooldown: 0,
+                    Rotation: [0.0f, 0.0f],
+                    ItemDropChance: 1.0f,
+                    Item: {count: 1, components: {"minecraft:map_id": 0}, id: "minecraft:filled_map"},
+                    Pos: [14.5d, 5.5d, 7.5d],
+                    Fire: -1s,
+                    id: "minecraft:item_frame",
+                    Invisible: 0b,
+                    UUID: [I; 9, 0, 0, 7],
+                    Fixed: 1b
+                },
+                {
+                    Motion: [0.0d, 0.0d, 0.0d],
+                    block_pos: [I; 6, 5, 14],
+                    facing: 2b,
+                    Invulnerable: 0b,
+                    Dimension: 0,
+                    OnGround: 1b,
+                    Air: 300s,
+                    fall_distance: 0.0d,
+                    PortalCooldown: 0,
+                    Rotation: [0.0f, 0.0f],
+                    Pos: [6.5d, 5.5d, 14.96875d],
+                    Fire: -1s,
+                    variant: "minecraft:donkey_kong",
+                    id: "minecraft:painting",
+                    UUID: [I; 9, 0, 0, 9]
+                },
+                {
+                    Motion: [0.0d, -0.0784000015258789d, 0.0d],
+                    Small: 0b,
+                    Health: 20.0f,
+                    equipment: {chest: {count: 1, id: "minecraft:elytra"}},
+                    Invulnerable: 0b,
+                    Dimension: 0,
+                    OnGround: 1b,
+                    Air: 300s,
+                    ShowArms: 1b,
+                    Marker: 0b,
+                    fall_distance: 0.0d,
+                    PortalCooldown: 0,
+                    Rotation: [0.0f, 0.0f],
+                    HandItems: [{}, {}],
+                    DisabledSlots: 0,
+                    Pos: [5.5d, 4.0d, 12.5d],
+                    Fire: -1s,
+                    Pose: {Head: [10.0f, 0.0f, 0.0f]},
+                    ArmorItems: [{}, {}, {id: "minecraft:elytra", Count: 1b}, {}],
+                    NoBasePlate: 0b,
+                    id: "minecraft:armor_stand",
+                    Invisible: 0b,
+                    UUID: [I; 9, 0, 0, 8]
+                }
+            ],
+            block_ticks: [],
+            PostProcessing: [
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                []
+            ],
+            DataVersion: 5023,
+            CarvingMasks: {},
+            below_zero_retrogen: {target_status: "minecraft:spawn", missing_bedrock: [L;]},
+            LiquidsToBeTicked: [[], [], [], [], [], [], [], []],
+            fluid_ticks: []
+        },
+        "1 0": {
+            Status: "minecraft:empty",
+            zPos: 0,
+            block_entities: [],
+            LastUpdate: 100000L,
+            structures: {starts: {}, References: {}},
+            InhabitedTime: 900L,
+            xPos: 1,
+            Heightmaps: {},
+            blending_data: {max_section: 16, min_section: 0},
+            sections: [
+                {
+                    Y: 0b,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {
+                        data: [L; 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323],
+                        palette: [
+                            {id: "minecraft:bedrock"},
+                            {id: "minecraft:dirt"},
+                            {properties: {snowy: "false"}, id: "minecraft:grass_block"},
+                            {id: "minecraft:air"},
+                            {id: "minecraft:air"},
+                            {id: "minecraft:air"},
+                            {id: "minecraft:air"},
+                            {id: "minecraft:air"},
+                            {id: "minecraft:air"}
+                        ]
+                    }
+                },
+                {
+                    Y: -4,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: -3,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: -2,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: -1,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 1,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 2,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 3,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 4,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 5,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 6,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 7,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 8,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 9,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 10,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 11,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 12,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 13,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 14,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 15,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 16,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 17,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 18,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 19,
+                    biomes: {palette: ["minecraft:plains"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                }
+            ],
+            ToBeTicked: [[], [], [], [], [], [], [], []],
+            entities: [],
+            block_ticks: [],
+            PostProcessing: [
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                []
+            ],
+            DataVersion: 5023,
+            CarvingMasks: {},
+            below_zero_retrogen: {target_status: "minecraft:terrain", missing_bedrock: [L;]},
+            LiquidsToBeTicked: [[], [], [], [], [], [], [], []],
+            fluid_ticks: []
+        }
+    },
+    "dimensions/minecraft/the_end/data/minecraft/ender_dragon_fight.dat": {
+        data: {
+            gateways: [3, 1],
+            dragon_killed: 1b,
+            previously_killed: 1b,
+            exit_portal_location: [I; 0, 63, 0]
+        },
+        DataVersion: 4772
+    },
+    "dimensions/minecraft/the_end/data/minecraft/world_border.dat": {
+        data: {
+            center_z: 0.0d,
+            damage_per_block: 0.2d,
+            size: 60000000.0d,
+            warning_time: 15,
+            safe_zone: 5.0d,
+            warning_blocks: 5,
+            lerp_target: 60000000.0d,
+            lerp_time: 0L,
+            center_x: 0.0d
+        },
+        DataVersion: 4772
+    },
+    "dimensions/minecraft/the_nether/data/minecraft/world_border.dat": {
+        data: {
+            center_z: 0.0d,
+            damage_per_block: 0.2d,
+            size: 60000000.0d,
+            warning_time: 15,
+            safe_zone: 5.0d,
+            warning_blocks: 5,
+            lerp_target: 60000000.0d,
+            lerp_time: 0L,
+            center_x: 0.0d
+        },
+        DataVersion: 4772
+    },
+    "dimensions/minecraft/the_nether/region/r.0.0.mca": {
+        "0 0": {
+            Status: "minecraft:full",
+            zPos: 0,
+            block_entities: [],
+            LastUpdate: 100000L,
+            structures: {starts: {}, References: {}},
+            InhabitedTime: 900L,
+            xPos: 0,
+            Heightmaps: {},
+            sections: [
+                {
+                    Y: 0b,
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    block_states: {palette: [{id: "minecraft:netherrack"}]}
+                },
+                {
+                    Y: 1,
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 2,
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 3,
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 4,
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 5,
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 6,
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 7,
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 8,
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 9,
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 10,
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 11,
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 12,
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 13,
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 14,
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                },
+                {
+                    Y: 15,
+                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    block_states: {palette: [{id: "minecraft:air"}]}
+                }
+            ],
+            entities: [],
+            block_ticks: [],
+            PostProcessing: [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []],
+            DataVersion: 5023,
+            CarvingMasks: {},
+            fluid_ticks: []
+        }
+    },
+    level.dat: {
+        Data: {
+            difficulty_settings: {difficulty: "easy", hardcore: 0b, locked: 0b},
+            singleplayer_uuid: [I; 1, 2, 3, 4],
+            DimensionData: {
+                1: {
+                    DragonFight: {
+                        ExitPortalLocation: {X: 0, Y: 63, Z: 0},
+                        Gateways: [3, 1],
+                        DragonKilled: 1b,
+                        PreviouslyKilled: 1b
+                    }
+                }
+            },
+            Time: 100000L,
+            GameType: 0,
+            version: 19133,
+            LastPlayed: 0L,
+            spawn: {pos: [I; 8, 4, 8], pitch: 0.0f, dimension: "minecraft:overworld", yaw: 0.0f},
+            Version: {Snapshot: 0b, Series: "main", Id: 5023, Name: "26.3"},
+            LevelName: "Old 1.13",
+            initialized: 1b,
+            allowCommands: 1b,
+            DataVersion: 5023,
+            DataPacks: {Enabled: ["vanilla"], Disabled: []},
+            SizeOnDisk: 0L
+        }
+    },
+    "players/advancements/00000001-0000-0002-0000-000300000004.json": "{\"minecraft:recipes/decorations/sign\":{\"criteria\":{\"has_planks\":\"2019-01-02 03:04:05 +0000\"},\"done\":true},\"minecraft:husbandry/tame_an_animal\":{\"criteria\":{\"tamed_animal\":\"2019-01-02 03:04:05 +0000\"},\"done\":true},\"DataVersion\":1631}",
+    "players/data/00000001-0000-0002-0000-000300000004.dat": {
+        DataVersion: 1631,
+        UUIDMost: 4294967298L,
+        UUIDLeast: 12884901892L,
+        Pos: [8.5d, 4.0d, 8.5d],
+        Rotation: [0.0f, 0.0f],
+        Motion: [0.0d, 0.0d, 0.0d],
+        Dimension: 0,
+        OnGround: 1b,
+        FallDistance: 0.0f,
+        Health: 17.0f,
+        foodLevel: 17,
+        foodSaturationLevel: 2.0f,
+        foodExhaustionLevel: 0.0f,
+        foodTickTimer: 0,
+        playerGameType: 0,
+        XpLevel: 30,
+        XpP: 0.5f,
+        XpTotal: 1395,
+        XpSeed: 77,
+        Score: 1395,
+        SelectedItemSlot: 1,
+        seenCredits: 0b,
+        SpawnX: 8,
+        SpawnY: 4,
+        SpawnZ: 8,
+        SpawnForced: 1b,
+        abilities: {
+            flying: 0b,
+            instabuild: 0b,
+            invulnerable: 0b,
+            mayBuild: 1b,
+            mayfly: 0b,
+            flySpeed: 0.05f,
+            walkSpeed: 0.1f
+        },
+        Attributes: [{Name: "generic.movementSpeed", Base: 0.1d}],
+        ActiveEffects: [{Id: 3b, Amplifier: 1b, Duration: 6000, Ambient: 0b, ShowParticles: 1b, ShowIcon: 1b}],
+        recipeBook: {
+            recipes: ["minecraft:shield", "minecraft:sign"],
+            toBeDisplayed: [],
+            isGuiOpen: 0b,
+            isFilteringCraftable: 0b,
+            isFurnaceGuiOpen: 1b,
+            isFurnaceFilteringCraftable: 0b
+        },
+        Inventory: [
+            {
+                Slot: 0b,
+                id: "minecraft:trident",
+                Count: 1b,
+                tag: {
+                    Damage: 12,
+                    RepairCost: 1,
+                    Enchantments: [{id: "minecraft:loyalty", lvl: 3s}],
+                    display: {Name: "{\"text\":\"Fork\"}", Lore: ["Found by hand", "say \"hi\""]}
+                }
+            },
+            {Slot: 1b, id: "minecraft:sign", Count: 16b},
+            {Slot: 2b, id: "minecraft:rose_red", Count: 5b},
+            {Slot: 3b, id: "minecraft:stone_slab", Count: 6b},
+            {
+                Slot: 4b,
+                id: "minecraft:filled_map",
+                Count: 1b,
+                tag: {map: 0, display: {MapColor: 5393476}}
+            },
+            {
+                Slot: 5b,
+                id: "minecraft:written_book",
+                Count: 1b,
+                tag: {
+                    title: "Log",
+                    author: "Host",
+                    resolved: 1b,
+                    pages: ["{\"text\":\"Day one\",\"color\":\"red\"}"]
+                }
+            },
+            {Slot: 103b, id: "minecraft:turtle_helmet", Count: 1b, tag: {Damage: 3}},
+            {Slot: -106b, id: "minecraft:shield", Count: 1b, tag: {Damage: 0}}
+        ],
+        EnderItems: [{Slot: 4b, id: "minecraft:cactus_green", Count: 9b}]
+    },
+    "players/stats/00000001-0000-0002-0000-000300000004.json": "{\"stats\":{\"minecraft:mined\":{\"minecraft:stone_slab\":7},\"minecraft:custom\":{\"minecraft:play_one_minute\":100000,\"minecraft:swim_one_cm\":4}},\"DataVersion\":1631}"
+}

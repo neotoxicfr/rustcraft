@@ -93,7 +93,7 @@ fn atlas_with_models(e: &Env, opts: AtlasOpts, models: ItemModels) -> (ItemAtlas
     assert!(animated.count() >= 2, "scene without animated sprite: proof without object");
     assert!(items.iter().any(|(_, l)| l.iter().any(|l| l.special != 0)), "scene without special model");
     let special = crate::item_special::SpecialAssets::load(&e.assets, &e.data);
-    let mut a = ItemAtlas::new(&e.device, &e.queue, models, special);
+    let mut a = ItemAtlas::new(&e.device, &e.queue, wgpu::TextureFormat::Rgba8Unorm, models, special);
     a.opts = opts;
     a.fake_now = Some(std::time::Duration::ZERO);
     (a, items)
@@ -140,7 +140,7 @@ fn frame(e: &Env, a: &mut ItemAtlas, items: &[(u64, Vec<Layer>)], ms: u64, ring:
     let cells = pending_cells(a);
     let mut up = crate::render::upload::Uploader::new(&e.device, ring);
     let mut enc = e.device.create_command_encoder(&Default::default());
-    a.encode(&e.device, &e.queue, &mut up, &mut enc, None);
+    a.encode(&e.device, &e.queue, &mut up, &mut enc, None, None);
     up.submit(&e.queue, enc.finish());
     (cells, uvs)
 }
@@ -328,7 +328,7 @@ fn glint_clock_counts_passes() {
             }
             passes += u32::from(!a.clears.is_empty());
             let mut enc = e.device.create_command_encoder(&Default::default());
-            a.encode(&e.device, &e.queue, &mut up, &mut enc, None);
+            a.encode(&e.device, &e.queue, &mut up, &mut enc, None, None);
             up.submit(&e.queue, enc.finish());
             if f % 100 == 99 {
                 e.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).expect("GPU wait");
@@ -361,7 +361,7 @@ fn overflow_grows_the_atlas_at_the_next_frame() {
     assert_eq!(a.cell_for(&e.device, 100, stone), Some(uvs[0]));
     let mut up = crate::render::upload::Uploader::new(&e.device, true);
     let mut enc = e.device.create_command_encoder(&Default::default());
-    a.encode(&e.device, &e.queue, &mut up, &mut enc, None);
+    a.encode(&e.device, &e.queue, &mut up, &mut enc, None, None);
     up.submit(&e.queue, enc.finish());
     a.begin(&e.device, 3);
     assert_eq!(a.size, size * 2);
@@ -456,7 +456,7 @@ fn bench_ticks_and_passes() {
                         a.cell_for(&e.device, *k, l);
                     }
                     let mut enc = e.device.create_command_encoder(&Default::default());
-                    a.encode(&e.device, &e.queue, &mut up, &mut enc, None);
+                    a.encode(&e.device, &e.queue, &mut up, &mut enc, None, None);
                     vertex_bytes = a.all.len() * std::mem::size_of::<Vertex>();
                     up.submit(&e.queue, enc.finish());
                     in_ticks += ticked - start;

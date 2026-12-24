@@ -248,8 +248,8 @@ depend on the video settings: a fault that only improved transparency would show
 Without the compiler (or the list of the pipelines, asked to the game once per version), the packs are kept and the
 server told **0**: refusing would shut the player out of a server that requires its pack. `RUSTCRAFT_PACK_SHADERS=0`
 ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use; only the screen
-effects, the full-screen copies, the sky, light and small things of the world, the entities, the interface but for its text and
-the panorama (§ 6.3) are drawn with them yet.
+effects, the full-screen copies, the sky, light and small things of the world, the entities, the items, the interface but for
+its text and the panorama (§ 6.3) are drawn with them yet.
 
 **Warning** (`pack_shaders/warning.rs`; the game has none). Once the resources are applied, the server has its reply and the
 loading screen is gone, a system notification (10 s) says what the shaders of the packs change for the player. Nothing is
@@ -440,8 +440,7 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
   seen larger.
 - **Entities** (`entities.rs`, `entity_render/handover.rs`): bodies, armours, special models (heads, banners, shields,
   tridents, chests in the hand), frames and paintings, shadows, beams, eyes, swirls, the inside of the boats, silhouettes of
-  what glows; in the world, the hand and the screens. The rest of what the entities show is drawn our way among them:
-  items, blocks, maps, lightning, and the icons of the item sheet.
+  what glows; in the world, the hand, the screens and the icons. The maps and the lightning are drawn our way among them.
   - The programs read `Sampler0` (the image of the piece, at its own size: 64 by 64 for a zombie), `Sampler1` (16 by 16: red with
     an alpha of 178 for the 8 first rows, then white, less and less covering along the row), `Sampler2` (light levels), and
     `GlintSampler` or `DissolveMaskSampler` when they have one. Chests, shulker boxes, banners, shields, pots, paintings, bells,
@@ -454,6 +453,24 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
   - What lies on something else is nearer to the eye by 1/4096 of its distance (armours, heads, the shulker, shadows; not
     the box of the shulker), what hangs on a wall as much further, by the matrix `ModelViewMat`. In a screen the game moves
     them by 1/512 in depth instead; ours stay where they are, which is not seen.
+- **Items and blocks out of the terrain** (same files): what is held, worn, dropped, framed or displayed, the blocks that an
+  entity or a machine shows, those that fall or that a piston moves, the icons. The entities may be drawn by the pack without
+  them, and the other way round.
+  - Two names of the game are each shared by several pipelines, the last of which hides the others: three are hidden, the plain cutout
+    items and both glints that follow the image, cutout and translucent (those that keep the names, for the compasses and the clock,
+    have a second place in their vertices). The
+    game makes them when an item asks for them, and never judges a pack on them. Here they are deduced from the others
+    (`pipelines::complete`): a failure there leaves the programs of the pack out like any other.
+  - An image is looked for in the atlas of the items, then in that of the blocks, whose missing texture stands in for the rest.
+  - A block shown by an entity (minecart, enderman, display, TNT) is an item for the programs. Only the falling and pushed ones have the
+    programs `block`: atlas of the blocks with its smaller levels, light at each corner, whole translucent as soon as one face
+    is, otherwise each face with or without holes by its image.
+  - Icons: each one is redrawn in the sheet of the items by itself, in the format of the frame, cut at the edges of its cell. The game does not cut a model
+    whose definition says `oversized_in_gui`, which it draws apart (none of its own does): ours is cut like the others. Projection
+    without perspective over the whole sheet, 2,000 deep; lights of the flat items or of the blocks; full light, read
+    in a white image and not in that of the world, like the models of the screens; no fog. `gl_FragCoord` counts from the
+    bottom of the sheet, `ScreenSize` stays that of the frame. An icon that neither shines nor has an animated image
+    stays as it was drawn the first time, even if the program follows `GameTime`.
 - **Interface** (`gui/game_faces.rs`): one face of four corners per shape, recorded instead of ours.
   - Corners: from the bottom right one, then up, for a plain rectangle and the sky of the End; from the top left one, then down,
     for a gradient or an image. Colours of 8 bits, rounded down when they are computed (vignette, overlays of the camera).

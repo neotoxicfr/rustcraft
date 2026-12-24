@@ -42,7 +42,7 @@ fn written(outs: &[Out]) -> Vec<(i32, i32)> {
 }
 
 /// A finished 1.18-style chunk and a proto-chunk keeping everything under the old `Level`
-/// compound (before 1.18), both older than the conversion covers, next to the chunk asked for.
+/// compound (before 1.18), both of a version that cannot be converted, next to the chunk asked for.
 /// Neither is generated over nor written: the chunks asked for whose generation reaches them are
 /// refused, a distant one is still made. The old code read both as absent, made them again and
 /// wrote the proto-chunk over the player's.
@@ -52,14 +52,14 @@ fn chunks_too_old_to_convert_are_never_generated_over() {
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-old-chunks-{}", std::process::id())));
     let (mut w, rx) = worker_in(&data, &template, &biomes, &dir);
     let old_full = Nbt::Compound(vec![
-        ("DataVersion".into(), Nbt::Int(2851)),
+        ("DataVersion".into(), Nbt::Int(crate::nbtio::UNCONVERTED)),
         ("xPos".into(), Nbt::Int(1)),
         ("zPos".into(), Nbt::Int(0)),
         ("Status".into(), Nbt::String("minecraft:full".into())),
         ("sections".into(), Nbt::List(Vec::new())),
     ]);
     let old_proto = Nbt::Compound(vec![
-        ("DataVersion".into(), Nbt::Int(2586)),
+        ("DataVersion".into(), Nbt::Int(crate::nbtio::UNCONVERTED)),
         (
             "Level".into(),
             Nbt::Compound(vec![

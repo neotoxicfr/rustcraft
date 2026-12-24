@@ -4,7 +4,7 @@
 
 use hashbrown::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use rc_data::VersionData;
 use rc_proto::nbt::Nbt;
@@ -41,6 +41,41 @@ struct Reports {
 }
 
 static REPORTS: LazyLock<Mutex<Reports>> = LazyLock::new(|| Mutex::new(Reports { dir: None, cache: HashMap::new() }));
+
+/// The items of this version, alone: what a saved stack, and those it holds, are checked against.
+static ITEMS: OnceLock<rc_commands::Data> = OnceLock::new();
+
+/// To call before a world's first stack is read.
+pub(crate) fn know_items(data: &VersionData) {
+    if let Some(items) = data.registry("minecraft:item") {
+        ITEMS.get_or_init(|| {
+            let mut known = rc_commands::Data::default();
+            known.set_registry("minecraft:item", items.entries.clone());
+            known
+        });
+    }
+}
+
+/// `None`: not told yet, every item is taken.
+pub(crate) fn known_items() -> Option<&'static rc_commands::Data> {
+    ITEMS.get()
+}
+
+/// Whether `id` (its namespace may be left out) names an item a stack can be of.
+pub(crate) fn exists(id: &str) -> bool {
+    match id.strip_prefix("minecraft:").unwrap_or(id) {
+        "air" => false,
+        _ if !id.contains(':') => exists(&format!("minecraft:{id}")),
+        _ => known_items().is_none_or(|known| known.contains("minecraft:item", id)),
+    }
+}
+
+/// Says in the log which saved stack is lost because this version does not have its item.
+pub(crate) fn tell_unknown(holder: &str, stack: &Nbt) {
+    if let Some(id) = stack.get("id").and_then(Nbt::as_str).filter(|&id| id != "minecraft:air" && !exists(id)) {
+        eprintln!("singleplayer: {holder}: stack of the unknown item {id} left out");
+    }
+}
 
 /// Folder of the reports of an item table; an absent folder keeps the previous one (another
 /// world opened in the process may still use it) and will be searched again.
@@ -225,7 +260,7 @@ pub fn set_component(s: &mut Stack, name: &str, v: Nbt) {
 /// Components gathered as they were written (a block's data copied onto an item) brought to the
 /// form every stack keeps.
 pub(crate) fn canonicalize(s: &mut Stack) {
-    s.components = s.components.take().and_then(|c| rc_commands::component_value::patch(&c, None).value);
+    s.components = s.components.take().and_then(|c| rc_commands::component_value::patch(&c, known_items()).value);
     normalize_patch(s);
 }
 
@@ -298,6 +333,7 @@ pub fn remove_component(s: &mut Stack, name: &str) {
 
 impl Items {
     pub fn new(data: Arc<VersionData>, tags: &crate::registries::Tags) -> Items {
+        know_items(&data);
         let names = data.registry("minecraft:item").map(|r| r.entries.clone()).unwrap_or_default();
         let index = names.iter().enumerate().map(|(i, n)| (n.clone(), i as i32)).collect();
         let reports = rc_data::cache_root()

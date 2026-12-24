@@ -42,11 +42,14 @@ pub(crate) fn read_by(family: Family) -> &'static [&'static str] {
             "minecraft:blocks",
             "minecraft:chests",
             "minecraft:decorated_pot",
+            // Of the shapes that the outlines go around.
+            "minecraft:items",
             "minecraft:paintings",
             "minecraft:shield_patterns",
             "minecraft:shulker_boxes",
         ],
         Family::Interface => &["minecraft:banner_patterns", "minecraft:gui", "minecraft:map_decorations"],
+        Family::Items => &["minecraft:blocks", "minecraft:items"],
         Family::Sky => &[CELESTIALS],
         _ => &[],
     }

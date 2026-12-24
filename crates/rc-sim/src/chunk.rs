@@ -1006,7 +1006,7 @@ pub(crate) fn stored_starts(root: Nbt, dimension: &str, generator: Option<&str>)
         crate::nbtio::set(&mut part, crate::nbtio::CONVERTS_FOR, wanted.clone());
     }
     let context = rc_datafix::Context { dimension: Some(dimension), generator };
-    match crate::nbtio::upgrade_or_unchanged(kind, &mut part, from, &context) {
+    match crate::nbtio::upgrade_from(kind, &mut part, from, &context) {
         rc_datafix::Outcome::Current | rc_datafix::Outcome::Newer(_) | rc_datafix::Outcome::Upgraded(_) => Some(part),
         rc_datafix::Outcome::TooOld(_) => Some(Nbt::Compound(Vec::new())),
         rc_datafix::Outcome::Failed(failure) => {

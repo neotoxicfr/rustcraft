@@ -313,7 +313,7 @@ const BIOMES: Renames = &[
 #[cfg(test)]
 mod tests {
     use crate::tests::snbt::{nbt, sorted};
-    use crate::{Context, FileKind, Outcome, convert};
+    use crate::{Context, FileKind, Outcome, upgrade_to};
 
     /// Values the reference cases leave out: the versions, the part to look at, and what the
     /// official converter makes of it.
@@ -371,7 +371,7 @@ mod tests {
         ];
         for (from, to, old, part, new) in cases {
             let mut settings = nbt(old);
-            let outcome = convert(FileKind::WorldGenSettings, &mut settings, from, to, &Context::default());
+            let outcome = upgrade_to(FileKind::WorldGenSettings, &mut settings, from, to, &Context::default());
             assert_eq!(outcome, Outcome::Upgraded(from), "{old}");
             let part = part.split('/').try_fold(&settings, |value, name| value.get(name));
             assert_eq!(part.map(sorted), Some(sorted(&nbt(new))), "{old}");

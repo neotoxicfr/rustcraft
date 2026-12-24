@@ -87,7 +87,7 @@ fn rename_nameplate_distance(holder: &mut Nbt, attributes: &str, name: &str) {
 mod tests {
     use super::*;
     use crate::tests::snbt::{nbt, sorted};
-    use crate::{CURRENT_VERSION, Context, Failure, FileKind, Outcome, convert};
+    use crate::{CURRENT_VERSION, Context, Failure, FileKind, Outcome, upgrade_to};
 
     /// A player of 26.1 with a stack that holds these components.
     fn player_with(components: &str) -> Nbt {
@@ -96,7 +96,7 @@ mod tests {
 
     fn converted(components: &str) -> (Outcome, Nbt) {
         let mut player = player_with(&format!(r#""minecraft:block_entity_data": {{id: "bed"}}, {components}"#));
-        let outcome = convert(FileKind::Player, &mut player, 4786, CURRENT_VERSION, &Context::default());
+        let outcome = upgrade_to(FileKind::Player, &mut player, 4786, CURRENT_VERSION, &Context::default());
         remove(&mut player, "DataVersion");
         (outcome, player)
     }

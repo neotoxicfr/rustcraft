@@ -323,11 +323,20 @@ pub(crate) fn start_test(
     dir: &std::path::Path,
     data: std::sync::Arc<rc_data::VersionData>,
 ) -> (rc_client::Session, crate::Handle, rc_proto_v777::play::PlayerPosition) {
+    start_test_as("AgentSolo", dir, data)
+}
+
+/// [`start_test`] under another name.
+pub(crate) fn start_test_as(
+    name: &str,
+    dir: &std::path::Path,
+    data: std::sync::Arc<rc_data::VersionData>,
+) -> (rc_client::Session, crate::Handle, rc_proto_v777::play::PlayerPosition) {
     solo_slot();
     let opts = crate::Options {
         world: dir.to_owned(),
-        name: "AgentSolo".into(),
-        uuid: rc_client::offline_uuid("AgentSolo"),
+        name: name.into(),
+        uuid: rc_client::offline_uuid(name),
         info: rc_proto_v777::play::ClientInformation { view_distance: 3, ..Default::default() },
         sim_distance: 12,
         packs: Default::default(),

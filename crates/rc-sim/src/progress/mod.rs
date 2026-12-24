@@ -351,9 +351,9 @@ pub struct Progress {
 }
 
 impl Progress {
-    /// Statistics and advancements of player `uuid`. An error: one of the files could not be brought
+    /// Statistics and advancements of player `uuid`, called `name`. An error: one of the files could not be brought
     /// to this version, and stays as it is.
-    pub(crate) fn new(tree: Arc<Tree>, world: &Path, uuid: u128) -> Result<Progress, crate::Error> {
+    pub(crate) fn new(tree: Arc<Tree>, world: &Path, uuid: u128, name: &str) -> Result<Progress, crate::Error> {
         let n = tree.list.len();
         let got = tree.list.iter().map(|a| vec![None; a.criteria.len()]).collect();
         // 26.3: `players/advancements/` (like `players/data/`).
@@ -377,7 +377,7 @@ impl Progress {
             inv_seen: Vec::new(),
             fall_start: None,
             keys: 0,
-            stats: crate::stats::Stats::read(world, uuid)?,
+            stats: crate::stats::Stats::read(world, uuid, name)?,
             attacker: None,
             attacker_player: None,
             attacker_weapon: None,

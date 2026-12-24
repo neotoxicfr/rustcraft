@@ -184,7 +184,7 @@ impl Sheet {
 
 fn draw_icons(device: &wgpu::Device, queue: &wgpu::Queue, gui: &mut Gui, up: &mut Uploader) {
     let mut encoder = device.create_command_encoder(&Default::default());
-    gui.encode_items(queue, up, &mut encoder, None);
+    gui.encode_items(queue, up, &mut encoder, None, None);
     up.submit(queue, encoder.finish());
 }
 
@@ -1152,7 +1152,7 @@ fn models_are_seen_through_an_image() {
             draw(&mut theirs.gui);
             let (found, calls) = theirs.draw_with(Some(&sheet));
             assert_eq!(calls, [0, 1], "{what}: the models are drawn once");
-            assert_eq!(theirs.gui.rows_of_models(&card.1), Some(70 * theirs.gui.scale));
+            assert_eq!(theirs.gui.size_of_models(&card.1).map(|size| size.1), Some(70 * theirs.gui.scale));
             let faces = theirs.gui.recorded_faces();
             assert_eq!(
                 faces.iter().map(|face| face.0).collect::<Vec<_>>(),

@@ -461,12 +461,26 @@ impl Server {
     /// `Mob::load` then the variants, which need the registries, and the wither's bar name, which
     /// needs the teams. Single re-read point
     /// on the server side (generators, summoning, `data`).
-    pub(crate) fn load_mob(&self, m: &mut Mob, e: &Nbt) {
+    pub(crate) fn load_mob(&mut self, m: &mut Mob, e: &Nbt) {
+        let owned = self.owner_identified(m.kind, e);
+        let e = owned.as_ref().unwrap_or(e);
         m.load(e);
         super::persistent_anger::load_ticks_left(m, e, self.time);
         super::wither::boss::refresh_bar_name(self, m); // F16: boss bar
         self.resolve_variants(m);
         super::gear::bag_settle(&self.life.items, m);
+    }
+
+    /// The data `e` of an animal whose owner is given by name, as before 1.8, with the identifier of
+    /// that owner. `None`: nothing to change.
+    pub(crate) fn owner_identified(&mut self, kind: Kind, e: &Nbt) -> Option<Nbt> {
+        let owned = matches!(kind, Kind::Wolf | Kind::Cat | Kind::Parrot | Kind::Nautilus | Kind::ZombieNautilus)
+            || super::mounts::handles(kind);
+        let name = e.get("Owner").and_then(Nbt::as_str).filter(|_| owned)?;
+        let owner = self.owner_of_name(name)?;
+        let mut e = e.clone();
+        nbtio::set(&mut e, "Owner", nbtio::uuid_nbt(owner));
+        Some(e)
     }
 
     /// Complete NBT of a mob: `Mob::save` plus the variant identifiers, which

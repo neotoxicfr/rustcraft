@@ -82,12 +82,12 @@ fn block_entity_models_take_the_cracks() {
     let drawn: Vec<usize> = (0..PASSES).filter(|pass| !k.r.instances[*pass].is_empty()).collect();
     assert_eq!(drawn, [PASS_SOLID, PASS_TRANSLUCENT_SOLID], "banner");
     // The shaders of the packs get all of it, the patterns too.
-    k.r.hand_over(true);
+    k.r.hand_over(true, false);
     let (device, queue) = k.gpu.clone();
     k.r.upload(&device, &queue, &mut crate::render::upload::Uploader::new(&device, false));
     let materials = k.r.for_packs.as_ref().expect("handed over").materials();
     assert!(k.r.batches.is_empty() && materials.contains(&Material::Pattern), "banner left to ours: {materials:?}");
-    k.r.hand_over(false);
+    k.r.hand_over(false, false);
     let bell = state_of(&k, "bell", &[("attachment", "floor"), ("facing", "north")]);
     assert_eq!(crack_faces(&mut k, bell, true).len(), model_faces(&k, &["minecraft:bell#main"]), "bell");
     // The decorated pot takes no crack over its model, like the game.
