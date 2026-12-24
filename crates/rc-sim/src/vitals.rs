@@ -1294,6 +1294,11 @@ impl Server {
         self.life.vit.age += 1;
         let start = self.pos;
         self.life.vit.moved_once_accepted = false;
+        // Seated, its client only says where it looks: nothing else takes it off the ground it got
+        // in from.
+        if self.game_mode == 3 || self.player_riding_any() {
+            self.on_ground = false;
+        }
         if self.life.vit.impulse_grace > 0 {
             self.life.vit.impulse_grace -= 1;
         }
