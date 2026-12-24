@@ -114,17 +114,19 @@ impl Server {
     pub(crate) fn fishing_rod_use(&mut self, hand: i32) -> bool {
         let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
         let Some(rod) = self.slots[slot].clone() else { return false };
-        let pitch = 0.4 / (self.life.rng.next_float() * 0.4 + 0.8);
         if self.own_hook_slot().is_some() {
             let dmg = self.hook_retrieve(&rod);
             if dmg > 0 {
                 self.hurt_item(slot, dmg);
             }
+            // Drawn after the wear, which Unbreaking may spare.
+            let pitch = 0.4 / (self.life.rng.next_float() * 0.4 + 0.8);
             self.play_sound("minecraft:entity.fishing_bobber.retrieve", 6, self.pos, 1.0, pitch);
             // Stack read after the wear: a broken rod no longer vibrates.
             let left = self.slots[slot].clone();
             self.use_vibration(left.as_ref(), "minecraft:item_interact_finish");
         } else {
+            let pitch = 0.4 / (self.life.rng.next_float() * 0.4 + 0.8);
             self.play_sound("minecraft:entity.fishing_bobber.throw", 6, self.pos, 0.5, pitch);
             let ctx = super::ench::Ctx { tool: Some(&rod), ..Default::default() };
             let lure = (self.ench_value(&rod, "minecraft:fishing_time_reduction", 0.0, &ctx) * 20.0) as i32;

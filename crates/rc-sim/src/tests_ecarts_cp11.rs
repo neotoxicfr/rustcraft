@@ -79,3 +79,29 @@ fn what_is_thrown_into_the_water_splashes() {
     assert_eq!(splashes(&mut p, "summon arrow 1.5 -59 5.5"), (1, 1), "arrow");
     assert_eq!(splashes(&mut p, "summon snowball 1.5 -59 5.5 {Motion:[0.0,-0.2,0.0]}"), (1, 1), "snowball");
 }
+
+/// Unbreaking is drawn before the pitch of the reeling-in. Before: after it, another draw spared the rod.
+#[test]
+fn a_rod_wears_before_it_sounds() {
+    let (mut p, _dir) = new_world("cp11-rod");
+    let rod =
+        stack("fishing_rod", 1, &[("enchantments", Nbt::Compound(vec![("minecraft:unbreaking".into(), Nbt::Int(3))]))]);
+    let mut told = 0;
+    for n in 1..=40 {
+        p.s.slots[36] = Some(rod.clone());
+        assert!(p.s.fishing_rod_use(0));
+        p.s.own_hook_mut().expect("bobber").p.on_ground = true; // reeled in from the ground: 2 of wear
+        level_from(&mut p.s, n);
+        let mut same = JRand::new(n);
+        let expected = (0..2).filter(|_| same.next_float() >= 0.75).count() as i32;
+        let late = {
+            let mut after = JRand::new(n);
+            after.next_float();
+            (0..2).filter(|_| after.next_float() >= 0.75).count() as i32
+        };
+        told += i32::from(expected != late);
+        assert!(p.s.fishing_rod_use(0));
+        assert_eq!(p.s.life.items.damage(p.s.slots[36].as_ref().expect("rod")), expected, "seed {n}");
+    }
+    assert!(told > 0, "no seed tells the two orders apart");
+}

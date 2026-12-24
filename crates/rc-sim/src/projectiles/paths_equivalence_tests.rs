@@ -733,7 +733,7 @@ fn fishing(p: &mut Probe, trace: &mut Vec<String>) {
 #[test]
 fn fishing_is_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x500b_34f8_48a8_c7e5);
+    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0xc738_8456_e35f_0cc6);
 }
 
 // ---------- Mace smash of a mob ----------
