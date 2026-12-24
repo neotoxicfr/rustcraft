@@ -280,7 +280,7 @@ fn run_scenes(tag: &str, before: impl FnOnce() + Send + 'static) -> Option<Vec<(
 const FROZEN: &[(&str, &str)] = &[
     ("primed tnt", "3b0354af9d506a88"),
     ("cells", "2af87e7b2ea293f0"),
-    ("items", "805529d2f9557a75"),
+    ("items", "76b6087125e00391"),
     ("mobs", "e171a3bd019b21db"),
     ("decorations", "eb3c7dd8ef42a80d"),
     // Player boxes in single precision; with the former double sizes c57c813a84dd981a again. Then

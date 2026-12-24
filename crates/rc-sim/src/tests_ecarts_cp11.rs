@@ -80,6 +80,35 @@ fn an_enlarged_map_is_finished_by_the_click_that_takes_it() {
     }
 }
 
+/// What a barrel and a chest on rails hold is cut as in the game, which draws a spot for each empty slot
+/// too, and goes through the slots of a cart twice. Before: other piles.
+#[test]
+fn scattered_contents_are_cut_like_the_game() {
+    let (mut p, _dir) = new_world("cp11-scattered");
+    for (n, piles, next) in
+        [(1, vec![29, 12, 16, 6, 26, 11, 1], -626_851_445), (2, vec![17, 10, 23, 13, 27, 11], -1_858_723_896)]
+    {
+        run(
+            &mut p,
+            "setblock 0 -60 2 barrel{Items:[{Slot:1b,id:\"minecraft:dirt\",count:63},{Slot:26b,id:\"minecraft:dirt\",count:38}]}",
+        );
+        seeded(&mut p, n);
+        assert!(p.s.player_destroy_block(AT));
+        let expected: Vec<String> = piles.iter().map(|k| format!("dirt*{k}")).chain(["barrel*1".to_owned()]).collect();
+        assert_eq!(fallen(&mut p), expected, "seed {n}");
+        assert_eq!(p.s.life.rng.next_int(), next, "seed {n}: draws");
+    }
+    for (n, piles, next) in [(1, vec![10, 23, 28, 3], -342_389_666), (2, vec![27, 13, 24], -1_821_442_087)] {
+        run(&mut p, "summon chest_minecart 2.5 -60 2.5 {Tags:[t],Items:[{Slot:2b,id:\"minecraft:dirt\",count:64}]}");
+        seeded(&mut p, n);
+        run(&mut p, "damage @e[tag=t,limit=1] 1000");
+        let expected: Vec<String> =
+            piles.iter().map(|k| format!("dirt*{k}")).chain(["chest_minecart*1".to_owned()]).collect();
+        assert_eq!(fallen(&mut p), expected, "cart, seed {n}");
+        assert_eq!(p.s.life.rng.next_int(), next, "cart, seed {n}: draws");
+    }
+}
+
 /// The experience of a creaking heart is drawn before its resin. Before: after it, another amount.
 #[test]
 fn a_creaking_heart_gives_its_experience_first() {

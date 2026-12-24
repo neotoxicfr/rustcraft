@@ -1056,9 +1056,7 @@ impl Server {
                 crate::nbtio::remove(be, "Items");
             }
             let at = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
-            for s in f.items.into_iter().flatten() {
-                self.drop_contents(at, s);
-            }
+            self.drop_slots(at, f.items.into());
             // Experience of the remaining cooked recipes.
             let mut total = 0.0f32;
             for (id, n) in &f.used {
@@ -1082,17 +1080,21 @@ impl Server {
         if id.ends_with("shulker_box") {
             return;
         }
-        let items: Vec<Stack> = list(be.get("Items")).iter().filter_map(Stack::from_nbt).collect();
-        if items.is_empty() {
-            return;
-        }
+        let size = match id {
+            "minecraft:chiseled_bookshelf" => 6,
+            "minecraft:campfire" => 4,
+            "minecraft:shelf" => 3,
+            _ => match crate::lootchest::loot_size(id) {
+                Some(size) => size,
+                None => return,
+            },
+        };
+        let slots = read_items(be, size);
         if let Some(be) = self.be_get_mut(p) {
             crate::nbtio::remove(be, "Items");
         }
         let at = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
-        for s in items {
-            self.drop_contents(at, s);
-        }
+        self.drop_slots(at, slots);
     }
 
     /// Opener who arrives (`delta` = 1) or leaves (−1) on a container with a lid: chest

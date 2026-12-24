@@ -742,6 +742,13 @@ impl Server {
         }
     }
 
+    /// Every slot of a scattered container: the game draws the spot of the empty ones too.
+    pub(crate) fn drop_slots(&mut self, at: [f64; 3], slots: Vec<Option<Stack>>) {
+        for slot in slots {
+            self.drop_contents(at, slot.unwrap_or(Stack { id: String::new(), count: 0, components: None }));
+        }
+    }
+
     pub(crate) fn spawn_item_at(&mut self, at: [f64; 3], stack: Stack) {
         self.drop_contents(at, stack);
     }

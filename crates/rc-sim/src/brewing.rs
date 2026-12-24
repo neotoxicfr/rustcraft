@@ -236,9 +236,7 @@ impl Server {
             crate::nbtio::remove(be, "Items");
         }
         let at = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
-        for s in b.items.into_iter().flatten() {
-            self.drop_contents(at, s);
-        }
+        self.drop_slots(at, b.items.into());
         true
     }
 

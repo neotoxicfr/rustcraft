@@ -230,6 +230,8 @@ impl Server {
             // projectile, nor explosion of which they are the author).
             let direct_player =
                 by == Some(Ent::Player) && self.carts.direct.is_none() && !self.dmg_tag(ty, "minecraft:is_explosion");
+            // The emptied slots are gone through once more, each with its draws.
+            self.drop_slots(c.pos, vec![None; c.kind.container_size()]);
             if direct_player {
                 self.anger_nearby_piglins(true);
             }
@@ -270,10 +272,8 @@ impl Server {
         self.entity_scores_removed(c.uuid);
         if c.kind.container_size() > 0 {
             self.cart_unpack_loot(c, false);
-            let items: Vec<Stack> = c.items.iter_mut().filter_map(Option::take).collect();
-            for s in items {
-                self.drop_contents(c.pos, s);
-            }
+            let slots = c.items.iter_mut().map(Option::take).collect();
+            self.drop_slots(c.pos, slots);
         }
         self.boat_leash_drop(c, true);
     }
