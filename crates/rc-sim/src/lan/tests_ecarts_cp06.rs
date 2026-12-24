@@ -3,12 +3,12 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::Reader;
-use rc_proto_v777::entity::{DamageEvent, Delta, Meta};
+use rc_proto_v777::entity::{DamageEvent, Delta, Meta, Move};
 use rc_proto_v777::waypoint::{WaypointOp, WaypointPos};
 
 use super::tests_g3f05::{
     FLOOR, G, T, body, drain, guest_packets, host_sound_ids, id_of, ids, join, motion_bodies, motion_body, open, publish, server_tick,
-    sound_details, sound_id,
+    sound_details, sound_id, sound_ids,
 };
 use crate::mobs::track::{PlayerPlace, PlayerTracker};
 
@@ -272,6 +272,8 @@ fn at(x: f64) -> PlayerPlace {
         gliding: false,
         passenger: false,
         needs_sync: false,
+        bounced: false,
+        replayed: [0.0; 3],
     }
 }
 
@@ -280,7 +282,7 @@ fn told(tracker: &mut PlayerTracker, places: &[PlayerPlace]) -> Vec<String> {
     let units = |d: &Delta| match d {
         Delta::Linear(d) => format!("straight {d:?}"),
         Delta::Step(ticks, d) => format!("{ticks} ticks {d:?}"),
-        Delta::Steps(_) => unreachable!("never sent"),
+        Delta::Steps(steps) => format!("steps {steps:?}"),
     };
     let each = |e: EntityEvent| match e {
         EntityEvent::Move(m) => {
@@ -374,7 +376,7 @@ fn a_guest_follows_the_walk_of_the_host() {
 }
 
 /// A falling pig: every step told after the first says how many ticks it lasts, and together they last as
-/// long as the fall was looked at. A shulker, moved by nothing but its jumps, is told straight away. Fails
+/// long as the fall was looked at. A shulker, taken elsewhere every fourth tick, is told straight away. Fails
 /// on the code before (no step ever, which the clients spread over the interval of the species).
 #[test]
 fn the_steps_of_the_mobs_say_how_long_they_last() {
@@ -387,7 +389,11 @@ fn the_steps_of_the_mobs_say_how_long_they_last() {
     let mut moves: Vec<(i32, Delta)> = Vec::new();
     let mut kinds: Vec<(i32, i32)> = Vec::new();
     let _ = drain(&t);
-    for _ in 0..13 {
+    for tick in 0..13 {
+        if tick % 4 == 3 {
+            let shulker = t.s.mobs.list.iter_mut().find(|m| m.kind == crate::mobs::species::Kind::Shulker);
+            shulker.expect("the shulker").add_pos([1.0, 0.0, 0.0]);
+        }
         server_tick(&mut t);
         for e in drain(&t) {
             match e {
@@ -406,7 +412,250 @@ fn the_steps_of_the_mobs_say_how_long_they_last() {
     assert!(pig.len() >= 3, "{pig:?}");
     let ticks: Vec<_> = pig.iter().map(|d| if let Delta::Step(ticks, _) = d { *ticks } else { 0 }).collect();
     assert_eq!(ticks[1..], vec![3; ticks.len() - 1], "{pig:?}");
-    assert!(of("minecraft:shulker").iter().all(|d| matches!(d, Delta::Linear(_))));
+    let shulker = of("minecraft:shulker");
+    assert!(shulker.iter().filter(|d| **d == Delta::Linear([4096, 0, 0])).count() >= 2, "{shulker:?}");
+    assert!(shulker.iter().all(|d| matches!(d, Delta::Linear(_))), "{shulker:?}");
+}
+
+// ---- bounces ----
+
+/// A bounce ends a step in the tick it is seen, told with the next look, on either parity of the tracker. What
+/// the packets of the player had the server replay since moves the steps already made: that of a player who
+/// goes up again ends where the player is now, as the game does. Carried, no step is kept. Fails on the code
+/// before (one step, whatever happened on the way).
+#[test]
+fn a_bounce_ends_a_step_of_a_player() {
+    let mut tracker = PlayerTracker::new(&at(0.0), "minecraft:overworld");
+    let bounced = |x: f64| PlayerPlace { bounced: true, ..at(x) };
+    let _ = told(&mut tracker, &[at(0.0)]);
+    // Seen between two looks, then nothing replayed (a body pushed about by the server alone).
+    assert_eq!(
+        told(&mut tracker, &[bounced(0.125), at(0.375)]),
+        ["", "move steps [(1, [512, 0, 0]), (1, [1024, 0, 0])] None"]
+    );
+    // Replayed: both steps end at the same place.
+    let replayed = PlayerPlace { replayed: [0.25, 0.0, 0.0], ..at(0.75) };
+    assert_eq!(
+        told(&mut tracker, &[bounced(0.5), replayed]),
+        ["", "move steps [(1, [1536, 0, 0]), (1, [0, 0, 0])] None"]
+    );
+    // Seen by the look itself: one step, the ticks of the way.
+    assert_eq!(told(&mut tracker, &[at(0.875), bounced(1.0)]), ["", "move steps [(2, [1024, 0, 0])] None"]);
+    // The whole place: the same steps.
+    let up = PlayerPlace { on_ground: false, ..at(1.25) };
+    assert_eq!(told(&mut tracker, &[bounced(1.125), up]), ["", "sync [1.25, 64.0, 0.5] [1, 1]"]);
+    // Carried: what was kept is forgotten.
+    let ride = PlayerPlace { passenger: true, ..up };
+    let _ = told(&mut tracker, &[PlayerPlace { bounced: true, ..up }, ride, ride]);
+    assert_eq!(told(&mut tracker, &[up]), ["sync [1.25, 64.0, 0.5] [2]"]);
+}
+
+/// Slime all over the floor.
+fn on_slime(t: &mut T) {
+    let slime = t.s.default_state("minecraft:slime_block");
+    for x in -6..=6 {
+        for z in -6..=6 {
+            t.s.set_block([x, FLOOR, z], slime, 2);
+        }
+    }
+}
+
+/// A guest bounces on slime, nine ticks a turn, its client saying that it lands at the last one only, then rests
+/// there. The body its server simulates bounces where the client's comes down: each rise is then a jump, told in
+/// its own tick on either parity, and the step due is heard as the body touches the slime. At rest, the body goes
+/// on bouncing: a step ends there, and ends where the guest has walked since when it is told. The game's packets (`tools/compare`,
+/// scene `network/bounces`). Fails on the code before (no jump, no step, no sound).
+#[test]
+fn a_guest_who_bounces_on_slime_is_told_as_the_game_does() {
+    let (mut t, _g) = beside_the_host("cp06-guest-slime");
+    on_slime(&mut t);
+    let id = guest_id(&t);
+    let step = sound_id(&t, "minecraft:block.slime_block.step");
+    t.s.as_guest(0, |s| moves(s, 0.0, true));
+    server_tick(&mut t);
+    let _ = drain(&t);
+    let (mut looks, mut heard, mut walked) = (Vec::new(), Vec::new(), 0.0);
+    for tick in 0..38 {
+        t.s.as_guest(0, |s| {
+            s.handle(crate::input::Input::TickEnd);
+            (s.mobs.rec.player_move_dist, s.mobs.rec.player_next_step) = (if tick == 8 { 1.5 } else { 0.0 }, 0.0);
+            let turn = tick % 9;
+            let up = if turn < 3 { 0.375 * f64::from(turn + 1) } else { 0.1875 * f64::from(8 - turn) };
+            if tick < 36 {
+                moves(s, up, tick == 35);
+            } else if tick == 37 {
+                s.pos[0] += 0.25;
+                let to = s.pos;
+                s.pos[0] -= 0.25;
+                let step = crate::input::Input::Move { pos: Some(to), rot: None, on_ground: true, horizontal_collision: false };
+                s.handle(step);
+            }
+        });
+        server_tick(&mut t);
+        for e in drain(&t) {
+            let steps: Vec<i32> = match e {
+                Event::Entity(EntityEvent::Move(Move { id: of, delta: Some(d), .. })) if of == id => {
+                    let way = d.path([0.0; 3]);
+                    // What its packets did since a step moves that step too.
+                    assert!(way.steps.iter().all(|step| step.0 == way.end()), "tick {tick}: {way:?}");
+                    walked = way.end()[0];
+                    way.steps.iter().map(|s| s.1).collect()
+                }
+                Event::Entity(EntityEvent::Sync(s)) if s.id == id => {
+                    assert!(s.path.steps.iter().all(|step| step.0 == s.path.end()), "{s:?}");
+                    s.path.steps.iter().map(|s| s.1).collect()
+                }
+                e => {
+                    heard.extend(sound_ids(&[e]).iter().filter(|id| **id == step).map(|_| tick));
+                    continue;
+                }
+            };
+            looks.push((tick, steps));
+        }
+    }
+    let when = |ticks: &[i32]| looks.iter().filter(|(tick, _)| ticks.contains(tick)).cloned().collect::<Vec<_>>();
+    assert_eq!(when(&[9, 18, 27]), [(9, vec![2]), (18, vec![1]), (27, vec![2])], "{looks:?}");
+    assert_eq!(when(&[35, 36, 37]), [(35, vec![2]), (37, vec![1, 1])], "{looks:?}");
+    assert_eq!(walked, 0.25, "the last look");
+    assert_eq!(heard, [8], "the step due, as the body touches the slime");
+}
+
+/// The ways told of entity `id` in `ticks` ticks, from `base`: the tick and the steps.
+fn ways(t: &mut T, id: i32, mut base: [f64; 3], ticks: usize) -> Vec<(usize, rc_proto_v777::entity::PositionPath)> {
+    let mut ways = Vec::new();
+    for tick in 0..ticks {
+        server_tick(t);
+        for e in drain(t) {
+            let way = match e {
+                Event::Entity(EntityEvent::Move(m)) if m.id == id => m.delta.map(|d| d.path(base)),
+                Event::Entity(EntityEvent::Sync(s)) if s.id == id => Some(s.path),
+                _ => None,
+            };
+            if let Some(way) = way {
+                base = way.end();
+                ways.push((tick, way));
+            }
+        }
+    }
+    ways
+}
+
+/// `summon`s an entity 2.5 blocks above the slime, two blocks from the host: its number and its place.
+fn above_the_slime(t: &mut T, summon: &str) -> (i32, [f64; 3]) {
+    let _ = drain(t);
+    let at = [2.5, f64::from(FLOOR + 1) + 2.5, 0.5];
+    let (kind, tag) = summon.split_once(' ').unwrap_or((summon, ""));
+    let src = t.s.server_source();
+    assert!(t.s.perform(src, format!("summon minecraft:{kind} {} {} {} {tag}", at[0], at[1], at[2]).trim_end()).0);
+    let kind = t.s.entity_kind_id(&format!("minecraft:{kind}"));
+    for _ in 0..3 {
+        let new = drain(t).into_iter().find_map(|e| match e {
+            Event::Entity(EntityEvent::Add(a)) if a.kind == kind => Some((a.id, a.pos)),
+            _ => None,
+        });
+        if let Some(new) = new {
+            return new;
+        }
+        server_tick(t);
+    }
+    panic!("{summon}: not announced");
+}
+
+/// A living being the server alone moves bounces on slime between two looks: the others are told the bottom of
+/// the bounce, on the slime, then the rise. Fails on the code before (straight from the fall to the rise).
+#[test]
+fn a_bounce_of_a_living_being_is_told_with_its_bottom() {
+    let mut t = open("cp06-living-slime");
+    on_slime(&mut t);
+    let floor = f64::from(FLOOR + 1);
+    for kind in ["pig", "armor_stand", "mannequin"] {
+        let (id, base) = above_the_slime(&mut t, kind);
+        let ways = ways(&mut t, id, base, 90);
+        let in_steps: Vec<_> = ways.iter().filter(|(_, w)| w.steps.len() > 1).collect();
+        assert!(!in_steps.is_empty(), "{kind}: {ways:?}");
+        for (_, way) in in_steps {
+            let [(bottom, before), (top, after)] = way.steps[..] else { panic!("{kind}: {way:?}") };
+            assert!((bottom[1] - floor).abs() < 0.001 && top[1] > floor + 0.1, "{kind}: {way:?}");
+            assert!(before >= 1 && after >= 1 && before + after <= 3, "{kind}: {way:?}");
+        }
+        assert!(t.s.perform(t.s.server_source(), "kill @e[type=!player]").0);
+    }
+}
+
+/// What the clients move by themselves, a lid or a piston, moves the steps kept of a mob too: they all end where
+/// it is now. Fails when the push is not reported to its tracker (the first step ends where it was).
+#[test]
+fn a_push_the_clients_make_too_moves_the_steps_kept() {
+    let mut t = open("cp06-pushed-steps");
+    let around: Vec<(i32, i32)> = (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))).collect();
+    t.s.load_now(&around);
+    let y = FLOOR + 1;
+    for by_piston in [false, true] {
+        assert!(t.s.perform(t.s.server_source(), &format!("summon minecraft:pig 3.4 {y} 3.5 {{NoAI:true}}")).0);
+        let id = t.s.mobs.list.iter().last().expect("the pig").id;
+        let mut base = t.s.mobs.get(id).expect("the pig").pos();
+        let _ = drain(&t);
+        let mut kept = 0;
+        for tick in 0..12 {
+            if by_piston && tick == 4 {
+                for put in ["2 Y 3 minecraft:piston[facing=east]", "1 Y 3 minecraft:redstone_block"] {
+                    let put = put.replace('Y', &y.to_string());
+                    assert!(t.s.perform(t.s.server_source(), &format!("setblock {put}")).0);
+                }
+            } else if !by_piston && tick >= 5 {
+                let area = t.s.mobs.get(id).expect("the pig").bbox();
+                t.s.shulker_shove(None, &area, [0.1, 0.0, 0.0]);
+            }
+            // Every tick ends a step.
+            t.s.mobs.get_mut(id).expect("the pig").track.bounced = true;
+            for (_, way) in ways(&mut t, id, base, 1) {
+                let end = way.end();
+                if way.steps.len() > 1 && end[0] - base[0] > 0.05 {
+                    kept += 1;
+                    let together = way.steps.iter().all(|(at, _)| (at[0] - end[0]).abs() < 0.001);
+                    assert!(together, "by a piston: {by_piston}, tick {tick}: {way:?}");
+                }
+                base = end;
+            }
+        }
+        assert!(kept > 0, "by a piston: {by_piston}: no step kept across a push");
+        assert!(t.s.perform(t.s.server_source(), "kill @e[type=!player]").0);
+        // Dying, it would still push the next one.
+        for _ in 0..25 {
+            server_tick(&mut t);
+        }
+    }
+}
+
+/// What is not alive is told straight away, in the very tick after it bounced instead of its next interval: the
+/// ticks of the game's packets, for the same falls; the minecart's by its rule. Fails on the code before (steps for the TNT, the bounces
+/// told up to twenty ticks late).
+#[test]
+fn a_bounce_of_a_thing_is_told_at_once() {
+    let mut t = open("cp06-things-slime");
+    on_slime(&mut t);
+    let floor = f64::from(FLOOR + 1);
+    let still = "Motion:[0.0d,0.0d,0.0d]";
+    // The orbs do not come to it.
+    t.s.game_mode = 3;
+    for (thing, first_bounce) in [
+        (format!("item {{{still},PickupDelay:32767,Item:{{id:\"minecraft:stone\",count:1}}}}"), 12),
+        (format!("experience_orb {{{still},Value:1}}"), 13),
+        (format!("tnt {{{still},fuse:200}}"), 12),
+        (format!("minecart {{{still}}}"), 12),
+    ] {
+        let (id, base) = above_the_slime(&mut t, &thing);
+        let ways = ways(&mut t, id, base, 40);
+        assert!(ways.iter().all(|(_, w)| w.linear), "{thing}: {ways:?}");
+        let landed = ways.iter().find(|(_, w)| (w.end()[1] - floor).abs() < 0.001).map(|(tick, _)| *tick);
+        assert_eq!(landed, Some(first_bounce), "{thing}: {ways:?}");
+        if thing.starts_with("minecart") {
+            // Its second bounce is not on the beat of three ticks, which starts again there.
+            let looks: Vec<_> = ways.iter().map(|(tick, _)| *tick).collect();
+            assert_eq!(looks[..9], [0, 3, 6, 9, 12, 15, 18, 20, 23], "{ways:?}");
+        }
+        assert!(t.s.perform(t.s.server_source(), "kill @e[type=!player]").0);
+    }
 }
 
 // ---- when it is told ----

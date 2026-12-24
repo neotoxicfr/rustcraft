@@ -339,6 +339,7 @@ impl Server {
             self.living_landed(i, stand, landing, support);
         }
         if bounced {
+            self.deco.live[i].track.bounced = true;
             self.living_bounced(&moved, &mut support);
         }
         let size = [body.width, body.height];
@@ -734,7 +735,7 @@ impl Server {
         let interval = if stand { 3 } else { 2 };
         let id = self.deco.live[i].id;
         let mut t = std::mem::take(&mut self.deco.live[i].track);
-        self.track_turned(&mut t, id, pos, vel, on_ground, interval, rot);
+        self.track_turned(&mut t, id, pos, vel, on_ground, interval, rot, true);
         self.deco.live[i].track = t;
     }
 

@@ -1080,7 +1080,8 @@ impl Server {
         if self.on_climbable(&v) {
             v.fall_distance = 0.0;
         }
-        self.mob_move(&mut v, d);
+        let replayed = self.mob_move(&mut v, d);
+        v.track.replay(replayed);
         let ex = to[0] - v.pos()[0];
         let ez = to[2] - v.pos()[2];
         // The game tests "> −0.5 or < 0.5": always true, the vertical difference is ignored.

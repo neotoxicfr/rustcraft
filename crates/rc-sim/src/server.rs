@@ -1586,8 +1586,11 @@ impl Server {
                 if self.loaded && self.teleport.is_none() {
                     self.note_movement();
                 }
-                let (before, was) = (self.pos, self.on_ground);
+                // On the ground before it: as the player's last tick found, not only as its client last said. A
+                // rise off a block it bounced on is then a jump, whatever the client said of its landing.
+                let (before, was) = (self.pos, self.life.attrs.motion.stands(self.on_ground));
                 self.on_move(pos, rot, on_ground, horizontal_collision);
+                self.life.attrs.motion.replay(std::array::from_fn(|i| self.pos[i] - before[i]));
                 self.inside_record_player(before); // G5-F02a: read back by the crossed-block pass
                 self.after_move(before, was); // S2: fall, exhaustion
                 self.progress_after_move(before, was); // S9: statistics, blocks crossed

@@ -2369,6 +2369,8 @@ impl<'a> Shown<'a> {
                 gliding: c.proj_player.fall_flying,
                 passenger: c.ride.vehicle.is_some() || c.pcart.vehicle.is_some() || c.seat.is_some(),
                 needs_sync: c.attrs.motion.needs_sync(),
+                bounced: c.attrs.motion.bounced(),
+                replayed: c.attrs.motion.replayed(),
             },
             spectator: c.game_mode == 3,
             removed: c.vit.removed_after_death(),
@@ -2432,6 +2434,8 @@ impl Server {
                     || self.pcart.vehicle.is_some()
                     || self.deco.seat.is_some(),
                 needs_sync: self.life.attrs.motion.needs_sync(),
+                bounced: self.life.attrs.motion.bounced(),
+                replayed: self.life.attrs.motion.replayed(),
             },
             spectator: self.game_mode == 3,
             removed: self.life.vit.removed_after_death(),

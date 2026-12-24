@@ -79,6 +79,7 @@ impl Server {
         let moved = collide::resolve(&self.world_for_room(room), &self.player_aabb(), d, self.on_ground, step);
         self.pos = std::array::from_fn(|k| self.pos[k] + moved[k]);
         self.last_good = self.pos;
+        self.life.attrs.motion.replay(moved);
     }
 
     /// The push of a piston: at most 0.51 block per axis and per tick, its collisions, then the effects

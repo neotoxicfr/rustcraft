@@ -27,6 +27,10 @@ pub(crate) struct PlayerMotion {
     needs_sync: bool,
     /// Its client sent a movement packet since the last tracking.
     moved: bool,
+    /// Its simulated body bounced since the last tracking.
+    bounced: bool,
+    /// How far its packets, the pistons and the lids moved it since then: what its client did too.
+    replayed: [f64; 3],
 }
 
 impl PlayerMotion {
@@ -80,9 +84,22 @@ impl PlayerMotion {
         self.moved
     }
 
+    pub(crate) fn bounced(&self) -> bool {
+        self.bounced
+    }
+
+    /// The server moved it by `by` as its client did.
+    pub(crate) fn replay(&mut self, by: [f64; 3]) {
+        self.replayed = std::array::from_fn(|i| self.replayed[i] + by[i]);
+    }
+
+    pub(crate) fn replayed(&self) -> [f64; 3] {
+        self.replayed
+    }
+
     /// The tracking has gone by; `told`: it looked at the moves.
     pub(crate) fn tracked(&mut self, told: bool) {
-        self.moved = false;
+        (self.moved, self.bounced, self.replayed) = (false, false, [0.0; 3]);
         self.needs_sync &= !told;
     }
 
@@ -151,12 +168,11 @@ impl Server {
         let mut b = self.take_player_body();
         b.server_tick(self.sneaking, &self.world_for_room(self.room_for_player()), &self.phys);
         self.mobs.player_vel = b.vel;
+        self.life.attrs.motion.bounced |= std::mem::take(&mut b.bounced);
         let (to, on_ground) = (b.pos, b.on_ground);
         self.life.attrs.motion.swing = Some(to);
         self.life.attrs.motion.body = Some(b);
-        if to != self.pos {
-            self.player_body_walked(to, on_ground);
-        }
+        self.player_body_walked(to, on_ground);
     }
 
     /// The installed player's movement packet left the ground upwards from `from`: a jump for the

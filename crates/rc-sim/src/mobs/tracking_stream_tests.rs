@@ -306,9 +306,14 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// effects make; with that zero sent again b5f36125…2441, 337,243 comes back (measured), without it
 /// d6b6f6eb…e193. And a mob's step says how many ticks it lasts: told straight away, without them,
 /// d6b6f6eb…e193, 337,243 comes back (measured).
+/// Then the damage events of ECART-CP-06 (a37f695d…1379, 337,243 before them): one in the place of each shake,
+/// the ten shakes of the player hurt, and its voice which draws nothing: with its two draws put back nothing
+/// else changes (c011a7e0…fba9, 337,248, compared one by one). Then the bounces on the slime of the course,
+/// a step of their own for the living, told at once for the things: with both taken out c011a7e0…fba9 comes
+/// back (measured).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("a37f695d3e5bf8edac8191359a00479f32571ed16352d3bde9a2dcb695a21379", 337_243);
+    ("89e49ecd8c62165048ab31d0d34daa4e8aede9f7e4fe9f47ceaaeb00f0e78f7c", 337_347);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).
@@ -503,15 +508,16 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // ECART-M12: +16, the identity of the player the death is credited to. ECART-M20: +8, the boxed
         // equipment modifiers of the attributes. ECART-M15: +24, the size multiplier: a boxed slot in
         // the attributes (+8), one more fingerprint in the tracker (+8), the multiplier in force (+8).
-        // Both together leave no padding.
-        ("Mob", size_of::<Mob>(), 6688),
+        // Both together leave no padding. ECART-CP-06: +16, the boxed bounces still to be told and the bounce
+        // of the tick, in the tracker.
+        ("Mob", size_of::<Mob>(), 6704),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         // +8 each: the boxed equipment modifiers of the attributes kept without being simulated, the
         // boxed size multiplier.
         ("Attrs", size_of::<super::mob::Attrs>(), 1656),
         ("Attr", size_of::<Attr>(), 80),
-        ("Tracker", size_of::<super::track::Tracker>(), 200),
+        ("Tracker", size_of::<super::track::Tracker>(), 216),
         ("Nav", size_of::<super::nav::Nav>(), 224),
         ("goal Selector", size_of::<super::goals::Selector>(), 96),
         ("variants::Extra", size_of::<super::variants::Extra>(), 208),

@@ -1403,6 +1403,8 @@ pub struct Player {
     server_side: bool,
     /// Slides along a honey block's side since the last tick's report ([`Signals::honey_slides`]).
     honey_slides: u8,
+    /// Bounced off a block since the flag was last taken: a server tells the others where.
+    pub bounced: bool,
 }
 
 impl Player {
@@ -1463,6 +1465,7 @@ impl Player {
             landed_on: None,
             server_side: false,
             honey_slides: 0,
+            bounced: false,
             attrs: DEFAULTS.iter().map(|&(n, v)| (n.to_owned(), Attr { base: v, modifiers: Vec::new() })).collect(),
         }
     }
@@ -2687,6 +2690,7 @@ impl Player {
         if cz {
             out[2] = -v[2] * r;
         }
+        let mut bounced = r > 0.0 && (cx || cz);
         if self.vertical_collision {
             let g = self.effective_gravity();
             if self.on_ground {
@@ -2705,7 +2709,9 @@ impl Player {
                 (0.0, 1.0)
             };
             out[1] = (gc - v[1]) * drag * r;
+            bounced |= r > 0.0;
         }
+        self.bounced |= bounced;
         if out.iter().all(|c| c.is_finite()) {
             self.vel = out;
         }

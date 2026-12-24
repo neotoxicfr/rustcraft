@@ -719,7 +719,7 @@ impl Server {
             let interval = if matches!(e.kind, EntKind::Tnt(_)) { 10 } else { 20 };
             let (id, pos, vel, on_ground, rot) = (e.id, e.pos, e.vel, e.on_ground, e.rot);
             let mut t = std::mem::take(&mut e.track);
-            self.track_turned(&mut t, id, pos, vel, on_ground, interval, rot);
+            self.track_turned(&mut t, id, pos, vel, on_ground, interval, rot, false);
             self.bs.entities.list[i].track = t;
         }
     }
@@ -832,6 +832,7 @@ impl Server {
         }
         if bounced {
             self.bounced_off(e.pos, support, self.get(below), true, Src::Other);
+            e.track.look_next(20);
         }
         if e.on_ground {
             e.fall = 0.0;
@@ -1135,6 +1136,7 @@ impl Server {
         }
         if bounced {
             self.bounced_off(e.pos, support, self.get(below), false, Src::Other);
+            e.track.look_next(10);
         }
         if e.on_ground {
             e.fall = 0.0;

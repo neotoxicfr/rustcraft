@@ -909,6 +909,10 @@ impl Server {
             return;
         }
         let d = [self.pos[0] - before[0], self.pos[1] - before[1], self.pos[2] - before[2]];
+        // Nothing walked and no step due: most ticks of a player's body.
+        if d == [0.0; 3] && self.mobs.rec.player_move_dist <= self.mobs.rec.player_next_step.max(1.0) {
+            return;
+        }
         let h = (d[0] * d[0] + d[2] * d[2]).sqrt();
         // Supporting block (gating and vibration state) and block at 0.2 (effects, shrieker).
         let (on, effect) = self.player_on_pos();
@@ -938,7 +942,7 @@ impl Server {
     }
 
     /// The server's own tick carried the player's body to `to`, before it is put back where its client said:
-    /// a knockback counts as a walk.
+    /// a knockback counts as a walk, and a step due in the air is made where the body lands, even on the spot.
     pub(crate) fn player_body_walked(&mut self, to: [f64; 3], on_ground: bool) {
         let kept = (self.pos, self.on_ground);
         (self.pos, self.on_ground) = (to, on_ground);

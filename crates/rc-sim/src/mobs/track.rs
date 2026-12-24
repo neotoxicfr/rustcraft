@@ -70,6 +70,10 @@ pub(crate) struct PlayerPlace {
     pub passenger: bool,
     /// It jumped, was pushed or knocked back since the last tracking.
     pub needs_sync: bool,
+    /// The body its server simulates bounced since the last tracking.
+    pub bounced: bool,
+    /// The way its packets had the server replay since the last tracking.
+    pub replayed: [f64; 3],
 }
 
 /// What those who see a player are told of its moves in a tick.
@@ -81,15 +85,55 @@ pub(crate) struct PlayerMoves {
     pub head: Option<EntityEvent>,
 }
 
-/// The way to `pos`: straight there, or in a step of `ticks` ticks, which the clients give the same
-/// time (a living being's; straight there, they take the interval of its species).
-fn path(pos: [f64; 3], ticks: i16) -> PositionPath {
-    PositionPath { linear: ticks == 0, steps: vec![(pos, ticks.into())] }
+/// How an entity came to where it is told to be: straight there, which the clients spread over the
+/// interval of its species, or, a living being, in steps they give the time they took.
+#[derive(Debug, Default)]
+struct Way {
+    /// Where it bounced on the way, the ticks each took; mostly none.
+    bounces: Vec<([f64; 3], i16)>,
+    /// Ticks of the last step; 0: no step after the bounces, or straight there without any.
+    ticks: i16,
 }
 
-/// [`path`], from the place last told.
-fn delta(d: [i16; 3], ticks: i16) -> Delta {
-    if ticks == 0 { Delta::Linear(d) } else { Delta::Step(ticks.into(), d) }
+impl Way {
+    fn straight() -> Way {
+        Way::default()
+    }
+
+    /// The way to `pos`, in whole places.
+    fn path(self, pos: [f64; 3]) -> PositionPath {
+        let linear = self.bounces.is_empty() && self.ticks == 0;
+        let mut steps: Vec<_> = self.bounces.into_iter().map(|(at, ticks)| (at, ticks.into())).collect();
+        if steps.is_empty() || self.ticks > 0 {
+            steps.push((pos, self.ticks.into()));
+        }
+        PositionPath { linear, steps }
+    }
+
+    /// The way from `base`, the place last told, to `pos`, each step from the one before; `None`: one of
+    /// them is too long to be told so.
+    fn delta(&self, base: [f64; 3], pos: [f64; 3]) -> Option<Delta> {
+        let step = |from: [f64; 3], to: [f64; 3]| {
+            let units: [i64; 3] = std::array::from_fn(|i| enc(to[i]) - enc(from[i]));
+            units.iter().all(|v| i16::try_from(*v).is_ok()).then(|| units.map(|v| v as i16))
+        };
+        if self.bounces.is_empty() {
+            let d = step(base, pos)?;
+            return Some(if self.ticks == 0 { Delta::Linear(d) } else { Delta::Step(self.ticks.into(), d) });
+        }
+        let last = (self.ticks > 0).then_some((pos, self.ticks));
+        let mut from = base;
+        let steps = self.bounces.iter().copied().chain(last).map(|(to, ticks)| {
+            Some((ticks.into(), step(std::mem::replace(&mut from, to), to)?))
+        });
+        steps.collect::<Option<_>>().map(Delta::Steps)
+    }
+}
+
+/// The count of a tracker that looks every `interval` ticks, set by a bounce to the next of them: an
+/// entity that is not alive is told where it is at once.
+pub(crate) fn tick_of_next_look(tick: i32, interval: i32) -> i32 {
+    tick / interval * interval + interval
 }
 
 fn section_of(pos: [f64; 3]) -> [i32; 3] {
@@ -156,10 +200,13 @@ impl PlayerTracker {
         let tick = t.tick;
         t.tick += 1;
         let pass = tick % 2 == 0 || data_changed || p.needs_sync;
-        let ticks = t.count_tick(pass);
+        t.bounced |= p.bounced;
+        t.replay(p.replayed);
+        t.look(p.pos);
         if !pass {
             return None;
         }
+        let way = t.take_way();
         let turned = yaw != t.last_yaw || pitch != t.last_pitch;
         let turn = || (unpack(yaw), unpack(pitch));
         let mut told = PlayerMoves::default();
@@ -175,22 +222,21 @@ impl PlayerTracker {
             t.teleport_delay += 1;
             let d = [p.pos[0] - t.base[0], p.pos[1] - t.base[1], p.pos[2] - t.base[2]];
             let moved = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= f64::from(7.629_394_5e-6f32) || tick % 60 == 0;
-            let units: [i64; 3] = std::array::from_fn(|i| enc(p.pos[i]) - enc(t.base[i]));
             let whole = t.teleport_delay > 400 || t.was_riding || t.was_on_ground != p.on_ground;
             if whole {
                 (t.was_on_ground, t.teleport_delay) = (p.on_ground, 0);
             }
             let turned = whole || turned;
-            if whole || moved && units.iter().any(|v| i16::try_from(*v).is_err()) {
+            let delta = if moved && !whole { way.delta(t.base, p.pos) } else { None };
+            if whole || moved && delta.is_none() {
                 step = Some(EntityEvent::Sync(PositionSync {
                     id,
-                    path: path(p.pos, ticks),
+                    path: way.path(p.pos),
                     yaw: p.yaw,
                     pitch: p.pitch,
                     on_ground: p.on_ground,
                 }));
             } else if moved || turned {
-                let delta = moved.then(|| delta(units.map(|v| v as i16), ticks));
                 step = Some(EntityEvent::Move(Move { id, on_ground: p.on_ground, delta, rot: turned.then(turn) }));
             }
             if (p.gliding || p.needs_sync) && velocity_changed(t.last_vel, p.vel) {
@@ -214,6 +260,16 @@ impl PlayerTracker {
     }
 }
 
+/// The bounces of a living being its clients are still to be told.
+#[derive(Debug, Clone, Default)]
+struct Bounces {
+    /// Where each ended a step, the ticks it took.
+    steps: Vec<([f64; 3], i16)>,
+    /// How far it was moved, since the last tick of the tracker, by what the clients work out by themselves (a
+    /// piston, a shulker, the packets of the player it carries or is).
+    replayed: [f64; 3],
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Tracker {
     /// Clients given the entity. An object not tracked per player (item, orb, decoration) only
@@ -226,8 +282,12 @@ pub struct Tracker {
     last_vel: [f64; 3],
     tick: i32,
     teleport_delay: i16,
-    /// Ticks since the last time the changes were looked at (0: never yet).
-    since_pass: i16,
+    /// Ticks since the last step or, failing that, the last time the changes were sent (0: never yet).
+    since_step: i16,
+    /// A living being: it bounced since the last tick of the tracker.
+    pub(crate) bounced: bool,
+    /// A living being: its bounces since the changes were last sent, mostly none.
+    bounces: Option<Box<Bounces>>,
     was_on_ground: bool,
     /// Velocity to send back to the client and to the owner (hits received).
     pub sync_velocity: bool,
@@ -259,12 +319,42 @@ impl Tracker {
         }
     }
 
-    /// Counts a tick of the tracker: the ticks its next step lasts if it looks at the changes now
-    /// (`pass`), 0 the first time.
-    fn count_tick(&mut self, pass: bool) -> i16 {
-        let ticks = self.since_pass;
-        self.since_pass = if pass { 1 } else { ticks.saturating_add(1) };
-        ticks
+    /// A tick of the tracker of a living being, at `pos`: a bounce since the last one ends a step here.
+    /// What the clients moved by themselves meanwhile moves the steps kept, like the game's: those of a
+    /// player end up where its packets have taken it since.
+    fn look(&mut self, pos: [f64; 3]) {
+        if let Some(b) = &mut self.bounces {
+            let by = std::mem::take(&mut b.replayed);
+            if by[0] * by[0] + by[1] * by[1] + by[2] * by[2] > f64::from(1.0e-5f32) {
+                for (at, _) in &mut b.steps {
+                    *at = [at[0] + by[0], at[1] + by[1], at[2] + by[2]];
+                }
+            }
+        }
+        if std::mem::take(&mut self.bounced) && self.since_step > 0 {
+            self.bounces.get_or_insert_default().steps.push((pos, self.since_step));
+            self.since_step = 0;
+        }
+        self.since_step = self.since_step.saturating_add(1);
+    }
+
+    /// The way since the last time it was taken, right after [`Self::look`].
+    fn take_way(&mut self) -> Way {
+        let ticks = std::mem::replace(&mut self.since_step, 1) - 1;
+        Way { bounces: self.bounces.take().map_or_else(Vec::new, |b| b.steps), ticks }
+    }
+
+    /// An entity that is not alive, looked at every `interval` ticks, bounced: the next tick of the tracker
+    /// looks at it.
+    pub(crate) fn look_next(&mut self, interval: i32) {
+        self.tick = tick_of_next_look(self.tick, interval);
+    }
+
+    /// Moved by `by` as the clients move it too: that moves the steps kept, if any.
+    pub(crate) fn replay(&mut self, by: [f64; 3]) {
+        if let Some(b) = &mut self.bounces {
+            b.replayed = std::array::from_fn(|i| b.replayed[i] + by[i]);
+        }
     }
 
     /// A tick of an entity that is only sent on demand, with nothing to send: counted alone.
@@ -864,8 +954,10 @@ impl Server {
         }
         if !m.track.paired() {
             m.discard_changes();
-            let pass = m.needs_sync || m.track.tick % interval_of(m) == 0;
-            m.track.count_tick(pass);
+            m.track.look(m.pos());
+            if m.needs_sync || m.track.tick % interval_of(m) == 0 {
+                m.track.take_way();
+            }
             m.track.tick += 1;
             return;
         }
@@ -881,9 +973,11 @@ impl Server {
         let dirty_data = m.data.iter().any(|s| s.dirty);
         let t_tick = m.track.tick;
         let pass = m.needs_sync || t_tick % interval_of(m) == 0 || dirty_data;
-        // A shulker, which only jumps from place to place, is the one living being without steps.
-        let ticks = m.track.count_tick(pass) * i16::from(m.kind != super::species::Kind::Shulker);
+        m.track.look(m.pos());
         if pass {
+            let way = m.track.take_way();
+            // A shulker, which only jumps from place to place, is the one living being without steps.
+            let way = if m.kind == super::species::Kind::Shulker { Way::straight() } else { way };
             let yaw = pack_degrees(m.yaw);
             let pitch = pack_degrees(m.pitch);
             let rot = (i32::from(yaw) - i32::from(m.track.last_yaw)).abs() >= 1
@@ -905,27 +999,22 @@ impl Server {
             if full {
                 m.track.was_on_ground = m.on_ground;
                 m.track.teleport_delay = 0;
-                self.sync_full(m, ticks);
+                self.sync_full(m, way);
                 sent_pos = true;
                 sent_rot = true;
             } else if send_pos {
-                let e = [
-                    enc(pos[0]) - enc(m.track.base[0]),
-                    enc(pos[1]) - enc(m.track.base[1]),
-                    enc(pos[2]) - enc(m.track.base[2]),
-                ];
-                if e.iter().any(|v| !(-32768..=32767).contains(v)) {
-                    self.sync_full(m, ticks);
-                    sent_rot = true;
-                } else {
+                if let Some(delta) = way.delta(m.track.base, pos) {
                     let mv = Move {
                         id,
                         on_ground: m.on_ground,
-                        delta: Some(delta(e.map(|v| v as i16), ticks)),
+                        delta: Some(delta),
                         rot: rot.then(|| (unpack(yaw), unpack(pitch))),
                     };
                     let _ = self.send(Event::Entity(EntityEvent::Move(mv)));
                     sent_rot = rot;
+                } else {
+                    self.sync_full(m, way);
+                    sent_rot = true;
                 }
                 sent_pos = true;
             } else if rot {
@@ -985,11 +1074,11 @@ impl Server {
         on_ground: bool,
         interval: i32,
     ) {
-        self.track_still(t, id, pos, vel, on_ground, interval, None);
+        self.track_still(t, id, pos, vel, on_ground, interval, [0.0; 2], false);
     }
 
-    /// Same tracking for a living being rotated once and for all (armour stand, mannequin): the
-    /// full sync carries its rotation (`rot`: yaw, pitch), and its moves the ticks they last.
+    /// Same tracking for an entity rotated once and for all: the full sync carries its rotation (`rot`:
+    /// yaw, pitch). `living` (armour stand, mannequin): its moves carry the ticks they last.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn track_turned(
         &self,
@@ -1000,8 +1089,9 @@ impl Server {
         on_ground: bool,
         interval: i32,
         rot: [f32; 2],
+        living: bool,
     ) {
-        self.track_still(t, id, pos, vel, on_ground, interval, Some(rot));
+        self.track_still(t, id, pos, vel, on_ground, interval, rot, living);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1013,47 +1103,35 @@ impl Server {
         vel: [f64; 3],
         on_ground: bool,
         interval: i32,
-        living: Option<[f32; 2]>,
+        rot: [f32; 2],
+        living: bool,
     ) {
         t.begin(pos, vel, on_ground);
         let tick = t.tick;
         let pass = tick % interval == 0 || t.needs_sync;
-        let ticks = t.count_tick(pass) * i16::from(living.is_some());
+        t.look(pos);
         if pass {
+            let way = t.take_way();
+            let way = if living { way } else { Way::straight() };
             t.needs_sync = false;
             t.teleport_delay += 1;
             let d = [pos[0] - t.base[0], pos[1] - t.base[1], pos[2] - t.base[2]];
             let changed = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= f64::from(7.629_394_5e-6f32);
             let send_pos = changed || tick % 60 == 0;
             let full = t.teleport_delay > 400 || t.was_on_ground != on_ground;
-            let sync = |s: &Server| {
-                let p = PositionSync {
-                    id,
-                    path: path(pos, ticks),
-                    yaw: living.map_or(0.0, |rot| rot[0]),
-                    pitch: living.map_or(0.0, |rot| rot[1]),
-                    on_ground,
-                };
-                let _ = s.send(Event::Entity(EntityEvent::Sync(p)));
-            };
             if full {
                 t.was_on_ground = on_ground;
                 t.teleport_delay = 0;
-                sync(self);
-                t.base = pos;
-            } else if send_pos {
-                let e = [enc(pos[0]) - enc(t.base[0]), enc(pos[1]) - enc(t.base[1]), enc(pos[2]) - enc(t.base[2])];
-                if e.iter().any(|v| !(-32768..=32767).contains(v)) {
-                    sync(self);
-                } else {
-                    let mv = Move {
-                        id,
-                        on_ground,
-                        delta: Some(delta(e.map(|v| v as i16), ticks)),
-                        rot: None,
-                    };
-                    let _ = self.send(Event::Entity(EntityEvent::Move(mv)));
-                }
+            }
+            if full || send_pos {
+                let delta = if full { None } else { way.delta(t.base, pos) };
+                let step = match delta {
+                    Some(_) => EntityEvent::Move(Move { id, on_ground, delta, rot: None }),
+                    None => {
+                        EntityEvent::Sync(PositionSync { id, path: way.path(pos), yaw: rot[0], pitch: rot[1], on_ground })
+                    }
+                };
+                let _ = self.send(Event::Entity(step));
                 t.base = pos;
             }
             if velocity_changed(t.last_vel, vel) {
@@ -1073,15 +1151,15 @@ impl Server {
     pub(crate) fn sync_position_now(&self, m: &mut Mob) {
         if m.track.paired() {
             m.track.base = m.pos();
-            self.to_audience(Audience::of(m.track.observers), || self.sync_full(m, 0));
+            self.to_audience(Audience::of(m.track.observers), || self.sync_full(m, Way::straight()));
         }
     }
 
-    /// The whole place of a mob, reached in `ticks` ticks.
-    fn sync_full(&self, m: &Mob, ticks: i16) {
+    /// The whole place of a mob, and the way it came.
+    fn sync_full(&self, m: &Mob, way: Way) {
         let s = PositionSync {
             id: m.id,
-            path: path(m.pos(), ticks),
+            path: way.path(m.pos()),
             yaw: m.yaw,
             pitch: m.pitch,
             on_ground: m.on_ground,

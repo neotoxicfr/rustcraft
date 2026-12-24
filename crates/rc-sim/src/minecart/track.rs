@@ -33,6 +33,13 @@ pub struct CTrack {
     pub sync_velocity: bool,
 }
 
+impl CTrack {
+    /// It bounced: the next tick of the tracker looks at it.
+    pub(super) fn look_next(&mut self) {
+        self.tick = crate::mobs::track::tick_of_next_look(self.tick, INTERVAL);
+    }
+}
+
 pub(super) fn unpack(b: i8) -> f32 {
     f32::from(b) * 360.0 / 256.0
 }

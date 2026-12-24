@@ -1345,6 +1345,7 @@ impl Server {
             if std::mem::take(&mut d.body.bounced) {
                 let src = self.item_src(d);
                 self.bounced_off(d.pos, support, self.get(below), false, src);
+                d.track.look_next(20);
             }
             if d.on_ground {
                 d.body.fall = 0.0;
@@ -1888,6 +1889,7 @@ impl Server {
         }
         if std::mem::take(&mut o.body.bounced) {
             self.bounced_off(o.pos, support, self.get(below), true, Src::Other);
+            o.track.look_next(20);
         }
         if o.on_ground {
             o.body.fall = 0.0;

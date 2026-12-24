@@ -10,6 +10,12 @@
 # date = 2026-12-23
 
 [[known]]
+scene = "network/bounces"
+fields = ["level_chunk_with_light.exchanged"]
+reason = "chunks as near of the player leave in the order of our queue, those of the game in the order of a hash table: some come a tick sooner or later than one of their equals, the nearest first on both sides (internal orders are free where no player perceives them and no server detects them, decision of 24 October 2026)"
+date = 2026-12-24
+
+[[known]]
 scene = "network/effects-and-modes"
 fields = ["level_chunk_with_light.exchanged"]
 reason = "chunks as near of the player leave in the order of our queue, those of the game in the order of a hash table: some come a tick sooner or later than one of their equals, the nearest first on both sides (internal orders are free where no player perceives them and no server detects them, decision of 24 October 2026)"
