@@ -679,12 +679,12 @@ impl EntityRenderer {
         let pose = |p: &mut Pose<'_>| animate_head(p, kind, anim);
         let Some(&l) = self.layer_index.get(layer) else { return false };
         if kind == 6 {
-            // Profile: downloaded skin, otherwise the default skin of its UUID; without a profile: slim Steve.
+            // Profile: downloaded skin, otherwise the default skin of its id; without a profile: slim Steve.
             let (rect, pass) = match &e.data {
                 Data::Skull(Some(p)) => {
                     let custom = head_key(p).and_then(|k| self.custom_skins.get(&k)).map(|&i| self.arena[i][0].rect);
                     let rect = custom.or_else(|| {
-                        let i = usize::from(default_skin(p.uuid.unwrap_or(0)));
+                        let i = usize::from(default_skin(p.id()));
                         self.atlas.rect(DEFAULT_SKIN_SPRITES[i % 18])
                     });
                     (rect, 1)

@@ -1025,6 +1025,12 @@ impl ItemAtlas {
         self.sprites_to_upload = sprites;
     }
 
+    /// This head already has a skin: the default one is no longer for it, and giving it again at each
+    /// frame would redraw every icon.
+    pub fn has_head_skin(&self, key: u128) -> bool {
+        self.head_slots.contains_key(&key)
+    }
+
     /// Skin (64 × 64) of a player head that arrived: written into a reserved slot of the
     /// sheet, used from the next frame by the icons of this head.
     pub fn set_head_skin(&mut self, queue: &wgpu::Queue, key: u128, img: &Image) {

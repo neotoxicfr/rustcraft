@@ -788,7 +788,8 @@ impl App {
                 }
             }
             for (key, skin) in item_special::take_default_heads() {
-                if let (Some(items), Some(img)) = (r.gui.items.as_mut(), item_special::default_skin_image(&self.assets, skin)) {
+                let Some(items) = r.gui.items.as_mut().filter(|items| !items.has_head_skin(key)) else { continue };
+                if let Some(img) = item_special::default_skin_image(&self.assets, skin) {
                     items.set_head_skin(&r.queue, key, &img);
                 }
             }

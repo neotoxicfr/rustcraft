@@ -30,13 +30,20 @@ pub struct SpecialAssets {
     chests: Vec<String>,
 }
 
-/// `textures` property of the player heads seen, by head identity (`head_data`): read by the
-/// entity renderer to request the skin.
-static HEADS: std::sync::Mutex<Option<HashMap<u128, String>>> = std::sync::Mutex::new(None);
+/// `textures` property of the player heads seen and default skin of their profile, by head identity
+/// (`head_data`): read by the entity renderer to request the skin.
+static HEADS: std::sync::Mutex<Option<HashMap<u128, (String, u8)>>> = std::sync::Mutex::new(None);
 
 /// Remembered `textures` property of a head identity.
 pub fn head_textures(key: u128) -> Option<String> {
-    HEADS.lock().ok()?.as_ref()?.get(&key).cloned()
+    HEADS.lock().ok()?.as_ref()?.get(&key).map(|h| h.0.clone())
+}
+
+/// Default skin of a head identity: that of its profile, shown until its skin arrives, or for good if
+/// it has none (the identity is then the id of the profile).
+pub fn head_default_skin(key: u128) -> u8 {
+    let known = HEADS.lock().ok().and_then(|g| Some(g.as_ref()?.get(&key)?.1));
+    known.unwrap_or_else(|| crate::entity_render::default_skin(key))
 }
 
 /// `profile` component read: (id, username, `textures` property, complete profile, number of
@@ -110,6 +117,9 @@ pub fn head_data(profile: Option<&[u8]>) -> Vec<u32> {
     let Some(b) = profile else { return Vec::new() };
     let Some((uuid, name, textures, full, props, patch)) = parse_profile(b) else { return Vec::new() };
     let hash = rc_text::head_hash;
+    // Id of the profile: its own, otherwise that of an offline player of that name, otherwise the null one.
+    let id = uuid.or_else(|| name.as_deref().map(rc_client::offline_uuid)).unwrap_or(0);
+    let default = crate::entity_render::default_skin(id);
     // Complete profile or one with properties: skin from the `textures` property. Profile reduced to a username
     // or an id, without property: resolved by the profile service (like the game).
     let (key, spec) = match (patch, textures) {
@@ -125,32 +135,37 @@ pub fn head_data(profile: Option<&[u8]>) -> Vec<u32> {
         }
         // Profile without textures: default skin drawn from its id (like the game).
         (None, None) => {
-            let Some(u) = uuid else { return Vec::new() };
-            if let Ok(mut d) = DEFAULT_HEADS.lock()
-                && !d.iter().any(|h| h.0 == u)
-            {
-                d.push((u, crate::entity_render::default_skin(u)));
-            }
-            return (0..4).map(|i| (u >> (96 - 32 * i)) as u32).collect();
+            dress_in_default(id, default);
+            return (0..4).map(|i| (id >> (96 - 32 * i)) as u32).collect();
         }
     };
-    let fresh = HEADS.lock().is_ok_and(|mut g| g.get_or_insert_with(HashMap::new).insert(key, spec.clone()).is_none());
+    let fresh = HEADS.lock().is_ok_and(|mut g| g.get_or_insert_with(HashMap::new).insert(key, (spec.clone(), default)).is_none());
     // Skin request for the interface icon (world rendering goes through `head_textures`).
     if fresh && let Ok(mut w) = WANTED.lock() {
         w.push((key, spec));
+        dress_in_default(key, default);
     }
     (0..4).map(|i| (key >> (96 - 32 * i)) as u32).collect()
+}
+
+/// The icons of this head have this default skin, until another one arrives.
+fn dress_in_default(key: u128, skin: u8) {
+    if let Ok(mut d) = DEFAULT_HEADS.lock()
+        && !d.iter().any(|h| h.0 == key)
+    {
+        d.push((key, skin));
+    }
 }
 
 /// Skins requested by item icons (head identity, property or profile to resolve),
 /// emptied by the main loop.
 static WANTED: std::sync::Mutex<Vec<(u128, String)>> = std::sync::Mutex::new(Vec::new());
 
-/// Heads whose profile has no textures: (identity, default skin of the UUID), emptied by
-/// the main loop which sends the default image to the icon atlas.
+/// Heads whose profile has no textures, or whose skin is on its way: (identity, default skin of the
+/// profile), emptied by the main loop which sends the default image to the icon atlas.
 static DEFAULT_HEADS: std::sync::Mutex<Vec<(u128, u8)>> = std::sync::Mutex::new(Vec::new());
 
-/// Heads without textures to dress in their default skin (once each).
+/// Heads to dress in their default skin.
 pub fn take_default_heads() -> Vec<(u128, u8)> {
     DEFAULT_HEADS.lock().map(|mut w| std::mem::take(&mut *w)).unwrap_or_default()
 }
@@ -181,7 +196,7 @@ const SKULLS: [(&str, &str); 7] = [
     ("minecraft:creeper_head#main", "entity/creeper/creeper"),
     ("minecraft:dragon_skull#main", "entity/enderdragon/dragon"),
     ("minecraft:piglin_head#main", "entity/piglin/piglin"),
-    ("minecraft:player_head#main", "entity/player/wide/steve"),
+    ("minecraft:player_head#main", "entity/player/slim/steve"),
 ];
 
 /// Textures of the copper golem by oxidation level.
@@ -275,12 +290,6 @@ impl SpecialAssets {
 }
 
 impl SpecialAssets {
-    /// Size (pixels) of the player head layer's texture: the quads' UVs are
-    /// normalised there, so a downloaded skin (64 × 64) must be read over that extent.
-    pub fn head_texture_size(&self) -> [f32; 2] {
-        self.layers.get(SKULLS[6].0).map_or([64.0, 64.0], |l| [f32::from(l.texture[0]), f32::from(l.texture[1])])
-    }
-
     /// Copy without the images (already gone into the icon atlas): layers and names only,
     /// for rendering the special models in the world.
     pub fn geometry_only(&self) -> SpecialAssets {
@@ -631,7 +640,7 @@ mod tests {
         let pot = [sherd("angler"), 0, 0, sherd("skull")];
         let models: [(u16, &[u32], &str); 13] = [
             (1, &[4], "entity/enderdragon/dragon"),
-            (2, &[], "entity/player/wide/steve"),
+            (2, &[], "entity/player/slim/steve"),
             (3, &[14, 0], "entity/banner/base"),
             (4, &[16, 0], "entity/shield/shield_base_nopattern"),
             (4, &[3, 0], "entity/shield/base"),
@@ -750,6 +759,26 @@ mod tests {
         let mut asked = take_wanted();
         asked.retain(|(key, _)| [old, new].contains(key));
         assert_eq!(asked, [(old, "b2xk".to_owned()), (new, "bmV3".to_owned())]);
+    }
+
+    /// Skin on its way: the icon is dressed in the default one of the profile meanwhile, drawn from its id,
+    /// otherwise from its name, otherwise from the null id.
+    #[test]
+    fn head_waits_in_the_default_skin_of_its_profile() {
+        let _q = wanted_lock();
+        let default = crate::entity_render::default_skin;
+        // Username "Waits" alone, then with a property that is no skin.
+        let name = [0u8, 1, 5, b'W', b'a', b'i', b't', b's', 0];
+        let by_name = head_key_of(&head_data(Some(&[&name[..], &[0]].concat()))).expect("identity");
+        let offline = rc_client::offline_uuid("Waits");
+        assert!(by_name != offline && default(offline) != default(by_name));
+        assert_eq!(head_default_skin(by_name), default(offline));
+        assert!(take_default_heads().contains(&(by_name, default(offline))));
+        let other = head_data(Some(&[&name[..], &[1, 1, b'a', 1, b'b', 0]].concat()));
+        assert_eq!(head_key_of(&other), Some(offline));
+        // Nothing at all: still a profile, whose skin is not that of a head without one.
+        assert_eq!(head_key_of(&head_data(Some(&[0, 0, 0, 0]))), Some(0));
+        assert!(head_data(None).is_empty());
     }
 
     /// Complete profile without `textures` property: default skin of the UUID, nothing to request

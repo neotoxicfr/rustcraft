@@ -325,17 +325,93 @@ fn bare_profile() -> Vec<u8> {
     profile
 }
 
+/// A profile of id 7 with this `textures` property.
+fn profile_with(textures: &str) -> Vec<u8> {
+    let mut profile = bare_profile();
+    profile.truncate(19);
+    profile.push(1);
+    rc_proto::write_str(&mut profile, "textures");
+    rc_proto::write_str(&mut profile, textures);
+    // No signature, no patch.
+    profile.extend([0, 0, 0, 0, 0]);
+    profile
+}
+
+/// Rectangles that this head is drawn with: held, on a zombie, and in a sulfur cube. The one on the zombie blends, the one
+/// in the cube has holes.
+fn rects_of_a_head(k: &mut Kit, profile: &[u8]) -> Vec<[f32; 4]> {
+    let words = crate::item_special::head_data(Some(profile));
+    let mut rects: Vec<_> = k.r.special_mesh(2, &words).iter().map(|group| group.rect).collect();
+    assert!(!rects.is_empty(), "no model of a head");
+    let head = stack(k, "minecraft:player_head", &[("minecraft:profile", profile)]);
+    let model = k.r.layer_index["minecraft:player_head#main"];
+    let first = k.r.layers[model].first;
+    for (kind, slot, pass) in [("zombie", 5, 1), ("sulfur_cube", 6, 0)] {
+        let wearer = spawn(k, kind, 26, |e| {
+            close(e);
+            e.equipment[slot] = head.clone();
+        });
+        k.draw(&wearer);
+        let of_head = |(pass, instances): (usize, &Vec<(u8, u32, u32, Instance)>)| {
+            instances.iter().filter(|i| i.0 == 0 && i.1 == first).map(|i| (pass, i.3.rect)).collect::<Vec<_>>()
+        };
+        let drawn: Vec<_> = k.r.instances.iter().enumerate().flat_map(of_head).collect();
+        assert_eq!(drawn.iter().map(|d| d.0).collect::<Vec<_>>(), [pass], "{kind}");
+        rects.push(drawn[0].1);
+    }
+    rects
+}
+
 /// A head held or worn, whose profile has no skin, has the default one of its id, like its icon and the head once placed:
 /// `sunny`, the eighth of the slim ones, for the id 7. It was drawn as Steve.
 #[test]
 fn a_head_without_a_skin_has_that_of_its_id() {
     let Some(mut k) = kit() else { return };
     k.r.special = crate::item_special::SpecialAssets::load(k.r.atlas.assets().expect("resources"), &k.r.source);
-    let words = crate::item_special::head_data(Some(&bare_profile()));
-    assert_eq!(words, [0, 0, 0, 7]);
-    let groups = k.r.special_mesh(2, &words);
+    assert_eq!(crate::item_special::head_data(Some(&bare_profile())), [0, 0, 0, 7]);
     let skin = k.r.atlas.rect("entity/player/slim/sunny").expect("skin");
-    assert!(!groups.is_empty() && groups.iter().all(|group| group.rect == skin), "{skin:?}");
+    let rects = rects_of_a_head(&mut k, &bare_profile());
+    assert!(rects.iter().all(|rect| *rect == skin), "{skin:?}: {rects:?}");
+    // Nothing is asked for it.
+    assert!(k.r.pending_heads.is_empty());
+}
+
+/// Until its skin arrives, a head has the default one of its profile, then the other one takes its place everywhere, in a
+/// hand too. It was drawn as Steve meanwhile.
+#[test]
+fn a_head_waits_for_its_skin_in_that_of_its_id() {
+    let Some(mut k) = kit() else { return };
+    k.r.special = crate::item_special::SpecialAssets::load(k.r.atlas.assets().expect("resources"), &k.r.source);
+    let profile = profile_with("d2FpdHM=");
+    let default = k.r.atlas.rect("entity/player/slim/sunny").expect("skin");
+    let rects = rects_of_a_head(&mut k, &profile);
+    assert!(rects.iter().all(|rect| *rect == default), "{default:?}: {rects:?}");
+    let asked = std::mem::take(&mut k.r.pending_heads);
+    let [(key, _)] = asked[..] else { panic!("asked once: {asked:?}") };
+    // A texture given by the resources may be larger than a downloaded skin.
+    for (name, side) in [("test/arrived", 64), ("test/large", 128)] {
+        k.r.set_skin(key, Some((rc_assets::texture::Image::missing(side), false, name.into())), None, None);
+        let skin = k.r.atlas.rect(name).expect("skin");
+        let rects = rects_of_a_head(&mut k, &profile);
+        assert!(skin[2] == side as f32 && rects.iter().all(|rect| *rect == skin), "{skin:?}: {rects:?}");
+    }
+}
+
+/// A pack with larger default skins: the head shows the whole image, not its corner.
+#[test]
+fn a_head_reads_the_whole_of_a_large_default_skin() {
+    let pack = rc_testdata::scratch(std::env::temp_dir().join("rc-sh16-large-skin"));
+    write(&pack, &[("pack.mcmeta", r#"{"pack": {"description": "large", "min_format": 97, "max_format": 97}}"#)]);
+    let image = rc_assets::texture::Image::missing(128);
+    let file = pack.join("assets/minecraft/textures/entity/player/slim/sunny.png");
+    std::fs::create_dir_all(file.parent().expect("parent")).expect("folder");
+    crate::world_icon::write_png(&file, 128, 128, &image.rgba).expect("image");
+    let Some(mut k) = super::tests_g2f03::kit_with(&[pack.to_path_buf()], Default::default()) else { return };
+    k.r.special = crate::item_special::SpecialAssets::load(k.r.atlas.assets().expect("resources"), &k.r.source);
+    let skin = k.r.atlas.rect("entity/player/slim/sunny").expect("skin");
+    assert_eq!(skin[2..], [128.0, 128.0]);
+    let rects = rects_of_a_head(&mut k, &bare_profile());
+    assert!(rects.iter().all(|rect| *rect == skin), "{skin:?}: {rects:?}");
 }
 
 /// Not the one of the kit: it is that of the frame that the icons follow. Its colours are what the programs give.

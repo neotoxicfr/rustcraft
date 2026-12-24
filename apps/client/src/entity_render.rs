@@ -6143,9 +6143,7 @@ impl EntityRenderer {
     ) {
         let Some(&layer) = self.layer_index.get(SKULLS[kind].1) else { return };
         let (rect, pass, offset) = match key {
-            Some(k) => {
-                (self.head_skin(k).or_else(|| self.atlas.rect(SKULLS[6].2)), usize::from(!profile_cutout), false)
-            }
+            Some(k) => (self.head_skin(k), usize::from(!profile_cutout), false),
             None => (self.atlas.rect(SKULLS[kind].2), 0, true),
         };
         let Some(rect) = rect else { return };
@@ -6237,7 +6235,8 @@ impl EntityRenderer {
         self.arena.len() - 1
     }
 
-    /// Downloaded skin of a head (atlas rectangle), requested on first use.
+    /// Skin of a head (atlas rectangle): the downloaded one, requested on first use, otherwise the
+    /// default one of its profile. Whole image, whatever its size: the packs give larger ones.
     fn head_skin(&mut self, key: u128) -> Option<[f32; 4]> {
         if let Some(&i) = self.custom_skins.get(&key) {
             return self.arena.get(i).and_then(|a| a.first()).map(|r| r.rect);
@@ -6247,7 +6246,8 @@ impl EntityRenderer {
         {
             self.pending_heads.push((key, t));
         }
-        None
+        let default = crate::item_special::head_default_skin(key);
+        self.atlas.rect(blocks::DEFAULT_SKIN_SPRITES[usize::from(default)])
     }
 
     /// Carried blocks: enderman block (in front of it, tilted), poppy offered by the iron
@@ -6697,29 +6697,14 @@ impl EntityRenderer {
     }
 
     /// Mesh of a special model (first use): groups by tint. For a player head
-    /// with a profile, the skin is requested, then used as soon as it has arrived.
+    /// with a profile, the skin is requested, then used as soon as it has arrived (`head_skin`).
     fn special_mesh(&mut self, kind: u16, data: &[u32]) -> Vec<SpecialGroup> {
-        // Skin of the head: rectangle in the atlas if it is downloaded.
-        let mut skin = None;
-        let mut head = None;
-        if kind == 2
-            && let Some(key) = crate::item_special::head_key_of(data)
-        {
-            head = Some(key);
-            if let Some(&i) = self.custom_skins.get(&key) {
-                skin = self.arena.get(i).and_then(|a| a.first()).map(|r| r.rect);
-            } else if self.asked_heads.insert(key)
-                && let Some(t) = crate::item_special::head_textures(key)
-            {
-                self.pending_heads.push((key, t));
-            }
-            // A profile without a skin: the default one of its id, which is then the identity of the head.
-            if skin.is_none() && crate::item_special::head_textures(key).is_none() {
-                skin = self.atlas.rect(blocks::DEFAULT_SKIN_SPRITES[usize::from(default_skin(key))]);
-            }
-        }
-        let mut cache_key = vec![u32::from(kind), u32::from(skin.is_some())];
+        let head = if kind == 2 { crate::item_special::head_key_of(data) } else { None };
+        let skin = head.and_then(|key| self.head_skin(key));
+        let mut cache_key = vec![u32::from(kind)];
         cache_key.extend_from_slice(data);
+        // The skin of a head may change: the default one, then the downloaded one.
+        cache_key.extend(skin.iter().flatten().map(|c| c.to_bits()));
         if let Some(g) = self.special_meshes.get(&cache_key) {
             return g.clone();
         }
@@ -6727,20 +6712,14 @@ impl EntityRenderer {
         self.special.quads(kind, if head.is_some() { &[] } else { data }, &mut quads);
         if rc_data::env_flag!("RUSTCRAFT_HEADLOG") {
             eprintln!(
-                "special model {kind}: {} quads, head {head:x?}, skin {skin:?}, layer {:?}",
-                quads.len(),
-                self.special.head_texture_size()
+                "special model {kind}: {} quads, head {head:x?}, skin {skin:?}",
+                quads.len()
             );
         }
         let mut by_tint: Vec<(u32, [f32; 4], Vec<StaticVertex>)> = Vec::new();
         for q in quads {
             let rect = match skin {
-                // The quad's UV are normalised to the layer's texture: the skin is read
-                // over that same extent in pixels.
-                Some(r) => {
-                    let [w, h] = self.special.head_texture_size();
-                    [r[0], r[1], w, h]
-                }
+                Some(r) => r,
                 None => {
                     let Some(name) = self.special.names.get(q.image).cloned() else { continue };
                     let Some(r) = self.atlas.rect(&name) else { continue };
