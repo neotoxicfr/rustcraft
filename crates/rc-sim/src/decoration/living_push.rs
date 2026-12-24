@@ -34,13 +34,15 @@ impl Server {
         }
         let Some(e) = self.live_nbt(i).filter(|e| has_physics(e, true)) else { return };
         let Some(bbox) = self.deco_box(e) else { return };
-        let pos = position(e);
+        let (pos, id) = (position(e), self.deco.live[i].id);
         let mut returned = [0.0; 3];
         for c in self.carts.list.iter_mut().flatten() {
             if c.removed || c.kind != CKind::Rideable || dist2(pos, c.pos) > STAND_CART_REACH || !c.bbox().intersects(&bbox) {
                 continue;
             }
-            if let Some((xa, za)) = Self::cart_pushed_by(c, pos) {
+            if !c.carries(id)
+                && let Some((xa, za)) = Self::cart_pushed_by(c, pos)
+            {
                 returned = [returned[0] + xa, 0.0, returned[2] + za];
             }
         }
@@ -53,7 +55,11 @@ impl Server {
     fn mannequin_pushes(&mut self, i: usize) {
         let Some(e) = self.live_nbt(i) else { return };
         let Some(bbox) = self.deco_box(e) else { return };
-        let (pos, uuid, pushable) = (position(e), nbtio::uuid(e.get("UUID")).unwrap_or(0), self.mannequin_pushable(e));
+        let id = self.deco.live[i].id;
+        let pushable = self.mannequin_pushable(e) && self.rides.riders(id).is_empty();
+        let (pos, uuid) = (position(e), nbtio::uuid(e.get("UUID")).unwrap_or(0));
+        // What shares its root vehicle crowds it but is not pushed.
+        let root = self.root_of_entity(id);
         let team = self.push_team(Some(uuid));
         let mut riders = 0;
         let mut mobs = Vec::new();
@@ -79,7 +85,8 @@ impl Server {
             && self.player_aabb().intersects(&bbox)
             && self.push_team_allows(team, None)
         {
-            players.push((self.installed_seat(), self.pos));
+            let apart = self.root_of(self.player_id, self.player_seat_or_vehicle()) != root;
+            players.push((self.installed_seat(), self.pos, apart));
             riders += i32::from(self.player_riding_any());
         }
         for (seat, c) in self.kept_players() {
@@ -89,7 +96,7 @@ impl Server {
                 && crate::mobs::guest_box(c).intersects(&bbox)
                 && self.push_team_allows_player(team, &c.name)
             {
-                players.push((seat, c.pos));
+                players.push((seat, c.pos, self.root_of(c.player_id, c.vehicle_id()) != root));
                 riders += i32::from(c.vehicle_id().is_some());
             }
         }
@@ -99,7 +106,6 @@ impl Server {
         }
         let max = self.mob_rule_int("minecraft:max_entity_cramming", 24);
         if max > 0 && touched > max - 1 && self.mobs.rng.next_int_bound(4) == 0 && touched - riders > max - 1 {
-            let id = self.deco.live[i].id;
             self.mannequin_hurt(id, "minecraft:cramming", 6.0, None, None);
         }
         // The general push moves it only if it can be pushed; a minecart's own rule always does.
@@ -111,7 +117,8 @@ impl Server {
         };
         for slot in mobs {
             let Some(o) = self.mobs.list.slots()[slot].as_ref() else { continue };
-            if o.sleeping_in().is_some() || crate::mobs::illagers::no_physics(o) {
+            let apart = self.root_of(o.id, o.mount.vehicle) != root;
+            if !apart || o.sleeping_in().is_some() || crate::mobs::illagers::no_physics(o) {
                 continue;
             }
             let given = Self::entity_push_amount(o.pos(), pos);
@@ -127,16 +134,20 @@ impl Server {
             add(&mut general, given);
         }
         for slot in carts {
+            let Some(vehicle) = self.carts.list[slot].as_ref().map(|c| self.root_of_entity(c.id)) else { continue };
             let Some(c) = self.carts.list[slot].as_mut() else { continue };
             if !c.kind.is_boat() {
-                add(&mut from_carts, Self::cart_pushed_by(c, pos));
-            } else if pos[1] <= c.pos[1] {
+                // A minecart's own rule only leaves out who sits in it.
+                if !c.carries(id) {
+                    add(&mut from_carts, Self::cart_pushed_by(c, pos));
+                }
+            } else if vehicle != root && pos[1] <= c.pos[1] {
                 add(&mut general, Self::entity_push_amount(c.pos, pos));
                 crate::boat::physics::boat_moves_aside(c, pos);
             }
         }
         let installed = self.installed_seat();
-        for (seat, player) in players {
+        for (seat, player, _) in players.into_iter().filter(|p| p.2) {
             let given = Self::entity_push_amount(player, pos);
             // Its own share, in the velocity the server keeps for that player.
             if let Some((xa, za)) = given {
@@ -147,6 +158,9 @@ impl Server {
         }
         self.switch_installed_player(installed);
         for j in mannequins {
+            if self.root_of_entity(self.deco.live[j].id) == root {
+                continue;
+            }
             add(&mut general, self.mannequin_pushed_by(j, pos));
         }
         if !pushable {
@@ -189,7 +203,9 @@ impl Server {
     /// (`None`: too close to have a direction).
     pub(crate) fn mannequin_pushed_by(&mut self, i: usize, other: [f64; 3]) -> Option<(f64, f64)> {
         let (xa, za) = Self::entity_push_amount(position(self.live_nbt(i)?), other)?;
-        self.deco_push_at(i, [-xa, 0.0, -za]);
+        if self.rides.riders(self.deco.live[i].id).is_empty() {
+            self.deco_push_at(i, [-xa, 0.0, -za]);
+        }
         Some((xa, za))
     }
 

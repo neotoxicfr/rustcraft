@@ -770,6 +770,8 @@ impl Server {
             let mut ravagers = 0;
             for _ in 0..base + extra {
                 let mut m = self.new_mob(kind, [0.0; 3], 0.0);
+                // Placed without a yaw: it keeps the small one it was built with.
+                m.yaw = m.head_yaw;
                 if !leader_set && super::can_be_leader(kind) {
                     m.ill.patrol_leader = true;
                     m.ill.patrolling = true;

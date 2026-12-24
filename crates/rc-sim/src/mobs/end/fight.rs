@@ -622,10 +622,7 @@ impl Server {
             d.origin = o;
             d.set_phase(super::phases::Phase::HoldingPattern);
         }
-        let yaw = self.mobs.rng.next_float() * 360.0;
-        m.yaw = super::super::mth::wrap(yaw);
-        m.head_yaw = m.yaw;
-        m.body_yaw = m.yaw;
+        m.yaw = self.mobs.rng.next_float() * 360.0;
         let (id, uuid) = (m.id, m.uuid);
         self.add_mob(m);
         if let Some(f) = self.fight() {

@@ -434,8 +434,8 @@ fn body_of(p: &Probe, what: &str) -> ([f64; 3], [f64; 3]) {
     (pos, crate::nbtio::motion(e.get("Motion")).unwrap_or_default())
 }
 
-/// A minecart rolling off rails stops against a mannequin and goes through an armor stand, which
-/// nothing can push. Before: through both.
+/// A minecart rolling off rails, of a kind that takes nobody aboard, stops against a mannequin and
+/// goes through an armor stand, which nothing can push. Before: through both.
 #[test]
 fn a_minecart_stops_against_a_mannequin_and_goes_through_an_armor_stand() {
     for (tag, what, stops) in [
@@ -445,7 +445,7 @@ fn a_minecart_stops_against_a_mannequin_and_goes_through_an_armor_stand() {
         let (mut p, dir) = world(tag);
         away(&mut p);
         cmd(&mut p, &format!("summon {what}"));
-        let id = vehicle(&mut p, "minecart 2.5 -60 0.5");
+        let id = vehicle(&mut p, "chest_minecart 2.5 -60 0.5");
         for _ in 0..12 {
             with_cart(&mut p, id, |_, c| c.vel[0] = 0.4);
             ticks(&mut p, 1);
@@ -461,9 +461,10 @@ fn a_minecart_stops_against_a_mannequin_and_goes_through_an_armor_stand() {
     }
 }
 
-/// Mannequins and vehicles push each other: a boat and a rolling minecart the mannequin 0.1 beside
-/// them (within their reach, out of its own), a mannequin the minecart at rest it touches. An armor
-/// stand in the same places neither pushes nor moves.
+/// Mannequins and vehicles push each other: a boat the mannequin too wide for it, a rolling minecart
+/// already ridden the mannequin 0.1 beside it (within its reach, out of the mannequin's own), a
+/// mannequin the minecart at rest it touches. An armor stand in the same places neither pushes nor
+/// moves.
 #[test]
 fn mannequins_and_vehicles_push_each_other() {
     for (what, id) in [("mannequin", "minecraft:mannequin"), ("armor_stand", "minecraft:armor_stand")] {
@@ -471,20 +472,20 @@ fn mannequins_and_vehicles_push_each_other() {
         let (mut p, dir) = world(&format!("push-{what}"));
         away(&mut p);
         // The boat at rest, the body beside it.
-        cmd(&mut p, &format!("summon {what} 3.6 -60 0.5"));
+        cmd(&mut p, &format!("summon {what} 4.03 -60 0.5 {{attributes:[{{id:\"minecraft:scale\",base:2.5}}]}}"));
         let boat = vehicle(&mut p, "oak_boat 2.5 -60 0.5");
         ticks(&mut p, 3);
-        assert_eq!(body_of(&p, id).0[0] > 3.6, pushed, "{what} beside a boat: {:?}", body_of(&p, id));
+        assert_eq!(body_of(&p, id).0[0] > 4.03, pushed, "{what} beside a boat: {:?}", body_of(&p, id));
         assert_eq!(cart(&p, boat).pos[0] < 2.5, pushed, "boat beside {what}: {:?}", cart(&p, boat).pos);
         cmd(&mut p, &format!("kill @e[type={what}]"));
         ticks(&mut p, 25);
         // The minecart rolling past it, then the one at rest.
         cmd(&mut p, &format!("summon {what} 10.9 -60 1.4"));
-        let rolling = vehicle(&mut p, "minecart 10.5 -60 0.5");
+        let rolling = vehicle(&mut p, "minecart 10.5 -60 0.5 {Passengers:[{id:\"minecraft:pig\",NoAI:1b}]}");
         with_cart(&mut p, rolling, |_, c| c.vel[0] = 0.4);
         ticks(&mut p, 1);
-        let along = (body_of(&p, id).1[2] > 0.0 || body_of(&p, id).0[2] > 1.4, cart(&p, rolling).vel[2] < 0.0);
-        assert_eq!(along, (pushed, pushed), "{what} beside a rolling minecart");
+        let (at, motion) = body_of(&p, id);
+        assert_eq!(motion[2] > 0.0 || at[2] > 1.4, pushed, "{what} beside a rolling minecart");
         cmd(&mut p, &format!("kill @e[type={what}]"));
         ticks(&mut p, 25);
         cmd(&mut p, &format!("summon {what} 20.5 -60 1.2"));

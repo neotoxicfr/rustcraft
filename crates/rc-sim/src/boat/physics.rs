@@ -92,6 +92,7 @@ impl Server {
     /// second out of lava: a boat is not fire immune), half the fall in lava, below the world, then
     /// its lead.
     fn boat_base_tick(&mut self, c: &mut Cart) {
+        c.boarding_cooldown -= i32::from(c.boarding_cooldown > 0);
         self.cart_fluids(c);
         if c.fire > 0 {
             if c.fire % 20 == 0 && !c.in_lava {
@@ -221,19 +222,21 @@ impl Server {
 
     // ---------- Pushes and boarding ----------
 
-    /// The entities touching the boat's box (0.2 wider aside, 0.01 thinner): a mob boards it when
-    /// no player pilots it, a seat is free, the mob rides nothing, is narrower than the boat and
-    /// may be pushed onto boats; any other touched entity is pushed by the boat.
+    /// The entities touching the boat's box (0.2 wider aside, 0.01 thinner): a mob or a mannequin
+    /// boards it when no player pilots it, a seat is free, it rides nothing, is narrower than the boat
+    /// and may be pushed onto boats; any other touched entity is pushed by the boat.
     fn boat_push_and_board(&mut self, c: &mut Cart) {
         let area = boat_push_area(c);
         let boards = !player_pilots(c);
         let own = Some(c.uuid);
-        // Mobs touched, in list order (the boat's own passengers share its vehicle: no push).
+        // Whatever rides the same vehicle, or carries it, is left alone.
+        let root = self.root_of_entity(c.id);
+        // Mobs touched, in list order.
         let ids: smallvec::SmallVec<[i32; 8]> = self
             .mobs
             .list
             .iter()
-            .filter(|m| m.alive() && m.touches(&area) && !c.passengers.contains(&Passenger::Mob(m.id)))
+            .filter(|m| m.alive() && m.touches(&area) && self.root_of(m.id, m.mount.vehicle) != root)
             .filter(|m| self.mob_pushable(m) && self.teams_allow_push_of_mob(c.uuid, m))
             .map(|m| m.id)
             .collect();
@@ -250,16 +253,20 @@ impl Server {
         // The players are never boarded (players may not be pushed onto boats): pushed only, their
         // own share having no effect the server sends back.
         for p in self.pushable_players() {
-            let touched = p.root != c.id && p.bbox.intersects(&area) && self.teams_allow_pushing_player(own, p.name);
+            let touched = p.root != root && p.bbox.intersects(&area) && self.teams_allow_pushing_player(own, p.name);
             if touched && p.pos[1] <= c.pos[1] {
                 boat_moves_aside(c, p.pos);
             }
         }
-        self.vehicle_pushes_mannequins(c, &area);
+        self.vehicle_meets_mannequins(c, &area, boards);
         // Other boats and minecarts touched.
         for i in 0..self.carts.list.len() {
             let Some(mut o) = self.carts.list[i].take() else { continue };
-            if !o.removed && o.bbox().intersects(&area) && self.teams_allow_push(own, Some(o.uuid)) {
+            if !o.removed
+                && o.bbox().intersects(&area)
+                && self.teams_allow_push(own, Some(o.uuid))
+                && self.root_of_entity(o.id) != root
+            {
                 boat_push_vehicle(c, &mut o);
             }
             self.carts.list[i] = Some(o);

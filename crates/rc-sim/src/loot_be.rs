@@ -5,7 +5,7 @@
 
 use rc_proto::nbt::Nbt;
 
-use crate::nbtio::{list, set};
+use crate::nbtio::{get_mut, list, set};
 use crate::player::Stack;
 
 /// Families of block entities by identifier.
@@ -143,6 +143,46 @@ pub(crate) fn settle_read(be: &mut Nbt) {
         crate::nbtio::remove(be, "Items");
     }
     settle_stacks(be);
+    settle_spawns(be);
+}
+
+/// The spawn data of a block entity just read, of a monster or a trial spawner, settled
+/// ([`settle_spawn_data`]).
+fn settle_spawns(be: &mut Nbt) {
+    match be.get("id").and_then(Nbt::as_str) {
+        Some("minecraft:mob_spawner") => settle_cage(be),
+        Some("minecraft:trial_spawner") => {
+            get_mut(be, "spawn_data").into_iter().for_each(settle_spawn_data);
+            for key in ["normal_config", "ominous_config"] {
+                get_mut(be, key).into_iter().for_each(|config| settle_potentials(config, "spawn_potentials"));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Spawn data of a monster spawner just read, in its block or in a minecart, settled.
+pub(crate) fn settle_cage(cage: &mut Nbt) {
+    get_mut(cage, "SpawnData").into_iter().for_each(settle_spawn_data);
+    settle_potentials(cage, "SpawnPotentials");
+}
+
+fn settle_potentials(n: &mut Nbt, key: &str) {
+    if let Some(Nbt::List(potentials)) = get_mut(n, key) {
+        potentials.iter_mut().filter_map(|p| get_mut(p, "data")).for_each(settle_spawn_data);
+    }
+}
+
+/// One spawn data as the game reads it: the type of its entity gets the namespace it was written
+/// without; a name that cannot be one goes.
+pub(crate) fn settle_spawn_data(data: &mut Nbt) {
+    let Some(entity) = get_mut(data, "entity") else { return };
+    let Some(id) = entity.get("id") else { return };
+    match id.as_str().and_then(crate::commands::schedule::identifier) {
+        Some(full) if Some(full.as_str()) == id.as_str() => {}
+        Some(full) => set(entity, "id", Nbt::String(full)),
+        None => crate::nbtio::remove(entity, "id"),
+    }
 }
 
 /// Contents `settle_stacks` would leave as they are, told without decoding: the usual case, no
@@ -412,4 +452,5 @@ pub fn apply(be: &mut Nbt, comps: &Nbt, op: bool) {
         set(be, "components", Nbt::Compound(kept));
     }
     settle_stacks(be);
+    settle_spawns(be);
 }

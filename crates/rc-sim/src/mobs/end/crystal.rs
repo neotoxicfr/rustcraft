@@ -551,9 +551,9 @@ impl Server {
         true
     }
 
-    /// Where crystal `c` is shown from (range 16 chunks; `None`: removed).
+    /// Where crystal `c` is shown from (range 16 chunks, or that of its riders; `None`: removed).
     fn crystal_shown_from(&self, c: &Crystal) -> Option<ShownFrom> {
-        (!c.removed).then(|| self.shown_from(c.pos, 16))
+        (!c.removed).then(|| self.shown_with_riders(c.id, c.pos, 16))
     }
 
     fn crystal_pair_or_unpair(&self, c: &mut Crystal, to: Audience, pair: bool, shared: bool) {

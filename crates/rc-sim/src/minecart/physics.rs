@@ -736,6 +736,11 @@ impl Server {
             }
             _ => {}
         }
+        self.cart_takes_fall(c, dist, mult, ty);
+    }
+
+    /// Fall taken by a minecart, its own or its vehicle's.
+    pub(crate) fn cart_takes_fall(&mut self, c: &mut Cart, dist: f64, mult: f64, ty: &str) {
         if c.kind == CKind::Tnt && dist >= 3.0 {
             let power = dist / 10.0;
             self.tnt_cart_explode_lit(c, power * power);
@@ -1053,8 +1058,9 @@ impl Server {
         self.game_event_src("minecraft:splash", c.pos, Some(Src::Other), None);
     }
 
-    /// A simple minecart that rolls boards the touched mobs
-    /// (except iron golems), pushes player and golems; otherwise it only pushes minecarts.
+    /// A simple minecart that rolls takes aboard, while empty, the first thing touched that rides
+    /// nothing: a mob (except iron golems), a mannequin, a boat; it pushes the players, the golems and
+    /// the rest. Otherwise it only pushes minecarts.
     fn cart_push_and_pickup(&mut self, c: &mut Cart) {
         let b = c.bbox();
         let hit = rc_physics::Aabb {
@@ -1077,22 +1083,23 @@ impl Server {
             }
             self.carts.touched = touched;
             self.cart_pushed_back_by_players(c, &hit);
-            self.vehicle_pushes_mannequins(c, &hit);
+            self.vehicle_meets_mannequins(c, &hit, true);
         }
         // Other vehicles touched, rolling or not.
-        self.cart_pushes_vehicles(c, &hit, rolling, rolling);
+        self.cart_meets_vehicles(c, &hit, rolling, true);
     }
 
-    /// Pushable mobs `c` touches in `hit`, its own passengers aside, in list order. The list is the
+    /// Pushable mobs `c` touches in `hit`, those of the same stack aside, in list order. The list is the
     /// buffer kept from one tick to the next (`Carts::touched`): the caller puts it back there.
     pub(super) fn cart_touched_mobs(&mut self, c: &Cart, hit: &rc_physics::Aabb) -> Vec<i32> {
         let mut touched = std::mem::take(&mut self.carts.touched);
         touched.clear();
+        let root = self.root_of_entity(c.id);
         touched.extend(
             self.mobs
                 .list
                 .iter()
-                .filter(|m| m.alive() && m.touches(hit) && !c.passengers.contains(&Passenger::Mob(m.id)))
+                .filter(|m| m.alive() && m.touches(hit) && self.root_of(m.id, m.mount.vehicle) != root)
                 .filter(|m| self.mob_pushable(m) && self.teams_allow_push(Some(c.uuid), Some(m.uuid)))
                 .map(|m| m.id),
         );
@@ -1102,8 +1109,10 @@ impl Server {
     /// The players `c` touches in `hit` push it back (never boarded); true if there are some.
     pub(super) fn cart_pushed_back_by_players(&self, c: &mut Cart, hit: &rc_physics::Aabb) -> bool {
         let mut some = false;
+        let root = self.root_of_entity(c.id);
         for p in self.pushable_players() {
-            if p.root != c.id && !p.asleep && p.bbox.intersects(hit) && self.teams_allow_pushing_player(Some(c.uuid), p.name) {
+            let touched = p.root != root && !p.asleep && p.bbox.intersects(hit);
+            if touched && self.teams_allow_pushing_player(Some(c.uuid), p.name) {
                 Self::cart_pushed_back_by_player(c, p.pos);
                 some = true;
             }
@@ -1111,26 +1120,46 @@ impl Server {
         some
     }
 
-    /// The other vehicles `c` touches in `hit`, if their team allows it when `by_team`: the minecarts,
-    /// and the boats when `boats`. True if there are some.
-    pub(super) fn cart_pushes_vehicles(&mut self, c: &mut Cart, hit: &rc_physics::Aabb, by_team: bool, boats: bool) -> bool {
+    /// The other vehicles `c` touches in `hit`. One that deals with everything (`all`: simple, and
+    /// rolling in the former behaviour) meets those its team lets it push, boats included: one that
+    /// rides nothing gets on while `c` is empty, if this is when it takes who it touches (`boards`).
+    /// Any other one only pushes the minecarts it does not carry. True if it pushed some.
+    pub(super) fn cart_meets_vehicles(
+        &mut self,
+        c: &mut Cart,
+        hit: &rc_physics::Aabb,
+        all: bool,
+        boards: bool,
+    ) -> bool {
         let mut some = false;
         let improved = self.minecart_improvements;
         for i in 0..self.carts.list.len() {
-            let Some(mut o) = self.carts.list[i].take() else { continue };
-            let allowed = !by_team || self.teams_allow_push(Some(c.uuid), Some(o.uuid));
-            if !o.removed && allowed && (boats || !o.kind.is_boat()) && o.bbox().intersects(hit) {
-                Self::cart_push_vehicle(c, &mut o, improved);
-                some = true;
+            let Some(o) = self.carts.list[i].as_deref().filter(|o| !o.removed && o.bbox().intersects(hit)) else {
+                continue;
+            };
+            let (id, boat) = (o.id, o.kind.is_boat());
+            let met = if all { self.teams_allow_push(Some(c.uuid), Some(o.uuid)) } else { !boat && !c.carries(id) };
+            if !met {
+                continue;
             }
-            self.carts.list[i] = Some(o);
+            if boat && !c.is_vehicle() && !self.rides.carried(id) {
+                if boards {
+                    self.other_boards_cart(c, id);
+                }
+                continue;
+            }
+            // A boat pushes nothing of its own stack.
+            let apart = if boat { self.root_of_entity(id) != self.root_of_entity(c.id) } else { !o.carries(c.id) };
+            if apart && let Some(o) = self.carts.list[i].as_mut() {
+                Self::cart_push_vehicle(c, o, improved);
+            }
+            some = true;
         }
         some
     }
 
     /// Minecart `c` touching vehicle `o`: another minecart is pushed by the minecart rule, a boat
-    /// pushes back by its own rule. (The game would take an empty boat on board an empty rolling
-    /// minecart: not simulated, the push stands in for it, `docs/gaps-client.md`.)
+    /// pushes back by its own rule.
     fn cart_push_vehicle(c: &mut Cart, o: &mut Cart, improved: bool) {
         if o.kind.is_boat() {
             crate::boat::physics::boat_push_vehicle(o, c);
@@ -1251,10 +1280,11 @@ impl Server {
         let pb = self.player_aabb();
         let ppos = self.pos;
         // Never the vehicle under it, even through the mob it rides.
-        let root = self.root_of(self.player_id, self.player_vehicle_id());
+        let root = self.root_of(self.player_id, self.player_seat_or_vehicle());
         for i in 0..self.carts.list.len() {
             let touched = self.carts.list[i].as_ref().is_some_and(|c| {
-                !c.removed && c.id != root && c.bbox().intersects(&pb) && self.teams_allow_push(None, Some(c.uuid))
+                let under = c.id == root || (c.kind.is_boat() && self.root_of_entity(c.id) == root);
+                !c.removed && !under && c.bbox().intersects(&pb) && self.teams_allow_push(None, Some(c.uuid))
             });
             let Some(c) = self.carts.list[i].as_mut().filter(|_| touched) else { continue };
             if c.kind.is_boat() {
@@ -1268,9 +1298,9 @@ impl Server {
         }
     }
 
-    /// Is the minecart itself a passenger? (never here).
-    fn cart_is_passenger(&self, _c: &Cart) -> bool {
-        false
+    /// Is the minecart itself a passenger?
+    fn cart_is_passenger(&self, c: &Cart) -> bool {
+        self.rides.carried(c.id)
     }
 
     /// Movement intention of the player: left/right and

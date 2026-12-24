@@ -120,9 +120,9 @@ impl PlayerCtx {
         self.loaded || tick >= self.joined_tick + 60
     }
 
-    /// The mob, minecart or boat it rides.
+    /// What it rides: a mob, a minecart, a boat, a cushion or any other entity.
     pub(crate) fn vehicle_id(&self) -> Option<i32> {
-        self.ride.vehicle.or(self.pcart.vehicle)
+        self.ride.vehicle.or(self.pcart.vehicle).or(self.seat)
     }
 }
 

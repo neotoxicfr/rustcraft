@@ -193,7 +193,7 @@ impl Server {
                 }
                 None
             }
-            None => None,
+            Some(Passenger::Other(_)) | None => None,
         };
         self.tnt_cart_explode(c, by, speed_sqr);
     }

@@ -4,7 +4,7 @@
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
 
-use super::{DKind, DYES, Use, base_fields, named};
+use super::{DKind, DYES, Use, base_fields, kind_of, named};
 use crate::blocks::rules::*;
 use crate::blocks::{Dir, P};
 use crate::mobs::mob::Ent;
@@ -18,12 +18,6 @@ const SLICE: f64 = 0.015625;
 /// Colour (dye index) of a cushion, white by default.
 pub(super) fn color(e: &Nbt) -> u8 {
     e.get("color").and_then(Nbt::as_str).and_then(|c| DYES.iter().position(|d| *d == c)).unwrap_or(0) as u8
-}
-
-/// Seat of the sitting player: attachment point of the passenger (top of the cushion) minus that of the
-/// player as a passenger (0.6).
-fn cushion_seat(p: [f64; 3]) -> [f64; 3] {
-    [p[0], p[1] + 0.25 - 0.6, p[2]]
 }
 
 /// Box of a cushion placed at `p` (1 × 0.25).
@@ -330,71 +324,65 @@ impl Server {
         if secondary
             || self.deco.seat == Some(id)
             || self.lan_others().any(|c| c.seat == Some(id))
+            || !self.rides.riders(id).is_empty()
             || self.mobs.mounts.riding.boarding_cooldown > 0
         {
             return false;
         }
         let Some(e) = self.deco_nbt(id).cloned() else { return false };
-        // The previous mount is left first.
-        self.player_gets_off_first();
-        self.deco.seat = Some(id);
-        self.player_stands_up_to_ride();
-        self.prog.ride_started = true; // `started_riding`: the cushion takes nobody else
-        let p = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-        self.game_event_at("minecraft:entity_mount", p, Some(Ent::Player));
-        let seat = cushion_seat(p);
-        self.teleport_to(seat);
-        self.last_good = seat;
-        let player = self.player_id;
-        let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Passengers {
-            vehicle: id,
-            passengers: vec![player],
-        }));
+        self.player_boards_other(id, true);
         self.deco_sound(&e, "minecraft:entity.cushion.sit", 6, 1.0, 1.0);
         true
     }
 
-    /// Tick of the sitting player: sneaking, they stand up; otherwise they stay on the cushion.
+    /// Tick of the player sitting on a cushion or on any entity but a mob, a minecart and a boat:
+    /// sneaking, they stand up; otherwise they stay on it.
     pub(crate) fn cushion_seat_tick(&mut self) {
         let Some(id) = self.deco.seat else { return };
-        let Some(p) = self.deco_nbt(id).and_then(|e| nbtio::f64s::<3>(e.get("Pos"))) else {
+        let Some((seat, _)) = self.player_seat_on(id) else {
             self.cushion_ejected(id, None);
             return;
         };
         if self.sneaking {
             self.cushion_stand_up();
         } else if self.teleport.is_none() {
-            let seat = cushion_seat(p);
             self.pos = seat;
             self.last_good = seat;
         }
     }
 
-    /// The player leaves their cushion: placed above, standing-up sound.
+    /// The player leaves their cushion (or other seat): placed on top of its box, standing-up sound.
     pub(crate) fn cushion_stand_up(&mut self) {
-        let Some(p) = self.cushion_unseat() else { return };
-        // On top of the cushion's box.
-        self.set_down_from_vehicle([p[0], p[1] + 0.25, p[2]]);
+        if let Some(top) = self.cushion_unseat() {
+            self.set_down_from_vehicle(top);
+        }
     }
 
-    /// The player leaves their cushion without being put back: passengers emptied, standing-up
-    /// sound, event; returns the cushion position.
+    /// The player leaves their cushion (or other seat) without being put back: passengers told,
+    /// event; returns the top of the seat.
     pub(crate) fn cushion_unseat(&mut self) -> Option<[f64; 3]> {
         let id = self.deco.seat.take()?;
         self.mobs.mounts.riding.boarding_cooldown = 0; // The player's forced dismount from their vehicle resets the delay to 0
-        let e = self.deco_nbt(id).cloned()?;
-        let p = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-        let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Passengers {
-            vehicle: id,
-            passengers: Vec::new(),
-        }));
-        self.deco_sound(&e, "minecraft:entity.cushion.get_up", 6, 1.0, 1.0);
+        self.player_leaves_other();
+        let (_, top) = self.player_seat_on(id)?;
+        let p = self.other_pos(id)?;
         self.game_event_at("minecraft:entity_dismount", p, Some(Ent::Player));
-        Some(p)
+        if self.btag_id(crate::mobs::mth::block_of(p), crate::tag_bits::TagId::Portals) {
+            let (w, h, _) = self.player_dims();
+            return Some(self.dismount_free(p[1], self.pos, w, h));
+        }
+        Some(top)
     }
 
-    /// Cushion removed under the player: they get down without sound, in its place (at least at the height
-    /// of the cushion).
+    /// Whatever rode `id` has just left it: a cushion that is still there makes its standing-up sound.
+    pub(crate) fn cushion_left(&mut self, id: i32) {
+        if let Some(e) = self.deco_nbt(id).filter(|e| kind_of(e) == Some(DKind::Cushion)).cloned() {
+            self.deco_sound(&e, "minecraft:entity.cushion.get_up", 6, 1.0, 1.0);
+        }
+    }
+
+    /// Cushion removed under the player: they get down without sound, in the free room nearest to
+    /// their place (at least at the height of the cushion).
     pub(super) fn cushion_ejected(&mut self, id: i32, at: Option<[f64; 3]>) {
         if self.deco.seat != Some(id) {
             return;
@@ -402,15 +390,13 @@ impl Server {
         self.deco.seat = None;
         self.mobs.mounts.riding.boarding_cooldown = 0; // The player's forced dismount from their vehicle resets the delay to 0
         let y = at.map_or(self.pos[1], |p| self.pos[1].max(p[1]));
+        // Still known to the clients: told gone right after.
+        self.player_leaves_other();
         if let Some(p) = at {
-            // Still known to the clients: told gone right after.
-            let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Passengers {
-                vehicle: id,
-                passengers: Vec::new(),
-            }));
             self.game_event_at("minecraft:entity_dismount", p, Some(Ent::Player));
         }
-        self.set_down_from_vehicle([self.pos[0], y, self.pos[2]]);
+        let (w, h, _) = self.player_dims();
+        self.set_down_from_vehicle(self.dismount_free(y, self.pos, w, h));
     }
 }
 

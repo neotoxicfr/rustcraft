@@ -657,10 +657,8 @@ impl Server {
         // The time of the memory, not the player it names: the experience drops, nobody is credited.
         n.last_hurt_by_player = from.last_hurt_by_player;
         n.hurt_time = from.hurt_time;
+        // The head is not handed over: it keeps the small angle it was built with.
         n.body_yaw = from.body_yaw;
-        // The head is not handed over: it keeps the small angle a mob is built with (quirk of the
-        // game, a draw in radians read as degrees) until the new mob turns it.
-        n.head_yaw = n.rng.next_float() * std::f32::consts::TAU;
         n.on_ground = from.on_ground;
         // Converted in its sleep (a villager struck by lightning), it stands and walks, the bed
         // stays occupied, and a hit, its death or the end of the bed wakes it (`npc_wake`).
@@ -794,6 +792,10 @@ impl Server {
                     from.mount.passengers.remove(0);
                 }
             }
+            Some(Passenger::Other(id)) => {
+                self.other_leaves_mob(id, from);
+                self.rides_new_form(id, n);
+            }
             None => {}
         }
         if let Some(vid) = from.mount.vehicle {
@@ -818,17 +820,22 @@ impl Server {
             if !super::mounts::riding::mount_has_room(v) {
                 return;
             }
+            let first = v.mount.passengers.is_empty();
             v.mount.passengers.push(Passenger::Mob(n.id));
             if n.kind.non_controlling_rider() {
                 v.mount.passive_riders.push(n.id);
             }
             n.mount.vehicle = Some(vid);
+            super::mounts::riding::mob_faces_like_mount(n, v);
+            self.ghast_feels(vid, |s, v| super::recent::happy_ghast::on_passenger_added(s, v, first));
         } else if let Some((i, mut c)) = self.cart_take(vid) {
             if self.vehicle_can_add_passenger(&c) {
                 c.passengers.push(Passenger::Mob(n.id));
                 n.mount.vehicle = Some(vid);
             }
             self.cart_put(i, c);
+        } else {
+            self.new_form_sits(n, vid);
         }
     }
 
@@ -1030,6 +1037,8 @@ impl Server {
         }
         let b = m.block_pos();
         let mut n = self.new_mob(m.kind, [0.0; 3], 0.0);
+        // Placed without a yaw: it keeps the small one it was built with.
+        n.yaw = n.head_yaw;
         for _ in 0..50 {
             let mut off = || (7 + m.rng.next_int_bound(34)) * (m.rng.next_int_bound(3) - 1);
             let p = [b[0] + off(), b[1] + off(), b[2] + off()];

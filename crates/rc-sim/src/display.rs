@@ -746,9 +746,8 @@ impl Server {
             if crate::mobs::track::velocity_changed(c.sent_vel, c.vel) {
                 c.sent_vel = c.vel;
                 let (id, velocity) = (c.id, crate::mobs::track::lp_quantize(c.vel));
-                if c.seen {
-                    let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Motion { id, velocity }));
-                }
+                let push = rc_client::Event::Entity(rc_client::EntityEvent::Motion { id, velocity });
+                self.tell_holders(self.proj.clouds[i].observers, push);
             }
         }
     }
@@ -773,6 +772,11 @@ impl Server {
             min: [p[0] - w / 2.0, p[1], p[2] - w / 2.0],
             max: [p[0] + w / 2.0, p[1] + h, p[2] + w / 2.0],
         })
+    }
+
+    /// Height of an interaction entity; `None` for another kind.
+    pub(crate) fn interaction_height(e: &Nbt) -> Option<f32> {
+        (kind_of(e) == Some(Kind::Interaction)).then(|| get_float(e, "height", 1.0))
     }
 
     /// Records `{player, timestamp}` (player's UUID, game time) under `key`; chunk to rewrite.

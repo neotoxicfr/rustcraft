@@ -300,7 +300,7 @@ pub struct Orb {
     pub age: i32,
     pub ticks: i32,
     /// Network tracking (S4: official server rules, interval 20).
-    track: crate::mobs::track::Tracker,
+    pub(crate) track: crate::mobs::track::Tracker,
     removed: bool,
     /// Health points (`Health`, 5 at the start): `/damage` removes them.
     pub health: i32,
@@ -1203,7 +1203,9 @@ impl Server {
         for d in drops.iter_mut() {
             d.ticked = false;
             if !d.removed {
-                self.track_object(&mut d.track, d.id, d.pos, d.vel, d.on_ground, 20);
+                let (horizontal, vertical) = (d.body.horizontal_collision, d.body.vertical_collision);
+                let hit = crate::mobs::track::Exact::HitItem { horizontal, vertical };
+                self.track_turned(&mut d.track, d.id, d.pos, d.vel, d.on_ground, 20, [0.0; 2], hit);
             }
         }
         drops.append(&mut self.life.drops);
@@ -1600,8 +1602,7 @@ impl Server {
             return self.carts.list.iter().flatten().find(|c| c.id == id && !c.removed).map(|c| c.bbox());
         }
         let seat = self.deco.seat?;
-        let at = crate::nbtio::f64s::<3>(self.deco_nbt(seat)?.get("Pos"))?;
-        Some(crate::decoration::cushion::cushion_box(at))
+        self.other_box(seat)
     }
 
     /// Items of `drops` the current player touches go to its inventory. A pickup counts only
@@ -1983,16 +1984,21 @@ impl Server {
                 let id = e.get("id").and_then(Nbt::as_str).unwrap_or_default();
                 if id == KINDS[1] {
                     let pos = crate::nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-                    self.summon_orb(pos, Some(&e));
+                    let id = self.summon_orb(pos, Some(&e));
+                    self.passengers_to_read(id, crate::nbtio::list(e.get("Passengers")));
                     continue;
                 }
                 if id == KINDS[2] || id == KINDS[3] {
                     let pos = crate::nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
                     let id = id.to_owned();
-                    self.summon_sim_entity(&id, pos, Some(&e));
+                    if let Some(id) = self.summon_sim_entity(&id, pos, Some(&e)) {
+                        self.passengers_to_read(id, crate::nbtio::list(e.get("Passengers")));
+                    }
                     continue;
                 }
-                self.load_item(crate::nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default(), &e);
+                if let Some(id) = self.load_item(crate::nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default(), &e) {
+                    self.passengers_to_read(id, crate::nbtio::list(e.get("Passengers")));
+                }
             }
         }
     }
@@ -2002,18 +2008,21 @@ impl Server {
     pub(crate) fn drops_save_jobs(&mut self, jobs: &mut Vec<crate::save::Job>) {
         use rc_proto::nbt::Nbt;
         use std::collections::BTreeMap;
+        self.rides_tidy();
+        self.passengers_in_kept_compounds(true);
         let mut by_chunk: BTreeMap<(i32, i32), Vec<Nbt>> = BTreeMap::new();
         // L10-ENT: the same compound as `/data` shows, with the game's common entity part
         // (fall distance, air, invulnerability, portal delay included). One taken or destroyed
         // during this tick (removed at its end) is not saved, like the orbs.
-        for d in self.life.drops.iter().filter(|d| !d.removed) {
+        // What rides is saved in its vehicle.
+        for d in self.life.drops.iter().filter(|d| !d.removed && !self.rides.carried(d.id)) {
             let c = ((d.pos[0].floor() as i32) >> 4, (d.pos[2].floor() as i32) >> 4);
-            by_chunk.entry(c).or_default().push(self.item_ent_nbt(d));
+            by_chunk.entry(c).or_default().push(self.with_passengers(d.id, self.item_ent_nbt(d)));
         }
         // G5-F05: experience orbs, written like the game (never saved before: lost on reload).
-        for o in self.life.orbs.iter().filter(|o| !o.removed) {
+        for o in self.life.orbs.iter().filter(|o| !o.removed && !self.rides.carried(o.id)) {
             let c = ((o.pos[0].floor() as i32) >> 4, (o.pos[2].floor() as i32) >> 4);
-            by_chunk.entry(c).or_default().push(self.orb_ent_nbt(o));
+            by_chunk.entry(c).or_default().push(self.with_passengers(o.id, self.orb_ent_nbt(o)));
         }
         self.sim_entities_into_chunks(&mut by_chunk); // G4-F08: primed TNT, falling blocks
         self.mobs_into_chunks(&mut by_chunk); // S4: mobs
@@ -2031,6 +2040,7 @@ impl Server {
             jobs.push(crate::save::Job::Chunk { path, cx: c.0, cz: c.1, nbt });
         }
         self.life.drop_chunks = now;
+        self.passengers_in_kept_compounds(false);
     }
 
     /// The entity chunk `c` as saved: the entities kept as they were read (lead knots left out:
@@ -2038,7 +2048,14 @@ impl Server {
     /// `RUSTCRAFT_OPT_ENTITY_SAVE_LENT`: the kept compounds are lent to the encoding (moved out
     /// of their list, then back) instead of cloned.
     fn entity_chunk_bytes(&mut self, c: (i32, i32), fresh: Vec<Nbt>) -> Vec<u8> {
-        let saved = |e: &(i32, Nbt)| e.1.get("id").and_then(Nbt::as_str) != Some("minecraft:leash_knot");
+        // Nor what rides (saved in its vehicle), nor the seat that leaves the world with its player.
+        let (rides, seat) = (&self.rides, self.deco.seat.and_then(|_| self.player_root_vehicle()));
+        let seat = seat.filter(|&id| self.leaves_under_player(id));
+        let saved = |e: &(i32, Nbt)| {
+            e.1.get("id").and_then(Nbt::as_str) != Some("minecraft:leash_knot")
+                && !rides.carried(e.0)
+                && seat != Some(e.0)
+        };
         let root = |ents: Vec<Nbt>| {
             Nbt::Compound(vec![
                 ("DataVersion".into(), Nbt::Int(crate::chunk::DATA_VERSION)),
@@ -2398,6 +2415,11 @@ impl Orb {
     /// S8: removed (merge of thrown orbs).
     pub(crate) fn is_removed(&self) -> bool {
         self.removed
+    }
+
+    /// It leaves the world at the end of the walk.
+    pub(crate) fn mark_removed(&mut self) {
+        self.removed = true;
     }
 
     /// Bench of the merging: the orb is back for the next round.

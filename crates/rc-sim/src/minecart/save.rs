@@ -150,21 +150,7 @@ impl Server {
                 f.push((k.clone(), v.clone()));
             }
         }
-        let mut passengers: Vec<Nbt> = Vec::new();
-        let mut kept_passengers = c.foreign.iter().peekable();
-        for p in &c.passengers {
-            let Passenger::Mob(pid) = p else { continue };
-            while let Some(k) = kept_passengers.next_if(|k| !k.after.contains(pid)) {
-                passengers.push(k.nbt.clone());
-            }
-            if let Some(o) = self.mob_ref(*pid)
-                && !o.removed
-                && !o.dead
-            {
-                passengers.push(self.save_with_passengers(o));
-            }
-        }
-        passengers.extend(kept_passengers.map(|k| k.nbt.clone()));
+        let passengers = self.passengers_nbt(&c.passengers, &c.foreign);
         if !passengers.is_empty() {
             f.push(("Passengers".into(), Nbt::List(passengers)));
         }
@@ -182,7 +168,7 @@ impl Server {
         c.load(self, e);
         // Portal return delay in progress.
         self.load_portal_cooldown(id, e);
-        // Passengers: simulated mobs adopted, the others kept as NBT.
+        // Passengers: mobs adopted, the others made real once it is in its list (`rides_settle`).
         for p in list(e.get("Passengers")) {
             if p.get("id").and_then(Nbt::as_str).and_then(Kind::from_name).is_some() {
                 self.next_entity += 1;
@@ -199,6 +185,9 @@ impl Server {
                 let after = c.passengers.iter().map(|q| q.id()).collect();
                 c.foreign.push(KeptPassenger { nbt: p.clone(), after });
             }
+        }
+        if !c.foreign.is_empty() {
+            self.rides.arrives(c.id);
         }
         Some(c)
     }
@@ -237,7 +226,7 @@ impl Server {
     /// closing).
     pub(crate) fn carts_into_chunks(&self, by_chunk: &mut BTreeMap<(i32, i32), Vec<Nbt>>) {
         for c in self.carts.list.iter().flatten().filter(|c| !c.removed) {
-            if self.leaves_under_player(c.id) {
+            if self.rides.carried(c.id) || self.leaves_under_player(c.id) {
                 continue;
             }
             let ch = ((c.pos[0].floor() as i32) >> 4, (c.pos[2].floor() as i32) >> 4);
@@ -280,7 +269,7 @@ fn write_container(c: &Cart, f: &mut Vec<(String, Nbt)>) {
 }
 
 /// Every passenger of compound `e`, at any depth, placed at `pos`.
-fn place_passengers_at(e: &mut Nbt, pos: [f64; 3]) {
+pub(crate) fn place_passengers_at(e: &mut Nbt, pos: [f64; 3]) {
     let Some(Nbt::List(passengers)) = crate::nbtio::get_mut(e, "Passengers") else { return };
     for p in passengers {
         set(p, "Pos", dbl(pos));
@@ -352,6 +341,9 @@ impl Cart {
             _ => Vec::new(),
         };
         self.nbt = Nbt::Compound(kept);
+        if self.kind == CKind::Spawner {
+            crate::loot::be::settle_cage(&mut self.nbt);
+        }
         self.sync_hurt();
         self.sync_display();
     }

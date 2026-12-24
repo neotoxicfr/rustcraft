@@ -1148,8 +1148,6 @@ impl Server {
     ) -> Option<i32> {
         let mut z = self.new_mob(Kind::ZombieNautilus, rider.pos(), rider.yaw);
         z.pitch = 0.0;
-        z.head_yaw = z.yaw;
-        z.body_yaw = z.yaw;
         if persistent {
             z.persistent = true;
         }

@@ -315,8 +315,6 @@ impl Server {
         for _ in 0..n {
             let pos = [f64::from(sp[0]) + 0.5, f64::from(sp[1]), f64::from(sp[2]) + 0.5];
             let mut m = self.new_mob(Kind::Phantom, pos, 0.0);
-            m.head_yaw = 0.0;
-            m.body_yaw = 0.0;
             self.finalize_spawn(&mut m, Reason::Natural, &mut group);
             self.add_mob(m);
         }

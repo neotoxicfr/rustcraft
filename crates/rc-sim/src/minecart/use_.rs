@@ -356,7 +356,7 @@ impl Server {
 
     /// Seat of passenger `who` (feet): position + 0.1875 (0 for a villager or a wandering
     /// trader) − attachment of the passenger (player: 0.6). A boat has its own seats. `rider`:
-    /// the mob `who` names (`None` for a player).
+    /// the mob `who` names (`None` for a player). Any other entity sits at its feet.
     pub(crate) fn cart_seat(c: &Cart, who: Passenger, rider: Option<&Mob>) -> [f64; 3] {
         use crate::mobs::species::Kind;
         if let CKind::Boat(t) = c.kind {
@@ -364,7 +364,7 @@ impl Server {
         }
         let lowered = rider.is_some_and(|r| matches!(r.kind, Kind::Villager | Kind::WanderingTrader));
         let point = if lowered { 0.0 } else { SEAT };
-        let a = crate::mobs::mounts::riding::vehicle_attach(rider, c.width() as f32);
+        let a = who.attach(rider, c.width() as f32);
         [c.pos[0], c.pos[1] + point - a, c.pos[2]]
     }
 
@@ -577,6 +577,7 @@ impl Server {
                         c.passengers.retain(|q| *q != p);
                     }
                 }
+                Passenger::Other(id) => self.other_leaves_cart(id, c),
             }
         }
     }
@@ -655,6 +656,7 @@ impl Server {
                     self.mobs.list.put(i, r);
                     self.tick_passengers(pid);
                 }
+                Passenger::Other(other) => self.tick_other_rider(id, other),
             }
         }
     }
@@ -739,14 +741,19 @@ impl Server {
 
     /// Minecart removed, or placed in a portal block: the dismount does not look for a cell
     /// around it.
-    fn cart_gone_or_portal(&self, c: &Cart) -> bool {
+    pub(crate) fn cart_gone_or_portal(&self, c: &Cart) -> bool {
         c.removed || self.btag_id(c.block_pos(), crate::tag_bits::TagId::Portals)
     }
 
     /// Dismount in that case: passenger raised to the height of the minecart, then nearest free centre
     /// in their own w × h × w box (boxes of more than 4 blocks: kept as is).
-    fn cart_dismount_free(&self, c: &Cart, at: [f64; 3], w: f64, h: f64) -> [f64; 3] {
-        let t = [at[0], at[1].max(c.pos[1]), at[2]];
+    pub(crate) fn cart_dismount_free(&self, c: &Cart, at: [f64; 3], w: f64, h: f64) -> [f64; 3] {
+        self.dismount_free(c.pos[1], at, w, h)
+    }
+
+    /// The same off any vehicle, whose feet are at height `vehicle_y`.
+    pub(crate) fn dismount_free(&self, vehicle_y: f64, at: [f64; 3], w: f64, h: f64) -> [f64; 3] {
+        let t = [at[0], at[1].max(vehicle_y), at[2]];
         if w > 4.0 || h > 4.0 {
             return t;
         }

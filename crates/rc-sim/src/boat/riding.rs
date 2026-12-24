@@ -26,7 +26,7 @@ pub(crate) fn boat_seat(c: &Cart, t: BoatType, who: Passenger, rider: Option<&Mo
     }
     let angle = -c.yaw * mth::DEG;
     let (sin, cos) = (f64::from(mth::sin(angle)), f64::from(mth::cos(angle)));
-    let attach = crate::mobs::mounts::riding::vehicle_attach(rider, c.width() as f32);
+    let attach = who.attach(rider, c.width() as f32);
     let offset = f64::from(offset);
     [c.pos[0] + offset * sin, c.pos[1] + t.ride_height() - attach, c.pos[2] + offset * cos]
 }
@@ -137,7 +137,8 @@ impl Server {
     pub(crate) fn boat_moved_by_pilot(&mut self, to: [f64; 3], yaw: f32, pitch: f32, on_ground: bool) {
         let Some(id) = self.pcart.vehicle else { return };
         let Some((i, mut c)) = self.cart_take(id) else { return };
-        if self.installed_player_pilots(&c) {
+        // Seated on something else, nobody steers it.
+        if self.installed_player_pilots(&c) && !self.rides.carried(id) {
             self.boat_follow_pilot(&mut c, to, [yaw, pitch], on_ground);
         } else {
             self.answer_false_pilot(to, c.pos, [c.yaw, c.pitch]);

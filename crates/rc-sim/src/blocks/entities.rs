@@ -206,8 +206,11 @@ pub(crate) struct SimEntity {
     pub removed: bool,
     /// Physics shared with the client (`rc_physics::body`).
     pub body: Option<Box<Body>>,
-    /// Network tracking (official server rules).
+    /// Network tracking (official server rules), the clients holding it, and the fuse of a primed
+    /// TNT they were last sent.
     pub track: crate::mobs::track::Tracker,
+    pub observers: crate::mobs::track::Observers,
+    pub sent_fuse: i32,
     /// Falling block: fall distance.
     pub fall: f64,
     /// Falling block: dropped as an item when it cannot be placed (`DropItem`).
@@ -257,6 +260,8 @@ impl SimEntity {
             removed: false,
             body: None,
             track: Default::default(),
+            observers: Default::default(),
+            sent_fuse: if let EntKind::Tnt(fuse) = kind { fuse } else { 0 },
             fall: 0.0,
             drop_item: true,
             cancel_drop: false,
@@ -290,13 +295,13 @@ impl SimEntity {
     }
 
     /// Data its pairing carries, defaults left out: the common fields, then for a primed TNT the
-    /// fuse (80) and the block it shows (the TNT block).
+    /// fuse last sent (80) and the block it shows (the TNT block).
     fn announced_data(&self) -> Vec<(u8, rc_proto_v777::entity::Meta)> {
         use rc_proto_v777::entity::Meta;
         let mut values = self.kept.announced_data(self.shared_flags());
-        if let EntKind::Tnt(fuse) = self.kind {
-            if fuse != 80 {
-                values.push((8, Meta::Int(fuse)));
+        if matches!(self.kind, EntKind::Tnt(_)) {
+            if self.sent_fuse != 80 {
+                values.push((8, Meta::Int(self.sent_fuse)));
             }
             if let Some(b) = self.block {
                 values.push((9, Meta::State(b as i32)));
@@ -514,13 +519,22 @@ impl Server {
             as i32
     }
 
-    pub(crate) fn announce_sim_entity(&self, e: &SimEntity) {
+    /// The clients that now see primed TNT or falling block `e` are given it, those that no longer
+    /// do lose it.
+    pub(crate) fn sim_show(&self, e: &mut SimEntity) {
+        let at = (!e.removed).then(|| self.shown_with_riders(e.id, e.pos, 10));
+        e.observers = self.update_shown(e.observers, e.id, at, |s| s.sim_pair(e));
+    }
+
+    /// Announces `e` as last sent, a TNT with its fuse.
+    fn sim_pair(&self, e: &SimEntity) {
+        let (pos, velocity) = e.track.announce_state(e.pos, e.vel);
         let add = rc_proto_v777::entity::AddEntity {
             id: e.id,
             uuid: e.uuid,
             kind: self.entity_type(e.type_name()),
-            pos: e.pos,
-            velocity: e.vel,
+            pos,
+            velocity,
             pitch: e.rot[1],
             yaw: e.rot[0],
             head_yaw: 0.0,
@@ -549,7 +563,7 @@ impl Server {
         }
         let rest = self.remaining_fluid_block(self.fluid_of(s));
         self.set_block(p, rest, flag::ALL);
-        self.announce_sim_entity(&e);
+        self.sim_show(&mut e);
         self.bs.entities.list.push(e);
     }
 
@@ -571,7 +585,7 @@ impl Server {
         let vel = [-rot.sin() * 0.02, 0.2f32 as f64, -rot.cos() * 0.02];
         let mut e = SimEntity::new(id, EntKind::Tnt(fuse), pos, vel);
         e.owner = self.blast_owner_uuid(owner, None);
-        self.announce_sim_entity(&e);
+        self.sim_show(&mut e);
         self.bs.entities.list.push(e);
     }
 
@@ -593,8 +607,11 @@ impl Server {
         if let Some(n) = nbt {
             e.uuid = crate::nbtio::uuid(n.get("UUID")).unwrap_or(e.uuid);
             self.read_sim_entity(&mut e, n);
+            if let EntKind::Tnt(fuse) = e.kind {
+                e.sent_fuse = fuse;
+            }
         }
-        self.announce_sim_entity(&e);
+        self.sim_show(&mut e);
         self.bs.entities.list.push(e);
         Some(id)
     }
@@ -663,16 +680,17 @@ impl Server {
         if let (EntKind::Tnt(fuse), EntKind::Tnt(before)) = (e.kind, was.kind) {
             if fuse != before {
                 values.push((8, Meta::Int(fuse)));
+                e.sent_fuse = fuse;
             }
             if e.block != was.block {
                 let shown = e.block.unwrap_or_else(|| self.default_state("minecraft:tnt"));
                 values.push((9, Meta::State(shown as i32)));
             }
         }
-        let id = e.id;
+        let (id, held) = (e.id, e.observers);
         self.bs.entities.list[i] = e;
         if !values.is_empty() {
-            let _ = self.send(Event::Entity(EntityEvent::Data { id, values }));
+            self.tell_holders(held, Event::Entity(EntityEvent::Data { id, values }));
         }
     }
 
@@ -708,20 +726,32 @@ impl Server {
         self.walk_alone(crate::walk::bit(crate::walk::Fam::Sim), Self::sim_track, Self::sim_post);
     }
 
-    /// Official server tracking, before the walk: TNT every 10 ticks, the falling block every
-    /// 20, frozen ones included; the client simulates the rest with the same physics.
+    /// Official server tracking, before the walk: who sees each, then the falling block every 20
+    /// ticks (the client simulates the rest with the same physics), and the primed TNT on every
+    /// tick its fuse burns, sent with it. In full when their last move hit something.
     pub(crate) fn sim_track(&mut self) {
-        for i in 0..self.bs.entities.list.len() {
-            let e = &mut self.bs.entities.list[i];
-            if e.removed {
+        use crate::mobs::track::Exact;
+        let mut list = std::mem::take(&mut self.bs.entities.list);
+        for e in list.iter_mut().filter(|e| !e.removed) {
+            self.sim_show(e);
+            let burnt = matches!(e.kind, EntKind::Tnt(fuse) if fuse != std::mem::replace(&mut e.sent_fuse, fuse));
+            e.track.needs_sync |= burnt;
+            let hit = e.body.as_ref().is_some_and(|b| b.horizontal_collision || b.vertical_collision);
+            let exact = if hit { Exact::Hit } else { Exact::Never };
+            let interval = if matches!(e.kind, EntKind::Tnt(_)) { 10 } else { 20 };
+            if !e.observers.any() {
+                e.track.unseen(e.pos, e.vel, e.on_ground, interval);
                 continue;
             }
-            let interval = if matches!(e.kind, EntKind::Tnt(_)) { 10 } else { 20 };
-            let (id, pos, vel, on_ground, rot) = (e.id, e.pos, e.vel, e.on_ground, e.rot);
-            let mut t = std::mem::take(&mut e.track);
-            self.track_turned(&mut t, id, pos, vel, on_ground, interval, rot);
-            self.bs.entities.list[i].track = t;
+            self.to_audience(crate::lan::Audience::of(e.observers), || {
+                self.track_turned(&mut e.track, e.id, e.pos, e.vel, e.on_ground, interval, e.rot, exact);
+                if burnt {
+                    let values = vec![(8, rc_proto_v777::entity::Meta::Int(e.sent_fuse))];
+                    let _ = self.send(Event::Entity(EntityEvent::Data { id: e.id, values }));
+                }
+            });
         }
+        self.bs.entities.list = list;
     }
 
     /// Falling block or TNT of slot `i`, at its rank in the entity walk (§ 1.2, step 11b).
@@ -800,7 +830,7 @@ impl Server {
         for e in gone.iter().filter(|e| !e.went_through_portal) {
             self.entity_scores_removed(e.uuid);
         }
-        let _ = self.send(Event::Entity(EntityEvent::Remove(gone.iter().map(|e| e.id).collect())));
+        self.tell_gone(&gone.iter().map(|e| (e.id, e.observers)).collect::<Vec<_>>());
     }
 
     fn tick_falling(&mut self, e: &mut SimEntity, s: u32) {
@@ -1234,9 +1264,9 @@ impl Server {
     /// saves (common part, then fuse, block and power of the TNT, or state, duration and flags of
     /// the falling block). Never saved before: lost on reload.
     pub(crate) fn sim_entities_into_chunks(&self, by_chunk: &mut std::collections::BTreeMap<(i32, i32), Vec<Nbt>>) {
-        for e in self.bs.entities.list.iter().filter(|e| !e.removed) {
+        for e in self.bs.entities.list.iter().filter(|e| !e.removed && !self.rides.carried(e.id)) {
             let c = ((e.pos[0].floor() as i32) >> 4, (e.pos[2].floor() as i32) >> 4);
-            by_chunk.entry(c).or_default().push(self.sim_entity_nbt(e));
+            by_chunk.entry(c).or_default().push(self.with_passengers(e.id, self.sim_entity_nbt(e)));
         }
     }
 

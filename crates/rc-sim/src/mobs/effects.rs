@@ -34,7 +34,7 @@ pub fn add(list: &mut Vec<Effect>, n: Effect) -> Option<Effect> {
 fn riding_players(m: &Mob) -> impl Iterator<Item = i32> + '_ {
     m.mount.passengers.iter().filter_map(|p| match *p {
         super::mob::Passenger::Player(id) => Some(id),
-        super::mob::Passenger::Mob(_) => None,
+        super::mob::Passenger::Mob(_) | super::mob::Passenger::Other(_) => None,
     })
 }
 
@@ -529,8 +529,6 @@ impl Server {
         let pos = [b.pos[0], b.pos[1] + 0.5, b.pos[2]];
         for _ in 0..n {
             let mut c = self.new_mob(Kind::Slime, pos, 0.0);
-            c.head_yaw = 0.0;
-            c.body_yaw = 0.0;
             c.set_size(2, true);
             c.set_pos(pos);
             c.old = pos;
@@ -571,8 +569,6 @@ impl Server {
         for _ in 0..count {
             let vel = infested_velocity(b.pitch, b.yaw, r);
             let mut s = self.new_mob(Kind::Silverfish, pos, 0.0);
-            s.head_yaw = 0.0;
-            s.body_yaw = 0.0;
             s.set_pos(pos);
             s.old = pos;
             s.yaw = self.mobs.rng.next_float() * 360.0;

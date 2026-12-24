@@ -348,7 +348,10 @@ impl Server {
 
     // ---------- Creation ----------
 
-    /// New mob (next id, own random source), position and yaw.
+    /// New mob (next id, own random source), position and yaw. Its body faces south and its head
+    /// too but for a few degrees: the game draws an angle in radians and reads it as degrees, then
+    /// most of what places a mob gives it a yaw without turning either. The angle comes from bits of
+    /// the UUID, itself random, so that the mob's own draws keep their order.
     pub(crate) fn new_mob(&mut self, kind: Kind, pos: [f64; 3], yaw: f32) -> Mob {
         self.next_entity += 1;
         let id = self.next_entity;
@@ -357,9 +360,20 @@ impl Server {
         // UUID version 4, IETF variant.
         let uuid = (uuid & !(0xF000u128 << 64) | (0x4000u128 << 64)) & !(0xC000_0000_0000_0000u128)
             | 0x8000_0000_0000_0000u128;
-        let mut m = Mob::new(kind, id, uuid, pos, super::mth::wrap(yaw), rng);
+        let mut m = Mob::new(kind, id, uuid, pos, yaw, rng);
+        m.head_yaw = (uuid as u32 >> 8) as f32 / 16_777_216.0 * std::f32::consts::TAU;
+        m.head_yaw_o = 0.0;
+        m.body_yaw = 0.0;
         self.end_reserve_parts(kind); // F15: ids of the dragon's parts
         self.init_mob(&mut m);
+        m
+    }
+
+    /// New mob read from a compound that only names its species: its yaw, its head and its body
+    /// are at 0, exactly south.
+    pub(crate) fn new_mob_facing_south(&mut self, kind: Kind, pos: [f64; 3]) -> Mob {
+        let mut m = self.new_mob(kind, pos, 0.0);
+        m.head_yaw = 0.0;
         m
     }
 
@@ -1428,8 +1442,9 @@ impl Server {
         if cat == Category::Misc {
             return false;
         }
-        // F07: only the pillager can spawn far from players (outposts).
-        if kind != Kind::Pillager && d > f64::from(cat.despawn_distance().pow(2)) {
+        // F07: the animals, the pillager (outposts) and the shulker can spawn far from players.
+        let spawns_far = cat == Category::Creature || matches!(kind, Kind::Pillager | Kind::Shulker);
+        if !spawns_far && d > f64::from(cat.despawn_distance().pow(2)) {
             return false;
         }
         // F07: the entry must appear in the list of the new position. Structure path: the list
@@ -1452,10 +1467,8 @@ impl Server {
         if !self.spawn_rules(kind, p) {
             return false;
         }
-        let i = kind.info();
         let pos = [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
-        let s = i.spawn_scale;
-        self.room_free(RoomFor::NoEntity, &Mob::bbox_at(pos, i.width * s, i.height * s))
+        self.room_free(RoomFor::NoEntity, &spawn_box(kind, pos))
     }
 
     /// Spawn placement of the type; `None` outside "ground" placement.
@@ -1516,6 +1529,7 @@ impl Server {
             return;
         }
         let prob = self.creature_generation_spawn_probability(corner);
+        let last_before = self.next_entity;
         let total: i32 = list.iter().map(|e| e["weight"].as_i64().unwrap_or(0) as i32).sum();
         let mut g = JRand::new(seed);
         let (a, b) = (g.next_long() | 1, g.next_long() | 1);
@@ -1578,6 +1592,14 @@ impl Server {
                         z = sz + g.next_int_bound(5) - g.next_int_bound(5);
                     }
                 }
+            }
+        }
+        // A chunk being generated keeps its entities as saved and reads them once it goes live:
+        // head and body then follow the yaw.
+        if self.next_entity > last_before {
+            for m in self.mobs.list.iter_mut().filter(|m| m.id > last_before) {
+                m.head_yaw = m.yaw;
+                m.body_yaw = m.yaw;
             }
         }
     }
@@ -2047,16 +2069,16 @@ impl Server {
         let next = st.next.clone().unwrap_or(Nbt::Compound(Vec::new()));
         let compound = next.get("entity").cloned().unwrap_or(Nbt::Compound(Vec::new()));
         // A mob, or any other entity type of the game (primed TNT, item, minecart…): width and
-        // height of its box, `None` for an unknown type.
+        // height of its spawn box, `None` for an unknown type.
         let type_name = compound.get("id").and_then(Nbt::as_str).unwrap_or_default();
         let mob_kind = Kind::from_name(type_name);
-        let mob_size = mob_kind.map(|k| [k.info().width, k.info().height]);
-        let spawned_size = mob_size.or_else(|| self.type_dims(type_name).map(|d| [d[0], d[1]]));
+        let spawned_size = mob_kind.map(spawn_size).or_else(|| self.type_dims(type_name).map(|d| [d[0], d[1]]));
         let spawn = SpawnerEntity {
             spawner: p,
             type_name,
             compound: &compound,
             custom_rules: next.get("custom_spawn_rules"),
+            equipment: next.get("equipment"),
             // Entities of the spawned type are counted in the spawner's block grown by its range.
             area: rc_physics::Aabb {
                 min: p.map(|v| f64::from(v - spawn_range)),
@@ -2104,8 +2126,9 @@ impl Server {
     }
 
     /// One attempt of a monster spawner whose entity is a mob: its spawn rules (the spawn data's
-    /// own ones when it has some), the mob read from its compound, the cap on mobs of its species
-    /// around the spawner, then a spot it fits in, facing a random way.
+    /// own ones when it has some), the mob and its riders read from its compound, the cap on mobs of
+    /// its species around the spawner (dying ones count), a spot it fits in, facing a random way,
+    /// the equipment of the spawn data, then the UUIDs it brings, free in the world.
     fn spawner_spawn_mob(&mut self, kind: Kind, spawn: &SpawnerEntity<'_>, pos: [f64; 3]) -> SpawnerAttempt {
         let bp = super::mth::block_of(pos);
         if let Some(rules) = spawn.custom_rules {
@@ -2121,24 +2144,22 @@ impl Server {
         // The species alone (its `id`, which named `kind`): the spawn is finalised like a natural
         // one; anything more: the mob is read as saved.
         let species_only = matches!(spawn.compound, Nbt::Compound(fields) if fields.len() == 1);
-        let mut m = self.new_mob(kind, pos, 0.0);
-        if !species_only {
+        let mut riders = Vec::new();
+        let read = (!species_only).then(|| {
             let mut full = spawn.compound.clone();
-            crate::nbtio::set(&mut full, "Pos", Nbt::List(pos.iter().map(|&v| Nbt::Double(v)).collect()));
             self.join_teams_of_compound(&mut full);
-            self.load_mob(&mut m, &full);
-            m.set_pos(pos);
-            m.old = pos;
-            m.sync_data();
-        }
-        let near = self.mobs.of_kind(kind).filter(|o| o.alive() && o.touches(&spawn.area)).count();
+            full
+        });
+        let mut m = match &read {
+            None => self.new_mob_facing_south(kind, pos),
+            Some(full) => self.loaded_mob(kind, spawn.type_name, pos, full, LoadedFacing::Read, &mut riders),
+        };
+        let near = self.mobs.of_kind(kind).filter(|o| !o.removed && o.touches(&spawn.area)).count();
         if near as i32 >= spawn.max_near {
             return SpawnerAttempt::GaveUp;
         }
-        let yaw = self.mobs.rng.next_float() * 360.0;
-        m.yaw = yaw;
-        m.head_yaw = yaw;
-        m.body_yaw = yaw;
+        // Its head and its body stay as read.
+        m.yaw = self.mobs.rng.next_float() * 360.0;
         m.pitch = 0.0;
         let walk_ok = spawn.custom_rules.is_some() || self.walk_target_value(&m, bp) >= 0.0;
         if !walk_ok || !self.spawn_obstruction(&m, SpawnRegion::LiveWorld) {
@@ -2148,8 +2169,18 @@ impl Server {
             let mut g = Group::default();
             self.finalize_spawn(&mut m, Reason::Spawner, &mut g);
         }
+        if let Some(equipment) = spawn.equipment {
+            self.equip_from_table(&mut m, equipment);
+        }
+        if read.is_some_and(|full| !self.uuids_free(spawn.type_name, &full)) {
+            return SpawnerAttempt::GaveUp;
+        }
         let id = m.id;
         self.add_mob(m);
+        for rider in riders {
+            self.add_mob(rider);
+        }
+        self.rides_settle(Some(pos));
         self.level_event(2004, spawn.spawner, 0);
         let src = crate::mobs::recent::vibration::Src::Living(Ent::Mob(id));
         self.game_event_src("minecraft:entity_place", bp.map(|v| f64::from(v) + 0.5), Some(src), None);
@@ -2641,6 +2672,29 @@ pub(crate) fn mob_spawn_enchant(
     crate::enchanting::enchant_from_provider(pack, items, s, "minecraft:mob_spawn_equipment", special, rng)
 }
 
+/// Width and height a species needs free where it spawns: its box at the size of its large ones
+/// (slime, magma cube: four times the smallest; sulfur cube: twice).
+pub(super) fn spawn_size(kind: Kind) -> [f32; 2] {
+    let i = kind.info();
+    [i.width * i.spawn_scale, i.height * i.spawn_scale]
+}
+
+/// The room a species needs free to spawn at `pos` (`spawn_size`).
+pub(super) fn spawn_box(kind: Kind, pos: [f64; 3]) -> rc_physics::Aabb {
+    let [width, height] = spawn_size(kind);
+    Mob::bbox_at(pos, width, height)
+}
+
+/// Which way a mob read from a compound faces once placed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoadedFacing {
+    /// As its compound says, south when it says nothing (`/summon`, monster spawner).
+    Read,
+    /// The same for its head and its body, but a yaw drawn from the world's random as each is read,
+    /// the vehicle before its riders (trial spawner).
+    Drawn,
+}
+
 /// State of a monster spawner during its tick.
 struct SpawnerState {
     delay: i32,
@@ -2659,6 +2713,8 @@ struct SpawnerEntity<'a> {
     /// The `entity` compound of the spawn data.
     compound: &'a Nbt,
     custom_rules: Option<&'a Nbt>,
+    /// The equipment table of the spawn data, worn by the mob spawned (not by its riders).
+    equipment: Option<&'a Nbt>,
     /// Entities of the spawned kind whose box touches this one count towards `max_near`.
     area: rc_physics::Aabb,
     max_near: i32,

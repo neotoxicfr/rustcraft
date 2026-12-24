@@ -307,11 +307,14 @@ impl Server {
             self.life.drop_chunks.insert(*c);
             for (_, e) in mine {
                 if e.get("id").and_then(Nbt::as_str) == Some("minecraft:area_effect_cloud") {
-                    self.cloud_load(&e);
+                    let id = self.cloud_load(&e);
+                    self.passengers_to_read(id, crate::nbtio::list(e.get("Passengers")));
                 } else if let Some(p) = self.proj_from_nbt(&e)
                     && !self.pearl_already_here(&p)
                 {
+                    let id = p.id;
                     self.proj_add(p);
+                    self.passengers_to_read(id, crate::nbtio::list(e.get("Passengers")));
                 }
             }
         }
@@ -321,15 +324,15 @@ impl Server {
     /// guest, excluded: they go into that player's file, and leave the world with them).
     pub(crate) fn projectiles_into_chunks(&self, by_chunk: &mut BTreeMap<(i32, i32), Vec<Nbt>>) {
         for p in self.proj.list.iter().filter(|p| !p.removed) {
-            if self.player_pearl(p) {
+            if self.player_pearl(p) || self.rides.carried(p.id) {
                 continue;
             }
             let c = ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4);
-            by_chunk.entry(c).or_default().push(self.proj_to_nbt(p));
+            by_chunk.entry(c).or_default().push(self.with_passengers(p.id, self.proj_to_nbt(p)));
         }
-        for cl in self.proj.clouds.iter().filter(|c| !c.removed) {
+        for cl in self.proj.clouds.iter().filter(|c| !c.removed && !self.rides.carried(c.id)) {
             let c = ((cl.pos[0].floor() as i32) >> 4, (cl.pos[2].floor() as i32) >> 4);
-            by_chunk.entry(c).or_default().push(cl.to_nbt(self.portal_cooldown(cl.id)));
+            by_chunk.entry(c).or_default().push(self.with_passengers(cl.id, cl.to_nbt(self.portal_cooldown(cl.id))));
         }
     }
 

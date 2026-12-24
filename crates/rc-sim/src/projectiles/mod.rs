@@ -286,6 +286,13 @@ pub struct PTrack {
     was_on_ground: bool,
 }
 
+impl PTrack {
+    /// It has just got off its vehicle: its next send is a full one.
+    pub(crate) fn got_off(&mut self) {
+        self.teleport_delay = 400;
+    }
+}
+
 /// Live projectile.
 #[derive(Debug, Clone)]
 pub struct Proj {
@@ -889,7 +896,7 @@ impl Server {
 
     /// Pairs or unpairs it with each player by that player's own range and chunks.
     fn proj_update_observers(&self, p: &mut Proj) {
-        let at = (!p.removed).then(|| self.shown_from(p.pos, p.kind.range()));
+        let at = (!p.removed).then(|| self.shown_with_riders(p.id, p.pos, p.kind.range()));
         p.track.observers = self.update_observers(p.track.observers, at, |to, pair, shared| {
             self.to_audience(to, || {
                 if pair {
@@ -986,12 +993,24 @@ impl Server {
             let pitch = pack_degrees(p.pitch);
             let rot = (i32::from(yaw) - i32::from(p.track.last_yaw)).abs() >= 1
                 || (i32::from(pitch) - i32::from(p.track.last_pitch)).abs() >= 1;
+            // Seated on something: its clients place it, only its rotation is sent, and the first
+            // send after it gets off is a full one.
+            let riding = self.rides.carried(p.id);
+            if riding {
+                (p.track.base, p.track.last_vel, p.track.teleport_delay) = (p.pos, p.vel, 400);
+            }
             p.track.teleport_delay += 1;
             let d = [p.pos[0] - p.track.base[0], p.pos[1] - p.track.base[1], p.pos[2] - p.track.base[2]];
             let changed = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= f64::from(7.629_394_5e-6f32);
             let arrow = p.kind.arrow_like();
-            let (send_pos, send_rot) = if arrow { (true, true) } else { (changed || p.track.tick % 60 == 0, rot) };
-            let full = p.track.teleport_delay > 400 || p.track.was_on_ground != p.on_ground;
+            let (send_pos, send_rot) = if riding {
+                (false, rot)
+            } else if arrow {
+                (true, true)
+            } else {
+                (changed || p.track.tick % 60 == 0, rot)
+            };
+            let full = !riding && (p.track.teleport_delay > 400 || p.track.was_on_ground != p.on_ground);
             let sync = |s: &Server, p: &Proj| {
                 let ps = PositionSync {
                     id: p.id,
@@ -1074,7 +1093,7 @@ impl Server {
         // Frozen (`tick freeze`): projectiles, clouds and floats wait.
         let runs = self.cmd.ticking.runs();
         let mask = if runs { bit(Fam::Proj) | bit(Fam::Cloud) | bit(Fam::Hook) } else { 0 };
-        self.walk_alone(mask, move |s| s.proj_pre(runs), move |s| s.proj_post(runs, true));
+        self.walk_alone(mask, move |s| s.proj_pre(runs), move |s| s.proj_post(true));
     }
 
     /// Before the entity walk: network tracking, like the official server (the client receives
@@ -1102,10 +1121,8 @@ impl Server {
     /// arrows, gliding: its tick comes after the world, so what the walk sets this tick counts
     /// down from the next one), its pickups and spin attack, removed projectiles. `with_player`
     /// false: a world the installed player is absent from, without its parts.
-    pub(crate) fn proj_post(&mut self, runs: bool, with_player: bool) {
-        if runs {
-            self.clouds_post();
-        }
+    pub(crate) fn proj_post(&mut self, with_player: bool) {
+        self.clouds_post();
         if with_player {
             self.proj_player_tick();
             self.proj_player_touch();
@@ -1443,13 +1460,6 @@ impl Server {
             self.proj_player.known_move = [0.0; 3];
         }
         self.proj_player.moved_this_tick = false;
-    }
-
-    /// Dimension change of the installed player: clouds announced again, own bobber gone.
-    pub(crate) fn proj_forget_tracking(&mut self) {
-        for c in &mut self.proj.clouds {
-            c.seen = false;
-        }
     }
 
     /// One tick of a projectile according to its kind.

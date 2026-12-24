@@ -535,6 +535,8 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
     let held = s.slots[slot].clone();
     if m.bm.dancing && s.item_tag(item, "minecraft:duplicates_allays") && m.bm.dup_cooldown == 0 {
         let mut a = s.new_mob(super::super::species::Kind::Allay, m.pos(), 0.0);
+        // Placed without a yaw: it keeps the small one it was built with.
+        a.yaw = a.head_yaw;
         a.persistent = true;
         a.bm.dup_cooldown = 6000;
         m.bm.dup_cooldown = 6000;

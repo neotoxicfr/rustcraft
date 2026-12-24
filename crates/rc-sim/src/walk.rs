@@ -371,6 +371,10 @@ impl Server {
     /// sent to another dimension by a command run during the walk).
     pub(crate) fn walk_run(&mut self, mask: u16) {
         let world = self.dim.name.as_ptr();
+        // Riders of the pairs kept by `rides` are left out at their own rank; frozen, the walk visits
+        // their families for the vehicles that carry a player alone.
+        let frozen_rides = mask & !FROZEN != 0 && !self.cmd.ticking.runs();
+        let riding = !self.rides.is_empty() && (frozen_rides || self.rides.walked());
         // (family, next slot, end of the snapshot, rank of the next slot).
         let mut heads = [(Fam::Sim, 0u32, 0u32, 0u64); FAMS.len()];
         let mut n = 0;
@@ -399,12 +403,18 @@ impl Server {
             let (f, start, end, _) = heads[best];
             // Items and orbs tick a whole run at once (`item_run`); the others one by one.
             let i = match f {
-                Fam::Item => self.item_run(start as usize, end as usize, limit) as u32,
-                Fam::Orb => self.orb_run(start as usize, end as usize, limit) as u32,
+                Fam::Item if !riding => self.item_run(start as usize, end as usize, limit) as u32,
+                Fam::Orb if !riding => self.orb_run(start as usize, end as usize, limit) as u32,
                 _ => {
                     let mut i = start;
                     loop {
-                        self.fam_visit(f, i as usize);
+                        // A first ride may begin during the walk (a boat rolled into a minecart).
+                        if riding || self.rides.walked() {
+                            self.visit_with_riders(f, i as usize);
+                        } else {
+                            self.fam_visit(f, i as usize);
+                        }
+                        self.players_follow();
                         self.run_enchantment_functions();
                         i += 1;
                         let ahead = |s: &Server, i: u32| s.fam_rank(f, i as usize).is_some_and(|r| r < limit);
@@ -462,7 +472,7 @@ impl Server {
     /// Rank of the entity in slot `i` of a family (`None`: no such slot); an empty slot (entity
     /// taken out) counts as the very first.
     #[inline]
-    fn fam_rank(&self, f: Fam, i: usize) -> Option<u64> {
+    pub(crate) fn fam_rank(&self, f: Fam, i: usize) -> Option<u64> {
         Some(match f {
             Fam::Sim => self.bs.entities.list.get(i)?.rank,
             Fam::Player => self.walk.player,
@@ -483,7 +493,7 @@ impl Server {
 
     /// Tick of the entity in slot `i` of a family, at its rank.
     #[inline]
-    fn fam_visit(&mut self, f: Fam, i: usize) {
+    pub(crate) fn fam_visit(&mut self, f: Fam, i: usize) {
         #[cfg(test)]
         if f != Fam::Player {
             trace(f);
@@ -621,39 +631,43 @@ impl Server {
         if with_player {
             self.proj_restore_pearls();
         }
+        // Passengers read since the last walk, pairs broken since.
+        self.rides_settle(None);
+        self.rides_tidy();
         let own = self.walk_begin();
         // Before the walk: network tracking (the client receives the state of the previous
-        // tick); the player's parts that already came before the mobs (hand, memory, parrots,
-        // swimming, stingers: `mobs_pre`) and its seat on a cushion.
-        if runs {
-            self.sim_track();
-            self.drops_track();
-        }
+        // tick), frozen too: players go on coming and going; the player's parts that already came
+        // before the mobs (hand, memory, parrots, swimming, stingers: `mobs_pre`) and its seat on a
+        // cushion.
+        self.sim_track();
+        self.drops_track();
         if with_player {
             self.mobs_pre();
             self.cushion_seat_tick(); // seated player: it ticks even when the world is frozen
         }
         self.carts_track();
         self.proj_pre(runs);
-        let families = if runs { ALL } else { FROZEN };
+        // What carries a player is never frozen, whatever it is.
+        let others_tick = runs || self.others_carry_player();
+        let families = if others_tick { ALL } else { FROZEN };
         self.walk_run(if with_player { families } else { families & !bit(Fam::Player) });
-        // After the walk: removals, pickups, the player's own phases (item cooldowns and use
-        // in `proj_post`).
-        if runs {
-            self.sim_post();
-            self.drops_post();
-            self.forget_taken_modifiers();
+        // After the walk, frozen too: removals, pickups, the player's own phases (item cooldowns and
+        // use in `proj_post`).
+        if others_tick {
+            self.tick_riders_of_still_vehicles();
         }
+        self.sim_post();
+        self.drops_post();
+        self.forget_taken_modifiers();
         if with_player {
             self.life_player_tick();
         }
         self.mobs_post(runs, with_player);
-        if runs {
-            self.deco_post();
-        }
+        self.deco_post();
         self.carts_post(with_player);
-        self.proj_post(runs, with_player);
+        self.proj_post(with_player);
         self.hooks_retain();
+        self.rides_tell();
         // Last part of the player's own tick, like the game: its pose for the tick to come.
         if with_player {
             self.update_player_pose();

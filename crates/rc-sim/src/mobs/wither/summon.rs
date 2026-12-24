@@ -29,12 +29,8 @@ impl Server {
         let pos = [f64::from(at[0]) + 0.5, f64::from(at[1]) + 0.55, f64::from(at[2]) + 0.5];
         let mut w = self.new_mob(Kind::Wither, pos, yaw);
         self.clear_pattern_blocks(&mt);
-        // Position, rotation, old values; body turned the same, head at 0.
-        w.yaw = yaw;
-        w.pitch = 0.0;
+        // The body turns with the yaw, not the head.
         w.body_yaw = yaw;
-        w.head_yaw = 0.0;
-        w.head_yaw_o = 0.0;
         // Switch to invulnerable.
         w.wither.inv = INVULNERABLE_TICKS;
         w.wither.bar_progress = 0.0;

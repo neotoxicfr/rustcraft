@@ -29,6 +29,12 @@ pub enum HookState {
     Bobbing,
 }
 
+/// Whether bobber `h` burns on screen.
+fn hook_fire(h: &Hook) -> Event {
+    let values = vec![(0, Meta::Byte(h.p.kept.shared_flags(h.p.fire)))];
+    Event::Entity(EntityEvent::Data { id: h.p.id, values })
+}
+
 /// Player's bobber. The movement reuses a projectile (box 0.25, random, tracking).
 #[derive(Debug, Clone)]
 pub struct Hook {
@@ -49,6 +55,8 @@ pub struct Hook {
     sync: JRand,
     /// Told to the clients as burning.
     shown_burning: bool,
+    /// Entity id of its owner, told with it.
+    owner_id: i32,
 }
 
 impl Server {
@@ -171,14 +179,22 @@ impl Server {
             lure: lure.max(0),
             sync: JRand::new(0),
             shown_burning: false,
+            owner_id: self.player_id,
         };
-        self.hook_pair(&mut h);
+        h.p.track.last_vel = h.p.vel;
+        self.hook_show(&mut h);
         h.p.rank = crate::walk::next_rank();
         self.proj.hooks.push(Some(h));
     }
 
-    fn hook_pair(&self, h: &mut Hook) {
-        let p = &mut h.p;
+    /// The clients that now see bobber `h` are given it, those that no longer do lose it.
+    pub(crate) fn hook_show(&self, h: &mut Hook) {
+        let at = self.shown_from(h.p.pos, 4);
+        h.p.track.observers = self.update_shown(h.p.track.observers, h.p.id, Some(at), |s| s.hook_pair(h));
+    }
+
+    fn hook_pair(&self, h: &Hook) {
+        let p = &h.p;
         let add = AddEntity {
             id: p.id,
             uuid: p.uuid,
@@ -188,13 +204,19 @@ impl Server {
             pitch: p.pitch,
             yaw: p.yaw,
             head_yaw: 0.0,
-            data: self.player_id,
+            data: h.owner_id,
         };
         let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
-        p.track.last_vel = p.vel;
+        if h.hooked.is_some() || h.biting {
+            let _ = self.send(self.hook_meta(h));
+        }
+        let values = p.kept.announced_data(p.kept.shared_flags(p.fire));
+        if !values.is_empty() {
+            let _ = self.send(Event::Entity(EntityEvent::Data { id: p.id, values }));
+        }
     }
 
-    fn hook_meta(&self, h: &Hook) {
+    fn hook_meta(&self, h: &Hook) -> Event {
         let hooked = match h.hooked {
             Some(Target::Living(e)) => self.ent_net_id(e) + 1,
             Some(
@@ -211,13 +233,13 @@ impl Server {
             None => 0,
         };
         let values = vec![(8, Meta::Int(hooked)), (9, Meta::Bool(h.biting))];
-        let _ = self.send(Event::Entity(EntityEvent::Data { id: h.p.id, values }));
+        Event::Entity(EntityEvent::Data { id: h.p.id, values })
     }
 
     /// The clients are told the bobber `h` (already out of its slot) is gone.
     fn hook_gone(&mut self, h: &Hook) {
         self.entity_scores_removed(h.p.uuid);
-        let _ = self.send(Event::Entity(EntityEvent::Remove(vec![h.p.id])));
+        self.tell_gone(&[(h.p.id, h.p.track.observers)]);
     }
 
     /// Tick of the bobber of slot `i`, its owner installed as the current player.
@@ -356,7 +378,7 @@ impl Server {
             h.p.vel = h.p.vel.map(|c| c * 0.92);
         }
         if before != (h.hooked, h.biting) {
-            self.hook_meta(h);
+            self.tell_holders(h.p.track.observers, self.hook_meta(h));
         }
         true
     }
@@ -365,8 +387,7 @@ impl Server {
     fn hook_shows_fire(&self, h: &mut Hook) {
         let burns = h.p.fire > 0;
         if std::mem::replace(&mut h.shown_burning, burns) != burns {
-            let values = vec![(0, Meta::Byte(h.p.kept.shared_flags(h.p.fire)))];
-            let _ = self.send(Event::Entity(EntityEvent::Data { id: h.p.id, values }));
+            self.tell_holders(h.p.track.observers, hook_fire(h));
         }
     }
 
@@ -379,7 +400,7 @@ impl Server {
             if crate::mobs::track::velocity_changed(p.track.last_vel, p.vel) {
                 p.track.last_vel = p.vel;
                 let velocity = crate::mobs::track::lp_quantize(p.vel);
-                let _ = self.send(Event::Entity(EntityEvent::Motion { id: p.id, velocity }));
+                self.tell_holders(p.track.observers, Event::Entity(EntityEvent::Motion { id: p.id, velocity }));
             }
             let s = rc_proto_v777::entity::PositionSync {
                 id: p.id,
@@ -388,13 +409,13 @@ impl Server {
                 pitch: p.pitch,
                 on_ground: p.on_ground,
             };
-            let _ = self.send(Event::Entity(EntityEvent::Sync(s)));
+            self.tell_holders(p.track.observers, Event::Entity(EntityEvent::Sync(s)));
             p.needs_sync = false;
         }
         p.track.tick += 1;
         if std::mem::take(&mut p.sync_velocity) {
             let velocity = crate::mobs::track::lp_quantize(p.vel);
-            let _ = self.send(Event::Entity(EntityEvent::Motion { id: p.id, velocity }));
+            self.tell_holders(p.track.observers, Event::Entity(EntityEvent::Motion { id: p.id, velocity }));
         }
     }
 
@@ -710,7 +731,7 @@ impl Server {
                     }
                 }
             }
-            let _ = self.send(Event::Entity(EntityEvent::Event { id: h.p.id, event: 31 }));
+            self.tell_holders(h.p.track.observers, Event::Entity(EntityEvent::Event { id: h.p.id, event: 31 }));
             use crate::commands::ents::E;
             let hooked = match t {
                 Target::Living(Ent::Player) => Some(E::Player),

@@ -12,6 +12,7 @@ use crate::common_fields::Kept;
 use crate::drops::Common;
 use crate::effects::Inst;
 use crate::mobs::mob::Ent;
+use crate::mobs::track::Observers;
 use crate::player::Stack;
 use crate::progress::pred::Who;
 use crate::server::Server;
@@ -46,7 +47,8 @@ pub struct Cloud {
     pub victims: Vec<(i32, i32)>,
     pub waiting: bool,
     pub removed: bool,
-    pub seen: bool,
+    /// Clients holding it.
+    pub(crate) observers: Observers,
     /// Rank in the entity walk (`walk::next_rank`), stamped when it enters the list.
     pub rank: u64,
     sent_radius: f32,
@@ -90,7 +92,7 @@ impl Cloud {
             victims: Vec::new(),
             waiting: false,
             removed: false,
-            seen: false,
+            observers: Observers::default(),
             rank: 0,
             sent_radius: 3.0,
             sent_waiting: false,
@@ -235,7 +237,7 @@ impl Server {
             uuid: was.uuid,
             victims: was.victims.clone(),
             waiting: was.waiting,
-            seen: was.seen,
+            observers: was.observers,
             rank: was.rank,
             sent_waiting: was.sent_waiting,
             sent_vel: was.sent_vel,
@@ -254,21 +256,31 @@ impl Server {
         }
         let (place, on_ground, moved) = ((c.pos, c.rot), c.on_ground, (c.pos, c.rot) != was.sent_place);
         self.proj.clouds[i] = Cloud { sent_place: place, ..c };
-        if moved {
-            self.announce_still_move(id, place.0, [0.0; 3], place.1, on_ground);
-        }
-        if !values.is_empty() {
-            let _ = self.send(Event::Entity(EntityEvent::Data { id, values }));
-        }
+        self.to_audience(crate::lan::Audience::of(self.proj.clouds[i].observers), || {
+            if moved {
+                self.announce_still_move(id, place.0, [0.0; 3], place.1, on_ground);
+            }
+            if !values.is_empty() {
+                let _ = self.send(Event::Entity(EntityEvent::Data { id, values }));
+            }
+        });
     }
 
     pub(crate) fn cloud_add(&mut self, mut c: Cloud) {
         c.rank = crate::walk::next_rank();
-        self.cloud_pair(&mut c);
+        (c.sent_radius, c.sent_waiting, c.sent_vel) = (c.radius, c.waiting, c.vel);
+        c.sent_place = (c.pos, c.rot);
+        self.cloud_show(&mut c);
         self.proj.clouds.push(c);
     }
 
-    fn cloud_pair(&self, c: &mut Cloud) {
+    /// The clients that now see cloud `c` are given it, those that no longer do lose it.
+    pub(crate) fn cloud_show(&self, c: &mut Cloud) {
+        let at = (!c.removed).then(|| self.shown_with_riders(c.id, c.pos, 10));
+        c.observers = self.update_shown(c.observers, c.id, at, |s| s.cloud_pair(c));
+    }
+
+    fn cloud_pair(&self, c: &Cloud) {
         let add = AddEntity {
             id: c.id,
             uuid: c.uuid,
@@ -286,11 +298,6 @@ impl Server {
         let mut values = c.kept.announced_data(c.kept.shared_flags(0));
         values.extend([(8, Meta::Float(c.radius)), (9, Meta::Bool(c.waiting)), (10, Meta::Particle(particle))]);
         let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
-        c.seen = true;
-        c.sent_radius = c.radius;
-        c.sent_waiting = c.waiting;
-        c.sent_place = (c.pos, c.rot);
-        c.sent_vel = c.vel;
     }
 
     fn cloud_particle(&self, c: &Cloud) -> Particle {
@@ -367,9 +374,6 @@ impl Server {
         if self.meet(&mut c.rank, ticking, crate::walk::Fam::Cloud) != crate::walk::Meet::Tick {
             return;
         }
-        if !c.seen {
-            self.cloud_pair(c);
-        }
         c.common.count_down();
         c.age += 1;
         self.cloud_tick(c);
@@ -386,10 +390,13 @@ impl Server {
             values.push((9, Meta::Bool(c.waiting)));
         }
         if !values.is_empty() {
-            if std::mem::replace(&mut c.sent_place, (c.pos, c.rot)) != (c.pos, c.rot) {
-                self.announce_still_move(c.id, c.pos, [0.0; 3], c.rot, c.on_ground);
-            }
-            let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
+            let moved = std::mem::replace(&mut c.sent_place, (c.pos, c.rot)) != (c.pos, c.rot);
+            self.to_audience(crate::lan::Audience::of(c.observers), || {
+                if moved {
+                    self.announce_still_move(c.id, c.pos, [0.0; 3], c.rot, c.on_ground);
+                }
+                let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
+            });
         }
     }
 
@@ -402,7 +409,7 @@ impl Server {
         for c in &gone {
             self.entity_scores_removed(c.uuid);
         }
-        let _ = self.send(Event::Entity(EntityEvent::Remove(gone.iter().map(|c| c.id).collect())));
+        self.tell_gone(&gone.iter().map(|c| (c.id, c.observers)).collect::<Vec<_>>());
     }
 
     fn cloud_tick(&mut self, c: &mut Cloud) {

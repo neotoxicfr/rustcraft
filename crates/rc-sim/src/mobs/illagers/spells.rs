@@ -10,6 +10,7 @@ use super::super::allies::Party;
 use super::super::mob::{Ent, Mob};
 use super::super::mth::{block_of, cos, dist2, sin};
 use super::super::species::Kind;
+use super::super::track::Observers;
 use super::Spell;
 use crate::commands::loose_ents::Loose;
 use crate::common_fields::Kept;
@@ -33,9 +34,9 @@ pub struct Fangs {
     pub removed: bool,
     /// Rank in the entity walk (`walk::next_rank`).
     pub rank: u64,
-    /// Announced to the client (L9-TICK: false again once the player has left their world).
-    pub seen: bool,
     pub(crate) kept: Kept,
+    /// Clients holding them.
+    pub(crate) observers: Observers,
 }
 
 impl Fangs {
@@ -51,8 +52,8 @@ impl Fangs {
             owner,
             removed: false,
             rank: crate::walk::next_rank(),
-            seen: false,
             kept: Kept::default(),
+            observers: Observers::default(),
         }
     }
 
@@ -233,10 +234,16 @@ impl Server {
         let pos = [x, f64::from(p[1]) + top, z];
         let yaw = angle * (180.0 / std::f32::consts::PI);
         let mut f = Fangs::new(id, self.end_uuid(), pos, yaw, delay, Some(m.uuid));
-        self.fangs_pair(&mut f);
+        self.fangs_show(&mut f);
         self.mobs.ill.fangs.push(f);
         let src = Some(crate::mobs::recent::vibration::Src::Living(Ent::Mob(m.id)));
         self.game_event_src("minecraft:entity_place", pos, src, None);
+    }
+
+    /// The clients that now see fangs `f` are given them, those that no longer do lose them.
+    pub(crate) fn fangs_show(&self, f: &mut Fangs) {
+        let at = (!f.removed).then(|| self.shown_with_riders(f.id, f.pos, 6));
+        f.observers = self.update_shown(f.observers, f.id, at, |s| s.fangs_pair(f));
     }
 
     /// `/summon` of fangs whose compound `e` is complete (position, type); their identifier.
@@ -249,13 +256,13 @@ impl Server {
         if e.get("UUID").is_none() {
             f.uuid = drawn;
         }
-        self.fangs_pair(&mut f);
+        self.fangs_show(&mut f);
         let id = f.id;
         self.mobs.ill.fangs.push(f);
         id
     }
 
-    /// Fangs read with the chunks `loaded` made live (announced at their first tick).
+    /// Fangs read with the chunks `loaded` made live.
     pub(crate) fn fangs_adopt(&mut self, loaded: &[(i32, i32)]) {
         for c in loaded {
             let Some(list) = self.entities.get_mut(c) else { continue };
@@ -267,22 +274,24 @@ impl Server {
             for (id, e) in &read {
                 self.load_portal_cooldown(*id, e);
                 self.mobs.ill.fangs.push(Fangs::load(*id, e));
+                self.passengers_to_read(*id, nbtio::list(e.get("Passengers")));
             }
         }
     }
 
     /// Fangs to write into the entity chunks.
     pub(crate) fn fangs_into_chunks(&self, by_chunk: &mut std::collections::BTreeMap<(i32, i32), Vec<Nbt>>) {
-        for f in self.mobs.ill.fangs.iter().filter(|f| !f.removed) {
+        for f in self.mobs.ill.fangs.iter().filter(|f| !f.removed && !self.rides.carried(f.id)) {
             let b = block_of(f.pos);
-            by_chunk.entry((b[0] >> 4, b[2] >> 4)).or_default().push(self.loose_nbt(Loose::Fang(f)));
+            let n = self.with_passengers(f.id, self.loose_nbt(Loose::Fang(f)));
+            by_chunk.entry((b[0] >> 4, b[2] >> 4)).or_default().push(n);
         }
     }
 
     /// Announces the fangs to the client. Only the entity itself: the bite event is never sent
     /// again, so fangs paired after it stay invisible on the client (game behaviour: the client
     /// draws them only once it has received that event).
-    fn fangs_pair(&mut self, f: &mut Fangs) {
+    fn fangs_pair(&self, f: &Fangs) {
         let add = AddEntity {
             id: f.id,
             uuid: f.uuid,
@@ -299,7 +308,6 @@ impl Server {
         if !values.is_empty() {
             let _ = self.send(Event::Entity(EntityEvent::Data { id: f.id, values }));
         }
-        f.seen = true;
     }
 
     /// Fangs of slot `i`, at their rank in the entity walk: delay, hit at −8, event 4,
@@ -324,10 +332,6 @@ impl Server {
     }
 
     fn fang_tick(&mut self, f: &mut Fangs) {
-        // L9-TICK: back in their world, the client has forgotten them (cleared at respawn).
-        if !f.seen {
-            self.fangs_pair(f);
-        }
         // G3-F13: outside a "ticking entities" chunk, it waits.
         let ticking = self.entity_ticks_at(f.pos);
         if self.meet(&mut f.rank, ticking, crate::walk::Fam::Fang) != crate::walk::Meet::Tick {
@@ -346,7 +350,7 @@ impl Server {
             self.fangs_damage(f, &bb);
         }
         if !f.sent_spike {
-            let _ = self.send(Event::Entity(EntityEvent::Event { id: f.id, event: 4 }));
+            self.tell_holders(f.observers, Event::Entity(EntityEvent::Event { id: f.id, event: 4 }));
             f.sent_spike = true;
         }
         f.life -= 1;
@@ -362,7 +366,7 @@ impl Server {
         }
         let gone: Vec<Fangs> = self.mobs.ill.fangs.extract_if(.., |f| f.removed).collect();
         gone.iter().for_each(|f| self.entity_scores_removed(f.uuid));
-        let _ = self.send(Event::Entity(EntityEvent::Remove(gone.iter().map(|f| f.id).collect())));
+        self.tell_gone(&gone.iter().map(|f| (f.id, f.observers)).collect::<Vec<_>>());
     }
 
     /// 6 magic (indirect as long as the caster is in the world, its death animation included), the
@@ -469,8 +473,6 @@ impl Server {
             let p = [b[0] + dx, b[1] + 1, b[2] + dz];
             let pos = [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
             let mut v = self.new_mob(Kind::Vex, pos, 0.0);
-            v.head_yaw = 0.0;
-            v.body_yaw = 0.0;
             let mut g = super::super::spawn::Group::default();
             self.finalize_spawn(&mut v, super::super::spawn::Reason::MobSummoned, &mut g);
             v.ill.owner = Some(m.uuid);

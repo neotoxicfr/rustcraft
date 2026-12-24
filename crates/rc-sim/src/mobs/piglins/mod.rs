@@ -149,23 +149,6 @@ pub fn baby_dims(k: Kind) -> (f32, f32, f32) {
     }
 }
 
-/// "Vehicle" attachment of the passenger (−0.7; babies: own attachment 0.1875).
-pub fn vehicle_attach(r: &Mob) -> Option<f64> {
-    matches!(r.kind, Kind::Piglin | Kind::PiglinBrute | Kind::ZombifiedPiglin)
-        .then(|| if r.is_baby() { 0.1875 } else { 0.7 })
-}
-
-/// Declared "passenger" attachment point (hoglin, zoglin: 1.49375; babies 0.875; piglins).
-pub fn passenger_point(v: &Mob) -> Option<[f64; 3]> {
-    let baby = v.is_baby();
-    Some(match v.kind {
-        Kind::Hoglin | Kind::Zoglin => [0.0, if baby { 0.875 } else { 1.493_75 }, 0.0],
-        Kind::Piglin | Kind::PiglinBrute if !baby => [0.0, 2.0125, 0.0],
-        Kind::ZombifiedPiglin if !baby => [0.0, 2.0, 0.0],
-        _ => return None,
-    })
-}
-
 // ---------- Own state ----------
 
 /// Piglin inventory.

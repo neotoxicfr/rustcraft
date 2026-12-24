@@ -521,22 +521,15 @@ impl Server {
 
     // ---- ride -------------------------------------------------------------------------------
 
-    /// Vehicle of an entity (mob mounts, F04).
+    /// Vehicle of an entity.
     pub(crate) fn vehicle_of(&self, e: E) -> Option<E> {
-        match e {
-            E::Player => self.mobs.mounts.riding.vehicle.map(E::Mob).or_else(|| self.pcart.vehicle.map(E::Other)),
-            E::OtherPlayer(id) => {
-                let c = self.other_player(id)?;
-                c.ride.vehicle.map(E::Mob).or_else(|| c.pcart.vehicle.map(E::Other))
-            }
-            E::Mob(i) => self.mobs.get(i).and_then(|m| m.mount.vehicle).map(|v| self.vehicle_e(v)),
-            _ => None,
-        }
-    }
-
-    /// G5-F06: vehicle designated by its identifier (mob or minecart).
-    pub(crate) fn vehicle_e(&self, id: i32) -> E {
-        if self.cart_ref(id).is_some() { E::Other(id) } else { E::Mob(id) }
+        let vehicle = match e {
+            E::Player => self.player_seat_or_vehicle(),
+            E::OtherPlayer(id) => self.other_player(id).and_then(|c| c.vehicle_id()),
+            E::Mob(i) => self.mobs.get(i).and_then(|m| m.mount.vehicle),
+            E::Item(i) | E::Orb(i) | E::Other(i) => self.rides.vehicle_of(i),
+        };
+        vehicle.map(|v| self.command_entity(v))
     }
 
     fn cmd_ride(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
@@ -549,12 +542,12 @@ impl Server {
             match (target, v) {
                 // G5-F06: minecart.
                 // A player gets off with it installed, as when it gets off in play.
-                (E::Player | E::OtherPlayer(_), E::Other(_)) => {
+                (E::Player | E::OtherPlayer(_), E::Other(cid)) if self.cart_ref(cid).is_some() => {
                     let _ = self.on_player(target, Server::player_stop_riding_cart);
                 }
-                (E::Mob(r), E::Other(cid)) => self.cart_dismount_mob(cid, r),
+                (E::Mob(r), E::Other(cid)) if self.cart_ref(cid).is_some() => self.cart_dismount_mob(cid, r),
                 (E::Player | E::OtherPlayer(_), _) => {
-                    let _ = self.on_player(target, Server::player_stop_riding);
+                    let _ = self.on_player(target, Server::player_leave_any_vehicle);
                 }
                 (E::Mob(r), E::Mob(vid)) => {
                     if let (Some(ri), Some(vi)) = (self.mob_index(r), self.mob_index(vid))
@@ -566,7 +559,7 @@ impl Server {
                         self.mobs.list.put(vi, veh);
                     }
                 }
-                _ => {}
+                _ => self.ent_dismounts(target),
             }
             self.ok_with(s, |sv| tr!("commands.ride.dismount.success", sv.ent_display(target), sv.ent_display(v)));
             return Ok(1);
@@ -602,15 +595,18 @@ impl Server {
         };
         let mounted = match (target, vehicle) {
             // G5-F06: minecart, forced mount.
-            (_, E::Other(cid)) if self.cart_ref(cid).is_some() => match target {
-                // Another player mounts with it installed, as when it mounts in play.
-                E::OtherPlayer(_) => self.on_player(target, |sv| sv.rides_cart(cid, E::Player)) == Some(true),
-                _ => self.rides_cart(cid, target),
-            },
-            // Forced mount: mobs and minecarts serve as vehicles here.
-            (E::Player | E::OtherPlayer(_), E::Mob(vid)) => self.on_player(target, |sv| sv.player_rides_mob(vid)) == Some(true),
+            (E::Player | E::OtherPlayer(_) | E::Mob(_), E::Other(cid)) if self.cart_ref(cid).is_some() => {
+                match target {
+                    // Another player mounts with it installed, as when it mounts in play.
+                    E::OtherPlayer(_) => self.on_player(target, |sv| sv.rides_cart(cid, E::Player)) == Some(true),
+                    _ => self.rides_cart(cid, target),
+                }
+            }
+            (E::Player | E::OtherPlayer(_), E::Mob(vid)) => {
+                self.on_player(target, |sv| sv.player_rides_mob(vid)) == Some(true)
+            }
             (E::Mob(r), E::Mob(vid)) => self.mob_rides_mob(r, vid),
-            _ => false,
+            _ => self.mount_any(target, vehicle),
         };
         if !mounted {
             return Err(generic(self));
@@ -640,10 +636,13 @@ impl Server {
         self.player_stands_up_to_ride();
         self.tell_players_aboard(veh.id, None);
         let me = self.player_passenger();
+        let first = veh.mount.passengers.is_empty();
         crate::mobs::mob::add_player_passenger(&mut veh.mount.passengers, me);
+        crate::mobs::recent::happy_ghast::on_passenger_added(self, &mut veh, first);
         let rank = veh.mount.passengers.iter().position(|p| *p == me).unwrap_or(0);
         let seat = self.seat_of(&veh, rank, None);
         self.mobs.mounts.riding.start_from(veh.pos());
+        self.player_faces_like_mount(&veh);
         self.teleport_to(seat);
         self.last_good = seat;
         self.game_event_at("minecraft:entity_mount", veh.pos(), Some(crate::mobs::mob::Ent::Player));

@@ -131,7 +131,7 @@ fn bite(p: &mut Probe, owner: Option<i32>, pos: [f64; 3]) {
     p.s.next_entity += 1;
     let owner = owner.map(|id| p.s.mob_ref(id).expect("caster").uuid);
     let fangs = spells::Fangs::new(p.s.next_entity, 0, pos, 0.0, -7, owner);
-    p.s.mobs.ill.fangs.push(spells::Fangs { life: 15, sent_spike: true, seen: true, ..fangs });
+    p.s.mobs.ill.fangs.push(spells::Fangs { life: 15, sent_spike: true, ..fangs });
     let last = p.s.mobs.ill.fangs.len() - 1;
     p.s.fang_visit(last);
     assert_eq!(p.s.mobs.ill.fangs.pop().expect("fangs").warmup, -8, "the fangs did not tick");

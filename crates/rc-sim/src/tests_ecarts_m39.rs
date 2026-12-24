@@ -187,6 +187,7 @@ fn the_end_credits_in_the_same_world_take_its_entities_away() {
 #[test]
 fn a_respawn_at_once_takes_the_bobber_away() {
     let (mut p, _dir) = crate::other_dimension_send_tests::new_world("m39-bobber");
+    ticks(&mut p, 2); // the client holds the chunks around
     run(&mut p, "item replace entity @p weapon.mainhand with minecraft:fishing_rod");
     assert!(p.s.fishing_rod_use(0));
     let bobber = p.s.own_hook().expect("setup: line cast").p.id;

@@ -41,6 +41,13 @@ fn enc(v: f64) -> i64 {
     rc_proto_v777::entity::delta_unit(v)
 }
 
+impl CTrack {
+    /// It has just got off its vehicle: its next send is a full one.
+    pub(crate) fn got_off(&mut self) {
+        self.teleport_delay = 400;
+    }
+}
+
 impl Server {
     /// Where it is shown from (`None`: removed).
     pub(crate) fn cart_shown_from(&self, c: &Cart) -> Option<ShownFrom> {
@@ -237,7 +244,12 @@ impl Server {
             let pitch = pack_degrees(c.pitch);
             let rot = (i32::from(yaw) - i32::from(c.track.last_yaw)).abs() >= 1
                 || (i32::from(pitch) - i32::from(c.track.last_pitch)).abs() >= 1;
-            if self.cart_improved(c) {
+            // Seated on something itself: its clients place it, only its rotation is sent, and the
+            // first send after it gets off is a full one.
+            let riding = self.rides.carried(c.id);
+            if riding {
+                (c.track.base, c.track.last_vel, c.track.teleport_delay) = (c.pos, c.vel, 400);
+            } else if self.cart_improved(c) {
                 self.improved_send_steps(c, yaw, pitch, rot);
                 c.needs_sync = false;
                 self.cart_end_sends(c);
@@ -246,8 +258,8 @@ impl Server {
             c.track.teleport_delay += 1;
             let d = [c.pos[0] - c.track.base[0], c.pos[1] - c.track.base[1], c.pos[2] - c.track.base[2]];
             let changed = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= f64::from(7.629_394_5e-6f32);
-            let send_pos = changed || c.track.tick % 60 == 0;
-            let full = c.track.teleport_delay > 400 || c.track.was_on_ground != c.on_ground;
+            let send_pos = !riding && (changed || c.track.tick % 60 == 0);
+            let full = !riding && (c.track.teleport_delay > 400 || c.track.was_on_ground != c.on_ground);
             // Movement packet chosen first (without sending it), velocity sent before it.
             enum Pk {
                 Sync,

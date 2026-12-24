@@ -403,6 +403,7 @@ fn still_stand_cancels_small_speeds() {
 #[test]
 fn bobber_velocity_tracked_and_sent_when_hurt() {
     let Some((mut p, _dir)) = probe("l10-bobber") else { return };
+    p.s.sent.insert((6, 6)); // the player holds the chunk: it is shown the bobber
     p.s.slots[36] = Some(st("minecraft:fishing_rod"));
     p.s.held = 0;
     assert!(p.s.fishing_rod_use(0), "rod cast");

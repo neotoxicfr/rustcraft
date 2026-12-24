@@ -503,12 +503,13 @@ impl Server {
         }
     }
 
-    /// The mob, minecart or boat the installed player rides.
+    /// The mob, minecart or boat the installed player rides (what else it may sit on:
+    /// [`Server::player_seat_or_vehicle`]).
     pub(crate) fn player_vehicle_id(&self) -> Option<i32> {
         self.mobs.mounts.riding.vehicle.or(self.pcart.vehicle)
     }
 
-    /// What the installed player rides, the cushion it sits on included.
+    /// What the installed player rides, the cushion (or other entity) it sits on included.
     pub(crate) fn player_seat_or_vehicle(&self) -> Option<i32> {
         self.player_vehicle_id().or(self.deco.seat)
     }
@@ -522,24 +523,26 @@ impl Server {
             None => {
                 let owner = p.owner?;
                 let (_, c) = self.kept_players().find(|(_, c)| c.uuid == owner && self.stands_here(&c.client_world))?;
-                Some(self.root_of(c.player_id, c.vehicle_id().or(c.seat)))
+                Some(self.root_of(c.player_id, c.vehicle_id()))
             }
         }
     }
 
     /// The box of the vehicle `root` or of one of its riders, direct or not, touches `area`
-    /// (`root`: a mob, a minecart, a boat, a cushion, or a player on foot).
+    /// (`root`: any entity, or a player on foot).
     fn family_touches(&self, root: i32, area: &Aabb) -> bool {
         if let Some(c) = self.cart_ref(root) {
             return c.bbox().intersects(area) || c.passengers.iter().any(|&r| self.rider_touches(r, area));
         }
-        if let Some(cushion) = self.deco_nbt(root).and_then(|e| self.deco_box(e)) {
-            let guest = self.kept_players().find(|(_, c)| c.seat == Some(root)).map(|(_, c)| c.player_id);
-            let rider = if self.deco.seat == Some(root) { Some(self.player_id) } else { guest };
-            return cushion.intersects(area) || rider.is_some_and(|r| self.rider_touches(Passenger::Player(r), area));
-        }
         let on_foot = root == self.player_id || self.lan_player(root).is_some();
-        self.rider_touches(if on_foot { Passenger::Player(root) } else { Passenger::Mob(root) }, area)
+        let root = if on_foot {
+            Passenger::Player(root)
+        } else if self.mob_ref(root).is_some() {
+            Passenger::Mob(root)
+        } else {
+            Passenger::Other(root)
+        };
+        self.rider_touches(root, area)
     }
 
     /// The box of `rider` (spectators have none here) or of one of its own riders touches `area`.
@@ -552,6 +555,10 @@ impl Server {
             Passenger::Mob(id) => self.mob_ref(id).is_some_and(|m| {
                 m.bbox().intersects(area) || m.mount.passengers.iter().any(|&r| self.rider_touches(r, area))
             }),
+            Passenger::Other(id) => {
+                self.other_box(id).is_some_and(|b| b.intersects(area))
+                    || self.riders_of(id).iter().any(|&r| self.rider_touches(r, area))
+            }
         }
     }
 
@@ -607,6 +614,10 @@ impl Server {
         if p.removed || !self.dims.ents.contains_key(&p.id) {
             return;
         }
+        // Something thrown goes through even seated, without its vehicle.
+        if !p.kind.throwable() && self.no_portal_for(p.id) {
+            return;
+        }
         let Some(pr) = self.entity_portal_process(p.id, crate::portal::PROJECTILE_COOLDOWN) else { return };
         let (w, h) = p.kind.size();
         let pearl = p.kind == PKind::EnderPearl;
@@ -619,23 +630,22 @@ impl Server {
         {
             return;
         }
+        if !self.vehicle_may_pass(self.rides.riders(p.id), &t.dim) {
+            return;
+        }
+        self.projectile_leaves_vehicle(p);
+        let at = crate::portal::Stance { pos: p.pos, yaw: p.yaw, pitch: p.pitch };
         let (vel, yaw, pitch) = crate::portal::transition_motion(&t, p.vel, p.yaw, p.pitch);
         if t.dim == self.dim.name {
             (p.pos, p.old_pos, p.vel, p.yaw, p.pitch) = (t.pos, t.pos, vel, yaw, pitch);
+            let seen = crate::portal::told_at(p.id, p.pos, p.vel, [p.yaw, p.pitch], p.on_ground);
             if p.track.observers.any() {
-                let tp = rc_proto_v777::entity::TeleportEntity {
-                    id: p.id,
-                    pos: p.pos,
-                    velocity: p.vel,
-                    yaw: p.yaw,
-                    pitch: p.pitch,
-                    relative: 0,
-                    on_ground: p.on_ground,
-                };
+                let tp = seen.clone();
                 self.to_audience(crate::lan::Audience::of(p.track.observers), || {
                     let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Teleport(tp)));
                 });
             }
+            self.riders_pass_here(p.id, at, &t, seen);
             return;
         }
         let mut copy = p.clone();
@@ -644,13 +654,17 @@ impl Server {
         copy.track = Default::default();
         let ep = self.dims.ents.remove(&p.id).unwrap_or_default();
         let dim = t.dim.clone();
+        let (riders, players) = self.riders_leave(p.id, p.uuid, at, &t);
         self.in_world(&dim, |s| {
-            copy.id = s.proj_new_id();
-            s.dims.ents.insert(copy.id, ep);
+            let id = s.proj_new_id();
+            copy.id = id;
+            s.dims.ents.insert(id, ep);
             copy.rank = crate::walk::next_rank();
             s.proj.list.push(copy);
+            s.riders_arrive(id, &riders, t.pos);
         });
         self.place_transition_ticket(&t);
+        self.dims.following.extend(players);
     }
 
     /// First tick of a projectile: `projectile_shoot` event at its position, emitted by
@@ -690,6 +704,9 @@ impl Server {
         self.proj_crossed_blocks(p, from, straight);
         if p.removed || (p.no_physics && p.kind != PKind::ShulkerBullet) {
             return;
+        }
+        if !p.kind.throwable() && self.rides.carried(p.id) {
+            return; // its vehicle alone is taken
         }
         let (w, h) = p.kind.size();
         // Lowered box of the wind charge: same offset at the start.

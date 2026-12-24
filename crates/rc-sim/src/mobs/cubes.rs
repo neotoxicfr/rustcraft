@@ -271,6 +271,10 @@ impl Mob {
     /// Capped size, HP, speed, damage, armor, experience.
     pub fn set_size(&mut self, size: i32, update_health: bool) {
         let actual = size.clamp(1, 127);
+        if actual != self.cube.size {
+            // Another size turns it as a whole towards where it looks.
+            (self.yaw, self.body_yaw) = (self.head_yaw, self.head_yaw);
+        }
         self.cube.size = actual;
         let health = if self.kind == Kind::SulfurCube { 4 * actual } else { actual * actual };
         self.attrs.max_health.base = f64::from(health);
@@ -826,8 +830,6 @@ impl Server {
             let xd = ((i % 2) as f32 - 0.5) * off;
             let zd = ((i / 2) as f32 - 0.5) * off;
             let mut c = self.new_mob(m.kind, m.pos(), 0.0);
-            c.head_yaw = 0.0;
-            c.body_yaw = 0.0;
             // The common conversion (the "on fire" flag of a burning slime included), the age in
             // the cube's own fields.
             Self::copy_conversion_common(m, &mut c, false);
@@ -985,10 +987,9 @@ impl Server {
             let mob = if root == m.id { Some(m) } else { self.mob_ref(root) };
             return mob
                 .map(|v| (v.pos(), f64::from(v.height())))
-                .or_else(|| self.cart_ref(root).map(|c| (c.pos, c.bbox().max[1] - c.pos[1])));
+                .or_else(|| Some((self.other_pos(root)?, self.other_box(root).map(|b| b.max[1] - b.min[1])?)));
         }
-        let at = crate::nbtio::f64s::<3>(self.deco_nbt(self.deco.seat?)?.get("Pos"))?;
-        Some((at, crate::decoration::cushion::cushion_box(at).max[1] - at[1]))
+        None
     }
 
     /// Push of a full sulfur cube by the player: by its vehicle when it rides one, about half as

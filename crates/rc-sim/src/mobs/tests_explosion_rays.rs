@@ -279,15 +279,18 @@ fn run_scenes(tag: &str, before: impl FnOnce() + Send + 'static) -> Option<Vec<(
 /// measured).
 const FROZEN: &[(&str, &str)] = &[
     ("primed tnt", "3b0354af9d506a88"),
-    ("cells", "2af87e7b2ea293f0"),
-    ("items", "805529d2f9557a75"),
-    ("mobs", "e171a3bd019b21db"),
+    // ECART-M16: a summoned mob faces exactly south, like the game's, and draws nothing for it; with
+    // the former draw put back 2af87e7b2ea293f0, 805529d2f9557a75 and e171a3bd019b21db again, and
+    // 8034538fd1394bb7 for the blocks below (measured).
+    ("cells", "7779fa4e588d8e35"),
+    ("items", "2016e96b2b272cc8"),
+    ("mobs", "e61936f9839672f2"),
     ("decorations", "eb3c7dd8ef42a80d"),
     // Player boxes in single precision; with the former double sizes c57c813a84dd981a again. Then
     // ECART-M12: the player's velocity on the server is simulated at each tick; with the former
     // damping and sending alone put back 7dc2629fbc8f8e6f again (measured).
     ("player", "5f8fd7391320a3c4"),
-    ("blocks", "8034538fd1394bb7"),
+    ("blocks", "611d981c1ebeaa06"),
 ];
 
 /// Median of 3 timings of `n` calls of `f`, in microseconds per call.

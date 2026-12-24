@@ -16,7 +16,7 @@ use crate::other_dimension_send_tests::{new_world, run};
 const FAR: [f64; 3] = [408.5, -60.0, 408.5];
 const FAR_CHUNK: (i32, i32) = (25, 25);
 
-struct Guest {
+pub(crate) struct Guest {
     packets: Receiver<Vec<u8>>,
     _keep: Sender<Vec<u8>>,
 }
@@ -31,7 +31,7 @@ fn chunk_of(pos: [f64; 3]) -> (i32, i32) {
 }
 
 /// Adds a guest in game at `pos`, holding the chunks within two of its own.
-fn add_guest(p: &mut Probe, name: &str, pos: [f64; 3]) -> Guest {
+pub(crate) fn add_guest(p: &mut Probe, name: &str, pos: [f64; 3]) -> Guest {
     let centre = chunk_of(pos);
     p.s.load_now(&around(centre, 3));
     let (packets, keep) = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, name, pos);
@@ -45,7 +45,7 @@ fn add_guest(p: &mut Probe, name: &str, pos: [f64; 3]) -> Guest {
 
 /// A flat world open to the network, the host at its middle holding the chunks within two of its
 /// own.
-fn open(tag: &str) -> (Probe, std::path::PathBuf) {
+pub(crate) fn open(tag: &str) -> (Probe, std::path::PathBuf) {
     let (mut p, dir) = new_world(tag);
     p.s.load_now(&around((0, 0), 3));
     p.s.sent.extend(around((0, 0), 2));
@@ -58,7 +58,7 @@ fn open(tag: &str) -> (Probe, std::path::PathBuf) {
 
 /// Whole server ticks: the host's world and the server-wide parts, then the guests, whose
 /// keep-alive is never due (the number of ticks alone decides what happens).
-fn step(p: &mut Probe, ticks: usize) {
+pub(crate) fn step(p: &mut Probe, ticks: usize) {
     let never = std::time::Instant::now() + std::time::Duration::from_secs(10 * 365 * 24 * 3600);
     for _ in 0..ticks {
         for guest in p.s.lan.iter_mut().flat_map(|l| l.guests.iter_mut()) {
@@ -84,12 +84,12 @@ fn bodies(g: &Guest, id: i32) -> Vec<Vec<u8>> {
 
 /// What a client was told of entities: added at a place, removed.
 #[derive(Debug, Clone, PartialEq)]
-enum Told {
+pub(crate) enum Told {
     Added(i32, [f64; 3]),
     Removed(i32),
 }
 
-fn host_told(p: &Probe) -> Vec<Told> {
+pub(crate) fn host_told(p: &Probe) -> Vec<Told> {
     let mut out = Vec::new();
     for e in p.take_events() {
         match e {
@@ -101,7 +101,7 @@ fn host_told(p: &Probe) -> Vec<Told> {
     out
 }
 
-fn guest_told(p: &Probe, g: &Guest) -> Vec<Told> {
+pub(crate) fn guest_told(p: &Probe, g: &Guest) -> Vec<Told> {
     let ids = *p.s.peer.ids();
     let mut out = Vec::new();
     for packet in g.packets.try_iter() {

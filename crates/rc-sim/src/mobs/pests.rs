@@ -55,8 +55,6 @@ impl Server {
     fn spawn_infestation(&mut self, p: [i32; 3]) {
         let pos = [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
         let mut m = self.new_mob(Kind::Silverfish, pos, 0.0);
-        m.head_yaw = 0.0;
-        m.body_yaw = 0.0;
         self.send_changes(&mut m);
         self.mob_event(&m, 20);
         self.add_mob(m);

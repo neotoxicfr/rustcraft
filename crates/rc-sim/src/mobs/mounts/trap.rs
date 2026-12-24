@@ -40,6 +40,8 @@ pub struct Bolt {
     /// Rank in the entity walk (`walk::next_rank`); spent (removed after the walk).
     pub(crate) rank: u64,
     pub(crate) removed: bool,
+    /// Clients holding it.
+    pub(crate) observers: crate::mobs::track::Observers,
 }
 
 impl Bolt {
@@ -90,6 +92,9 @@ impl Server {
             && !self.bname([p[0], p[1] - 1, p[2]]).ends_with("lightning_rod");
         if trap {
             let mut h = self.new_mob(Kind::SkeletonHorse, p.map(f64::from), 0.0);
+            // Placed without a yaw, like the riders and mounts below: it keeps the small one it was
+            // built with.
+            h.yaw = h.head_yaw;
             h.mount.trap = true;
             Self::add_trap_goal(&mut h);
             h.age = 0;
@@ -205,23 +210,7 @@ impl Server {
         if let Some(n) = n {
             self.load_portal_cooldown(id, n);
         }
-        let add = AddEntity {
-            id,
-            uuid,
-            kind: self.entity_kind_id("minecraft:lightning_bolt"),
-            pos,
-            velocity: [0.0; 3],
-            pitch: rot[1],
-            yaw: rot[0],
-            head_yaw: rot[0],
-            data: 0,
-        };
-        let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
-        let values = kept.announced_data(kept.shared_flags(0));
-        if !values.is_empty() {
-            let _ = self.send(Event::Entity(EntityEvent::Data { id, values }));
-        }
-        self.mobs.mounts.bolts.push(Bolt {
+        let mut b = Bolt {
             id,
             uuid,
             life: 2,
@@ -236,8 +225,34 @@ impl Server {
             hit: Vec::new(),
             rank: crate::walk::next_rank(),
             removed: false,
-        });
+            observers: Default::default(),
+        };
+        self.bolt_show(&mut b);
+        self.mobs.mounts.bolts.push(b);
         id
+    }
+
+    /// The clients that now see lightning bolt `b` are given it, those that no longer do lose it.
+    pub(crate) fn bolt_show(&self, b: &mut Bolt) {
+        let at = (!b.removed).then(|| self.shown_from(b.pos, 16));
+        let add = || AddEntity {
+            id: b.id,
+            uuid: b.uuid,
+            kind: self.entity_kind_id("minecraft:lightning_bolt"),
+            pos: b.pos,
+            velocity: [0.0; 3],
+            pitch: b.rot[1],
+            yaw: b.rot[0],
+            head_yaw: 0.0,
+            data: 0,
+        };
+        b.observers = self.update_shown(b.observers, b.id, at, |s| {
+            let _ = s.send(Event::Entity(EntityEvent::Add(Box::new(add()))));
+            let values = b.kept.announced_data(b.kept.shared_flags(0));
+            if !values.is_empty() {
+                let _ = s.send(Event::Entity(EntityEvent::Data { id: b.id, values }));
+            }
+        });
     }
 
     /// The lightning bolts as their own walk (tests).
@@ -305,7 +320,7 @@ impl Server {
         for b in &gone {
             self.entity_scores_removed(b.uuid);
         }
-        let _ = self.send(Event::Entity(EntityEvent::Remove(gone.iter().map(|b| b.id).collect())));
+        self.tell_gone(&gone.iter().map(|b| (b.id, b.observers)).collect::<Vec<_>>());
     }
 
     /// Fire on the lightning's cell then `extra` neighboring cells drawn (±1), if
@@ -630,6 +645,7 @@ impl Server {
         self.add_mob(sk);
         for _ in 0..3 {
             let mut o = self.new_mob(Kind::SkeletonHorse, h.pos(), 0.0);
+            o.yaw = o.head_yaw;
             let mut g = Group::default();
             self.finalize_spawn(&mut o, Reason::SpawnEgg, &mut g);
             o.set_pos(h.pos());
@@ -655,6 +671,7 @@ impl Server {
     /// `mob_spawn_equipment` (horse's local difficulty, skeleton's random).
     fn trap_skeleton(&mut self, horse: &Mob) -> Mob {
         let mut s = self.new_mob(Kind::Skeleton, horse.pos(), 0.0);
+        s.yaw = s.head_yaw;
         let mut g = Group::default();
         self.finalize_spawn(&mut s, Reason::SpawnEgg, &mut g);
         s.set_pos(horse.pos());
@@ -739,6 +756,7 @@ impl Server {
     /// Natural husk (10% if the space is free): camel husk ridden, parched at the back.
     pub(crate) fn husk_camel_jockey(&mut self, husk: &mut Mob) {
         let mut c = self.new_mob(Kind::CamelHusk, husk.pos(), 0.0);
+        c.yaw = c.head_yaw;
         let mut g = Group::default();
         self.finalize_spawn(&mut c, Reason::Natural, &mut g);
         if self.mob_start_riding(husk, &mut c, true) {

@@ -136,7 +136,7 @@ fn dimension_state_stays_with_its_world() {
     let (mut p, dir) = open("l9-swap");
     let fangs = |id: i32, warmup: i32, sent_spike: bool| {
         let f = crate::mobs::illagers::spells::Fangs::new(id, 0, [2.5, -60.0, 2.5], 0.0, warmup, None);
-        crate::mobs::illagers::spells::Fangs { sent_spike, rank: 0, seen: true, ..f }
+        crate::mobs::illagers::spells::Fangs { sent_spike, rank: 0, ..f }
     };
     p.s.mobs.ill.fangs.push(fangs(9001, 5, false));
     // Already bitten (its bite event went out before the player left).
@@ -167,7 +167,8 @@ fn dimension_state_stays_with_its_world() {
     assert!(p.s.own_hook().is_none());
     // The client cleared its entities at respawn: both fangs are announced again at their next
     // tick, without the bite event of the one that had already bitten (the game sends only the
-    // entity: on the client those fangs stay invisible).
+    // entity: on the client those fangs stay invisible), once their chunk has reached it.
+    p.s.sent.insert((0, 0));
     let _ = p.take_events();
     game_ticks(&mut p, 1);
     let ev = p.take_events();

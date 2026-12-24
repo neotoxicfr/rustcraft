@@ -32,6 +32,8 @@ const TYPE: &str = "minecraft:mannequin";
 pub(crate) struct MannequinBody {
     /// Its registry index.
     index: usize,
+    pub id: i32,
+    width: f64,
     pub pos: [f64; 3],
     pub bbox: Aabb,
     uuid: u128,
@@ -106,6 +108,8 @@ impl Server {
         let e = self.live_nbt(i).filter(|e| health(e) > 0.0)?;
         Some(MannequinBody {
             index: i,
+            id: self.deco.live[i].id,
+            width: self.living_size(e, false).0,
             pos: nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default(),
             bbox: self.deco_box_of(DKind::Mannequin, e),
             uuid: nbtio::uuid(e.get("UUID")).unwrap_or(0),
@@ -123,21 +127,51 @@ impl Server {
             })
     }
 
-    /// Vehicle `c` pushes the mannequins its push box `area` touches, by the general rule between
-    /// two entities: each recoils, the vehicle too when it is empty. A boat leaves alone the one
-    /// whose feet are above its bottom. (The game would take one aboard while a seat is free:
-    /// decorations ride nothing here, the push stands in for it, `docs/gaps-client.md`.)
-    pub(crate) fn vehicle_pushes_mannequins(&mut self, c: &mut Cart, area: &Aabb) {
-        let touched: Vec<_> = self
-            .pushable_mannequins(*area)
-            .filter(|m| !c.kind.is_boat() || m.pos[1] <= c.pos[1])
-            .filter(|m| self.teams_allow_push(Some(c.uuid), Some(m.uuid)))
-            .collect();
-        for m in touched {
-            let Some((xa, za)) = Self::entity_push_amount(c.pos, m.pos) else { continue };
-            self.deco_push_at(m.index, [xa, 0.0, za]);
-            crate::boat::physics::boat_moves_aside(c, m.pos);
+    /// The mannequins vehicle `c` (out of its list) touches in `area` and may push or take, those of
+    /// the same stack aside.
+    pub(crate) fn mannequins_met(&self, c: &Cart, area: &Aabb) -> Vec<MannequinBody> {
+        if self.deco.mannequins == 0 {
+            return Vec::new();
         }
+        let root = self.root_of_entity(c.id);
+        self.pushable_mannequins(*area)
+            .filter(|m| self.teams_allow_push(Some(c.uuid), Some(m.uuid)) && self.root_of_entity(m.id) != root)
+            .collect()
+    }
+
+    /// Vehicle `c` meets the mannequins its push box `area` touches. When it takes who it touches
+    /// (`boards`), one that rides nothing gets on while there is a seat, if it is narrower than the
+    /// boat; just off a vehicle, it is let be. The others are pushed by the general rule between two
+    /// entities: each recoils unless it carries something, the vehicle too when it is empty. A boat does
+    /// not push the one whose feet are above its bottom.
+    pub(crate) fn vehicle_meets_mannequins(&mut self, c: &mut Cart, area: &Aabb, boards: bool) {
+        for m in self.mannequins_met(c, area) {
+            if boards && !self.rides.carried(m.id) && self.has_seat_for_mannequin(c, &m) {
+                self.other_boards_cart(c, m.id);
+            } else {
+                self.vehicle_pushes_mannequin(c, &m);
+            }
+        }
+    }
+
+    fn has_seat_for_mannequin(&self, c: &Cart, m: &MannequinBody) -> bool {
+        match c.kind {
+            crate::minecart::CKind::Boat(t) => {
+                c.passengers.len() + c.foreign.len() < t.max_passengers() && m.width < c.width()
+            }
+            _ => !c.is_vehicle(),
+        }
+    }
+
+    pub(crate) fn vehicle_pushes_mannequin(&mut self, c: &mut Cart, m: &MannequinBody) {
+        if c.kind.is_boat() && m.pos[1] > c.pos[1] {
+            return;
+        }
+        let Some((xa, za)) = Self::entity_push_amount(c.pos, m.pos) else { return };
+        if self.rides.riders(m.id).is_empty() {
+            self.deco_push_at(m.index, [xa, 0.0, za]);
+        }
+        crate::boat::physics::boat_moves_aside(c, m.pos);
     }
 
     /// Damage `amount` of type `ty` dealt to mannequin `id` (author `by`, source position `src`:

@@ -453,6 +453,7 @@ impl Server {
             if m.removed
                 || m.dead
                 || m.mount.vehicle.is_some_and(|v| self.mob_ref(v).is_some() || self.cart_ref(v).is_some())
+                || self.rides.carried(m.id)
                 || self.leaves_with_player(m)
             {
                 continue;
@@ -464,7 +465,8 @@ impl Server {
         self.fangs_into_chunks(by_chunk);
     }
 
-    /// Mob read (and its simulated passengers, recursively); the others stay as NBT.
+    /// Mob read (and the mobs it carries, recursively); its other passengers are made real by the
+    /// next `rides_settle`.
     pub(crate) fn adopt_with_passengers(&mut self, id: i32, e: &Nbt, vehicle: Option<&mut Mob>) -> Option<i32> {
         let kind = Kind::from_name(e.get("id").and_then(Nbt::as_str).unwrap_or(""))?;
         let id = self.end_adopt_id(kind, id); // F15: dragon parts
@@ -507,22 +509,33 @@ impl Server {
         if kind.skeleton_like() {
             brains::reassess_weapon(self, &mut m);
         }
+        let facing = vehicle.as_deref().and_then(mounts::riding::rider_facing);
         if let Some(v) = vehicle {
             end::shulker::asked_to_ride(&mut m);
             m.mount.vehicle = Some(v.id);
+            let first = v.mount.passengers.is_empty();
             v.mount.passengers.push(mob::Passenger::Mob(m.id));
+            recent::happy_ghast::on_passenger_added(self, v, first);
             if kind.non_controlling_rider() {
                 v.mount.passive_riders.push(m.id);
             }
         }
+        let peaceful = self.level.difficulty_id() == 0;
         for p in passengers {
-            if p.get("id").and_then(Nbt::as_str).and_then(Kind::from_name).is_some() {
+            if let Some(kind) = p.get("id").and_then(Nbt::as_str).and_then(Kind::from_name) {
+                if peaceful && kind.info().not_in_peaceful {
+                    continue; // never created, nor what it carries
+                }
                 self.next_entity += 1;
                 let pid = self.next_entity;
                 self.adopt_with_passengers(pid, &p, Some(&mut m));
             } else {
-                m.mount.foreign_passengers.push(p);
+                self.keep_passenger(&mut m, p);
             }
+        }
+        // Once its own passengers are on it: they turned as it was read.
+        if let Some([yaw, pitch]) = facing {
+            (m.yaw, m.pitch) = (yaw, pitch);
         }
         let mid = m.id;
         self.mobs.push(Box::new(m));
@@ -533,17 +546,7 @@ impl Server {
     pub(crate) fn save_with_passengers(&self, m: &Mob) -> Nbt {
         let mut e = self.mob_nbt(m);
         self.enderman_save_carried(m, &mut e);
-        let mut list: Vec<Nbt> = Vec::new();
-        for p in &m.mount.passengers {
-            if let mob::Passenger::Mob(pid) = p
-                && let Some(o) = self.mob_ref(*pid)
-                && !o.removed
-                && !o.dead
-            {
-                list.push(self.save_with_passengers(o));
-            }
-        }
-        list.extend(m.mount.foreign_passengers.iter().cloned());
+        let list = self.passengers_nbt(&m.mount.passengers, &m.mount.foreign_passengers);
         if list.is_empty() {
             crate::nbtio::remove(&mut e, "Passengers");
         } else {

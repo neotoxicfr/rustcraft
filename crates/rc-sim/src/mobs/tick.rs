@@ -144,15 +144,13 @@ impl Server {
         }
         // Frozen too: a function run by the player's own tick may have killed one.
         self.bolts_post();
-        if runs {
-            // Arrows and bolts of mobs, witch potions, golem snowballs, drowned tridents,
-            // fireballs, wind charges, llama spits: common projectile engine.
-            self.fangs_post();
-            self.end_world_post(); // Crystals
-            self.ominous_items_post(); // Ominous item spawners
-            if with_player {
-                self.player_pushes_mobs(); // player push: also stopped when frozen
-            }
+        // Arrows and bolts of mobs, witch potions, golem snowballs, drowned tridents, fireballs, wind
+        // charges, llama spits: common projectile engine. Removals and tracking go on when frozen.
+        self.fangs_post();
+        self.end_world_post(); // Crystals
+        self.ominous_items_post(); // Ominous item spawners
+        if runs && with_player {
+            self.player_pushes_mobs(); // player push: also stopped when frozen
         }
         if with_player {
             self.cubes_player_touch();
@@ -189,6 +187,7 @@ impl Server {
             let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Remove(gone)));
         }
         self.track_mobs();
+        self.track_loose_entities();
     }
 
     /// Tick of a mob taken out of the list; marked "ticking" for the duration of the tick.
@@ -974,8 +973,6 @@ impl Server {
         m.set_pos(at);
         m.old = at;
         m.yaw = 0.0;
-        m.head_yaw = 0.0;
-        m.body_yaw = 0.0;
         m.pitch = 0.0;
         self.add_mob(m);
     }
@@ -1056,12 +1053,9 @@ impl Server {
         let mut z = self.new_mob(Kind::Zombie, [0.0; 3], 0.0);
         let mut g = super::spawn::Group::default();
         self.finalize_spawn(&mut z, super::spawn::Reason::Event, &mut g);
-        let yaw = self.mobs.rng.next_float() * 360.0;
         z.set_pos(at);
         z.old = at;
-        z.yaw = yaw;
-        z.head_yaw = yaw;
-        z.body_yaw = yaw;
+        z.yaw = self.mobs.rng.next_float() * 360.0;
         z.pitch = 0.0;
         self.add_mob(z);
     }

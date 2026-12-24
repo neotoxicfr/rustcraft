@@ -350,6 +350,8 @@ fn evoker_fangs_summon_and_save() {
     drop(p);
     let mut p = reopen(&dir, data);
     assert_eq!(p.s.mobs.ill.fangs.len(), 1, "fangs not read back");
+    let loaded: Vec<(i32, i32)> = p.s.chunks.keys().copied().collect();
+    p.s.sent.extend(loaded); // the client is told of the entities of the chunks it holds
     let _ = (id, p.take_events());
     let (mut bite, mut hurt) = (None, None);
     for tick in 21..=60 {

@@ -363,9 +363,11 @@ fn twenty_tnt(p: &mut Probe, record: &mut SceneRecord) {
 /// (1e0a7de4, Windows); its events are compared with the former paths run here. Then player boxes
 /// in single precision; with the former double sizes ba951c19508429c9 again (measured).
 /// Then ECART-M12: the player's velocity on the server is simulated at each tick; with the former
-/// damping and sending alone put back 305921969fff2620 again (measured). Then the size and the drag
-/// of TNT in single precision; without it 0d0a6243ffd04d9d again (measured).
-const FROZEN_TWENTY_TNT: &str = "279131374566113f";
+/// damping and sending alone put back 305921969fff2620 again (measured).
+/// Then the size and the drag of TNT in single precision; without it 0d0a6243ffd04d9d again
+/// (measured). Then ECART-M16: a summoned mob faces exactly south and draws nothing for it; with the
+/// former draw put back 279131374566113f again (measured).
+const FROZEN_TWENTY_TNT: &str = "a3f17e9813ad70df";
 
 #[test]
 fn twenty_tnt_push_and_hurt_like_the_former_paths() {

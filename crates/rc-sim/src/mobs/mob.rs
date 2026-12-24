@@ -159,18 +159,29 @@ pub enum Ent {
 pub enum Passenger {
     Player(i32),
     Mob(i32),
+    /// Any other entity: armor stand, display, item, TNT, minecart… (`rides`).
+    Other(i32),
 }
 
 impl Passenger {
-    /// Network id (players and mobs share the entity id space).
+    /// Network id (all the entities share one id space).
     pub fn id(self) -> i32 {
         match self {
-            Passenger::Player(id) | Passenger::Mob(id) => id,
+            Passenger::Player(id) | Passenger::Mob(id) | Passenger::Other(id) => id,
         }
     }
 
     pub fn is_player(self) -> bool {
         matches!(self, Passenger::Player(_))
+    }
+
+    /// Height of its own seat point above its feet (`rider`: the mob it names, `None` for a
+    /// player); an entity that is neither sits at its feet.
+    pub(crate) fn attach(self, rider: Option<&Mob>, vehicle_width: f32) -> f64 {
+        match self {
+            Passenger::Other(_) => 0.0,
+            _ => super::mounts::riding::vehicle_attach(rider, vehicle_width),
+        }
     }
 }
 
@@ -1230,10 +1241,11 @@ impl Mob {
     /// there is one more first tick (`mob_refit`).
     pub(crate) fn made_again(&mut self) {
         (self.body_fx.dims, self.scale) = (None, 1.0);
+        (self.head_yaw_o, self.pitch_o) = (0.0, self.pitch);
     }
 
     /// Scale of the dimensions (phantom: 1 + 0.15 × size; F09: puffing up, salmon size).
-    fn dim_scale(&self) -> f32 {
+    pub(crate) fn dim_scale(&self) -> f32 {
         if self.kind == Kind::Phantom {
             1.0 + 0.15 * self.x.size as f32
         } else {
@@ -1243,7 +1255,7 @@ impl Mob {
 
     /// In the sleeping pose: a place in a bed. Its box is the same small one for every species and
     /// size.
-    fn lies_asleep(&self) -> bool {
+    pub(crate) fn lies_asleep(&self) -> bool {
         self.x.lying || self.npc.as_ref().is_some_and(|n| n.sleeping.is_some())
     }
 
@@ -1884,19 +1896,25 @@ impl Mob {
         if let Some(v) = nbtio::motion(e.get("Motion")) {
             self.vel = v;
         }
-        if let Some([y, p]) = nbtio::f32s::<2>(e.get("Rotation")) {
-            // Head and body take the yaw as written, the yaw itself is then reduced to one turn;
-            // the pitch is clamped. A non-finite angle is ignored.
-            if y.is_finite() {
-                self.yaw = y;
-            }
-            self.head_yaw = self.yaw;
-            self.body_yaw = self.yaw;
-            self.yaw %= 360.0;
-            if p.is_finite() {
-                self.pitch = (p % 360.0).clamp(-90.0, 90.0);
-            }
+        // Head and body take the yaw as written, the yaw itself is then reduced to one turn; the
+        // pitch is clamped. A non-finite angle is ignored, none at all is 0.
+        let [y, p] = nbtio::f32s::<2>(e.get("Rotation")).unwrap_or_default();
+        if y.is_finite() {
+            self.yaw = y;
         }
+        // The head of a goat turns first, within the reach of its neck, from the body it has.
+        self.head_yaw = if self.kind == Kind::Goat {
+            let reach = super::goals::max_head_y(self.kind);
+            self.body_yaw + super::mth::degrees_difference(self.body_yaw, self.yaw).clamp(-reach, reach)
+        } else {
+            self.yaw
+        };
+        self.body_yaw = self.yaw;
+        self.yaw %= 360.0;
+        if p.is_finite() {
+            self.pitch = (p % 360.0).clamp(-90.0, 90.0);
+        }
+        self.pitch_o = self.pitch; // the head's earlier yaw is not read with it
         let flag = |k: &str| int(e, k).is_some_and(|v| v != 0);
         self.on_ground = flag("OnGround");
         self.fall_distance = e.get("fall_distance").and_then(f64_of).unwrap_or(0.0);

@@ -311,16 +311,20 @@ impl Server {
                 nbtio::remove(&mut n, "DataVersion");
                 n
             }
-            E::Mob(i) => self.mobs.mob_ref_any(i).map_or(Nbt::Compound(Vec::new()), |m| self.mob_nbt(m)),
+            E::Mob(i) => self.mobs.mob_ref_any(i).map_or(Nbt::Compound(Vec::new()), |m| self.mob_nbt_and_riders(m)),
             // L10-ENT: the compound the save writes (one writer for both).
             E::Item(i) => {
-                self.life.drops.iter().find(|d| d.id == i).map_or(Nbt::Compound(Vec::new()), |d| self.item_ent_nbt(d))
+                let n = self.life.drops.iter().find(|d| d.id == i).map(|d| self.item_ent_nbt(d));
+                self.with_passengers(i, n.unwrap_or(Nbt::Compound(Vec::new())))
             }
-            E::Orb(i) => self.life.orbs.iter().find(|o| o.id == i).map_or(Nbt::Compound(Vec::new()), |o| self.orb_ent_nbt(o)),
-            E::Other(i) => match self.other(i) {
-                Some(n) => n.clone(),
-                None => self.loose_ent(i).map_or(Nbt::Compound(Vec::new()), |l| self.loose_nbt(l)),
-            },
+            E::Orb(i) => {
+                let n = self.life.orbs.iter().find(|o| o.id == i).map(|o| self.orb_ent_nbt(o));
+                self.with_passengers(i, n.unwrap_or(Nbt::Compound(Vec::new())))
+            }
+            E::Other(i) => {
+                let own = self.other(i).cloned().or_else(|| self.loose_ent(i).map(|l| self.loose_nbt(l)));
+                self.with_passengers(i, own.unwrap_or(Nbt::Compound(Vec::new())))
+            }
             // Written from the server's own fields: read with that player installed
             // (`Server::readable_nbt`); here only what its kept data holds.
             E::OtherPlayer(id) => self.other_player(id).map_or(Nbt::Compound(Vec::new()), |c| c.pdata.root.clone()),
@@ -347,6 +351,7 @@ impl Server {
             nbtio::remove(&mut rest, "Team");
             return self.ent_set_nbt(e, &rest);
         }
+        self.rides.disturbed(self.ent_id(e));
         // G5-F06: minecart read back (`load`), identifier and UUID kept.
         if let E::Other(i) = e
             && let Some((k, mut c)) = self.cart_take(i)
@@ -384,7 +389,9 @@ impl Server {
                     if crate::mobs::leash::read(n).is_none() {
                         self.leash_drop(&mut m, true, false);
                     }
-                    self.load_mob(&mut m, n);
+                    let mut own = n.clone();
+                    nbtio::remove(&mut own, "Passengers"); // reading an entity back leaves its riders
+                    self.load_mob(&mut m, &own);
                     self.reread_portal_cooldown(i, n);
                     m.uuid = uuid;
                     if let Some(bed) = m.sleeping_in() {
@@ -411,6 +418,7 @@ impl Server {
             E::Other(i) if self.end_crystal_modified(i, n) || self.loose_modified(i, n) => {}
             E::Other(i) => {
                 let mut new = n.clone();
+                nbtio::remove(&mut new, "Passengers"); // reading an entity back leaves its riders
                 if let Some(o) = self.other(i) {
                     // Identifier and UUID kept (`load` does not change them).
                     for k in ["id", "UUID"] {
@@ -825,6 +833,8 @@ impl Server {
             self.stop_sleep_in_bed(true, true);
             self.set_camera(None);
             self.player_remove_vehicle(); // No longer a passenger
+        } else {
+            self.ent_dismounts(e);
         }
         // They are applied from where it then stands, beside the bed.
         let base = self.e_pos(e);
@@ -865,6 +875,7 @@ impl Server {
         } else {
             self.teleport_ends_trades(e);
             self.ent_move(e, abs, Some([fy, fp]), Some(rel));
+            self.seat_riders_of(self.ent_id(e));
         }
     }
 

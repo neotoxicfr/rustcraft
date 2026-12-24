@@ -292,7 +292,7 @@ impl Server {
     /// `Team` of a compound about to be read (`/summon`, a chunk, a spawner), its passengers
     /// included: the entity joins that team if it exists. The key leaves the compound (the
     /// scoreboard keeps the membership, no entity writes it back), which then carries the UUID
-    /// the scoreboard was given.
+    /// the scoreboard was given. A passenger's type written without namespace gets the game's.
     pub(crate) fn join_teams_of_compound(&mut self, n: &mut Nbt) {
         if n.get("Team").is_some() {
             let uuid = self.entity_uuid(Some(n));
@@ -302,6 +302,9 @@ impl Server {
         }
         if let Some(Nbt::List(passengers)) = nbtio::get_mut(n, "Passengers") {
             for p in passengers {
+                if let Some(short) = p.get("id").and_then(Nbt::as_str).filter(|id| !id.contains(':')) {
+                    nbtio::set(p, "id", Nbt::String(format!("minecraft:{short}")));
+                }
                 self.join_teams_of_compound(p);
             }
         }

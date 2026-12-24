@@ -107,6 +107,7 @@ fn tnt_explodes_rule_off_keeps_blocks() {
 fn chained_tnt_sends_its_short_fuse() {
     let Some((mut p, dir)) = probe("w4b-fuse") else { return };
     p.run(BASE);
+    p.s.sent.insert((6, 6)); // the client holds the chunk of the TNT
     let _ = p.take_events();
     p.s.tnt_was_exploded([110, -58, 110], None);
     let fuse = p.s.bs.entities.list.last().and_then(|e| if let EntKind::Tnt(f) = e.kind { Some(f) } else { None });

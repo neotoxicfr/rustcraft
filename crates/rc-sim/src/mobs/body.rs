@@ -1955,8 +1955,8 @@ impl Server {
                 super::recent::warden::on_push_at(self, m, None, Some(c.pos));
             }
             if c.kind.is_boat() {
-                // The boat's own push rule, except for its own passengers.
-                if !c.passengers.contains(&super::mob::Passenger::Mob(m.id)) {
+                // The boat's own push rule, except within one stack.
+                if self.root_of_entity(c.id) != self.root_of(m.id, m.mount.vehicle) {
                     self.boat_push_mob(&mut c, m);
                 }
             } else if !c.passengers.contains(&super::mob::Passenger::Mob(m.id))
@@ -1983,6 +1983,7 @@ impl Server {
                 super::recent::warden::on_push_at(self, m, None, Some(at));
             }
             if !super::illagers::no_physics(m)
+                && self.root_of_entity(id) != self.root_of(m.id, m.mount.vehicle)
                 && let Some((xa, za)) = self.mannequin_pushed_by(i, m.pos())
                 && m.mount.passengers.is_empty()
                 && self.mob_pushable(m)
@@ -2048,8 +2049,11 @@ impl Server {
             self.mobs.list.put(i, o);
         }
         self.mobs.push_slots = touched;
+        let root = self.root_of(self.player_id, self.player_seat_or_vehicle());
         for i in self.mannequins_pushed_in(&pb, team, None) {
-            if let Some((xa, za)) = self.mannequin_pushed_by(i, ppos) {
+            if self.root_of_entity(self.mannequin_place(i).1) != root
+                && let Some((xa, za)) = self.mannequin_pushed_by(i, ppos)
+            {
                 self.player_pushed_apart(xa, za);
             }
         }

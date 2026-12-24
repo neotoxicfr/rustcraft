@@ -473,13 +473,14 @@ fn make(p: &mut Probe, ty: &str) {
         }
         "evoker_fangs" => {
             let fangs = crate::mobs::illagers::spells::Fangs::new(id, id as u128, pos, 0.0, 4, None);
-            p.s.mobs.ill.fangs.push(crate::mobs::illagers::spells::Fangs { seen: true, ..fangs });
+            p.s.mobs.ill.fangs.push(fangs);
         }
         "ominous_item_spawner" => p.s.ominous_item_add(pos, stone(1)),
         _ => {
             run(p, &format!("summon {ty} 8.5 -50 8.5"));
         }
     }
+    p.s.track_loose_entities(); // the fangs put straight in their list, shown to the clients
     assert_eq!(count(p, &format!("@e[type={ty}]")), 1, "{ty}: not found by its type");
     run(p, &format!("tag @e[type={ty}] add z"));
 }

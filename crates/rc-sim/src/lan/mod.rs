@@ -39,7 +39,7 @@ mod tests_guest_worlds; // guests in their own worlds: portals, respawn, command
 #[cfg(test)]
 mod tests_basic_commands;
 #[cfg(test)]
-mod tests_ecarts_m09; // what each player is told by its own view: blocks, light, tracked entities
+pub(crate) mod tests_ecarts_m09; // what each player is told by its own view: blocks, light, tracked entities
 #[cfg(test)]
 mod tests_guest_play; // a guest's pickups, bobber and mobs tracked around it
 #[cfg(test)]
@@ -88,6 +88,8 @@ mod tests_ecarts_m14; // the arm swing of a player as the others see it
 mod tests_ecarts_m11; // a guest saved asleep
 #[cfg(test)]
 mod tests_ecarts_m05; // a guest on a mount that takes a portal
+#[cfg(test)]
+mod tests_ecarts_m16; // riders and vehicles of every kind with a guest: tracking, portals, pushes
 #[cfg(test)]
 mod tests_ecarts_m10; // rights and modes, arrivals and departures, waypoints of every world
 #[cfg(test)]
@@ -560,6 +562,11 @@ impl Server {
     /// Whether the events sent now go to players chosen by the caller ([`Server::to_audience`]).
     pub(crate) fn audience_chosen(&self) -> bool {
         self.lan.as_ref().is_some_and(|l| l.audience.get().is_some())
+    }
+
+    /// The players chosen by the caller for the events sent now; `None`: every player concerned.
+    pub(crate) fn chosen_audience(&self) -> Option<Audience> {
+        self.lan.as_ref().and_then(|l| l.audience.get())
     }
 
     /// Event to the players who see the current player (paired with it at the last tracking
@@ -1163,10 +1170,7 @@ impl Server {
         for held in self.dims.parked.iter_mut().flat_map(|w| w.observers_by_distance()) {
             held.guest_seat_freed(seat);
         }
-        let carts = self.carts.list.iter_mut().flatten().map(|c| &mut c.track.observers);
-        let projectiles = self.proj.list.iter_mut().map(|p| &mut p.track.observers);
-        let crystals = self.mobs.end.crystals.iter_mut().map(|c| &mut c.observers);
-        for held in carts.chain(projectiles).chain(crystals) {
+        for (_, held) in self.held_by_distance() {
             held.guest_seat_freed(seat);
         }
     }

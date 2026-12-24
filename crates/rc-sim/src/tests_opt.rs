@@ -152,7 +152,10 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// seed of the thread's sequence: the creatures drawn and the worlds entered after it get other ones,
 /// and their moves and random ticks change. The only cause of the change (with the mobs alone living at
 /// once 3398a163…7e60, 713 comes back, measured).
-const EXPECTED_NEW: (&str, usize) = ("a05fc6931b664adf26cc969be957dec43d8e59e5327bca0243c7938c0ae0f5fb", 714);
+/// Then ECART-M16: mobs appear with their head and their body to the south
+/// (92f68cb9…1abf, 714), and the zombie of a chicken sits behind its middle; both taken out
+/// a05fc693…f5fb, 714 comes back (measured).
+const EXPECTED_NEW: (&str, usize) = ("71c2aba7165336027f00f95beefdda9036f121e1c09113c0500ed2e40725eb96", 714);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -361,7 +364,9 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// change (without it ef079458…08ee, 373 comes back, measured).
 /// Then ECART-AM-6: the minecarts a new chunk brings live at once (see `EXPECTED_NEW`), the only cause
 /// of the change (without it 280ce6d7…30f7, 373 comes back, measured).
-const EXPECTED_MECH: (&str, usize) = ("0ff2d11b6ae702bc6f88afad89ae6772a00608e94f103a7d916d4b67d7e0bd25", 376);
+/// Then ECART-M16, the mobs that appear to the south (see `EXPECTED_NEW`), the only cause of the change
+/// (without it 0ff2d11b…bd25, 376 comes back, measured).
+const EXPECTED_MECH: (&str, usize) = ("6fabc348ecd6e70478625da12970bb9fd6800982cf5a55212e868133cc1bdc84", 376);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The

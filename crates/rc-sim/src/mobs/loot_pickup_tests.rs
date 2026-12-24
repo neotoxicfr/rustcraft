@@ -403,6 +403,8 @@ fn summoned_lightning_strikes_and_vanishes() {
 /// Runs a command that summons one lightning bolt: its id, its score holder name, and how many
 /// removals of it the command sent.
 fn summon_bolt(p: &mut Probe, command: &str) -> (i32, String, usize) {
+    // Told to the players holding its chunk.
+    p.s.sent.extend((-2..=9).map(|x| (x, 0)));
     let _ = p.take_events();
     cmd(p, command);
     let told = p.take_events();

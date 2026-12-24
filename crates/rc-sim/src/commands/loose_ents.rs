@@ -15,6 +15,7 @@ use crate::lan::Audience;
 use crate::mobs::illagers::spells::Fangs;
 use crate::mobs::mounts::trap::{Bolt, LIGHTNING_BOLT};
 use crate::mobs::recent::vibration::Src;
+use crate::mobs::track::Observers;
 use crate::mobs::trial::OminousItem;
 use crate::nbtio;
 use crate::projectiles::Proj;
@@ -120,6 +121,19 @@ impl<'a> Loose<'a> {
             Loose::Bolt(b) => &b.kept,
             Loose::Fang(f) => &f.kept,
             Loose::Ominous(o) => &o.kept,
+        }
+    }
+
+    /// Clients holding it.
+    pub(crate) fn observers(self) -> Observers {
+        match self {
+            Loose::Sim(e) => e.observers,
+            Loose::Proj(p) => p.track.observers,
+            Loose::Hook(h) => h.p.track.observers,
+            Loose::Cloud(c) => c.observers,
+            Loose::Bolt(b) => b.observers,
+            Loose::Fang(f) => f.observers,
+            Loose::Ominous(o) => o.observers,
         }
     }
 
@@ -420,15 +434,9 @@ impl Server {
         true
     }
 
-    /// Runs `send` for the clients that hold `l`: some of them for what is tracked player by
-    /// player, all of them for the rest, once announced.
+    /// Runs `send` for the clients that hold `l`.
     fn to_holders(&self, l: Loose<'_>, send: impl FnOnce()) {
-        let own = match l {
-            Loose::Proj(p) => p.track.observers,
-            Loose::Cloud(c) if !c.seen => return,
-            Loose::Fang(f) if !f.seen => return,
-            _ => return send(),
-        };
+        let own = l.observers();
         if own.any() {
             self.to_audience(Audience::of(own), send);
         }

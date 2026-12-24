@@ -29,7 +29,7 @@ impl Server {
             name: &self.name,
             pos: self.pos,
             bbox: self.player_aabb(),
-            root: self.root_of(self.player_id, self.player_vehicle_id()),
+            root: self.root_of(self.player_id, self.player_seat_or_vehicle()),
             asleep: self.life.vit.sleeping.is_some(),
         });
         let others = self.kept_players().map(|(_, c)| c).filter(|c| {
@@ -45,9 +45,11 @@ impl Server {
         }))
     }
 
-    /// The box of what vehicle `root` would bump into in `zone` (every entity one can push, and the
-    /// solid ones, its own passengers left out) into `out`. The vehicle is out of its list.
-    pub(crate) fn vehicle_obstacles(&self, root: i32, zone: &Aabb, out: &mut Vec<Aabb>) {
+    /// The box of what vehicle `id` would bump into in `zone` (every entity one can push, and the
+    /// solid ones, all that rides the same root vehicle left out) into `out`. The vehicle is out of its
+    /// list.
+    pub(crate) fn vehicle_obstacles(&self, id: i32, zone: &Aabb, out: &mut Vec<Aabb>) {
+        let root = self.root_of_entity(id);
         let blocks = |m: &Mob| {
             (blocks_other_entities(m) || self.mob_pushable(m)) && self.root_of(m.id, m.mount.vehicle) != root
         };
@@ -58,10 +60,10 @@ impl Server {
             }
         }
         out.extend(self.pushable_players().filter(|p| p.root != root).map(|p| p.bbox).filter(|b| b.intersects(zone)));
-        // A decoration rides nothing: no mannequin to leave out.
-        out.extend(self.pushable_mannequins(*zone).map(|m| m.bbox));
-        let vehicles = self.carts.list.iter().flatten().filter(|c| !c.removed && c.id != root);
-        out.extend(vehicles.map(|c| c.bbox()).filter(|b| b.intersects(zone)));
+        out.extend(self.pushable_mannequins(*zone).filter(|m| self.root_of_entity(m.id) != root).map(|m| m.bbox));
+        let vehicles = self.carts.list.iter().flatten().filter(|c| !c.removed && c.id != id);
+        let near = vehicles.map(|c| (c.id, c.bbox())).filter(|(_, b)| b.intersects(zone));
+        out.extend(near.filter(|&(o, _)| self.root_of_entity(o) != root).map(|(_, b)| b));
     }
 
     /// The free-room tests and the movements of vehicle `c`, where it stands.

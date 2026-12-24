@@ -110,6 +110,8 @@ pub mod mobs;
 mod common_fields;
 mod zone_loading; // chunks loaded around the players without being sent to them
 mod walk; // L10-ORDER: one entity walk for every family, in list order
+mod rides; // riders and vehicles of every kind of entity
+mod loose_tracking; // who sees the entities that are only shown and hidden (clouds, fangs, primed TNT…)
 pub(crate) mod decoration;
 // Dimensions and portals (S6).
 pub(crate) mod dims;
@@ -428,6 +430,8 @@ mod tests_ecarts_m27; // vehicles: boarding, blocks stepped on, bounces, collisi
 mod tests_ecarts_m19; // `/data`, text data, selector rotations, `/spectate`, `/datapack`, refused reloads
 #[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
+#[cfg(test)]
+mod tests_ecarts_m16; // spawners read all their data, riders and vehicles of every family, spawn yaw
 #[cfg(test)]
 mod tests_ecarts_m20; // commands on items and attributes, credited recipes, components of the stack
 #[cfg(test)]

@@ -1018,7 +1018,7 @@ impl Server {
     pub(crate) fn w_nbt(&self, w: Who<'_>) -> Nbt {
         let mut n = match w {
             Who::E(e) => self.ent_nbt(e),
-            Who::Mob(m) => self.mob_nbt(m),
+            Who::Mob(m) => self.mob_nbt_and_riders(m),
             Who::Proj(p) => self.proj_to_nbt(p),
             Who::Cloud(c) => self.loose_nbt(Loose::Cloud(c)),
         };
@@ -1315,24 +1315,23 @@ impl Server {
             }
             // W8c: direct vehicle; passenger: any one of the passengers.
             "minecraft:vehicle" => {
-                let veh = match w {
-                    Who::E(E::Player) => self.mobs.mounts.riding.vehicle.or(self.pcart.vehicle),
-                    Who::E(E::OtherPlayer(id)) => self.other_player(id).and_then(|c| c.vehicle_id()),
-                    _ => self.w_mob(w).and_then(|m| m.mount.vehicle),
+                let vehicle = match w {
+                    Who::E(e) => self.vehicle_of(e),
+                    Who::Mob(m) => m.mount.vehicle.map(|i| self.command_entity(i)),
+                    Who::Proj(p) => self.rides.vehicle_of(p.id).map(|i| self.command_entity(i)),
+                    Who::Cloud(c) => self.rides.vehicle_of(c.id).map(|i| self.command_entity(i)),
                 };
-                // G5-F06: the vehicle can be a minecart.
-                self.p_entity(v, veh.map(|i| Who::E(self.vehicle_e(i))), origin)
+                self.p_entity(v, vehicle.map(Who::E), origin)
             }
-            "minecraft:passenger" => match (self.w_mob(w), w) {
-                (Some(m), _) => {
-                    m.mount.passengers.iter().any(|&p| self.p_entity(v, Some(Who::E(self.passenger_entity(p))), origin))
-                }
-                // A minecart or a boat.
-                (None, Who::E(e)) => {
-                    self.relation_passengers(e).into_iter().any(|p| self.p_entity(v, Some(Who::E(p)), origin))
-                }
-                (None, _) => false,
-            },
+            "minecraft:passenger" => {
+                let riders = match w {
+                    Who::E(e) => self.riders_of(self.ent_id(e)),
+                    Who::Mob(m) => &m.mount.passengers,
+                    Who::Proj(p) => self.riders_of(p.id),
+                    Who::Cloud(c) => self.riders_of(c.id),
+                };
+                riders.iter().any(|&p| self.p_entity(v, Some(Who::E(self.passenger_entity(p))), origin))
+            }
             "minecraft:targeted_entity" => match self.w_mob(w).and_then(|m| m.target) {
                 Some(Ent::Player) => self.p_entity(v, Some(Who::E(E::Player)), origin),
                 Some(Ent::Mob(i)) => self.p_entity(v, Some(Who::E(E::Mob(i))), origin),
