@@ -645,6 +645,9 @@ impl Server {
             Some(E::Mob(i)) => Some(Ent::Mob(i)),
             _ => None,
         };
+        // Neither a player nor a mob behind it: the thing named in the command, itself its author.
+        let thing = causing.or(direct).filter(|c| matches!(c, E::Item(_) | E::Orb(_) | E::Other(_)));
+        let thing = thing.filter(|_| matches!(e, E::Player | E::Mob(_))).map(|c| self.ent_display(c));
         let take = |s: &mut Self, i: i32| {
             let k = s.mobs.index_of(i)?;
             s.mobs.list.take(k).map(|m| (k, m))
@@ -666,12 +669,14 @@ impl Server {
                 }
                 // A player author (this player itself or another one): named and remembered.
                 let author = causing.and_then(|c| self.player_author(c));
-                self.hurt_player_from_command(|sv| sv.command_hurt_by(ty, amount, author.as_ref(), dir))
+                self.with_thing_named(thing, |s| {
+                    s.hurt_player_from_command(|sv| sv.command_hurt_by(ty, amount, author.as_ref(), dir))
+                })
             }
             E::Mob(i) => {
                 let Some((k, mut m)) = take(self, i) else { return false };
                 self.mobs.rec.direct_source = by.map(|_| direct == causing);
-                let r = self.mob_hurt(&mut m, ty, amount, by, src);
+                let r = self.with_thing_named(thing, |s| s.mob_hurt(&mut m, ty, amount, by, src));
                 self.mobs.rec.direct_source = None;
                 self.mobs.list.put(k, m);
                 r

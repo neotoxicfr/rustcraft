@@ -437,8 +437,8 @@ pub struct Combat {
     taking_damage: bool,
     /// Last climbing block (forgotten on the ground).
     pub climbable: Option<[i32; 3]>,
-    /// Direct entity of a hit without author (projectile without shooter…), set by the caller
-    /// just before `hurt`.
+    /// Displayed name of the direct entity of a hit nobody is behind (projectile without
+    /// shooter, TNT of a circuit…), for the time of that hit (`Server::with_thing_named`).
     pub direct: Option<rc_text::Component>,
 }
 
@@ -872,6 +872,19 @@ impl Server {
         self.life.combat.recheck(age, alive);
     }
 
+    /// Runs `hit`, the damage of the entity displayed as `thing` with nobody behind it: the death
+    /// message names it, and never who else hurt the victim lately.
+    pub(crate) fn with_thing_named<R>(
+        &mut self,
+        thing: Option<rc_text::Component>,
+        hit: impl FnOnce(&mut Server) -> R,
+    ) -> R {
+        let outer = std::mem::replace(&mut self.life.combat.direct, thing);
+        let r = hit(self);
+        self.life.combat.direct = outer;
+        r
+    }
+
     /// Hit received: author taken from the mob responsible for the hit in progress.
     fn record_damage(&mut self, ty: &str, damage: f32, direct: Option<rc_text::Component>) {
         self.combat_recheck();
@@ -1066,13 +1079,8 @@ impl Server {
             }),
             None => None,
         };
-        // Direct entity without an author (arrow of a dispenser…): named by its type.
-        let direct = match (by, crate::loot::direct_of(ty)) {
-            (None, Some(Some(t))) => {
-                Some(rc_text::Component::translate(format!("entity.{}", t.replace(':', ".")), Vec::new()))
-            }
-            _ => None,
-        };
+        // Direct entity without an author (arrow of a dispenser…).
+        let direct = if by.is_none() { self.life.combat.direct.clone() } else { None };
         let here = crate::mobs::mth::block_of(m.pos());
         let fall_location = if self.phys.climbable(self.st(here)) {
             Some(climb_location(self.bname(here)))

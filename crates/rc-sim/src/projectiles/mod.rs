@@ -408,6 +408,11 @@ pub struct Projs {
     /// That entity, or the exploding mob, during its explosion: it spares the members of its team
     /// without friendly fire.
     pub blast_by: Option<u128>,
+    /// Displayed name of the entity about to explode with nobody behind it: taken by the explosion.
+    pub blast_name_next: Option<rc_text::Component>,
+    /// That name during its explosion, for the deaths it causes; `None`: somebody is behind it, or
+    /// no entity explodes (bed, respawn anchor).
+    pub blast_name: Option<rc_text::Component>,
     /// Local network: a hit on another player while it is resolved on that player's side
     /// (`other_players.rs`).
     pub other_player_hit: Option<Box<other_players::OtherPlayerHit>>,
@@ -1450,6 +1455,13 @@ impl Server {
         for c in &mut self.proj.clouds {
             c.seen = false;
         }
+    }
+
+    /// A projectile of `kind` hitting in a test, nobody behind it.
+    #[cfg(test)]
+    pub(crate) fn test_proj(&mut self, kind: PKind) -> Proj {
+        let item = Stack { id: kind.default_item().into(), count: 1, components: None };
+        Proj::new(kind, self.proj_new_id(), self.pos, item)
     }
 
     /// One tick of a projectile according to its kind.

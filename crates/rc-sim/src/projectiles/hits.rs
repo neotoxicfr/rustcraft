@@ -11,6 +11,7 @@ use super::physics::{BlockHit, EntityHit, FACES, Hit, Target};
 use super::{PKind, Pickup, Proj};
 use crate::blocks::{Dir, flag};
 use crate::commands::ents::E;
+use crate::commands::loose_ents::Loose;
 use crate::decoration::DKind;
 use crate::effects::Inst;
 use crate::mobs::mob::Ent;
@@ -146,17 +147,43 @@ impl Server {
         self.player_hurt_by_mob_copy(m, ty, amount, kb)
     }
 
-    /// Damage dealt to the player by an entity of type `thing` nobody is behind (arrow of a
-    /// dispenser...): the death message names that entity.
-    fn player_hurt_by_a_thing(&mut self, thing: Option<&str>, ty: &str, amount: f32, kb: Option<(f64, f64)>) -> bool {
-        self.life.combat.direct = thing.map(crate::commands::ents::type_name);
-        let landed = self.player_hurt_kb(ty, amount, kb);
-        self.life.combat.direct = None;
+    /// Damage of its own projectile, potion or cloud on the player: refused, named and remembered
+    /// like a hit from any player, whose author it is.
+    fn player_hurt_by_itself(&mut self, ty: &str, amount: f32, kb: Option<(f64, f64)>) -> bool {
+        let Some(author) = self.player_author(E::Player) else { return false };
+        let landed = self.player_hurt_by_author(&author, ty, amount, kb);
+        if let Some((original, taken, blocked)) = self.prog.hurt_parts.take() {
+            self.s9_player_hurt_living(Who::E(E::Player), ty, original, taken, blocked);
+        }
         landed
     }
 
-    /// Damage of a projectile on a living entity; `kb` = knockback direction (the game's `xd`, `zd`).
-    pub(crate) fn proj_damage(&mut self, t: Ent, ty: &str, amount: f32, by: Option<Ent>, kb: (f64, f64)) -> bool {
+    /// The name the death of `t` would give to `thing`, which hits it: only without anybody behind
+    /// (`by`), and only for the deaths a message tells (a player's, a pet's).
+    pub(crate) fn thing_named(&self, t: Ent, by: Option<Ent>, thing: Loose<'_>) -> Option<rc_text::Component> {
+        let told = match t {
+            Ent::Player => true,
+            Ent::Mob(id) => self.mob_ref(id).is_some_and(|m| m.owner.is_some()),
+        };
+        (by.is_none() && told).then(|| self.loose_display(thing))
+    }
+
+    /// Damage of the projectile `p` on a living entity; `kb` = knockback direction (the game's `xd`, `zd`).
+    pub(crate) fn proj_damage(
+        &mut self,
+        p: &Proj,
+        t: Ent,
+        ty: &str,
+        amount: f32,
+        by: Option<Ent>,
+        kb: (f64, f64),
+    ) -> bool {
+        // The magic of a wither skull nobody shot is nobody's, not even the skull's.
+        let thing = if ty == "minecraft:magic" { None } else { self.thing_named(t, by, Loose::Proj(p)) };
+        self.with_thing_named(thing, |s| s.proj_damage_now(t, ty, amount, by, kb))
+    }
+
+    fn proj_damage_now(&mut self, t: Ent, ty: &str, amount: f32, by: Option<Ent>, kb: (f64, f64)) -> bool {
         // W8c: direct entity = the projectile (shield: side it comes from, no retaliation).
         if t == Ent::Player && self.prog.dmg_src.pos.is_none() {
             let pos = [self.pos[0] + kb.0, self.pos[1], self.pos[2] + kb.1];
@@ -172,9 +199,9 @@ impl Server {
                     self.player_hurt_by_mob_id(id, ty, amount, Some(kb))
                 }
                 // Another player's projectile: that player is the author.
-                _ => self.player_hurt_by_other_players_projectile(ty, amount, Some(kb)).unwrap_or_else(|| {
-                    let projectile = crate::loot::direct_of(ty).flatten();
-                    self.player_hurt_by_a_thing(projectile, ty, amount, Some(kb))
+                _ => self.player_hurt_by_other_players_projectile(ty, amount, Some(kb)).unwrap_or_else(|| match by {
+                    Some(Ent::Player) => self.player_hurt_by_itself(ty, amount, Some(kb)),
+                    _ => self.player_hurt_kb(ty, amount, Some(kb)),
                 }),
             },
             Ent::Mob(id) => {
@@ -331,7 +358,7 @@ impl Server {
             self.prog.dmg_src =
                 crate::item_use::DmgSrc { pos: Some(p.pos), piercing_arrow: p.pierce > 0, ..Default::default() };
         }
-        if self.proj_damage(t, ty, damage as f32, owner, kb) {
+        if self.proj_damage(p, t, ty, damage as f32, owner, kb) {
             if t == Ent::Player && p.pierce == 0 {
                 self.proj_player.arrow_count += 1;
                 let c = self.proj_player.arrow_count;
@@ -570,9 +597,12 @@ impl Server {
                             self.player_hurt_by_mob_id(o, ty, n as f32, kb)
                         }
                         // Another player's potion or cloud: that player is the author.
-                        _ => self
-                            .player_hurt_by_other_players_projectile(ty, n as f32, kb)
-                            .unwrap_or_else(|| self.player_hurt_kb(ty, n as f32, kb)),
+                        _ => self.player_hurt_by_other_players_projectile(ty, n as f32, kb).unwrap_or_else(|| {
+                            match causing {
+                                Some(Ent::Player) => self.player_hurt_by_itself(ty, n as f32, kb),
+                                _ => self.player_hurt_kb(ty, n as f32, kb),
+                            }
+                        }),
                     };
                 }
                 Ent::Mob(mid) => {
@@ -719,7 +749,7 @@ impl Server {
         let dmg = self.ench_damage(&p.item, p.kind, self.target_kind(t), 8.0);
         p.dealt_damage = true;
         let kb = (-p.vel[0], -p.vel[2]);
-        let hurt = self.proj_damage(t, "minecraft:trident", dmg, owner, kb);
+        let hurt = self.proj_damage(p, t, "minecraft:trident", dmg, owner, kb);
         if hurt {
             // Thorns of the struck player or mob, then the enchantments of the trident (Channeling).
             self.post_attack_by(t, owner, "minecraft:trident", Some(p));
@@ -814,10 +844,10 @@ impl Server {
         match p.kind {
             PKind::Snowball => {
                 let blaze = self.target_kind(t).is_some_and(|k| k.info().name == "minecraft:blaze");
-                self.proj_damage(t, "minecraft:thrown", if blaze { 3.0 } else { 0.0 }, owner, kb);
+                self.proj_damage(p, t, "minecraft:thrown", if blaze { 3.0 } else { 0.0 }, owner, kb);
             }
             PKind::Egg | PKind::EnderPearl => {
-                self.proj_damage(t, "minecraft:thrown", 0.0, owner, kb);
+                self.proj_damage(p, t, "minecraft:thrown", 0.0, owner, kb);
             }
             PKind::Firework => {
                 self.firework_explode(p);
@@ -827,7 +857,7 @@ impl Server {
                 let ty = if owner.is_some() { "minecraft:fireball" } else { "minecraft:unattributed_fireball" };
                 let before = self.ent_fire(t);
                 self.ignite_ent(t, 100);
-                if !self.proj_damage(t, ty, 5.0, owner, kb) {
+                if !self.proj_damage(p, t, ty, 5.0, owner, kb) {
                     self.set_fire_ent(t, before);
                 } else {
                     self.post_attack_by(t, owner, ty, Some(p)); // G5-F02d, G5-F04: player or mob
@@ -842,7 +872,7 @@ impl Server {
                 let ty = if owner.is_some() { "minecraft:fireball" } else { "minecraft:unattributed_fireball" };
                 let reflected = matches!(t, Ent::Mob(id) if self.mob_ref(id).is_some_and(|o| crate::mobs::nether::reflected_fireball(o, true, owner)));
                 self.mobs.fireballs.direct_large = true;
-                self.proj_damage(t, ty, if reflected { 1000.0 } else { 6.0 }, owner, kb);
+                self.proj_damage(p, t, ty, if reflected { 1000.0 } else { 6.0 }, owner, kb);
                 self.mobs.fireballs.direct_large = false;
                 // G5-F02d, G5-F04: even without a hit dealt, like the game; player or mob.
                 self.post_attack_by(t, owner, ty, Some(p));
@@ -850,7 +880,7 @@ impl Server {
             PKind::ShulkerBullet => self.shulker_bullet_hit(p, t, owner), // F15
             // Nothing without its llama.
             PKind::LlamaSpit => {
-                if owner.is_some() && self.proj_damage(t, "minecraft:spit", 1.0, owner, kb) {
+                if owner.is_some() && self.proj_damage(p, t, "minecraft:spit", 1.0, owner, kb) {
                     self.post_attack_by(t, owner, "minecraft:spit", Some(p));
                 }
             }
@@ -1178,6 +1208,7 @@ impl Server {
                 let src = Some(crate::mobs::recent::vibration::Src::Projectile(by));
                 self.game_event_src("minecraft:explode", p.pos, src, None);
                 self.prog.expl_cause_next = Some("minecraft:fireball"); // W8c
+                self.proj.blast_name_next = by.is_none().then(|| self.loose_display(Loose::Proj(p)));
                 self.carts.blast_direct = Some(true); // G5-F06: the ball burns
                 self.deco.blast_wet = p.in_water; // direct source: the fireball
                 self.proj.blast_by_next = Some(p.uuid);
@@ -1319,7 +1350,7 @@ impl Server {
                 if sensitive {
                     let by = self.proj_owner(p);
                     self.proj.direct_potion = Some(true);
-                    self.proj_damage(e, "minecraft:indirect_magic", 1.0, by, (p.pos[0] - pos[0], p.pos[2] - pos[2]));
+                    self.proj_damage(p, e, "minecraft:indirect_magic", 1.0, by, (p.pos[0] - pos[0], p.pos[2] - pos[2]));
                     self.proj.direct_potion = None;
                 }
                 if self.ent_fire(e) > 0 && self.ent_alive(e) {
@@ -1438,9 +1469,10 @@ impl Server {
             if crate::lootfn::instantaneous(&eff.id) {
                 // Direct source: the potion (the enderman is only hurt by water).
                 self.proj.direct_potion = Some(splash.water);
-                self.life.combat.direct = Some(crate::commands::ents::type_name("minecraft:splash_potion"));
-                self.instant_on(e, &eff.id, eff.amp, scale, Some(by), Some(splash.origin));
-                self.life.combat.direct = None;
+                let thing = self.thing_named(e, by, Loose::Proj(splash.potion));
+                self.with_thing_named(thing, |s| {
+                    s.instant_on(e, &eff.id, eff.amp, scale, Some(by), Some(splash.origin));
+                });
                 self.proj.direct_potion = None;
             } else {
                 let mut n = eff.clone();
@@ -1503,7 +1535,7 @@ impl Server {
             if let Some(a) = p.attached {
                 // "Rocket minus carrier" direction: the hand offset when gliding, zero otherwise.
                 let ap = self.ent_pos(a).unwrap_or(p.pos);
-                self.proj_damage(a, "minecraft:fireworks", dmg, owner, (p.pos[0] - ap[0], p.pos[2] - ap[2]));
+                self.proj_damage(p, a, "minecraft:fireworks", dmg, owner, (p.pos[0] - ap[0], p.pos[2] - ap[2]));
             }
             let b = p.bbox();
             let area = rc_physics::Aabb { min: b.min.map(|v| v - 5.0), max: b.max.map(|v| v + 5.0) };
@@ -1514,7 +1546,7 @@ impl Server {
                 let h = self.ent_bbox(e).map_or(1.8, |b| b.max[1] - b.min[1]);
                 if let Some(d) = self.firework_blast_share(p, pos, h, dmg) {
                     let kb = (pos[0] - p.pos[0], pos[2] - p.pos[2]);
-                    self.proj_damage(e, "minecraft:fireworks", d, owner, (-kb.0, -kb.1));
+                    self.proj_damage(p, e, "minecraft:fireworks", d, owner, (-kb.0, -kb.1));
                 }
             }
             // The armor stands and mannequins, living entities too.
@@ -1533,7 +1565,7 @@ impl Server {
                 let author = self.author_of(p.owner);
                 let hit = self.on_other_player(id, author, |sv| {
                     let owner = sv.proj_owner(p);
-                    sv.proj_damage(Ent::Player, "minecraft:fireworks", d, owner, kb);
+                    sv.proj_damage(p, Ent::Player, "minecraft:fireworks", d, owner, kb);
                 });
                 if let Some((_, report)) = hit {
                     self.credit_author(&report);

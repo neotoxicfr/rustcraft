@@ -11,6 +11,7 @@ use rc_proto::nbt::Nbt;
 
 use super::{Dir, Kind, P, above, below, flag, rel};
 use crate::blocks::rules::*;
+use crate::commands::loose_ents::Loose;
 use crate::common_fields::{GLOWING, Kept, OwnTick};
 use crate::drops::Common;
 use crate::mobs::mob::Ent;
@@ -1009,8 +1010,10 @@ impl Server {
             "minecraft:falling_block"
         };
         let damage = ((n as f32 * per).floor()).min(max as f32);
-        // Living mobs and player (neither creative nor spectator) in the block's box.
+        // Living entities (neither creative nor spectator) in the block's box: the mobs, the
+        // mannequins, the players.
         let bb = Self::entity_box(e);
+        let thing = Some(self.loose_display(Loose::Sim(e)));
         let ids: Vec<i32> = self.mobs.list.iter().filter(|m| m.alive()).map(|m| m.id).collect();
         for id in ids {
             let Some(mb) = self.ent_bbox(crate::mobs::mob::Ent::Mob(id)) else { continue };
@@ -1019,16 +1022,20 @@ impl Server {
             }
             let Some(i) = self.mob_index(id) else { continue };
             let Some(mut o) = self.mobs.list.take(i) else { continue };
-            self.mob_hurt(&mut o, ty, damage, None, Some(e.pos));
+            self.with_thing_named(thing.clone(), |s| s.mob_hurt(&mut o, ty, damage, None, Some(e.pos)));
             self.mobs.list.put(i, o);
         }
-        if !matches!(self.game_mode, 1 | 3)
-            && !self.life.vit.dead
-            && self.ent_bbox(crate::mobs::mob::Ent::Player).is_some_and(|pb| pb.intersects(&bb))
-        {
-            self.life.combat.direct = self.falling_name(crate::commands::loose_ents::Loose::Sim(e));
-            self.player_hurt_kb(ty, damage, Some((e.pos[0] - self.pos[0], e.pos[2] - self.pos[2])));
-            self.life.combat.direct = None;
+        for (id, k) in self.deco_touching(&bb, false) {
+            if k == crate::decoration::DKind::Mannequin {
+                self.deco_hurt(id, ty, damage, None, Some(e.pos));
+            }
+        }
+        if !self.life.vit.dead && self.ent_bbox(crate::mobs::mob::Ent::Player).is_some_and(|pb| pb.intersects(&bb)) {
+            self.falling_hurts_player(e.pos, thing.clone(), ty, damage);
+        }
+        // The other players of the local network, each on their side.
+        for (id, ..) in self.other_players_in(&bb) {
+            self.on_other_player(id, None, |s| s.falling_hurts_player(e.pos, thing.clone(), ty, damage));
         }
         if anvil && damage > 0.0 && self.bs.rng.next_float() < 0.05 + n as f32 * 0.05 {
             let next = match block.as_str() {
@@ -1045,6 +1052,14 @@ impl Server {
                     e.kind = EntKind::Falling(v.set(d, PropKey::Facing, &facing));
                 }
             }
+        }
+    }
+
+    /// The installed player struck by the block fallen at `from`, displayed as `thing`.
+    fn falling_hurts_player(&mut self, from: [f64; 3], thing: Option<rc_text::Component>, ty: &str, damage: f32) {
+        if !matches!(self.game_mode, 1 | 3) {
+            let kb = Some((from[0] - self.pos[0], from[2] - self.pos[2]));
+            self.with_thing_named(thing, |s| s.player_hurt_kb(ty, damage, kb));
         }
     }
 
@@ -1168,6 +1183,7 @@ impl Server {
                 self.sim_show_to_commands(e);
                 let owner = self.living_owner(e.owner);
                 self.blast_direct_next(owner, e.id, |s| s.sim_entity_nbt(e)); // L10-COMBAT
+                self.proj.blast_name_next = owner.is_none().then(|| self.loose_display(Loose::Sim(e)));
                 // In water: state at the end of the previous tick, like the game.
                 self.tnt_explode(e.id, c, e.power, owner, wet, e.used_portal);
                 if seat.is_some() {

@@ -500,6 +500,8 @@ impl Server {
             // crystal as the explosion's direct entity.
             self.prog.expl_cause_next = Some("minecraft:end_crystal");
             self.blast_direct_next(by, id, |s| s.mobs.end.crystals[i].save());
+            self.proj.blast_name_next =
+                by.is_none().then(|| self.thing_display("minecraft:end_crystal", uuid, None));
             self.explode_with(None, by, None, pos, 6.0, false, ety, super::super::explode::Blast::Block);
             self.prog.expl_cause_next = None;
         }

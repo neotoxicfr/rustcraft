@@ -157,7 +157,8 @@ fn knockback_starts_beside_the_bed() {
     lie(&mut p);
     p.s.life.vit.cooldown = 0;
     p.s.mobs.player_vel = [0.0; 3];
-    let _ = p.s.proj_damage(crate::mobs::mob::Ent::Player, "minecraft:arrow", 1.0, None, (-1.0, 0.0));
+    let arrow = p.s.test_proj(crate::projectiles::PKind::Arrow);
+    let _ = p.s.proj_damage(&arrow, crate::mobs::mob::Ent::Player, "minecraft:arrow", 1.0, None, (-1.0, 0.0));
     assert_woken(&p, "an arrow");
     let [x, _, z] = p.s.mobs.player_vel;
     assert!(x > 0.1 && z.abs() < 1.0e-9, "not along the flight: {:?}", p.s.mobs.player_vel);
@@ -167,7 +168,8 @@ fn knockback_starts_beside_the_bed() {
     p.s.life.vit.cooldown = 0;
     p.s.mobs.player_vel = [0.0; 3];
     let from_pillow = (between[0] - pillow[0], between[2] - pillow[2]);
-    let _ = p.s.proj_damage(crate::mobs::mob::Ent::Player, "minecraft:fireworks", 1.0, None, from_pillow);
+    let rocket = p.s.test_proj(crate::projectiles::PKind::Firework);
+    let _ = p.s.proj_damage(&rocket, crate::mobs::mob::Ent::Player, "minecraft:fireworks", 1.0, None, from_pillow);
     assert_woken(&p, "a rocket");
     assert!(away(p.s.mobs.player_vel) > 0.1, "a rocket pushed towards the bed: {:?}", p.s.mobs.player_vel);
 }
