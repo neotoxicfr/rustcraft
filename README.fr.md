@@ -66,11 +66,21 @@ de cette liste.
 - **Comparaison avec le jeu officiel** : les mêmes scènes sont jouées dans les deux, et chaque différence est corrigée ou
   expliquée. Premiers résultats : 22 montages de redstone sur 23 identiques ; 66 créatures sur 68 identiques sur une
   scène courte, 43 genres sur 600 ticks.
-- **Vitesse** : la prochaine passe d'optimisation vient après ces comparaisons.
 
 Faits mais **pas encore comparés systématiquement** au jeu officiel : écoulement des fluides,
 mouvement et collisions des entités, chaîne de dégâts, faim, clics génériques des menus, lignes
 d'attributs des infobulles.
+
+### La suite
+
+1. **Finir les comparaisons** avec le jeu officiel et corriger ce qu'elles trouvent.
+2. **Vitesse** : une passe d'optimisation complète, sans changer le comportement.
+3. **Serveur dédié**, après le client.
+4. **Distance de rendu au-delà de 32 chunks et terrain lointain**, en options supplémentaires, désactivées par défaut
+   (le jeu officiel s'arrête à 32).
+5. **macOS**, en dernier.
+
+Pas de dates : une étape est publiée quand elle est prête.
 
 ### Manques connus
 

@@ -65,10 +65,20 @@ numbers below come from that list.
 - **Comparing with the official game**: the same scenes are played in both, and every difference is fixed or explained.
   First results: 22 redstone setups out of 23 identical; 66 mobs out of 68 identical in a short scene, 43 kinds over
   600 ticks.
-- **Performance**: the next optimisation pass comes after these comparisons.
 
 Implemented but **not yet systematically compared** with the official game: fluid flow, entity
 movement and collisions, the damage chain, hunger, generic menu clicks, attribute lines in tooltips.
+
+### What comes next
+
+1. **Finish the comparisons** with the official game and fix what they find.
+2. **Performance**: a full optimisation pass that changes no behaviour.
+3. **Dedicated server**, after the client.
+4. **Render distance beyond 32 chunks and distant terrain**, as extra options, off by default (the official game stops
+   at 32).
+5. **macOS**, last.
+
+No dates: a step is released when it is ready.
 
 ### Known gaps
 
