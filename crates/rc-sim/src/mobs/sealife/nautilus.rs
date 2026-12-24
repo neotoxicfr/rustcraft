@@ -140,8 +140,10 @@ pub fn init(s: &Server, m: &mut Mob) {
 // ---------- NBT ----------
 
 pub fn load(m: &mut Mob, e: &Nbt) {
-    if m.kind == Kind::ZombieNautilus {
-        m.sea.variant_name = e.get("variant").and_then(Nbt::as_str).map(str::to_owned);
+    if m.kind == Kind::ZombieNautilus
+        && let Some(v) = e.get("variant").and_then(Nbt::as_str)
+    {
+        m.sea.variant_name = Some(v.to_owned());
     }
     m.owner = nbtio::uuid(e.get("Owner"));
     m.tame = m.owner.is_some();

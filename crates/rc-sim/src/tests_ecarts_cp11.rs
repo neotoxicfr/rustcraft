@@ -80,6 +80,27 @@ fn an_enlarged_map_is_finished_by_the_click_that_takes_it() {
     }
 }
 
+/// A frog summoned with a variant shows it, and what it kills gives its froglight, a frog without a
+/// variant included. Before: all were shown temperate, and one without a variant gave nothing.
+#[test]
+fn a_summoned_frog_has_its_variant() {
+    let (mut p, _dir) = new_world("cp11-frog");
+    let known = p.s.regs.entries("minecraft:frog_variant").to_vec();
+    let cases = [
+        (",variant:\"minecraft:cold\"", "cold", "verdant"),
+        (",variant:\"minecraft:warm\"", "warm", "pearlescent"),
+        ("", "temperate", "ochre"),
+    ];
+    for (n, (tag, variant, light)) in cases.into_iter().enumerate() {
+        run(&mut p, &format!("summon frog 4.5 -60 2.5 {{Tags:[f{n}],NoAI:1b{tag}}}"));
+        run(&mut p, &format!("summon magma_cube 2.5 -60 2.5 {{Tags:[t{n}],Size:0}}"));
+        let frog = p.s.mobs.list.iter().rfind(|m| m.kind == Kind::Frog).expect("frog");
+        assert_eq!(known[frog.variant as usize].trim_start_matches("minecraft:"), variant);
+        run(&mut p, &format!("damage @e[tag=t{n},limit=1] 1000 mob_attack by @e[tag=f{n},limit=1]"));
+        assert_eq!(fallen(&mut p), [format!("{light}_froglight*1")], "{variant}");
+    }
+}
+
 /// An item and a projectile thrown into the water splash once: the sound, and the event a sculk sensor
 /// hears. One which appears in it does not. Before: silent.
 #[test]

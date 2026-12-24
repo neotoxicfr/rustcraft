@@ -440,6 +440,18 @@ impl Server {
     /// Variant and sound variant re-read, translated into registry indices; an absent or
     /// unknown name keeps the current variant (like the game). Called by `load_mob`.
     fn resolve_variants(&self, m: &mut Mob) {
+        // Two species keep the name itself.
+        let named = match m.kind {
+            Kind::Frog => Some(("minecraft:frog_variant", &mut m.bm.frog_variant)),
+            Kind::ZombieNautilus => Some(("minecraft:zombie_nautilus_variant", &mut m.sea.variant_name)),
+            _ => None,
+        };
+        if let Some((reg, name)) = named {
+            match name.as_deref().and_then(|n| self.variant_index(reg, n)) {
+                Some(i) => m.variant = i,
+                None => *name = self.regs.entries(reg).get(m.variant as usize).cloned(),
+            }
+        }
         let Some((reg, _, sound_reg)) = variant_regs(m.kind) else { return };
         let [v, s] = std::mem::take(&mut m.x.variant_names);
         if let Some(i) = v.and_then(|n| self.variant_index(reg, &n)) {

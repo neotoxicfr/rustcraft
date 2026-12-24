@@ -173,6 +173,11 @@ pub fn variant_name(m: &Mob) -> Option<String> {
     m.bm.frog_variant.clone()
 }
 
+/// What the loot of its victim reads of it.
+pub fn loot_components(m: &Mob) -> Vec<(String, String)> {
+    variant_name(m).map(|v| vec![("minecraft:frog/variant".to_owned(), v)]).unwrap_or_default()
+}
+
 /// Finalization: biome variant, memories (jump 100..140, world random).
 pub fn finalize(s: &mut Server, m: &mut Mob) {
     if let Some(v) = s.select_variant("frog", m.block_pos()) {
@@ -304,8 +309,7 @@ pub(crate) fn eat_entity(s: &mut Server, m: &mut Mob) {
         return;
     }
     // Variant component of the killer, read by the loot table (`damage_source_properties`).
-    let comps = variant_name(m).map(|v| vec![("minecraft:frog/variant".to_owned(), v)]).unwrap_or_default();
-    s.mobs.brainy.killer = Some((m.id, comps));
+    s.mobs.brainy.killer = Some((m.id, loot_components(m)));
     super::melee_hit(s, m, Ent::Mob(id));
     s.mobs.brainy.killer = None;
     // "Killed" removal: the removal effects (burst, cobwebs, slimes) happen as at the end of the

@@ -454,7 +454,9 @@ pub fn load(m: &mut Mob, e: &Nbt) {
         }
         Kind::Frog => {
             m.age = 0;
-            m.bm.frog_variant = e.get("variant").and_then(Nbt::as_str).map(str::to_owned);
+            if let Some(v) = e.get("variant").and_then(Nbt::as_str) {
+                m.bm.frog_variant = Some(v.to_owned());
+            }
         }
         Kind::Tadpole => {
             m.bm.tadpole_age = int(e, "Age").unwrap_or(0) as i32;
@@ -1288,8 +1290,11 @@ impl Server {
                     .mob_ref(id)
                     .map(|o| o.kind)
                     .or_else(|| self.mobs.killer.as_ref().filter(|k| k.id == id).map(|k| k.kind))?;
-                let comps =
-                    self.mobs.brainy.killer.as_ref().filter(|k| k.0 == id).map(|k| k.1.clone()).unwrap_or_default();
+                let comps = match self.mobs.brainy.killer.as_ref().filter(|k| k.0 == id) {
+                    Some(k) => k.1.clone(),
+                    // Not taken out of the list (`/damage`).
+                    None => self.mob_ref(id).map(frog::loot_components).unwrap_or_default(),
+                };
                 Some((kind.info().name.to_owned(), comps))
             }
         }
