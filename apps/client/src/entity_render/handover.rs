@@ -284,7 +284,11 @@ impl Handover {
         } else {
             return false;
         }
-        let image = if inst.rect == PLACED_BY_FACE { None } else { self.find(known.atlas, middle(inst.rect), reader) };
+        // What hides the water has no image, and its program reads none: any will do.
+        let hides_water = material == Material::WaterMask;
+        let rect = if hides_water { known.atlas.placed("misc/shadow") } else { Some(inst.rect) };
+        let rect = rect.filter(|rect| *rect != PLACED_BY_FACE);
+        let image = rect.and_then(|rect| self.find(known.atlas, middle(rect), reader));
         // What blends is drawn by its order in the game, the bodies then what they wear or what shines on them; the
         // inside of a sulfur cube comes before the bodies. What does not blend follows what lies at the same place.
         let last = self.taken[part].last();

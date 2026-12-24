@@ -116,7 +116,9 @@ fn place(
     let right = k >= 2u;
     let x = select(rect.x, rect.y, right) + select(0.0, skew, bottom);
     let y = select(rect.z, rect.w, bottom);
-    let pos = anchor + axes.right.xyz * (0.025 * x) - axes.up.xyz * (0.025 * y);
+    // What is behind the text is a hundredth of a pixel further: improved transparency tells the two apart.
+    let behind = select(0.0, 0.00025, mode == 0u);
+    let pos = anchor + axes.right.xyz * (0.025 * x) - axes.up.xyz * (0.025 * y) - cross(axes.right.xyz, axes.up.xyz) * behind;
     var o: Out;
     o.pos = cam.view_proj * vec4<f32>(pos, 1.0);
     o.uv = vec2<f32>(select(uvr.x, uvr.z, right), select(uvr.y, uvr.w, bottom));

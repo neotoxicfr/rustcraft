@@ -26,8 +26,10 @@ use crate::pack_shaders::copies::FullScreen;
 use crate::pack_shaders::draws::{Draws, Layer, Phase};
 use crate::pack_shaders::entities::View;
 use crate::pack_shaders::gui::PackImages;
+use crate::pack_shaders::oit::StageImages;
 use crate::pack_shaders::pipelines::{self, Family, PackShaders};
 use crate::pack_shaders::post_chain::{DepthsRead, Drawn, GameImages, Moments};
+use crate::pack_shaders::terrain::Expander;
 use crate::pack_shaders::uniforms::{Block, FrameValues, time_for_effects};
 use crate::pack_shaders::{PackShaderSources, atlas, fx};
 use crate::perf_log::ListStage;
@@ -134,8 +136,8 @@ impl Renderer {
         self.tags.oit = oit_on;
         self.text_displays.oit = oit_on;
         self.gui.upload(&self.device, &self.queue, &mut self.up);
-        let by_packs = |family| self.pack_shaders.as_ref().is_some_and(|p| p.will_draw(family, oit_on));
-        let (entities_by_packs, items_by_packs) = (by_packs(Family::Entities), by_packs(Family::Items));
+        let [entities_by_packs, items_by_packs] =
+            [Family::Entities, Family::Items].map(|family| self.drawn_by_packs(family));
         if let Some(e) = &mut self.entities {
             e.hand_over(entities_by_packs, items_by_packs);
             e.upload(&self.device, &self.queue, &mut self.up);
@@ -179,13 +181,42 @@ impl Renderer {
                 r, g, b, a, fog.env_start, fog.env_end, fog.render_start, fog.render_end, sky_end, cloud_end,
             ]),
         };
+        // Screen effects of the frame, outlines of the glowing entities and menu blur: what the packs have to say about
+        // them, and the depths their programs read.
+        let mut effects = std::mem::take(&mut self.post_effects);
+        let glow = self.shows_glow();
+        let blur_radius = self.gui.blur_radius();
+        let moments = Moments { outline: glow, menu: blur_radius.is_some(), transparency: oit_on.then_some(proj) };
+        let depths_read = match self.pack_effects.as_mut().filter(|_| self.can_capture) {
+            Some(packs) => {
+                let (device, queue, format) = (&self.device, &self.queue, self.config.format);
+                packs.prepare(device, queue, &mut self.up, format, &values, &mut effects, moments)
+            }
+            None => DepthsRead::default(),
+        };
+        // Improved transparency: targets and pipelines prepared as needed, targets freed otherwise;
+        // first the depth targets, with the usage the option and the effects of the packs need.
+        self.keep_depth_usage(oit_on || depths_read.world, depths_read.hand);
+        if oit_on {
+            self.prepare_oit(proj);
+        } else if let Some(o) = &mut self.oit {
+            o.release();
+        }
         if let Some(packs) = &mut self.pack_shaders {
-            packs.begin(&values, oit_on);
+            let stages = self.oit.as_ref().filter(|_| oit_on);
+            packs.begin(
+                &values,
+                stages.map(|oit| StageImages {
+                    bounds: oit.culled().clone(),
+                    coefficients: oit.coefficients().clone(),
+                }),
+            );
             // The families drawn this way are recorded here, those of the world first: they are one batch.
             packs.draws.set(Block::Projection(proj));
             packs.record_sky(sky_view, env);
             packs.record_light();
             let seen = fx::View { rotation: sky_view, eye: local, fog: &env.fog };
+            packs.record_terrain(&seen, &self.lightmap);
             packs.record_clouds((&self.device, &self.queue), &seen, &self.sky);
             packs.record_border(&seen, &self.weather.wall);
             packs.record_cracks(&seen, &self.cracks);
@@ -267,27 +298,6 @@ impl Renderer {
             self.meshing_view_rev += 1;
         }
         self.meshing_view = Some(meshing_view);
-        // Screen effects of the frame, outlines of the glowing entities and menu blur: what the packs have to say about
-        // them, and the depths their programs read.
-        let mut effects = std::mem::take(&mut self.post_effects);
-        let glow = self.shows_glow();
-        let blur_radius = self.gui.blur_radius();
-        let moments = Moments { outline: glow, menu: blur_radius.is_some(), transparency: oit_on };
-        let depths_read = match self.pack_effects.as_mut().filter(|_| self.can_capture) {
-            Some(packs) => {
-                let (device, queue, format) = (&self.device, &self.queue, self.config.format);
-                packs.prepare(device, queue, &mut self.up, format, &values, &mut effects, moments)
-            }
-            None => DepthsRead::default(),
-        };
-        // Improved transparency: targets and pipelines prepared as needed, targets freed otherwise;
-        // first the depth targets, with the usage the option and the effects of the packs need.
-        self.keep_depth_usage(oit_on || depths_read.world, depths_read.hand);
-        if oit_on {
-            self.prepare_oit(proj);
-        } else if let Some(o) = &mut self.oit {
-            o.release();
-        }
         // Work targets of the menu blur and of the image effects: freed once idle for a few seconds.
         self.blur.release_idle_targets(frame_now);
         self.post_fx.release_idle_targets(frame_now);
@@ -476,6 +486,11 @@ impl Renderer {
                 (self.drawn_cache, self.draw_key) = (d, Some(draw_key));
             }
             drawn = self.drawn_cache;
+            if let Some(terrain) = self.pack_shaders.as_mut().and_then(|packs| packs.terrain.as_mut()) {
+                let (ring, seconds) = (&self.fade_ring, self.fade_secs);
+                let gone_by = |column| ring.visibility(column, seconds).unwrap_or(0.0);
+                terrain.send_sections((&self.queue, &mut self.up), lists_changed, ring.fades(), gone_by);
+            }
             self.count_terrain_draws();
             // Sky after the opaque terrain: drawn by the loop with the features, at the head of the
             // translucent layer, or here when the loop did not reach that layer.
@@ -706,6 +721,7 @@ impl Renderer {
         shaders: Option<&PackShaderSources>,
         images: Option<PackImages>,
         assets: &rc_assets::Assets,
+        tables: &Arc<rc_mesh::blocks::Tables>,
     ) -> BTreeSet<String> {
         let made = shaders.map(|s| PackShaders::new(&self.device, s, self.config.format, pipelines::DRAWN));
         let (mut packs, mut left_out) = made.unwrap_or_default();
@@ -714,8 +730,10 @@ impl Renderer {
             let card = (&self.device, &self.queue);
             left_out.extend(packs.load_atlases(card, &shaders.replaced, atlases, settings));
             packs.load_images(card, assets);
+            packs.load_terrain(&self.device, tables);
         }
         self.pack_shaders = packs.filter(|packs| !packs.families.is_empty());
+        self.packs_draw_stages = self.pack_shaders.as_ref().is_some_and(PackShaders::draw_stages);
         let drawn = |family| self.pack_shaders.as_ref().is_some_and(|packs| packs.families.contains_key(&family));
         let given = [Family::Interface, Family::InterfaceText, Family::Portals, Family::WorldText].map(drawn);
         let atlases = self.pack_shaders.as_ref().and_then(|packs| packs.atlases.as_ref());
@@ -734,18 +752,30 @@ impl Renderer {
         }
     }
 
-    /// Makes these atlases again if the player changed what they are made with.
-    pub fn follow_atlas_options(&mut self, assets: &rc_assets::Assets, options: &Options) {
+    /// Makes these atlases again if the player changed what they are made with. `true`: the terrain was written out for
+    /// the ones before, it has to be meshed again.
+    pub fn follow_atlas_options(&mut self, assets: &rc_assets::Assets, options: &Options) -> bool {
         if self.pack_shaders.is_none() {
-            return;
+            return false;
         }
         let settings = self.atlas_settings(options);
-        let Some(atlases) = self.pack_shaders.as_mut().and_then(|packs| packs.atlases.as_mut()) else { return };
+        let Some(PackShaders { atlases: Some(atlases), terrain, .. }) = &mut self.pack_shaders else { return false };
         match atlases.follow((&self.device, &self.queue), assets, settings) {
-            Ok(true) => self.gui.follow_atlases(atlases),
-            Ok(false) => {}
-            Err(why) => eprintln!("atlases for the shaders of packs: left as they are: {why}"),
+            Ok(true) => {
+                self.gui.follow_atlases(atlases);
+                terrain.as_mut().is_some_and(|terrain| terrain.follow(atlases))
+            }
+            Ok(false) => false,
+            Err(why) => {
+                eprintln!("atlases for the shaders of packs: left as they are: {why}");
+                false
+            }
         }
+    }
+
+    /// What writes the meshes out for the shaders of the packs, if they draw the terrain.
+    pub fn expander(&self) -> Option<Arc<Expander>> {
+        Some(self.pack_shaders.as_ref()?.terrain.as_ref()?.expander.clone())
     }
 
     /// Light levels of a tick, 16 × 16 RGBA8 (row = sky level), and what they were computed from.
@@ -768,17 +798,15 @@ impl Renderer {
         self.improved_transparency && self.oit_ok
     }
 
-    /// Programs of the packs that our own stand in for as long as improved transparency is on.
-    pub fn left_out_by_transparency(&self) -> Option<&BTreeSet<String>> {
-        self.pack_shaders.as_ref().filter(|_| self.improves_transparency()).map(|packs| &packs.of_staged)
-    }
-
     /// Draws this part of `family` with the shaders of the packs; `false`, and nothing done, if our own draw it. Leaves
-    /// the camera of the world in group 0.
+    /// the camera of the world in group 0. [`Layer::Blended`] comes with [`Layer::Solid`].
     pub(super) fn pack_draws(&self, family: Family, layer: Layer, pass: &mut wgpu::RenderPass<'_>) -> bool {
         let drawn = self.drawn_by_packs(family);
         if let Some(packs) = self.pack_shaders.as_ref().filter(|_| drawn) {
             packs.draws.replay(family, layer, pass);
+            if layer == Layer::Solid {
+                packs.draws.replay(family, Layer::Blended, pass);
+            }
             pass.set_bind_group(0, &self.bind, &[]);
         }
         drawn
@@ -800,9 +828,7 @@ impl Renderer {
     /// Starts the texts of the world of a frame, before anything lays one out: the shaders of the packs or our own draw
     /// them all.
     pub fn begin_world_texts(&mut self) {
-        let improved = self.improves_transparency();
-        let of_packs = self.pack_shaders.as_ref().is_some_and(|packs| packs.will_draw(Family::WorldText, improved));
-        self.gui.begin_world_texts(of_packs);
+        self.gui.begin_world_texts(self.drawn_by_packs(Family::WorldText));
     }
 
     fn pack_draws_lists(&self) -> Option<&Draws> {
@@ -1050,6 +1076,19 @@ impl Renderer {
         };
         let vis_ms = &mut self.vis_ms;
         let ordered = || *vis_ms = t_vis.elapsed().as_secs_f64() * 1e3;
+        if let Some(terrain) = self.pack_shaders.as_mut().and_then(|packs| packs.terrain.as_mut()) {
+            terrain.begin_lists();
+            let mut faces = 0;
+            let paths = lists::ListPaths::from_switches();
+            let columns = lists::each_section_in_field(&input, &mut self.lists, paths, ordered, |column, key, section| {
+                let Some(place) = column.in_pack else { return };
+                let starts = column.fluid_starts.each_ref().map(Vec::as_slice);
+                faces += u64::from(terrain.list(key, place, starts, section, min_y));
+            });
+            terrain.end_lists((&self.queue, &mut self.up));
+            crate::perf_log::list_stage(ListStage::Lists, t_lists.elapsed());
+            return (columns, faces);
+        }
         // On this thread: only the slices of the parallel path go to the list pool, this thread
         // taking slices too.
         let drawn = lists::build(&input, &mut self.lists, lists::ListPaths::from_switches(), ordered);

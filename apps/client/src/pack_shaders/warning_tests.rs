@@ -51,16 +51,18 @@ fn each_family_has_its_case() {
     assert_eq!(of(&free, &["minecraft:invert", "mine:good"], None, EVERYTHING), None);
     // Not all of it is drawn.
     assert_eq!(of(&[terrain, text], &[], None, &["terrain"]), Some(Case::PartlyIgnored));
-    for (programs, chains) in [
-        (&[terrain][..], &[][..]),
-        (&free[2..3], &[]),
-        // Drawn with in part: the composition of improved transparency is ours.
-        (&["minecraft:core/screenquad", "minecraft:core/blit_screen"], &[]),
+    for (program, case) in [
+        (terrain, Some(Case::Terrain)),
+        // The composition of improved transparency is drawn with it too.
+        (free[2], None),
+        ("minecraft:core/oit_composite", Some(Case::Slower)),
+        // Drawn with in part.
+        ("minecraft:core/position_color", Some(Case::PartlyIgnored)),
     ] {
-        assert_eq!(of(programs, chains, None, DRAWN), Some(Case::PartlyIgnored), "{programs:?} {chains:?}");
+        assert_eq!(of(&[program], &[], None, DRAWN), case, "{program}");
         // The compiler is there, so the player is not told to look for it.
         for (why, case) in [(Unjudged::NoCompiler, Case::NoCompiler), (Unjudged::NoPipelines, Case::PartlyIgnored)] {
-            assert_eq!(of(programs, chains, Some(why), EVERYTHING), Some(case), "{programs:?} {chains:?}");
+            assert_eq!(of(&[program], &[], Some(why), EVERYTHING), Some(case), "{program}");
         }
     }
     // The text is drawn, slower than ours.
@@ -76,13 +78,13 @@ fn each_family_has_its_case() {
     let copies = ["blit_depth", "blit_screen", "integrate_depth"].map(|name| format!("minecraft:core/{name}"));
     let copies = copies.each_ref().map(String::as_str);
     assert_eq!(of(&copies, &["minecraft:blur", "minecraft:entity_outline"], None, DRAWN), None);
-    // The entities are too, slower than ours; not with the terrain, which still waits.
+    // The entities are too, slower than ours; the terrain takes memory besides.
     let entities = ["entity", "glint", "rendertype_entity_shadow", "rendertype_outline", "rendertype_water_mask"];
     for name in entities.map(|name| format!("minecraft:core/{name}")) {
         assert_ne!(of(&[&name], &[], None, DRAWN), Some(Case::PartlyIgnored), "{name}");
     }
     assert_eq!(of(&["minecraft:core/entity"], &[], None, DRAWN), Some(Case::Slower));
-    assert_eq!(of(&["minecraft:core/entity", terrain], &[], None, DRAWN), Some(Case::PartlyIgnored));
+    assert_eq!(of(&["minecraft:core/entity", terrain], &[], None, DRAWN), Some(Case::Terrain));
     // Unless this engine cannot draw with one.
     let mut s = shaders(vec![pack("p", &copies, &[])], None);
     s.left_out.insert(copies[1].to_owned());
@@ -209,9 +211,9 @@ fn a_pack_whose_case_changes_is_spoken_of_again() {
         to_tell(&s, &told, drawn).map(|(case, _)| case)
     };
     assert_eq!(say(Some(Unjudged::NoPipelines), &["terrain"]), Some(Case::PartlyIgnored));
-    assert_eq!(say(None, DRAWN), None);
+    assert_eq!(say(None, &[]), None);
     for once in [Some(Case::Terrain), None] {
-        assert_eq!(say(None, &["terrain"]), once);
+        assert_eq!(say(None, DRAWN), once);
     }
 }
 

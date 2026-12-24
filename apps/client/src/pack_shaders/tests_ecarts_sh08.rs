@@ -1,6 +1,7 @@
 //! Depth that the effects of the packs read, outlines of the glowing entities and blur of the menus drawn from their
 //! files, and full-screen copies drawn with their programs, on a real card.
 
+use glam::Mat4;
 use rc_data::Install;
 use wgpu::util::{DeviceExt, TextureBlitter};
 
@@ -631,7 +632,7 @@ fn the_hour_is_nought_out_of_a_world() {
 #[test]
 fn the_copies_of_improved_transparency_are_drawn_by_the_pack() {
     let (Some(install), Some(mut rig)) = (installed(), Rig::new()) else { return };
-    let transparency = Moments { transparency: true, ..Default::default() };
+    let transparency = Moments { transparency: Some(Mat4::IDENTITY), ..Default::default() };
     let depths = rig.depth(&[([3, 5, 20, 11], 0.75), ([40, 30, 9, 18], 0.125)]);
     let expected = rig.depths(&depths);
     let mut witness = effects_of(over(&install, &witness_pack(&install, "sh08-copies")));

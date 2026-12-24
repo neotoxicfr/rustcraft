@@ -99,7 +99,7 @@ fn pipeline(blend: Blend, image: bool) -> &'static str {
 const WHITE: [f32; 4] = [1.0; 4];
 /// How the game reads the images that it has drawn itself.
 const REPEATED: Sampling =
-    Sampling { repeat: true, smooth_when_small: false, smooth_when_large: false, mipmaps: false };
+    Sampling { repeat: true, smooth_when_small: false, smooth_when_large: false, mipmaps: false, anisotropy: 0 };
 /// Corners of a whole image, in the order of the game.
 const WHOLE: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
 

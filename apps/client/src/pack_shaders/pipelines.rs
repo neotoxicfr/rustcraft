@@ -3,7 +3,7 @@
 //! none of the families in [`DRAWN`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use rayon::prelude::*;
@@ -17,8 +17,10 @@ use super::atlas::{self, Atlases};
 use super::draws::{Draws, Layer, Texture, Vertices};
 use super::fx::Made;
 use super::images::Images;
+use super::oit::{self, StageImages};
 use super::post_chain::{Compiler, guarded};
 use super::sky::LightImage;
+use super::terrain::Terrain;
 use super::uniforms::FrameValues;
 use super::vertices::{Layout, Order};
 
@@ -88,6 +90,7 @@ pub(crate) const DRAWN: &[Family] = &[
     Family::WorldText,
     Family::Items,
     Family::Panorama,
+    Family::Terrain,
 ];
 
 /// Family of a pipeline of the game; `None`: whole-screen passes, which belong to no family.
@@ -123,15 +126,12 @@ pub(super) fn family(pipeline: &Pipeline) -> Option<Family> {
             Family::Entities
         }
         ("item" | "block", _) => Family::Items,
-        ("terrain", _) | (_, "oit_composite" | "oit_depth_bounds_cull") => Family::Terrain,
+        // Over the whole frame: `copies.rs`.
+        (_, "oit_composite" | "oit_depth_bounds_cull") => return None,
+        ("terrain", _) => Family::Terrain,
         (_, "lightmap") => Family::Light,
         _ => return None,
     })
-}
-
-/// Draws a stage of improved transparency, which gathers what is translucent before it is laid over the frame.
-pub(super) fn is_stage(pipeline: &Pipeline) -> bool {
-    pipeline.defines.iter().any(|(name, _)| name == "OIT")
 }
 
 /// Last part of its name: `minecraft:pipeline/gui` is `gui`.
@@ -141,21 +141,18 @@ fn short(pipeline: &Pipeline) -> &str {
 
 /// Images that a pipeline reads and that the frame has drawn: like its own, their first row is the one at the top.
 /// `None`: everything is laid out like in the game, first row at the bottom.
-fn drawn_images(pipeline: &Pipeline) -> Option<&'static [&'static str]> {
+pub(super) fn drawn_images(pipeline: &Pipeline) -> Option<&'static [&'static str]> {
     const TRANSPARENCY: &[&str] = &["Coeff0", "Coeff1", "Coeff2", "Coeff3", "DepthBoundsSampler", "InSampler"];
     match pipeline.fragment.as_str() {
         // Icons of the items and models of the screens.
         _ if short(pipeline) == "gui_textured_premultiplied_alpha" => Some(&["Sampler0"]),
         "minecraft:core/lightmap" => None,
-        // The light it gathered, under the name that the others give to a texture of the packs.
-        "minecraft:core/oit_composite" => Some(&["Coeff0", "Coeff1", "Coeff2", "Coeff3", "Sampler0"]),
         _ => Some(TRANSPARENCY),
     }
 }
 
 /// The families that the packs replace, on the card, and what the frame draws with them.
 pub(crate) struct PackShaders {
-    /// All those made. What a frame draws: [`PackShaders::family`].
     pub families: BTreeMap<Family, FamilyPipelines>,
     pub draws: Draws,
     /// Atlases that these families read, if one does.
@@ -165,13 +162,9 @@ pub(crate) struct PackShaders {
     /// With the family of the light only.
     pub(super) light: Option<LightImage>,
     pub(super) made: Made,
-    /// Those that improved transparency draws in stages. The frame does not do it their way: they are wholly ours while
-    /// the option is on.
-    staged: BTreeSet<Family>,
-    /// Programs of the packs for them.
-    pub of_staged: BTreeSet<String>,
+    /// With the family of the terrain only: see [`PackShaders::load_terrain`].
+    pub terrain: Option<Terrain>,
     /// Of the frame.
-    improved_transparency: bool,
     values: FrameValues,
     /// Colours of the light levels, and their view.
     light_seen: Option<(wgpu::Texture, wgpu::TextureView)>,
@@ -212,18 +205,14 @@ impl PackShaders {
             pipelines.par_iter().zip(modules).map(one).collect()
         };
         let (mut families, mut fallen) = (BTreeMap::new(), BTreeSet::new());
-        let (mut staged, mut of_staged) = (BTreeSet::new(), BTreeSet::new());
         for (family, mut pipelines) in replaced {
             let all = pipelines.clone();
             pipelines.retain(|pipeline| within_reach(device.features(), pipeline));
             match whole(&pipelines, &shaders.replaced.sources, || compiler.game(), make) {
                 Ok((made, spoiled)) => {
+                    oit::link(&made);
                     families.insert(family, made);
                     fallen.extend(spoiled);
-                    if all.iter().any(|pipeline| is_stage(pipeline)) {
-                        staged.insert(family);
-                        of_staged.extend(all.iter().flat_map(|pipeline| programs(pipeline)));
-                    }
                 }
                 Err(why) => {
                     eprintln!("shaders of packs: {family:?} drawn our way: {why}");
@@ -236,7 +225,6 @@ impl PackShaders {
         eprintln!("shaders of packs: {count} pipelines for {:?} in {ms:.0} ms", families.keys().collect::<Vec<_>>());
         let blocks = families.values().flat_map(BTreeMap::values).flat_map(|pipeline| pipeline.blocks());
         let draws = Draws::new(device, blocks);
-        let of_staged = of_packs(&shaders.replaced, of_staged);
         let packs = PackShaders {
             families,
             draws,
@@ -244,9 +232,7 @@ impl PackShaders {
             images: Images::default(),
             light: None,
             made: Made::default(),
-            staged,
-            of_staged,
-            improved_transparency: false,
+            terrain: None,
             values: FrameValues::default(),
             light_seen: None,
         };
@@ -301,10 +287,16 @@ impl PackShaders {
         }
     }
 
-    /// Starts a frame: nothing is recorded yet.
-    pub fn begin(&mut self, values: &FrameValues, improved_transparency: bool) {
-        (self.improved_transparency, self.values) = (improved_transparency, *values);
-        self.draws.begin(values);
+    /// Starts a frame: nothing is recorded yet. `stages`: what the stages of improved transparency read, if it is on.
+    pub fn begin(&mut self, values: &FrameValues, stages: Option<StageImages>) {
+        self.values = *values;
+        self.draws.begin(values, stages);
+    }
+
+    /// Something is drawn with them in the stages of improved transparency, whose images are then laid out like the
+    /// game's.
+    pub fn draw_stages(&self) -> bool {
+        self.families.values().flat_map(BTreeMap::values).any(|pipeline| pipeline.stages.get().is_some())
     }
 
     /// View of the colours of the light levels: the same from one frame to the next, the bindings are kept by it.
@@ -334,19 +326,13 @@ impl PackShaders {
 
     /// What it takes to record what a frame draws of `family`; `None`: see [`PackShaders::family`].
     pub(super) fn pencils(&mut self, family: Family) -> Option<Pencils<'_>> {
-        let ours = self.improved_transparency && self.staged.contains(&family);
-        let pipelines = self.families.get(&family).filter(|_| !ours)?;
+        let pipelines = self.families.get(&family)?;
         Some(Pencils { pipelines, draws: &mut self.draws, images: &self.images, atlases: self.atlases.as_ref() })
     }
 
-    /// `None`: drawn our way in this frame, and not to be recorded.
+    /// `None`: drawn our way, and not to be recorded.
     pub fn family(&self, family: Family) -> Option<&FamilyPipelines> {
-        self.families.get(&family).filter(|_| self.will_draw(family, self.improved_transparency))
-    }
-
-    /// `family` is drawn with them in a frame with or without improved transparency: known before [`PackShaders::begin`].
-    pub fn will_draw(&self, family: Family, improved_transparency: bool) -> bool {
-        self.families.contains_key(&family) && !(improved_transparency && self.staged.contains(&family))
+        self.families.get(&family)
     }
 }
 
@@ -525,6 +511,8 @@ pub(crate) struct PackPipeline {
     pub(super) given: Vec<(u32, Given)>,
     pub(super) vertices: Layout,
     pub(super) order: Order,
+    /// Those that stand in for it in the stages of improved transparency, if there are any: [`oit::link`].
+    pub(super) stages: OnceLock<[Arc<PackPipeline>; 3]>,
 }
 
 /// What a pipeline reads at a binding, under its name in the programs.
@@ -579,7 +567,7 @@ impl PackPipeline {
             let pipeline = render_pipeline(device, pipeline, translated, &layout, &target);
             (layout, pipeline)
         })?;
-        Ok(PackPipeline { pipeline: pipeline?, layout, given, vertices, order })
+        Ok(PackPipeline { pipeline: pipeline?, layout, given, vertices, order, stages: OnceLock::new() })
     }
 
     /// Names of the blocks it reads, and their sizes.

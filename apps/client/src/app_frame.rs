@@ -6,6 +6,7 @@ use crate::app_entity_sets::{
     add_player_outlines, fill_ghost_set, fill_glow_colors, fill_team_colors, name_tags, refresh_player_sets,
 };
 use crate::grid_world::{draws_local_player, hides_followed};
+use crate::pack_shaders::terrain::Sending;
 use crate::{
     App, FIRST_DRAWN, alloc_trace, camera, capseq, debug_render, debug_switcher, entity_render, environ, first_frame,
     front, gui, hand, hud, hud_more, ime, inv_effects, item_special, keys, leash, light_engine, links, menus, misc,
@@ -272,13 +273,17 @@ impl App {
             let done = self.world.mesh_done(d);
             let t_send = Instant::now();
             t_done += t_send - t;
-            if let Some(remesh::Done { mesh, prep, in_place, remeshed, .. }) = done {
+            if let Some(remesh::Done { mesh, prep, expanded, in_place, remeshed, .. }) = done {
                 self.misc.column_meshed((mesh.x, mesh.z), mesh.version, remeshed, self.world.min_y);
                 if perf_log::on() {
                     let shown = self.change_delays.uploaded((mesh.x, mesh.z), mesh.version, Instant::now());
                     crate::display_delay::report_shown(&shown);
                 }
-                r.upload(&mesh, prep, in_place);
+                match Sending::of(r.expander().as_deref(), expanded) {
+                    Sending::Ours => r.upload(&mesh, prep, in_place),
+                    Sending::ToPacks(expanded) => r.upload_for_packs(&mesh, expanded),
+                    Sending::Again => self.world.touch(mesh.x, mesh.z),
+                }
                 // Large arrays freed on the pool, not on the frame thread.
                 if o.pack == remesh::PackAt::Pool {
                     rayon::spawn(move || drop(mesh));

@@ -2,11 +2,13 @@
 //! outlines of the glowing entities laid over the frame, the depth of the hand laid over the world's, and the copies of
 //! improved transparency. Those that no pack replaces stay ours, drawn by the code that asks for them.
 
+use glam::Mat4;
 use rc_data::shader_table::{Pipeline, ShaderTable};
 use rc_pack_shaders::{Content, FRAME_BLOCK, Judge, Orientation, Replaced, SlotKind, Sources, Stage, Translated};
 
+use super::pipelines::{Target, render_pipeline};
 use super::post_chain::guarded;
-use super::uniforms::FrameValues;
+use super::uniforms::{Block, FrameValues};
 use crate::render::upload::Uploader;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,19 +23,38 @@ pub(crate) enum FullScreen {
     CloudDepth,
     /// Improved transparency: depth of the solids, for the water hidden by the boats.
     WaterDepth,
+    /// Improved transparency: culling of the bounds, over a copy of them, by what lets nothing through.
+    Cull,
+    /// Improved transparency: all that it gathered, over the frame.
+    Composite,
+}
+
+impl FullScreen {
+    /// Images that it reads, under their names in its program.
+    fn images(self) -> &'static [&'static str] {
+        match self {
+            FullScreen::Cull => &["DepthBoundsSampler"],
+            FullScreen::Composite => &["Coeff0", "Coeff1", "Coeff2", "Coeff3", "DepthBoundsSampler", "Sampler0"],
+            _ => &["InSampler"],
+        }
+    }
+
+    fn orientation(self) -> Orientation<'static> {
+        Orientation::Screen { images: self.images() }
+    }
 }
 
 /// Pipeline of each and its fragment program; the vertex program is the same.
-const ALL: [(FullScreen, &str, &str); 5] = [
+const ALL: [(FullScreen, &str, &str); 7] = [
     (FullScreen::Outline, "minecraft:pipeline/entity_outline_blit", "minecraft:core/blit_screen"),
     (FullScreen::HandDepth, "minecraft:pipeline/integrate_depth", "minecraft:core/integrate_depth"),
     (FullScreen::Bounds, "minecraft:pipeline/blit_depth_bounds", "minecraft:core/blit_screen"),
     (FullScreen::CloudDepth, "minecraft:pipeline/blit_depth_during_depth_bounds", "minecraft:core/blit_depth"),
     (FullScreen::WaterDepth, "minecraft:pipeline/blit_depth", "minecraft:core/blit_depth"),
+    (FullScreen::Cull, "minecraft:pipeline/oit_depth_bounds_cull", "minecraft:core/oit_depth_bounds_cull"),
+    (FullScreen::Composite, "minecraft:pipeline/oit_composite", "minecraft:core/oit_composite"),
 ];
 const VERTEX: &str = "minecraft:core/screenquad";
-/// Image that each of them copies.
-const COPIED: &str = "InSampler";
 
 enum State {
     /// Not replaced by the packs, or impossible to draw their way.
@@ -52,21 +73,24 @@ struct Program {
 #[derive(Clone, Copy)]
 enum Given {
     Globals,
+    Projection,
     Height,
-    Image,
+    /// By its rank in [`FullScreen::images`].
+    Image(usize),
     Sampler,
 }
 
 /// What the programs read besides the image.
 struct Shared {
     globals: wgpu::Buffer,
+    projection: wgpu::Buffer,
     height: wgpu::Buffer,
     nearest: wgpu::Sampler,
 }
 
 pub(crate) struct Copies {
     /// In the order of [`ALL`].
-    states: [State; 5],
+    states: [State; ALL.len()],
     shared: Option<Shared>,
 }
 
@@ -92,7 +116,8 @@ impl Copies {
     }
 
     /// Before a frame of this format that draws the copies `asked`: builds those of the packs on their first use, and
-    /// gives them the `values` of the frame. `judge`: opened if one has to be built.
+    /// gives them the `values` of the frame, with the projection of the world under improved transparency. `judge`:
+    /// opened if one has to be built.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare<'j>(
         &mut self,
@@ -100,7 +125,7 @@ impl Copies {
         queue: &wgpu::Queue,
         up: &mut Uploader,
         format: wgpu::TextureFormat,
-        values: &FrameValues,
+        (values, projection): (&FrameValues, Option<Mat4>),
         judge: impl FnOnce() -> Option<&'j Judge>,
         sources: &Sources,
         asked: impl Fn(FullScreen) -> bool,
@@ -133,12 +158,16 @@ impl Copies {
             };
             Shared {
                 globals: uniform(Some("values of the frame for a full-screen copy"), GLOBALS_BYTES),
+                projection: uniform(Some("projection of the world for a full-screen copy"), PROJECTION_BYTES),
                 height: uniform(Some("height of the frame for a full-screen copy"), 16),
                 nearest: device.create_sampler(&wgpu::SamplerDescriptor::default()),
             }
         });
         up.write(queue, &shared.globals, 0, &globals);
         up.write(queue, &shared.height, 0, &(values.size.1 as f32).to_le_bytes());
+        if let Some(projection) = projection {
+            up.write(queue, &shared.projection, 0, &Block::Projection(projection).bytes());
+        }
     }
 
     /// Pipeline and bind group 0 that copy `image` with the program of the packs; `None`: this copy is ours to make.
@@ -148,18 +177,29 @@ impl Copies {
         device: &wgpu::Device,
         image: &wgpu::TextureView,
     ) -> Option<(wgpu::RenderPipeline, wgpu::BindGroup)> {
+        self.bound_to(copy, device, &[image])
+    }
+
+    /// The same with several images, in the order of [`FullScreen::images`].
+    pub fn bound_to(
+        &self,
+        copy: FullScreen,
+        device: &wgpu::Device,
+        images: &[&wgpu::TextureView],
+    ) -> Option<(wgpu::RenderPipeline, wgpu::BindGroup)> {
         let State::Ready(program) = &self.states[copy as usize] else { return None };
         let shared = self.shared.as_ref()?;
         let entry = |(binding, given): &(u32, Given)| {
             let resource = match given {
                 Given::Globals => shared.globals.as_entire_binding(),
+                Given::Projection => shared.projection.as_entire_binding(),
                 Given::Height => shared.height.as_entire_binding(),
-                Given::Image => wgpu::BindingResource::TextureView(image),
+                Given::Image(rank) => wgpu::BindingResource::TextureView(images.get(*rank)?),
                 Given::Sampler => wgpu::BindingResource::Sampler(&shared.nearest),
             };
-            wgpu::BindGroupEntry { binding: *binding, resource }
+            Some(wgpu::BindGroupEntry { binding: *binding, resource })
         };
-        let entries: Vec<_> = program.given.iter().map(entry).collect();
+        let entries: Vec<_> = program.given.iter().map(entry).collect::<Option<_>>()?;
         let (label, layout) = (Some("full-screen copy of a pack"), &program.layout);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label, layout, entries: &entries });
         Some((program.pipeline.clone(), group))
@@ -209,9 +249,9 @@ pub(super) fn left_out(replaced: &Replaced, judge: &Judge) -> Vec<String> {
     let copies = Copies::new(replaced);
     let Some(table) = copies.any().then(|| rc_data::shader_table("26.3").ok()).flatten() else { return Vec::new() };
     let mut names = Vec::new();
-    for ((_, name, fragment), state) in ALL.iter().zip(&copies.states) {
+    for ((copy, name, fragment), state) in ALL.iter().zip(&copies.states) {
         let pipeline = table.pipelines.iter().find(|p| p.name == *name).filter(|_| matches!(state, State::Unused));
-        let translated = pipeline.map(|p| judge.translate(&[p], &replaced.sources, ORIENTATION, false).pop());
+        let translated = pipeline.map(|p| judge.translate(&[p], &replaced.sources, copy.orientation(), false).pop());
         if matches!(translated, Some(Some(Err(_)) | None)) {
             let guilty = [VERTEX, fragment].into_iter().filter(|id| replaced.programs.iter().any(|p| p.id == *id));
             names.extend(guilty.map(str::to_owned));
@@ -220,9 +260,9 @@ pub(super) fn left_out(replaced: &Replaced, judge: &Judge) -> Vec<String> {
     names
 }
 
-const ORIENTATION: Orientation<'_> = Orientation::Screen { images: &[COPIED] };
 /// Of [`FRAME_BLOCK`], as [`FrameValues`] writes it.
 const GLOBALS_BYTES: u64 = 48;
+const PROJECTION_BYTES: u64 = 64;
 
 struct Build<'a> {
     device: &'a wgpu::Device,
@@ -238,7 +278,7 @@ impl Build<'_> {
         let table = self.table.as_ref()?;
         let pipeline = table.pipelines.iter().find(|p| p.name == name).ok_or("no such pipeline")?;
         let dx12 = self.device.adapter_info().backend == wgpu::Backend::Dx12;
-        let translated = judge.translate(&[pipeline], self.sources, ORIENTATION, dx12).pop();
+        let translated = judge.translate(&[pipeline], self.sources, copy.orientation(), dx12).pop();
         let translated = translated.unwrap_or_else(|| Err("no answer".into()))?;
         self.on_the_card(copy, pipeline, &translated)
     }
@@ -252,28 +292,45 @@ impl Build<'_> {
                 has_dynamic_offset: false,
                 min_binding_size: None,
             };
+            let image = copy.images().iter().position(|image| *image == name);
             // Copied texel by texel: a depth, or numbers that a card may refuse to blend.
-            let (ty, what) = match (name, slot.kind) {
-                (FRAME_BLOCK, SlotKind::Block { size }) if u64::from(size) <= GLOBALS_BYTES => (block, Given::Globals),
-                (_, SlotKind::TargetHeight) => (block, Given::Height),
-                (COPIED, SlotKind::Image { cube: false, content: Content::Float }) => {
+            let (ty, what) = match (name, image, slot.kind) {
+                (FRAME_BLOCK, _, SlotKind::Block { size }) if u64::from(size) <= GLOBALS_BYTES => {
+                    (block, Given::Globals)
+                }
+                ("Projection", _, SlotKind::Block { size }) if u64::from(size) <= PROJECTION_BYTES => {
+                    (block, Given::Projection)
+                }
+                (_, _, SlotKind::TargetHeight) => (block, Given::Height),
+                (_, Some(rank), SlotKind::Image { cube: false, content: Content::Float }) => {
                     let ty = wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D2,
                         multisampled: false,
                     };
-                    (ty, Given::Image)
+                    (ty, Given::Image(rank))
                 }
-                (COPIED, SlotKind::Sampler { comparison: false }) => {
+                (_, Some(_), SlotKind::Sampler { comparison: false }) => {
                     (wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering), Given::Sampler)
                 }
-                (_, kind) => return Err(format!("{name}: {kind:?}")),
+                (_, _, kind) => return Err(format!("{name}: {kind:?}")),
             };
             let mut visibility = wgpu::ShaderStages::empty();
             visibility.set(wgpu::ShaderStages::VERTEX, slot.in_vertex);
             visibility.set(wgpu::ShaderStages::FRAGMENT, slot.in_fragment);
             entries.push(wgpu::BindGroupLayoutEntry { binding: slot.binding, visibility, ty, count: None });
             given.push((slot.binding, what));
+        }
+        if matches!(copy, FullScreen::Cull | FullScreen::Composite) {
+            let depth = Some(wgpu::TextureFormat::Depth32Float);
+            let target = Target { color: self.format, depth, orientation: copy.orientation() };
+            return guarded(self.device, || {
+                let label = Some(pipeline.name.as_str());
+                let desc = wgpu::BindGroupLayoutDescriptor { label, entries: &entries };
+                let layout = self.device.create_bind_group_layout(&desc);
+                let pipeline = render_pipeline(self.device, pipeline, translated, &layout, &target)?;
+                Ok(Program { pipeline, layout, given })
+            })?;
         }
         let target = |format, blend, write_mask| Some(wgpu::ColorTargetState { format, blend, write_mask });
         let all = if translated.outputs.contains(&0) { wgpu::ColorWrites::ALL } else { wgpu::ColorWrites::empty() };
@@ -286,7 +343,7 @@ impl Build<'_> {
             )],
             FullScreen::Bounds => vec![target(bounds, None, all)],
             FullScreen::CloudDepth => vec![target(bounds, None, wgpu::ColorWrites::empty())],
-            FullScreen::HandDepth | FullScreen::WaterDepth => Vec::new(),
+            _ => Vec::new(),
         };
         let writes_depth = !matches!(copy, FullScreen::Outline | FullScreen::Bounds);
         let (device, label) = (self.device, Some(pipeline.name.as_str()));
@@ -296,7 +353,7 @@ impl Build<'_> {
                 let source = wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(Clone::clone(module)));
                 device.create_shader_module(wgpu::ShaderModuleDescriptor { label, source })
             };
-            let clockwise = ORIENTATION.front_is_clockwise();
+            let clockwise = copy.orientation().front_is_clockwise();
             let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label,
                 layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

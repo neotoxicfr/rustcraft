@@ -79,7 +79,7 @@ impl PackImages {
 fn sampling(meta: Option<&serde_json::Value>) -> Sampling {
     let said = |key: &str| meta.and_then(|m| m.get("texture")?.get(key)?.as_bool()).unwrap_or(false);
     let smooth = said("blur");
-    Sampling { repeat: !said("clamp"), smooth_when_small: smooth, smooth_when_large: smooth, mipmaps: false }
+    Sampling { repeat: !said("clamp"), smooth_when_small: smooth, smooth_when_large: smooth, ..Default::default() }
 }
 
 /// Atlas of the game that holds a sprite of ours, and its name there; `None`: it is an image of its own. The frames of an

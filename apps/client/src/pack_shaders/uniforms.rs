@@ -114,7 +114,6 @@ impl Default for Transforms {
 }
 
 /// A block that the programs of the game read under a name, with its values.
-#[cfg_attr(not(test), expect(dead_code, reason = "for the families that are not drawn yet"))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Block<'a> {
     Globals(&'a FrameValues),
@@ -129,6 +128,7 @@ pub(crate) enum Block<'a> {
         /// Width and height of the atlas of the blocks.
         atlas: [i32; 2],
     },
+    #[cfg_attr(not(test), expect(dead_code, reason = "the terrain gives it with the vertices"))]
     Section {
         /// Block of its lowest corner.
         origin: [i32; 3],

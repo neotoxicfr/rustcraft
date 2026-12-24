@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
+use glam::Mat4;
 use rc_assets::Assets;
 use rc_assets::texture::Image as Pixels;
 use rc_data::shader_table::Pipeline;
@@ -73,8 +74,8 @@ pub(crate) struct Moments {
     pub outline: bool,
     /// Blur behind a menu.
     pub menu: bool,
-    /// Improved transparency.
-    pub transparency: bool,
+    /// Improved transparency, and the projection of the world.
+    pub transparency: Option<Mat4>,
 }
 
 /// Depths that the effects of a frame read: it has to keep them.
@@ -228,7 +229,7 @@ impl PackEffects {
         let copies = |copy| match copy {
             FullScreen::Outline => moments.outline,
             FullScreen::HandDepth => hand,
-            FullScreen::Bounds | FullScreen::CloudDepth | FullScreen::WaterDepth => moments.transparency,
+            _ => moments.transparency.is_some(),
         };
         let compiler = &mut self.compiler;
         self.copies.prepare(
@@ -236,7 +237,7 @@ impl PackEffects {
             queue,
             up,
             format,
-            values,
+            (values, moments.transparency),
             || compiler.get_or_insert_with(Compiler::open).as_ref().map(|compiler| &compiler.judge),
             &self.shaders.replaced.sources,
             copies,

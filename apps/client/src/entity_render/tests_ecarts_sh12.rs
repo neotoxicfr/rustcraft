@@ -50,7 +50,7 @@ fn the_lightning_of_a_pack_that_changes_nothing_is_ours() {
             sky_end: 1e9,
             cloud_end: 1e9,
         };
-        packs.begin(&FrameValues { size: (64, 64), ..Default::default() }, false);
+        packs.begin(&FrameValues { size: (64, 64), ..Default::default() }, None);
         // Those of `world_pass`.
         let mut projection = Mat4::IDENTITY.to_cols_array_2d();
         (projection[2], projection[3]) = ([0.0, 0.0, 0.0, -1.0], [0.0, 0.0, 0.05, 0.0]);
@@ -58,7 +58,7 @@ fn the_lightning_of_a_pack_that_changes_nothing_is_ours() {
         packs.record_lightning(&View { rotation: Mat4::IDENTITY, eye: Vec3::new(0.5, 65.0, 5.5), fog: &fog }, &k.r);
         packs.draws.upload(&queue, &mut up);
         up.submit(&queue, device.create_command_encoder(&Default::default()).finish());
-        let found = night(&mut k, &|pass| packs.draws.replay(Family::Lightning, Layer::Solid, pass));
+        let found = night(&mut k, &|pass| packs.draws.replay(Family::Lightning, Layer::Blended, pass));
 
         let unlike = expected.iter().zip(&found).filter(|(a, b)| a.abs_diff(**b) > 1).count();
         eprintln!("{name}: {} pixels show it, {unlike} channels not alike", shown(&expected));

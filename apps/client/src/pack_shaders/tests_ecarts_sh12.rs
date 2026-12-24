@@ -170,7 +170,7 @@ impl Lit {
     /// One frame of `packs`.
     fn frame(&self, device: &wgpu::Device, queue: &wgpu::Queue, packs: &mut PackShaders) -> [Vec<u8>; 2] {
         let mut up = Uploader::new(device, true);
-        packs.begin(&FrameValues { size: (16, 16), ..Default::default() }, false);
+        packs.begin(&FrameValues { size: (16, 16), ..Default::default() }, None);
         packs.record_light();
         packs.draws.upload(queue, &mut up);
         let rows = device.create_buffer(&wgpu::BufferDescriptor {

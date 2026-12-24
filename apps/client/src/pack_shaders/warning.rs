@@ -30,7 +30,7 @@ pub(crate) enum Case {
 }
 
 /// Programs (names in `shaders/core/`) and [`EFFECTS`] that are drawn the way of the packs, wherever the game draws with
-/// them: `screenquad` is not, the composition of improved transparency being ours, nor are [`PARTLY_DRAWN`].
+/// them: [`PARTLY_DRAWN`] are not.
 const DRAWN: &[&str] = &[
     EFFECTS,
     "blit_depth",
@@ -44,6 +44,8 @@ const DRAWN: &[&str] = &[
     "integrate_depth",
     "item",
     "lightmap",
+    "oit_composite",
+    "oit_depth_bounds_cull",
     "panorama",
     "particle",
     "position_tex",
@@ -56,8 +58,10 @@ const DRAWN: &[&str] = &[
     "rendertype_lines",
     "rendertype_outline",
     "rendertype_water_mask",
+    "screenquad",
     "sky",
     "stars",
+    "terrain",
     "text",
     "world_border",
 ];
@@ -250,7 +254,7 @@ pub(crate) fn text(case: Case, owner: &Owner, lang: &str) -> (&'static str, Stri
 }
 
 impl Packs {
-    /// Shaders of the resources in use, once per load and when improved transparency leaves more of them out: when the server has the reply it waits for and a notification
+    /// Shaders of the resources in use, once per load: when the server has the reply it waits for and a notification
     /// would be seen. `in_world`: past the connection screen; `covered`: something else than the packs hides the
     /// notifications. The loading screen, the packs screen and the prompt of the server are drawn over them; the packs of
     /// a server or of a world loaded on the way into it wait for its terrain, whose screen covers them too.
@@ -261,11 +265,7 @@ impl Packs {
             return None;
         }
         self.shaders_untold = false;
-        let mut shaders = self.shaders.clone()?;
-        if !self.left_out_by_transparency.is_empty() {
-            Arc::make_mut(&mut shaders).left_out.extend(self.left_out_by_transparency.iter().cloned());
-        }
-        Some(shaders)
+        self.shaders.clone()
     }
 }
 
@@ -280,7 +280,6 @@ impl App {
             || self.debug.options_open()
             || self.front.covers_notifications();
         let Some(r) = &self.renderer else { return };
-        self.packs.leave_out_by_transparency(r.left_out_by_transparency());
         let Some(shaders) = self.packs.shaders_to_tell(self.front.in_world, covered) else { return };
         let told = rc_data::cache_root().join("shader_warnings.txt");
         let Some((case, path)) = to_tell(&shaders, &told, DRAWN) else { return };

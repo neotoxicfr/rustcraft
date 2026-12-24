@@ -17809,3 +17809,32 @@ A cost, not a gain; nothing below has been timed yet.
 - Memory: the starts recorded by the chunks found on the disk are kept for the session, one entry per
   chunk met within 9 of new terrain (an empty list for most). To be measured: resident memory after a
   long flight along the border of an old world.
+
+## SH-17 (fidelity): terrain and improved transparency with the shaders of packs (to be measured on the quiet bench)
+
+A cost, not a gain, and only with a pack that replaces the program of the terrain; no time has been
+measured yet. Without such a pack: no buffer, no pipeline, one test per column sent and per frame.
+
+- Memory (`apps/client/src/pack_shaders/terrain.rs`): 112 bytes per face instead of 24, and 24 of
+  indices per translucent face, the vertices being those that the programs of the game read. Counted on
+  the 1,248 columns of the capture (4,625 opaque faces and 563 translucent ones per column, the second
+  side of the water included), columns displayed at each distance:
+
+  | View distance | Columns | Shaders of a pack | Ours |
+  |---|---|---|---|
+  | 12 chunks | 533 | 263 MiB | 65 MiB |
+  | 16 chunks | 921 | 482 MiB | 118 MiB |
+  | 32 chunks | 3,461 (by proportion) | 1,962 MiB | 478 MiB |
+
+  The buffers hold up to 128 MiB each and grow like what is held: count one of each kind (opaque,
+  translucent) partly empty on top. An empty one is given back at once.
+- Water and glass are always sorted, when sent and as the camera moves: the programs may move their
+  corners, so the rule that spares the flat lakes of our own path does not hold. 12 bytes of resident
+  memory per translucent face, and sorts over the oceans that we do not make. To be measured: the main
+  thread in a flight over an ocean at 32 chunks.
+- The mesh is written out on the pool, after the meshing; a changed block writes and sends its whole
+  column again (no in-place write). To be measured: a redstone machine in view, a flight at 32 chunks.
+- Draws: one indexed command per section and layer, sent at once by buffer. The lists and the places of
+  the sections are sent again only when the field changes or a column fades in.
+- Improved transparency: three draws instead of one for each thing that blends, as our own path does,
+  and bounds of four numbers per texel instead of two. To be measured: rain over an ocean, 32 chunks.

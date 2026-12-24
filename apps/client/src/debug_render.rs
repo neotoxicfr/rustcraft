@@ -84,6 +84,14 @@ const NEAR: f32 = 0.05;
 /// area holds up to 48³ of them, and there may be several areas.
 const MOST_CELLS_FOR_PACKS: usize = 1 << 15;
 
+/// Improved transparency: what the shaders of the packs gather in our place.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct GatheredByPacks {
+    pub faces: bool,
+    pub lines: bool,
+    pub texts: bool,
+}
+
 /// What a frame draws, for whoever draws it another way. Everything is relative to the camera's integer origin but the
 /// crosshair, in the frame of the view.
 pub(crate) struct Traces<'a> {
@@ -477,26 +485,36 @@ impl DebugLines {
         ]);
     }
 
-    /// Improved transparency: opaque segments of the "depth" layer, with the solids.
-    pub fn draw_solid(&self, pass: &mut wgpu::RenderPass<'_>) {
-        for list in [OPAQUE, STRINGS, POINTS] {
-            self.draw_segments(pass, list, 0);
+    /// Improved transparency: opaque segments of the "depth" layer, with the solids. The shaders of the packs draw the
+    /// opaque faces and the texts there too, as in the game.
+    pub fn draw_solid(&self, pass: &mut wgpu::RenderPass<'_>, by_packs: ByPacks<'_>) {
+        by_packs(Family::Debug, Place::Solid, pass);
+        let lines = by_packs(Family::Lines, Place::Traces, pass);
+        if !lines {
+            self.draw_segments(pass, OPAQUE, 0);
+            self.draw_segments(pass, STRINGS, 0);
         }
-        self.show_air.draw(pass, &self.bind);
+        by_packs(Family::WorldText, Place::Last, pass);
+        if !by_packs(Family::Debug, Place::Traces, pass) {
+            self.draw_segments(pass, POINTS, 0);
+        }
+        if !(lines && self.packs_may_draw_cubes()) {
+            self.show_air.draw(pass, &self.bind);
+        }
     }
 
     /// Improved transparency, stage `f`: faces, translucent segments and texts of the
-    /// "depth" layer (opaque faces and texts included).
-    pub fn draw_oit(&self, pass: &mut wgpu::RenderPass<'_>, f: crate::oit::Frame<'_>) {
+    /// "depth" layer (opaque faces and texts included), less what the shaders of the packs draw.
+    pub fn draw_oit(&self, pass: &mut wgpu::RenderPass<'_>, f: crate::oit::Frame<'_>, by_packs: GatheredByPacks) {
         let Some([seg, face, text]) = &self.oit else { return };
-        if let Some(buf) = self.face_buffer.buffer().filter(|_| self.face_count > 0) {
+        if let Some(buf) = self.face_buffer.buffer().filter(|_| self.face_count > 0 && !by_packs.faces) {
             f.set(pass, face);
             pass.set_bind_group(1, &self.bind, &[]);
             pass.set_vertex_buffer(0, buf.slice(..));
             pass.draw(0..6, 0..self.face_count);
         }
         let r = self.ranges[TRANSLUCENT].clone();
-        if let Some(buf) = self.segment_buffer.buffer().filter(|_| !r.is_empty()) {
+        if let Some(buf) = self.segment_buffer.buffer().filter(|_| !r.is_empty() && !by_packs.lines) {
             f.set(pass, seg);
             pass.set_bind_group(1, &self.bind, &[]);
             pass.set_vertex_buffer(0, buf.slice(..));
@@ -504,6 +522,7 @@ impl DebugLines {
         }
         if let (Some(buf), Some((bind, _))) = (self.text_buffer.buffer(), &self.text_bind)
             && self.text_count > 0
+            && !by_packs.texts
         {
             f.set(pass, text);
             pass.set_bind_group(1, bind, &[]);

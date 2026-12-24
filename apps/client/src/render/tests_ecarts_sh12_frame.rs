@@ -24,11 +24,15 @@ use crate::debug_render::Layer as Trace;
 use crate::entities::{Entities, Entity};
 use crate::entity_render::{BlockFrame, ShadowWorld};
 use crate::leash::{Rope, geometry};
+use crate::nametag::NameRef;
+use crate::pack_shaders::entities::LIKE_OURS;
 use crate::pack_shaders::pipelines::PackShaders;
+use crate::pack_shaders::post_chain::PackEffects;
 use crate::pack_shaders::tests::{installed, witness_pack};
 use crate::particles::{Kind, Options, ParticleCull, Particles, TickWorld};
 use crate::render::FrameVisibility;
 use crate::render::surface::real_surface_tests::{APIS, HiddenWindows, with_hidden_windows};
+use crate::render::translucent_sort::{eye_in_column, translucent_order};
 use crate::render::{RendererAssets, gpu_formats};
 use crate::resources::Loaded;
 use crate::sky::{CloudFrame, SkyFrame};
@@ -43,7 +47,7 @@ const SECTIONS: i32 = 4;
 const COLUMNS: i32 = 3;
 
 /// What a frame shows beside the terrain. Each of them can be left out.
-const THINGS: [&str; 26] = [
+const THINGS: [&str; 30] = [
     "sky",
     "clouds",
     "border",
@@ -58,6 +62,10 @@ const THINGS: [&str; 26] = [
     "faces",
     "traces in front",
     "lightning",
+    "slime",
+    "boat",
+    "name",
+    "name of a sneaker",
     "portals",
     "beams",
     "crosshair",
@@ -81,6 +89,7 @@ struct View {
     end: bool,
     late_outline: bool,
     improved_transparency: bool,
+    high_contrast: bool,
     daylight: f32,
 }
 
@@ -90,14 +99,16 @@ const DAY: View = View {
     end: false,
     late_outline: false,
     improved_transparency: false,
+    high_contrast: false,
     daylight: 1.0,
 };
 
-const VIEWS: [View; 4] = [
+const VIEWS: [View; 5] = [
     DAY,
     View { name: "thick fog", fog: [1.0, 14.0], late_outline: true, daylight: 0.7, ..DAY },
     View { name: "End", end: true, daylight: 0.8, ..DAY },
     View { name: "improved transparency", improved_transparency: true, daylight: 0.9, ..DAY },
+    View { name: "improved, high contrast", improved_transparency: true, high_contrast: true, ..DAY },
 ];
 
 impl View {
@@ -186,6 +197,9 @@ impl Blocks {
     }
 
     fn at(&self, [x, y, z]: [i32; 3]) -> u32 {
+        if y == 15 && (-5..=-3).contains(&x) && (17..=19).contains(&z) {
+            return self.water;
+        }
         let tower = (-8..=-6).contains(&x) && (22..=24).contains(&z) && y <= 36;
         let pane = |at: i32| (-1..=2).contains(&x) && z == at && y <= 26;
         match self.pane {
@@ -221,13 +235,18 @@ impl Blocks {
     }
 }
 
-fn lightning(pos: [f64; 3]) -> Entity {
-    let mut all = Entities { type_names: vec!["minecraft:lightning_bolt".into()], ..Default::default() };
+fn entity(data: &VersionData, name: &str, pos: [f64; 3]) -> Entity {
+    let type_names = data.registry("minecraft:entity_type").expect("entities").entries.clone();
+    let kind = type_names.iter().position(|kind| kind == name).expect(name) as i32;
+    let mut all = Entities { type_names, ..Default::default() };
     let add =
-        AddEntity { id: 7, uuid: 1007, kind: 0, pos, velocity: [0.0; 3], pitch: 0.0, yaw: 0.0, head_yaw: 0.0, data: 0 };
+        AddEntity { id: 7, uuid: 1007, kind, pos, velocity: [0.0; 3], pitch: 0.0, yaw: 0.0, head_yaw: 0.0, data: 0 };
     all.apply(rc_client::EntityEvent::Add(Box::new(add)));
-    all.map.remove(&7).expect("bolt")
+    all.map.remove(&7).expect(name)
 }
+
+/// What a pack draws and what it lays over the image.
+type OfAPack = (PackShaders, PackEffects);
 
 struct Stage {
     r: Renderer,
@@ -242,11 +261,7 @@ struct Stage {
 }
 
 impl Stage {
-    fn new(
-        window: Arc<winit::window::Window>,
-        gpu: crate::gpu_backend::GpuContext,
-        folder: &Path,
-    ) -> (Stage, PackShaders) {
+    fn new(window: Arc<winit::window::Window>, gpu: crate::gpu_backend::GpuContext, folder: &Path) -> (Stage, OfAPack) {
         let data = Arc::new(rc_data::load_or_prepare("26.3", |_| {}).expect("26.3 data"));
         let lang = crate::resources::LanguageToLoad { code: "en_us", in_use: None };
         let packs = [folder.to_owned()];
@@ -299,14 +314,26 @@ impl Stage {
         r.view.hud_fov = 60.0;
         r.view.tilt = Mat4::from_translation(Vec3::new(0.05, -0.04, 0.0)) * Mat4::from_rotation_z(0.05);
         r.distort = Mat4::from_rotation_x(0.03) * Mat4::from_scale(Vec3::new(1.1, 1.0, 1.0));
-        let left_out = r.load_pack_shaders(pack_shaders.as_deref(), pack_images, &assets);
+        let left_out = r.load_pack_shaders(pack_shaders.as_deref(), pack_images, &assets, &tables);
         assert!(left_out.is_empty(), "{left_out:?}");
-        let packs = r.pack_shaders.take().expect("shaders of the pack");
+        let effects = PackEffects::new(pack_shaders.expect("a pack"), assets).expect("effects of the pack");
+        let packs = (r.pack_shaders.take().expect("shaders of the pack"), effects);
         let (particles, phys) = (Particles::new(particle_assets, &data), rc_physics::Tables::new(&data));
         let image = folder.join("frame.bmp");
         let mut stage = Stage { r, data, models, blocks, tables, palette, particles, phys, image };
         stage.build(Pane::Glass);
         (stage, packs)
+    }
+
+    /// Draws with this pack from now on, or with ours: the terrain is sent again for them. Gives the pack in use before.
+    fn draw_with(&mut self, packs: Option<OfAPack>) -> Option<OfAPack> {
+        let columns: Vec<_> = self.r.columns.keys().copied().collect();
+        columns.iter().for_each(|(x, z)| self.r.remove(*x, *z));
+        let (shaders, effects) = packs.unzip();
+        let before = std::mem::replace(&mut self.r.pack_shaders, shaders);
+        let before = before.zip(std::mem::replace(&mut self.r.pack_effects, effects));
+        self.build(self.blocks.pane);
+        before
     }
 
     /// Builds the world, again if there is one.
@@ -341,8 +368,14 @@ impl Stage {
             [0, 1, 2, 0, 2, 3].map(|i| corners[i].to_array())
         };
 
-        let bolt = lightning(world(at(3.6, -3.0, 9.0)));
-        let bolt = shows("lightning").then_some(&bolt);
+        let seen = [
+            ("lightning", "minecraft:lightning_bolt", world(at(3.6, -3.0, 9.0))),
+            ("slime", "minecraft:slime", world(at(-5.4, 0.4, 7.0))),
+            // On the pond: it hides the water inside.
+            ("boat", "minecraft:oak_boat", [-3.4, 15.6, 18.5]),
+        ];
+        let seen = seen.map(|(thing, kind, pos)| (thing, entity(&self.data, kind, pos)));
+        let seen: Vec<_> = seen.iter().filter(|(thing, _)| shows(thing)).map(|(_, entity)| entity).collect();
         let entities = r.entities.as_mut().expect("entities");
         let items = &r.gui.items.as_ref().expect("items").models;
         let around = ShadowWorld {
@@ -353,7 +386,7 @@ impl Stage {
             piglins_zombify: &|_| false,
         };
         let everything = FrameVisibility::everything();
-        entities.prepare(bolt.into_iter(), 0.0, origin, EYE, &|_, _, _| (3, 15), &everything, Some(items), &around);
+        entities.prepare(seen.into_iter(), 0.0, origin, EYE, &|_, _, _| (3, 15), &everything, Some(items), &around);
         // A chest, a banner and a head, in front of the rest.
         let state = |name: &str| self.data.blocks.iter().find(|b| b.name == name).expect(name).default_state;
         let placed = [
@@ -439,6 +472,15 @@ impl Stage {
         }
         r.cracks.set_blocks(&self.models, &self.data, Cracked { blocks: &cracked, model_faces: &model_faces }, origin);
 
+        r.begin_world_texts();
+        r.tags.begin(right, up);
+        let names = [("name", false, at(-1.6, 2.6, 7.0)), ("name of a sneaker", true, at(-0.3, 3.4, 6.0))];
+        for (id, (name, sneaks, place)) in (0..).zip(names).filter(|(_, (thing, ..))| shows(thing)) {
+            let chars = |_: &rc_text::Lang| rc_text::styled_chars_str(name);
+            let queue = r.queue.clone();
+            r.tags.push(&mut r.gui, &queue, id, NameRef::Text(name), chars, place, sneaks, (3, 15));
+        }
+
         r.leash.verts.clear();
         if shows("leash") {
             let rope = Rope { start: world(at(-4.5, 2.2, 10.5)), end: world(at(0.6, 1.2, 6.0)), sag: true };
@@ -447,6 +489,7 @@ impl Stage {
 
         let block = [Aabb { min: [0.0; 3], max: [1.0; 3] }];
         let corner = at(-2.2, -1.4, 9.5).to_array();
+        r.outline.high_contrast = view.high_contrast;
         r.outline.set(shows("outline").then_some((0, &block[..], corner, view.late_outline)));
 
         let debug = &mut r.debug_lines;
@@ -530,8 +573,7 @@ impl Stage {
         let weather = &mut r.weather;
         weather.insts.clear();
         let mut counts = [0; 2];
-        for (kind, thing, x, p) in
-            [(0, "rain", -1.2, [3.4, 117.0, 0.0, 0.0]), (1, "snow", 1.4, [0.3, 0.5, 0.7, -0.4])]
+        for (kind, thing, x, p) in [(0, "rain", -1.2, [3.4, 117.0, 0.0, 0.0]), (1, "snow", 1.4, [0.3, 0.5, 0.7, -0.4])]
         {
             for z in [3.0, 4.5, 6.0].into_iter().filter(|_| shows(thing)) {
                 let [middle, half] = [at(x, 0.0, z), right * 0.5];
@@ -556,6 +598,13 @@ impl Stage {
         let file = std::fs::read(&self.image).expect("capture");
         assert_eq!(file.len(), 54 + (SIZE.0 * SIZE.1 * 4) as usize);
         file[54..].to_vec()
+    }
+
+    /// What the terrain takes on the card, by our buffers and by those of the packs.
+    fn terrain_bytes(&self) -> [u64; 2] {
+        let of_packs = self.r.pack_shaders.as_ref().and_then(|packs| packs.terrain.as_ref());
+        let of_packs = of_packs.map_or(0, |terrain| terrain.bytes()[1]);
+        [self.r.vram().0 - of_packs, of_packs]
     }
 
     /// Terrain drawn, of the one within reach.
@@ -613,10 +662,54 @@ fn glass_goes_over_its_cracks(stage: &mut Stage, api: &str) {
     assert_eq!(wrong, 0, "{api}");
 }
 
+/// The eyes go to the other side of the glass, of the water before it and of the flat pool: their faces are drawn in
+/// another order at once, from the farthest to the nearest.
+fn faces_follow_the_eyes(stage: &mut Stage, api: &str) {
+    stage.build(Pane::GlassAndWater);
+    stage.show(&DAY, &|_| false);
+    let env = DAY.env(&|_| false);
+    let orders = [EYE, [3.5, 20.6, 20.5]].map(|eye| {
+        let started = Instant::now();
+        while !stage.r.render(eye, YAW, PITCH, 0, SECTIONS * 16, &env) {
+            assert!(started.elapsed() < Duration::from_secs(120), "two minutes without an image of the surface");
+        }
+        let r = &stage.r;
+        let terrain = r.pack_shaders.as_ref().and_then(|packs| packs.terrain.as_ref()).expect("terrain of the pack");
+        let mut orders = std::collections::BTreeMap::new();
+        for (key, column) in r.columns.iter().filter(|(_, column)| !column.trans_centers.is_empty()) {
+            let found = terrain.order_on_card(&r.device, &r.queue, column.in_pack.expect("a place"));
+            let from = Some(eye_in_column(eye, *key, 0));
+            let expected = translucent_order(&column.trans_centers, &column.trans_starts, from, 0);
+            assert_eq!(found, expected, "{api}, column {key:?} from {eye:?}");
+            orders.insert(*key, found);
+        }
+        orders
+    });
+    // The pane is in two columns, the pool alone in the third one.
+    assert_eq!(orders[0].keys().copied().collect::<Vec<_>>(), [(-1, 0), (-1, 1), (0, 0)], "{api}");
+    assert!(orders[0].iter().all(|(key, order)| orders[1][key] != *order), "{api}: nothing moved");
+}
+
+/// The filtering of the terrain changes on the very next frame, while the player is still choosing.
+fn the_filtering_follows_the_player(stage: &mut Stage, api: &str) {
+    stage.show(&DAY, &|_| false);
+    let images = [1, 8, 1].map(|anisotropy| {
+        stage.r.set_atlas_sampler(4, anisotropy);
+        stage.frame(&DAY.env(&|_| false))
+    });
+    let changed = [&images[1], &images[2]].map(|image| unlike(&images[0], image, 8));
+    eprintln!("{api}: {changed:?} pixels changed by the filtering, then without it again");
+    assert!(changed[0] > 100 && changed[1] == 0, "{api}: {changed:?}");
+}
+
 /// Pixels whose colours differ by more than `step`.
 fn unlike(a: &[u8], b: &[u8], step: u8) -> usize {
-    let unlike = |(a, b): (&[u8; 4], &[u8; 4])| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > step);
-    a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0).filter(|pair| unlike(*pair)).count()
+    unlike_pixels(a, b, step).filter(|unlike| *unlike).count()
+}
+
+fn unlike_pixels(a: &[u8], b: &[u8], step: u8) -> impl Iterator<Item = bool> {
+    let pairs = a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0);
+    pairs.map(move |(a, b)| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > step))
 }
 
 /// Every thing is seen in every view, those hidden by thick fog excepted, and the pack draws the frames we draw. The
@@ -639,6 +732,8 @@ fn compare(event_loop: &mut EventLoop<()>, windows: &mut HiddenWindows, folder: 
         let (mut stage, packs) = Stage::new(window, gpu, folder);
         let mut packs = Some(packs);
         let mut wrong = Vec::new();
+        // With nothing sent yet, with ours, then with those of the pack.
+        let of_ours = stage.terrain_bytes();
         let improves = stage.r.oit_ok;
         for view in VIEWS.iter().filter(|view| improves || !view.improved_transparency) {
             let light = view.light();
@@ -649,6 +744,9 @@ fn compare(event_loop: &mut EventLoop<()>, windows: &mut HiddenWindows, folder: 
             // The terrain appears on the second frame of a renderer.
             stage.frame(&view.env(all));
             let expected = stage.frame(&view.env(all));
+            let nothing: &dyn Fn(&str) -> bool = &|_| false;
+            stage.show(view, nothing);
+            let expected_blocks = stage.frame(&view.env(nothing));
             for left_out in THINGS {
                 let shows = |thing: &str| thing != left_out;
                 stage.show(view, &shows);
@@ -673,24 +771,46 @@ fn compare(event_loop: &mut EventLoop<()>, windows: &mut HiddenWindows, folder: 
 
             // Dark, until the pack draws the light.
             stage.r.set_lightmap(light, &[0; 16 * 16 * 4]);
-            stage.r.pack_shaders = packs.take();
+            stage.draw_with(packs.take());
             stage.r.set_lightmap(light, &ours);
             stage.show(view, all);
+            // Our slime does not sort its faces.
+            LIKE_OURS.set(true);
             let found = stage.frame(&view.env(all));
+            LIKE_OURS.set(false);
+            stage.show(view, nothing);
+            let blocks = stage.frame(&view.env(nothing));
+
+            if view.improved_transparency {
+                let copies = &stage.r.oit.as_ref().expect("improved transparency").copies_of_packs;
+                assert!(copies.cull.is_some() && copies.composite.is_some(), "{api}");
+            }
+            let [ours_now, of_packs_now] = stage.terrain_bytes();
+            assert!(ours_now < of_ours[0] && of_packs_now > 0, "{api}: {of_ours:?}, then {ours_now}, {of_packs_now}");
             stage.show(view, &of_the_fog);
             stage.frame(&view.env(&of_the_fog));
             let (of_packs, _) = stage.sections();
-            // The things that have stages of that transparency are ours as long as it is on.
-            for family in [Family::Clouds, Family::Particles, Family::Weather] {
-                let by_packs = stage.r.drawn_by_packs(family);
-                assert_eq!(by_packs, !view.improved_transparency, "{api}, {}: {family:?}", view.name);
+            // Those that have stages of that transparency too.
+            for family in pipelines::DRAWN {
+                assert!(stage.r.drawn_by_packs(*family), "{api}, {}: {family:?}", view.name);
             }
-            packs = stage.r.pack_shaders.take();
-            // Up to 3 levels apart on the banner, whose patterns are blended one over the other.
+            let hides_water = stage.r.pack_shaders.as_ref().map(|p| p.draws.len(Family::Entities, Layer::Last));
+            assert_eq!(hides_water, Some(1), "{api}, {}: the inside of the boat", view.name);
+            packs = stage.draw_with(None);
+            assert_eq!(stage.terrain_bytes(), of_ours, "{api}: ours again");
+            let left = packs.as_ref().and_then(|(packs, _)| packs.terrain.as_ref()).expect("terrain").bytes();
+            assert_eq!(left, [0; 2], "{api}");
+            // Up to 3 levels apart on the banner, whose patterns are blended one over the other, and up to 16 on the edges
+            // of the texels of the blocks: ours are drawn from images enlarged to the size of the largest ones. These are
+            // where the blocks alone are not alike either.
             let (far, near) = (unlike(&found, &expected, 16), unlike(&found, &expected, 3));
-            eprintln!("{api}, {}: {near} pixels not alike, {far} far apart, {of_packs} sections drawn", view.name);
-            if far > 5 || near > 20 {
-                wrong.push(format!("{}: {near} pixels not alike, {far} far apart", view.name));
+            let of_blocks = unlike_pixels(&blocks, &expected_blocks, 1);
+            let others =
+                unlike_pixels(&found, &expected, 3).zip(of_blocks).filter(|pixel| *pixel == (true, false)).count();
+            let case = format!("{}: {near} pixels not alike, {others} not by the blocks, {far} far apart", view.name);
+            eprintln!("{api}, {case}, {of_packs} sections drawn");
+            if far > 5 || near > 2000 || others > 40 {
+                wrong.push(case);
             }
             if of_packs != reached || (view.name == "thick fog" && drawn == reached) {
                 wrong.push(format!("{}: {of_packs} then {drawn} sections drawn of {reached}", view.name));
@@ -699,8 +819,10 @@ fn compare(event_loop: &mut EventLoop<()>, windows: &mut HiddenWindows, folder: 
         assert!(wrong.is_empty(), "{api}: {wrong:#?}");
         glass_goes_over_its_cracks(&mut stage, &format!("{api}, ours"));
         let light = DAY.light();
-        stage.r.pack_shaders = packs.take();
+        stage.draw_with(packs.take());
         stage.r.set_lightmap(light, &rc_env::lightmap(&light));
         glass_goes_over_its_cracks(&mut stage, &format!("{api}, pack"));
+        faces_follow_the_eyes(&mut stage, api);
+        the_filtering_follows_the_player(&mut stage, api);
     }
 }

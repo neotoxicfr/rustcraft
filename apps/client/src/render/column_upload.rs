@@ -17,6 +17,7 @@ use super::walk_inputs::Connectivity;
 use super::{
     FACE_BYTES, FACE_IDS_START, FLUID96_WORDS, GpuFormats, ORDER_BYTES, REGION, Renderer, TRANS_SLOTS, TRANS_WORDS,
 };
+use crate::pack_shaders::terrain::{Expanded, Place, Terrain};
 use crate::perf_log::StageTimer;
 
 /// Stages of a column upload in the perf log (µs per frame): lookup of the old version and
@@ -75,6 +76,9 @@ pub(super) struct ColumnGpu {
     pub(super) version: u64,
     /// Slot of the column in the compact translucents table.
     pub(super) trans_slot: Option<u16>,
+    /// Written out for the shaders of packs (`pack_shaders::terrain`), and nowhere else: all its faces count as fluids,
+    /// by their ranks in the column, but for the order of the translucent ones, which is there.
+    pub(super) in_pack: Option<Place>,
 }
 
 /// Adds the words of an explicit quad in format `words`: `meta0` = texture | column in the
@@ -461,15 +465,17 @@ impl Renderer {
         }
     }
 
-    /// Uploads the mesh of a column. `prep`: bytes already prepared by the pool (otherwise made
-    /// here); `in_place`: partial remesh of the same size as its base (version, changed
-    /// ranges), written into the current place if the GPU still holds that base.
-    pub fn upload(&mut self, m: &BlockMesh, prep: Option<Prepared>, in_place: Option<(u64, rc_mesh::blocks::InPlace)>) {
+    /// The terrain drawn by the shaders of packs, if they do.
+    pub(super) fn pack_terrain(&mut self) -> Option<&mut Terrain> {
+        self.pack_shaders.as_mut()?.terrain.as_mut()
+    }
+
+    /// Takes the column of `m` out for it to be replaced, and the view epoch of its sort, for the list of the translucent
+    /// re-sort. `None`, and nothing done: a newer one is there.
+    fn take_column(&mut self, m: &BlockMesh) -> Option<(Option<ColumnGpu>, Option<u64>)> {
         if self.columns.get(&(m.x, m.z)).is_some_and(|c| c.version > m.version) {
-            return;
+            return None;
         }
-        let mut clock = StageTimer::start();
-        let empty = prep.as_ref().map_or_else(|| m.is_empty(), Prepared::is_empty);
         let old = self.columns.remove(&(m.x, m.z));
         let old_empty = self.empty_vis.remove(&(m.x, m.z));
         let old_provisional = self.unmeshed.remove((m.x, m.z));
@@ -485,6 +491,77 @@ impl Renderer {
             self.vis_rev += 1;
             self.vis_snapshot.changed((m.x, m.z));
         }
+        Some((old, old_sorted))
+    }
+
+    /// View cell of each section of a column sorted now ([`ColumnGpu::view_cells`]).
+    fn view_cells_now(&self, column: (i32, i32), trans_starts: &[u32]) -> Vec<u8> {
+        let camera = self.sort_eye.map(camera_section);
+        column_view_cells(camera, trans_starts, column, self.sort_min_y.div_euclid(16))
+    }
+
+    /// Uploads the mesh `m` written out for the shaders of packs.
+    pub fn upload_for_packs(&mut self, m: &BlockMesh, column: Expanded) {
+        let Some((old, old_sorted)) = self.take_column(m) else { return };
+        if let Some(old) = old {
+            self.release(&old);
+        }
+        self.columns_rev += 1;
+        let (key, empty) = ((m.x, m.z), column.is_empty());
+        let eye = self.sort_eye.map(|e| eye_in_column(e, key, self.sort_min_y));
+        let Some(terrain) = self.pack_shaders.as_mut().and_then(|p| p.terrain.as_mut()).filter(|_| !empty) else {
+            self.empty_vis.insert(key, m.vis.as_slice().into());
+            self.translucent_sweep.column_replaced(key, old_sorted, None);
+            return;
+        };
+        crate::perf_log::upload_bytes(column.bytes(), column.bytes(), false);
+        let place = terrain.send((&self.queue, &mut self.up), &column, || {
+            translucent_order(&column.centers, &column.starts[2], eye, 0)
+        });
+        let Expanded { starts, centers, .. } = column;
+        // Nothing to sort if they were not sent.
+        let trans_centers = if place.translucent.1 > 0 { centers } else { Vec::new() };
+        let view_cells = if trans_centers.is_empty() { Vec::new() } else { self.view_cells_now(key, &starts[2]) };
+        let view_epoch = self.translucent_sweep.view_epoch();
+        let sorted = (!trans_centers.is_empty()).then_some(view_epoch);
+        let gpu = ColumnGpu {
+            digest: if crate::remesh::checking() { crate::remesh::digest(m) } else { 0 },
+            region: (m.x.div_euclid(REGION), m.z.div_euclid(REGION)),
+            face_alloc: (0, 0),
+            fluid_alloc: (0, 0),
+            trans_alloc: (0, 0),
+            ranges: Default::default(),
+            fluid_ranges: starts.each_ref().map(|starts| 0..starts.last().copied().unwrap_or(0)),
+            starts: Default::default(),
+            vis: m.vis.as_slice().into(),
+            trans_centers,
+            trans_starts: starts[2].clone(),
+            order_alloc: place.translucent,
+            order_starts: starts[2].iter().map(|&first| place.translucent.0 + first).collect(),
+            fluid_starts: starts,
+            sorted_at: self.sort_eye.map(|e| e.map(|v| v.floor() as i32)),
+            view_cells,
+            view_epoch,
+            version: m.version,
+            trans_slot: None,
+            in_pack: Some(place),
+        };
+        self.translucent_sweep.column_replaced(key, old_sorted, sorted);
+        self.columns.insert(key, gpu);
+    }
+
+    /// Uploads the mesh of a column. `prep`: bytes already prepared by the pool (otherwise made
+    /// here); `in_place`: partial remesh of the same size as its base (version, changed
+    /// ranges), written into the current place if the GPU still holds that base.
+    pub fn upload(&mut self, m: &BlockMesh, prep: Option<Prepared>, in_place: Option<(u64, rc_mesh::blocks::InPlace)>) {
+        let shade = self.shade;
+        if let Some(terrain) = self.pack_terrain() {
+            let expanded = terrain.expander.expand(m, &shade);
+            return self.upload_for_packs(m, expanded);
+        }
+        let mut clock = StageTimer::start();
+        let empty = prep.as_ref().map_or_else(|| m.is_empty(), Prepared::is_empty);
+        let Some((old, old_sorted)) = self.take_column(m) else { return };
         let formats = self.formats;
         let prepared = if empty {
             None
@@ -646,12 +723,8 @@ impl Renderer {
         // New mesh: view cells of the camera of its sort (none for a column without a sort), noted
         // for that camera's section.
         let view_epoch = self.translucent_sweep.view_epoch();
-        let view_cells = if trans_centers.is_empty() {
-            Vec::new()
-        } else {
-            let camera = self.sort_eye.map(camera_section);
-            column_view_cells(camera, &trans_starts, (m.x, m.z), self.sort_min_y.div_euclid(16))
-        };
+        let view_cells =
+            if trans_centers.is_empty() { Vec::new() } else { self.view_cells_now((m.x, m.z), &trans_starts) };
         let sorted = (!trans_centers.is_empty()).then_some(view_epoch);
         let order_starts: Vec<u32> = trans_starts.iter().map(|&r| order_start + r).collect();
         // Absolute ranges in the region's buffers.
@@ -690,6 +763,7 @@ impl Renderer {
             view_epoch,
             version: m.version,
             trans_slot,
+            in_pack: None,
         };
         self.translucent_sweep.column_replaced((m.x, m.z), old_sorted, sorted);
         self.columns.insert((m.x, m.z), column);
@@ -708,6 +782,12 @@ impl Renderer {
 
     /// Gives a removed column's place back to its region; empty region deleted.
     fn release(&mut self, c: &ColumnGpu) {
+        if let Some(place) = c.in_pack {
+            if let Some(terrain) = self.pack_terrain() {
+                terrain.give_back(place);
+            }
+            return;
+        }
         self.trans.fluid_arena.release(c.trans_alloc.0, c.trans_alloc.1);
         self.trans.order_arena.release(c.order_alloc.0, c.order_alloc.1);
         self.free_slots.extend(c.trans_slot);
@@ -769,6 +849,9 @@ impl Renderer {
         self.translucent_sweep.forget_columns();
         self.vis_snapshot.forget();
         self.regions.clear();
+        if let Some(terrain) = self.pack_terrain() {
+            terrain.clear();
+        }
         self.fade_ring.clear();
         // Identity buffer returned to its starting size: it only grows with the largest region.
         if self.face_ids.1 > FACE_IDS_START {

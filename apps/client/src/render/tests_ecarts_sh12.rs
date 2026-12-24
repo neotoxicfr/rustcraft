@@ -34,7 +34,7 @@ fn with_packs(rig: &Rig, view: &View, packs: &mut PackShaders) -> Vec<u8> {
         fluid: false,
     };
     let mut up = Uploader::new(&rig.device, true);
-    packs.begin(&FrameValues { size: rig.size, ..Default::default() }, false);
+    packs.begin(&FrameValues { size: rig.size, ..Default::default() }, None);
     packs.draws.set(Block::Projection(perspective(70.0, rig.size.0 as f32 / rig.size.1 as f32, 0.05, view.far)));
     packs.record_sky(crate::camera::view_rotation(view.yaw, view.pitch), &env);
     packs.draws.upload(&rig.queue, &mut up);
