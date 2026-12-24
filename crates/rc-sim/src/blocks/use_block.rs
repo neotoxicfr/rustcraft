@@ -267,6 +267,9 @@ impl Server {
         self.unpack_loot(p, false); // sealed loot drawn before being scattered
         let Some(held) = self.be_get(p) else { return };
         let item = held.get("item").and_then(Stack::from_nbt);
+        if let Some(be) = self.be_get_mut(p) {
+            crate::nbtio::remove(be, "item");
+        }
         self.drop_slots([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])], vec![item]);
     }
 

@@ -132,7 +132,8 @@ pub(crate) struct Sim {
     /// L9-TICK: packed block entities of the loaded chunks (positions, in promotion order),
     /// waiting for their chunk's neighbours to be loaded.
     pub packed: HashMap<(i32, i32), Vec<P>>,
-    /// Block entity of the block the player has just broken, which its loot still reads.
+    /// Block entity of the block the player has just broken, as its removal left it (its contents are
+    /// on the ground), which its loot still reads.
     pub broken: Option<(P, rc_proto::nbt::Nbt)>,
 }
 
@@ -569,6 +570,11 @@ impl Server {
             // G5-F11: the removed beacon turns off (sound), with or without removal effects.
             if self.view().kind(old) == Kind::Beacon {
                 self.beacon_removed(p);
+            }
+            if self.bs.broken.as_ref().is_some_and(|(at, _)| *at == p)
+                && let Some(emptied) = self.be_get(p).cloned()
+            {
+                self.bs.broken = Some((p, emptied));
             }
             self.remove_block_entity(p);
         }
