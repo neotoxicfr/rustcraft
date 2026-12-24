@@ -128,7 +128,7 @@ fn of_model(layer: &str, equipment: bool, pass: usize, light: u32, image: &str) 
         1 if worn => near(Material::Cracks),
         1 if light & LIGHT_EMISSIVE != 0 => plain(Material::Emissive),
         1 if light & LIGHT_SCROLL != 0 => plain(Material::Wind),
-        1 if is_pattern(image) => plain(Material::Pattern),
+        1 | PASS_TRANSLUCENT_SOLID if is_pattern(image) => plain(Material::Pattern),
         1 => plain(Material::Translucent),
         2 => plain(Material::Eyes),
         3 => plain(Material::WaterMask),

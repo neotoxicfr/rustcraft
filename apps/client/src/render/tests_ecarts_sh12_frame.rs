@@ -615,7 +615,8 @@ fn compare(event_loop: &mut EventLoop<()>, windows: &mut HiddenWindows, folder: 
             // The things that have stages of that transparency are ours as long as it is on.
             assert_eq!(stage.r.drawn_by_packs(Family::Clouds), !view.improved_transparency, "{api}, {}", view.name);
             packs = stage.r.pack_shaders.take();
-            let (far, near) = (unlike(&found, &expected, 16), unlike(&found, &expected, 2));
+            // Up to 3 levels apart on the banner, whose patterns are blended one over the other.
+            let (far, near) = (unlike(&found, &expected, 16), unlike(&found, &expected, 3));
             eprintln!("{api}, {}: {near} pixels not alike, {far} far apart, {of_packs} sections drawn", view.name);
             if far > 5 || near > 20 {
                 wrong.push(format!("{}: {near} pixels not alike, {far} far apart", view.name));

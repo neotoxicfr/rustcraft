@@ -7,6 +7,7 @@ use super::tests_g2f03::{Kit, kit};
 use super::*;
 use crate::block_entities::BlockEntities;
 use crate::crack::{CrackedBlock, ModelFace};
+use crate::pack_shaders::entities::Material;
 
 fn state_of(k: &Kit, block: &str, props: &[(&str, &str)]) -> u32 {
     let b = k.r.source.blocks.iter().find(|b| b.name == format!("minecraft:{block}")).expect(block);
@@ -80,6 +81,13 @@ fn block_entity_models_take_the_cracks() {
     // The colour of the banner is a pattern, that blends: drawn with the solids, or it hides the cracks of the cloth.
     let drawn: Vec<usize> = (0..PASSES).filter(|pass| !k.r.instances[*pass].is_empty()).collect();
     assert_eq!(drawn, [PASS_SOLID, PASS_TRANSLUCENT_SOLID], "banner");
+    // The shaders of the packs get all of it, the patterns too.
+    k.r.hand_over(true);
+    let (device, queue) = k.gpu.clone();
+    k.r.upload(&device, &queue, &mut crate::render::upload::Uploader::new(&device, false));
+    let materials = k.r.for_packs.as_ref().expect("handed over").materials();
+    assert!(k.r.batches.is_empty() && materials.contains(&Material::Pattern), "banner left to ours: {materials:?}");
+    k.r.hand_over(false);
     let bell = state_of(&k, "bell", &[("attachment", "floor"), ("facing", "north")]);
     assert_eq!(crack_faces(&mut k, bell, true).len(), model_faces(&k, &["minecraft:bell#main"]), "bell");
     // The decorated pot takes no crack over its model, like the game.
