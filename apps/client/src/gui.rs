@@ -950,7 +950,7 @@ impl Gui {
         let inst_pipelines = opts.instance.then(|| Self::make_pipelines(device, &shader, &pl, format, true));
         let atlas_size = (img.width as f32, img.height as f32);
         let special = assets.special;
-        let items = assets.items.map(|m| crate::item_atlas::ItemAtlas::new(device, queue, m, special));
+        let items = assets.items.map(|m| crate::item_atlas::ItemAtlas::new(device, queue, format, m, special));
         let objects = text_objects::TextObjects::new(&assets.atlas);
         let (aw, ah) = atlas_size;
         let rect = |n: &str| {
@@ -2484,9 +2484,10 @@ impl Gui {
         up: &mut crate::render::upload::Uploader,
         enc: &mut wgpu::CommandEncoder,
         timer: Option<&crate::gpu_time::GpuTimer>,
+        packs: Option<&crate::pack_shaders::pipelines::PackShaders>,
     ) {
         if let Some(a) = &mut self.items {
-            a.encode(&self.device, queue, up, enc, timer);
+            a.encode(&self.device, queue, up, enc, timer, packs);
         }
     }
 

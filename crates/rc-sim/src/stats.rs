@@ -1,7 +1,7 @@
 //! Statistics on the integrated server side (mission S9, `docs/specs/advancements-stats.md` § 2 and § 8):
 //! counters per type (`mined`, `crafted`, `used`, `broken`, `picked_up`, `dropped`, `killed`,
 //! `killed_by`, `custom`), linked scoreboard objectives, `award_stats` on client request
-//! (only the values changed since the last send), `stats/<uuid>.json` file.
+//! (only the values changed since the last send), `players/stats/<uuid>.json` file.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -128,10 +128,8 @@ pub struct Stats {
 }
 
 impl Stats {
-    pub(crate) fn read(world: &Path, uuid: u128) -> Result<Stats, crate::Error> {
-        // 26.3: `players/stats/`.
-        let path = world.join("players").join("stats").join(format!("{}.json", crate::nbtio::uuid_text(uuid)));
-        let mut s = Stats { path, ..Stats::default() };
+    pub(crate) fn read(world: &Path, uuid: u128, name: &str) -> Result<Stats, crate::Error> {
+        let mut s = Stats { path: file_of(world, uuid, name), ..Stats::default() };
         if let Ok(bytes) = std::fs::read(&s.path) {
             let bytes = crate::saved_data::current_json(rc_datafix::FileKind::Stats, &s.path, bytes)?;
             match serde_json::from_slice::<Value>(&bytes) {
@@ -195,6 +193,30 @@ impl Stats {
         }
         out.push_str(&format!(",\n  \"DataVersion\": {data_version}\n}}"));
         out
+    }
+}
+
+/// The statistics file of a player. Before 1.7.6 it had the player's name: without a file of the
+/// identifier, that one takes its place, or is used where it is if it cannot be renamed. Quirk of the
+/// game: only a name of lower-case letters, digits, `-`, `.` and `_` is looked for.
+fn file_of(world: &Path, uuid: u128, name: &str) -> PathBuf {
+    // 26.3: `players/stats/`.
+    let folder = world.join("players").join("stats");
+    let path = folder.join(format!("{}.json", crate::nbtio::uuid_text(uuid)));
+    let looked_for = name.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_'));
+    if path.exists() || !looked_for {
+        return path;
+    }
+    let named = folder.join(format!("{name}.json"));
+    if !named.is_file() {
+        return path;
+    }
+    match std::fs::rename(&named, &path) {
+        Ok(()) => path,
+        Err(e) => {
+            eprintln!("singleplayer: {} not renamed to {}: {e}", named.display(), path.display());
+            named
+        }
     }
 }
 

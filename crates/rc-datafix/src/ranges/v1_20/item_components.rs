@@ -565,7 +565,7 @@ fn move_fields(from: &mut Nbt, to: &mut Nbt, names: &[(&str, &str)]) {
 mod tests {
     use super::*;
     use crate::tests::snbt::nbt;
-    use crate::{Context, Failure, FileKind, Outcome, convert};
+    use crate::{Context, Failure, FileKind, Outcome, upgrade_to};
 
     /// What the game's converter writes for a block state's numbers.
     #[test]
@@ -587,7 +587,7 @@ mod tests {
     fn malformed_values_stop_the_conversion_where_the_games_stops() {
         let outcome = |item: &str, tag: &str| {
             let player = format!(r#"{{Inventory: [{{id: "{item}", Count: 1b, tag: {tag}}}]}}"#);
-            convert(FileKind::Player, &mut nbt(&player), 3818, 3819, &Context::default())
+            upgrade_to(FileKind::Player, &mut nbt(&player), 3818, 3819, &Context::default())
         };
         for (item, tag) in [
             ("stick", r#"{CanDestroy: ["stone]a[b"]}"#),

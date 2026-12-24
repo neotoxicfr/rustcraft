@@ -195,15 +195,6 @@ pub(crate) enum CopyOffer {
     FileFixing,
 }
 
-/// Oldest data version whose worlds are upgraded; the tests have their own (`tests::OLDEST`).
-fn oldest_convertible() -> i32 {
-    #[cfg(test)]
-    if let Some(version) = tests::OLDEST.get() {
-        return version;
-    }
-    rc_datafix::OLDEST_CONVERTIBLE
-}
-
 /// Symbolic link `p` refused by `allowed_symlinks.txt` (logged); not a link: no.
 fn forbidden_link(p: &Path) -> bool {
     if !std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -362,11 +353,6 @@ impl Summary {
         !self.corrupted && !self.symlink && rc_datafix::requires_file_fixing(self.data_version)
     }
 
-    /// Its files are to be moved, but its data are too old for Rustcraft to convert yet.
-    fn too_old_to_upgrade(&self) -> bool {
-        self.requires_file_fixing() && self.data_version < oldest_convertible()
-    }
-
     fn disabled(&self) -> bool {
         !self.symlink && !self.corrupted && (self.locked || self.before_anvil || !self.compatible())
     }
@@ -374,7 +360,7 @@ impl Summary {
     /// "Play" active (recovery for an unreadable world, "More info" for a refused
     /// link).
     pub fn can_play(&self) -> bool {
-        self.symlink || (!self.disabled() && !self.too_old_to_upgrade())
+        self.symlink || !self.disabled()
     }
 
     pub fn can_edit(&self) -> bool {
@@ -1515,7 +1501,7 @@ fn after_backup(after: After, _ok: bool) -> Msg {
 }
 
 /// The optimisation of a world: its screen, or the title screen when its `level.dat` cannot be
-/// brought up to date (damaged, or a version the conversion does not cover), like the game.
+/// brought up to date (damaged, or from before 1.13 without the tables of the game), like the game.
 fn optimize(dir: &Path, erase: bool) -> Msg {
     match crate::edit_world::Optimizing::new(dir, erase) {
         Ok(screen) => Msg::Push(Scr::Optimize(Box::new(screen))),
@@ -2133,10 +2119,7 @@ impl SelectWorld {
         ] {
             if let Some(wd) = self.panel.get_mut(id) {
                 if file_fixing {
-                    let mut tip = t(gui, key);
-                    if id == PLAY && s.too_old_to_upgrade() {
-                        tip.push_str("\n(Rustcraft: upgrading worlds this old is not supported yet)");
-                    }
+                    let tip = t(gui, key);
                     wd.set_tooltip(gui, &tip);
                 } else {
                     wd.set_tooltip(gui, "");
@@ -2534,8 +2517,6 @@ mod tests {
     thread_local! {
         /// The background jobs' threads refused on this test's thread (see [`spawn`]).
         pub(super) static REFUSE_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-        /// The oldest data version whose worlds can be upgraded, for this test's thread.
-        pub(super) static OLDEST: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
     }
 
     fn lang() -> rc_text::Lang {
@@ -3174,15 +3155,13 @@ mod tests {
     /// asks to be upgraded. The old code greyed out every older world.
     #[test]
     fn only_worlds_before_the_last_file_moves_ask_to_be_upgraded() {
-        OLDEST.set(Some(4899));
         let mut w = summary(Path::new("unused"));
         let now = rc_sim::chunk::DATA_VERSION;
         for (version, upgrade) in [(now, false), (now - 1, false), (4899, false), (4898, true), (3700, true), (-1, true)] {
             w.data_version = version;
             assert_eq!(w.requires_file_fixing(), upgrade, "version {version}");
-            assert_eq!((w.can_play(), w.can_edit()), (!upgrade, !upgrade), "version {version}");
+            assert_eq!((w.can_play(), w.can_edit()), (true, !upgrade), "version {version}");
         }
-        OLDEST.set(None);
     }
 
     /// World with a pack of its own, one of whose inner links is refused: warning right at "Play"

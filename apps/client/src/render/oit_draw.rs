@@ -64,7 +64,9 @@ impl Renderer {
             self.tags.draw_see_through(pass);
             self.text_displays.draw_see_through(pass);
         }
-        self.debug_lines.draw_front_lines(pass, depth_read);
+        if !self.packs_draw_front_lines(pass) {
+            self.debug_lines.draw_front_lines(pass, depth_read);
+        }
         if !self.packs_draw_front_texts(pass) {
             self.debug_lines.draw_front_texts(pass, depth_read);
         }

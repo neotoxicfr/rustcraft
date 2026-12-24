@@ -1,10 +1,12 @@
-//! How the game draws the entities, for the shaders of the packs: its materials, the images its programs read and the
-//! order of the faces. The faces themselves come from `entity_render/handover.rs`.
+//! How the game draws the entities, the items and the blocks that are not part of the terrain, for the shaders of the
+//! packs: its materials, the images its programs read and the order of the faces. The faces themselves come from
+//! `entity_render/handover.rs`.
 
 use std::f32::consts::PI;
 
 use glam::{Mat4, Vec3};
 
+use super::atlas::Atlases;
 use super::draws::{Layer, Sampling, Texture, Vertices};
 use super::pipelines::{Family, PackShaders};
 use super::uniforms::{Block, Transforms};
@@ -45,6 +47,18 @@ pub(crate) enum Material {
     /// Of a glowing entity, in the colour of its team.
     Shape,
     ShapeCulled,
+    /// Items, and the blocks shown like them: held, in a minecart, on a display.
+    Item,
+    ItemGlint,
+    /// Of a compass or a clock: the glint has its own places on the faces.
+    ItemGlintSpecial,
+    ItemTranslucent,
+    ItemTranslucentGlint,
+    ItemTranslucentGlintSpecial,
+    /// Blocks on their way: they fall, or a piston pushes them.
+    Block,
+    BlockCutout,
+    BlockTranslucent,
 }
 
 /// When a material is drawn, whatever the entity.
@@ -86,14 +100,66 @@ impl Material {
             Material::WaterMask => "water_mask",
             Material::Shape => "outline_no_cull",
             Material::ShapeCulled => "outline_cull",
+            Material::Item => "item_cutout",
+            Material::ItemGlint => "item_cutout_glint",
+            Material::ItemGlintSpecial => "item_cutout_glint_special",
+            Material::ItemTranslucent => "item_translucent",
+            Material::ItemTranslucentGlint => "item_translucent_glint",
+            Material::ItemTranslucentGlintSpecial => "item_translucent_glint_special",
+            Material::Block => "solid_block",
+            Material::BlockCutout => "cutout_block",
+            Material::BlockTranslucent => "translucent_block",
         }
+    }
+
+    pub fn family(self) -> Family {
+        use Material::*;
+        match self {
+            Item
+            | ItemGlint
+            | ItemGlintSpecial
+            | ItemTranslucent
+            | ItemTranslucentGlint
+            | ItemTranslucentGlintSpecial
+            | Block
+            | BlockCutout
+            | BlockTranslucent => Family::Items,
+            _ => Family::Entities,
+        }
+    }
+
+    /// Of an item, by what it shines with: nothing, a glint, that of the compasses.
+    pub fn of_item(translucent: bool, shine: Shine) -> Material {
+        match (translucent, shine) {
+            (false, Shine::Not) => Material::Item,
+            (false, Shine::Glint) => Material::ItemGlint,
+            (false, Shine::Special) => Material::ItemGlintSpecial,
+            (true, Shine::Not) => Material::ItemTranslucent,
+            (true, Shine::Glint) => Material::ItemTranslucentGlint,
+            (true, Shine::Special) => Material::ItemTranslucentGlintSpecial,
+        }
+    }
+
+    /// Its vertices say where the glint is.
+    pub fn places_its_glint(self) -> bool {
+        matches!(self, Material::ItemGlintSpecial | Material::ItemTranslucentGlintSpecial)
     }
 
     pub fn stage(self) -> Stage {
         use Material::*;
         match self {
             Cracks | Pattern | ShieldGlint | TrimGlint => Stage::OnSolid,
-            Shadow | Translucent | TranslucentCulled | Emissive | Eyes | Wind | Swirl => Stage::Translucent,
+            Shadow
+            | Translucent
+            | TranslucentCulled
+            | Emissive
+            | Eyes
+            | Wind
+            | Swirl
+            | ItemTranslucent
+            | ItemTranslucentGlint
+            | ItemTranslucentGlintSpecial
+            | BlockTranslucent => Stage::Translucent,
             WaterMask => Stage::Last,
             _ => Stage::Solid,
         }
@@ -102,7 +168,21 @@ impl Material {
     /// Its faces are drawn from the farthest to the nearest.
     fn sorted(self) -> bool {
         use Material::*;
-        matches!(self, Cracks | Pattern | Translucent | TranslucentCulled | Emissive | Eyes | Wind | Swirl)
+        matches!(
+            self,
+            Cracks
+                | Pattern
+                | Translucent
+                | TranslucentCulled
+                | Emissive
+                | Eyes
+                | Wind
+                | Swirl
+                | ItemTranslucent
+                | ItemTranslucentGlint
+                | ItemTranslucentGlintSpecial
+                | BlockTranslucent
+        )
     }
 
     /// What the distance from the eye is multiplied by, so that two faces at the same place do not fight.
@@ -120,9 +200,36 @@ impl Material {
         match self {
             Material::SolidGlint | Material::ShieldGlint => Some((0.5, false)),
             Material::WornGlint | Material::TrimGlint => Some((0.16, true)),
+            Material::ItemGlint
+            | Material::ItemGlintSpecial
+            | Material::ItemTranslucentGlint
+            | Material::ItemTranslucentGlintSpecial => Some((8.0, false)),
             _ => None,
         }
     }
+
+    /// How it reads its image, if not like the others do.
+    fn sampling(self) -> Option<Sampling> {
+        #[cfg(test)]
+        if LIKE_OURS.get() {
+            return None;
+        }
+        // Like the terrain: its smaller images, seen from afar.
+        matches!(self, Material::Block | Material::BlockCutout | Material::BlockTranslucent).then_some(Sampling {
+            smooth_when_small: true,
+            mipmaps: true,
+            ..Default::default()
+        })
+    }
+}
+
+/// What an item shines with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shine {
+    Not,
+    Glint,
+    /// Of the compasses and the clock.
+    Special,
 }
 
 /// Where the image of the glint is read: `moved` is how far it went by now, in images.
@@ -144,8 +251,10 @@ pub(crate) struct View<'a> {
     pub lights: [[f32; 3]; 2],
     /// The screens, where nothing gets smaller with the distance.
     pub flat: bool,
-    /// Height of the image that it is drawn in; `None`: the one of the frame.
-    pub rows: Option<u32>,
+    /// Size of the image that it is drawn in; `None`: that of the frame.
+    pub target: Option<(u32, u32)>,
+    /// Left, top, width and height in pixels of what it may touch, when it is not the whole image.
+    pub scissor: Option<[u32; 4]>,
 }
 
 /// Image on the card, and where the one of the entity is in it: left, top, right, bottom.
@@ -175,6 +284,8 @@ const TRIMS: u32 = 512;
 pub(crate) struct Images {
     /// Whiteness across, redness then nothing down.
     overlay: wgpu::TextureView,
+    /// Light of what is in the interface: nothing of the world darkens it.
+    pub white: wgpu::TextureView,
     /// The last one is being filled: next place, height of its row.
     trims: Vec<(wgpu::Texture, [u32; 3])>,
 }
@@ -186,7 +297,10 @@ impl Images {
         let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(64), rows_per_image: None };
         let texels: Vec<u8> = texels.flatten().collect();
         queue.write_texture(overlay.as_image_copy(), &texels, layout, overlay.size());
-        Images { overlay: overlay.create_view(&Default::default()), trims: Vec::new() }
+        let white = texture(device, 1, 1);
+        queue.write_texture(white.as_image_copy(), &[255; 4], wgpu::TexelCopyBufferLayout::default(), white.size());
+        let [overlay, white] = [overlay, white].map(|image| image.create_view(&Default::default()));
+        Images { overlay, white, trims: Vec::new() }
     }
 
     /// Copies the part `[x, y, width, height]` of `sheet`: alone in an image, or among the trims of the armours.
@@ -288,7 +402,7 @@ pub(crate) fn draw(
     vertices: &[Vertex],
 ) {
     let Look { material, image, mask, glint, texture } = look;
-    let Some(pipeline) = packs.family(Family::Entities).and_then(|family| family.get(material.pipeline())) else {
+    let Some(pipeline) = packs.family(material.family()).and_then(|family| family.get(material.pipeline())) else {
         return;
     };
     let pipeline = pipeline.clone();
@@ -304,7 +418,7 @@ pub(crate) fn draw(
     let alone = matches!(material, Material::ShieldGlint | Material::TrimGlint);
     let main = glint.filter(|_| alone).unwrap_or(image);
     let mut given = vec![
-        read("Sampler0", main),
+        ("Sampler0", main.view.clone(), material.sampling().unwrap_or(main.sampling)),
         ("Sampler1", images.overlay.clone(), smooth),
         ("Sampler2", lightmap.clone(), smooth),
     ];
@@ -314,13 +428,13 @@ pub(crate) fn draw(
         given.iter().map(|(name, view, sampling)| Texture { name, view, sampling: *sampling }).collect();
     let order = if material.sorted() { far_to_near(vertices, view.flat) } else { Vec::new() };
     let vertices = if order.is_empty() { Vertices::World(vertices) } else { Vertices::Sorted(vertices, &order) };
-    packs.draws.push((Family::Entities, layer), &pipeline, &given, None, vertices);
+    packs.draws.push((material.family(), layer), &pipeline, &given, view.scissor, vertices);
 }
 
 #[cfg(test)]
 thread_local! {
-    /// The faces that blend are not sorted, like ours.
-    pub(crate) static AS_THEY_COME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Where ours are known to differ: the faces that blend are not sorted, a block on its way has no smaller images.
+    pub(crate) static LIKE_OURS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Ranks of the faces from the farthest to the nearest, by the middle of two opposite corners; at the same distance,
@@ -333,7 +447,7 @@ pub(super) fn far_to_near(vertices: &[Vertex], flat: bool) -> Vec<u32> {
     let distances: Vec<f32> = vertices.as_chunks().0.iter().map(distance).collect();
     let mut order: Vec<u32> = (0..distances.len() as u32).collect();
     #[cfg(test)]
-    if AS_THEY_COME.get() {
+    if LIKE_OURS.get() {
         return order;
     }
     order.sort_by(|a, b| distances[*b as usize].total_cmp(&distances[*a as usize]));
@@ -378,6 +492,17 @@ pub(crate) fn sprite_of(name: &str, reader: Reader) -> Option<(&'static str, Str
         _ => return None,
     };
     Some((atlas, named(namespace, path)))
+}
+
+/// Image `sprite` of the models of the items and the blocks: the game looks for it among the items, then among the blocks,
+/// whose missing image stands in for the others, even when a model names it. `None`: it cannot be told without the two
+/// atlases.
+pub(crate) fn sprite_of_model(atlases: &Atlases, sprite: &str) -> Option<Image> {
+    let (items, blocks) = (atlases.get("minecraft:items")?, atlases.get("minecraft:blocks")?);
+    let of_items = sprite != rc_assets::atlas::MISSING && items.0.sprites.contains_key(sprite);
+    let (atlas, view) = if of_items { items } else { blocks };
+    let place = atlas.uv(atlas.sprite(sprite));
+    Some(Image { view: view.clone(), sampling: Sampling::default(), place })
 }
 
 /// File of the image `name` of our sheet, for what its `.mcmeta` says; `None`: it has none.
@@ -459,6 +584,18 @@ mod tests {
         let smooth = Sampling { smooth_when_small: true, smooth_when_large: true, ..Default::default() };
         assert_eq!(sampling_of(Some(br#"{"texture": {"blur": true, "clamp": true}}"#)), smooth);
         assert_eq!(sampling_of(None), Sampling { repeat: true, ..Default::default() });
+    }
+
+    /// Only what is drawn like the terrain is: an item has no smaller images, even one of a block.
+    #[test]
+    fn blocks_on_their_way_have_smaller_images() {
+        let smaller = Sampling { smooth_when_small: true, mipmaps: true, ..Default::default() };
+        for block in [Material::Block, Material::BlockCutout, Material::BlockTranslucent] {
+            assert_eq!(block.sampling(), Some(smaller), "{block:?}");
+        }
+        for other in [Material::Item, Material::ItemTranslucent, Material::Cutout] {
+            assert_eq!(other.sampling(), None, "{other:?}");
+        }
     }
 
     /// By hand: 10 degrees, scale, then the move.

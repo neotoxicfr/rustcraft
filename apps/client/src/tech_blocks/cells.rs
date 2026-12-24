@@ -251,6 +251,26 @@ impl ShowAirCells {
         self.generation += 1;
     }
 
+    /// The twelve edges of the cube of each cell drawn this frame, with its colour (ARGB), in the frame of the debug
+    /// lines.
+    pub(crate) fn edges(&self) -> impl Iterator<Item = ([f32; 3], [f32; 3], u32)> {
+        self.cells().iter().flat_map(|cell| {
+            let (color, growth) = marker_style(cell.kind as u8);
+            let (low, high) = marker_corners(growth);
+            let [x, y, z] = cell.block;
+            let block = [x - self.origin[0], y, z - self.origin[1]].map(|v| v as f32);
+            let edges = crate::debug_render::box_edges(block.map(|v| v + low), block.map(|v| v + high));
+            edges.map(move |[a, b]| (a, b, color))
+        })
+    }
+
+    /// Cells drawn this frame, in place of those of an area.
+    #[cfg(test)]
+    pub(crate) fn show(&mut self, cells: Vec<CellInstance>) {
+        (self.cells, self.origin, self.shown) = (cells, [0; 2], true);
+        self.generation += 1;
+    }
+
     /// Cells drawn this frame (empty if no area is shown).
     pub(crate) fn cells(&self) -> &[CellInstance] {
         if self.shown { &self.cells } else { &[] }

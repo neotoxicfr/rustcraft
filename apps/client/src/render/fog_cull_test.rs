@@ -644,7 +644,7 @@ const SHADERS_IN_PLAIN_FOG: [(&str, InPlainFog); 45] = {
         ("border_oit.wgsl", STAGES),
         ("crack.wgsl", Condition("multiplied into the pixel: fog-piercing, measured by `Cracks::farthest_vertex`")),
         ("crack_oit.wgsl", STAGES),
-        ("debug_lines.wgsl", Condition("filled faces without fog: fog-piercing (`draws_filled_faces`)")),
+        ("debug_lines.wgsl", Condition("filled faces and points without fog: fog-piercing (`draws_without_fog`)")),
         ("debug_lines_oit.wgsl", STAGES),
         ("debug_text.wgsl", FogColoured),
         ("debug_text_oit.wgsl", STAGES),

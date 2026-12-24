@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fmt::Display;
 
 use rayon::prelude::*;
-use rc_datafix::{Context, FileKind, SavedData};
+use rc_datafix::{FileKind, SavedData};
 use rc_proto::nbt::Nbt;
 
 use super::{Operation, Progress, Upgrade, UpgradeError, Work, converted, take};
@@ -178,7 +178,7 @@ fn read_chunk(file: &mut RegionFile, (cx, cz): At) -> Result<Option<Vec<u8>>, Up
 fn with_structures(at: At, bytes: &[u8], found: Found, version: i32) -> Result<Vec<u8>, UpgradeError> {
     let mut chunk = nbtio::parse_root(bytes).map_err(|e| stopped_by(at, e))?;
     let from = rc_datafix::data_version(&chunk, FileKind::Chunk);
-    let outcome = rc_datafix::upgrade_to(FileKind::Chunk, &mut chunk, from, version, &Context::default());
+    let outcome = nbtio::upgrade_to(FileKind::Chunk, &mut chunk, from, version);
     converted(outcome).map_err(|e| match e {
         UpgradeError::Unexpected(reason) => stopped_by(at, reason),
         other => other,

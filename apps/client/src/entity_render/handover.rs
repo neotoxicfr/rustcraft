@@ -1,6 +1,7 @@
-//! The entities for the shaders of the packs (`pack_shaders/entities.rs`): the instances that the game draws with its
-//! programs of the entities are taken out of our batches, and their faces placed here like it places them, by the
-//! matrices of their parts. Nothing of this exists while the packs replace none of these programs.
+//! The entities, the items and the blocks on their way for the shaders of the packs (`pack_shaders/entities.rs`): the
+//! instances that the game draws with its programs of the entities, or with those of the items, are taken out of our
+//! batches, and their faces placed here like it places them, by the matrices of their parts. Nothing of this exists while
+//! the packs replace none of these programs.
 
 use hashbrown::HashMap;
 
@@ -8,8 +9,8 @@ use super::*;
 use crate::pack_shaders::atlas::Atlases;
 use crate::pack_shaders::draws::{Layer, Phase, Sampling};
 use crate::pack_shaders::entities::{
-    self as materials, Image, Images, Look, Material, Reader, Stage, View, file_of, glint_matrix, sampling_of,
-    sprite_of,
+    self as materials, Image, Images, Look, Material, Reader, Shine, Stage, View, file_of, glint_matrix, sampling_of,
+    sprite_of, sprite_of_model,
 };
 use crate::pack_shaders::pipelines::{Family, PackShaders};
 use crate::pack_shaders::vertices::Vertex;
@@ -20,17 +21,24 @@ const HAND: usize = 1;
 const EYES: usize = 2;
 const SCREEN: usize = 3;
 const SILHOUETTES: usize = 4;
+/// The icons of the items, one at a time.
+const ICONS: usize = 5;
 
 /// Rectangle of the instances whose vertices carry places in the sheet themselves.
 const PLACED_BY_FACE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
 #[derive(Default)]
 pub(super) struct Handover {
+    /// The families handed over: one may be without the other.
+    pub entities: bool,
+    items: bool,
     /// Instances of the frame, by part.
-    taken: [Vec<Taken>; 5],
+    taken: [Vec<Taken>; 6],
     silhouettes: bool,
     /// How far the glint went, in images.
     pub glint: [f32; 2],
+    /// Its images: of the items, of the armours.
+    glints: [Option<usize>; 2],
     /// Images met so far, and those found under a pixel of the sheet by what reads it.
     images: Vec<Known>,
     under: HashMap<([u32; 2], Reader), Option<usize>>,
@@ -42,6 +50,8 @@ pub(super) struct Handover {
     /// By first vertex: rank of the model, kind of the special item.
     model_at: HashMap<u32, usize>,
     special_at: HashMap<u32, u16>,
+    /// By first vertex: is a mesh of an item, or of a block shown like one.
+    item_at: HashMap<u32, bool>,
 }
 
 struct Known {
@@ -50,6 +60,8 @@ struct Known {
     rect: [f32; 4],
     reader: Reader,
     made: Option<Image>,
+    /// Rank of the first one made of the same atlas: what is drawn with one can be drawn with the other.
+    alike: usize,
     /// Its pixels changed in the sheet since it was made.
     stale: bool,
 }
@@ -68,6 +80,8 @@ struct Taken {
     order: u8,
     /// The distance of its material is already in its matrices.
     placed: bool,
+    /// Light of each corner of a block on its way.
+    corners: Option<[f32; 4]>,
 }
 
 /// What tells the materials of the instances.
@@ -77,6 +91,22 @@ pub(super) struct Clues<'a> {
     pub specials: &'a HashMap<Vec<u32>, Vec<SpecialGroup>>,
     /// First vertex of the meshes of the frames.
     pub frames: &'a [u32],
+    /// Meshes of the items, by model: groups of a tint.
+    pub items: &'a HashMap<u32, Vec<(i32, u32, u32, bool)>>,
+    /// Those of the blocks, and of the frames.
+    pub meshes: &'a [Vec<(i32, u32, u32)>],
+    /// First vertices of the faces without a hole of the blocks on their way.
+    pub solid: &'a hashbrown::HashSet<u32>,
+}
+
+/// Where the faces of a part of the frame are drawn: which part, seen through what, in which light, with a glint moved by
+/// how much.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    part: usize,
+    view: &'a View<'a>,
+    lightmap: &'a wgpu::TextureView,
+    glint: [f32; 2],
 }
 
 /// Faces that are drawn together.
@@ -127,7 +157,7 @@ fn of_model(layer: &str, equipment: bool, pass: usize, light: u32, image: &str) 
         1 if worn => near(Material::Cracks),
         1 if light & LIGHT_EMISSIVE != 0 => plain(Material::Emissive),
         1 if light & LIGHT_SCROLL != 0 => plain(Material::Wind),
-        1 if is_pattern(image) => plain(Material::Pattern),
+        1 | PASS_TRANSLUCENT_SOLID if is_pattern(image) => plain(Material::Pattern),
         1 => plain(Material::Translucent),
         2 => plain(Material::Eyes),
         3 => plain(Material::WaterMask),
@@ -194,8 +224,7 @@ impl Handover {
         self.taken.iter().flatten().map(|taken| taken.material).collect()
     }
 
-    /// Takes the instance if the game draws it with its programs of the entities: not the items, the blocks, the maps,
-    /// the lightning.
+    /// Takes the instance if the game draws it with the programs of a family handed over: not the maps, the lightning.
     pub fn take(
         &mut self,
         known: &Clues<'_>,
@@ -207,6 +236,23 @@ impl Handover {
         const QUAD: u32 = 0;
         const PAINTING: std::ops::Range<u32> = 6..42;
         let (src, rank) = (src & 15, src >> 4);
+        if src != 0
+            && let Some(material) = self.item(known, first, pass, inst.light)
+        {
+            if self.items {
+                let corners = (inst.light & LIGHT_CORNERS != 0).then_some(inst.rect);
+                let inst = Instance { rect: PLACED_BY_FACE, ..inst };
+                // What blends comes after all the rest, in the order of our batches: that of the game in the world. In a
+                // hand, a screen or an icon the game sorts it too: seen only where two of them overlap.
+                let order = if material.stage() == Stage::Translucent { u8::MAX } else { 0 };
+                let taken = Taken { src, first, count, inst, material, image: None, order, placed: false, corners };
+                self.taken[part].push(taken);
+            }
+            return self.items;
+        }
+        if !self.entities {
+            return false;
+        }
         let (material, placed, reader);
         let mut inside_out = false;
         if src == 0 {
@@ -257,9 +303,33 @@ impl Handover {
             material,
             image,
             order,
-            placed: placed && part != SCREEN,
+            placed: placed && !matches!(part, SCREEN | ICONS),
+            corners: None,
         });
         true
+    }
+
+    /// Material of an item or of a block that is no part of the terrain; `None`: it is something else.
+    fn item(&mut self, known: &Clues<'_>, first: u32, pass: usize, light: u32) -> Option<Material> {
+        if light & LIGHT_CORNERS != 0 {
+            return Some(match pass {
+                PASS_ITEM_TRANSLUCENT => Material::BlockTranslucent,
+                // Leaves that nothing is seen through.
+                PASS_SOLID => Material::Block,
+                _ if known.solid.contains(&first) => Material::Block,
+                _ => Material::BlockCutout,
+            });
+        }
+        let is_item = *self.item_at.entry(first).or_insert_with(|| {
+            let blocks = known.meshes.iter().flatten().any(|group| group.1 == first) && !known.frames.contains(&first);
+            blocks || known.items.values().flatten().any(|group| group.1 == first)
+        });
+        let shine = match light {
+            _ if light >> 16 & 3 == 0 => Shine::Not,
+            _ if light & LIGHT_GLINT_SPECIAL != 0 => Shine::Special,
+            _ => Shine::Glint,
+        };
+        is_item.then(|| Material::of_item(pass == PASS_ITEM_TRANSLUCENT, shine))
     }
 
     /// Takes a silhouette of a glowing entity, whatever it is of. `pass`: the one that draws what it is of.
@@ -281,7 +351,8 @@ impl Handover {
         let image = if rect == PLACED_BY_FACE { None } else { self.find(known.atlas, middle(rect), reader) };
         let inst = Instance { rect, light: 0xf0f0, overlay: 10 << 16, ..inst };
         self.silhouettes = true;
-        self.taken[SILHOUETTES].push(Taken { src, first, count, inst, material, image, order: 0, placed: false });
+        let (order, placed, corners) = (0, false, None);
+        self.taken[SILHOUETTES].push(Taken { src, first, count, inst, material, image, order, placed, corners });
     }
 
     /// Rank of the model whose vertices start there.
@@ -314,8 +385,9 @@ impl Handover {
         let found = atlas.at(pixel).map(|(name, rect)| {
             let same = |known: &Known| known.rect == rect && known.reader == reader;
             self.images.iter().position(same).unwrap_or_else(|| {
-                self.images.push(Known { name: name.to_owned(), rect, reader, made: None, stale: false });
-                self.images.len() - 1
+                let (name, alike) = (name.to_owned(), self.images.len());
+                self.images.push(Known { name, rect, reader, made: None, alike, stale: false });
+                alike
             })
         });
         self.under.insert(key, found);
@@ -334,7 +406,20 @@ struct Source<'a> {
     queue: &'a wgpu::Queue,
     atlases: Option<&'a Atlases>,
     atlas: &'a crate::entity_atlas::EntityAtlas,
+    /// Names of the images of the models of the items, then of the blocks.
+    sprites: [&'a [String]; 2],
     copies: Option<wgpu::CommandEncoder>,
+}
+
+impl Source<'_> {
+    /// Image of a model of an item or of a block, if `name` is one.
+    fn of_model(&self, name: &str) -> Option<Image> {
+        let named = |kind: &str, names: &'_ [String]| {
+            let rank: usize = name.strip_prefix(kind)?.parse().ok()?;
+            sprite_of_model(self.atlases?, names.get(rank)?)
+        };
+        named("#item/", self.sprites[0]).or_else(|| named("#block/", self.sprites[1]))
+    }
 }
 
 impl Handover {
@@ -345,7 +430,8 @@ impl Handover {
         if known.made.is_some() && !stale {
             return;
         }
-        let of_atlas = sprite_of(&known.name, known.reader).and_then(|(atlas, sprite)| {
+        let of_atlas = from.of_model(&known.name).or_else(|| {
+            let (atlas, sprite) = sprite_of(&known.name, known.reader)?;
             let (atlas, view) = from.atlases?.get(atlas)?;
             let place = atlas.uv(atlas.sprite(&sprite));
             Some(Image { view: view.clone(), sampling: Sampling::default(), place })
@@ -365,6 +451,9 @@ impl Handover {
             let images = self.on_card.get_or_insert_with(|| Images::new(device, from.queue));
             Some(images.cut(device, copies, from.atlas.sheet()?, known.rect, (trim, sampling_of(meta.as_deref()))))
         });
+        let view = known.made.as_ref().map(|made| made.view.clone());
+        let same = |other: &Known| other.made.as_ref().map(|made| &made.view) == view.as_ref();
+        self.images[image].alike = self.images.iter().position(same).unwrap_or(image);
     }
 }
 
@@ -395,14 +484,32 @@ fn halves(word: u32) -> [i16; 2] {
     [word as u16 as i16, (word >> 16) as u16 as i16]
 }
 
+/// Light of the blocks, then of the sky.
+fn light_of(word: u32) -> [i16; 2] {
+    [(word & 0xff) as i16, (word >> 8 & 0xff) as i16]
+}
+
 const NO_OVERLAY: [i16; 2] = [0, 10];
 
 impl EntityRenderer {
-    /// The entities are drawn by the shaders of the packs from the next upload on, or by ours.
-    pub(crate) fn hand_over(&mut self, to_the_packs: bool) {
-        if to_the_packs != self.for_packs.is_some() {
-            self.for_packs = to_the_packs.then(Default::default);
+    /// The entities, and the items with the blocks on their way, are drawn by the shaders of the packs from the next
+    /// upload on, or by ours.
+    pub(crate) fn hand_over(&mut self, entities: bool, items: bool) {
+        let now = self.for_packs.as_ref().map_or((false, false), |kept| (kept.entities, kept.items));
+        if now != (entities, items) {
+            let kept = || Box::new(Handover { entities, items, ..Default::default() });
+            self.for_packs = (entities || items).then(kept);
         }
+    }
+
+    /// The shaders of the packs draw the entities, not only the items.
+    pub(super) fn entities_handed_over(&self) -> bool {
+        self.for_packs.as_ref().is_some_and(|kept| kept.entities)
+    }
+
+    /// Names of the images of the models of the items, then of the blocks.
+    fn sprites(&self) -> [&[String]; 2] {
+        [&self.item_sprites, self.objects.block_sprites()]
     }
 
     /// Records what the last upload left to the packs. `lightmap`: colours of the light levels; `views`: what the world,
@@ -412,7 +519,7 @@ impl EntityRenderer {
         &mut self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         packs: &mut PackShaders,
-        lightmap: &wgpu::TextureView,
+        lightmap: &wgpu::Texture,
         views: [Option<View<'_>>; 4],
         with: impl Fn(&mut PackShaders, usize, &View<'_>),
     ) {
@@ -425,56 +532,151 @@ impl EntityRenderer {
             kept.on_card = None;
         }
         // The glints, first of all: they go with other images.
-        let glints = ["#glint", "#glint_armor"].map(|name| {
+        kept.glints = ["#glint", "#glint_armor"].map(|name| {
             let rect = self.atlas.placed(name)?;
             kept.find(&self.atlas, middle(rect), Reader::Other)
         });
-        kept.on_card.get_or_insert_with(|| Images::new(device, queue));
+        let white = kept.on_card.get_or_insert_with(|| Images::new(device, queue)).white.clone();
+        let lightmap = &packs.light_view(lightmap);
         let mut faces = Faces::default();
         for (part, view) in views.iter().enumerate() {
             let Some(view) = view else { continue };
             if part != WORLD {
                 packs.draws.new_batch();
             }
-            packs.draws.set_rows(view.rows);
+            packs.draws.aim(view.target);
             for part in [Some(part), (part == WORLD).then_some(SILHOUETTES)].into_iter().flatten() {
-                faces.vertices.clear();
-                faces.pieces.clear();
-                let (atlases, atlas) = (packs.atlases.as_ref(), &self.atlas);
-                let mut from = Source { device, queue, atlases, atlas, copies: None };
-                self.place_faces(&mut kept, &mut from, part, view, &mut faces);
-                for glint in glints.into_iter().flatten() {
-                    kept.make(glint, &mut from);
-                }
-                if let Some(copies) = from.copies {
-                    queue.submit([copies.finish()]);
-                }
-                record(&kept, packs, lightmap, (part, view), glints, &mut faces);
+                let lightmap = if part == SCREEN { &white } else { lightmap };
+                let place = Place { part, view, lightmap, glint: kept.glint };
+                self.record_part((device, queue), &mut kept, packs, place, &mut faces);
             }
             with(packs, part, view);
         }
-        packs.draws.set_rows(None);
+        packs.draws.aim(None);
         self.for_packs = Some(kept);
     }
 
-    /// Draws a part of the frame with the shaders of the packs, around what they leave us, like in the game: what does
-    /// not blend, what blends, then the translucent items. `camera`: group 0 for our own.
+    /// Records the instances taken for a part of the frame.
+    fn record_part(
+        &self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        kept: &mut Handover,
+        packs: &mut PackShaders,
+        place: Place<'_>,
+        faces: &mut Faces,
+    ) {
+        faces.vertices.clear();
+        faces.pieces.clear();
+        let (atlases, atlas) = (packs.atlases.as_ref(), &self.atlas);
+        let mut from = Source { device, queue, atlases, atlas, sprites: self.sprites(), copies: None };
+        self.place_faces(kept, &mut from, place.part, place.view, faces);
+        for glint in kept.glints.into_iter().flatten() {
+            kept.make(glint, &mut from);
+        }
+        if let Some(copies) = from.copies {
+            queue.submit([copies.finish()]);
+        }
+        record(kept, packs, place, faces);
+    }
+
+    /// Records the icons that the interface asked for since the last frame: after [`Self::record_for_packs`]. Each is a
+    /// batch, and stays in its cell.
+    pub(crate) fn record_icons(
+        &mut self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        packs: &mut PackShaders,
+        atlas: &mut crate::item_atlas::ItemAtlas,
+    ) {
+        let icons = atlas.take_for_packs();
+        if icons.is_empty() {
+            return;
+        }
+        let Some(mut kept) = self.for_packs.take() else { return };
+        let white = kept.on_card.get_or_insert_with(|| Images::new(device, queue)).white.clone();
+        let side = atlas.size as f32;
+        // From pixels, down, to the image; what is nearer is larger.
+        let projection = Mat4::from_translation(Vec3::new(-1.0, 1.0, 0.5))
+            * Mat4::from_scale(Vec3::new(2.0 / side, -2.0 / side, 1.0 / 2000.0));
+        let target = Some((atlas.size, atlas.size));
+        packs.draws.aim(target);
+        // The instances of the frame are already on the card: theirs are placed like those of an item in a hand.
+        let of_the_frame = (std::mem::take(&mut self.instances), std::mem::take(&mut self.mats));
+        let mut faces = Faces::default();
+        for icon in &icons {
+            let [x, y, width, height] = icon.cell.map(|c| c as f32);
+            let middle = Vec3::new(x + width / 2.0, y + height / 2.0, 0.0);
+            let cell = Mat4::from_translation(middle) * Mat4::from_scale(Vec3::new(width, -height, width));
+            self.mats.clear();
+            for layer in &icon.layers {
+                let model = atlas.models.baked(layer.model).unwrap_or(&atlas.models.missing);
+                let [display, local] = [&model.display, &layer.local].map(|m| Mat4::from_cols_array_2d(m).transpose());
+                self.push_item_layer(&atlas.models, layer, cell * display * local, 0xf0f0 | LIGHT_GUI);
+            }
+            self.sheet_grew |= self.atlas.flush(device, queue);
+            let frames = self.frame_meshes();
+            let clues = Clues {
+                atlas: &self.atlas,
+                layers: &self.layers,
+                specials: &self.special_meshes,
+                frames: &frames,
+                items: &self.item_meshes,
+                meshes: &self.objects.meshes,
+                solid: &self.objects.moving_faces.solid,
+            };
+            for pass in PASS_ORDER {
+                for instance in self.instances[pass].drain(..) {
+                    kept.take(&clues, ICONS, pass, instance);
+                }
+            }
+            packs.draws.new_batch();
+            let view = View {
+                projection,
+                rotation: Mat4::IDENTITY,
+                eye: Vec3::ZERO,
+                fog: None,
+                lights: icon.lights,
+                flat: true,
+                target,
+                scissor: Some(icon.cell),
+            };
+            let place = Place { part: ICONS, view: &view, lightmap: &white, glint: atlas.glint_scroll() };
+            self.record_part((device, queue), &mut kept, packs, place, &mut faces);
+        }
+        (self.instances, self.mats) = of_the_frame;
+        packs.draws.aim(None);
+        self.for_packs = Some(kept);
+    }
+
+    /// Draws a part of the frame, or a half of it, with the shaders of the packs, around what they leave us, like in the
+    /// game: what does not blend, then what blends, the translucent items and what hides the water. `camera`: group 0 for
+    /// our own.
     pub(crate) fn draw_with_packs(
         &self,
         packs: &PackShaders,
-        part: usize,
+        (part, asked): (usize, Half),
         camera: &wgpu::BindGroup,
         pass: &mut wgpu::RenderPass<'_>,
     ) {
-        let replay = |stage, pass: &mut _| packs.draws.replay(Family::Entities, layer(part, stage), pass);
-        for (stage, half) in [(Stage::Solid, Half::Solid), (Stage::Translucent, Half::Blended)] {
-            replay(stage, pass);
+        let replay = |family, stage, pass: &mut _| packs.draws.replay(family, layer(part, stage), pass);
+        let ours = |half, pass: &mut wgpu::RenderPass<'_>| {
             pass.set_bind_group(0, camera, &[]);
             self.draw_batches(pass, part, half);
+        };
+        if asked != Half::Blended {
+            replay(Family::Entities, Stage::Solid, pass);
+            replay(Family::Items, Stage::Solid, pass);
+            ours(Half::Solid, pass);
         }
+        if asked == Half::Solid {
+            return;
+        }
+        replay(Family::Entities, Stage::Translucent, pass);
+        ours(Half::Blended, pass);
+        replay(Family::Items, Stage::Translucent, pass);
         if part == WORLD {
-            replay(Stage::Last, pass);
+            replay(Family::Entities, Stage::Last, pass);
         }
+        ours(Half::Last, pass);
     }
 
     /// Vertices of the world that the last upload left to the packs, by four.
@@ -486,7 +688,8 @@ impl EntityRenderer {
     ) -> Vec<Vertex> {
         let mut kept = self.for_packs.take().expect("handed over");
         kept.on_card = Some(Images::new(device, queue));
-        let mut from = Source { device, queue, atlases: None, atlas: &self.atlas, copies: None };
+        let sprites = self.sprites();
+        let mut from = Source { device, queue, atlases: None, atlas: &self.atlas, sprites, copies: None };
         let mut faces = Faces::default();
         self.place_faces(&mut kept, &mut from, WORLD, view, &mut faces);
         self.for_packs = Some(kept);
@@ -495,12 +698,13 @@ impl EntityRenderer {
 
     /// Faces of a part of the frame, in the order they were placed.
     fn place_faces(&self, kept: &mut Handover, from: &mut Source<'_>, part: usize, view: &View<'_>, faces: &mut Faces) {
-        if part == WORLD {
+        if part == WORLD && kept.entities {
             self.place_shadows(kept, from, view, faces);
         }
         let mut list = std::mem::take(&mut kept.taken[part]);
         for taken in list.drain(..) {
-            let Taken { src, first, count, inst, material, image, order, placed } = taken;
+            let Taken { src, first, count, inst, material, image, order, placed, corners } = taken;
+            let of_items = material.family() == Family::Items;
             let nearer = if placed { material.distance() } else { 1.0 };
             let at = |m: &PartMat, p: [f32; 3]| (blocks::part_point(m, Vec3::from(p) / 16.0) - view.eye) / nearer;
             let part_of = |i: usize| self.mats.get(inst.base as usize + i).filter(|m| m.m[3][3] != 0.0);
@@ -515,7 +719,7 @@ impl EntityRenderer {
             let look = Vertex {
                 color: inst.color.to_le_bytes(),
                 overlay: if moves || eaten { NO_OVERLAY } else { halves(inst.overlay) },
-                light: [(inst.light & 0xff) as i16, (inst.light >> 8 & 0xff) as i16],
+                light: light_of(inst.light),
                 ..Default::default()
             };
             let models = &self.source.entity_models;
@@ -526,14 +730,20 @@ impl EntityRenderer {
             }
             // Of its first part, the pose of the whole but for what the animation moves.
             let origin = (0..64).find_map(part_of).map_or(Vec3::ZERO, |m| blocks::part_point(m, Vec3::ZERO));
-            let distance = if view.flat { 0.0 } else { origin.distance_squared(view.eye) };
+            let distance = if view.flat || of_items { 0.0 } else { origin.distance_squared(view.eye) };
+            // Around a compass, the glint is as large in the hand as in the world, and in a screen too.
+            let around = match inst.light {
+                light if light & LIGHT_GUI != 0 => 0.5,
+                light if light & LIGHT_FIRST_PERSON != 0 => 0.75,
+                _ => 1.0,
+            };
             for image in image.into_iter().chain(mask.flatten()) {
                 kept.make(image, from);
             }
             // Nothing is drawn of an image that is not there.
-            let mut face = |kept: &mut Handover, corners: [([f32; 3], [f32; 2]); 4], normal: [f32; 3], m: &PartMat| {
+            let mut face = |kept: &mut Handover, points: [([f32; 3], [f32; 2]); 4], facing: [f32; 3], m: &PartMat| {
                 let [x, y, w, h] = inst.rect;
-                let pixels = corners.map(|(_, uv)| [x + uv[0] * w, y + uv[1] * h]);
+                let pixels = points.map(|(_, uv)| [x + uv[0] * w, y + uv[1] * h]);
                 let of_face = |kept: &mut Handover| {
                     let across = |i: usize| (pixels[0][i] + pixels[2][i]) / 2.0;
                     kept.find(from.atlas, [across(0), across(1)], Reader::Other)
@@ -546,11 +756,20 @@ impl EntityRenderer {
                 let whole = inst.rect == known.rect;
                 let uv = |i: usize| {
                     let [px, py] = pixels[i];
-                    made.uv(if whole { corners[i].1 } else { [(px - left) / width, (py - top) / height] })
+                    made.uv(if whole { points[i].1 } else { [(px - left) / width, (py - top) / height] })
                 };
-                let normal = blocks::part_normal(m, Vec3::from(normal)).normalize_or_zero().to_array();
+                let normal = blocks::part_normal(m, Vec3::from(facing)).normalize_or_zero().to_array();
+                let image = if of_items { known.alike } else { image };
                 let key = Key { material, image, mask: mask.flatten(), moved };
-                let corner = |i: usize| Vertex { position: at(m, corners[i].0).to_array(), uv: uv(i), normal, ..look };
+                let side = material.places_its_glint().then(|| rc_assets::geom::Dir::nearest(facing)).flatten();
+                let corner = |i: usize| {
+                    let position = at(m, points[i].0).to_array();
+                    let glint_uv = side.map_or([0.0; 2], |side| {
+                        crate::item_atlas::special_glint_uv(points[i].0.map(|c| c / 16.0), side, around)
+                    });
+                    let light = corners.map_or(look.light, |lights| light_of(lights[i] as u32));
+                    Vertex { position, uv: uv(i), light, glint_uv, normal, ..look }
+                };
                 faces.piece(key, order, distance, [0, 1, 2, 3].map(corner));
             };
             if let Some(model) = model {
@@ -572,7 +791,7 @@ impl EntityRenderer {
         }
         // Its storage serves again.
         kept.taken[part] = list;
-        if part == WORLD {
+        if part == WORLD && kept.entities {
             self.place_beams(kept, from, view, faces);
         }
     }
@@ -615,7 +834,7 @@ impl EntityRenderer {
                         color: color.to_le_bytes(),
                         uv: made.uv(uv),
                         overlay: NO_OVERLAY,
-                        light: [(light & 0xff) as i16, (light >> 8 & 0xff) as i16],
+                        light: light_of(light),
                         normal,
                         ..Default::default()
                     }
@@ -627,14 +846,8 @@ impl EntityRenderer {
 }
 
 /// Puts the faces of a part of the frame in the order of the game, and records them.
-fn record(
-    kept: &Handover,
-    packs: &mut PackShaders,
-    lightmap: &wgpu::TextureView,
-    (part, view): (usize, &View<'_>),
-    glints: [Option<usize>; 2],
-    Faces { vertices, pieces }: &mut Faces,
-) {
+fn record(kept: &Handover, packs: &mut PackShaders, place: Place<'_>, Faces { vertices, pieces }: &mut Faces) {
+    let Place { part, view, lightmap, glint: scroll } = place;
     let Some(images) = &kept.on_card else { return };
     pieces.sort_by(|a, b| {
         let (first, then) = (a.key.material.stage(), b.key.material.stage());
@@ -655,10 +868,10 @@ fn record(
         alike.iter().for_each(|piece| together.extend_from_slice(&vertices[piece.vertices.clone()]));
         let glint = material.glint();
         let texture = match glint {
-            Some((repeated, _)) => glint_matrix(kept.glint, repeated),
+            Some((repeated, _)) => glint_matrix(scroll, repeated),
             None => Mat4::from_translation(Vec3::new(moved[0], moved[1], 0.0)),
         };
-        let glint = glint.and_then(|(_, armor)| made(glints[usize::from(armor)]?));
+        let glint = glint.and_then(|(_, armor)| made(kept.glints[usize::from(armor)]?));
         let look = Look { material, image, mask: mask.and_then(made), glint, texture };
         let layer = layer(part, material.stage());
         materials::draw(packs, layer, view, (images, lightmap), look, &together);
@@ -674,6 +887,7 @@ fn layer(part: usize, stage: Stage) -> Layer {
         (HAND, _) => Layer::Hand(phase),
         (EYES, _) => Layer::Eyes(phase),
         (SCREEN, _) => Layer::Screen(phase),
+        (ICONS, _) => Layer::Icons(phase),
         _ => Layer::Silhouettes,
     }
 }

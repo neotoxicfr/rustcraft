@@ -19,7 +19,7 @@ use super::{
     CAM_GUI, CAM_HAND, CAM_TOTEM, CAM_WORLD, CameraUniform, DEPTH_CLEAR, DrawArgs, DrawIndexedArgs, DrawKey, FrameEnv,
     Renderer, VisSnapshot, WalkKey, WalkResult, lists, perspective,
 };
-use crate::entity_render::{items_3d_lights, world_lights};
+use crate::entity_render::{Half, items_3d_lights, world_lights};
 use crate::gpu_time::Role;
 use crate::options::Options;
 use crate::pack_shaders::copies::FullScreen;
@@ -28,8 +28,8 @@ use crate::pack_shaders::entities::View;
 use crate::pack_shaders::gui::PackImages;
 use crate::pack_shaders::pipelines::{self, Family, PackShaders};
 use crate::pack_shaders::post_chain::{DepthsRead, Drawn, GameImages, Moments};
-use crate::pack_shaders::uniforms::{FrameValues, time_for_effects};
-use crate::pack_shaders::{PackShaderSources, atlas};
+use crate::pack_shaders::uniforms::{Block, FrameValues, time_for_effects};
+use crate::pack_shaders::{PackShaderSources, atlas, fx};
 use crate::perf_log::ListStage;
 use crate::present_watch::Stage;
 use crate::sky::SkyOrder;
@@ -134,10 +134,15 @@ impl Renderer {
         self.tags.oit = oit_on;
         self.text_displays.oit = oit_on;
         self.gui.upload(&self.device, &self.queue, &mut self.up);
-        let entities_by_packs = self.pack_shaders.as_ref().is_some_and(|p| p.will_draw(Family::Entities, oit_on));
+        let by_packs = |family| self.pack_shaders.as_ref().is_some_and(|p| p.will_draw(family, oit_on));
+        let (entities_by_packs, items_by_packs) = (by_packs(Family::Entities), by_packs(Family::Items));
         if let Some(e) = &mut self.entities {
-            e.hand_over(entities_by_packs);
+            e.hand_over(entities_by_packs, items_by_packs);
             e.upload(&self.device, &self.queue, &mut self.up);
+        }
+        if let Some(icons) = &mut self.gui.items {
+            let with_entities = self.entities.is_some();
+            icons.hand_over([entities_by_packs && with_entities, items_by_packs && with_entities]);
         }
         let gui = &self.gui;
         self.tags.upload(&self.device, &self.queue, &mut self.up, gui.glyph_gen, || gui.glyph_view());
@@ -174,7 +179,23 @@ impl Renderer {
         };
         if let Some(packs) = &mut self.pack_shaders {
             packs.begin(&values, oit_on);
-            // The families drawn this way are recorded here.
+            // The families drawn this way are recorded here, those of the world first: they are one batch.
+            packs.draws.set(Block::Projection(proj));
+            packs.record_sky(sky_view, env);
+            packs.record_light();
+            let seen = fx::View { rotation: sky_view, eye: local, fog: &env.fog };
+            packs.record_clouds((&self.device, &self.queue), &seen, &self.sky);
+            packs.record_border(&seen, &self.weather.wall);
+            packs.record_cracks(&seen, &self.cracks);
+            packs.record_leashes(&seen, &self.leash.verts, &self.lightmap);
+            packs.record_lines(&seen, &self.outline, &self.debug_lines, size.0);
+            packs.record_debug(&seen, &self.debug_lines);
+            if let Some(e) = &self.entities {
+                packs.record_lightning(&seen, e);
+                packs.record_portals(&seen, &e.blocks.fx);
+                packs.record_beams(&seen, &e.blocks.fx);
+            }
+            packs.record_crosshair(perspective(self.view.hud_fov), &self.debug_lines);
             let world = View {
                 projection: proj,
                 rotation: sky_view,
@@ -182,25 +203,30 @@ impl Renderer {
                 fog: Some(&env.fog),
                 lights: directions(world_lights(self.shade == rc_mesh::wire::SHADE_NETHER)),
                 flat: false,
-                rows: None,
+                target: None,
+                scissor: None,
             };
             let hand = View { projection: perspective(self.view.hud_fov), ..world };
             let light = packs.light_view(&self.lightmap);
             let gui = &self.gui;
             let texts = |packs: &mut _, hand, view: &View<'_>| gui.record_world_texts(packs, hand, view, &light);
-            if let Some(e) = self.entities.as_mut().filter(|_| entities_by_packs) {
+            if let Some(e) = self.entities.as_mut().filter(|_| entities_by_packs || items_by_packs) {
                 let still = View { rotation: glam::Mat4::IDENTITY, eye: glam::Vec3::ZERO, fog: None, ..hand };
                 let totem = View { lights: directions(items_3d_lights()), ..still };
                 let of_screens = directions(crate::special::entity_in_ui_lights());
-                let rows = self.gui.rows_of_models(&self.device);
-                let screen = View { lights: of_screens, flat: true, rows, ..still };
+                let target = self.gui.size_of_models(&self.device);
+                let screen = View { lights: of_screens, flat: true, target, ..still };
                 let screens = screen_projection.map(|projection| View { projection, ..screen });
                 let views = [Some(world), self.view.hand.then_some(hand), self.view.hand.then_some(totem), screens];
-                e.record_for_packs((&self.device, &self.queue), packs, &light, views, |packs, part, view| {
+                let gpu = (&self.device, &self.queue);
+                e.record_for_packs(gpu, packs, &self.lightmap, views, |packs, part, view| {
                     if part <= 1 {
                         texts(packs, part == 1, view);
                     }
                 });
+                if let Some(icons) = &mut self.gui.items {
+                    e.record_icons(gpu, packs, icons);
+                }
             } else {
                 texts(packs, false, &world);
                 if self.view.hand {
@@ -262,17 +288,23 @@ impl Renderer {
         self.blur.release_idle_targets(frame_now);
         self.post_fx.release_idle_targets(frame_now);
         // Storage of the next frame's objects (solids or stages).
+        let lightning_by_packs = self.drawn_by_packs(Family::Lightning);
         if let Some(e) = &mut self.entities {
             e.oit = oit_on;
+            e.lightning_by_packs = lightning_by_packs;
         }
 
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         if let Some(t) = &mut self.timer {
             t.begin(&mut enc);
         }
+        if let Some(packs) = &mut self.pack_shaders {
+            packs.encode_light(&mut enc, &self.lightmap, self.lightmap_colors.as_ref());
+        }
         // Last pass of the frame: that of the interface after the blur if there is one.
         let last_pass = blur_radius.is_none();
-        self.gui.encode_items(&self.queue, &mut self.up, &mut enc, self.timer.as_ref());
+        let packs = self.pack_shaders.as_ref();
+        self.gui.encode_items(&self.queue, &mut self.up, &mut enc, self.timer.as_ref(), packs);
         self.gui.encode_asides(&mut enc, self.pack_draws_lists(), |pass| self.draw_models_of_screens(pass));
         // The pass that draws the hand and the interface.
         let post = !effects.is_empty() && self.can_capture;
@@ -280,7 +312,7 @@ impl Renderer {
         let mut world_icon = self.world_icon_request.take();
         let world_icon_copied = world_icon.is_some();
         // The shaders of the packs read the depth they draw at: the whole range for the world, then for the hand.
-        let hand_pass = if world_icon_copied || self.pack_shaders.is_some() {
+        let hand_pass = if world_icon_copied || self.pack_shaders.as_ref().is_some_and(PackShaders::draw_on_the_frame) {
             HandPass::Own
         } else {
             HandPass::of_frame(PassMerges::from_switches(), oit_on, glow, post)
@@ -457,9 +489,6 @@ impl Renderer {
                 pass.set_bind_group(0, &self.bind, &[]);
                 if !self.pack_draws(Family::Particles, Layer::Translucent, &mut pass) {
                     self.particles.draw_translucent(&mut pass);
-                }
-                if !self.pack_draws(Family::Cracks, Layer::Translucent, &mut pass) {
-                    self.cracks.draw(&mut pass, true);
                 }
                 if !self.pack_draws(Family::Lines, Layer::Translucent, &mut pass) {
                     self.outline.draw(&mut pass, true);
@@ -672,12 +701,15 @@ impl Renderer {
         &mut self,
         shaders: Option<&PackShaderSources>,
         images: Option<PackImages>,
+        assets: &rc_assets::Assets,
     ) -> BTreeSet<String> {
         let made = shaders.map(|s| PackShaders::new(&self.device, s, self.config.format, pipelines::DRAWN));
         let (mut packs, mut left_out) = made.unwrap_or_default();
         let PackImages { atlases, settings, alone } = images.unwrap_or_default();
         if let (Some(packs), Some(shaders)) = (&mut packs, shaders) {
-            left_out.extend(packs.load_atlases((&self.device, &self.queue), &shaders.replaced, atlases, settings));
+            let card = (&self.device, &self.queue);
+            left_out.extend(packs.load_atlases(card, &shaders.replaced, atlases, settings));
+            packs.load_images(card, assets);
         }
         self.pack_shaders = packs.filter(|packs| !packs.families.is_empty());
         let drawn = |family| self.pack_shaders.as_ref().is_some_and(|packs| packs.families.contains_key(&family));
@@ -709,6 +741,22 @@ impl Renderer {
             Ok(true) => self.gui.follow_atlases(atlases),
             Ok(false) => {}
             Err(why) => eprintln!("atlases for the shaders of packs: left as they are: {why}"),
+        }
+    }
+
+    /// Light levels of a tick, 16 × 16 RGBA8 (row = sky level), and what they were computed from.
+    pub fn set_lightmap(&mut self, input: rc_env::LightmapInput, rgba: &[u8]) {
+        if self.pack_shaders.as_mut().is_some_and(|packs| packs.takes_light(input)) {
+            return;
+        }
+        self.queue.write_texture(
+            self.lightmap.as_image_copy(),
+            rgba,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(64), rows_per_image: Some(16) },
+            self.lightmap.size(),
+        );
+        if let Some(colors) = &self.lightmap_colors {
+            self.queue.write_buffer(colors, 0, rgba);
         }
     }
 
@@ -755,6 +803,20 @@ impl Renderer {
 
     fn pack_draws_lists(&self) -> Option<&Draws> {
         self.pack_shaders.as_ref().map(|packs| &packs.draws)
+    }
+
+    /// Same for the traces always in front. The programs of the packs test the depth, as in the game, which has emptied
+    /// it by then: here they are put in front of everything, and one trace over another by their order.
+    pub(super) fn packs_draw_front_lines(&self, pass: &mut wgpu::RenderPass<'_>) -> bool {
+        if !self.drawn_by_packs(Family::Lines) {
+            return false;
+        }
+        // The hand has its own pass then: this one has the whole range of depths.
+        let whole = PassViewport::full((self.config.width, self.config.height));
+        whole.with_depth(1.0, 1.0).set(pass);
+        self.pack_draws(Family::Lines, Layer::Front, pass);
+        whole.set(pass);
+        true
     }
 
     fn drawn_by_packs(&self, family: Family) -> bool {
@@ -878,7 +940,7 @@ impl Renderer {
             && let Some(e) = &self.entities
         {
             pass.set_bind_group(0, &self.hand_bind, &[]);
-            self.draw_entities(e, 1, &self.hand_bind, pass);
+            self.draw_entities(e, (1, Half::Both), &self.hand_bind, pass);
             // Names of the held map's decorations, same camera.
             if !self.pack_draws(Family::WorldText, Layer::Hand(Phase::Translucent), pass) {
                 self.text_displays.draw_hand(pass);
@@ -894,12 +956,14 @@ impl Renderer {
             && let Some(e) = &self.entities
         {
             pass.set_bind_group(0, &self.totem_bind, &[]);
-            self.draw_entities(e, 2, &self.totem_bind, pass);
+            self.draw_entities(e, (2, Half::Both), &self.totem_bind, pass);
         }
         // 3D crosshair (F3): camera of the totem, whether the hand is shown or not (hand field, without fog, sway or
         // shake: it stays centred and only turns with the camera), hidden by the hand in front of it,
         // under the interface.
-        if self.debug_lines.has(crate::debug_render::Layer::Crosshair) {
+        if self.debug_lines.has(crate::debug_render::Layer::Crosshair)
+            && !self.pack_draws(Family::Lines, Layer::Crosshair, pass)
+        {
             pass.set_bind_group(0, &self.totem_bind, &[]);
             self.debug_lines.draw(pass, crate::debug_render::Layer::Crosshair);
         }
@@ -926,7 +990,7 @@ impl Renderer {
     fn draw_models_of_screens(&self, pass: &mut wgpu::RenderPass<'_>) {
         if let Some(e) = &self.entities {
             pass.set_bind_group(0, &self.gui_bind, &[]);
-            self.draw_entities(e, 3, &self.gui_bind, pass);
+            self.draw_entities(e, (3, Half::Both), &self.gui_bind, pass);
         }
     }
 
@@ -943,11 +1007,11 @@ impl Renderer {
     }
 
     /// Distance from `eye` (frame of the world camera), in blocks, of the farthest fog-piercing
-    /// draw the frame uploaded (`fog_cull`): 0 without one. The world border wall, the filled
-    /// debug faces and what the packs draw are not measured: infinite as soon as one is drawn.
+    /// draw the frame uploaded (`fog_cull`): 0 without one. The world border wall, the debug
+    /// faces and points and what the packs draw are not measured: infinite as soon as one is drawn.
     fn farthest_fog_piercing_draw(&self, eye: glam::Vec3) -> f64 {
         let of_packs = self.pack_shaders.as_ref().is_some_and(PackShaders::draw_the_world);
-        if of_packs || !self.weather.wall.order.is_empty() || self.debug_lines.draws_filled_faces() {
+        if of_packs || !self.weather.wall.order.is_empty() || self.debug_lines.draws_without_fog() {
             return f64::INFINITY;
         }
         let additive_entities = self.entities.as_ref().map_or(0.0, |entities| entities.farthest_additive_draw());
@@ -1372,6 +1436,10 @@ mod sky_order_tests;
 #[cfg(test)]
 #[path = "hand_pass_test.rs"]
 mod hand_pass_tests;
+
+#[cfg(all(test, windows))]
+#[path = "tests_ecarts_sh12_frame.rs"]
+mod tests_ecarts_sh12_frame;
 
 #[cfg(test)]
 mod tests {

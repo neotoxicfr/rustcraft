@@ -8,12 +8,17 @@ use std::time::Instant;
 
 use rayon::prelude::*;
 use rc_data::shader_table::{BlendEquation, BlendFactor, BlendOp, Compare, Component, Format, Pipeline, ShaderTable};
-use rc_pack_shaders::{Atlas, AtlasSettings, Content, Orientation, Replaced, Slot, SlotKind, Sources, Stage, Translated};
+use rc_pack_shaders::{
+    Atlas, AtlasSettings, Content, Orientation, Replaced, Slot, SlotKind, Sources, Stage, Translated,
+};
 
 use super::PackShaderSources;
 use super::atlas::{self, Atlases};
-use super::draws::Draws;
+use super::draws::{Draws, Layer, Texture, Vertices};
+use super::fx::Made;
+use super::images::Images;
 use super::post_chain::{Compiler, guarded};
+use super::sky::LightImage;
 use super::uniforms::FrameValues;
 use super::vertices::{Layout, Order};
 
@@ -63,8 +68,25 @@ impl Family {
 }
 
 /// Families that the frame draws from [`PackShaders`]. Whoever adds one adds its programs to those of `warning.rs`.
-pub(crate) const DRAWN: &[Family] =
-    &[Family::Entities, Family::Interface, Family::InterfaceText, Family::Panorama, Family::WorldText];
+pub(crate) const DRAWN: &[Family] = &[
+    Family::Sky,
+    Family::Clouds,
+    Family::WorldBorder,
+    Family::Entities,
+    Family::Lines,
+    Family::Debug,
+    Family::Lightning,
+    Family::Leash,
+    Family::Beams,
+    Family::Portals,
+    Family::Cracks,
+    Family::Light,
+    Family::Interface,
+    Family::InterfaceText,
+    Family::WorldText,
+    Family::Items,
+    Family::Panorama,
+];
 
 /// Family of a pipeline of the game; `None`: whole-screen passes, which belong to no family.
 pub(super) fn family(pipeline: &Pipeline) -> Option<Family> {
@@ -136,6 +158,11 @@ pub(crate) struct PackShaders {
     pub draws: Draws,
     /// Atlases that these families read, if one does.
     pub atlases: Option<Atlases>,
+    /// The other images that they read: see [`PackShaders::load_images`].
+    pub images: Images,
+    /// With the family of the light only.
+    pub(super) light: Option<LightImage>,
+    pub(super) made: Made,
     /// Those that improved transparency draws in stages. The frame does not do it their way: they are wholly ours while
     /// the option is on.
     staged: BTreeSet<Family>,
@@ -145,7 +172,7 @@ pub(crate) struct PackShaders {
     improved_transparency: bool,
     values: FrameValues,
     /// Colours of the light levels, and their view.
-    light: Option<(wgpu::Texture, wgpu::TextureView)>,
+    light_seen: Option<(wgpu::Texture, wgpu::TextureView)>,
 }
 
 /// Pipelines of a family, by the last part of their name.
@@ -212,11 +239,14 @@ impl PackShaders {
             families,
             draws,
             atlases: None,
+            images: Images::default(),
+            light: None,
+            made: Made::default(),
             staged,
             of_staged,
             improved_transparency: false,
             values: FrameValues::default(),
-            light: None,
+            light_seen: None,
         };
         let packs = (!packs.families.is_empty()).then_some(packs);
         (packs, of_packs(&shaders.replaced, fallen))
@@ -259,6 +289,16 @@ impl PackShaders {
         }
     }
 
+    /// Makes the other images that the families read, once those that lack an atlas are gone.
+    pub fn load_images(&mut self, card: (&wgpu::Device, &wgpu::Queue), assets: &rc_assets::Assets) {
+        for family in self.families.keys() {
+            self.images.add(*family, card, assets);
+        }
+        if self.families.contains_key(&Family::Light) {
+            self.light = Some(LightImage::new(card.0, card.1));
+        }
+    }
+
     /// Starts a frame: nothing is recorded yet.
     pub fn begin(&mut self, values: &FrameValues, improved_transparency: bool) {
         (self.improved_transparency, self.values) = (improved_transparency, *values);
@@ -267,10 +307,10 @@ impl PackShaders {
 
     /// View of the colours of the light levels: the same from one frame to the next, the bindings are kept by it.
     pub fn light_view(&mut self, lightmap: &wgpu::Texture) -> wgpu::TextureView {
-        if self.light.as_ref().is_none_or(|(known, _)| known != lightmap) {
-            self.light = None;
+        if self.light_seen.as_ref().is_none_or(|(known, _)| known != lightmap) {
+            self.light_seen = None;
         }
-        self.light.get_or_insert_with(|| (lightmap.clone(), lightmap.create_view(&Default::default()))).1.clone()
+        self.light_seen.get_or_insert_with(|| (lightmap.clone(), lightmap.create_view(&Default::default()))).1.clone()
     }
 
     /// See [`Atlases::tick`]; with the values of the last frame.
@@ -285,6 +325,18 @@ impl PackShaders {
         self.families.keys().any(|family| family.is_in_the_world() && self.family(*family).is_some())
     }
 
+    /// Something is drawn with them on the image of the frame, whose depths they read; the light has its own image.
+    pub fn draw_on_the_frame(&self) -> bool {
+        self.families.keys().any(|family| *family != Family::Light && self.family(*family).is_some())
+    }
+
+    /// What it takes to record what a frame draws of `family`; `None`: see [`PackShaders::family`].
+    pub(super) fn pencils(&mut self, family: Family) -> Option<Pencils<'_>> {
+        let ours = self.improved_transparency && self.staged.contains(&family);
+        let pipelines = self.families.get(&family).filter(|_| !ours)?;
+        Some(Pencils { pipelines, draws: &mut self.draws, images: &self.images, atlases: self.atlases.as_ref() })
+    }
+
     /// `None`: drawn our way in this frame, and not to be recorded.
     pub fn family(&self, family: Family) -> Option<&FamilyPipelines> {
         self.families.get(&family).filter(|_| self.will_draw(family, self.improved_transparency))
@@ -296,8 +348,58 @@ impl PackShaders {
     }
 }
 
+/// What records the draws of a family.
+pub(super) struct Pencils<'a> {
+    pub pipelines: &'a FamilyPipelines,
+    pub draws: &'a mut Draws,
+    pub images: &'a Images,
+    pub atlases: Option<&'a Atlases>,
+}
+
+impl Pencils<'_> {
+    /// Adds a draw; nothing for a pipeline that this card does without.
+    pub fn draw(&mut self, at: (Family, Layer), pipeline: &str, textures: &[Texture<'_>], vertices: Vertices<'_>) {
+        if let Some(pipeline) = self.pipelines.get(pipeline) {
+            self.draws.push(at, pipeline, textures, None, vertices);
+        }
+    }
+}
+
 pub(super) fn table() -> Option<ShaderTable> {
-    rc_data::shader_table("26.3").map_err(|e| eprintln!("shaders of packs: {e}")).ok()
+    rc_data::shader_table("26.3").map(complete).map_err(|e| eprintln!("shaders of packs: {e}")).ok()
+}
+
+/// Adds the pipelines of the items that the table lacks. The game gives the same name to two or three of them and only
+/// knows the last by it: the one with the glint of the compasses. It makes the others when an item asks for them, after
+/// the packs were judged: the table stays as it is for that. Ours get a name each.
+pub(super) fn complete(mut table: ShaderTable) -> ShaderTable {
+    let find = |name: &str| table.pipelines.iter().find(|p| short(p) == name).cloned();
+    let (Some(plain), Some(cutout), Some(translucent)) =
+        (find("item_translucent"), find("item_cutout"), find("item_translucent_glint"))
+    else {
+        return table;
+    };
+    let special = |p: &Pipeline| p.defines.iter().any(|(name, _)| name == "GLINT_SPECIAL");
+    if special(&plain) || !special(&cutout) || !special(&translucent) {
+        return table;
+    }
+    let named = |p: Pipeline, name: &str| Pipeline { name: format!("minecraft:pipeline/{name}"), ..p };
+    // The same glint for all the places of the item: no second place in the vertices.
+    let everywhere = |p: &Pipeline| {
+        let mut p = Pipeline { vertex_buffers: plain.vertex_buffers.clone(), ..p.clone() };
+        p.defines.retain(|(name, _)| name != "GLINT_SPECIAL");
+        p
+    };
+    let made = [
+        named(Pipeline { targets: cutout.targets.clone(), ..plain.clone() }, "item_cutout"),
+        named(everywhere(&cutout), "item_cutout_glint"),
+        named(everywhere(&translucent), "item_translucent_glint"),
+        named(cutout.clone(), "item_cutout_glint_special"),
+        named(translucent.clone(), "item_translucent_glint_special"),
+    ];
+    table.pipelines.retain(|p| !matches!(short(p), "item_cutout" | "item_translucent_glint"));
+    table.pipelines.extend(made);
+    table
 }
 
 /// Families of `drawn` with a program that the packs replace, and all their pipelines.

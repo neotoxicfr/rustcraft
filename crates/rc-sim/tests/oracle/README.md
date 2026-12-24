@@ -10,7 +10,7 @@ way (items, signs, entities, map, scoreboard, border, dragon fight...).
 
 - A region file (`.mca`) is a compound of chunks by place (`"0 31"`), any other compound a gzip NBT
   file, a text a file as it is.
-- `<version>` is that of `Data` in `level.dat`; the notation is that of
+- `<version>` is that of `Data` in `level.dat` (-1: it says none); the notation is that of
   `crates/rc-datafix/tests/oracle/README.md`.
 - In the output, the chunks say the current version. `LastPlayed`, the date of the upgrade, is 0.
   Players and saved data keep the version they were written with, as in the game: they are converted

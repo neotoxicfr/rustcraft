@@ -18,8 +18,11 @@ mod cells;
 mod cells_tests;
 pub(crate) mod client_entity;
 
+#[cfg(test)]
+pub(crate) use cells::CellInstance;
+pub(crate) use cells::MARKER_LINE_WIDTH;
 pub use cells::ShowAirCells;
-use cells::{Classifier, MARKER_LINE_WIDTH, marker_corners, marker_style};
+use cells::{Classifier, marker_corners, marker_style};
 
 /// Display duration of a `/test pos` position.
 const HIGHLIGHT_TIME: Duration = Duration::from_secs(10);

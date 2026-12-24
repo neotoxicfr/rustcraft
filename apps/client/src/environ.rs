@@ -594,8 +594,8 @@ impl EnvState {
     }
 
     /// Lightmap to send to the GPU if a tick has passed since the last one (`lighting.md` § 4),
-    /// written into a buffer kept from tick to tick.
-    pub fn lightmap(&mut self, pt: f32) -> Option<&[u8]> {
+    /// written into a buffer kept from tick to tick, after what it was computed from.
+    pub fn lightmap(&mut self, pt: f32) -> Option<(rc_env::LightmapInput, &[u8])> {
         if !self.lightmap_dirty {
             return None;
         }
@@ -622,7 +622,7 @@ impl EnvState {
             darkness: self.darkness.1,
         };
         rc_env::lightmap_into(&input, &mut self.lightmap_rgba);
-        Some(&self.lightmap_rgba)
+        Some((input, &self.lightmap_rgba))
     }
 
     /// Fluid or block in the camera (spec § 5.1): water at the eye, then lava or powder snow
@@ -799,12 +799,12 @@ mod buffer_tests {
         e.tick(&w, false);
         let (weights, at) = (e.probe.weights.clone(), e.probe.weights.as_ptr());
         assert!(weights.len() == 1 && weights[0].0 == 0, "absent columns: plains alone");
-        let first = e.lightmap(0.0).expect("lightmap due after a tick").to_vec();
+        let first = e.lightmap(0.0).expect("lightmap due after a tick").1.to_vec();
         let lightmap_at = e.lightmap_rgba.as_ptr();
         assert!(e.lightmap(0.0).is_none(), "once per tick");
         e.tick(&w, false);
         assert_eq!((e.probe.weights.as_ptr(), &e.probe.weights), (at, &weights));
-        let second = e.lightmap(0.0).expect("lightmap due after a tick");
+        let (_, second) = e.lightmap(0.0).expect("lightmap due after a tick");
         assert_eq!((second.as_ptr(), second.len()), (lightmap_at, 16 * 16 * 4));
         assert_eq!(first.len(), 16 * 16 * 4);
     }

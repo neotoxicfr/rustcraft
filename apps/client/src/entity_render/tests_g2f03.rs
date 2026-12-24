@@ -330,7 +330,9 @@ pub(super) fn kit_with(packs: &[std::path::PathBuf], received: crate::stack::Rec
     let items = rc_assets::item::ItemModels::load(&assets, data.items.iter().map(|i| i.model.as_str()));
     let mut blocks = rc_assets::build(&assets, &data);
     let textures = std::mem::take(&mut blocks.textures);
-    let tex = EntityTextures::load(&assets, &items.sprites).with_blocks(Arc::new(blocks), &textures);
+    let tex = EntityTextures::load(&assets, &items.sprites)
+        .with_item_names(&items.sprite_names)
+        .with_blocks(Arc::new(blocks), &textures);
     let item_names = data.registry("minecraft:item").map(|r| r.entries.clone()).unwrap_or_default();
     let layout = crate::render::camera_layout(&device, false);
     let r = EntityRenderer::new(&device, &layout, wgpu::TextureFormat::Bgra8UnormSrgb, Arc::new(data), tex, received);

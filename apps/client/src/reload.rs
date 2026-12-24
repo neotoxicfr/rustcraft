@@ -619,7 +619,7 @@ impl App {
         }
         r.enable_overlays(self.assets.clone(), self.models.clone(), self.data.clone());
         r.load_block_fx(&self.assets);
-        let left_out = r.load_pack_shaders(self.packs.shaders.as_deref(), self.packs.images.take());
+        let left_out = r.load_pack_shaders(self.packs.shaders.as_deref(), self.packs.images.take(), &self.assets);
         self.packs.leave_out(left_out);
         let shaders = self.packs.shaders.clone();
         r.pack_effects = shaders.and_then(|s| PackEffects::new(s, self.assets.clone()));

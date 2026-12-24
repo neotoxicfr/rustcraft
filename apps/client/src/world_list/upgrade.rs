@@ -210,7 +210,7 @@ pub(super) fn after(lang: &rc_text::Lang, dir: &Path, outcome: Result<(), Upgrad
         UpgradeError::Unsupported(_) => told(
             "upgradeWorld.aborted.title",
             Component::text(
-                "Rustcraft cannot upgrade worlds this old yet: open it first with the official game 26.3.\n\
+                "A world from before 1.13 needs data of the installed game 26.3, which could not be read.\n\
                  The world remains as it was before.",
             ),
         ),

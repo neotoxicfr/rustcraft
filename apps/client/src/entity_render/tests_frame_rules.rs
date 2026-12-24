@@ -240,18 +240,40 @@ fn the_entity_list_keeps_its_storage_between_frames() {
 /// 64 × 64 image (BGRA) of the world pass of the last prepared frame, over white, seen by the
 /// kit's eye turned towards its entity. `lightmap`: its 64 × 64 texels (RGBA), black if shorter.
 pub(super) fn world_pass(k: &mut Kit, lightmap: &[u8]) -> Vec<u8> {
-    pass_drawn_by(k, lightmap, wgpu::TextureFormat::Bgra8UnormSrgb, |k, _| {
+    world_pass_over(k, lightmap, wgpu::Color::WHITE, &|_| {})
+}
+
+/// [`world_pass`] over `background`, and what `then` draws after the entities.
+pub(super) fn world_pass_over(
+    k: &mut Kit,
+    lightmap: &[u8],
+    background: wgpu::Color,
+    then: &dyn Fn(&mut wgpu::RenderPass<'_>),
+) -> Vec<u8> {
+    pass_over(k, lightmap, (wgpu::TextureFormat::Bgra8UnormSrgb, background), |k, _| {
         let r = &k.r;
-        move |_: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| r.draw(pass)
+        move |_: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| {
+            r.draw(pass, Half::Both);
+            then(pass);
+        }
     })
 }
 
-/// The same with what `prepare`, once everything is sent to the card, gives to draw; it gets the lightmap, and the
+/// [`world_pass`] with what `prepare`, once everything is sent to the card, gives to draw; it gets the lightmap, and the
 /// drawing the bindings of the camera. In the format of the silhouettes, no depth, like their pass.
 pub(super) fn pass_drawn_by<'a, D: FnOnce(&wgpu::BindGroup, &mut wgpu::RenderPass<'_>)>(
     k: &'a mut Kit,
     lightmap: &[u8],
     format: wgpu::TextureFormat,
+    prepare: impl FnOnce(&'a mut Kit, &wgpu::Texture) -> D,
+) -> Vec<u8> {
+    pass_over(k, lightmap, (format, wgpu::Color::WHITE), prepare)
+}
+
+fn pass_over<'a, D: FnOnce(&wgpu::BindGroup, &mut wgpu::RenderPass<'_>)>(
+    k: &'a mut Kit,
+    lightmap: &[u8],
+    (format, background): (wgpu::TextureFormat, wgpu::Color),
     prepare: impl FnOnce(&'a mut Kit, &wgpu::Texture) -> D,
 ) -> Vec<u8> {
     use wgpu::util::DeviceExt;
@@ -274,12 +296,13 @@ pub(super) fn pass_drawn_by<'a, D: FnOnce(&wgpu::BindGroup, &mut wgpu::RenderPas
     let color = target(format, attachment | wgpu::TextureUsages::COPY_SRC);
     let depth = target(wgpu::TextureFormat::Depth32Float, attachment);
     // Camera uniform: projection (right angle, near plane at 0.05 and depth 1, far away at 0)
-    // of what the eye sees towards -Z, no fog (everything else at 0).
+    // of what the eye sees towards -Z, no fog (its distances, words 36 to 39, out of reach; everything else at 0).
     let mut projection = Mat4::IDENTITY.to_cols_array_2d();
     (projection[2], projection[3]) = ([0.0, 0.0, 0.0, -1.0], [0.0, 0.0, 0.05, 0.0]);
     let view = Mat4::from_translation(-Vec3::new(0.5, 65.0, 5.5));
     let mut camera = (Mat4::from_cols_array_2d(&projection) * view).to_cols_array().to_vec();
     camera.resize(64, 0.0f32);
+    camera[36..40].fill(1e9);
     let buffer = |contents: &[f32], usage| {
         let contents = bytemuck::cast_slice(contents);
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents, usage })
@@ -322,7 +345,7 @@ pub(super) fn pass_drawn_by<'a, D: FnOnce(&wgpu::BindGroup, &mut wgpu::RenderPas
                 view: &color_view,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::WHITE), store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(background), store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: (!silhouettes).then_some(wgpu::RenderPassDepthStencilAttachment {
                 view: &depth_view,

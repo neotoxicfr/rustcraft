@@ -21,9 +21,9 @@ use crate::small_layers::READ_BACK;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
-    pos: [f32; 3],
-    uv: [f32; 2],
-    stage: u32,
+    pub(crate) pos: [f32; 3],
+    pub(crate) uv: [f32; 2],
+    pub(crate) stage: u32,
 }
 
 /// Paths of the cracks; the tests set them per renderer to compare them in one process.
@@ -235,6 +235,8 @@ pub struct ModelFace {
     pub corners: [Vec3; 4],
     pub normal: Vec3,
     pub stage: u8,
+    /// Light of the model, block then sky (16 a level, 8 bits each).
+    pub light: u32,
     /// The model's layer blends: late pass (the improved-transparency texture with it on).
     pub translucent: bool,
 }
@@ -254,17 +256,34 @@ fn nearest_direction(n: Vec3) -> usize {
     best.0
 }
 
-/// Crack vertices of the frame: those of the opaque blocks (solid pass) and of the translucent
-/// ones (late pass).
+/// Cracks that the frame draws together. None of them writes the depth: each goes over what it lies on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cracking {
+    /// Opaque blocks of the terrain, once it is there.
+    Blocks,
+    /// Opaque models of the block entities, once they are there.
+    Models,
+    /// Blocks and models that blend: last thing before the translucent terrain, which goes over them.
+    Blended,
+}
+
+/// Crack vertices of the frame: those of the opaque blocks and models, and of those that blend.
 #[derive(Default)]
 struct CrackVertices {
     opaque: Vec<Vertex>,
     translucent: Vec<Vertex>,
+    /// Light of the block entities' faces, which end `opaque` and `translucent`: only the shaders of packs read it.
+    model_lights: [Vec<u32>; 2],
     /// Faces of the model of the block being added.
     model_faces: Vec<u32>,
 }
 
 impl CrackVertices {
+    /// Vertices of the blocks in `opaque`, before those of the models.
+    fn opaque_blocks(&self) -> usize {
+        self.opaque.len() - 6 * self.model_lights[0].len()
+    }
+
     /// Adds the crack of `block` (two triangles per face of its model), relative to the integer
     /// origin of the camera `origin` (x, z), absolute y. A block with a translucent face goes
     /// whole to the late pass.
@@ -301,6 +320,7 @@ impl CrackVertices {
     /// block, along the face direction nearest to its normal, like the block faces.
     fn add_model_face(&mut self, face: &ModelFace, origin: [i32; 2], rotation_table: bool) {
         let out = if face.translucent { &mut self.translucent } else { &mut self.opaque };
+        self.model_lights[usize::from(face.translucent)].push(face.light);
         let p = face.pos;
         let corner = Vec3::new((p[0] - origin[0]) as f32, p[1] as f32, (p[2] - origin[1]) as f32);
         let dir = nearest_direction(face.normal);
@@ -389,6 +409,7 @@ impl CrackGeometry {
         }
         self.vertices.opaque.clear();
         self.vertices.translucent.clear();
+        self.vertices.model_lights.iter_mut().for_each(Vec::clear);
         for &block in cracked.blocks {
             self.vertices.add_block(models, data, block, origin, self.options.rotation_table);
         }
@@ -434,7 +455,8 @@ pub struct Cracks {
     /// Vertices of the opaque blocks then of the translucent ones.
     vertex_buffer: FrameBuffer,
     pub(crate) geometry: CrackGeometry,
-    /// Vertices on the GPU: opaque blocks, and all.
+    /// Vertices on the GPU: opaque blocks, opaque blocks and models, and all.
+    block_count: u32,
     opaque_count: u32,
     total_count: u32,
     /// Layouts (camera, cracks) for the pipelines made on demand.
@@ -444,6 +466,29 @@ pub struct Cracks {
 }
 
 impl Cracks {
+    /// Vertices of the frame, two triangles a face.
+    pub(crate) fn vertices(&self, which: Cracking) -> &[Vertex] {
+        let vertices = &self.geometry.vertices;
+        let blocks = vertices.opaque_blocks();
+        match which {
+            Cracking::Blocks => &vertices.opaque[..blocks],
+            Cracking::Models => &vertices.opaque[blocks..],
+            Cracking::Blended => &vertices.translucent,
+        }
+    }
+
+    /// Light of each face of [`Self::vertices`]: whole for the block models, their own for the block entities' models.
+    pub(crate) fn lights(&self, which: Cracking) -> impl Iterator<Item = u32> {
+        const WHOLE: u32 = 240 | 240 << 8;
+        let of_models: &[u32] = match which {
+            Cracking::Blocks => &[],
+            Cracking::Models => &self.geometry.vertices.model_lights[0],
+            Cracking::Blended => &self.geometry.vertices.model_lights[1],
+        };
+        let blocks = self.vertices(which).len() / 6 - of_models.len();
+        std::iter::repeat_n(WHOLE, blocks).chain(of_models.iter().copied())
+    }
+
     /// Improved-transparency pipelines (once): back faces culled.
     pub fn ensure_oit(&mut self, device: &wgpu::Device, layouts: &crate::oit::Layouts) {
         if self.oit.is_some() {
@@ -598,6 +643,7 @@ impl Cracks {
             loaded: false,
             vertex_buffer: FrameBuffer::new("cracks", wgpu::BufferUsages::VERTEX | READ_BACK, 4096),
             geometry: CrackGeometry::new(options),
+            block_count: 0,
             opaque_count: 0,
             total_count: 0,
             layouts: (camera_layout.clone(), layout),
@@ -644,6 +690,7 @@ impl Cracks {
         let vertices = &self.geometry.vertices;
         let opaque: &[u8] = bytemuck::cast_slice(&vertices.opaque);
         let translucent: &[u8] = bytemuck::cast_slice(&vertices.translucent);
+        self.block_count = vertices.opaque_blocks() as u32;
         self.opaque_count = vertices.opaque.len() as u32;
         self.total_count = self.opaque_count + vertices.translucent.len() as u32;
         self.vertex_buffer.write_with(up, queue, (opaque.len() + translucent.len()) as u64, |mut transit| {
@@ -652,11 +699,14 @@ impl Cracks {
         });
     }
 
-    /// Drawing of the opaque cracks (`late` false, with the solid pass) or translucent ones (after the
-    /// translucent terrain); group 0 (camera) is already bound.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, late: bool) {
+    /// Drawing of these cracks, at their place in the frame ([`Cracking`]); group 0 (camera) is already bound.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, which: Cracking) {
         let Some(buf) = self.vertex_buffer.buffer() else { return };
-        let range = if late { self.opaque_count..self.total_count } else { 0..self.opaque_count };
+        let range = match which {
+            Cracking::Blocks => 0..self.block_count,
+            Cracking::Models => self.block_count..self.opaque_count,
+            Cracking::Blended => self.opaque_count..self.total_count,
+        };
         if range.is_empty() || !self.loaded {
             return;
         }
@@ -971,6 +1021,7 @@ pub(crate) mod tests {
                 corners: q.pos.map(|p| corner + Vec3::from(p)),
                 normal: normals[q.dir as usize] + tilt,
                 stage: 7,
+                light: 0,
                 translucent: false,
             })
             .collect();

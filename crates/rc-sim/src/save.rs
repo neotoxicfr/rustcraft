@@ -187,6 +187,7 @@ impl Server {
     pub(crate) fn player_nbt(&self) -> Nbt {
         let mut root = self.pdata.root.clone();
         set(&mut root, "DataVersion", Nbt::Int(crate::chunk::DATA_VERSION));
+        set(&mut root, "UUID", nbtio::uuid_nbt(self.uuid));
         set(&mut root, "Pos", doubles(self.pos));
         set(&mut root, "Rotation", Nbt::List(vec![Nbt::Float(self.yaw), Nbt::Float(self.pitch)]));
         set(&mut root, "OnGround", Nbt::Byte(i8::from(self.on_ground)));

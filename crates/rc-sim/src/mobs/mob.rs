@@ -1755,6 +1755,8 @@ impl Mob {
             Kind::Bogged => self.set(16, Meta::Bool(self.sheared)),
             Kind::Phantom => self.set(16, Meta::Int(self.x.size)),
             Kind::Stray | Kind::Parched | Kind::Giant | Kind::Silverfish | Kind::Endermite => {}
+            // All theirs is in `aquatic::sync_data`, below.
+            Kind::Guardian | Kind::ElderGuardian => {}
             Kind::Creeper => {
                 self.set(16, Meta::Int(self.swell_dir));
                 self.set(17, Meta::Bool(self.powered));

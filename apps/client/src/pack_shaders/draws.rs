@@ -18,7 +18,9 @@ use crate::render::upload::per_frame::FrameBuffer;
 pub(crate) enum Layer {
     /// Before the translucent terrain.
     Solid,
-    /// After it.
+    /// Over the opaque models, before what blends: the cracks of these models.
+    OnModels,
+    /// After the translucent terrain; just before it for the cracks of what blends.
     Translucent,
     /// After what [`Layer::Translucent`] draws and our own translucent items: what only hides the water.
     Last,
@@ -26,12 +28,20 @@ pub(crate) enum Layer {
     Front,
     /// Over [`Layer::Front`]: what the debug displays show on top.
     OnTop,
+    /// Among the traces of the debug displays, each at its place there: fishing lines and what is opaque, then what
+    /// is not.
+    Traces,
+    BlendedTraces,
+    /// After the hand.
+    Crosshair,
     /// Hand of the player.
     Hand(Phase),
     /// Item that stands before the eyes: the totem.
     Eyes(Phase),
     /// Models in the screens.
     Screen(Phase),
+    /// Icons of the items, on the image that holds them all: see [`Draws::aim`].
+    Icons(Phase),
     /// Shapes that the outlines of the glowing entities go around, on an image of their own.
     Silhouettes,
 }
@@ -44,7 +54,6 @@ pub(crate) enum Phase {
 }
 
 /// Vertices of a draw. A program may count on their numbers to tell the corners apart: they are those of the game.
-#[cfg_attr(not(test), expect(dead_code, reason = "for the families that are not drawn yet"))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Vertices<'a> {
     /// In a buffer of their own: from 0.
@@ -86,8 +95,9 @@ pub(crate) struct Draws {
     device: wgpu::Device,
     /// Bytes given to each block that a pipeline reads: the most any of them declares, up to where another can start.
     rooms: BTreeMap<String, usize>,
-    /// Size of the image of the frame.
+    /// Size of the image of the frame, then of the one that the draws are for.
     size: (u32, u32),
+    target: (u32, u32),
     uniforms: Stream,
     /// Place of the values in use of each block.
     current: BTreeMap<&'static str, u32>,
@@ -136,6 +146,8 @@ struct Draw {
     group: usize,
     /// Of its blocks, by binding.
     offsets: Vec<u32>,
+    /// Size of its image.
+    target: (u32, u32),
     scissor: Option<[u32; 4]>,
     /// Rank of the stream and place of the vertex 0 in it.
     vertices: Option<(usize, u64)>,
@@ -159,6 +171,7 @@ impl Draws {
             device: device.clone(),
             rooms,
             size: (0, 0),
+            target: (0, 0),
             uniforms: Stream::new("shaders of packs: uniforms", wgpu::BufferUsages::UNIFORM),
             current: BTreeMap::new(),
             vertices: [
@@ -187,12 +200,14 @@ impl Draws {
         self.batch = 0;
         self.current.clear();
         self.set(Block::Globals(values));
-        self.set_rows(None);
+        self.aim(None);
     }
 
-    /// Height of the image that the draws that follow go to; `None`: the one of the frame.
-    pub fn set_rows(&mut self, rows: Option<u32>) {
-        self.set(Block::TargetHeight(rows.unwrap_or(self.size.1)));
+    /// The draws that follow are for an image of this size; `None`: for the one of the frame. The programs still get the
+    /// size of the frame, like in the game.
+    pub fn aim(&mut self, size: Option<(u32, u32)>) {
+        self.target = size.unwrap_or(self.size);
+        self.set(Block::TargetHeight(self.target.1));
     }
 
     /// The [`Vertices::World`] that follow are numbered from 0 again. The game empties their buffer several times in a
@@ -227,9 +242,10 @@ impl Draws {
         scissor: Option<[u32; 4]>,
         vertices: Vertices<'_>,
     ) {
+        let target = self.target;
         let scissor = scissor.map(|[x, y, w, h]| {
-            let (left, top) = (x.min(self.size.0), y.min(self.size.1));
-            [left, top, w.min(self.size.0 - left), h.min(self.size.1 - top)]
+            let (left, top) = (x.min(target.0), y.min(target.1));
+            [left, top, w.min(target.0 - left), h.min(target.1 - top)]
         });
         let count = match vertices {
             Vertices::Own(v) | Vertices::From(_, v) | Vertices::Interface(v) | Vertices::World(v) => v.len() as u32,
@@ -281,7 +297,8 @@ impl Draws {
         } else if let Some(rank) = Order::INDEXED.iter().position(|order| *order == pipeline.order) {
             self.indices[rank].0 = self.indices[rank].0.max(count);
         }
-        let draw = Draw { pipeline: pipeline.clone(), group, offsets, scissor, vertices: place, first, count, sorted };
+        let draw =
+            Draw { pipeline: pipeline.clone(), group, offsets, target, scissor, vertices: place, first, count, sorted };
         self.lists.entry((family, layer)).or_default().push(draw);
     }
 
@@ -377,9 +394,11 @@ impl Draws {
         ranks: std::ops::Range<usize>,
         pass: &mut wgpu::RenderPass<'_>,
     ) {
-        let whole = [0, 0, self.size.0, self.size.1];
+        let draws = self.lists.get(&(family, layer)).and_then(|list| list.get(ranks)).unwrap_or_default();
+        // A list is for one image.
+        let Some(whole) = draws.first().map(|draw| [0, 0, draw.target.0, draw.target.1]) else { return };
         let mut cut = whole;
-        for draw in self.lists.get(&(family, layer)).and_then(|list| list.get(ranks)).into_iter().flatten() {
+        for draw in draws {
             let scissor = draw.scissor.unwrap_or(whole);
             if scissor != cut {
                 let [x, y, w, h] = scissor;
@@ -409,7 +428,8 @@ impl Draws {
             }
         }
         if cut != whole {
-            pass.set_scissor_rect(0, 0, self.size.0, self.size.1);
+            let [x, y, w, h] = whole;
+            pass.set_scissor_rect(x, y, w, h);
         }
     }
 

@@ -434,7 +434,8 @@ impl World {
                 fog: None,
                 lights: [[0.0, 1.0, 0.0]; 2],
                 flat: false,
-                rows: None,
+                target: None,
+                scissor: None,
             };
             gui.record_world_texts(packs, false, &view, &light);
             packs.draws.new_batch();
@@ -474,7 +475,7 @@ impl World {
                 self.names.draw_normal(&mut pass);
                 self.signs.draw(&mut pass);
                 self.floating.draw_offset(&mut pass);
-                self.lines.draw_in_the_world(&mut pass, |_| false);
+                self.lines.draw_in_the_world(&mut pass, &|_, _, _| false);
                 self.names.draw_see_through(&mut pass);
                 self.floating.draw_see_through(&mut pass);
                 self.lines.draw_front_texts(&mut pass, false);

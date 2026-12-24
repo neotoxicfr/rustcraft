@@ -677,7 +677,7 @@ fn uuid(written: &str) -> Option<Nbt> {
 mod tests {
     use super::*;
     use crate::tests::snbt::{difference, nbt, sorted};
-    use crate::{Context, Failure, FileKind, Outcome, convert};
+    use crate::{Context, Failure, FileKind, Outcome, upgrade_to};
 
     #[test]
     fn textual_nbt_reads_like_the_games() {
@@ -790,7 +790,7 @@ mod tests {
     /// became of its block entities.
     fn converted(block_entity: &str) -> (Outcome, Option<Nbt>) {
         let mut chunk = nbt(&format!("{{xPos: 0, zPos: 0, block_entities: [{block_entity}]}}"));
-        let outcome = convert(FileKind::Chunk, &mut chunk, 3817, 3833, &Context::default());
+        let outcome = upgrade_to(FileKind::Chunk, &mut chunk, 3817, 3833, &Context::default());
         (outcome, chunk.get("block_entities").map(sorted))
     }
 

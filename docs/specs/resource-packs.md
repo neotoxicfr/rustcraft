@@ -248,7 +248,8 @@ depend on the video settings: a fault that only improved transparency would show
 Without the compiler (or the list of the pipelines, asked to the game once per version), the packs are kept and the
 server told **0**: refusing would shut the player out of a server that requires its pack. `RUSTCRAFT_PACK_SHADERS=0`
 ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use; only the screen
-effects, the full-screen copies, the entities, the interface but for its text and the panorama (§ 6.3) are drawn with them yet.
+effects, the full-screen copies, the sky, light and small things of the world, the entities, the items, the interface but for
+its text and the panorama (§ 6.3) are drawn with them yet.
 
 **Warning** (`pack_shaders/warning.rs`; the game has none). Once the resources are applied, the server has its reply and the
 loading screen is gone, a system notification (10 s) says what the shaders of the packs change for the player. Nothing is
@@ -258,16 +259,15 @@ options, end screen, terrain loading), nor during a connection or the preparatio
 loading screen. The most serious case, of the highest pack:
 
 1. compiler of the game not found: repeated at every load, since the player can repair it;
-2. some of the shaders are not drawn with: for now every program of `shaders/core/` but `blit_screen`, `blit_depth`,
-   `integrate_depth`, `entity`, `glint`, `gui`, `panorama`, `rendertype_entity_shadow`, `rendertype_outline` and
-   `rendertype_water_mask`, and what is told apart below;
+2. some of the shaders are not drawn with: the programs of `shaders/core/` that are not in `warning::DRAWN`, and what
+   is told apart below;
 3. the terrain is drawn the way of the pack: fewer frames, more memory;
 4. another costly family is (interface, text, entities, items...).
 
 Not drawn from their files: the effects and the full-screen copies with a program we cannot translate (they are compiled
 while the resources load, to know). An effect the game itself ignores, or gives up the packs for, is not counted.
 `screenquad`, the vertex program of all the copies, also draws the light map and the last steps of improved
-transparency: it counts as not drawn with until those are.
+transparency: it counts as not drawn with until these steps are.
 
 Nothing for what costs nothing (screen effects, light, sky), nor for shaders the game does not draw with either: left
 from another version, or an effect that cannot be read. A pack is spoken of once per case: the fingerprint of its shaders
@@ -405,8 +405,7 @@ of the twelve atlases, under every setting, are those of our tests, along with 3
 Our shaders read data of their own, packed; those of a pack expect the vertices, the blocks and the images of the game. A
 pack that replaces a program sends its **family** to a second way of drawing (`pack_shaders/pipelines.rs`, `draws.rs`):
 all the pipelines of the family, touched by the pack or not, so that they keep one order. Without such a pack
-nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: the entities, the interface, its text, the text of
-the world, and the panorama.
+nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
 
 - **Failure**: a pipeline that cannot be translated, that the card refuses, or that reads under a name another kind of image
   than the one the game gives (the game draws something undefined) takes its two programs from the game, and so do all the
@@ -441,19 +440,37 @@ the world, and the panorama.
   seen larger.
 - **Entities** (`entities.rs`, `entity_render/handover.rs`): bodies, armours, special models (heads, banners, shields,
   tridents, chests in the hand), frames and paintings, shadows, beams, eyes, swirls, the inside of the boats, silhouettes of
-  what glows; in the world, the hand and the screens. The rest of what the entities show is drawn our way among them:
-  items, blocks, maps, lightning, and the icons of the item sheet.
+  what glows; in the world, the hand, the screens and the icons. The maps and the lightning are drawn our way among them.
   - The programs read `Sampler0` (the image of the piece, at its own size: 64 by 64 for a zombie), `Sampler1` (16 by 16: red with
     an alpha of 178 for the 8 first rows, then white, less and less covering along the row), `Sampler2` (light levels), and
     `GlintSampler` or `DissolveMaskSampler` when they have one. Chests, shulker boxes, banners, shields, pots, paintings, bells,
     conduits and fires are in the atlases of the game, and the coloured trims in images of 512 by 512: `UV0` is a place in these.
     So the glint, which is read with the same `UV0`, is larger on a shield than on a trident, on a trim than on its armour.
-  - Order: what does not blend; the patterns, the cracks of an armour and the separate glints on them; what blends, the
+  - Order: what does not blend; the patterns, the cracks of an armour and the separate glints on them; the cracks of the
+    models being broken; what blends, the
     shadows first, from the farthest entity to the nearest, the faces of a piece too; the translucent items and blocks;
     the water masks.
   - What lies on something else is nearer to the eye by 1/4096 of its distance (armours, heads, the shulker, shadows; not
     the box of the shulker), what hangs on a wall as much further, by the matrix `ModelViewMat`. In a screen the game moves
     them by 1/512 in depth instead; ours stay where they are, which is not seen.
+- **Items and blocks out of the terrain** (same files): what is held, worn, dropped, framed or displayed, the blocks that an
+  entity or a machine shows, those that fall or that a piston moves, the icons. The entities may be drawn by the pack without
+  them, and the other way round.
+  - Two names of the game are each shared by several pipelines, the last of which hides the others: three are hidden, the plain cutout
+    items and both glints that follow the image, cutout and translucent (those that keep the names, for the compasses and the clock,
+    have a second place in their vertices). The
+    game makes them when an item asks for them, and never judges a pack on them. Here they are deduced from the others
+    (`pipelines::complete`): a failure there leaves the programs of the pack out like any other.
+  - An image is looked for in the atlas of the items, then in that of the blocks, whose missing texture stands in for the rest.
+  - A block shown by an entity (minecart, enderman, display, TNT) is an item for the programs. Only the falling and pushed ones have the
+    programs `block`: atlas of the blocks with its smaller levels, light at each corner, whole translucent as soon as one face
+    is, otherwise each face with or without holes by its image.
+  - Icons: each one is redrawn in the sheet of the items by itself, in the format of the frame, cut at the edges of its cell. The game does not cut a model
+    whose definition says `oversized_in_gui`, which it draws apart (none of its own does): ours is cut like the others. Projection
+    without perspective over the whole sheet, 2,000 deep; lights of the flat items or of the blocks; full light, read
+    in a white image and not in that of the world, like the models of the screens; no fog. `gl_FragCoord` counts from the
+    bottom of the sheet, `ScreenSize` stays that of the frame. An icon that neither shines nor has an animated image
+    stays as it was drawn the first time, even if the program follows `GameTime`.
 - **Interface** (`gui/game_faces.rs`): one face of four corners per shape, recorded instead of ours.
   - Corners: from the bottom right one, then up, for a plain rectangle and the sky of the End; from the top left one, then down,
     for a gradient or an image. Colours of 8 bits, rounded down when they are computed (vignette, overlays of the camera).
@@ -480,6 +497,21 @@ the world, and the panorama.
     through the walls; the traces of the debug screen, then those on top; the text of the map in the hand comes with the hand.
 - What the fog hides of the terrain is drawn all the same as soon as a family of the world is drawn this way
   (`visibility.md`): its programs may leave the fog out.
+- **Sky and light** (`sky.rs`): the light levels are drawn once a tick, into the image that everything reads, ours too.
+- **Small things of the world** (`fx.rs`):
+  - Clouds: `clouds` or `flat_clouds`, four numbers a face and no vertex. `CloudFaces`, a buffer of signed bytes in the game, is
+    an image 4096 wide: per face, half of its cell in x, half in z, then a byte: direction (bits 0 to 2: down, up, north, south, west,
+    east), seen from inside (4), colour of the top (5), what the halves leave of z (6) and of x (7). Made again when the
+    camera changes cell or side.
+  - Border: a side per draw, with the scrolling in the matrix of the texture and the place of the wall in the offset.
+  - Lines: the outline (`lines_translucent`, or `secondary_block_outline` then `lines_depth_bias` in high contrast) gives a
+    true direction, a fishing line too, away from the other end at its last two vertices; the debug displays give the whole way
+    from one end to the other (`debug-f3.md` § 8), under `lines`, or `lines_translucent_no_depth_write`. Everything that the game
+    draws "nearer" has 1 − 1/4096 in its model view.
+  - 3D crosshair: three axes of length 1 from the origin; the place, the turn and the size are in the model view.
+  - Leashes: a strip of 100 vertices and a draw per rope. Beams: per image, the cores then the halos. Cracks: a draw per stage, from
+    the file of the stage and not from the atlas, at three moments (`interactions.md` § 2.2). Beams, cracks, lightning and
+    faces of the debug displays go from the farthest to the nearest; the rays of a dying dragon, the leashes, the portals and the lines keep their order.
 
 ## 7. Known differences in Rustcraft
 
@@ -494,11 +526,16 @@ the world, and the panorama.
 - "Always in front" traces of the debug overlays: written straight into the depth of the world that effects read, without the
   `integrate_depth` of a pack that replaces it. When no effect of the frame is applied, the game empties the depth of the world
   before drawing them, and an `entity_outline` of a pack that reads it then finds nothing but them; ours finds the world too.
+- The same traces, drawn by the shaders of a pack, are put at the nearest depth, one over the other in their order: the game
+  tests them among themselves on an empty depth. An effect that reads the depth finds that value.
+- The size of a point (`gl_PointSize`, points of the debug displays) is one pixel on DX12, which has none.
+- The chart of the light levels (F3+4) shows ours, even when a pack draws them.
+- With "show invisible blocks" of structure blocks, the cubes stay ours beyond 32768 of them, whatever the packs.
 - An effect of a pack that asks to blend between the texels of a depth reads the nearest one on the rare cards that cannot
   blend floats of 32 bits.
 - The flag shown in the loom is a flat drawing of ours, in an image that the program of the pack shows (§ 6.3), but it does not go
-  through `entity`; the slices of the pie chart of the debug screen go through `position_color` only when the pack also
-  replaces a program of the interface.
+  through `entity`; the slices of the pie chart of the debug screen (F3+1) go through `position_color` only when the pack also
+  replaces a program of the interface. The notification says so (partly ignored, § 6.1).
 - Within one layer the game sorts the faces of the interface by scissor, pipeline and image; ours keep the order in which they
   are asked for. They do not overlap: only a program that reads the number of the vertices can tell.
 - A sprite in a text is an image of its own, 64 by 64, when its atlas is not one of the interface: only a program that reads the size
