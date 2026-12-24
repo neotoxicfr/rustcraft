@@ -99,6 +99,15 @@ pub(crate) fn level_of(name: &str) -> Option<LevelRandom> {
     LEVELS.with_borrow(|l| l.iter().position(|(n, _)| n == name).map(LevelRandom))
 }
 
+/// For a test which checks figures of the game: the current level of `s` draws from a generator of the
+/// game's kind, started from `seed`, and what is created from the seeds which follow, as in a scene.
+pub(crate) fn level_from(s: &mut Server, seed: i64) {
+    SEED.set(Some(seed));
+    LEVELS.set(vec![(s.dim.name.clone(), JRand::new(seed))]);
+    s.life.rng.follow(level_of(&s.dim.name));
+    s.mobs.rng.follow(level_of(&s.dim.name));
+}
+
 /// The next draws are those a new entity makes with its own generator in the game, after `skipped`
 /// others. Items and orbs have none here and draw from their level's.
 pub(crate) fn own_draws(skipped: usize) {

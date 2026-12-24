@@ -6,6 +6,7 @@
 use rc_physics::Aabb;
 
 use super::{DEG, PKind, Proj, ProjectilePaths, Sabotage, lerp_rotation};
+use crate::mobs::aquatic::splash::{Splash, sound_speed};
 use crate::mobs::mob::{Ent, Passenger};
 use crate::mobs::mth::atan2;
 use crate::mobs::recent::vibration::Src;
@@ -572,8 +573,18 @@ impl Server {
         let mut v = p.vel;
         let (water, lava, _) =
             rc_physics::scan_fluids_entity(&w, &self.phys, &b, p.pos, p.pos[1], pushed, self.fast_lava(), &mut v);
-        p.vel = v;
-        p.in_water = water > 0.0;
+        let before = std::mem::replace(&mut p.vel, v);
+        let was_in_water = std::mem::replace(&mut p.in_water, water > 0.0);
+        if p.in_water && !was_in_water && !p.first_tick {
+            let splash = Splash {
+                pos: p.pos,
+                speed: sound_speed(before, 0.2),
+                width: p.kind.size().0 as f32,
+                silent: p.kept.silent,
+            };
+            let source = Src::Projectile(self.proj_owner(p));
+            self.thing_splash(splash, &mut p.rng, Some(source));
+        }
         if p.fire > 0 {
             // Burning hurts once a second, out of lava (which hurts in the crossed-block pass).
             if p.fire % 20 == 0 && lava <= 0.0 {

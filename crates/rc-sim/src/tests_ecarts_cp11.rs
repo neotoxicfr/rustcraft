@@ -1,0 +1,81 @@
+//! What the comparison of recipes, stations, loot and fishing with the official game showed apart
+//! (`tools/compare/scenes/items`); the counts and slots expected are those its records gave. Fresh
+//! flat world; the 26.3 data cache and the client jar are required (absent: FAILURE).
+
+use rc_client::Event;
+use rc_proto::nbt::Nbt;
+use rc_proto_v777::play::SoundRef;
+
+use crate::blocks::probe::Probe;
+use crate::compare_probe::level_from;
+use crate::items::{component, set_component};
+use crate::menus::mode;
+use crate::mobs::jrand::JRand;
+use crate::mobs::species::Kind;
+use crate::other_dimension_send_tests::{new_world, run};
+use crate::player::Stack;
+
+const AT: [i32; 3] = [0, -60, 2];
+
+/// The level's generator and the sequences of the loot tables started from `n`, as in the scenes.
+fn seeded(p: &mut Probe, n: i32) {
+    level_from(&mut p.s, n.into());
+    p.s.life.seqs.clear(Some((n, false, true)));
+}
+
+fn stack(id: &str, count: i32, components: &[(&str, Nbt)]) -> Stack {
+    let mut s = Stack { id: format!("minecraft:{id}"), count, components: None };
+    for (name, value) in components {
+        set_component(&mut s, &format!("minecraft:{name}"), value.clone());
+    }
+    s
+}
+
+/// The items on the ground, taken away.
+fn ground(p: &mut Probe) -> Vec<Stack> {
+    p.s.life.drops.drain(..).map(|d| d.stack).collect()
+}
+
+/// `ground`, as `name*count`.
+fn fallen(p: &mut Probe) -> Vec<String> {
+    ground(p).iter().map(|s| format!("{}*{}", s.id.trim_start_matches("minecraft:"), s.count)).collect()
+}
+
+fn experience(p: &mut Probe) -> i32 {
+    p.s.life.orbs.drain(..).map(|o| o.value * o.count).sum()
+}
+
+fn sounds(p: &Probe, events: &[Event], name: &str) -> usize {
+    let id = p.s.sound_id(name).expect("known sound");
+    events.iter().filter(|e| matches!(e, Event::Sound(s) if s.sound == SoundRef::Id(id))).count()
+}
+
+/// An item and a projectile thrown into the water splash once: the sound, and the event a sculk sensor
+/// hears. One which appears in it does not. Before: silent.
+#[test]
+fn what_is_thrown_into_the_water_splashes() {
+    let (mut p, _dir) = new_world("cp11-splash");
+    run(&mut p, "fill -1 -63 3 3 -61 7 water");
+    let splashes = |p: &mut Probe, what: &str| {
+        p.s.mobs.rec.vib.log.clear();
+        run(p, what);
+        let mut events = Vec::new();
+        for _ in 0..40 {
+            p.s.game_tick();
+            p.s.tick += 1;
+            events.extend(p.take_events());
+        }
+        let heard = p.s.mobs.rec.vib.log.iter().filter(|e| e.0 == "minecraft:splash").count();
+        let made = (sounds(p, &events, "minecraft:entity.generic.splash"), heard);
+        ground(p);
+        made
+    };
+    assert_eq!(splashes(&mut p, "summon item 1.5 -59.5 5.5 {Item:{id:\"minecraft:stone\",count:1}}"), (1, 1), "item");
+    assert_eq!(
+        splashes(&mut p, "summon item 1.5 -61.5 5.5 {Item:{id:\"minecraft:stone\",count:1}}"),
+        (0, 0),
+        "item in it"
+    );
+    assert_eq!(splashes(&mut p, "summon arrow 1.5 -59 5.5"), (1, 1), "arrow");
+    assert_eq!(splashes(&mut p, "summon snowball 1.5 -59 5.5 {Motion:[0.0,-0.2,0.0]}"), (1, 1), "snowball");
+}

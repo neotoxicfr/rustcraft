@@ -13,6 +13,7 @@ use crate::commands::ents::E;
 use crate::common_fields::Kept;
 use crate::items::same;
 use crate::menus::inventory_add;
+use crate::mobs::aquatic::splash::{Splash, sound_speed};
 use crate::mobs::combat::same_identifier;
 use crate::mobs::mob::Ent;
 use crate::mobs::recent::vibration::Src;
@@ -1348,6 +1349,17 @@ impl Server {
             }
             if d.on_ground {
                 d.body.fall = 0.0;
+            }
+            if let Some(vel) = d.body.splashed.take() {
+                let source = self.item_src(d);
+                let splash = Splash {
+                    pos: d.pos,
+                    speed: sound_speed(vel, 0.2),
+                    width: ITEM_SIZE as f32,
+                    silent: d.kept.silent,
+                };
+                let mut rng = crate::mobs::jrand::JRand::new(i64::from(d.id) << 32 ^ i64::from(!d.ticks));
+                self.thing_splash(splash, &mut rng, Some(source));
             }
             // The block it rests on (step effect), before the blocks it is in, like the game: a
             // shrieker answers its thrower.

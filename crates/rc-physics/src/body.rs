@@ -145,6 +145,9 @@ pub struct Body {
     pub honey_slides: u8,
     /// Bounced off the block under it: raised by a movement, lowered by the server that tells it.
     pub bounced: bool,
+    /// Item: went into the water (not at its first look around), with this speed; lowered by the
+    /// server that tells it.
+    pub splashed: Option<[f64; 3]>,
     old: [f64; 3],
     support: Option<[i32; 3]>,
     no_blocks: bool,
@@ -184,6 +187,7 @@ impl Body {
             stepped_on: None,
             honey_slides: 0,
             bounced: false,
+            splashed: None,
             old: pos,
             support: None,
             no_blocks: false,
@@ -511,7 +515,7 @@ impl Body {
     fn item_tick(&mut self, w: &dyn World, t: &Tables, tick: i32, id: i32, server: Option<&mut dyn FnMut() -> f32>) {
         const G: f64 = 0.04;
         self.old = self.pos;
-        self.update_fluids(w, t);
+        self.item_fluids(w, t);
         if self.in_water() && self.water > f(0.1) {
             self.fluid_move(f(0.99));
         } else if self.in_lava() && self.lava > f(0.1) {
@@ -550,7 +554,16 @@ impl Body {
                 self.vel[1] *= -0.5;
             }
         }
+        self.item_fluids(w, t);
+    }
+
+    fn item_fluids(&mut self, w: &dyn World, t: &Tables) {
+        let (vel, wet) = (self.vel, self.in_water());
         self.update_fluids(w, t);
+        if self.in_water() && !wet && !self.first_tick {
+            self.splashed = Some(vel);
+        }
+        self.first_tick = false;
     }
 
     fn fluid_move(&mut self, k: f64) {
