@@ -17838,3 +17838,21 @@ measured yet. Without such a pack: no buffer, no pipeline, one test per column s
   the sections are sent again only when the field changes or a column fades in.
 - Improved transparency: three draws instead of one for each thing that blends, as our own path does,
   and bounds of four numbers per texel instead of two. To be measured: rain over an ocean, 32 chunks.
+
+## Before v0.0.8: moving blocks and shelved items (24/12/2026, quiet machine)
+
+Bench against v0.0.7: `redstone` had lost 34 % of its frames per second (3,536 to 2,334) since moving blocks are
+lit like the terrain, `dropped-items` 9 % (2,070 to 1,882) since the items of a shelf stand on the bottom of
+their model. After the four changes below: redstone 3,540 to 3,256 (-8 %), dropped-items 2,123 to 2,200 (+4 %).
+
+- `RUSTCRAFT_OPT_MOVING_BLOCK_FACES_KEPT`: the faces of a moving block (light, shading, tint) are kept between frames, by
+  state, reference cell and seed cell. They are made again when the light of one of the cells they read, the tint
+  or the look of the terrain changes; the light is only compared once the world has been written to
+  (`ChunkGrid::epoch`). The faces that blend are kept too and sorted again every frame. At most 4,096 blocks; those not
+  drawn for 64 frames are dropped.
+- `RUSTCRAFT_OPT_MOVING_BLOCK_BACKS_LEFT_OUT`: the faces that turn their back on the camera, which the pipelines
+  drop, are not sent (half a block of margin for the bobbing). Same image to the last bit. Every face is still
+  sent to the programs of a pack.
+- `RUSTCRAFT_OPT_SHELF_BOUNDS_KEPT`: the box of the model of a stack on a shelf is kept like the layouts on the ground.
+- Left: the faces of a slime block are drawn one by one, from the farthest to the nearest, where v0.0.7 drew all the
+  slime blocks at once in no order.
