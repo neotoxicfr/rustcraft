@@ -457,15 +457,17 @@ text, and the panorama.
 - **Items and blocks out of the terrain** (same files): what is held, worn, dropped, framed or displayed, the blocks that an
   entity or a machine shows, those that fall or that a piston moves, the icons. The entities may be drawn by the pack without
   them, and the other way round.
-  - Two pipelines of the game bear the name of another one, which hides them: the plain cutout items, and both glints that follow the image
-    (`item_cutout_glint`, `item_translucent_glint`; those of the compasses and the clock have a second place in their vertices). The
+  - Two names of the game are each shared by several pipelines, the last of which hides the others: three are hidden, the plain cutout
+    items and both glints that follow the image, cutout and translucent (those that keep the names, for the compasses and the clock,
+    have a second place in their vertices). The
     game makes them when an item asks for them, and never judges a pack on them. Here they are deduced from the others
     (`pipelines::complete`): a failure there leaves the programs of the pack out like any other.
   - An image is looked for in the atlas of the items, then in that of the blocks, whose missing texture stands in for the rest.
   - A block shown by an entity (minecart, enderman, display, TNT) is an item for the programs. Only the falling and pushed ones have the
     programs `block`: atlas of the blocks with its smaller levels, light at each corner, whole translucent as soon as one face
     is, otherwise each face with or without holes by its image.
-  - Icons: each one is redrawn in the sheet of the items by itself, in the format of the frame, cut at the edges of its cell. Projection
+  - Icons: each one is redrawn in the sheet of the items by itself, in the format of the frame, cut at the edges of its cell. The game does not cut a model
+    whose definition says `oversized_in_gui`, which it draws apart (none of its own does): ours is cut like the others. Projection
     without perspective over the whole sheet, 2,000 deep; lights of the flat items or of the blocks; full light, read
     in a white image and not in that of the world, like the models of the screens; no fog. `gl_FragCoord` counts from the
     bottom of the sheet, `ScreenSize` stays that of the frame. An icon that neither shines nor has an animated image
