@@ -1,4 +1,4 @@
-# A guest watches another one come beside it, walk, turn, crouch, jump, and leave; the first player stands near.
+# A guest watches another one come beside it, walk, sprint, turn, crouch, jump, and leave; the first player stands near.
 gamerule advance_weather false
 gamerule spawn_mobs false
 gamerule random_tick_speed 0
@@ -21,6 +21,11 @@ guest Walker look -90 0
 guest Walker keys 1
 guest Walker walk 0.2 0 0
 tick 30
+# Eleven ticks: the end falls on the other parity of the tracker.
+guest Walker sprint 1
+tick 11
+guest Walker sprint 0
+tick 5
 guest Walker walk 0 0 0
 guest Walker keys 32
 tick 10
