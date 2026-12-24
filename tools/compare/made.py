@@ -697,6 +697,13 @@ def scattered() -> list[str]:
             block_state = f"{block}[slot_0_occupied=true]" if block == "chiseled_bookshelf" and slots else block
             for way, broken in {"broken": f"break {HERE}", "destroyed": f"setblock {HERE} air destroy"}.items():
                 lines.append(f"rolls scattered/{block} {case}/{way} 20 | setblock {HERE} {block_state}{{Items:[{held}]}} strict ; {broken} ; drawn")
+    # The experience a furnace keeps, each recipe drawing its own fraction: two worth the same, as nothing sets their order.
+    held = 'Items:[{Slot:2b,id:"minecraft:cooked_beef",count:1}]'
+    for case, recipes in {"one": ("cooked_beef",), "two": ("cooked_beef", "cooked_porkchop")}.items():
+        used = ",".join(f'"minecraft:{name}":10' for name in recipes)
+        block = f"furnace{{{held},RecipesUsed:{{{used}}}}}"
+        for way, ended in {"broken": f"break {HERE}", "destroyed": f"setblock {HERE} air destroy", "taken": f"useon {HERE} ; click 2 0 1 ; close ; clear @a"}.items():
+            lines.append(f"rolls scattered/furnace {case}-cooked/{way} 20 | setblock {HERE} {block} strict ; {ended} ; drawn")
     pot = '{item:{id:"minecraft:dirt",count:64}}'
     for block, held in (("decorated_pot", ""), ("decorated_pot", pot), ("jukebox", ""), ("lectern", ""), ("beehive", ""), ("spawner", ""), ("creaking_heart[natural=true]", "")):
         lines.append(f"rolls scattered/{block.split('[')[0]} {'held' if held else 'empty'} 20 | setblock {HERE} {block}{held} strict ; break {HERE} ; drawn")
