@@ -6,9 +6,11 @@ use rc_text::{Arg, Component, Content};
 
 use crate::blocks::probe::Probe;
 use crate::input::Input;
+use crate::mobs::explode::Blast;
 use crate::mobs::mob::Ent;
 use crate::other_dimension_send_tests::{new_world, run};
 use crate::player::Stack;
+use crate::projectiles::{PKind, Pickup};
 
 /// The ground of a flat world.
 const G: f64 = -60.0;
@@ -255,29 +257,255 @@ fn a_dropped_item_starts_like_the_game_s() {
     assert_eq!(d.vel[1], f64::from(0.2f32));
 }
 
-/// Killed by a thing nobody is behind, the death message names the thing: arrow of a dispenser,
-/// splash potion of a dispenser, falling dripstone. Before: "shot by" nobody.
+/// Runs `kills` on a player of one health point; how its death is told ("" when it lives).
+fn told(p: &mut Probe, kills: impl FnOnce(&mut Probe)) -> String {
+    p.s.life.vit.health = 1.0;
+    p.s.life.vit.cooldown = 0;
+    p.s.life.vit.fire = -20;
+    let _ = p.take_events();
+    kills(p);
+    let died = died_of(&p.take_events()).unwrap_or_default();
+    p.s.mobs.player_hurt_by_player = None;
+    p.s.mobs.player_hurt_by = None;
+    if p.s.life.vit.dead {
+        p.s.perform_respawn();
+    }
+    (p.s.teleport, p.s.loaded, p.s.pos) = (None, true, [0.5, G, 0.5]);
+    let _ = p.take_events();
+    died
+}
+
+/// Runs a server command, its events left to be read.
+fn command(p: &mut Probe, text: &str) {
+    let src = p.s.server_source();
+    assert!(p.s.perform(src, text).0, "command refused: {text}");
+}
+
+/// Summons `what` and ticks the world until the player dies of it, 40 ticks at most.
+fn summoned(p: &mut Probe, what: &str) {
+    command(p, &format!("summon {what}"));
+    for _ in 0..40 {
+        if p.s.life.vit.dead {
+            break;
+        }
+        p.s.tick += 1;
+        p.s.game_tick();
+    }
+}
+
+/// A zombie kept away from the player, and its hit: for five seconds it gets the credit of the
+/// deaths nothing else explains.
+fn zombie(p: &mut Probe) {
+    let _ = run(p, "summon zombie 12.5 -60 12.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,equipment:{head:{id:\"minecraft:stone\"}}}");
+}
+
+fn zombie_hits(p: &mut Probe) {
+    p.s.life.vit.health = 20.0;
+    let _ = run(p, "damage @p 1 minecraft:mob_attack by @e[type=zombie,limit=1]");
+    p.s.life.vit.health = 1.0;
+    p.s.life.vit.cooldown = 0;
+}
+
+fn mine(p: &Probe) -> String {
+    let u = p.s.uuid;
+    let [a, b, c, d] = [96, 64, 32, 0].map(|s| (u >> s) as u32 as i32);
+    format!("Owner:[I;{a},{b},{c},{d}]")
+}
+
+/// Killed by a thing nobody is behind, the death message names that very thing: the spectral arrow
+/// of a dispenser and not just an arrow, a shulker bullet, whatever name it was given. Before: the
+/// name was guessed from the kind of damage.
 #[test]
 fn a_death_names_the_thing_nobody_is_behind() {
     let (mut p, _dir) = new_world("cp09-named");
-    let mut dies = |hit: &dyn Fn(&mut Probe)| {
-        p.s.life.vit.health = 1.0;
-        p.s.life.vit.cooldown = 0;
-        hit(&mut p);
-        let died = died_of(&p.take_events());
-        p.s.perform_respawn();
-        (p.s.teleport, p.s.loaded) = (None, true);
-        let _ = p.take_events();
-        died.unwrap_or_default()
-    };
-    let shot = dies(&|p| {
-        let _ = p.s.proj_damage(Ent::Player, "minecraft:arrow", 5.0, None, (1.0, 0.0));
-    });
-    assert_eq!(shot, "death.attack.arrow(S3;entity.minecraft.arrow)");
-    let told = dies(&|p| {
+    let down = "0.5 -56.5 0.5 {Motion:[0.0,-1.0,0.0],damage:6.0d";
+    for (what, message) in [
+        (format!("arrow {down}}}"), "death.attack.arrow(S3;entity.minecraft.arrow)"),
+        (format!("spectral_arrow {down}}}"), "death.attack.arrow(S3;entity.minecraft.spectral_arrow)"),
+        (format!("arrow {down},CustomName:\"Bob\"}}"), "death.attack.arrow(S3;Bob)"),
+        (format!("trident {down}}}"), "death.attack.trident(S3;entity.minecraft.trident)"),
+    ] {
+        assert_eq!(told(&mut p, |p| summoned(p, &what)), message, "{what}");
+    }
+    let nobody = told(&mut p, |p| {
         let _ = p.s.hurt("minecraft:arrow", 5.0);
     });
-    assert_eq!(told, "death.attack.arrow(S3)", "no thing: nothing named");
+    assert_eq!(nobody, "death.attack.arrow(S3)", "no thing: nothing named");
+    let by_command = told(&mut p, |p| {
+        let _ = run(p, "summon arrow 12.5 -60 2.5");
+        command(p, "damage @p 5 minecraft:arrow by @e[type=arrow,limit=1]");
+    });
+    assert_eq!(by_command, "death.attack.arrow(S3;entity.minecraft.arrow)");
+}
+
+/// The mob that hurt the player just before is never named in the place of the thing that kills:
+/// only a death without any thing goes to it. Before: "burned to death while fighting Zombie" for the
+/// fireball of a dispenser, "blown up by Zombie" for the TNT of a circuit.
+#[test]
+fn a_thing_that_kills_hides_the_last_attacker() {
+    let (mut p, _dir) = new_world("cp09-thing-first");
+    zombie(&mut p);
+    let hit_then = |p: &mut Probe, what: &str| {
+        told(p, |p| {
+            zombie_hits(p);
+            summoned(p, what);
+        })
+    };
+    let fireball = hit_then(&mut p, "small_fireball 0.5 -57 0.5 {Motion:[0.0,-0.5,0.0]}");
+    assert_eq!(fireball, "death.attack.onFire(S3;entity.minecraft.small_fireball)");
+    let tnt = hit_then(&mut p, "tnt 0.5 -60 1.5 {fuse:1s}");
+    assert_eq!(tnt, "death.attack.explosion(S3;entity.minecraft.tnt)");
+    let cart = hit_then(&mut p, "tnt_minecart 0.5 -60 2.5 {TNTFuse:1,CustomName:\"Bob\"}");
+    assert_eq!(cart, "death.attack.explosion(S3;Bob)");
+    let mut hurt_by = |ty: &'static str, kind| {
+        told(&mut p, |p| {
+            zombie_hits(p);
+            let thing = p.s.test_proj(kind);
+            let _ = p.s.proj_damage(&thing, Ent::Player, ty, 5.0, None, (1.0, 0.0));
+        })
+    };
+    let bullet = hurt_by("minecraft:mob_projectile", PKind::ShulkerBullet);
+    assert_eq!(bullet, "death.attack.mob(S3;entity.minecraft.shulker_bullet)");
+    let skull = hurt_by("minecraft:magic", PKind::WitherSkull);
+    assert_eq!(skull, "death.attack.magic.player(S3;entity.minecraft.zombie)", "nobody's magic");
+    let crystal = told(&mut p, |p| {
+        zombie_hits(p);
+        let _ = run(p, "summon end_crystal 0.5 -60 3.5");
+        command(p, "damage @e[type=end_crystal,limit=1] 1");
+    });
+    assert_eq!(crystal, "death.attack.explosion(S3;entity.minecraft.end_crystal)");
+    // No entity explodes: still the zombie's.
+    let centre = [0.5, G, 3.5];
+    let nothing = told(&mut p, |p| {
+        zombie_hits(p);
+        p.s.explode_with(None, None, None, centre, 5.0, false, "minecraft:explosion", Blast::None(false));
+    });
+    assert_eq!(nothing, "death.attack.explosion.player(S3;entity.minecraft.zombie)");
+}
+
+/// Its own arrow, potion or cloud kills the player: it is the author of its death, named with the
+/// item it holds when that has a name. Before: "shot by Arrow".
+#[test]
+fn a_player_is_the_author_of_its_own_projectiles() {
+    let (mut p, _dir) = new_world("cp09-own");
+    let owner = mine(&p);
+    let arrow = format!("arrow 0.5 -56.5 0.5 {{Motion:[0.0,-1.0,0.0],damage:6.0d,LeftOwner:1b,{owner}}}");
+    assert_eq!(told(&mut p, |p| summoned(p, &arrow)), "death.attack.arrow(S3;S3)");
+    let harming = "{id:\"minecraft:splash_potion\",components:{\"minecraft:potion_contents\":\"minecraft:harming\"}}";
+    let potion = format!("splash_potion 0.5 -57 0.5 {{Motion:[0.0,-0.5,0.0],LeftOwner:1b,Item:{harming},{owner}}}");
+    assert_eq!(told(&mut p, |p| summoned(p, &potion)), "death.attack.indirectMagic(S3;S3)");
+    let cloud = "area_effect_cloud 0.5 -60 0.5 {Radius:3f,Duration:40,WaitTime:0,potion_contents:\"minecraft:harming\"";
+    assert_eq!(told(&mut p, |p| summoned(p, &format!("{cloud},{owner}}}"))), "death.attack.indirectMagic(S3;S3)");
+    assert_eq!(
+        told(&mut p, |p| summoned(p, &format!("{cloud}}}"))),
+        "death.attack.indirectMagic(S3;entity.minecraft.area_effect_cloud)",
+        "nobody's"
+    );
+    let thrown = potion.replace(&format!(",{owner}"), "");
+    assert_eq!(
+        told(&mut p, |p| summoned(p, &thrown)),
+        "death.attack.indirectMagic(S3;entity.minecraft.splash_potion)",
+        "nobody's"
+    );
+    let named = told(&mut p, |p| {
+        let _ = run(p, "item replace entity @p weapon.mainhand with bow[custom_name=\"Bow of Bob\"]");
+        summoned(p, &arrow);
+    });
+    assert!(named.starts_with("death.attack.arrow.item(S3;S3;"), "{named}");
+}
+
+/// Hurt by its own arrow, the player is its own last attacker for five seconds: what kills it then is
+/// told "whilst fighting" itself, and counts as killed by a player without a kill for anybody.
+#[test]
+fn a_player_gets_the_credit_of_its_own_arrow() {
+    let (mut p, _dir) = new_world("cp09-own-credit");
+    let mut arrow = p.s.test_proj(PKind::Arrow);
+    arrow.owner = Some(p.s.uuid);
+    p.s.life.vit.health = 20.0;
+    assert!(p.s.proj_damage(&arrow, Ent::Player, "minecraft:arrow", 1.0, Some(Ent::Player), (1.0, 0.0)));
+    p.s.life.vit.cooldown = 0;
+    let _ = p.take_events();
+    let _ = p.s.hurt("minecraft:cactus", 50.0);
+    assert_eq!(died_of(&p.take_events()).as_deref(), Some("death.attack.cactus.player(S3;S3)"));
+    assert_eq!(p.s.stat_value("minecraft:killed_by", "minecraft:player"), 1);
+    assert_eq!(p.s.stat_value("minecraft:custom", "minecraft:player_kills"), 0);
+}
+
+/// Players may not hurt each other: nor themselves. The player's own arrow flies through it, its
+/// potion does nothing.
+#[test]
+fn without_pvp_a_player_does_not_hurt_itself() {
+    let (mut p, _dir) = new_world("cp09-own-pvp");
+    crate::nbtio::set(&mut p.s.rules, "minecraft:pvp", rc_proto::nbt::Nbt::Byte(0));
+    let mut arrow = p.s.test_proj(PKind::Arrow);
+    (arrow.owner, arrow.left_owner) = (Some(p.s.uuid), true);
+    (arrow.pos, arrow.vel) = ([0.5, G + 3.5, 0.5], [0.0, -0.5, 0.0]);
+    let id = arrow.id;
+    p.s.proj_add(arrow);
+    let mut landed = false;
+    for _ in 0..30 {
+        p.s.game_tick();
+        p.s.tick += 1;
+        let Some(a) = p.s.proj.list.iter().find(|a| a.id == id && !a.removed) else { break };
+        assert!(a.vel[1] <= 0.0, "bounced off the player: {:?}", a.vel);
+        landed |= a.in_ground;
+    }
+    assert!(landed, "in the ground under the player");
+    p.s.instant_on(Ent::Player, "minecraft:instant_damage", 0, 1.0, Some(Some(Ent::Player)), None);
+    assert_eq!(p.s.life.vit.health, 20.0);
+}
+
+/// The death of a pet is told to its owner by the same rule: the thing that killed it, by its name.
+#[test]
+fn the_death_of_a_pet_names_the_thing() {
+    let (mut p, _dir) = new_world("cp09-pet");
+    let owner = mine(&p);
+    let _ = run(&mut p, &format!("summon wolf 6.5 -60 6.5 {{NoAI:1b,Health:1f,{owner}}}"));
+    let wolf = p.s.mobs.list.iter().next().expect("a wolf").id;
+    let arrow = p.s.test_proj(PKind::SpectralArrow);
+    let _ = p.take_events();
+    assert!(p.s.proj_damage(&arrow, Ent::Mob(wolf), "minecraft:arrow", 50.0, None, (1.0, 0.0)));
+    let said = p.take_events().iter().find_map(|e| match e {
+        Event::Chat { component, .. } => Some(words(component)),
+        _ => None,
+    });
+    assert_eq!(said.as_deref(), Some("death.attack.arrow(entity.minecraft.wolf;entity.minecraft.spectral_arrow)"));
+}
+
+/// A player whose client still loads the world picks up what lies at its feet and draws the orbs:
+/// the wait only spares it damage. One who is not in the world takes nothing.
+#[test]
+fn a_player_whose_client_loads_picks_up() {
+    let (mut p, _dir) = new_world("cp09-loading-pickup");
+    let at = [0.5, G, 0.5];
+    let lay = |p: &mut Probe| {
+        p.s.spawn_item(at, [0.0; 3], stack("minecraft:dirt").expect("a stack"), 0);
+        p.s.spawn_orbs(at, 1);
+        let mut arrow = p.s.test_proj(PKind::Arrow);
+        (arrow.pos, arrow.in_ground, arrow.shake, arrow.pickup) = (at, true, 0, Pickup::Allowed);
+        p.s.proj_add(arrow);
+    };
+    let left = |p: &Probe| {
+        let s = &p.s;
+        let drops = s.life.drops.iter().filter(|d| !d.is_removed()).count();
+        let orbs = s.life.orbs.iter().filter(|o| !o.is_removed()).count();
+        (drops, orbs, s.proj.list.iter().filter(|a| !a.removed).count())
+    };
+    lay(&mut p);
+    p.s.with_player_absent(|s| {
+        s.pos = at;
+        s.pick_up_touched_drops();
+        s.proj_player_touch();
+    });
+    assert_eq!(left(&p), (1, 1, 1), "absent");
+    p.s.loaded = false;
+    p.s.joined_tick = p.s.tick;
+    let mut seen = Vec::new();
+    p.s.orb_followers(&mut seen);
+    assert!(!seen[0].spectator, "orbs fly to it");
+    p.s.pick_up_touched_drops();
+    p.s.proj_player_touch();
+    assert_eq!(left(&p), (0, 0, 0), "still loading");
 }
 
 /// A block fallen on the head pushes the player like any blow, and the death message holds its name.
@@ -363,6 +591,31 @@ fn a_told_movement_frees_a_held_body() {
     assert_eq!(p.s.mobs.player_vel, [0.0; 3]);
     p.s.vitals_tick();
     assert!(!p.s.on_ground);
+}
+
+/// Accepting a teleport counts as a movement to the same place: the client is known to stand still,
+/// and what held its body lets it go at once.
+#[test]
+fn a_teleport_accepted_is_a_movement_of_nothing() {
+    let (mut p, _dir) = new_world("cp09-accept");
+    let _ = run(&mut p, "setblock 0 -60 0 cobweb");
+    p.s.vitals_tick();
+    p.s.teleport_to([4.5, G, 0.5]);
+    p.s.proj_player.known_move = [0.1, -0.2, 0.3];
+    p.s.mobs.player_vel = [0.0, -0.5, 0.0];
+    accept(&mut p);
+    assert_eq!(p.s.proj_player.known_move, [0.0; 3]);
+    assert_eq!(p.s.mobs.player_vel, [0.0; 3], "out of the web");
+}
+
+/// The look a client sends while it still loads the world is ignored like its movements.
+#[test]
+fn a_look_sent_while_loading_is_ignored() {
+    let (mut p, _dir) = new_world("cp09-loading-look");
+    (p.s.loaded, p.s.joined_tick) = (false, p.s.tick);
+    (p.s.yaw, p.s.pitch, p.s.on_ground) = (0.0, 0.0, false);
+    p.s.on_move(None, Some((90.0, 45.0)), true, false);
+    assert_eq!((p.s.yaw, p.s.pitch, p.s.on_ground), (0.0, 0.0, false));
 }
 
 /// Before its client has loaded the world, a player only takes no damage: its effects, its hunger
