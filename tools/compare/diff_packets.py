@@ -17,11 +17,13 @@ the play phase and `>` in front of the client's:
     TYPE.FIELD           this field, as our client reads it
     TYPE.bytes           no field our client reads: the byte where the packets part. It is a difference all the same
     TYPE.tick            the same packet, in another tick
+    TYPE.exchanged       the same chunk in another tick, in exchange for one as near: in both ticks, both sides send as
+                         many chunks at each distance of the player
     TYPE.missing, .extra a packet only the game sends, or only we do
     TYPE.order           packets about the same thing, or about nothing in particular, in another order within a tick
 
 What the game writes in the order of one of its sets, which its client puts back in a set, has no order here. The light
-of a chunk is compared as a client understands it (`packet_light.py`). The number which chooses the variant of a sound is
+of a chunk (`packet_light.py`) and its blocks (`packet_blocks.py`) are compared as a client understands them. The number which chooses the variant of a sound is
 left out: the game draws it from a source of its own, which no scene seeds.
 """
 
@@ -38,6 +40,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import diff_state  # noqa: E402
+import packet_blocks  # noqa: E402
 import packet_light  # noqa: E402
 from diff_state import Comparison, Difference  # noqa: E402
 
@@ -67,6 +70,7 @@ UNORDERED = {
 }
 # The packets which hold the light of a chunk: a whole one or not. Those which end with the seed of a sound, in 8 bytes.
 LIGHT = {"level_chunk_with_light": True, "light_update": False}
+CHUNK = ("level_chunk_with_light",)
 SOUNDS = ("sound", "sound_entity")
 # Packets of a type which differ, whose fields are read: a chunk has thousands of them.
 FIELDS_OF = 40
@@ -79,9 +83,10 @@ class Packet:
     # `login.hello` or `>move_player_pos`.
     type: str
     about: str
-    # Those which are compared: without the seed of a sound, the sheets of light in full.
+    # Those which are compared: without the seed of a sound, the sections and the sheets of light in full.
     bytes: str
-    light: tuple[tuple[str, str], ...]
+    # These, by name.
+    parts: tuple[tuple[str, str], ...]
     # Line of the record, from 1; also its rank among the packets.
     line: int
 
@@ -99,16 +104,20 @@ def packet(line: str, number: int) -> Packet:
     if way not in "<>" or not re.fullmatch(r"(?:[0-9a-f]{2})+", body):
         raise ValueError(f"line {number}, {line[:120]}: not a packet")
     kind = ("" if way == "<" else ">") + ("" if phase == "play" else f"{phase}.") + name
-    said, light = body, ()
+    said, parts = body, ()
     if kind in SOUNDS:
         said = body[:-16]
     elif kind in LIGHT:
         try:
-            said, sheets = packet_light.understood(LIGHT[kind], body)
-            said, light = said + "".join(sheets.values()), tuple(sheets.items())
+            before, sheets = packet_light.understood(LIGHT[kind], body)
+            said, parts = before + "".join(sheets.values()), tuple(sheets.items())
+            if LIGHT[kind]:
+                before, sections = packet_blocks.understood(before)
+                parts = (*sections.items(), *parts)
+                said = before + "".join(value for _, value in parts)
         except (IndexError, ValueError):
             pass  # not in the form we know: every byte counts
-    return Packet(int(tick), guest, kind, about(kind, body), said, light, number)
+    return Packet(int(tick), guest, kind, about(kind, body), said, parts, number)
 
 
 def about(kind: str, body: str) -> str:
@@ -186,9 +195,10 @@ def fields(client: Path | None, text: str, lines: list[int]) -> dict[int, list[t
 
 
 def settled(p: Packet, fields: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    """The fields of a packet, the lists without an order sorted, its light as it is compared."""
-    if p.light:
-        fields = [(name, value) for name, value in fields if not re.search(r"(^|\.)light(\.|$)", name)] + list(p.light)
+    """The fields of a packet, the lists without an order sorted, its blocks and its light as they are compared."""
+    if p.parts:
+        apart = "|".join({re.split(r"[.\[]", name)[0] for name, _ in p.parts})
+        fields = [(name, value) for name, value in fields if not re.search(rf"(^|\.)({apart})(\.|\[|$)", name)] + list(p.parts)
     elif p.type in SOUNDS:
         fields = [(name, value) for name, value in fields if not name.endswith(".seed")]
     for path in UNORDERED.get(p.type, ()):
@@ -239,7 +249,7 @@ def compare(reference: str, ours: str, client: Path | None = None) -> Comparison
             found[name] = first = Difference(tick, where, one, other, count=first.count if first else 0)
         first.count += 1
 
-    unread, together = {}, pairs(ref, own)
+    unread, together, near = {}, pairs(ref, own), [distances(side) for side in (ref, own)]
     for kind, both in together.items():
         both.sort(key=lambda b: (b[0] or b[1]).tick)
         for p, q in both:
@@ -250,7 +260,9 @@ def compare(reference: str, ours: str, client: Path | None = None) -> Comparison
             elif p.bytes != q.bytes:
                 unread.setdefault(kind, []).append((p, q))
             elif p.tick != q.tick:
-                differs(f"{kind}.tick", min(p.tick, q.tick), subject(p), f"tick {p.tick}", f"tick {q.tick}")
+                as_near = kind in CHUNK and all(near[0][p.guest, t] == near[1][p.guest, t] for t in (p.tick, q.tick))
+                name = "exchanged" if as_near else "tick"
+                differs(f"{kind}.{name}", min(p.tick, q.tick), subject(p), f"tick {p.tick}", f"tick {q.tick}")
     read = [pair for both in unread.values() for pair in both[:FIELDS_OF]]
     values = [fields(client, text, [pair[side].line for pair in read]) for side, text in enumerate(texts)]
     for kind, both in unread.items():
@@ -271,6 +283,20 @@ def compare(reference: str, ours: str, client: Path | None = None) -> Comparison
         differs(name, tick, where, one, other)
     differences = {**state.differences, **found}
     return Comparison(dict(sorted(differences.items(), key=lambda f: f[1].tick)), state.not_held, state.events + len(ref))
+
+
+def distances(side: list[Packet]) -> dict[tuple[str, int], collections.Counter]:
+    """How many chunks a guest receives in a tick at each distance (squared) of the chunk it was last told it is in."""
+    middles, found = {}, collections.defaultdict(collections.Counter)
+    for p in side:
+        if p.type == "set_chunk_cache_center":
+            middles[p.guest] = numbers(p.bytes)[1:]
+        elif p.type in CHUNK and p.guest in middles:
+            away = (signed(p.about[i : i + 8]) - middle for i, middle in zip((0, 8), middles[p.guest]))
+            found[p.guest, p.tick][sum(d * d for d in away)] += 1
+        elif p.type in CHUNK:
+            found[p.guest, p.tick][p.about] += 1
+    return found
 
 
 def disorder(together):
@@ -298,14 +324,20 @@ def subject(p: Packet) -> str:
         return f"entity {signed(p.about)}"
     if not kinds:
         return ""
-    numbers, at = [], 0
-    while at < len(p.about):
-        end, value = after_number(p.about, at), 0
-        for i, byte in enumerate(bytes.fromhex(p.about[at:end])):
+    told = [str(value) for value in numbers(p.about)]
+    return ("entity " if len(told) == 1 else "chunk ") + " ".join(told)
+
+
+def numbers(body: str) -> list[int]:
+    """Numbers of variable length, one after the other."""
+    found, at = [], 0
+    while at < len(body):
+        end, value = after_number(body, at), 0
+        for i, byte in enumerate(bytes.fromhex(body[at:end])):
             value |= (byte & 0x7F) << 7 * i
-        numbers.append(str(value - (1 << 32) if value >> 31 else value))
+        found.append(value - (1 << 32) if value >> 31 else value)
         at = end
-    return ("entity " if len(numbers) == 1 else "chunk ") + " ".join(numbers)
+    return found
 
 
 def signed(word: str) -> int:

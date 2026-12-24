@@ -56,7 +56,10 @@ fills from a set (tags, recipes, attributes...: `UNORDERED`) are compared withou
 within a tick.
 
 The light of a chunk is compared as a client understands it (`packet_light.py`): a sheet which one side writes and the
-other leaves out is no difference when both light the world alike. The seed of a sound, which chooses its variant, is
+other leaves out is no difference when both light the world alike. So are its blocks and biomes (`packet_blocks.py`), cell
+by cell: the palette of a section, in the order it was filled in, is not compared. A chunk sent in another tick than the
+game's is `.exchanged` instead of `.tick` when both sides send as many chunks at each distance of the player in both ticks:
+the nearest leave first, and among equals the game follows the order of a hash table. The seed of a sound, which chooses its variant, is
 left out: the game draws it from a source of its own, which no scene seeds.
 
 What stays outside: the encryption and the account (both sides take the guest in as a server without authentication

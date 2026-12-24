@@ -8,6 +8,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import diff_packets  # noqa: E402
+import packet_blocks  # noqa: E402
 import packet_light  # noqa: E402
 
 STILL = "0 b 0 0 0 minecraft:air"
@@ -121,6 +122,42 @@ class Packets(unittest.TestCase):
             self.assertEqual(list(differences(record(full), record(other))), [f"level_chunk_with_light.light.{name}[]"])
         # An update only tells the sheets it holds.
         self.assertEqual(packet_light.understood(False, chunk({3: day}, {}, (0, 2), whole=False))[1], sheets({"light.sky[3]": day, "light.block[1]": dark}))
+
+    def test_the_blocks_are_those_a_client_puts_down(self):
+        def section(palette: list[int], cells: list[int], counts="00100000") -> str:
+            # Four bits a block, sixteen a long; the same biome everywhere.
+            longs = [sum(palette.index(v) << 4 * k for k, v in enumerate(cells[i : i + 16])) for i in range(0, 4096, 16)]
+            return counts + f"04{len(palette):02x}" + "".join(f"{v:02x}" for v in palette) + b"".join(l.to_bytes(8, "big") for l in longs).hex() + "0028"
+
+        def chunk(sections: str, x=2) -> str:
+            size = len(sections) // 2
+            return "2e" + f"{x:08x}" + "ffffffff" + "00" + f"{size & 127 | 128:02x}{size >> 7:02x}" + sections + "00" + "00" * 6
+
+        ground = [9] * 256 + [0] * 3840
+        new, read = section([0, 9], ground), section([9, 0], ground)
+        rest, told = packet_blocks.understood(chunk(new + "0000000000000028")[:-12])
+        self.assertEqual(rest, "2e" + "00000002" + "ffffffff" + "00" + "00")
+        self.assertEqual(told["sections[0].blocks"], "0009" * 256 + "0000" * 3840)
+        self.assertEqual([told[f"sections[1].{of}"] for of in ("counts", "blocks", "biomes")], ["00000000", "0000" * 4096, "0028" * 64])
+        record = lambda sections: [line(1, "level_chunk_with_light", chunk(sections))]
+        self.assertEqual(differences(record(new), record(read)), {})
+        for other in section([0, 9], [9] * 255 + [0] * 3841), section([0, 9], ground, "00110000"), section([0, 8], [8] * 256 + [0] * 3840):
+            self.assertEqual(len(differences(record(new), record(other))), 1)
+        # Without a palette, sixteen bits a block.
+        plain = "00100000" + "10" + "0009" * 256 + "0000" * 3840 + "0028"
+        self.assertEqual(differences(record(new), record(plain)), {})
+
+    def test_a_chunk_may_leave_for_one_as_near(self):
+        chunk = lambda tick, x, z: line(tick, "level_chunk_with_light", f"2e{x & 0xffffffff:08x}{z & 0xffffffff:08x}00")
+        middle = line(1, "set_chunk_cache_center", "60ffffffff0f02")
+        one = [middle, chunk(1, 0, 2), chunk(1, -1, 3), chunk(2, -2, 2), chunk(2, 1, 2)]
+        other = [middle, chunk(1, 0, 2), chunk(1, -2, 2), chunk(2, -1, 3), chunk(2, 1, 2)]
+        found = differences(one, other)
+        self.assertEqual({name: d[4] for name, d in found.items()}, {"level_chunk_with_light.exchanged": 2})
+        # For one farther away, or for none: late.
+        far = [middle, chunk(1, 0, 2), chunk(1, 1, 2), chunk(2, -2, 2), chunk(2, -1, 3)]
+        self.assertEqual(list(differences(one, far)), ["level_chunk_with_light.tick"])
+        self.assertEqual(list(differences(one, [*one[:2], chunk(2, -1, 3), *one[3:]])), ["level_chunk_with_light.tick"])
 
     def test_the_seed_of_a_sound_is_not_compared(self):
         sound = lambda pitch, seed: [line(1, "sound", f"77fc05{pitch}{seed:016x}")]
