@@ -188,7 +188,8 @@ pub struct MenuEnv<'a> {
     pub xp_level: i32,
     pub rng: &'a mut Rng,
     /// S8: loaded maps (cartography table).
-    pub maps: &'a crate::maps::Maps,
+    pub maps: &'a mut crate::maps::Maps,
+    pub world: &'a std::path::Path,
     /// Definitions of the enchantments.
     pub(crate) pack: &'a crate::datapack::DataPack,
 }
@@ -209,6 +210,9 @@ impl Env for MenuEnv<'_> {
     fn map_info(&self, id: i32) -> Option<(bool, u8)> {
         self.maps.maps.get(&id).map(|m| (m.locked, m.scale))
     }
+    fn finish_map(&mut self, s: &mut Stack) -> bool {
+        self.maps.post_process_stack(self.world, s)
+    }
     fn items(&self) -> &Items {
         self.items
     }
@@ -228,7 +232,7 @@ impl Env for MenuEnv<'_> {
         self.pending.dropped.push(MenuDrop { stack: s, thrown: false, predicted: true });
     }
     fn craft(&mut self, grid: &[Option<Stack>], w: usize) -> Option<Stack> {
-        let maps = self.maps;
+        let maps = &*self.maps;
         let (i, s) = self.recipes.craft(self.items, grid, w, &|id| maps.scale_of(id))?;
         *self.last_recipe = Some(i);
         if let Some(known) = self.limited {
@@ -244,11 +248,11 @@ impl Env for MenuEnv<'_> {
         Some(s)
     }
     fn crafter_result(&mut self, grid: &[Option<Stack>]) -> Option<Stack> {
-        let maps = self.maps;
+        let maps = &*self.maps;
         self.recipes.craft(self.items, grid, 3, &|id| maps.scale_of(id)).map(|r| r.1)
     }
     fn remaining(&mut self, grid: &[Option<Stack>], _w: usize) -> Vec<Option<Stack>> {
-        let maps = self.maps;
+        let maps = &*self.maps;
         self.recipes.remaining(self.items, grid, &|id| maps.scale_of(id))
     }
     fn crafted(&mut self, _result: &Stack, _count: i32) {
@@ -338,7 +342,8 @@ impl Server {
             pending,
             last_recipe,
             limited: if limited { Some(known) } else { None },
-            maps: &self.maps, // S8
+            maps: &mut self.maps, // S8
+            world: &self.world,
             pack,
         };
         let m = if open { menu.as_mut()? } else { inv_menu };

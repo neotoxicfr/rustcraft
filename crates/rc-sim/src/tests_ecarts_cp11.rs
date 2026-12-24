@@ -76,6 +76,80 @@ fn an_enlarged_map_is_finished_by_the_click_that_takes_it() {
     }
 }
 
+/// The numbers of the maps of the player's slots, the last slot of the hotbar first, and their counts.
+fn maps_held(p: &Probe) -> Vec<(i32, i32)> {
+    let number = |s: &Stack| component(s, "minecraft:map_id").and_then(Nbt::as_i64).expect("number") as i32;
+    let held = p.s.slots[9..45].iter().rev().flatten().filter(|s| s.id == "minecraft:filled_map");
+    held.map(|s| (number(s), s.count)).collect()
+}
+
+/// A single quick move takes every map a pile gives, each finished before it is put away: one slot and
+/// one new number for each. A crafting table loses a number after each map. Before: the maps piled
+/// up while still to be finished, and the pile was given a single number.
+#[test]
+fn a_quick_move_finishes_each_map_of_a_pile() {
+    let (mut p, _dir) = new_world("cp11-map-piles");
+    let old = p.s.map_create(0.0, 0.0, 0, true, false);
+    // With slot 9 alone free, the second map finds no room: finished all the same, it waits in the result.
+    for (table, other, full) in [
+        ("cartography_table", "paper", false),
+        ("cartography_table", "glass_pane", false),
+        ("cartography_table", "paper", true),
+        ("crafting_table", "paper", false),
+        ("crafting_table", "paper", true),
+    ] {
+        let what = format!("{table}, {other}, full {full}");
+        run(&mut p, "setblock 0 -60 2 stone");
+        run(&mut p, &format!("setblock 0 -60 2 {table}"));
+        assert!(p.s.use_block(AT), "{what}: opened");
+        p.s.slots[9..45].fill(full.then(|| stack("stone", 64, &[])));
+        p.s.slots[9] = None;
+        let last = p.s.maps.last_id.expect("a map drawn");
+        let crafting = table == "crafting_table";
+        let maps = stack("filled_map", 2, &[("map_id", Nbt::Int(old))]);
+        let others = Some(stack(other, 2, &[]));
+        let result = p
+            .s
+            .with_menu(true, |m, inv, env| {
+                if crafting {
+                    (1..10).for_each(|i| m.set(inv, i, others.clone()));
+                    m.set(inv, 5, Some(maps));
+                    m.update_result(env, inv);
+                    0
+                } else {
+                    m.set(inv, 0, Some(maps));
+                    m.set(inv, 1, others);
+                    crate::stations::slots_changed(m, env, inv);
+                    2
+                }
+            })
+            .expect("menu");
+        let click = |p: &mut Probe, how: i32| {
+            let (window, state) = p.s.life.menu.as_ref().map(|m| (m.window, m.state)).expect("menu");
+            p.s.on_click(window, state, result, 0, how, Vec::new(), None);
+        };
+        click(&mut p, mode::QUICK_MOVE);
+        let second = last + if crafting { 3 } else { 2 };
+        if full {
+            assert_eq!(maps_held(&p), [(last + 1, 1)], "{what}");
+            click(&mut p, mode::PICKUP);
+            let taken = p.s.life.cursor(true).and_then(Option::take).expect("the second map");
+            assert_eq!(component(&taken, "minecraft:map_id"), Some(&Nbt::Int(second)), "{what}");
+            assert_eq!(p.s.maps.last_id, Some(second), "{what}: no other number");
+        } else {
+            assert_eq!(maps_held(&p), [(last + 1, 1), (second, 1)], "{what}");
+            assert_eq!(p.s.maps.last_id, Some(second + i32::from(crafting)), "{what}: numbers used");
+        }
+        for id in [last + 1, second] {
+            let m = p.s.maps.maps.get(&id).expect("map");
+            assert_eq!((m.scale, m.locked), if other == "paper" { (1, false) } else { (0, true) }, "{what}");
+        }
+        assert_eq!(p.s.life.menu.as_ref().and_then(|m| m.get(&p.s.slots, if crafting { 5 } else { 0 })), None, "{what}");
+        p.s.slots[9..45].fill(None);
+        p.s.close_menu(false);
+    }
+}
+
 /// Wear past the durability (a command, a pack, an older version) is read as worn out, no more, which
 /// is what a repair adds to. Before: read as it is written.
 #[test]

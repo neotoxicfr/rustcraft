@@ -215,6 +215,10 @@ pub trait Env {
     fn map_info(&self, _id: i32) -> Option<(bool, u8)> {
         None
     }
+    /// The enlarging or locking a taken map still waits for, done on it: false without any.
+    fn finish_map(&mut self, _s: &mut Stack) -> bool {
+        false
+    }
     /// G5-F11: result shown by the crafter for its 3×3 grid (without the book rule).
     fn crafter_result(&mut self, _grid: &[Option<Stack>]) -> Option<Stack> {
         None
@@ -241,6 +245,8 @@ pub struct Menu {
     /// Crafting grid: first slot and side; slot 0 is the result.
     pub grid: Option<(usize, usize)>,
     remove_count: i32,
+    /// The last quick move left in the result slot, for want of room, a map it had finished.
+    map_kept: bool,
     /// Open block (validity of the menu); second half of a double chest.
     pub block: Option<[i32; 3]>,
     pub block2: Option<[i32; 3]>,
@@ -387,6 +393,7 @@ impl Menu {
             bundle_sel: None,
             grid: None,
             remove_count: 0,
+            map_kept: false,
             block: None,
             block2: None,
             ender: false,
@@ -774,6 +781,25 @@ impl Menu {
         }
     }
 
+    /// The quick move of the result `i` of a crafting or cartography table: the map is finished before
+    /// it is put away, so that two of them never pile up, and even if there is no room for it.
+    pub(crate) fn move_result(
+        &mut self,
+        env: &mut dyn Env,
+        inv: &mut [Option<Stack>],
+        i: usize,
+        s: &mut Stack,
+        (start, end): (usize, usize),
+    ) -> bool {
+        let finished = env.finish_map(s);
+        let ok = self.move_to(env, inv, s, start, end, true);
+        if finished && !ok {
+            self.set(inv, i, Some(s.clone()));
+            self.map_kept = true;
+        }
+        ok
+    }
+
     /// Result recomputed from the grid: placed and sent.
     pub fn update_result(&mut self, env: &mut dyn Env, inv: &mut [Option<Stack>]) {
         let Some((first, w)) = self.grid else { return };
@@ -876,6 +902,7 @@ impl Menu {
             (self.own.first().cloned().flatten(), self.own.get(1).cloned().flatten())
         };
         let crafter_before = (self.kind == Kind::Crafter).then(|| self.own.clone());
+        self.map_kept = false;
         self.do_click(env, inv, slot, idx, i32::from(button), mode);
         // G5-F11: crafter grid changed → shown result recomputed.
         if crafter_before.is_some_and(|b| b[..9] != self.own[..9]) {
@@ -885,6 +912,10 @@ impl Menu {
             self.update_sell_item(env);
         }
         let grid_changed = if fewer_copies { !self.grid_equals(inv, &grid_before) } else { self.grid_snapshot(inv) != grid_before };
+        // Each map taken has recomputed the result: the finished one left there stays.
+        if self.map_kept {
+            return;
+        }
         if self.grid.is_some() && grid_changed {
             self.update_result(env, inv);
         }
@@ -1362,8 +1393,10 @@ impl Menu {
             }
             Kind::Crafting => {
                 if i == 0 {
-                    let ok = self.move_to(env, inv, &mut stack, 10, 46, true);
+                    let ok = self.move_result(env, inv, i, &mut stack, (10, 46));
                     if ok {
+                        // The game also finishes the copy it counts as crafted: a number lost each time.
+                        env.finish_map(&mut clicked.clone());
                         self.on_quick_craft(env, i, &stack, clicked.count);
                     }
                     ok
