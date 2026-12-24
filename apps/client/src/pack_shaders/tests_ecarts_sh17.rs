@@ -459,6 +459,7 @@ fn a_mesh_for_other_shaders_is_made_again() {
 
 impl Terrain {
     /// Order in which the card draws the translucent faces of a column, by their ranks in it.
+    #[cfg(windows)] // like the frames it is read for
     pub(crate) fn order_on_card(&self, device: &wgpu::Device, queue: &wgpu::Queue, place: Place) -> Vec<u32> {
         let (rank, first) = split(place.translucent.0);
         let buffer = self.pages[1].page(rank).and_then(|page| page.order.as_ref()).expect("an order");
