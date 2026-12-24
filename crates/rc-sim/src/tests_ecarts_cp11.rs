@@ -130,6 +130,18 @@ fn scattered_contents_are_cut_like_the_game() {
     }
 }
 
+/// A plain decorated pot picked up says that it has no sherd, as in the game: it does not stack with one just
+/// crafted, which says nothing. Before: the same stack.
+#[test]
+fn a_plain_pot_picked_up_says_it_has_no_sherd() {
+    let (mut p, _dir) = new_world("cp11-pot");
+    run(&mut p, "setblock 0 -60 2 decorated_pot");
+    assert!(p.s.player_destroy_block(AT));
+    let pots = ground(&mut p);
+    assert_eq!(pots.len(), 1, "{pots:?}");
+    assert_eq!(component(&pots[0], "minecraft:pot_decorations"), Some(&Nbt::Compound(Vec::new())));
+}
+
 /// The experience of a creaking heart is drawn before its resin. Before: after it, another amount.
 #[test]
 fn a_creaking_heart_gives_its_experience_first() {

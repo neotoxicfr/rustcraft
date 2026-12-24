@@ -1307,8 +1307,9 @@ impl Server {
                 components = prop(PropKey::HoneyLevel).map(|v| block_state("honey_level", v.to_owned()))
             }
             "decorated_pot" => {
-                if let Some(sherds) = be.and_then(|b| b.get("sherds")) {
-                    components = Some(Nbt::Compound(vec![("minecraft:pot_decorations".into(), sherds.clone())]));
+                if let Some(held) = be {
+                    let sherds = held.get("sherds").cloned().unwrap_or(Nbt::Compound(Vec::new()));
+                    components = Some(Nbt::Compound(vec![("minecraft:pot_decorations".into(), sherds)]));
                 }
             }
             s if s.ends_with("banner") || s.contains("copper_golem_statue") => {
