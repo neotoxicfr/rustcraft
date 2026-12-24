@@ -406,7 +406,7 @@ fn a_head_reads_the_whole_of_a_large_default_skin() {
     let file = pack.join("assets/minecraft/textures/entity/player/slim/sunny.png");
     std::fs::create_dir_all(file.parent().expect("parent")).expect("folder");
     crate::world_icon::write_png(&file, 128, 128, &image.rgba).expect("image");
-    let Some(mut k) = super::tests_g2f03::kit_with(&[pack.to_path_buf()], Default::default()) else { return };
+    let Some(mut k) = super::tests_g2f03::kit_with(std::slice::from_ref(&pack), Default::default()) else { return };
     k.r.special = crate::item_special::SpecialAssets::load(k.r.atlas.assets().expect("resources"), &k.r.source);
     let skin = k.r.atlas.rect("entity/player/slim/sunny").expect("skin");
     assert_eq!(skin[2..], [128.0, 128.0]);
