@@ -1319,9 +1319,9 @@ impl Server {
         m.old = tick_start;
     }
 
-    /// Same effect for the player on the ground, except when sneaking.
+    /// Same effect for the player on the ground, dead or alive, except when sneaking.
     pub(crate) fn player_step_on(&mut self) {
-        if !self.on_ground || self.game_mode == 3 || self.life.vit.dead {
+        if !self.on_ground || self.game_mode == 3 {
             return;
         }
         let p = self.on_pos(self.pos, self.player_support(), 0.2);
