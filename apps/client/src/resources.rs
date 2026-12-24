@@ -356,7 +356,7 @@ pub(crate) fn load(
         t_ent.elapsed().as_secs_f64() * 1e3
     );
     progress.step("resources: entities");
-    let particle_assets = asset_cache
+    let mut particle_assets = asset_cache
         .get("particules", &assets, |a| particles::ParticleAssets::load(a, data, &models, &items));
     progress.step("resources: particles");
     let atlas = asset_cache.get("interface", &assets, rc_assets::gui::GuiAtlas::load);
@@ -367,6 +367,8 @@ pub(crate) fn load(
         PackImages::load(&assets, shaders, pack_shaders::pipelines::DRAWN, options.atlases, (&atlas, &others))
     });
     let pack_images = pack_images.map_err(|why| eprintln!("resources: {why}")).ok()?;
+    let by_packs = |images: &PackImages| images.atlases.contains_key(pack_shaders::atlas::PARTICLES);
+    particle_assets.name_images(&models, pack_images.as_ref().is_some_and(by_packs));
     // Special models of the icons (`item_special.rs`): entity textures already in the cache.
     let special = crate::item_special::SpecialAssets::load(&assets, data);
     progress.step("resources: interface");

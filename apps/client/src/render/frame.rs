@@ -190,6 +190,8 @@ impl Renderer {
             packs.record_leashes(&seen, &self.leash.verts, &self.lightmap);
             packs.record_lines(&seen, &self.outline, &self.debug_lines, size.0);
             packs.record_debug(&seen, &self.debug_lines);
+            packs.record_particles(&seen, &self.particles, &self.lightmap);
+            packs.record_weather(&seen, &self.weather, &self.lightmap);
             if let Some(e) = &self.entities {
                 packs.record_lightning(&seen, e);
                 packs.record_portals(&seen, &e.blocks.fx);

@@ -3,6 +3,7 @@
 //! scrolling and alpha (exact distance to the camera, rain level) are
 //! computed in the shader on every frame.
 
+use glam::Vec3;
 use rc_assets::texture::Image;
 
 /// Column: center (relative to the camera's integer origin in x, z), bottom and top, half-widths,
@@ -16,6 +17,35 @@ pub struct Inst {
     pub p: [f32; 4],
     pub light: u32,
     pub kind: u32,
+}
+
+/// Position and texture coordinates.
+type Corner = ([f32; 3], [f32; 2]);
+
+impl Inst {
+    /// Corners of the column as `weather.wgsl` makes them, with their texture coordinates, and its opacity: left and
+    /// right at the top, right and left at the bottom.
+    pub(crate) fn corners(&self, frame: &Frame, eye: Vec3) -> ([Corner; 4], u8) {
+        let ([x, z, bottom, top], [half_x, half_z], p) = (self.pos, self.half, self.p);
+        let ([ticks, short, ..], [partial_tick, level, radius2, _]) = (frame.ticks, frame.f);
+        let (across, down, most) = if self.kind == 0 {
+            let turn = -((ticks + p[1] as u32) as f32 + partial_tick) / 32.0 * p[0];
+            (0.0, turn % 32.0, 1.0)
+        } else {
+            let elapsed = ticks as f32 + partial_tick;
+            let fall = -(short as f32 + partial_tick) / 512.0;
+            (p[0] + elapsed * 0.01 * p[1], fall + (p[2] + elapsed * p[3] * 0.001), 0.8)
+        };
+        let corner = |right: bool, high: bool| {
+            let side = if right { 1.0 } else { -1.0 };
+            let (y, seen) = if high { (top, bottom) } else { (bottom, top) };
+            let at = [x + half_x * side, y, z + half_z * side];
+            (at, [across + f32::from(u8::from(right)), seen * 0.25 + down])
+        };
+        let away = ((x - eye.x).powi(2) + (z - eye.z).powi(2)) / radius2;
+        let opacity = (most + away.min(1.0) * (0.5 - most)) * level;
+        ([corner(false, true), corner(true, true), corner(true, false), corner(false, false)], (opacity * 255.0) as u8)
+    }
 }
 
 /// Frame uniform: (t & 131071, t & 511), then tick fraction, rain level, radius².

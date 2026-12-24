@@ -1,6 +1,6 @@
-//! Small things of the world by the shaders of packs: clouds, border of the world, lines, debug displays, leashes, beams,
-//! portals, cracks and lightning. What each one looks like stays where our own drawing has it; here are the vertices, the
-//! order and the values that the game gives for it.
+//! Small things of the world by the shaders of packs: clouds, border of the world, rain, particles, lines, debug displays,
+//! leashes, beams, portals, cracks and lightning. What each one looks like stays where our own drawing has it; here are
+//! the vertices, the order and the values that the game gives for it.
 
 use std::sync::Arc;
 
@@ -8,8 +8,9 @@ use glam::{Mat4, Vec3};
 use rc_pack_shaders::TEXELS_PER_ROW;
 use wgpu::util::DeviceExt;
 
+use super::atlas::{Atlases, BLOCKS, ITEMS, PARTICLES};
 use super::draws::{Layer, Sampling, Texture, Vertices};
-use super::images::{BEAMS, CRACKS, END_SKY, FORCE_FIELD, PORTAL};
+use super::images::{BEAMS, CRACKS, END_SKY, FORCE_FIELD, PORTAL, RAIN, SNOW};
 use super::pipelines::{Family, PackShaders, Pencils};
 use super::uniforms::{Block, Transforms};
 use super::vertices::Vertex;
@@ -19,9 +20,10 @@ use crate::debug_render::{DebugLines, Segment};
 use crate::entity_render::EntityRenderer;
 use crate::leash::{ROPE_VERTICES, strip};
 use crate::outline::{Outline, line_width};
+use crate::particles::{ForPacks, ParticleRenderer};
 use crate::sky::Sky;
 use crate::sky_mesh::{CloudKey, CloudMap, cloud_bytes};
-use crate::weather_render::Wall;
+use crate::weather_render::{Wall, WeatherRenderer};
 
 /// Where the world is seen from.
 #[derive(Clone, Copy)]
@@ -39,6 +41,36 @@ pub(crate) struct Made {
     clouds: Option<CloudImage>,
     /// Of the light levels.
     levels: Option<wgpu::TextureView>,
+    /// Where the images of the particles are, in the atlases that bear this stamp.
+    particles: Option<(u32, Vec<Place>)>,
+}
+
+/// Rank of an atlas in [`PARTICLE_ATLASES`], and the place of an image there: left, top, right, bottom.
+type Place = (usize, [f32; 4]);
+
+/// Those of the particles. The game draws them in an order that it does not choose.
+const PARTICLE_ATLASES: [&str; 3] = [BLOCKS, ITEMS, PARTICLES];
+
+/// An image of a particle is in the atlas of the particles, any other in the atlas of the items or else of the blocks,
+/// which gives its checkerboard for those that are nowhere.
+fn places(atlases: &Atlases, images: &ForPacks) -> Vec<Place> {
+    let place = |(rank, name): (usize, &String)| {
+        let candidates: &[usize] = if rank < images.of_particles { &[2] } else { &[1, 0] };
+        let held = candidates
+            .iter()
+            .find(|at| atlases.get(PARTICLE_ATLASES[**at]).is_some_and(|(atlas, _)| atlas.sprites.contains_key(name)));
+        let at = held.or_else(|| candidates.last()).copied().unwrap_or(0);
+        (at, atlases.get(PARTICLE_ATLASES[at]).map_or([0.0; 4], |(atlas, _)| atlas.uv(atlas.sprite(name))))
+    };
+    images.names.iter().enumerate().map(place).collect()
+}
+
+/// How the programs read the light levels.
+const LEVELS: Sampling = Sampling { smooth_when_small: true, smooth_when_large: true, repeat: false, mipmaps: false };
+
+/// The two numbers of a packed light.
+fn light(packed: u32) -> [i16; 2] {
+    [(packed & 0xff) as i16, (packed >> 8) as i16]
 }
 
 /// Faces of the clouds, as the programs read them.
@@ -232,22 +264,93 @@ impl PackShaders {
         if ropes.is_empty() || self.family(Family::Leash).is_none() {
             return;
         }
-        let levels = self.made.levels.get_or_insert_with(|| levels.create_view(&Default::default())).clone();
+        let levels = self.levels(levels);
         let Some(mut pencils) = self.pencils(Family::Leash) else { return };
         pencils.place(view, 0.0);
-        let sampling = Sampling { smooth_when_small: true, smooth_when_large: true, ..Default::default() };
-        let levels = Texture { name: "Sampler2", view: &levels, sampling };
+        let levels = Texture { name: "Sampler2", view: &levels, sampling: LEVELS };
         for rope in ropes.as_chunks::<ROPE_VERTICES>().0 {
             let strip: Vec<Vertex> = strip(rope)
                 .map(|v| Vertex {
                     position: (Vec3::from(v.pos) - view.eye).to_array(),
                     color: v.color.to_le_bytes(),
-                    light: [(v.light & 0xff) as i16, (v.light >> 8) as i16],
+                    light: light(v.light),
                     ..Default::default()
                 })
                 .collect();
             pencils.draw((Family::Leash, Layer::Solid), "leash", &[levels], Vertices::World(&strip));
         }
+    }
+
+    /// The image of the light levels, looked at once.
+    fn levels(&mut self, levels: &wgpu::Texture) -> wgpu::TextureView {
+        self.made.levels.get_or_insert_with(|| levels.create_view(&Default::default())).clone()
+    }
+
+    /// Columns of rain, then of snow. `levels`: see [`PackShaders::record_leashes`].
+    pub fn record_weather(&mut self, view: &View<'_>, weather: &WeatherRenderer, levels: &wgpu::Texture) {
+        if weather.counts == (0, 0) || self.family(Family::Weather).is_none() {
+            return;
+        }
+        let levels = self.levels(levels);
+        let Some(mut pencils) = self.pencils(Family::Weather) else { return };
+        pencils.place(view, 0.0);
+        let levels = Texture { name: "Sampler2", view: &levels, sampling: LEVELS };
+        let column = |column: &crate::weather_render::Inst| {
+            let (corners, opacity) = column.corners(&weather.frame, view.eye);
+            corners.map(|(at, uv)| Vertex {
+                position: (Vec3::from(at) - view.eye).to_array(),
+                uv,
+                color: [255, 255, 255, opacity],
+                light: light(column.light),
+                ..Default::default()
+            })
+        };
+        let vertices: Vec<Vertex> = weather.insts.iter().flat_map(column).collect();
+        // Both in one buffer.
+        let first = weather.counts.0 * 4;
+        let (rain, snow) = vertices.split_at(first as usize);
+        for (file, vertices) in [(RAIN, Vertices::Own(rain)), (SNOW, Vertices::From(first, snow))] {
+            let Some(texture) = pencils.images.file(file, "Sampler0") else { return };
+            pencils.draw((Family::Weather, Layer::Translucent), "weather", &[texture, levels], vertices);
+        }
+    }
+
+    /// `levels`: see [`PackShaders::record_leashes`].
+    pub fn record_particles(&mut self, view: &View<'_>, particles: &ParticleRenderer, levels: &wgpu::Texture) {
+        let Some(images) = particles.for_packs().filter(|_| self.family(Family::Particles).is_some()) else { return };
+        let (levels, known) = (self.levels(levels), self.made.particles.take());
+        let Some(mut pencils) = self.pencils(Family::Particles) else { return };
+        let Some(atlases) = pencils.atlases else { return };
+        let known = known.filter(|(stamp, _)| *stamp == atlases.stamp);
+        let known = known.unwrap_or_else(|| (atlases.stamp, places(atlases, images)));
+        pencils.place(view, 0.0);
+        let levels = Texture { name: "Sampler2", view: &levels, sampling: LEVELS };
+        let axes = particles.camera_axes();
+        let layers = [(Layer::Solid, "opaque_particle"), (Layer::Translucent, "translucent_particle")];
+        for ((layer, pipeline), drawn) in layers.into_iter().zip(particles.drawn_by_packs()) {
+            let mut faces: [Vec<Vertex>; PARTICLE_ATLASES.len()] = Default::default();
+            for (particle, shown) in drawn {
+                let (atlas, [left, top, right, bottom]) = known.1[shown.image as usize];
+                let across = |part: f32| left + (right - left) * part;
+                let down = |part: f32| top + (bottom - top) * part;
+                let [u0, v0, u1, v1] = shown.part;
+                let uvs = [[u1, v1], [u1, v0], [u0, v0], [u0, v1]].map(|[u, v]| [across(u), down(v)]);
+                let vertex = |(at, uv): (Vec3, [f32; 2])| Vertex {
+                    position: (at - view.eye).to_array(),
+                    uv,
+                    color: particle.color(),
+                    light: light(particle.light()),
+                    ..Default::default()
+                };
+                faces[atlas].extend(particle.corners(axes).into_iter().zip(uvs).map(vertex));
+            }
+            for (name, vertices) in PARTICLE_ATLASES.into_iter().zip(&faces) {
+                let Some((_, image)) = atlases.get(name) else { continue };
+                let image = Texture { name: "Sampler0", view: image, sampling: Sampling::default() };
+                pencils.draw((Family::Particles, layer), pipeline, &[image, levels], Vertices::World(vertices));
+            }
+        }
+        self.made.particles = Some(known);
     }
 
     pub fn record_beams(&mut self, view: &View<'_>, frame: &FxFrame) {
@@ -293,11 +396,11 @@ impl PackShaders {
         ] {
             for (stage, file) in CRACKS.iter().enumerate() {
                 let Some(texture) = pencils.images.file(file, "Sampler0") else { return };
-                let vertex = |v: crate::crack::Vertex, light: u32| Vertex {
+                let vertex = |v: crate::crack::Vertex, of_block: u32| Vertex {
                     position: (Vec3::from(v.pos) - view.eye).to_array(),
                     color: [255; 4],
                     uv: v.uv,
-                    light: [(light & 0xff) as i16, (light >> 8) as i16],
+                    light: light(of_block),
                     ..Default::default()
                 };
                 let faces = quads(cracks.vertices(which)).zip(cracks.lights(which));
