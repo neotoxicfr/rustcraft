@@ -568,6 +568,34 @@ fn a_chunk_waits_for_those_around_it() {
     assert_eq!(sent(&mut t), [true, true, true]);
 }
 
+/// The same when the simulation stops short of the view: the edge of what is sent waits all the same.
+/// Fails on the code before (only the neighbours within the simulation counted).
+#[test]
+fn a_chunk_beyond_the_simulation_waits_too() {
+    let mut t = open("cp06-chunk-edge-simulation");
+    t.s.on_view_request(4);
+    t.s.sim_dist = 2;
+    publish(&mut t, false);
+    let g = join(&mut t, "Guest", 4);
+    let square: Vec<_> = (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))).collect();
+    t.s.load_now(&square);
+    t.s.generator.as_mut().expect("the generator of the world").pending.insert((6, 0));
+    assert!(!t.s.in_loaded_square((0, 0), (6, 0)), "setup: simulated");
+    assert!(t.s.wanted_from((0, 0), 4, (6, 0)) && !t.s.wanted_from((0, 0), 4, (7, 0)));
+    let sent = |t: &mut T| {
+        for _ in 0..3 {
+            let all = super::ChunkFlow { desired: 64.0, quota: 64.0, unacked: 0, max_unacked: 10 };
+            t.s.lan.as_mut().expect("open").guests[0].chunks = all;
+            t.s.as_guest(0, |s| s.send_chunks());
+        }
+        let _ = guest_packets(&g);
+        t.s.as_guest(0, |s| [(4, 0), (5, 0)].map(|p| s.sent.contains(&p)))
+    };
+    assert_eq!(sent(&mut t), [true, false]);
+    t.s.generator.as_mut().expect("the generator of the world").pending.remove(&(6, 0));
+    assert_eq!(sent(&mut t), [true, true]);
+}
+
 // ---- footsteps ----
 
 /// Position of the installed player carried by `way` in steps of a fifth of a block.

@@ -11,6 +11,7 @@ use super::*;
 use crate::dims::{END, NETHER, PORTAL_TICKET_LOADED_RADIUS};
 use crate::generation::{Out, start_before_registries};
 use crate::mobs::tests_spawn_paths::add_guest;
+use crate::server::in_sent_view;
 
 /// Anti-hang guard of the waits (never the normal path).
 const GUARD: Duration = Duration::from_secs(300);

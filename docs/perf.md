@@ -17809,3 +17809,13 @@ A cost, not a gain; nothing below has been timed yet.
 - Memory: the starts recorded by the chunks found on the disk are kept for the session, one entry per
   chunk met within 9 of new terrain (an empty list for most). To be measured: resident memory after a
   long flight along the border of an old world.
+
+## CP-06 (fidelity): neighbours read for a guest (to be measured on the quiet bench)
+
+A cost, not a gain.
+
+- `lan_send_chunks` (`crates/rc-sim/src/lan/mod.rs`): a chunk leaves for a guest once the eight around it
+  are there, so a batch reads them too, on the server's thread: 25 chunks instead of 9 for the first one.
+  When the simulation distance is shorter than the view, the ring beyond the view is read as well, which
+  nothing else asks for. Switch: `RUSTCRAFT_OPT_LOADED_SQUARE=0` (it also takes away the loaded square). To
+  be measured: longest tick as a guest arrives in a saved world, view 12, simulation 12 then 5.

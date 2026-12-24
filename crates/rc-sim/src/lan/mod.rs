@@ -2065,14 +2065,12 @@ impl Server {
         // A spectator may load nothing (`spectators_generate_chunks` false): like the host's, its
         // client only gets the chunks already there.
         let loads = self.loads_chunks();
-        let around = |sv: &Server, p| {
-            crate::blocks::ticks::chunk_and_neighbours(p).filter(|&a| sv.in_loaded_square((cx, cz), a)).collect()
-        };
+        // Whatever the simulation distance: the game loads them for the view alone.
+        let waits = loads && crate::zone_loading::loaded_square_on();
         if loads {
             let mut wanted = q[..n.min(q.len())].to_vec();
-            for i in 0..wanted.len() {
-                let near: SmallVec<[(i32, i32); 9]> = around(self, wanted[i]);
-                for a in near {
+            for i in 0..if waits { wanted.len() } else { 0 } {
+                for a in crate::blocks::ticks::chunk_and_neighbours(wanted[i]) {
                     if !self.chunks.contains_key(&a) && !wanted.contains(&a) {
                         wanted.push(a);
                     }
@@ -2085,7 +2083,8 @@ impl Server {
         let mut shown = Vec::new();
         for p in q {
             let missing = |a: &(i32, i32)| !self.chunks.contains_key(a) || self.waits_to_be_sent(*a, loads);
-            if chunks.len() == n || missing(&p) || loads && around(self, p).iter().any(missing) {
+            let beside_missing = || waits && crate::blocks::ticks::chunk_and_neighbours(p).any(|a| missing(&a));
+            if chunks.len() == n || missing(&p) || beside_missing() {
                 self.queue.push(p);
                 continue;
             }
