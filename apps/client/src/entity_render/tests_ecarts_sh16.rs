@@ -270,6 +270,11 @@ fn items_read_the_atlases_of_the_game() {
     };
     let (items, blocks) = (size("minecraft:items"), size("minecraft:blocks"));
     assert_ne!(items, blocks);
+    // Both have a missing image: a model that names it has that of the blocks.
+    for (sprite, atlas) in [("item/apple", "minecraft:items"), ("missingno", "minecraft:blocks")] {
+        let image = crate::pack_shaders::entities::sprite_of_model(atlases, &format!("minecraft:{sprite}"));
+        assert_eq!(&image.expect("image").view, atlases.get(atlas).expect("atlas").1, "{sprite}");
+    }
     let stone = state(&k, "stone");
     k.r.shadows = false;
     for (what, entity, expected) in [

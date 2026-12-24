@@ -495,10 +495,12 @@ pub(crate) fn sprite_of(name: &str, reader: Reader) -> Option<(&'static str, Str
 }
 
 /// Image `sprite` of the models of the items and the blocks: the game looks for it among the items, then among the blocks,
-/// whose missing image stands in for the others. `None`: it cannot be told without the two atlases.
+/// whose missing image stands in for the others, even when a model names it. `None`: it cannot be told without the two
+/// atlases.
 pub(crate) fn sprite_of_model(atlases: &Atlases, sprite: &str) -> Option<Image> {
     let (items, blocks) = (atlases.get("minecraft:items")?, atlases.get("minecraft:blocks")?);
-    let (atlas, view) = if items.0.sprites.contains_key(sprite) { items } else { blocks };
+    let of_items = sprite != rc_assets::atlas::MISSING && items.0.sprites.contains_key(sprite);
+    let (atlas, view) = if of_items { items } else { blocks };
     let place = atlas.uv(atlas.sprite(sprite));
     Some(Image { view: view.clone(), sampling: Sampling::default(), place })
 }
