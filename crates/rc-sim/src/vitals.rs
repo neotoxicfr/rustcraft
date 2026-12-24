@@ -407,13 +407,31 @@ struct DamageInfo {
 
 /// Author of a hit (responsible entity) seen at the time of the hit.
 #[derive(Debug, Clone)]
-struct Attacker {
+pub(crate) struct Attacker {
     /// Displayed name (team, hover, insertion).
     display: rc_text::Component,
     /// Item in the main hand if it carries a custom name: its displayed name.
     named_item: Option<rc_text::Component>,
     /// Living entity (the hit makes it enter combat).
     living: bool,
+}
+
+/// What strikes with neither a mob nor a player behind it, as a death message tells it.
+#[derive(Debug, Clone)]
+pub(crate) enum Thing {
+    /// Nobody is its author (potion, cloud, TNT, crystal...): named by the death it causes, but it
+    /// pushed nobody off a cliff.
+    Nobodys(rc_text::Component),
+    /// It is its own author (arrow, trident or fireball without a shooter, falling block, entity of
+    /// `damage ... by`): a later fall is told as its doing.
+    ItsOwn(Attacker),
+}
+
+impl Thing {
+    /// A lifeless thing, its own author.
+    pub(crate) fn its_own(display: rc_text::Component) -> Thing {
+        Thing::ItsOwn(Attacker { display, named_item: None, living: false })
+    }
 }
 
 /// Hit received (`CombatEntry`): type, damage, location and fall distance, author, direct
@@ -437,9 +455,18 @@ pub struct Combat {
     taking_damage: bool,
     /// Last climbing block (forgotten on the ground).
     pub climbable: Option<[i32; 3]>,
-    /// Displayed name of the direct entity of a hit nobody is behind (projectile without
-    /// shooter, TNT of a circuit…), for the time of that hit (`Server::with_thing_named`).
-    pub direct: Option<rc_text::Component>,
+    /// The entity of a hit without a mob or a player behind it (projectile without shooter, TNT of
+    /// a circuit…), for the time of that hit (`Server::with_thing_named`).
+    pub(crate) thing: Option<Thing>,
+}
+
+/// The author of a hit and what strikes without one, `thing` being the entity which strikes.
+fn with_thing(author: Option<Attacker>, thing: Option<Thing>) -> (Option<Attacker>, Option<rc_text::Component>) {
+    match (author, thing) {
+        (None, Some(Thing::ItsOwn(itself))) => (Some(itself), None),
+        (author, Some(Thing::Nobodys(display))) => (author, Some(display)),
+        (author, _) => (author, None),
+    }
 }
 
 impl Combat {
@@ -787,9 +814,9 @@ impl Server {
         // S7: absorption reserve consumed first.
         let pre_absorb = d; // S9
         d = self.absorb(d);
-        let direct = self.life.combat.direct.take();
+        let thing = self.life.combat.thing.take();
         if d > 0.0 {
-            self.record_damage(ty, d, direct); // W8a: tracked hits (death messages)
+            self.record_damage(ty, d, thing); // W8a: tracked hits (death messages)
             let invul = self.abilities().invulnerable;
             self.life.vit.exhaust(info.exhaustion, invul);
             self.life.vit.health = (self.life.vit.health - d).max(0.0);
@@ -872,21 +899,39 @@ impl Server {
         self.life.combat.recheck(age, alive);
     }
 
-    /// Runs `hit`, the damage of the entity displayed as `thing` with nobody behind it: the death
-    /// message names it, and never who else hurt the victim lately.
+    /// Runs `hit`, the damage of `thing`, without a mob or a player behind it: the death message
+    /// names it, and never who else hurt the victim lately.
     pub(crate) fn with_thing_named<R>(
         &mut self,
-        thing: Option<rc_text::Component>,
+        thing: Option<Thing>,
         hit: impl FnOnce(&mut Server) -> R,
     ) -> R {
-        let outer = std::mem::replace(&mut self.life.combat.direct, thing);
+        let outer = std::mem::replace(&mut self.life.combat.thing, thing);
         let r = hit(self);
-        self.life.combat.direct = outer;
+        self.life.combat.thing = outer;
         r
     }
 
-    /// Hit received: author taken from the mob responsible for the hit in progress.
-    fn record_damage(&mut self, ty: &str, damage: f32, direct: Option<rc_text::Component>) {
+    /// The entity of a `damage` command, its own author; a living one (armor stand, mannequin)
+    /// fights with what it holds.
+    pub(crate) fn thing_of_command(&self, e: crate::commands::ents::E) -> Thing {
+        let held = match e {
+            crate::commands::ents::E::Other(id) => self.living_decoration_gear(id),
+            _ => None,
+        };
+        let held = held.and_then(|gear| gear.into_iter().find(|(slot, _)| *slot == 0));
+        Thing::ItsOwn(Attacker {
+            display: self.ent_display(e),
+            named_item: held
+                .filter(|(_, s)| crate::items::component(s, "minecraft:custom_name").is_some())
+                .map(|(_, s)| self.stack_display(&s)),
+            living: self.ent_is_living(e),
+        })
+    }
+
+    /// Hit received: author taken from the mob responsible for the hit in progress, otherwise the
+    /// other player, otherwise `thing` when it is its own.
+    fn record_damage(&mut self, ty: &str, damage: f32, thing: Option<Thing>) {
         self.combat_recheck();
         let attacker = self.prog.attacker.as_deref().map(|m| Attacker {
             display: self.mob_display(m),
@@ -901,6 +946,7 @@ impl Server {
             let (display, named_item) = self.prog.attacker_player.clone()?;
             Some(Attacker { display, named_item, living: true })
         });
+        let (attacker, direct) = with_thing(attacker, thing);
         let entry = CombatEntry {
             ty: ty.to_owned(),
             damage,
@@ -1079,8 +1125,9 @@ impl Server {
             }),
             None => None,
         };
-        // Direct entity without an author (arrow of a dispenser…).
-        let direct = if by.is_none() { self.life.combat.direct.clone() } else { None };
+        // The thing itself (arrow of a dispenser…).
+        let thing = if by.is_none() { self.life.combat.thing.clone() } else { None };
+        let (attacker, direct) = with_thing(attacker, thing);
         let here = crate::mobs::mth::block_of(m.pos());
         let fall_location = if self.phys.climbable(self.st(here)) {
             Some(climb_location(self.bname(here)))

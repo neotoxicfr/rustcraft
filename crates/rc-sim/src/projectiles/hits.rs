@@ -19,6 +19,7 @@ use crate::mobs::species::Kind;
 use crate::player::Stack;
 use crate::progress::pred::Who;
 use crate::server::Server;
+use crate::vitals::Thing;
 use crate::blocks::entities::{EntKind, SimEntity};
 
 /// Color of a potion: own color, otherwise mix of the visible effects
@@ -178,8 +179,16 @@ impl Server {
         by: Option<Ent>,
         kb: (f64, f64),
     ) -> bool {
-        // The magic of a wither skull nobody shot is nobody's, not even the skull's.
-        let thing = if ty == "minecraft:magic" { None } else { self.thing_named(t, by, Loose::Proj(p)) };
+        let name = |s: &Server| s.thing_named(t, by, Loose::Proj(p));
+        let thing = match ty {
+            // The magic of a wither skull nobody shot is nobody's, not even the skull's.
+            "minecraft:magic" => None,
+            // Without a shooter these are their own; the others are nobody's.
+            "minecraft:arrow" | "minecraft:trident" | "minecraft:unattributed_fireball" => {
+                name(self).map(Thing::its_own)
+            }
+            _ => name(self).map(Thing::Nobodys),
+        };
         self.with_thing_named(thing, |s| s.proj_damage_now(t, ty, amount, by, kb))
     }
 
@@ -1469,7 +1478,7 @@ impl Server {
             if crate::lootfn::instantaneous(&eff.id) {
                 // Direct source: the potion (the enderman is only hurt by water).
                 self.proj.direct_potion = Some(splash.water);
-                let thing = self.thing_named(e, by, Loose::Proj(splash.potion));
+                let thing = self.thing_named(e, by, Loose::Proj(splash.potion)).map(Thing::Nobodys);
                 self.with_thing_named(thing, |s| {
                     s.instant_on(e, &eff.id, eff.amp, scale, Some(by), Some(splash.origin));
                 });

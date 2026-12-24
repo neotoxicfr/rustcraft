@@ -17,6 +17,7 @@ use crate::drops::Common;
 use crate::mobs::mob::Ent;
 use crate::mobs::recent::vibration::Src;
 use crate::server::Server;
+use crate::vitals::Thing;
 
 /// Ticker family of a block entity read with its chunk (from its id).
 #[derive(Clone, Copy)]
@@ -1013,7 +1014,7 @@ impl Server {
         // Living entities (neither creative nor spectator) in the block's box: the mobs, the
         // mannequins, the players.
         let bb = Self::entity_box(e);
-        let thing = Some(self.loose_display(Loose::Sim(e)));
+        let thing = Some(Thing::its_own(self.loose_display(Loose::Sim(e))));
         let ids: Vec<i32> = self.mobs.list.iter().filter(|m| m.alive()).map(|m| m.id).collect();
         for id in ids {
             let Some(mb) = self.ent_bbox(crate::mobs::mob::Ent::Mob(id)) else { continue };
@@ -1055,8 +1056,8 @@ impl Server {
         }
     }
 
-    /// The installed player struck by the block fallen at `from`, displayed as `thing`.
-    fn falling_hurts_player(&mut self, from: [f64; 3], thing: Option<rc_text::Component>, ty: &str, damage: f32) {
+    /// The installed player struck by the block fallen at `from`, which is `thing`.
+    fn falling_hurts_player(&mut self, from: [f64; 3], thing: Option<Thing>, ty: &str, damage: f32) {
         if !matches!(self.game_mode, 1 | 3) {
             let kb = Some((from[0] - self.pos[0], from[2] - self.pos[2]));
             self.with_thing_named(thing, |s| s.player_hurt_kb(ty, damage, kb));

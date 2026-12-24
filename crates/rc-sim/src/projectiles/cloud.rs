@@ -509,7 +509,7 @@ impl Server {
             if crate::lootfn::instantaneous(&eff.id) {
                 // Indirect magic (source: the cloud, author: its owner): knockback from
                 // the cloud for any victim; difficulty and named author for the player.
-                let thing = self.thing_named(e, by, crate::commands::loose_ents::Loose::Cloud(c));
+                let thing = self.thing_named(e, by, crate::commands::loose_ents::Loose::Cloud(c)).map(crate::vitals::Thing::Nobodys);
                 self.with_thing_named(thing, |s| s.instant_on(e, &eff.id, eff.amp, 0.5, Some(by), Some(c.pos)));
             } else {
                 self.give_ent_effect(e, eff.clone(), 1.0, Some(Who::Cloud(c)));

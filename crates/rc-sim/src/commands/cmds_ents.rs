@@ -647,7 +647,7 @@ impl Server {
         };
         // Neither a player nor a mob behind it: the thing named in the command, itself its author.
         let thing = causing.or(direct).filter(|c| matches!(c, E::Item(_) | E::Orb(_) | E::Other(_)));
-        let thing = thing.filter(|_| matches!(e, E::Player | E::Mob(_))).map(|c| self.ent_display(c));
+        let thing = thing.filter(|_| matches!(e, E::Player | E::Mob(_))).map(|c| self.thing_of_command(c));
         let take = |s: &mut Self, i: i32| {
             let k = s.mobs.index_of(i)?;
             s.mobs.list.take(k).map(|m| (k, m))
