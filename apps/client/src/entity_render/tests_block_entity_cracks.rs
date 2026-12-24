@@ -29,7 +29,7 @@ fn crack_faces(k: &mut Kit, state: u32, mined: bool) -> Vec<ModelFace> {
         cam: [0.5, 65.0, 3.5],
         game_time: 0,
         min_y: -64,
-        light: &|_, _, _| (15, 15),
+        light: &|_, _, _| (7, 12),
         visible: &crate::render::FrameVisibility::everything(),
         items: None,
         render_distance: 12,
@@ -65,6 +65,7 @@ fn block_entity_models_take_the_cracks() {
     assert_eq!(faces.len(), model_faces(&k, &["minecraft:chest#main"]), "every face of the closed chest");
     for f in &faces {
         assert_eq!((f.pos, f.stage, f.translucent), ([0, 64, 0], 6, false));
+        assert_eq!(f.light, (7 * 16) | ((12 * 16) << 8), "light of the model");
         // A closed chest stays inside its block (frame of the cracks: camera origin (0, 0)).
         for c in f.corners {
             let inside = (-1e-3..=1.001).contains(&c.x) && (63.999..=65.001).contains(&c.y) && (-1e-3..=1.001).contains(&c.z);
@@ -76,6 +77,9 @@ fn block_entity_models_take_the_cracks() {
     let banner = state_of(&k, "white_banner", &[("rotation", "0")]);
     let expected = model_faces(&k, &["minecraft:standing_banner#main", "minecraft:standing_banner#flag"]);
     assert_eq!(crack_faces(&mut k, banner, true).len(), expected, "banner");
+    // The colour of the banner is a pattern, that blends: drawn with the solids, or it hides the cracks of the cloth.
+    let drawn: Vec<usize> = (0..PASSES).filter(|pass| !k.r.instances[*pass].is_empty()).collect();
+    assert_eq!(drawn, [PASS_SOLID, PASS_TRANSLUCENT_SOLID], "banner");
     let bell = state_of(&k, "bell", &[("attachment", "floor"), ("facing", "north")]);
     assert_eq!(crack_faces(&mut k, bell, true).len(), model_faces(&k, &["minecraft:bell#main"]), "bell");
     // The decorated pot takes no crack over its model, like the game.

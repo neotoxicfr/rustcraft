@@ -280,7 +280,9 @@ no swing, no `punch`.
   factors = destination color, destination = source color; alpha: 1/0); "closer or equal"
   depth test **without writing**; depth bias (slope 1, constant 10) to get in front of the
   face; fragments with alpha < 0.1 discarded; fog applied. Opaque block: with the solid
-  pass; translucent block: in the overlay pass after the translucent one.
+  things. Model of a block entity: after all the solid models, the patterns of a banner included,
+  before anything that blends. What blends (block or model): last of the translucent things, just
+  **before the translucent terrain**, so the glass itself and the water in front go over the crack.
 
 ---
 

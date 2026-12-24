@@ -53,9 +53,9 @@ fn each_family_has_its_case() {
     assert_eq!(of(&[terrain, text], &[], None, &["terrain"]), Some(Case::PartlyIgnored));
     for (programs, chains) in [
         (&[terrain][..], &[][..]),
-        (&free[..2], &[]),
+        (&free[2..3], &[]),
         (&[text], &["mine:good"]),
-        // Drawn with in part: the light and improved transparency are ours.
+        // Drawn with in part: the composition of improved transparency is ours.
         (&["minecraft:core/screenquad", "minecraft:core/blit_screen"], &[]),
     ] {
         assert_eq!(of(programs, chains, None, DRAWN), Some(Case::PartlyIgnored), "{programs:?} {chains:?}");
@@ -66,6 +66,11 @@ fn each_family_has_its_case() {
     }
     // The effects are drawn, those of the pack and those it hides from the game.
     assert_eq!(of(&["minecraft:post/invert"], &["mine:good", "minecraft:invert"], None, DRAWN), None);
+    // One of those drawn, that the card refuses.
+    let mut refused = shaders(vec![pack("p", &free[..2], &[])], None);
+    assert_eq!(case(&refused, &refused.replaced.by_pack[0], DRAWN), None);
+    refused.left_out.insert(free[1].to_owned());
+    assert_eq!(case(&refused, &refused.replaced.by_pack[0], DRAWN), Some(Case::PartlyIgnored));
     // So are those with a moment of their own, and the full-screen copies. They were said to be ignored.
     let copies = ["blit_depth", "blit_screen", "integrate_depth"].map(|name| format!("minecraft:core/{name}"));
     let copies = copies.each_ref().map(String::as_str);

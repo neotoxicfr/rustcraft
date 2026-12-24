@@ -98,6 +98,8 @@ mod tests_state_textures;
 mod tests_block_entity_cracks;
 #[cfg(test)]
 mod tests_ecarts_m33;
+#[cfg(test)]
+mod tests_ecarts_sh12;
 pub(crate) use objects::{DisplayState, display_cull_box, display_data, display_tick, widened_cull_box};
 pub(crate) use objects::{DisplaySub, ObjectsFrame, TerrainLook, TextDraw};
 #[cfg(test)]
@@ -2232,11 +2234,12 @@ enum Pass {
 /// mask, 4 additive (lightning), 5 dissolve, 6 glint in a separate pass, 7 swirl, 8 culled
 /// cutout (including cutout faces of items, carried or falling non-translucent blocks), 9 opaque,
 /// 10 culled translucent (ghost of an invisible entity), 11 translucent drawn with the
-/// solids (improved transparency only: special item models, whose blended banner
-/// and shield patterns stay in the game's solid phase), 12 translucent items and blocks
+/// solids (special item models, patterns of the banners and of the shields: they blend, but stay
+/// in the game's solid phase), 12 translucent items and blocks
 /// (translucent faces of items, carried or falling translucent blocks), back faces
 /// culled.
 const PASSES: usize = 13;
+const PASS_BOLTS: usize = 4;
 const PASS_CUTOUT_CULL: usize = 8;
 const PASS_SOLID: usize = 9;
 const PASS_TRANSLUCENT_CULL: usize = 10;
@@ -3002,6 +3005,8 @@ pub struct EntityRenderer {
     /// Improved transparency active (set by the render): special models and solid faces of
     /// the items stored with the solids.
     pub oit: bool,
+    /// The bolts and the rays are drawn by the shaders of packs (set by the render).
+    pub lightning_by_packs: bool,
     /// Pipelines of the improved transparency (made on demand) and camera layout.
     oit_sets: Option<EntityOit>,
     camera_layout: wgpu::BindGroupLayout,
@@ -3682,7 +3687,7 @@ impl EntityRenderer {
             // Water mask: depth only (shader without discard, no colour written).
             water_mask: pipeline_masked("water mask", "fs_eyes", None, true, wgpu::ColorWrites::empty()),
             // Lightning: depth written, back faces culled.
-            additive: culled("additive entities", "fs_eyes", additive_blend, true),
+            additive: culled("additive entities", "fs_bolt", additive_blend, true),
             dissolve: pipeline("dissolving entities", "fs_dissolve", None, true),
             glint_started: Instant::now(),
             anims: tex.anims.into_iter().map(|(n, s)| (n, s, false)).collect(),
@@ -3763,6 +3768,7 @@ impl EntityRenderer {
             source: data.clone(),
             drawn: 0,
             oit: false,
+            lightning_by_packs: false,
             oit_sets: None,
             camera_layout: camera_layout.clone(),
         }
@@ -7107,9 +7113,9 @@ impl EntityRenderer {
         }
     }
 
-    /// Drawing in the frame pass (group 0 = camera already bound).
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_batches(pass, 0, Half::Both);
+    /// Drawing in the frame pass (group 0 = camera already bound), a half after the other.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, half: Half) {
+        self.draw_batches(pass, 0, half);
     }
 
     /// First-person hand (group 0 = hand camera already bound).
@@ -7196,17 +7202,17 @@ impl EntityRenderer {
             _ => bind,
         };
         let [beams, rays, gbeams] = [FREE_BEAM, FREE_RAYS, FREE_GBEAM].map(|k| self.free_verts[k].len() as u32);
-        // The packs draw the beams, not the rays.
-        let ours = self.for_packs.is_none();
-        let rays_now = rays > 0 && half != Half::Solid;
-        let free_buf =
-            self.free_buf.as_ref().map(|(b, _)| b).filter(|_| !hand && (rays_now || ours && beams + gbeams > 0));
+        // The packs draw the beams with the entities, the rays with the bolts.
+        let rays_now = rays > 0 && !self.lightning_by_packs && half != Half::Solid;
+        let beams_now = beams + gbeams > 0 && self.for_packs.is_none() && half != Half::Blended;
+        let free_buf = self.free_buf.as_ref().map(|(b, _)| b).filter(|_| !hand && (rays_now || beams_now));
         if batches.is_empty() && free_buf.is_none() && (hand || self.shadow_count == 0) {
             return;
         }
         pass.set_bind_group(1, bind, &[]);
         // Shadows first (first of the game's translucent phase).
         if !hand
+            && half != Half::Blended
             && self.shadow_count > 0
             && let Some((sb, _)) = &self.shadow_buf
         {
@@ -7215,7 +7221,7 @@ impl EntityRenderer {
             pass.draw(0..6, 0..self.shadow_count);
         }
         let g_range = beams + rays..beams + rays + gbeams;
-        let mut beams_done = !ours || beams + gbeams == 0;
+        let mut beams_done = !beams_now;
         pass.set_vertex_buffer(1, inst.slice(..));
         let (mut current, mut bound) = (usize::MAX, u8::MAX);
         for (p, src, verts, first, count) in batches {
@@ -7237,6 +7243,9 @@ impl EntityRenderer {
                 pass.draw(g_range.clone(), 0..1);
                 pass.set_vertex_buffer(1, inst.slice(..));
                 (current, bound) = (usize::MAX, u8::MAX);
+            }
+            if *p == PASS_BOLTS && self.lightning_by_packs {
+                continue;
             }
             if *p != current {
                 pass.set_pipeline(
@@ -7284,12 +7293,28 @@ impl EntityRenderer {
             }
         }
     }
+
+    /// Corners of the lightning bolts of the frame, relative to the camera's integer origin, with their colour.
+    pub(crate) fn bolts(&self) -> impl Iterator<Item = ([Vec3; 4], u32)> {
+        self.instances[PASS_BOLTS].iter().flat_map(|&(_, first, count, inst)| {
+            let place = Mat4::from_cols_array_2d(&self.mats[inst.base as usize].m);
+            let mesh = &self.item_verts[first as usize..(first + count) as usize];
+            // Two triangles a face, in 16ths of a block.
+            let face = move |v: &[StaticVertex; 6]| [0, 1, 2, 5].map(|i| Vec3::from(v[i].pos) / 16.0);
+            mesh.as_chunks::<6>().0.iter().map(move |v| (face(v).map(|p| place.transform_point3(p)), inst.color))
+        })
+    }
+
+    /// Corners of the rays of the dying dragons, three by three, relative to the camera's integer origin, with their colour.
+    pub(crate) fn rays(&self) -> impl Iterator<Item = (Vec3, u32)> {
+        self.free_verts[FREE_RAYS].iter().map(|v| (Vec3::from(v.pos), v.color))
+    }
 }
 
-/// Batches of a part of the frame to draw: those that blend come after the entities that the shaders
-/// of the packs blend.
+/// Batches of a part of the frame to draw. Between the two halves go the cracks of the models, then the entities that the
+/// shaders of the packs blend.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Half {
+pub enum Half {
     Both,
     Solid,
     Blended,

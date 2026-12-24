@@ -190,7 +190,7 @@ Durations are in **ticks** (the server sends, at initialisation, the remaining t
 - Model offset `(Ox − C.x, −C.y, Oz − C.z)`: in y the vertices are thus **absolute**, the wall covers `y ∈ [−H, H]` of the world (not centred on the camera); the vertical texture offset `v0` is only reread on rebuild (small vertical jump of the pattern at each rebuild, vanilla). One vertical repeat = 2 blocks.
 - Texture matrix: translation `(o, o)` with `o = (wall clock in ms mod 3000)/3000`: diagonal scrolling of one texture every 3 s, **real time**, independent of the game.
 - Uniform colour `(r, g, b, alpha)` of the tint. Fragment: texel; discard if `texel.a = 0`; colour = `texel × (r, g, b, alpha)`. No fog, no lightmap.
-- Texture `textures/misc/forcefield.png` (16 × 16), with mipmaps (4 levels under the base image, "auto" strategy, `models.md` § Mipmaps), linear minification with mipmaps, nearest-neighbour magnification, repeat.
+- Texture `textures/misc/forcefield.png` (16 × 16), with mipmaps (4 levels under the base image, "auto" strategy, same computation as in an atlas, `models.md` § Mipmaps: the reduced images keep as much of the image opaque), linear minification with mipmaps, nearest-neighbour magnification, repeat.
 - Weighted additive blend: `rgb = src.rgb·src.a + dst.rgb`; alpha = `src.a`. No back-face culling. "Closer or equal" depth test, depth **write** enabled, depth offset (slope 3, constant 3). OIT variant: no depth write, additive mode.
 - Faces drawn: the four directions sorted by increasing distance from the camera to the interpolated bounds (north `C.z − z_min`, south `z_max − C.z`, west `C.x − x_min`, east `x_max − C.x`), only those at distance < `D`. Quad number = south 0, west 1, north 2, east 3.
 - Order in the frame: right after the weather (`sky.md` § 1); in OIT, before the weather in each stage.
@@ -252,4 +252,3 @@ Complements `movement.md` (collisions, list of shapes):
 - **Biome read** for the column precipitation and the temperature: block position (`x`, `cy`, `z`) passed as is to the client world's biome read; I assume the same "at the block" read as `environment.md` (with the biome zoom blur), without having retraced it here.
 - **Evolution in 26.3** (§ 1.9): the radius tied to the graphics mode and the hard-coded "blocks motion" property come from memories of earlier versions, not from a reread of their code.
 - **Login sequence** (1 then 7 then 8 ×rain): read in the vanilla server's sending of world information; Paper may differ.
-- "auto" mipmap strategy of `forcefield.png` (partial transparency): referred to `models.md` without checking that the computation is identical outside an atlas.

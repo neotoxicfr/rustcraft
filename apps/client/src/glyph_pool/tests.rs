@@ -181,8 +181,7 @@ pub(crate) struct Target {
     pub color: wgpu::Texture,
     pub color_view: wgpu::TextureView,
     pub depth_view: wgpu::TextureView,
-    /// Keeps the lightmap alive.
-    _lightmap: wgpu::Texture,
+    pub lightmap: wgpu::Texture,
 }
 
 impl Target {
@@ -257,7 +256,7 @@ impl Target {
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         );
         let (color_view, depth_view) = (color.create_view(&Default::default()), depth.create_view(&Default::default()));
-        Target { cam_layout, cam_bind, color, color_view, depth_view, _lightmap: lightmap }
+        Target { cam_layout, cam_bind, color, color_view, depth_view, lightmap }
     }
 
     /// Render pass on the targets, cleared (`clear`) or loaded, camera bound at group 0.

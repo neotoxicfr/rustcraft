@@ -490,8 +490,8 @@ quad (−0.5, −0.5)…(0.5, 0.5) at z = 0, UV: (−0.5, −0.5) ↔ (0, 1), (0
   vertices use the "right" signs, the last two the "left" signs.
 - Units: blocks; total height 128 blocks (8 segments of 16). Colour of each vertex
   (0.45, 0.45, 0.5, 0.3).
-- "Lightning" type: position + colour, additive blending (source × alpha + destination), fog
-  applied, default depth test. With order-independent transparency: additive variant.
+- "Lightning" type: position + colour, additive blending (source × alpha + destination), colour
+  and alpha multiplied by 1 − fog (the fog erases it and adds nothing), default depth test. With order-independent transparency: additive variant.
 - No name tag, no leash; never culled by the view frustum. Side effect outside entity rendering:
   while life ≥ 0, the client world receives a 2-tick "sky flash".
 

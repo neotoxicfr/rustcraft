@@ -976,7 +976,7 @@ fn the_portals_of_the_world_are_not_upside_down() {
         fx.upload(&queue, &mut up, &FxFrame { portals, ..Default::default() });
         let found = picture(&device, &queue, &mut up, |pass| {
             pass.set_bind_group(0, &camera, &[]);
-            fx.draw(pass);
+            fx.draw_portals(pass);
         });
         let (top, bottom) = (texel(&found, W / 2, H / 4), texel(&found, W / 2, H * 3 / 4));
         assert_eq!(top, [0, 0, 0, 255], "{backend:?}");

@@ -89,8 +89,8 @@ fn by_the_packs(
         packs.draws.upload(&queue, &mut crate::render::upload::Uploader::new(&device, false));
         let (r, packs) = (&k.r, &*packs);
         move |camera: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| match part {
-            Part::World => r.draw_with_packs(packs, 0, camera, pass),
-            Part::Screen => r.draw_with_packs(packs, 3, camera, pass),
+            Part::World => r.draw_with_packs(packs, (0, Half::Both), camera, pass),
+            Part::Screen => r.draw_with_packs(packs, (3, Half::Both), camera, pass),
             Part::Silhouettes => {
                 assert!(r.has_glow() && r.glow_batches.is_empty(), "nothing is left to ours");
                 packs.draws.replay(Family::Entities, Layer::Silhouettes, pass);
@@ -105,7 +105,7 @@ fn by_us(k: &mut Kit, format: wgpu::TextureFormat, part: Part) -> Vec<u8> {
     pass_drawn_by(k, &[255; 64 * 64 * 4], format, |k, _| {
         let r = &k.r;
         move |_: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| match part {
-            Part::World => r.draw(pass),
+            Part::World => r.draw(pass, Half::Both),
             Part::Screen => r.draw_gui(pass),
             Part::Silhouettes => r.draw_glow(pass),
         }
@@ -597,7 +597,9 @@ fn rows_are_those_of_the_image_drawn_in() {
             k.r.record_for_packs((&device, &queue), &mut packs, lightmap, views);
             packs.draws.upload(&queue, &mut crate::render::upload::Uploader::new(&device, false));
             let (r, packs) = (&k.r, &packs);
-            move |camera: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| r.draw_with_packs(packs, 0, camera, pass)
+            move |camera: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| {
+                r.draw_with_packs(packs, (0, Half::Both), camera, pass)
+            }
         });
         let drawn = image.as_chunks::<4>().0.iter().enumerate().filter(|(_, texel)| **texel != [255; 4]);
         let mut count = 0;

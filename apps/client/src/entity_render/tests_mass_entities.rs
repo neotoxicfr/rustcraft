@@ -238,9 +238,9 @@ fn frames(k: &mut Kit, ents: &[Entity], changed: &[Entity], opt: EntOpt) -> [u64
 const GOLDEN_MASS: [u64; 6] = [
     0xe34e_bcd5_a0c8_6b96,
     0xe34e_bcd5_a0c8_6b96,
-    0xf7de_264c_a157_8093,
-    0x4dd0_b150_3059_b293,
-    0x4dd0_b150_3059_b293,
+    0xf9c2_4628_f45c_df93,
+    0x4fb4_d12c_835f_1193,
+    0x4fb4_d12c_835f_1193,
     0x7800_10c0_bb41_ba56,
 ];
 

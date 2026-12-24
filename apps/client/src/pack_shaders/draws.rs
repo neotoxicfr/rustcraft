@@ -18,12 +18,20 @@ use crate::render::upload::per_frame::FrameBuffer;
 pub(crate) enum Layer {
     /// Before the translucent terrain.
     Solid,
-    /// After it.
+    /// Over the opaque models, before what blends: the cracks of these models.
+    OnModels,
+    /// After the translucent terrain; just before it for the cracks of what blends.
     Translucent,
     /// After what [`Layer::Translucent`] draws and our own translucent items: what only hides the water.
     Last,
     /// Over the world, whatever hides it.
     Front,
+    /// Among the traces of the debug displays, each at its place there: fishing lines and what is opaque, then what
+    /// is not.
+    Traces,
+    BlendedTraces,
+    /// After the hand.
+    Crosshair,
     /// Hand of the player.
     Hand(Phase),
     /// Item that stands before the eyes: the totem.
@@ -42,7 +50,6 @@ pub(crate) enum Phase {
 }
 
 /// Vertices of a draw. A program may count on their numbers to tell the corners apart: they are those of the game.
-#[cfg_attr(not(test), expect(dead_code, reason = "for the families that are not drawn yet"))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Vertices<'a> {
     /// In a buffer of their own: from 0.
