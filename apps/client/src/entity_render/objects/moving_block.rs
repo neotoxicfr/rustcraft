@@ -7,9 +7,9 @@
 //!
 //! The faces of a block (light, shading, tint) only change with the light around it, while it is
 //! drawn many frames in a row: `MOVING_BLOCK_FACES_KEPT` keeps them, and compares the light it read once
-//! the world has been written to. The order of blending faces follows the camera, every frame; each
-//! is a draw of its own, so those that turn their back on the camera, which the pipeline would drop,
-//! are not sent.
+//! the world has been written to. The order of blending faces follows the camera, every frame.
+//! Faces that turn their back on the camera are not sent
+//! (`MOVING_BLOCK_BACKS_LEFT_OUT`): the pipelines of these passes drop them.
 
 use std::sync::Arc;
 
@@ -186,7 +186,7 @@ impl EntityRenderer {
             let base = self.mats.len() as u32;
             self.mats.push(PartMat::new(&pose));
             // The programs of a pack may move the corners: they get every face.
-            let backs_dropped = translucent && !self.entities_handed_over();
+            let backs_dropped = self.opt.moving_block_backs_left_out && !self.entities_handed_over();
             let mut near = NearLight { centre: b.cell, read: light, cells: [None; 27] };
             let mut made = Vec::with_capacity(faces.len());
             let block_tint = tint;
@@ -240,7 +240,7 @@ impl EntityRenderer {
             return false;
         }
         let tint = self.world_tint(&[b.state], biome_colours);
-        let backs_dropped = !self.entities_handed_over();
+        let backs_dropped = self.opt.moving_block_backs_left_out && !self.entities_handed_over();
         let moving = &mut self.objects.moving_faces;
         let Some(kept) = moving.kept.get_mut(&key) else { return false };
         let same_light = |(i, was): (usize, &Option<(u8, u8)>)| {
@@ -267,7 +267,6 @@ impl EntityRenderer {
             kept.faces.sort_unstable_by_key(|f| (f.far, f.rank));
         }
         let (src, eye) = (kept.src, self.eye);
-        let backs_dropped = backs_dropped && kept.pass == PASS_ITEM_TRANSLUCENT;
         let sent = kept.faces.iter().filter(|f| !(backs_dropped && turned_away(&pose, f.centre, f.normal, eye)));
         self.instances[kept.pass].extend(sent.map(|&KeptFace { first, rect, color, light, .. }| {
             (src, first, 6, Instance { base, rect, color, light, overlay: NEUTRAL })

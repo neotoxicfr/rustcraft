@@ -137,6 +137,7 @@ fn model(list: &[Placed]) -> Vec<u32> {
 #[test]
 fn pushed_block_is_lit_and_tinted_from_the_cell_it_leaves() {
     let Some(mut k) = kit() else { return };
+    k.r.opt.moving_block_backs_left_out = false; // every face is looked at
     k.r.terrain_look.smooth = false;
     let grass = state_with(&k, "grass_block", &[("snowy", "false")]);
     for (extending, from) in [(true, [0, 64, 0]), (false, [2, 64, 0])] {
@@ -165,6 +166,7 @@ fn pushed_block_is_lit_and_tinted_from_the_cell_it_leaves() {
 #[test]
 fn retracting_base_and_head_have_their_own_cells() {
     let Some(mut k) = kit() else { return };
+    k.r.opt.moving_block_backs_left_out = false; // every face is looked at
     k.r.terrain_look.smooth = false;
     let base = state_with(&k, "piston", &[("facing", "east"), ("extended", "false")]);
     let list = push(&mut k, [1, 64, 0], moving(base, false, true));
@@ -183,6 +185,7 @@ fn retracting_base_and_head_have_their_own_cells() {
 #[test]
 fn moving_block_takes_the_shading_of_the_dimension() {
     let Some(mut k) = kit() else { return };
+    k.r.opt.moving_block_backs_left_out = false; // every face is looked at
     let stone = state_with(&k, "stone", &[]);
     for (shade, up, down) in [(rc_mesh::wire::SHADE_NETHER, 0.9, 0.9), (rc_mesh::wire::SHADE_DEFAULT, 1.0, 0.5)] {
         k.r.terrain_look.shade = shade;
@@ -204,6 +207,7 @@ fn moving_block_takes_the_shading_of_the_dimension() {
 #[test]
 fn moving_block_keeps_the_model_of_its_cell() {
     let Some(mut k) = kit() else { return };
+    k.r.opt.moving_block_backs_left_out = false; // every face is looked at
     // The cells are up to fifty blocks from the eye.
     k.r.view_scale = 8.0;
     let grass = state_with(&k, "grass_block", &[("snowy", "false")]);
@@ -273,6 +277,7 @@ fn falling_block_is_lit_from_the_cell_of_its_top() {
 #[test]
 fn moving_block_light_is_smoothed_over_its_faces() {
     let Some(mut k) = kit() else { return };
+    k.r.opt.moving_block_backs_left_out = false; // every face is looked at
     let stone = state_with(&k, "stone", &[]);
     let list = push(&mut k, [1, 64, 0], moving(stone, true, false));
     let up = list.iter().find(|p| faces(&k, p) == Dir::Up).expect("up");
@@ -329,6 +334,36 @@ fn a_moving_face_is_lit_per_corner_on_screen() {
         assert!((at(x, 33) - at(x, 38)).abs() <= 8, "column {x}: {} then {}", at(x, 33), at(x, 38));
         assert!(at(x, 36) < at(x + 1, 36) + 4, "darker to the right at {x}");
     }
+}
+
+/// `MOVING_BLOCK_BACKS_LEFT_OUT`: fewer faces are sent, the image is the same to the last bit, for
+/// solid, holed, crossed and blending models, far from the eye and right against it.
+#[test]
+fn the_backs_left_out_change_nothing_on_screen() {
+    let Some(mut k) = kit() else { return };
+    k.r.shadows = false;
+    let light = |x: i32, y: i32, z: i32| (((x + y + z).rem_euclid(12) + 4) as u8, 0);
+    let lightmap: Vec<u8> = (0..64 * 64).flat_map(|i| [(i % 64 * 4) as u8; 3].into_iter().chain([255])).collect();
+    let mut seen = hashbrown::HashSet::new();
+    for name in ["white_concrete", "slime_block", "oak_leaves", "poppy", "piston", "oak_stairs"] {
+        let state = state_with(&k, name, &[]);
+        for places in [[[0, 64, 0], [1, 64, 0], [-2, 66, -1]], [[0, 64, 3], [1, 65, 3], [-1, 65, 4]]] {
+            let mut shown = |left_out: bool| {
+                clear(&mut k);
+                k.r.opt.moving_block_backs_left_out = left_out;
+                k.draw(&Kit::entity("marker", 7, |_| {}));
+                k.r.push_transient(places.iter().map(|&p| (p, state)), [0, 0], &light, &|_, _, _| [0xff_ffff; 4]);
+                let sent = placed(&k).len();
+                (sent, super::tests_frame_rules::world_pass(&mut k, &lightmap))
+            };
+            let (all, whole) = shown(false);
+            let (fewer, image) = shown(true);
+            assert!(fewer < all, "{name}: {fewer} faces of {all}");
+            assert!(image == whole, "{name} at {places:?}: another image");
+            seen.insert(image);
+        }
+    }
+    assert!(seen.len() > 8, "images too alike: {}", seen.len());
 }
 
 /// Network number of a type of block entity.

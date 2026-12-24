@@ -2615,6 +2615,9 @@ pub(crate) struct EntOpt {
     /// `MOVING_BLOCK_FACES_KEPT`: light, shading and tint of the faces of a moving block kept while
     /// the light around it stays the same.
     pub moving_block_faces_kept: bool,
+    /// `MOVING_BLOCK_BACKS_LEFT_OUT`: the faces of a moving block that turn their back on the camera are
+    /// not sent (the pipelines drop them).
+    pub moving_block_backs_left_out: bool,
     /// `ITEM_GROUPS_IN_PLACE`: the tint groups of an item mesh read where they are kept instead
     /// of copied for each layer drawn.
     pub item_groups_in_place: bool,
@@ -2684,6 +2687,7 @@ impl EntOpt {
         ground_item_layout_cache: false,
         shelf_bounds_kept: false,
         moving_block_faces_kept: false,
+        moving_block_backs_left_out: false,
         item_groups_in_place: false,
         instance_buckets: false,
         entity_sort_key: false,
@@ -2721,6 +2725,7 @@ impl EntOpt {
         ground_item_layout_cache: true,
         shelf_bounds_kept: true,
         moving_block_faces_kept: true,
+        moving_block_backs_left_out: true,
         item_groups_in_place: true,
         instance_buckets: true,
         entity_sort_key: true,
@@ -2757,6 +2762,7 @@ impl EntOpt {
             ground_item_layout_cache: rc_data::opt_switch!("RUSTCRAFT_OPT_GROUND_ITEM_LAYOUT_CACHE"),
             shelf_bounds_kept: rc_data::opt_switch!("RUSTCRAFT_OPT_SHELF_BOUNDS_KEPT"),
             moving_block_faces_kept: rc_data::opt_switch!("RUSTCRAFT_OPT_MOVING_BLOCK_FACES_KEPT"),
+            moving_block_backs_left_out: rc_data::opt_switch!("RUSTCRAFT_OPT_MOVING_BLOCK_BACKS_LEFT_OUT"),
             item_groups_in_place: rc_data::opt_switch!("RUSTCRAFT_OPT_ITEM_GROUPS_IN_PLACE"),
             instance_buckets: rc_data::opt_switch!("RUSTCRAFT_OPT_INSTANCE_BUCKETS"),
             entity_sort_key: rc_data::opt_switch!("RUSTCRAFT_OPT_ENTITY_SORT_KEY", default_off),
