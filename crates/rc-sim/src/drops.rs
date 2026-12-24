@@ -1357,14 +1357,16 @@ impl Server {
             if d.on_ground {
                 d.body.fall = 0.0;
             }
-            if let Some(vel) = d.body.splashed.take() {
+            if let Some((at, vel)) = d.body.splashed.take() {
                 let source = self.item_src(d);
                 let splash = Splash {
-                    pos: d.pos,
+                    category: 8,
+                    pos: at,
                     speed: sound_speed(vel, 0.2),
                     width: ITEM_SIZE as f32,
                     silent: d.kept.silent,
                 };
+                // `!`: another seed than the movement above, in the same tick.
                 let mut rng = crate::mobs::jrand::JRand::new(i64::from(d.id) << 32 ^ i64::from(!d.ticks));
                 self.thing_splash(splash, &mut rng, Some(source));
             }

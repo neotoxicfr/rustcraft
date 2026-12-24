@@ -290,7 +290,9 @@ fn crowd_on_course(n: usize, ticks: i32) -> (String, usize) {
 /// Replaced on purpose by ECART-M01: a mob with its feet in the course's powder snow is slowed (0.9,
 /// 1.5, 0.9) and forgets its fall, like the game's ("0bed8939…5fd4", 24,769 before; with that
 /// slowing alone taken out it comes back, checked).
-const CROWD_ON_COURSE: (&str, usize) = ("383e0bb15fc1aafc5a63f0d52ddb60585a6e03d0dd8c052517cd870a74507fdb", 25002);
+/// Replaced on purpose by ECART-CP-11: items splash in the course's water (24,997 sounds before), in
+/// the ambient category ("383e0bb1…7fdb", 25,002 in the neutral one, comes back with it, checked).
+const CROWD_ON_COURSE: (&str, usize) = ("fd9d2bebcc101be2f3a2a9ae92bc76897a5e8b52582347bbb926e2d0038c4928", 25002);
 
 /// 1,000 mobs, 400 ticks on the course: same bodies and sounds as the stored fingerprint, in a
 /// fresh thread (the per-thread test seed restarts there).

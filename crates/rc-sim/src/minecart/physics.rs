@@ -1035,7 +1035,7 @@ impl Server {
         let player_pilots = crate::boat::riding::player_pilots(c);
         let (v, factor) = if player_pilots { ([0.0; 3], 0.9f32) } else { (c.vel, 0.2f32) };
         let speed = sound_speed(v, factor);
-        let splash = Splash { pos: c.pos, speed, width: c.width() as f32, silent: c.silent };
+        let splash = Splash { category: 6, pos: c.pos, speed, width: c.width() as f32, silent: c.silent };
         self.thing_splash(splash, &mut c.rng, Some(Src::Other));
     }
 

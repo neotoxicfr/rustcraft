@@ -577,6 +577,7 @@ impl Server {
         let was_in_water = std::mem::replace(&mut p.in_water, water > 0.0);
         if p.in_water && !was_in_water && !p.first_tick {
             let splash = Splash {
+                category: if p.kind == PKind::ShulkerBullet { 5 } else { 6 },
                 pos: p.pos,
                 speed: sound_speed(before, 0.2),
                 width: p.kind.size().0 as f32,

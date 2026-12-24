@@ -145,9 +145,9 @@ pub struct Body {
     pub honey_slides: u8,
     /// Bounced off the block under it: raised by a movement, lowered by the server that tells it.
     pub bounced: bool,
-    /// Item: went into the water (not at its first look around), with this speed; lowered by the
-    /// server that tells it.
-    pub splashed: Option<[f64; 3]>,
+    /// Item: went into the water (not at its first look around), there and with this speed; lowered
+    /// by the server that tells it.
+    pub splashed: Option<([f64; 3], [f64; 3])>,
     old: [f64; 3],
     support: Option<[i32; 3]>,
     no_blocks: bool,
@@ -561,7 +561,7 @@ impl Body {
         let (vel, wet) = (self.vel, self.in_water());
         self.update_fluids(w, t);
         if self.in_water() && !wet && !self.first_tick {
-            self.splashed = Some(vel);
+            self.splashed = Some((self.pos, vel));
         }
         self.first_tick = false;
     }

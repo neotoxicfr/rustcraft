@@ -103,6 +103,8 @@ pub fn grounded_step(m: &Mob, climbing: bool) -> bool {
 
 /// A thing on its way into the water.
 pub(crate) struct Splash {
+    /// Of its sounds: 5 hostile, 6 neutral, 8 ambient.
+    pub category: i32,
     pub pos: [f64; 3],
     pub speed: f32,
     pub width: f32,
@@ -142,7 +144,7 @@ impl Server {
     pub(crate) fn thing_splash(&mut self, thing: Splash, rng: &mut JRand, source: Option<Src>) {
         let pitch = 1.0 + (rng.next_float() - rng.next_float()) * 0.4;
         if !thing.silent {
-            self.world_sound("minecraft:entity.generic.splash", 6, thing.pos, thing.speed, pitch);
+            self.world_sound("minecraft:entity.generic.splash", thing.category, thing.pos, thing.speed, pitch);
         }
         for _ in 0..splash_particles(thing.width) * 5 {
             rng.next_double();
