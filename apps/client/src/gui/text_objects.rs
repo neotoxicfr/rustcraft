@@ -312,6 +312,8 @@ impl Gui {
 
 #[cfg(test)]
 mod tests_ecarts_m33;
+#[cfg(test)]
+mod tests_ecarts_sh11;
 
 #[cfg(test)]
 mod tests {
