@@ -740,7 +740,8 @@ fn a_refused_movement_still_lands() {
         p.s.life.vit.fall = 10.0;
         p.s.on_move(Some([5.5, G - 1.5, 5.5]), None, on_ground, false);
         assert!(p.s.teleport.is_some() && p.s.pos == at, "setup: refused");
-        assert_eq!((p.s.life.vit.health, p.s.on_ground), (health, false), "said on the ground: {on_ground}");
+        // On the ground either way: the movement replayed up to there met it.
+        assert_eq!((p.s.life.vit.health, p.s.on_ground), (health, true), "said on the ground: {on_ground}");
     }
 }
 

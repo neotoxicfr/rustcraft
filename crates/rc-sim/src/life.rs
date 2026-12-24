@@ -388,15 +388,16 @@ impl Server {
             // 26.3 numbering: 0 start, 1 face change, 2 abort, 3 end of mining (milestone 1),
             // 4 drop all, 5 drop one, 6 release use, 7 swap hands, 8 stab.
             let Ok(action) = read_varint(r) else { return false };
-            if action == 8 {
-                // Stab of a piercing weapon, once the player's client has loaded.
-                if self.player_ready() {
-                    self.player_stab();
-                }
+            if !(4..=8).contains(&action) {
+                return false;
+            }
+            // Dead, or its client still loading: no hand moves.
+            if !self.player_ready() {
                 return true;
             }
-            if !(4..=7).contains(&action) {
-                return false;
+            if action == 8 {
+                self.player_stab();
+                return true;
             }
             if action == 6 {
                 self.proj_release(); // S8: bow, trident
@@ -405,6 +406,9 @@ impl Server {
             true
         } else if id == ids.use_item {
             let (Ok(hand), Ok(seq)) = (read_varint(r), read_varint(r)) else { return false };
+            if !self.player_ready() {
+                return true;
+            }
             self.acknowledge(seq);
             // S8: rotation of the packet applied before use.
             if let (Ok(y), Ok(x)) = (f32::decode(r), f32::decode(r))
@@ -454,6 +458,9 @@ impl Server {
             let _ = read_varint(r);
             let action = read_varint(r);
             let data = read_varint(r).unwrap_or(0);
+            if !self.player_ready() {
+                return true;
+            }
             match action {
                 Ok(0) => self.wake_up(),
                 Ok(1) => {

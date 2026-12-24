@@ -983,7 +983,7 @@ impl Server {
             if self.kicked_for_movement(Some([x, y, z]), rot) {
                 return true;
             }
-            if let Some((yaw, pitch)) = rot {
+            if let Some((yaw, pitch)) = rot.filter(|_| self.player_ready()) {
                 self.yaw = super::super::mth::wrap(yaw);
                 self.pitch = pitch.clamp(-90.0, 90.0);
             }

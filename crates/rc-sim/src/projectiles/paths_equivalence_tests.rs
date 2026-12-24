@@ -442,7 +442,7 @@ fn check_hit_kept(arrow: Option<&Proj>, place: &str, trace: &mut Vec<String>) {
 #[test]
 fn dimension_change_during_a_tick_keeps_the_parked_slot_whole() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0xa1c0_9266_a957_e1ef);
+    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0x5bf6_879e_7457_2110);
 }
 
 /// The write-back after a list change, reached when the move happens during an entity walk that

@@ -690,10 +690,6 @@ impl Server {
             self.sleeper_moves(pos, rot);
             return;
         }
-        // Not even its look counts while its client loads the world.
-        if !self.player_ready() {
-            return;
-        }
         if let Some((y, p)) = rot
             && y.is_finite()
             && p.is_finite()
@@ -705,9 +701,13 @@ impl Server {
             self.pitch = p.clamp(-90.0, 90.0);
         }
         let Some(target) = pos else {
-            // Pending teleport: only the rotation counts.
-            if self.teleport.is_some() {
+            // Pending teleport, or riding: only the rotation counts.
+            if self.teleport.is_some() || self.player_riding_any() {
                 return;
+            }
+            // A movement of nothing all the same: what held the body lets it go.
+            if self.game_mode != 3 {
+                let _ = self.player_told_movement([0.0; 3]);
             }
             self.on_ground = on_ground;
             self.proj_player.horizontal_collision = horizontal_collision;
@@ -797,22 +797,25 @@ impl Server {
                 start[0], start[1], start[2], target[0], target[1], target[2]
             );
             self.teleport_to(start);
+            let was = self.on_ground;
             // Sent back, the player still lands if it said it was on the ground.
             if on_ground {
                 if self.life.vit.fall != 0.0 && self.player_move_resets_fall(start, m) {
                     self.life.vit.fall = 0.0;
                 }
-                let was = std::mem::replace(&mut self.on_ground, true);
+                self.on_ground = true;
                 self.fall_after_move(0.0);
-                self.on_ground = was;
             }
+            // On the ground or not: what the movement replayed up to there met, not what the
+            // client says.
+            self.on_ground = if d[1] == 0.0 { was } else { d[1] < 0.0 && m[1] != d[1] };
         }
     }
 
     /// Movement packet of a player in bed: neither its position nor its look counts. Asking for a
     /// place more than a block away sends it back to its bed, with the look asked for.
     fn sleeper_moves(&mut self, pos: Option<[f64; 3]>, rot: Option<(f32, f32)>) {
-        let Some(target) = pos.filter(|p| p.iter().all(|v| v.is_finite()) && self.player_ready()) else { return };
+        let Some(target) = pos.filter(|p| p.iter().all(|v| v.is_finite())) else { return };
         if (0..3).map(|k| target[k] - self.pos[k]).map(|d| d * d).sum::<f64>() <= 1.0 {
             return;
         }
@@ -917,13 +920,13 @@ impl Server {
         if !(0..=3).contains(&action) {
             return;
         }
+        if !self.player_ready() {
+            return;
+        }
         // Demo over: breaking is refused (reminder), the acknowledgement is sent anyway.
         let refused = self.demo_refuses();
         self.acknowledge(seq);
         if refused {
-            return;
-        }
-        if !self.player_ready() {
             return;
         }
         let mut m = self.mining.unwrap_or_default();
@@ -1128,9 +1131,12 @@ impl Server {
         inside: bool,
         seq: i32,
     ) {
+        if !self.player_ready() {
+            return;
+        }
         self.acknowledge(seq);
         // A point hit that is not a number is near no block: refused like one too far.
-        if !self.player_ready() || !(0..6).contains(&face) || at.iter().any(|v| v.is_nan()) {
+        if !(0..6).contains(&face) || at.iter().any(|v| v.is_nan()) {
             return;
         }
         let face = face as usize;

@@ -1591,9 +1591,14 @@ impl Server {
                 if self.kicked_for_movement(pos, rot) {
                     return;
                 }
+                // Neither its place nor its look counts while its client loads the world or shows
+                // the death screen.
+                if !self.player_ready() {
+                    return;
+                }
                 // The game updates the player's waypoint connections on each accepted movement
                 // packet (loaded client, no teleport awaited), even one that changes nothing.
-                if self.loaded && self.teleport.is_none() {
+                if self.teleport.is_none() {
                     self.waypoints.note_movement_packet(self.player_id);
                 }
                 let (before, was) = (self.pos, self.on_ground);
@@ -1615,7 +1620,9 @@ impl Server {
             }
             Input::Loaded => self.loaded = true,
             Input::Keys(k) => {
-                self.sneaking = k & 32 != 0;
+                if self.player_ready() {
+                    self.sneaking = k & 32 != 0;
+                }
                 self.prog.keys = k; // S9: `input` predicate
             }
             Input::PickBlock { pos, with_data } => self.pick_block(pos, with_data),
@@ -1653,9 +1660,11 @@ impl Server {
         self.ack = Some(self.ack.map_or(seq, |a| a.max(seq)));
     }
 
-    /// "Loaded" player (§ 2.6): `player_loaded` received or 60 ticks elapsed.
+    /// "Loaded" player (§ 2.6): `player_loaded` received or 60 ticks elapsed. Dead, it no longer is
+    /// until it respawns: what its client goes on sending (its fall, its look, an item dropped)
+    /// is ignored, and the player stays where it died.
     pub(crate) fn player_ready(&self) -> bool {
-        self.loaded || self.tick >= self.joined_tick + 60
+        !self.life.vit.dead && (self.loaded || self.tick >= self.joined_tick + 60)
     }
 
     /// One tick: clocks, world (broadcast of the changed blocks before the block events, deferred
@@ -1723,6 +1732,7 @@ impl Server {
         self.bs.handling_tick = false;
         if let Some((_, _, at)) = self.teleport
             && self.tick > at + 20
+            && self.player_ready()
         {
             self.teleport = self.teleport.map(|(n, p, _)| (n, p, self.tick));
             self.send_teleport();

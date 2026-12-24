@@ -1921,6 +1921,10 @@ impl Server {
         v.sent_score = None;
         self.mobs.player_vel = [0.0; 3];
         self.on_ground = false;
+        // No key held, as far as its client has said.
+        self.sneaking = false;
+        self.prog.keys = 0;
+        self.mobs.mounts.riding.keys = 0;
         self.life.attrs.motion.forget_request();
         self.mobs.wild.player_stingers = 0;
         self.mobs.wild.remove_stinger_time = 0;
