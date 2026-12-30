@@ -439,9 +439,15 @@ impl std::fmt::Debug for OldSurroundings<'_> {
 
 type RetroGen = (Box<TerrainGenerator>, Vec<State>);
 
-/// Cave biomes kept by the regeneration below y = 0; the other quarts take the old
-/// biome of the column at y = 0.
-const RETAINED_RETRO_BIOMES: [&str; 3] = ["minecraft:lush_caves", "minecraft:dripstone_caves", "minecraft:deep_dark"];
+/// Cave biomes kept by the regeneration below y = 0 (tag `generated_in_below_zero_retrogen`); the other
+/// quarts take the old biome of the column at y = 0.
+const RETAINED_RETRO_BIOMES: [&str; 5] = [
+    "minecraft:lush_caves",
+    "minecraft:dripstone_caves",
+    "minecraft:deep_dark",
+    "minecraft:sulfur_caves",
+    "minecraft:ice_caves",
+];
 
 impl std::fmt::Debug for DimGen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1681,6 +1687,18 @@ mod tests {
             let kept = 5 + 5 * 16;
             assert!(c.heights[hm as usize][kept] > 0, "{hm:?}: {} under the old terrain", c.heights[hm as usize][kept]);
         }
+    }
+
+    /// The biomes the part below 0 of an old world keeps are those of the game's tag.
+    #[test]
+    fn biomes_kept_below_zero_are_those_of_the_tag() {
+        let Some(w) = world_data() else { return };
+        let names = dim(w, Some(1)).biome_names.clone();
+        let tag = crate::json::Json::Str("#minecraft:generated_in_below_zero_retrogen".into());
+        let kept = crate::structure::biome_set(&w.decor, Some(&tag), &names);
+        let ours: Vec<bool> = names.iter().map(|n| super::RETAINED_RETRO_BIOMES.contains(&n.as_str())).collect();
+        assert_eq!(ours.iter().filter(|k| **k).count(), 5, "all of them are generated");
+        assert_eq!(ours, kept);
     }
 
     /// The start cache emptied at each insertion (another task's work, here made constant), on a

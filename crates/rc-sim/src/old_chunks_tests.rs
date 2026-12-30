@@ -141,6 +141,33 @@ fn new_terrain_meets_the_old_one() {
     assert_eq!(heights.iter().filter(|&&h| h == 180.0).count(), 8, "{heights:?}");
 }
 
+/// A world of 26.3 is bordered by chunks which only have their biomes: the terrain made there now is
+/// theirs, not that of the biomes this version draws, and the next chunks see them.
+#[test]
+fn a_chunk_with_only_its_biomes_keeps_them() {
+    let world = World::new(87);
+    let (mut w, _rx) = world.worker();
+    let cherry = compound(&[("palette", Nbt::List(vec![text("minecraft:cherry_grove")]))]);
+    let sections = (-4..20).map(|y| compound(&[("Y", Nbt::Byte(y)), ("biomes", cherry.clone())])).collect();
+    let fields = [
+        ("DataVersion", Nbt::Int(5023)),
+        ("status", Nbt::String(String::new())),
+        ("Status", text("minecraft:biomes")),
+        ("sections", Nbt::List(sections)),
+    ];
+    write_plateau(&w, &world.dir, (0, 0), (-60, 60), &fields);
+    w.process(&[(0, 0)]);
+    let cherry = w.dg.biome_names.iter().position(|n| n == "minecraft:cherry_grove").expect("biome") as u16;
+    let of = |p| &w.chunk(p).expect("chunk held").biomes;
+    assert!(of((0, 0)).iter().all(|&b| b == cherry), "biomes drawn again");
+    assert!(!of((1, 0)).contains(&cherry), "the next chunk has its own");
+    // Those of its blocks close to the border come from both.
+    let next = &w.chunk((1, 0)).expect("chunk held").block_biomes;
+    let seen = next.iter().flatten().filter(|s| (0..4096).any(|i| s.get(i) == cherry)).count();
+    assert!(seen > 12, "{seen} sections of the next chunk with a block of cherry grove");
+    assert!(relief(&w, (0, 0)).iter().any(|&h| h != 61), "terrain made");
+}
+
 /// The relief around old chunks does not depend on what was asked first, nor in how many batches.
 #[test]
 fn batches_do_not_change_the_blending() {

@@ -88,6 +88,7 @@ pub(crate) fn structure_starts_proto((cx, cz): (i32, i32), min_section: i32, tim
     ])
 }
 
+const RANK_NOISE_BIOMES: u8 = 3;
 pub const RANK_TERRAIN: u8 = 5;
 pub const RANK_FEATURES: u8 = 6;
 const RANK_SPAWN: u8 = 9;
@@ -543,9 +544,24 @@ impl<'a> Conv<'a> {
         self.decoration_chunk_with(root, fill_only_absent_sections())
     }
 
+    /// Biomes of the cells of a disk chunk left once they were chosen, before its terrain. `None`: another
+    /// status, or unreadable.
+    pub(crate) fn biomes_before_terrain(&self, root: &Nbt) -> Option<Vec<u16>> {
+        let rank = status_rank(root.get("status")?.as_str()?)?;
+        if !(RANK_NOISE_BIOMES..RANK_TERRAIN).contains(&rank) {
+            return None;
+        }
+        Some(self.decoration_chunk_from(root, fill_only_absent_sections(), rank)?.0.biomes)
+    }
+
     /// [`Conv::from_nbt`] with the switch given (`fill_absent_only`: only the sections the compound
     /// lacks are filled with air and plains).
     pub(crate) fn decoration_chunk_with(&self, root: &Nbt, fill_absent_only: bool) -> Option<(DecoChunk, u8, Vec<Nbt>)> {
+        self.decoration_chunk_from(root, fill_absent_only, RANK_TERRAIN)
+    }
+
+    /// `lowest`: rank of the lowest status read.
+    fn decoration_chunk_from(&self, root: &Nbt, fill_absent_only: bool, lowest: u8) -> Option<(DecoChunk, u8, Vec<Nbt>)> {
         let rank = status_rank(root.get("status")?.as_str()?)?;
         // Old chunk converted by the game (`retrogen` under y = 0): read at any status, its blocks
         // are kept and the band under y = 0 regenerated (never regenerated entirely over it).
@@ -557,7 +573,7 @@ impl<'a> Conv<'a> {
                 _ => Vec::new(),
             },
         });
-        if (rank < RANK_TERRAIN && retro.is_none()) || int(root, "DataVersion")? < i64::from(DATA_VERSION) {
+        if (rank < lowest && retro.is_none()) || int(root, "DataVersion")? < i64::from(DATA_VERSION) {
             return None;
         }
         let (cx, cz) = (int(root, "xPos")? as i32, int(root, "zPos")? as i32);

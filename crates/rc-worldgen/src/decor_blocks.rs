@@ -503,6 +503,7 @@ const BLOCK_ENTITY_BLOCKS: &[&str] = &[
     "smoker",
     "brewing_stand",
     "bell",
+    "potent_sulfur",
     "campfire",
     "soul_campfire",
     "hopper",
@@ -1400,6 +1401,15 @@ mod tests {
         // Two halves of a face with a gap between them, or a corner missing, do not fill it.
         assert!(!face_full(&[boxes[0], rc_data::Aabb { min: [0.0, 0.6, 0.0], max: [1.0, 1.0, 1.0] }], Dir::North));
         assert!(!face_full(&[boxes[0], rc_data::Aabb { min: [0.0, 0.5, 0.0], max: [0.5, 1.0, 1.0] }], Dir::North));
+    }
+
+    /// Sulfur caves put potent sulfur, saved with its block entity.
+    #[test]
+    fn potent_sulfur_carries_a_block_entity() {
+        let Some(w) = crate::structure::tests::world_data() else { return };
+        let id = |n: &str| w.blocks.default_state(w.blocks.block_id(n).expect("block"));
+        assert!(w.blocks.facts(id("minecraft:potent_sulfur")).block_entity);
+        assert!(!w.blocks.facts(id("minecraft:sulfur")).block_entity);
     }
 
     /// A required cycle fails, an optional reference that cycles is dropped, and neither depends

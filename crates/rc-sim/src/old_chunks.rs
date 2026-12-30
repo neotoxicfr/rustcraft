@@ -93,6 +93,8 @@ struct Found {
     /// `None`: the thread holds it.
     chunk: Option<Box<DecoChunk>>,
     terrain: Option<OldTerrain>,
+    /// Those it was left with before its terrain was made.
+    biomes: Option<Vec<u16>>,
     stage: OldStage,
     without_band: bool,
 }
@@ -104,7 +106,7 @@ fn describe(chunk: &DecoChunk, stage: OldStage, without_band: bool) -> Option<Fo
     if terrain.is_none() && chunk.retro.is_none() {
         return None;
     }
-    Some(Found { chunk: None, terrain, stage, without_band })
+    Some(Found { chunk: None, terrain, biomes: None, stage, without_band })
 }
 
 impl OldChunks {
@@ -185,6 +187,9 @@ impl Worker {
             .par_iter()
             .filter_map(|&p| {
                 let f = found.get(&p)?;
+                if let Some(biomes) = f.biomes.clone() {
+                    return Some((p, OldNeighbour { edges: None, biomes, without_band: false }));
+                }
                 let c = match &f.chunk {
                     Some(c) => c,
                     None => &self.map.get(&p)?.c,
@@ -243,7 +248,9 @@ impl Worker {
             };
             self.dg.limit_starts(p, root.get("structures"), drawn);
             if !band && root.get("blending_data").is_none() {
-                return None;
+                // Without terrain it still keeps its biomes, those of another noise in an older version.
+                let biomes = Some(conv.biomes_before_terrain(&root)?);
+                return Some(Found { chunk: None, terrain: None, biomes, stage: OldStage::Undecorated, without_band: false });
             }
             let (mut c, rank, _) = conv.from_nbt(&root).filter(|(c, _, _)| (c.cx, c.cz) == p)?;
             let stage = match rank {
