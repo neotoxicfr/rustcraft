@@ -8,12 +8,17 @@ threads happen to give.
     --seed 1234 --preset minecraft:normal --dimension minecraft:the_nether --chunks 0 0 7 7
     order replayed
 
+    --from 26.3 --chunks 5 0 12 7
+
+`--from`: an old world the game goes on with (`reference.py`), where the chunks made join those which are there.
+
 `order replayed`: that of the reference. `order reversed` is the fault of a domain: the same, from the end.
 
 Compared: blocks, biomes, heights, block entities, ticks which wait, marks for the first tick, starts of structures,
 entities and points of interest of the chunks asked for, then what the two rings of chunks around them already hold.
 """
 
+import hashlib
 import os
 import re
 import subprocess
@@ -39,12 +44,17 @@ NOT_HELD = [
     "identifiers of the entities, time before the next egg or scute, bonuses of the zombies (generator of the entity)",
     "attributes of an entity only our side writes (the game: those it has touched), order of the entities of a chunk,"
     " place of a rider (that of its mount)",
+    "entities the templates put in an unfinished chunk, but for their kind and their place (ours: drawn once it is full)",
     "kind of a block entity the game only makes with its chunk (`DUMMY`)",
-    "fields of older versions which the templates of structures still have (ours: kept)",
+    "fields of older versions which the templates of structures still have, `id` of the starts of an old world (ours: kept)",
     "loot table of a vault when it is the default one, `chests/trial_chambers/reward` (ours: kept as the template has it)",
+    "order of the chunks a structure is referenced from; heights of an unfinished chunk the game computes when it reads it",
+    "old worlds: the version of the chunks of entities, and the chunks our side leaves on the disk as the old version wrote them",
 ]
 OWN_DRAWS = {"UUID", "EggLayTime", "scute_time"}
-OLD_FIELDS = {"ArmorItems", "HandItems", "Dimension", "CannotHunt"}
+OLD_FIELDS = {"ArmorItems", "HandItems", "Dimension", "CannotHunt", "Leashed", "food_level", "lastRestock", "CatType", "OwnerUUID"}
+# The server draws what the template does not say of this entity once its chunk is full.
+TO_FINISH = "rc_finalize_structure"
 OWN_ATTRIBUTES = {"minecraft:spawn_reinforcements", "minecraft:knockback_resistance"}
 
 
@@ -64,6 +74,13 @@ UNSAID = {
         "cursors": [],
         "last_vibration_frequency": n("i", 0),
         "warning_level": n("i", 0),
+        "BrewTime": n("i", 0),
+        "Fuel": n("i", 0),
+        "speed_multiplier": n("f", 1.0),
+        "total_brew_time": n("i", 400),
+        "total_fuel": n("i", 20),
+        "countdown": n("i", -1),
+        "patterns": [],
     },
     "entity": {
         "Air": n("s", 300),
@@ -94,16 +111,29 @@ def scene(text: str) -> tuple[str, str]:
 
 
 def kept_world(kept, words: str) -> Path:
-    return kept.folder / "worlds" / kept.key("terrain", words)
+    old = reference.old_world(reference.asked_world(words))
+    return kept.folder / "worlds" / kept.key("terrain", words, *([content(old)] if old else []))
+
+
+def content(world: Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(p for p in world.rglob("*") if p.is_file()):
+        digest.update(path.relative_to(world).as_posix().encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()
 
 
 def fill(kept, asked: list[str]) -> dict[str, str]:
     """Makes the worlds missing, each one twice, in two starts of the game and in opposite orders; gives why some
     cannot be kept."""
-    missing = [words for words in dict.fromkeys(asked) if not kept_world(kept, words).is_dir()]
+    problems, missing, started = {}, [], time.monotonic()
+    for words in dict.fromkeys(asked):
+        try:
+            if not kept_world(kept, words).is_dir():
+                missing.append(words)
+        except SystemExit as e:
+            problems[words] = str(e)
     if not missing:
-        return {}
-    problems, started = {}, time.monotonic()
+        return problems
     print(f"the game makes {len(missing)} worlds, twice", flush=True)
     (kept.folder / "worlds").mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=kept.folder / "worlds", ignore_cleanup_errors=True) as fresh:
@@ -151,7 +181,10 @@ def play_ours(program: Path, jobs: dict[Path, tuple[Path, str, str]], scratch: P
             lines.reverse()
         given = scratch / f"{len(listed)}.order"
         given.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-        listed.append("\t".join(map(str, [world.resolve(), given.resolve(), a.dimension, " ".join(map(str, a.chunks)), out.resolve()])))
+        job = [world.resolve(), given.resolve(), a.dimension, " ".join(map(str, a.chunks)), out.resolve()]
+        if old := reference.old_world(a):
+            job.append(old.resolve())
+        listed.append("\t".join(map(str, job)))
     todo = scratch / "worlds.txt"
     todo.write_text("\n".join(listed) + "\n", encoding="utf-8", newline="\n")
     env = os.environ | {"COMPARE_WORLDGEN": str(todo.resolve())}
@@ -200,15 +233,21 @@ def differences(game: Path, ours: Path, box: list[int]) -> tuple[dict[str, diff_
                 part = f"{kind}: {place}" if kind == "entities" else f"{kind}: chunk"
                 found.add(part, f"{place}: a chunk, only in the {'second' if at in sides[1] else 'first'}")
                 continue
+            if kind == "region" and "Status" in sides[1][at]:
+                continue
             compared += kind == "region"
             one, other = (cleaned(kind, side[at]) for side in sides)
+            if one.get("status") != "minecraft:full" and "Heightmaps" in one and "Heightmaps" in other:
+                other["Heightmaps"] = {key: v for key, v in other["Heightmaps"].items() if key in one["Heightmaps"]}
             for key in ("entities", "Entities"):
                 for a, b in zip(one.get(key, []), other.get(key, [])):
                     touched(a, b)
+            placed = {tuple(b[axis].value for axis in "xyz"): b for b in other.get("block_entities", [])}
             for block in one.get("block_entities", []):
+                its = placed.get(tuple(block[axis].value for axis in "xyz"), {})
                 if block["id"] == "DUMMY":
-                    place_of = {axis: block[axis] for axis in "xyz"}
-                    block["id"] = next((b["id"] for b in other["block_entities"] if place_of.items() <= b.items()), "DUMMY")
+                    block["id"] = its.get("id", "DUMMY")
+                its.update({key: v for key, v in block.items() if key in its and same(v, its[key])})
             diff_world.chunk(found, kind, place, at, one, other)
     told = {}
     for part, count in sorted(found.count.items(), key=by_weight):
@@ -261,6 +300,12 @@ def cleaned(kind: str, chunk: dict) -> dict:
             # As it came with its template here, read then written there.
             if vault.get("config", {}).get("loot_table") == "minecraft:chests/trial_chambers/reward":
                 vault["config"] = {key: value for key, value in vault["config"].items() if key != "loot_table"}
+        if structures := chunk.get("structures"):
+            starts = {name: {k: v for k, v in start.items() if k != "id"} for name, start in structures.get("starts", {}).items()}
+            refs = {name: nbt.Array(v.kind, sorted(v.values)) for name, v in structures.get("References", {}).items()}
+            chunk["structures"] = structures | {"starts": starts, "References": refs}
+    elif kind == "entities":
+        chunk.pop("DataVersion", None)
     for key in ("entities", "Entities"):
         if key in chunk:
             chunk[key] = sorted((entity(e) for e in chunk[key]), key=lambda e: (e["id"], [at.value for at in e["Pos"]]))
@@ -268,7 +313,14 @@ def cleaned(kind: str, chunk: dict) -> dict:
 
 
 def said(value: dict, kind: str) -> dict:
-    return {key: v for key, v in value.items() if key not in UNSAID[kind] or nbt.to_bytes(v) != nbt.to_bytes(UNSAID[kind][key])}
+    return {key: v for key, v in value.items() if key not in UNSAID[kind] or not same(v, UNSAID[kind][key])}
+
+
+def same(a, b) -> bool:
+    """A number is read the same whatever its size: templates write some shorter than the game does."""
+    if isinstance(a, nbt.Num) and isinstance(b, nbt.Num):
+        return a.value == b.value
+    return nbt.to_bytes(a) == nbt.to_bytes(b)
 
 
 def entity(value: dict) -> dict:
@@ -291,6 +343,10 @@ def touched(game: dict, ours: dict) -> None:
         ours["attributes"] = held
     for key in OLD_FIELDS - game.keys():
         ours.pop(key, None)
+    if ours.pop(TO_FINISH, None):
+        for one in (game, ours):
+            for key in one.keys() - {"id", "Pos", "Rotation"}:
+                del one[key]
     for a, b in zip(game.get("Passengers", []), ours.get("Passengers", [])):
         touched(a, b)
 

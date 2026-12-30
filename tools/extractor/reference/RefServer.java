@@ -143,7 +143,8 @@ import net.minecraft.world.phys.Vec3;
  *   scene &lt;world&gt; [keep]     plays the scenes listed on the standard input, one a line, separated by
  *                            tabs: record, folder of the world's copy, scripts to play one after another
  *   gen                      makes the worlds listed on the standard input, one a line, separated by tabs:
- *                            folder, seed, preset, structures, dimension, cx0, cz0, cx1, cz1
+ *                            folder, seed, preset, structures, dimension, cx0, cz0, cx1, cz1; for a
+ *                            world which is there already, `-` as its preset: only goes on with it
  *   serve &lt;world&gt; &lt;port&gt; &lt;seconds&gt;
  * </pre>
  *
@@ -225,7 +226,7 @@ public class RefServer extends MinecraftServer {
         for (String[] w : listed()) {
             long start = System.nanoTime();
             Path world = Path.of(w[0]).toAbsolutePath();
-            var create = new NewWorld(Long.parseLong(w[1]), w[2], Boolean.parseBoolean(w[3]));
+            var create = w[2].equals("-") ? null : new NewWorld(Long.parseLong(w[1]), w[2], Boolean.parseBoolean(w[3]));
             int[] box = Arrays.stream(w, 5, 9).mapToInt(Integer::parseInt).toArray();
             DECORATED.clear();
             boolean made = open(world, create, true, server -> server.generate(world, w[4], box));
