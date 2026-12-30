@@ -5,6 +5,9 @@
 //
 //     DecorationProbe FOLDER SEED:CX:CZ...                    each of these chunks
 //     DecorationProbe FOLDER force:FEATURE:TRIES SEED:CX:CZ...   one feature, tried again and again, instead
+//     DecorationProbe FOLDER mix:NAME:BIOME:FEATURE=TRIES,...[:LITTER] SEED:CX:CZ...   several, one after the other,
+//                                                             in this biome everywhere; LITTER: blocks, any state of
+//                                                             which takes one cell in three from y = -60 to -21
 //     DecorationProbe FOLDER area:SEED:X0:Z0:X1:Z1            chunks one after the other, row by row, x growing
 //     DecorationProbe FOLDER structures:SEED:RADIUS           the structures that start around the origin, not placed
 
@@ -76,21 +79,25 @@ public class DecorationProbe {
     }
     static DimensionType overworldType;
 
-    static String FORCE = null;
-    static int FORCE_N = 0;
+    /// What names the files, the biome put everywhere (null: those of the terrain), the features and their tries.
+    static String FORCE = null, FORCED_BIOME = null;
+    static final Map<String, Integer> TRIES = new LinkedHashMap<>();
+    static final List<BlockState> LITTER = new ArrayList<>();
 
-    /// One placed feature, FORCE_N tries of it: feature seeds (decoration, 1000 + k, 99).
+    /// Each placed feature, again and again: feature seeds (decoration, 1000 + k, 99).
     static void forcePlace(NoiseBasedChunkGenerator gen, Region region, ProtoChunk chunk) {
-        PlacedFeature wanted = access.lookupOrThrow(Registries.PLACED_FEATURE).getValue(Identifier.parse(FORCE));
         BlockPos corner = chunk.getPos().getWorldPosition().atY(MIN_Y);
         WorldgenRandom draws = new WorldgenRandom(new XoroshiroRandomSource(0L));
         long ofChunk = draws.setDecorationSeed(region.seed, corner.getX(), corner.getZ());
         var placer = new net.minecraft.world.level.levelgen.placement.FeaturePlacer(region.self, gen);
-        for (int k = 0; k < FORCE_N; k++) {
-            region.self.setCurrentlyGenerating(() -> " / " + FORCE + "]");
-            draws.setFeatureSeed(ofChunk, 1000 + k, 99);
-            placer.placeWithBiomeCheck(wanted, draws, corner);
-        }
+        TRIES.forEach((name, tries) -> {
+            PlacedFeature wanted = access.lookupOrThrow(Registries.PLACED_FEATURE).getValue(Identifier.parse(name));
+            for (int k = 0; k < tries; k++) {
+                region.self.setCurrentlyGenerating(() -> " / " + name + "]");
+                draws.setFeatureSeed(ofChunk, 1000 + k, 99);
+                placer.placeWithBiomeCheck(wanted, draws, corner);
+            }
+        });
         region.self.setCurrentlyGenerating(null);
     }
 
@@ -329,7 +336,19 @@ public class DecorationProbe {
                 chunks.put(c.getPos().pack(), c);
             }
         terrain(gen, rs, sm, chunks.values());
-        String stem = (FORCE != null ? "force_" + FORCE.substring(FORCE.indexOf(':') + 1) + "_" : NETHER ? "nether_" : END ? "end_" : "decor_") + seed + "_" + cx + "_" + cz;
+        if (FORCED_BIOME != null) {
+            Holder<Biome> everywhere = biomeList.stream().filter(b -> name(b).equals(FORCED_BIOME)).findFirst().orElseThrow();
+            for (ProtoChunk c : chunks.values()) {
+                c.fillBiomes((x, y, z) -> everywhere);
+                c.fillNoiseBiomesFromNoise(factory, (x, y, z) -> everywhere);
+            }
+        }
+        Random drawn = new Random(0);
+        if (!LITTER.isEmpty()) for (ProtoChunk c : chunks.values()) {
+            for (BlockPos p : BlockPos.betweenClosed(c.getPos().getMinBlockX(), -60, c.getPos().getMinBlockZ(), c.getPos().getMaxBlockX(), -21, c.getPos().getMaxBlockZ()))
+                if (drawn.nextInt(3) == 0) c.setBlockState(p, LITTER.get(drawn.nextInt(LITTER.size())), 0);
+        }
+        String stem = (FORCE != null ? (NETHER ? "nforce_" : "force_") + FORCE + "_" : NETHER ? "nether_" : END ? "end_" : "decor_") + seed + "_" + cx + "_" + cz;
         try (DataOutputStream o = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(out.resolve(stem + ".bin"))))) {
             o.writeBytes("DEC3");
             o.writeInt(MIN_Y);
@@ -508,7 +527,19 @@ public class DecorationProbe {
             System.out.println("ok");
             return;
         }
-        if (args.length > 1 && args[1].startsWith("force:")) { String[] p = args[1].split(":"); FORCE = p[1] + ":" + p[2]; FORCE_N = Integer.parseInt(p[3]); first = 2; }
+        if (args.length > 1 && args[1].startsWith("force:")) { String[] p = args[1].split(":"); FORCE = p[2]; TRIES.put(p[1] + ":" + p[2], Integer.parseInt(p[3])); first = 2; }
+        if (args.length > 1 && args[1].startsWith("mix:")) {
+            String[] p = args[1].split(":");
+            FORCE = p[1];
+            FORCED_BIOME = "minecraft:" + p[2];
+            for (String each : p[3].split(",")) TRIES.put("minecraft:" + each.split("=")[0], Integer.parseInt(each.split("=")[1]));
+            if (p.length > 4) for (String name : p[4].split(",")) {
+                // As many of each block, whatever its states.
+                List<BlockState> states = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(Identifier.parse(name)).getStateDefinition().getPossibleStates();
+                for (int i = 0; i < 12; i++) LITTER.add(states.get(i * 7 % states.size()));
+            }
+            first = 2;
+        }
         for (int i = first; i < args.length; i++) {
             String[] p = args[i].split(":");
             cases.add(new long[]{Long.parseLong(p[0]), Long.parseLong(p[1]), Long.parseLong(p[2])});
