@@ -760,7 +760,7 @@ const FINALIZED_MOBS: [&str; 13] = [
 ];
 
 /// Entities of the template (§ 10.3): position and look transformed, identifier removed; the
-/// villagers take the biome's type when the placement prepares them.
+/// villagers whose data does not say their type take the biome's when the placement prepares them.
 fn place_entities(r: &mut Region, t: &Template, pos: [i32; 3], s: &Placing, villagers: Option<&[&'static str]>) {
     for e in &t.entities {
         let bp = crate::template::transform(e.block_pos, s.mirror, s.rot, s.pivot);
@@ -779,16 +779,16 @@ fn place_entities(r: &mut Region, t: &Template, pos: [i32; 3], s: &Placing, vill
             && matches!(id.as_str(), "minecraft:villager" | "minecraft:zombie_villager")
             && !f.iter().any(|(k, v)| k == "VillagerDataFinalized" && matches!(v, Nbt::Byte(1)))
         {
+            // The data of the template says its type: read, it is final, whatever the biome (the villagers of
+            // the game's villages all have it).
+            let given = matches!(f.iter().find(|(k, _)| k == "VillagerData"), Some((_, Nbt::Compound(_))));
             let b = [wp[0].floor() as i32, wp[1].floor() as i32, wp[2].floor() as i32];
-            let ty = types.get(r.biome(b[0], b[1], b[2]) as usize).copied().unwrap_or("minecraft:plains");
-            let mut vd = match f.iter().find(|(k, _)| k == "VillagerData").map(|(_, v)| v.clone()) {
-                Some(Nbt::Compound(v)) => v,
-                _ => Vec::new(),
-            };
-            vd.retain(|(k, _)| k != "type");
-            vd.push(("type".into(), Nbt::String(ty.into())));
-            f.retain(|(k, _)| k != "VillagerData" && k != "VillagerDataFinalized");
-            f.push(("VillagerData".into(), Nbt::Compound(vd)));
+            if !given {
+                let ty = types.get(r.biome(b[0], b[1], b[2]) as usize).copied().unwrap_or("minecraft:plains");
+                f.retain(|(k, _)| k != "VillagerData");
+                f.push(("VillagerData".into(), Nbt::Compound(vec![("type".into(), Nbt::String(ty.into()))])));
+            }
+            f.retain(|(k, _)| k != "VillagerDataFinalized");
             f.push(("VillagerDataFinalized".into(), Nbt::Byte(1)));
         }
         // Finalising placement (pool elements): every mob goes through the game's finalisation

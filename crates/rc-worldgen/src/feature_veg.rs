@@ -515,7 +515,7 @@ fn side_prop(b: &Blocks, d: Dir) -> crate::decor_blocks::Prop {
 }
 
 /// Update of the state of a moss carpet.
-fn mossy_updated(r: &Region, mut s: State, p: [i32; 3], mut create: bool) -> State {
+pub fn mossy_updated(r: &Region, mut s: State, p: [i32; 3], mut create: bool) -> State {
     let b = r.b;
     let base = b.get_bool(s, b.p.bottom) == Some(true);
     create |= base;
@@ -544,7 +544,7 @@ fn mossy_updated(r: &Region, mut s: State, p: [i32; 3], mut create: bool) -> Sta
     s
 }
 
-fn mossy_has_faces(b: &Blocks, s: State) -> bool {
+pub fn mossy_has_faces(b: &Blocks, s: State) -> bool {
     b.get_bool(s, b.p.bottom) == Some(true) || Dir::NESW.iter().any(|d| b.get_str(s, side_prop(b, *d)) != Some("none"))
 }
 

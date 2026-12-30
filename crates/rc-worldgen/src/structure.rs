@@ -1409,7 +1409,9 @@ fn villager_types(names: &[String]) -> Arc<[&'static str]> {
             "bamboo_jungle" | "jungle" | "sparse_jungle" => "minecraft:jungle",
             "savanna_plateau" | "savanna" | "windswept_savanna" => "minecraft:savanna",
             "deep_frozen_ocean" | "frozen_ocean" | "frozen_river" | "ice_spikes" | "snowy_beach" | "snowy_taiga"
-            | "snowy_plains" | "grove" | "snowy_slopes" | "frozen_peaks" | "jagged_peaks" => "minecraft:snow",
+            | "snowy_plains" | "grove" | "snowy_slopes" | "frozen_peaks" | "jagged_peaks" | "ice_caves" => {
+                "minecraft:snow"
+            }
             "swamp" | "mangrove_swamp" => "minecraft:swamp",
             "old_growth_spruce_taiga"
             | "old_growth_pine_taiga"

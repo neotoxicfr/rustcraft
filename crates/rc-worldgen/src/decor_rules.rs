@@ -42,6 +42,7 @@ pub enum Kind {
     Multiface,
     Vine,
     CactusFlower,
+    Crop,
 }
 
 pub fn kind_for(name: &str) -> Kind {
@@ -82,6 +83,7 @@ pub fn kind_for(name: &str) -> Kind {
         "glow_lichen" | "sculk_vein" | "resin_clump" => Multiface,
         "vine" => Vine,
         "cactus_flower" => CactusFlower,
+        "wheat" | "carrots" | "potatoes" | "beetroots" | "torchflower_crop" => Crop,
         _ => Any,
     }
 }
@@ -279,6 +281,9 @@ pub fn can_survive(r: &Region, s: State, p: [i32; 3]) -> bool {
     let veg = |q: State| tag(b, q, t.supports_vegetation);
     match b.kind(bl) {
         Kind::Any => true,
+        // A crop asks for light, and a chunk being generated has none: that of a village goes when a tree
+        // puts leaves or litter next to it. In the live world, a template or a tree keeps it.
+        Kind::Crop => r.live_log.is_some(),
         Kind::Vegetation => veg(r.get_p(below(p))),
         Kind::DoublePlant => {
             if is_upper(b, s) {
@@ -557,12 +562,18 @@ pub fn update_shape(r: &Region, s: State, p: [i32; 3], d: Dir, n: State) -> Stat
         | Kind::WarpedFungus
         | Kind::SnowLayer
         | Kind::LilyPad
+        | Kind::Crop
         | Kind::MangrovePropagule => {
             if can_survive(r, s, p) {
                 s
             } else {
                 air
             }
+        }
+        // A log or leaves put against it later (a tree) give the carpet the side it had not.
+        Kind::MossyCarpet => {
+            let u = crate::feature_veg::mossy_updated(r, s, p, false);
+            if can_survive(r, s, p) && crate::feature_veg::mossy_has_faces(b, u) { u } else { air }
         }
         Kind::Multiface => {
             if !Dir::ALL.iter().any(|dd| multiface_has(b, s, *dd)) {
@@ -596,6 +607,7 @@ pub fn shape_inert(b: &Blocks, bl: BlockId) -> bool {
             | Kind::Mushroom
             | Kind::LeafLitter
             | Kind::Carpet
+            | Kind::MossyCarpet
             | Kind::Seagrass
             | Kind::SeaPickle
             | Kind::Azalea
@@ -606,6 +618,7 @@ pub fn shape_inert(b: &Blocks, bl: BlockId) -> bool {
             | Kind::WarpedFungus
             | Kind::SnowLayer
             | Kind::LilyPad
+            | Kind::Crop
             | Kind::MangrovePropagule
             | Kind::Multiface
     )
@@ -640,5 +653,25 @@ mod tests {
         assert_eq!(update_shape(&r, north, p, Dir::North, air), air, "last face gone");
         let two = face(north, Dir::Up);
         assert_eq!(update_shape(&r, two, p, Dir::North, air), face(lichen, Dir::Up), "the other face stays");
+    }
+
+    /// A crop next to which a tree drops its litter is gone while the chunk is generated: there is no light
+    /// yet. The live world has some.
+    #[test]
+    fn a_crop_touched_during_generation_is_gone() {
+        let Some(w) = crate::structure::tests::world_data() else { return };
+        let b = &*w.blocks;
+        let mut chunks: Vec<DecoChunk> = (0..9).map(|k| DecoChunk::new(k % 3 - 1, k / 3 - 1, 0, 32)).collect();
+        let arr: [&mut DecoChunk; 9] = {
+            let mut it = chunks.iter_mut();
+            std::array::from_fn(|_| it.next().unwrap())
+        };
+        let mut r = Region::new(arr, b, 4, 1);
+        let state = |n: &str| b.state_from_str(n).expect("state");
+        let (carrots, litter, p) = (state("minecraft:carrots[age=3]"), state("minecraft:leaf_litter"), [8, 8, 8]);
+        r.set_p([8, 7, 8], state("minecraft:farmland[moisture=7]"), 2);
+        assert_eq!(update_shape(&r, carrots, p, Dir::West, litter), b.default_state(b.k.air));
+        r.live_log = Some(Vec::new());
+        assert_eq!(update_shape(&r, carrots, p, Dir::West, litter), carrots);
     }
 }
