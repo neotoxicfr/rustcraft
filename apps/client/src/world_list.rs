@@ -2621,7 +2621,8 @@ mod tests {
         let settings = compound(vec![("seed", Nbt::Long(1)), ("dimensions", compound(dimensions))]);
         let file = dir.join("data").join("minecraft").join("world_gen_settings.dat");
         std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
-        let root = compound(vec![("data", settings)]);
+        // Without its version, the file would be read as one of 1.12.2, like in the game.
+        let root = compound(vec![("DataVersion", Nbt::Int(rc_datafix::CURRENT_VERSION)), ("data", settings)]);
         std::fs::write(file, rc_sim::nbtio::gzip(&rc_sim::nbtio::encode_root(&root))).expect("settings");
     }
 

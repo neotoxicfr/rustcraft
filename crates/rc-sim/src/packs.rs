@@ -1381,7 +1381,9 @@ mod tests {
         crate::nbtio::set(&mut settings, "seed", Nbt::Long(1));
         let enc = |n: Nbt| crate::nbtio::gzip(&crate::nbtio::encode_root(&n));
         std::fs::create_dir_all(dir.join("data").join("minecraft")).expect("folder");
-        std::fs::write(dir.join("data/minecraft/world_gen_settings.dat"), enc(c(vec![("data", settings)]))).expect("dat");
+        // Without its version, the file would be read as one of 1.12.2, like in the game.
+        let settings = c(vec![("DataVersion", Nbt::Int(rc_datafix::CURRENT_VERSION)), ("data", settings)]);
+        std::fs::write(dir.join("data/minecraft/world_gen_settings.dat"), enc(settings)).expect("dat");
         std::fs::write(dir.join("level.dat"), enc(c(vec![("Data", data)]))).expect("dat");
     }
 
