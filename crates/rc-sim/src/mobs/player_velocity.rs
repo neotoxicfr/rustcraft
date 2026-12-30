@@ -1,8 +1,8 @@
 //! The velocity the server keeps for each player. A player's client decides where it stands, but
 //! the server still ticks its body like any other (friction, gravity, collisions) and only puts
-//! the position back afterwards. That velocity reaches the client when a hurt asks for it, at the
-//! entity tracking of the next tick: a knockback has then gone through one simulated tick, and a
-//! player hit in the air keeps its fall. The target of another player's blow gets it at once, raw;
+//! the position back afterwards. That velocity reaches the client when a hurt asks for it, at the end
+//! of the tick of its world, before the player's own tick damps it; a player hit in the air keeps its
+//! fall. The target of another player's blow gets it at once, raw;
 //! the players its sweep reaches get theirs like any hurt.
 
 use rc_physics::{Player, Pose};
@@ -206,13 +206,16 @@ impl Server {
         self.life.attrs.motion.to_send = true;
     }
 
-    /// The velocity asked for by the hurts since the last tracking, sent to each player.
+    /// The velocity asked for by the hurts since the last tracking, sent to each player of the world the
+    /// server works in (the host installed).
     pub(crate) fn send_requested_velocities(&mut self) {
-        self.send_requested_velocity();
+        if self.client_world == self.dim.name {
+            self.send_requested_velocity();
+        }
         for i in 0..self.lan.as_ref().map_or(0, |l| l.guests.len()) {
             let asked = |s: &Server| {
                 let ctx = s.lan.as_ref().and_then(|l| l.guests[i].ctx.as_ref());
-                ctx.is_some_and(|c| c.attrs.motion.to_send)
+                ctx.is_some_and(|c| c.attrs.motion.to_send && c.client_world == s.dim.name)
             };
             if asked(self) {
                 self.as_guest(i, Server::send_requested_velocity);

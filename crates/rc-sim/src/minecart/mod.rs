@@ -544,8 +544,8 @@ impl Server {
         self.carts.list.push(Some(c));
     }
 
-    /// The minecarts as their own walk (tests): network tracking of the previous state, then
-    /// tick of each in an active chunk, passengers included, then removals.
+    /// The minecarts as their own walk (tests): who sees each, then the tick of each in an active
+    /// chunk, passengers included, then removals and network tracking.
     #[cfg(test)]
     pub(crate) fn minecarts_tick(&mut self) {
         self.walk_alone(crate::walk::bit(crate::walk::Fam::Cart), Self::carts_show, |s| {

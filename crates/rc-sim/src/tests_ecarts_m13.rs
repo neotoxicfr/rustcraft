@@ -730,7 +730,7 @@ fn the_client_of_an_unseated_player_lands_beside() {
             let mut m = charger(&mut p, stack("minecraft:iron_spear"), 0.5);
             m.pitch = if what == "horse" { 0.0 } else { 15.0 }; // seated low
             p.s.spear_use_tick(&mut m);
-            // The player's own tick, then the tracking of the next one, which sends the velocity.
+            // The player's own tick, then a tracking, which sends the velocity.
             p.s.as_player(who, |s| s.player_velocity_tick());
             p.s.send_requested_velocities();
 
