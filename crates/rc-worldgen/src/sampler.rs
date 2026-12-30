@@ -917,7 +917,7 @@ impl Program {
     pub fn push(&mut self, s: S) -> Sid {
         let mut cell = match s {
             // Mesh of one row over another interpolation: its last row but one already reads the row
-            // cut by the volume. No 26.3 function does it: never cut.
+            // cut by the volume. No function of the game does it: never cut.
             S::Interpolated { cell: [_, cy, _], input } if cy <= 1 && self.cell_of(input) != 0 => -1,
             S::Interpolated { cell: [_, cy, _], .. } => cy.max(1),
             _ => 0,

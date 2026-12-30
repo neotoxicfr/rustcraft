@@ -1577,6 +1577,25 @@ pub fn zoom_cached(zoom_seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
 
 #[cfg(test)]
 mod tests {
+    /// Quarts the 26.4.1 game chooses for these blocks, in the world of seed 12345: hard-coded, so
+    /// that the zoom stays compared with the game without the folder of the references.
+    #[test]
+    fn the_zoom_chooses_the_quarts_of_the_game() {
+        let seed = super::biome_zoom_seed(12345);
+        assert_eq!(seed, 293_737_985_876_514_017);
+        for ((x, y, z), quart) in [
+            ((0, 64, 0), (-1, 16, -1)),
+            ((13, 70, -7), (2, 17, -3)),
+            ((-101, -60, 255), (-26, -15, 63)),
+            ((1000, 5, -2000), (250, 1, -500)),
+            ((7, -64, 9), (1, -17, 2)),
+            ((-3, 319, 2), (-2, 79, 0)),
+        ] {
+            assert_eq!(super::zoom(seed, x, y, z), quart, "block {x} {y} {z}");
+            assert_eq!(super::ZoomMemo::new(seed).zoom(x, y, z), quart, "block {x} {y} {z} (memo)");
+        }
+    }
+
     /// The biomes written once for a chunk are the ones [`super::zoom`] chooses block by block, the
     /// quarts of the neighbours included, the lowest and highest quarts holding beyond the world.
     #[test]
