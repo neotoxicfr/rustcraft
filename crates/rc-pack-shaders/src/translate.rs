@@ -97,7 +97,8 @@ pub struct VertexInput {
 const CAPABILITIES: Capabilities = Capabilities::MULTISAMPLED_SHADING
     .union(Capabilities::CUBE_ARRAY_TEXTURES)
     .union(Capabilities::CLIP_DISTANCES)
-    .union(Capabilities::PRIMITIVE_INDEX);
+    .union(Capabilities::PRIMITIVE_INDEX)
+    .union(Capabilities::LINEAR_INTERPOLATION);
 
 /// Functions that naga does not read, or does not write for DX12, in plain GLSL: numbers of the instructions that show
 /// their use (extended ones, plain ones), text.

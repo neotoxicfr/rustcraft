@@ -514,7 +514,7 @@ impl ChunkSizer {
 }
 
 /// Check of the rules of use (module header), in debug builds and tests only: a resource written
-/// by the ring is never written by the queue afterwards, and after [`Uploader::frame_encoder`] a
+/// by the ring is not written by the queue before the submission, and after [`Uploader::frame_encoder`] a
 /// late write or growth copy never touches a resource already written at the head of the frame
 /// encoder, and a late write never touches a resource a growth copy at the head reads (the copy
 /// would read the late value). Per resource, not per range: conservative.
@@ -523,19 +523,16 @@ mod rules {
     use std::any::TypeId;
     use std::hash::Hash;
 
-    use hashbrown::HashSet;
-
-    /// Identity of a buffer or texture that does not keep it alive (wgpu ids are never reused;
-    /// the type keeps a buffer and a texture with the same id apart).
+    /// Identity of a buffer or texture that does not keep it alive. It is an address, free for another
+    /// resource once this one is dropped: good only until the submission, whose commands hold every
+    /// resource they write or read. The type keeps a buffer and a texture apart.
     fn key<T: Hash + 'static>(resource: &T) -> u64 {
         crate::cache_key::fast_cache_key(&(TypeId::of::<T>(), resource))
     }
 
     #[derive(Default)]
     pub(super) struct RuleCheck {
-        /// Every resource ever written by the ring.
-        ring_written: HashSet<u64>,
-        /// Resources written since the last submission.
+        /// Resources written by the ring since the last submission.
         this_submission: Vec<u64>,
         /// Resources written at the head of the frame encoder handed out, until the submission.
         at_head: Vec<u64>,
@@ -560,7 +557,6 @@ mod rules {
                 !self.read_at_head.contains(&k),
                 "late write to a resource copied at the head of the frame encoder: the copy would read it"
             );
-            self.ring_written.insert(k);
             self.this_submission.push(k);
         }
 
@@ -574,8 +570,9 @@ mod rules {
         }
 
         pub(super) fn queue_writes<T: Hash + 'static>(&self, resource: &T) {
+            let k = key(resource);
             assert!(
-                !self.ring_written.contains(&key(resource)),
+                !self.this_submission.contains(&k) && !self.at_head.contains(&k),
                 "queue write to a resource written by the ring: it would land before the ring's pending writes"
             );
         }
