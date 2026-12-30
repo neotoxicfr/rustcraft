@@ -497,15 +497,15 @@ fn talked_to_a_villager() {
     let key = "minecraft:talked_to_villager";
     let v = spawn(&mut p, Kind::Villager, [216.5, -59.0, 205.5]);
     let (i, mut vm) = take(&mut p, v);
-    assert_eq!(p.s.npc_interact(&mut vm, ""), Some(true));
+    assert_eq!(p.s.npc_interact(&mut vm), Some(true));
     assert_eq!(p.s.stat_value("minecraft:custom", key), 1);
     vm.age = -24000;
-    assert_eq!(p.s.npc_interact(&mut vm, ""), Some(true));
+    assert_eq!(p.s.npc_interact(&mut vm), Some(true));
     assert_eq!(p.s.stat_value("minecraft:custom", key), 1, "baby counted");
     p.s.mobs.list.put(i, vm);
     let t = spawn(&mut p, Kind::WanderingTrader, [218.5, -59.0, 205.5]);
     let (i, mut tm) = take(&mut p, t);
-    p.s.npc_interact(&mut tm, "");
+    p.s.npc_interact(&mut tm);
     assert_eq!(p.s.stat_value("minecraft:custom", key), 2, "trader not counted");
     p.s.mobs.list.put(i, tm);
 }

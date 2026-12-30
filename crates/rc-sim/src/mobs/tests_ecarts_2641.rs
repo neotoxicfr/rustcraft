@@ -10,6 +10,7 @@ use super::species::Kind;
 use crate::blocks::probe::Probe;
 use crate::commands::ents::E;
 use crate::player::Stack;
+use crate::projectiles::physics::{EntityHit, Target};
 use crate::projectiles::{PKind, Proj};
 
 fn world(tag: &str) -> Option<Probe> {
@@ -304,6 +305,42 @@ fn shears_take_what_is_worn_not_what_is_held() {
         assert_eq!(p.s.shear_equipment(&mut m, slot), sheared, "{kind:?}");
         assert_eq!(m.equipment[worn].is_none(), sheared, "{kind:?}");
     }
+}
+
+/// An arrow or a trident that a seated dragon stops burns for a second; a flying one lights neither.
+#[test]
+fn a_seated_dragon_lights_the_trident_it_stops() {
+    let Some(mut p) = world("2641-dragon-trident") else { return };
+    for (phase, fire) in [(Phase::SittingScanning, 20), (Phase::HoldingPattern, 0)] {
+        let mut d = mob(&mut p, Kind::EnderDragon, [216.5, -40.0, 216.5]);
+        d.end.dragon.as_mut().expect("dragon").set_phase(phase);
+        let id = d.id;
+        p.s.add_mob(d);
+        for (kind, item) in [(PKind::Trident, "minecraft:trident"), (PKind::Arrow, "minecraft:arrow")] {
+            let mut thrown = Proj::new(kind, 900_642, [216.5, -39.0, 214.0], stack(item));
+            thrown.vel = [0.0, 0.0, 1.0];
+            let hit = EntityHit { ent: Target::Part(id, 0), loc: [216.5, -39.0, 215.0] };
+            p.s.proj_hit_entity(&mut thrown, hit);
+            assert_eq!(thrown.fire, fire, "{kind:?}, {phase:?}");
+        }
+        let i = p.s.mob_index(id).expect("dragon");
+        let _ = p.s.mobs.list.take(i);
+        p.s.mobs.drop_empty_slots();
+    }
+}
+
+/// A wandering trader clicked with a villager's spawn egg opens its trades, like with anything else.
+#[test]
+fn a_villager_egg_opens_the_trades_of_the_trader() {
+    let Some(mut p) = world("2641-trader-egg") else { return };
+    let slot = 36 + p.s.held as usize;
+    p.s.slots[slot] = Some(stack("minecraft:villager_spawn_egg"));
+    let m = mob(&mut p, Kind::WanderingTrader, [216.5, -59.0, 204.5]);
+    let id = m.id;
+    p.s.add_mob(m);
+    assert!(p.s.player_interact(id, 0), "click refused");
+    assert!(p.s.life.menu.as_ref().is_some_and(|m| m.merchant.is_some()), "no trades");
+    assert!(p.s.slots[slot].is_some(), "egg spent");
 }
 
 /// A snowball that hurts nobody still lands on a player: it pushes, and a raised shield parries it

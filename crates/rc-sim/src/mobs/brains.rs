@@ -971,7 +971,7 @@ impl Server {
         }
         // F05: trading (villager, wandering trader).
         if super::villager::is_npc(m.kind)
-            && let Some(r) = self.npc_interact(m, &item)
+            && let Some(r) = self.npc_interact(m)
         {
             return r;
         }
