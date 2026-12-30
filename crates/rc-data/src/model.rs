@@ -984,7 +984,7 @@ impl Tool {
 }
 
 /// `consumable` component: duration (s), use animation (0 none, 1 eat, 2 drink…),
-/// sound, consumption particles.
+/// sound (empty: none), consumption particles.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Consumable {
     pub seconds: f32,
@@ -999,7 +999,7 @@ const USE_ANIMATIONS: [&str; 12] =
 
 impl Consumable {
     /// The component as JSON (the generator's report of an item, or a stack's patch): the
-    /// fields left out take the game's defaults (1.6 s, eating, eating sound, particles); the
+    /// fields left out take the game's defaults (1.6 s, eating, no sound, particles); the
     /// sound is an identifier or an object with `sound_id`.
     pub fn from_component(c: &serde_json::Value) -> Consumable {
         let animation = c["animation"].as_str().and_then(|a| USE_ANIMATIONS.iter().position(|n| *n == a));
@@ -1007,7 +1007,7 @@ impl Consumable {
         Consumable {
             seconds: c["consume_seconds"].as_f64().unwrap_or(1.6) as f32,
             animation: animation.map_or(1, |i| i as u8),
-            sound: sound.unwrap_or("minecraft:entity.generic.eat").to_owned(),
+            sound: sound.unwrap_or_default().to_owned(),
             particles: c["has_consume_particles"].as_bool().unwrap_or(true),
         }
     }

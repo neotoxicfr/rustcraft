@@ -7,7 +7,9 @@ first brings it to its own version, then reads it as current data. Rustcraft doe
 
 ## Versions
 
-- Current data version: 5023 (26.3).
+- Current data version: 5141 (26.4.1). The rules written here stop at 5023 (26.3): those of 5116, 5117, 5121,
+  5122, 5123, 5125 and 5138 are missing. Until they are written, the game data of an older file is refused
+  (`rc_datafix::converts`) rather than read half converted and saved over.
 - A file without `DataVersion` takes the default of its reader: -1 for a chunk, an entity chunk,
   a player and `level.dat`; 1945 for a points of interest chunk; 1343 for the hotbars, statistics,
   advancements and the world's saved data; 500 for a structure template; 0 for the options; 4649

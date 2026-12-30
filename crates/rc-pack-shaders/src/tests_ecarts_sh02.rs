@@ -228,8 +228,8 @@ fn a_damaged_file_is_missing() {
 /// The top pack wins file by file, its overlays first; each pack answers for what it decides.
 #[test]
 fn packs_are_told_apart() {
-    let meta = r#"{"pack":{"description":"t","min_format":97,"max_format":97},
-        "overlays":{"entries":[{"directory":"over","min_format":97,"max_format":97}]}}"#;
+    let meta = r#"{"pack":{"description":"t","min_format":104,"max_format":104},
+        "overlays":{"entries":[{"directory":"over","min_format":104,"max_format":104}]}}"#;
     let c = format!("{CORE}c.fsh");
     let top: Files<'_> =
         &[("pack.mcmeta", meta), (&c, "root"), ("over/assets/minecraft/shaders/core/c.fsh", "overlay")];
@@ -394,7 +394,7 @@ fn a_fog_include_over_the_installed_game() {
         .into_iter()
         .filter(|path| read(path).lines().any(|line| line == "#include <minecraft:fog.glsl>"))
         .collect();
-    assert_eq!(users.len(), 33);
+    assert_eq!(users.len(), 35);
     let pack = folder("fog", &[(fog, &(read(fog) + "// changed\n"))]);
     let assets = Assets::for_install(&install.client_jar, &[pack], None).expect("game and pack");
     let r = scan(&assets).expect("replaced");
@@ -405,5 +405,6 @@ fn a_fog_include_over_the_installed_game() {
     assert_eq!(r.programs.iter().map(file).collect::<BTreeSet<_>>(), users);
     let effects: Vec<&str> = r.sources.chains.keys().map(String::as_str).collect();
     assert_eq!(effects, ["blur", "creeper", "entity_outline", "invert", "spider"].map(|id| format!("minecraft:{id}")));
-    assert_eq!((r.sources.programs.len(), r.chains.len(), r.refused), (72, 0, None));
+    // Every stage of the game's jar: 66 of its own programs and 9 of its screen effects.
+    assert_eq!((r.sources.programs.len(), r.chains.len(), r.refused), (75, 0, None));
 }

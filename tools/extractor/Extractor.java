@@ -16,19 +16,24 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.util.Mth;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.sounds.BlockSoundSet;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.HalfTransparentBlock;
 import net.minecraft.world.level.block.IceBlock;
 import net.minecraft.world.level.block.LeavesBlock;
-import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.core.Direction;
 import net.minecraft.world.phys.AABB;
@@ -67,7 +72,7 @@ public class Extractor {
         if (s.ignitedByLava()) v |= IGNITED_BY_LAVA;
         if (s.getBlock() instanceof net.minecraft.world.level.block.LiquidBlockContainer c) {
             v |= LIQUID_CONTAINER;
-            if (c.canPlaceLiquid(null, level, pos, s, net.minecraft.world.level.material.Fluids.WATER)) v |= PLACE_WATER;
+            if (c.canPlaceLiquid(null, level, pos, s, net.minecraft.world.level.material.Fluids.WATER.getSource())) v |= PLACE_WATER;
         }
         return v;
     }
@@ -141,6 +146,10 @@ public class Extractor {
         return '"' + s.replace("\\", "\\\\").replace("\"", "\\\"") + '"';
     }
 
+    static String sound(Optional<Holder<SoundEvent>> s) {
+        return str(s.map(h -> h.value().location().toString()).orElse(""));
+    }
+
     public static void main(String[] args) throws IOException {
         if (args.length != 1) {
             System.err.println("usage: Extractor <output.json>");
@@ -172,6 +181,7 @@ public class Extractor {
         List<String> fluids = new ArrayList<>();
         Map<String, Integer> fluidIndex = new HashMap<>();
 
+        var soundSets = VanillaRegistries.createWorldLookup().lookupOrThrow(Registries.BLOCK_SOUND_SET);
         var level = EmptyBlockGetter.INSTANCE;
         var pos = BlockPos.ZERO;
         for (BlockState s : Block.BLOCK_STATE_REGISTRY) {
@@ -205,7 +215,7 @@ public class Extractor {
             fluidAmount[id] = fs.getAmount();
             if (!fs.isEmpty() && fs.isSource()) f |= FLUID_SOURCE;
             if (s.isSolid()) f |= LEGACY_SOLID;
-            if (fs.hasProperty(FlowingFluid.FALLING) && fs.getValue(FlowingFluid.FALLING)) f |= FLUID_FALLING;
+            if (fs.isFalling()) f |= FLUID_FALLING;
             if (s.getBlock() instanceof IceBlock) f |= ICE;
             if (s.getBlock() instanceof HalfTransparentBlock || s.getBlock() instanceof LeavesBlock) f |= FLUID_OVERLAY;
             int st = 0;
@@ -224,10 +234,10 @@ public class Extractor {
             instrument[id] = s.instrument().ordinal();
             mapColor[id] = s.getMapColor(level, pos).id;
             // The state's sound set (volume, pitch, break, step, place, hit, fall), deduplicated.
-            net.minecraft.world.level.block.SoundType st2 = s.getSoundType();
-            String sk = "[" + st2.getVolume() + "," + st2.getPitch() + "," + str(st2.getBreakSound().location().toString())
-                    + "," + str(st2.getStepSound().location().toString()) + "," + str(st2.getPlaceSound().location().toString())
-                    + "," + str(st2.getHitSound().location().toString()) + "," + str(st2.getFallSound().location().toString()) + "]";
+            // Taken from the game's own data pack; a sound the set does not have is "".
+            BlockSoundSet set = s.getSounds().map(k -> soundSets.getOrThrow(k).value()).orElse(BlockSoundSet.EMPTY);
+            String sk = "[" + set.volume() + "," + set.pitch() + "," + sound(set.breakSound()) + "," + sound(set.stepSound())
+                    + "," + sound(set.placeSound()) + "," + sound(set.hitSound()) + "," + sound(set.fallSound()) + "]";
             soundType[id] = soundIndex.computeIfAbsent(sk, k -> {
                 soundTypes.add(k);
                 return soundTypes.size() - 1;

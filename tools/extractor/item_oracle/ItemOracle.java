@@ -32,7 +32,7 @@ import java.util.Optional;
 import java.util.concurrent.ForkJoinPool;
 import java.util.stream.Stream;
 import net.minecraft.SharedConstants;
-import net.minecraft.commands.CommandBuildContext;
+import net.minecraft.commands.ParseContext;
 import net.minecraft.commands.arguments.item.ItemInput;
 import net.minecraft.commands.arguments.item.ItemParser;
 import net.minecraft.commands.arguments.item.ItemPredicateArgument;
@@ -87,8 +87,8 @@ public class ItemOracle {
                 Stream.concat(known.stream(), world.listRegistries()).toList(),
                 RegistryDataLoader.DIMENSION_REGISTRIES, ForkJoinPool.commonPool()).join();
         access = layers.replaceFrom(RegistryLayer.WORLD, world, dimensions).compositeAccess();
-        BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(access).forEach(p -> p.apply());
         tags.forEach(Registry.PendingTags::apply);
+        BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(access).forEach(p -> p.apply());
         ops = access.createSerializationContext(NbtOps.INSTANCE);
         hashes = access.createSerializationContext(HashOps.CRC32C_INSTANCE);
         List<HolderLookup.RegistryLookup<?>> frozen = access.listRegistries().toList();
@@ -154,7 +154,8 @@ public class ItemOracle {
                 }
                 case "match" -> {
                     StringReader r = new StringReader(text);
-                    new ItemPredicateArgument(CommandBuildContext.simple(access, net.minecraft.world.flag.FeatureFlags.REGISTRY.allFlags())).parse(r);
+                    ItemPredicateArgument.INSTANCE.parse(r, new ParseContext.Simple(net.minecraft.server.permissions.PermissionSet.ALL_PERMISSIONS,
+                            access, net.minecraft.world.flag.FeatureFlags.REGISTRY.allFlags(), net.minecraft.commands.arguments.ValidationWrapper.Provider.IMMEDIATE));
                     return "ok\t" + r.getCursor();
                 }
                 default -> {

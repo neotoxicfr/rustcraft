@@ -1,4 +1,4 @@
-# On-disk world format (26.3, data version 5023)
+# On-disk world format (26.4.1, data version 5141)
 
 Sources: reading of the decompiled server (kept outside the repository), reworded; checked against the real world of
 the test map (`server-test/rustcraft-test`, read from a copy, never opened for writing). Frame:
@@ -10,7 +10,7 @@ Conventions: all on-disk integers are **big-endian**. "NBT" = the game's binary 
 
 ---
 
-## 0. Layout of a 26.3 world
+## 0. Layout of a 26.4.1 world
 
 The layout changed compared with old versions (no more `playerdata/`, no more
 `DIM-1`/`DIM1`, no more rules or weather in `level.dat`). The official game moves the
@@ -177,10 +177,10 @@ At `sector · 4096`: `u32 length` (= bytes of the compressed stream **+ 1**), `u
 ### 4.1 Root
 | Key | Type | Notes |
 |---|---|---|
-| `DataVersion` | int | 5023 |
+| `DataVersion` | int | 5141 |
 | `xPos`, `zPos` | int | chunk coordinates |
 | `yPos` | int | lowest section (−4 at the surface: −64 / 16) |
-| `Status` | string | generation state; **empty or absent string ⇒ chunk ignored** |
+| `status` | string | generation state; **empty or absent string ⇒ chunk ignored** |
 | `LastUpdate` | long | the world's `Time` at the chunk's last save |
 | `InhabitedTime` | long | cumulative ticks with a player nearby (used for local difficulty) |
 | `sections` | list | § 4.2 |
@@ -192,7 +192,7 @@ At `sector · 4096`: `u32 length` (= bytes of the compressed stream **+ 1**), `u
 | `structures` | compound | `starts` (structure starts, by id; read back: `generation-terrain.md` § 11.6) and `References` (by id, long array = packed chunks, `x` low bits / `z` high bits, containing the start) |
 | `entities` | list | **only** in non-`full` chunks (entities waiting for generation) and in the chunks of a world of 1.16.5 or older (§ 4.8) |
 | `UpgradeData` | compound | optional, blocks the conversion of an old world marked for a shape update (below) |
-| `blending_data`, `below_zero_retrogen` | compounds | optional, old worlds or generation blending |
+| `blending_data`, `retrogen` | compounds | optional, old worlds or generation blending |
 
 `UpgradeData`: `Indices` (compound, one int array per section, by its number from the bottom: cells
 `y << 8 | z << 4 | x`), `Sides` (byte, one bit per side or corner to walk whole, from the north then
@@ -201,8 +201,8 @@ clockwise), `neighbor_block_ticks` and `neighbor_fluid_ticks` (ticks held for th
 saved ticks (`rc-sim/src/upgrade_data.rs`): fences, panes and walls join, chests pair up. Until then it
 is saved with the chunk, empty lists left out, and not at all once no list and no side is left.
 
-26.3 statuses (generation order, read from the registry): `empty`, `structure_starts`,
-`structure_references`, `biomes`, `terrain` (groups noise, surface and caves of the old
+26.4.1 statuses (generation order, read from the registry): `empty`, `structure_starts`,
+`structure_references`, `noise_biomes`, `biomes`, `terrain` (groups noise, surface and caves of the old
 versions), `features`, `initialize_light`, `light`, `spawn`, `full`. Seen on `r.0.0` of the test
 map: 882 `full`, and at the border 68 `structure_starts`, 28 `initialize_light`, 24 `terrain`, 22
 `biomes`.
@@ -218,7 +218,8 @@ saved over what was there, like the game. Only a chunk too old to convert, or th
 (§ 8.4), is still left as above.
 
 ### 4.2 Section
-Compound: `Y` (byte, section index), `block_states` (§ 4.3), `biomes` (§ 4.3), `BlockLight`
+Compound: `Y` (byte, section index), `block_states` (§ 4.3), `biomes` (§ 4.3), `noise_biomes` (64 biomes, 4×4×4 cells, only while the
+generation still needs them), `BlockLight`
 and `SkyLight` (optional, 2,048 bytes, § 4.4).
 - A section that would have nothing to write is not written. Order: bottom to top.
 - **Light** sections may exist outside the world bounds (`Y` = −5 and 20 at the
@@ -229,8 +230,8 @@ and `SkyLight` (optional, 2,048 bytes, § 4.4).
 
 ### 4.3 Paletted containers (disk)
 `{ palette: [...], data: long[]? }`.
-- **Entries**: blocks 4,096, index `(y · 16 + z) · 16 + x`; biomes 64 (4×4×4 cells), index
-  `(y · 4 + z) · 4 + x`.
+- **Entries**: blocks 4,096, index `(y · 16 + z) · 16 + x`; biomes 4,096 too, one per block, same
+  index; `noise_biomes` 64, index `(y · 4 + z) · 4 + x`.
 - **Palette** always local on disk (never global ids).
   - Blocks: a block's **default** state is written as a **string** (`"minecraft:air"`);
     otherwise compound `{ id: "minecraft:oak_fence", properties: { east: "true", … } }` with **all**
@@ -530,13 +531,14 @@ converted like any other.
 
 ## 9. Compatibility and refusals
 
-- `level.dat` `DataVersion` (rules and limits in `datafix.md`; refusing everything but 5023 was the
+- `level.dat` `DataVersion` (rules and limits in `datafix.md`; refusing everything but the current version was the
   rule before the conversion existed):
-  - 5023 ⇒ opened as it is;
-  - 4899 to 5022 (e.g. 5000) ⇒ opened, its data converted as it is read;
-  - 4898 or older, or none (before 1.9) ⇒ upgraded first, its files moved, then opened;
+  - 5141 ⇒ opened as it is;
+  - older, or none ⇒ **refused for now**, nothing of it is written: the conversion rules of 26.4.1 are not
+    all there (`datafix.md`). Once they are: 4899 and later opened, data converted as it is read;
+    before, upgraded first, its files moved, then opened;
   - newer ⇒ opened as it is, like the game, after the backup the world list offers.
-- Chunk with `DataVersion` < 5023, or none, whatever the world's own version: converted as it is read.
+- Chunk with `DataVersion` < 5141, or none, whatever the world's own version: converted as it is read.
 - World data pack other than `vanilla` that adds registries (biomes, dimensions…): taken at the
   opening, terrain included (`integrated-server.md`, "Data packs and terrain"). The dimensions a
   pack declares are not written back to `world_gen_settings.dat`, unlike the game: a world whose
@@ -548,7 +550,7 @@ converted like any other.
 
 ## Uncertain points
 
-- Default value of an absent `spawn` (exact height) not verified; all real 26.3 worlds
+- Default value of an absent `spawn` (exact height) not verified; all real worlds
   have it.
 - Scheduled ticks of a chunk modified without a behaviour engine: keeping them as is may
   trigger, once reopened by the official game, a tick on a replaced block (the game generally ignores a tick

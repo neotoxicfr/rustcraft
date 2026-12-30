@@ -28,7 +28,7 @@ def chunk(block: str = "minecraft:stone", **fields) -> dict:
         rest, first = block.split(" ")
         states = {"palette": [first, rest], "data": worldgen.nbt.Array("L", [0x1111111111111110] + [0x1111111111111111] * 255)}
     section = {"Y": n("b", 4), "block_states": states, "biomes": {"palette": ["minecraft:plains"]}}
-    return {"Status": "minecraft:full", "sections": [section], **fields}
+    return {"status": "minecraft:full", "sections": [section], **fields}
 
 
 class InFolder(unittest.TestCase):

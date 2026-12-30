@@ -504,10 +504,11 @@ fn evaluation_of_test_definitions() {
 /// where the game puts them (baking changed, same quads in the three shapes). Layers
 /// re-recorded with G2-F04: broken / damaged only apply to a usable non-unbreakable stack,
 /// chest texture drawn from the definition, viewed entity, local time computed here; then with Shift
-/// read in the interface only.
+/// read in the interface only. The two of the jar recorded again with that of 26.4.1: the 26.3 code
+/// gives the same values on it (measured).
 const FP_EVAL_TRIAL: u64 = 0x1869_6b97_03da_63cf;
-const FP_EVAL_JAR: u64 = 0x6cdc_e8df_a319_8f31;
-const FP_QUADS_JAR: u64 = 0x7f49_a953_fc43_c9e9;
+const FP_EVAL_JAR: u64 = 0x05f9_f831_b321_6207;
+const FP_QUADS_JAR: u64 = 0x75c7_783b_94a6_f3d5;
 const FP_EXTRUSION: u64 = 0xe2fe_268d_57f7_1f09;
 
 #[test]

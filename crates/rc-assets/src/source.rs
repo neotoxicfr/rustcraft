@@ -835,18 +835,18 @@ mod tests {
 
     #[test]
     fn overlays_win_over_the_pack_root_in_declared_order() {
-        let meta = br#"{"pack":{"description":"t","min_format":97,"max_format":97},
+        let meta = br#"{"pack":{"description":"t","min_format":104,"max_format":104},
             "overlays":{"entries":[
-                {"directory":"ov_a","min_format":97,"max_format":98},
-                {"directory":"ov_b","min_format":[97,1],"max_format":97},
+                {"directory":"ov_a","min_format":104,"max_format":105},
+                {"directory":"ov_b","min_format":[104,0],"max_format":104},
                 {"directory":"ov_old","formats":[40,50]}]}}"#;
         // `ov_old` targets old versions: all the entries must then have `formats`.
         assert_eq!(crate::packs::overlays(&crate::packs::meta_json(meta).expect("json")), None);
-        let meta = br#"{"pack":{"description":"t","min_format":97,"max_format":97},
+        let meta = br#"{"pack":{"description":"t","min_format":104,"max_format":104},
             "overlays":{"entries":[
-                {"directory":"ov_a","min_format":97,"max_format":98},
-                {"directory":"ov_b","min_format":[97,1],"max_format":97},
-                {"directory":"ov_c","min_format":[97,2],"max_format":99}]}}"#;
+                {"directory":"ov_a","min_format":104,"max_format":105},
+                {"directory":"ov_b","min_format":[104,0],"max_format":104},
+                {"directory":"ov_c","min_format":[104,1],"max_format":106}]}}"#;
         let base = dir("ov-base", &[(PNG, b"base")]);
         let pack = dir(
             "ov-pack",
@@ -860,7 +860,7 @@ mod tests {
             ],
         );
         let a = stack(&[&pack], &base);
-        // ov_c does not target 97.1; ov_b, declared after ov_a, wins.
+        // ov_c does not target 104.0; ov_b, declared after ov_a, wins.
         assert_eq!(a.read(PNG).as_deref(), Some(&b"b"[..]));
         assert_eq!(a.read("assets/minecraft/textures/block/y.png").as_deref(), Some(&b"y"[..]));
         let l = a.list("assets/minecraft/textures/block/", ".png");
@@ -873,7 +873,7 @@ mod tests {
             "flt-base",
             &[(PNG, b"base"), ("assets/minecraft/textures/block/z.png", b"z"), ("assets/other/textures/block/x.png", b"o")],
         );
-        let meta = br#"{"pack":{"description":"t","min_format":97,"max_format":97},
+        let meta = br#"{"pack":{"description":"t","min_format":104,"max_format":104},
             "filter":{"block":[{"namespace":"minecraft","path":"block/x"}]}}"#;
         let pack = dir("flt-pack", &[("pack.mcmeta", meta)]);
         let mine = dir("flt-mine", &[("pack.mcmeta", meta), (PNG, b"mine")]);

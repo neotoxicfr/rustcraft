@@ -7,10 +7,10 @@
 
 use crate::pack_format::Format;
 
-pub const VERSION: &str = "26.3";
+pub const VERSION: &str = "26.4.1";
 /// Protocol number of the network.
-pub const PROTOCOL: i32 = 777;
+pub const PROTOCOL: i32 = 779;
 /// Data version written in the files of a world.
-pub const DATA_VERSION: i32 = 5023;
-pub const RESOURCE_PACK: Format = (97, 1);
-pub const DATA_PACK: Format = (121, 0);
+pub const DATA_VERSION: i32 = 5141;
+pub const RESOURCE_PACK: Format = (104, 0);
+pub const DATA_PACK: Format = (129, 0);

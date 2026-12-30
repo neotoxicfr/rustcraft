@@ -18,7 +18,7 @@ crates/
   rc-app        entry point, main loop, configuration
   rc-net        transport: TCP, VarInt framing, zlib compression, AES-CFB8, connection states
   rc-proto      common types: VarInt, strings, positions, NBT, text components, generic codecs
-  rc-packets    26.3 packets: decoding/encoding, translation to rc-proto::Event
+  rc-packets    26.4.1 packets: decoding/encoding, translation to rc-proto::Event
   rc-data       loading of the extracted facts (block states, shapes, properties, registries)
   rc-assets     jar reading + asset index + stacked resource packs, neutral fallbacks
   rc-pack-shaders  shaders and screen effects replaced by packs: what changes, whether the game accepts it, modules for our cards, atlases like the game's; no graphics card
@@ -60,10 +60,10 @@ Exchanges: bounded crossbeam channels; the logic thread publishes a **snapshot**
 Problem: the client needs version-specific tables that are neither sent by the server nor present in the resources: block state order (a block's network id depends on it), collision and occlusion shapes, light emission and opacity, friction, entity dimensions, packet ids.
 
 Solution:
-1. On first launch for a version, `rc-app` locates `.minecraft/versions/26.3/` and the launcher's JRE.
+1. On first launch for a version, `rc-app` locates `.minecraft/versions/26.4.1/` and the launcher's JRE.
 2. It runs the official generator of the server jar (downloaded from the official URL) for the `packets`, `registries` and `blocks` reports.
 3. It runs `tools/extractor` (our Java code, a few hundred lines) which loads the player's jar and serializes what the reports lack: shapes, physical and light properties, entity dimensions.
-4. Everything is compiled into one compact binary file in `%APPDATA%/rustcraft/cache/26.3/`, then reloaded in a few ms (mmap).
+4. Everything is compiled into one compact binary file in `%APPDATA%/rustcraft/cache/26.4.1/`, then reloaded in a few ms (mmap).
 5. Safeguard: at connection time, the list of packets decodable by `rc-packets` is checked against the extracted report; a difference stops cleanly with a message.
 
 Without an installed game: the server jar (official, downloadable) and a JRE are enough for the tables; only the textures and sounds come from the provided free pack.
@@ -83,7 +83,7 @@ The code references **no id** hard-coded. Special behaviours go through the **ta
 
 - **Circular grid** of columns indexed by `(x mod N, z mod N)`, N = 2×distance+3: O(1) access, no hash table, like the official chunk cache.
 - Column = 16³ sections over the dimension's height (−64..320 → 24 sections).
-- Section: **palette container** packed in bits (4 to 8 bits/entry, then direct on ⌈log₂(number of states)⌉ bits, i.e. 16 bits in 26.3 for 35,723 states; width read from the extraction, never hard-coded), in the same format as the network → receiving is almost a copy. Uniform section (all air, all stone) = one value, no array. Biomes in a 4³ palette.
+- Section: **palette container** packed in bits (4 to 8 bits/entry, then direct on ⌈log₂(number of states)⌉ bits, i.e. 16 bits in 26.4.1 for 37,840 states; width read from the extraction, never hard-coded), in the same format as the network → receiving is almost a copy. Uniform section (all air, all stone) = one value, no array. Biomes in a palette of their own, one per block.
 - Lighting: half-byte arrays allocated only if the section is not uniform in light.
 - Block states: `u16`, properties precomputed in a flat table indexed by state (opacity, shape, emission, flags) loaded from the extraction.
 - Estimate at 32 chunks of distance (≈ 4,400 columns): in the order of 300–600 MB world + light, to be measured against the official game.

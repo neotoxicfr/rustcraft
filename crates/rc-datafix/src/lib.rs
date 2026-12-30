@@ -23,6 +23,16 @@ pub use kind::Kind;
 /// Data version written by the game this crate converts to.
 pub const CURRENT_VERSION: i32 = rc_data::game::DATA_VERSION;
 
+/// Last version whose conversion rules are written here. While it is behind [`CURRENT_VERSION`],
+/// no older file is brought up to date ([`converts`]): marked current without the missing rules, a
+/// chunk would lose what they rename.
+pub const RULES_UP_TO: i32 = 5023;
+
+/// Can a file or a world of version `from` be read by this game, converted if it is older?
+pub fn converts(from: i32) -> bool {
+    from >= CURRENT_VERSION || RULES_UP_TO >= CURRENT_VERSION
+}
+
 /// Last version of the game's world file moves: a world whose `level.dat` is older needs its
 /// files reorganised before its data can be converted ("upgrade and play"), a newer one opens
 /// with "play" and has its data converted as it is read.
@@ -128,6 +138,11 @@ impl FileKind {
             FileKind::SavedData(d) => Kind::SavedData(d),
         }
     }
+
+    /// The client's two files and the settings of a world hold neither blocks nor items.
+    fn holds_game_data(self) -> bool {
+        !matches!(self, FileKind::Options | FileKind::DebugProfile | FileKind::LevelSummary)
+    }
 }
 
 /// The data version a file says it was written with: its `DataVersion`, or the kind's default.
@@ -151,7 +166,8 @@ pub enum Outcome {
     /// Converted from this version; its `DataVersion` is now the one converted to.
     Upgraded(i32),
     /// From before 1.13, and the tables its conversion reads are not to be had from the installed
-    /// game: untouched, to be kept as it is on the disk.
+    /// game, or the rules of the last versions are not written ([`converts`]): untouched, to be kept
+    /// as it is on the disk.
     TooOld(i32),
     /// Its data stopped the conversion, like the game's: untouched, to be kept as it is on the
     /// disk. The game goes on without it (a new chunk over the old one, no player...).
@@ -203,6 +219,9 @@ pub fn upgrade(kind: FileKind, root: &mut Nbt, context: &Context<'_>) -> Outcome
 
 /// [`upgrade`] of a file whose version was read elsewhere (`options.txt` keeps it as a string).
 pub fn upgrade_from(kind: FileKind, root: &mut Nbt, from: i32, context: &Context<'_>) -> Outcome {
+    if !converts(from) && kind.holds_game_data() {
+        return Outcome::TooOld(from);
+    }
     upgrade_to(kind, root, from, CURRENT_VERSION, context)
 }
 
@@ -215,9 +234,7 @@ pub fn upgrade_to(kind: FileKind, root: &mut Nbt, from: i32, to: i32, context: &
     if from > to {
         return Outcome::Newer(from);
     }
-    // The client's two files and the settings of a world hold neither blocks nor items.
-    let no_items = matches!(kind, FileKind::Options | FileKind::DebugProfile | FileKind::LevelSummary);
-    let needs_tables = from <= tables::NEEDED_UNTIL && !no_items;
+    let needs_tables = from <= tables::NEEDED_UNTIL && kind.holds_game_data();
     if needs_tables && tables::tables().is_none() {
         return Outcome::TooOld(from);
     }

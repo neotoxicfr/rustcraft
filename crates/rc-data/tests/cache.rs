@@ -124,7 +124,7 @@ fn known_facts() {
     let props: Vec<_> = d.state_properties(stairs.default_state).collect();
     assert_eq!(props, [("facing", "north"), ("half", "bottom"), ("shape", "straight"), ("waterlogged", "false")]);
 
-    assert!(d.packet_id(Phase::Login, Bound::ToClient, "minecraft:login_compression").is_some());
+    assert!(d.packet_id(Phase::Login, Bound::ToClient, "minecraft:setup_compression").is_some());
     assert!(d.registry("minecraft:entity_type").is_some_and(|r| r.entries.len() > 100));
     let overworld = d.dimension_types.iter().find(|t| t.name == "minecraft:overworld").unwrap();
     assert_eq!((overworld.min_y, overworld.height), (-64, 384));
@@ -197,12 +197,12 @@ fn light_bits() {
 fn item_component_registries() {
     let Some(d) = data() else { return };
     let dct = &d.registry("minecraft:data_component_type").unwrap().entries;
-    assert_eq!(dct.len(), 122);
+    assert_eq!(dct.len(), 123);
     assert_eq!(
-        (dct[0].as_str(), dct[24].as_str(), dct[77].as_str()),
+        (dct[0].as_str(), dct[24].as_str(), dct[78].as_str()),
         ("minecraft:custom_data", "minecraft:consumable", "minecraft:container")
     );
-    assert_eq!(dct[121], "minecraft:cushion/color");
+    assert_eq!((dct[45].as_str(), dct[122].as_str()), ("minecraft:dispense_behavior", "minecraft:cushion/color"));
     let ce = &d.registry("minecraft:consume_effect_type").unwrap().entries;
     assert_eq!(
         ce,

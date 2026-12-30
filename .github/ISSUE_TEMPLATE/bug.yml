@@ -22,7 +22,7 @@ body:
       label: Steps to reproduce
       description: Server (vanilla, Paper…) and its version, steps, commands used.
       placeholder: |
-        1. Paper 26.3 server, fresh world
+        1. Paper 26.4.1 server, fresh world
         2. /give @s minecraft:shield
         3. …
     validations:

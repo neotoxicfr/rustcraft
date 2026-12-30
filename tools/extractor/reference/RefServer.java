@@ -1,7 +1,5 @@
 import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.services.ServicesKeySet;
-import com.mojang.brigadier.ParseResults;
-import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.serialization.Dynamic;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -47,6 +45,8 @@ import net.minecraft.SharedConstants;
 import net.minecraft.SystemReport;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.ParseBox;
+import net.minecraft.commands.ParseContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Registry;
@@ -328,7 +328,7 @@ public class RefServer extends MinecraftServer {
     private RefServer(Thread thread, LevelStorageSource.LevelStorageAccess access, PackRepository packs, WorldStem stem, boolean save, Job job) {
         super(thread, access, packs, stem, Optional.empty(), Proxy.NO_PROXY, DataFixers.getDataFixer(),
             new Services(null, ServicesKeySet.EMPTY, null, new Names(), new Profiles()),
-            LoggingLevelLoadListener.forDedicatedServer(), false, new NotificationManager());
+            LoggingLevelLoadListener.forDedicatedServer(), false, new NotificationManager(), DEFAULT_MIN_REKEY_TIME_MS);
         this.save = save;
         this.job = job;
         FixedSeeds.serverTask = this::pollServerTask;
@@ -647,11 +647,10 @@ public class RefServer extends MinecraftServer {
                     // `/tick freeze` is the game's, `tick 5` ours.
                     if (line.startsWith("/")) line = line.substring(1);
                     CommandSourceStack source = server.createCommandSourceStack();
-                    ParseResults<CommandSourceStack> command = server.getCommands().getDispatcher().parse(line, source);
+                    ParseBox.Result command = server.getCommands().parseBox().parse(line, ParseContext.of(source));
                     // A command which fails is part of the scene; one that the game cannot read is a mistake.
-                    CommandSyntaxException mistake = Commands.getParseException(command);
-                    if (mistake != null) throw mistake;
-                    server.getCommands().performCommand(command, line);
+                    command.unpack();
+                    Commands.performCommand(source, command, line);
                 }
             }
         }

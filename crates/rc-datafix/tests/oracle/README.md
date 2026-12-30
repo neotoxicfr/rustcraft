@@ -86,7 +86,7 @@ many lines as wanted, without comments.
 
 ## Writing the outputs
 
-From the root of the repository, with the official game 26.3 installed:
+From the root of the repository, with the official game 26.4.1 installed:
 
 ```
 python -I tools/extractor/datafix_oracle/oracle.py cases crates/rc-datafix/tests/oracle/<step>

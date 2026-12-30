@@ -1196,9 +1196,9 @@ mod tests {
         assert!(!dir.join("shader_pipelines.bin").exists() && !dir.join("datafix_tables.bin").exists());
     }
 
-    /// `/version` identity read from the 26.3 jar: values of the file (fails if the jar is missing).
+    /// `/version` identity read from the game's jar: values of the file (fails if the jar is missing).
     #[test]
-    fn jar_identity_26_3() {
+    fn jar_identity() {
         let jar = crate::locate(crate::game::VERSION).map(|i| i.client_jar).expect("game installation not found");
         let b = build_info(&jar).expect("version.json");
         use crate::game;
@@ -1206,7 +1206,7 @@ mod tests {
         let wide = |(major, minor): (i32, i32)| (i64::from(major), i64::from(minor));
         assert_eq!((b.resource_pack, b.data_pack), (wide(game::RESOURCE_PACK), wide(game::DATA_PACK)));
         assert_eq!((b.protocol, b.stable), (game::PROTOCOL, true));
-        assert_eq!(b.build_time, "2026-09-15T11:20:48+00:00");
+        assert_eq!(b.build_time, "2026-12-17T14:34:37+00:00");
         // Series absent: `main`; required field absent: error.
         let v: Value = serde_json::from_str(
             r#"{"id":"x","name":"x","world_version":1,"protocol_version":2,"build_time":"t","stable":false,
@@ -1243,5 +1243,6 @@ mod tests {
         assert_eq!(got, EXPECTED_JSONS, "fingerprint of the base pack JSONs");
     }
 
-    const EXPECTED_JSONS: &str = "46669f559a6c0d16e0656d09d5549fe0c641a4b5";
+    /// 26.4.1; the 26.3 code gives the same on that jar (measured).
+    const EXPECTED_JSONS: &str = "4f0a8daa07acd1e516e06fa707d4e84e416df5b0";
 }

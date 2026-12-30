@@ -10,7 +10,7 @@ use crate::{Error, Result};
 
 const MAGIC: &[u8; 8] = b"RCDATA\0\0";
 /// To increment at each change of the format or the extractor.
-pub const FORMAT: u32 = 36;
+pub const FORMAT: u32 = 37;
 
 struct W(Vec<u8>);
 

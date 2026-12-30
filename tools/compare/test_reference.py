@@ -113,6 +113,8 @@ region 0 60 0 15 70 15
 setblock 4 100 4 minecraft:trial_spawner{{current_mobs:[{",".join(f"[I;0,0,0,{n}]" for n in range(1, 13))}]}}
 tick 30
 execute if data block 4 100 4 current_mobs[11] run setblock 0 70 0 minecraft:gold_block
+# Recorded before the chunk goes, which it does in the very tick its player leaves.
+tick 1
 tp @a 200 100 200
 tick 30
 advancement grant @a only minecraft:story/root
@@ -346,10 +348,10 @@ class Repeatable(InFolder):
                 protocol = int(re.search(rb'"protocol":(\d+)', received(asks))[1])
             with socket.create_connection(("127.0.0.1", port), timeout=60) as enters:
                 enters.sendall(hello(protocol, port, 2) + packet(0, text("Guest"), bytes(16)))
-                # The size from which packets are compressed; then, not compressed, the player let in.
+                # The size from which packets are compressed, once the login is over; then the player let in.
                 self.assertEqual(received(enters)[0], 3)
                 answer = received(enters)
-                self.assertEqual(answer[:2], b"\0\2")
+                self.assertEqual(answer[0], 2)
                 self.assertIn(b"Guest", answer)
         # Left alone, it closes the world once the time is over, without an error.
         self.assertEqual(list(reference.run(self.dir / "java.log", "serve", world, port, 1))[-1], ["listening", str(port)])

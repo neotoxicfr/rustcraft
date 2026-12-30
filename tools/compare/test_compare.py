@@ -252,7 +252,7 @@ class Worlds(InFolder):
             "block_states": {"palette": palette, "data": nbt.Array("L", longs)},
             "biomes": {"palette": ["minecraft:plains"]},
         }
-        return {"Status": "minecraft:full", "sections": [section], **fields}
+        return {"status": "minecraft:full", "sections": [section], **fields}
 
     def found(self, one: dict, other: dict) -> dict:
         return dict(diff_world.compare(self.world("one", one), self.world("two", other)).count)
@@ -276,7 +276,7 @@ class Worlds(InFolder):
         expected = {"region: InhabitedTime": 1, "region: biomes": 64, "region: SkyLight": 1, "region: chunk": 1}
         self.assertEqual(self.found({(0, 0): base}, {(0, 0): changed, (1, 0): base}), expected)
         # A chunk less far in its generation: that alone.
-        self.assertEqual(self.found({(0, 0): base}, {(0, 0): changed | {"Status": "minecraft:biomes"}}), {"region: Status": 1})
+        self.assertEqual(self.found({(0, 0): base}, {(0, 0): changed | {"status": "minecraft:biomes"}}), {"region: status": 1})
         self.write("one/data/minecraft/weather.dat", "")
         left, right = self.dir / "one", self.dir / "two"
         self.assertIn("data/minecraft/weather.dat", diff_world.compare(left, right).count)

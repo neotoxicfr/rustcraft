@@ -1056,7 +1056,8 @@ impl AudioEngine {
         }
         let name = name.unwrap_or(&req.event);
         // Comparison with the full identifier, without building it.
-        if name == "minecraft:intentionally_empty" || name == "intentionally_empty" {
+        // An empty name: the block or the component has no sound there.
+        if name.is_empty() || name == "minecraft:intentionally_empty" || name == "intentionally_empty" {
             return None;
         }
         let Some(e) = self.table.event_index(name) else {
@@ -1221,7 +1222,7 @@ impl AudioEngine {
     /// copied, reserves recounted.
     fn start_old(&mut self, req: SoundRequest, mut rng: JavaRandom, id: Option<u64>) -> Option<u64> {
         let event = full_id(&req.event);
-        if event == "minecraft:intentionally_empty" {
+        if req.event.is_empty() || event == "minecraft:intentionally_empty" {
             return None;
         }
         if self.table.get(&event).is_none() {

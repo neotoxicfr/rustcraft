@@ -1,7 +1,7 @@
-# Item components: network encoding (26.3, protocol 777)
+# Item components: network encoding (26.4.1, protocol 779)
 
 Written in a clean room from the decompiled game, in three parts (order of the ids of the
-`minecraft:data_component_type` registry, checked against the official report: 122 types). A network
+`minecraft:data_component_type` registry, checked against the official report: 123 types). A network
 stack has no length prefix: each component is read according to its encoding.
 Decoder: `crates/rc-packets/src/item.rs`.
 
@@ -99,6 +99,7 @@ Reminders checked in the byte codecs:
 
 #### `minecraft:tooltip_display`
 - Encoding:
+  - `split_lines: bool` (default true)
   - `hide_tooltip: bool`
   - `hidden_components: list(id(minecraft:data_component_type))` (ordered set, no bound)
 
@@ -124,7 +125,7 @@ Reminders checked in the byte codecs:
 - Encoding:
   - `consume_seconds: f32`
   - `animation: varint enum` ("Use animation", see Shared types)
-  - `sound: Sound event` (see Shared types)
+  - `sound: option(Sound event)` (see Shared types)
   - `has_consume_particles: bool`
   - `on_consume_effects: list(Consume effect)` (no bound)
 
@@ -164,7 +165,7 @@ Reminders checked in the byte codecs:
 #### `minecraft:equippable`
 - Encoding:
   - `slot: varint enum` ("Equipment slot", see Shared types)
-  - `equip_sound: Sound event`
+  - `equip_sound: option(Sound event)`
   - `asset_id: option(identifier)` (key of the `minecraft:equipment_asset` registry, sent as an identifier)
   - `camera_overlay: option(identifier)`
   - `allowed_entities: option(set(minecraft:entity_type))`
@@ -173,7 +174,7 @@ Reminders checked in the byte codecs:
   - `damage_on_hurt: bool`
   - `equip_on_interact: bool`
   - `can_be_sheared: bool`
-  - `shearing_sound: Sound event`
+  - `shearing_sound: option(Sound event)`
 
 #### `minecraft:repairable`
 - Encoding: `items: set(minecraft:item)`.
@@ -342,6 +343,10 @@ Synchronized registries (network list of the registry data loader) useful here: 
 
 #### `minecraft:villager_food`
 - Encoding: `nutrition: varint`.
+
+#### `minecraft:dispense_behavior`
+- No network codec of its own, like `custom_data`: its save form as network NBT, the identifier of an entry
+  of the `minecraft:dispense_behavior` registry (the game also takes a list written in place).
 
 #### `minecraft:stored_enchantments`
 - Encoding: see Shared types "Enchantments" (same encoding as `minecraft:enchantments`).
@@ -825,35 +830,33 @@ Reminder: `id(registry)` = varint WITHOUT offset (codec "the registry codec" / "
   in the corresponding official file (class initialization triggered by the registry bootstrap;
   no other registration found elsewhere). 122 types, 0 to 121:
 
-0 custom_data, 1 max_stack_size, 2 max_damage, 3 damage, 4 unbreakable, 5 use_effects,
-6 custom_name, 7 minimum_attack_charge, 8 damage_type, 9 item_name, 10 item_model, 11 lore,
-12 rarity, 13 enchantments, 14 can_place_on, 15 can_break, 16 attribute_modifiers,
-17 custom_model_data, 18 tooltip_display, 19 repair_cost, 20 creative_slot_lock,
-21 enchantment_glint_override, 22 intangible_projectile, 23 food, 24 consumable,
-25 use_remainder, 26 use_cooldown, 27 damage_resistant, 28 tool, 29 weapon, 30 attack_range,
-31 enchantable, 32 equippable, 33 repairable, 34 glider, 35 tooltip_style, 36 death_protection,
-37 blocks_attacks, 38 piercing_weapon, 39 kinetic_weapon, 40 attack_animation,
-41 interact_animation, 42 additional_trade_cost, 43 block_transformer, 44 villager_food,
-45 stored_enchantments, 46 dye, 47 dyed_color, 48 map_id, 49 map_decorations,
-50 map_post_processing, 51 charged_projectiles, 52 bundle_contents, 53 potion_contents,
-54 potion_duration_scale, 55 suspicious_stew_effects, 56 writable_book_content,
-57 written_book_content, 58 trim, 59 debug_stick_state, 60 entity_data, 61 bucket_entity_data,
-62 block_entity_data, 63 instrument, 64 provides_trim_material, 65 ominous_bottle_amplifier,
-66 jukebox_playable, 67 provides_banner_patterns, 68 recipes, 69 lodestone_tracker,
-70 firework_explosion, 71 fireworks, 72 profile, 73 note_block_sound, 74 banner_patterns,
-75 base_color, 76 pot_decorations, 77 container, 78 block_state, 79 bees,
-80 sulfur_cube_content, 81 lock, 82 container_loot, 83 break_sound, 84 compostable,
-85 cooking_fuel, 86 brewing_fuel, 87 mob_visibility, 88 villager/variant, 89 wolf/variant,
-90 wolf/sound_variant, 91 wolf/collar, 92 fox/variant, 93 salmon/size, 94 parrot/variant,
-95 tropical_fish/pattern, 96 tropical_fish/base_color, 97 tropical_fish/pattern_color,
-98 mooshroom/variant, 99 rabbit/variant, 100 pig/variant, 101 pig/sound_variant,
-102 cow/variant, 103 cow/sound_variant, 104 chicken/variant, 105 chicken/sound_variant,
-106 zombie_nautilus/variant, 107 frog/variant, 108 horse/variant, 109 painting/variant,
-110 llama/variant, 111 axolotl/variant, 112 cat/variant, 113 cat/sound_variant, 114 cat/collar,
-115 sheep/color, 116 shulker/color, 117 provides_pottery_pattern, 118 sign_text_front,
-119 sign_text_back, 120 waxed, 121 cushion/color.
-(Automatic extraction: 122 declarations = 122 names; to cross-check with the registry report
-of the official server if available.)
+0 custom_data, 1 max_stack_size, 2 max_damage, 3 damage, 4 unbreakable, 5 use_effects, 6
+custom_name, 7 minimum_attack_charge, 8 damage_type, 9 item_name, 10 item_model, 11 lore, 12
+rarity, 13 enchantments, 14 can_place_on, 15 can_break, 16 attribute_modifiers, 17
+custom_model_data, 18 tooltip_display, 19 repair_cost, 20 creative_slot_lock, 21
+enchantment_glint_override, 22 intangible_projectile, 23 food, 24 consumable, 25 use_remainder,
+26 use_cooldown, 27 damage_resistant, 28 tool, 29 weapon, 30 attack_range, 31 enchantable, 32
+equippable, 33 repairable, 34 glider, 35 tooltip_style, 36 death_protection, 37 blocks_attacks,
+38 piercing_weapon, 39 kinetic_weapon, 40 attack_animation, 41 interact_animation, 42
+additional_trade_cost, 43 block_transformer, 44 villager_food, 45 dispense_behavior, 46
+stored_enchantments, 47 dye, 48 dyed_color, 49 map_id, 50 map_decorations, 51
+map_post_processing, 52 charged_projectiles, 53 bundle_contents, 54 potion_contents, 55
+potion_duration_scale, 56 suspicious_stew_effects, 57 writable_book_content, 58
+written_book_content, 59 trim, 60 debug_stick_state, 61 entity_data, 62 bucket_entity_data, 63
+block_entity_data, 64 instrument, 65 provides_trim_material, 66 ominous_bottle_amplifier, 67
+jukebox_playable, 68 provides_banner_patterns, 69 recipes, 70 lodestone_tracker, 71
+firework_explosion, 72 fireworks, 73 profile, 74 note_block_sound, 75 banner_patterns, 76
+base_color, 77 pot_decorations, 78 container, 79 block_state, 80 bees, 81 sulfur_cube_content,
+82 lock, 83 container_loot, 84 break_sound, 85 compostable, 86 cooking_fuel, 87 brewing_fuel, 88
+mob_visibility, 89 villager/variant, 90 wolf/variant, 91 wolf/sound_variant, 92 wolf/collar, 93
+fox/variant, 94 salmon/size, 95 parrot/variant, 96 tropical_fish/pattern, 97
+tropical_fish/base_color, 98 tropical_fish/pattern_color, 99 mooshroom/variant, 100
+rabbit/variant, 101 pig/variant, 102 pig/sound_variant, 103 cow/variant, 104 cow/sound_variant,
+105 chicken/variant, 106 chicken/sound_variant, 107 zombie_nautilus/variant, 108 frog/variant,
+109 horse/variant, 110 painting/variant, 111 llama/variant, 112 axolotl/variant, 113
+cat/variant, 114 cat/sound_variant, 115 cat/collar, 116 sheep/color, 117 shulker/color, 118
+provides_pottery_pattern, 119 sign_text_front, 120 sign_text_back, 121 waxed, 122 cushion/color.
+(Order of the registry report of the official server.)
 
 ### Inventory packets (server → client, "play" state)
 
