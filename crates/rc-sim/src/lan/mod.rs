@@ -1038,7 +1038,7 @@ impl Server {
         let i = l.guests.len() - 1;
         eprintln!("lan: {} joined the game (entity {id})", j.name);
         // Guest enters the game: like the host, then the items and orbs already there. The other
-        // players and the mobs: by their tracking (`lan_broadcast_players`, `update_mob_observers`),
+        // players and the mobs: by their tracking (`lan_show_players`, `update_mob_observers`),
         // once the guest's chunks have reached it.
         self.as_guest(i, |sv| {
             sv.note_arrival();
@@ -1688,9 +1688,10 @@ impl Server {
     /// observers and paired again as the new entity; as an observer, it is told every player it saw
     /// again.
     ///
-    /// Before anything of the world moves, like the game's: the players as their packets have just
-    /// left them and as their own ticks left them the tick before.
-    pub(crate) fn lan_broadcast_players(&mut self) {
+    /// This part, the pairing, comes before anything of the world moves, like the game's: the players as
+    /// their packets have just left them and as their own ticks left them the tick before. The changes
+    /// go once the world has ticked ([`Self::tell_players_changes`]).
+    pub(crate) fn lan_show_players(&mut self) {
         self.lan_tell_changed_effects();
         // The trackers, and the working buffer of the last pass, emptied, taken out while the players
         // are borrowed: a pass where nothing changes allocates nothing.
@@ -1749,16 +1750,53 @@ impl Server {
                 }
             }
         }
-        // Changes since the last tick. An observer paired just above was given the state last told
-        // to the others: it hears of them too.
+        drop(list);
+        if let Some(l) = &mut self.lan {
+            l.pairs_next = std::mem::replace(&mut l.pairs, pairs);
+            l.pairs_next.clear();
+            l.trackers = trackers;
+        }
+        for (who, e) in out {
+            self.send_to(who, e);
+        }
+    }
+
+    /// The changes of the players since the last tick, then the velocities their hurts asked for.
+    pub(crate) fn tell_players_changes(&mut self) {
+        self.lan_tell_players_moves();
+        self.send_requested_velocities();
+    }
+
+    /// Changes of the players since the last tick, to those who see them. An observer paired at the head
+    /// of the tick was given the state last told to the others: it hears of them too.
+    fn lan_tell_players_moves(&mut self) {
+        let Some(mut trackers) = self.lan.as_mut().map(|l| std::mem::take(&mut l.trackers)) else { return };
+        let Some(l) = &self.lan else { return };
+        let pairs = &l.pairs;
+        let mut list: SmallVec<[Shown<'_>; 1 + GUEST_SEATS]> = SmallVec::new();
+        list.push(self.shown_host());
+        list.extend(
+            l.guests
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| g.joined)
+                .filter_map(|(k, g)| Some(Shown::guest(k, g.ctx.as_deref()?))),
+        );
+        let mut out: Vec<(Option<usize>, Event)> = Vec::new();
         // One removed from the world after its death is tracked no more, not even for itself.
         let mut told: SmallVec<[i32; 1 + GUEST_SEATS]> = SmallVec::new();
         for t in list.iter().filter(|t| !t.removed) {
             let id = t.id;
+            // Gone to another world since: its tracking begins there at the end of the players' ticks.
+            let Some(tracker) = trackers.get_mut(&id).filter(|tracker| tracker.world() == t.world) else { continue };
+            // What the tick of the world changed at once.
+            let mut data = t.entity_data.borrow_mut();
+            data.set_shared_flags(entity_data::BY_PACKET, t.shared_flags);
+            data.record(&t.changed_at_once, true);
+            drop(data);
             // Every value written since the last send, in one packet like the game's tracker, then
             // the attributes changed since.
             let values = t.entity_data.borrow_mut().take_unsent();
-            let tracker = trackers.get_mut(&id).expect("made above");
             let Some(moves) = tracker.tick(id, &t.place, !values.is_empty()) else { continue };
             told.push(id);
             // The velocity asked for goes to the player itself elsewhere; its moves never do.
@@ -1784,8 +1822,6 @@ impl Server {
         drop(list);
         self.life.attrs.motion.tracked(told.contains(&self.player_id));
         if let Some(l) = &mut self.lan {
-            l.pairs_next = std::mem::replace(&mut l.pairs, pairs);
-            l.pairs_next.clear();
             l.trackers = trackers;
             for c in l.guests.iter_mut().filter_map(|g| g.ctx.as_deref_mut()) {
                 c.attrs.motion.tracked(told.contains(&c.player_id));
@@ -1794,6 +1830,13 @@ impl Server {
         for (who, e) in out {
             self.send_to(who, e);
         }
+    }
+
+    /// The whole tracking of the players at once, nothing moving in between.
+    #[cfg(test)]
+    pub(crate) fn lan_broadcast_players(&mut self) {
+        self.lan_show_players();
+        self.lan_tell_players_moves();
     }
 
     /// The particles and flags of the effects changed since the last pass, for the one that begins.

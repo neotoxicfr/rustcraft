@@ -888,7 +888,9 @@ impl Worker {
         Ok(Worker {
             states,
             light,
-            dim: Dimension::new(&s.world, &s.dimension, s.height).with_generator(Some(generator_type(&s.spec))),
+            dim: Dimension::new(&s.world, &s.dimension, s.height)
+                .with_generator(Some(generator_type(&s.spec)))
+                .with_seed(s.seed),
             height: s.height,
             data: s.data.clone(),
             dg,
@@ -2375,7 +2377,7 @@ fn read_for_generation(conv: &Conv<'_>, dim: &Dimension, pos: (i32, i32), raw: c
             return read;
         }
     };
-    match crate::chunk::upgrade(&mut root, &dim.name, dim.generator.as_deref()) {
+    match dim.upgrade_chunk(pos, &mut root) {
         Ok(converted) => {
             read.converted = converted;
             read.usable = conv.from_nbt(&root).filter(|(c, _, _)| (c.cx, c.cz) == pos);
@@ -2408,7 +2410,7 @@ fn of_a_newer_version(root: &Nbt) -> bool {
 /// `References` are left out, for the generator to compute them as the game does.
 fn saved_starts_proto(root: &Nbt) -> Option<Nbt> {
     let rank = crate::generation_nbt::status_rank(root.get("status")?.as_str()?)?;
-    if !(1..RANK_TERRAIN).contains(&rank) || root.get("retrogen").is_some() {
+    if !(1..RANK_TERRAIN).contains(&rank) || crate::generation_nbt::is_below_zero(root) {
         return None;
     }
     let mut s = root.get("structures").filter(|s| s.get("starts").is_some()).cloned()?;
@@ -2461,7 +2463,7 @@ mod saved_starts_tests {
             ),
         ];
         if retro {
-            f.push(("retrogen".into(), Nbt::Compound(Vec::new())));
+            f.push(("retrogen".into(), crate::old_world_tests::below_zero_retrogen("minecraft:full")));
         }
         Nbt::Compound(f)
     }

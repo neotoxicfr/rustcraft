@@ -689,8 +689,6 @@ fn a_reward_function_finds_and_changes_the_arrow_that_earned_it() {
     assert_eq!(count(&mut p, "@e[type=arrow,tag=x,tag=hit,tag=last,name=Bob,nbt={damage:7d}]"), 1, "changes lost");
     assert_eq!(count(&mut p, "@e[type=arrow,nbt={inGround:1b,item:{id:\"minecraft:spectral_arrow\"}}]"), 1, "impact lost");
     let id = p.s.proj.list[0].id;
-    p.take_events();
-    ticks(&mut p, 1);
     let named = entity_events(p.take_events()).into_iter().any(|e| {
         matches!(e, EntityEvent::Data { id: i, values } if i == id && values.contains(&(2, Meta::Text(Some(Nbt::String("Bob".into()))))))
     });

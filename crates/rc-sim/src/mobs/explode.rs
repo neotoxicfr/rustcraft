@@ -239,11 +239,11 @@ impl Server {
         let outer_hitting = self.proj.hitting;
         let blast_id = self.proj.blast_id_next.take();
         self.proj.hitting = source.map(|m| m.id).or(blast_id).or(exclude).or(outer_hitting);
+        let silent = std::mem::take(&mut self.proj.blast_silent_next) || source.is_some_and(|m| m.x.silent);
         let by_next = self.proj.blast_by_next.take();
         let exploding = source.map(|m| m.uuid).or(by_next);
         let outer_by = std::mem::replace(&mut self.proj.blast_by, exploding);
         let name = self.proj.blast_name_next.take();
-        let silent = std::mem::take(&mut self.proj.blast_silent_next) || source.is_some_and(|m| m.x.silent);
         let outer_name = std::mem::replace(&mut self.proj.blast_name, name);
         // Direct source in water: the exploding mob, otherwise the value
         // set by the caller (TNT, projectile), consumed here.

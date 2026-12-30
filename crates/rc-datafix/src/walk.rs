@@ -496,6 +496,62 @@ pub(crate) fn set_aside(value: &mut Nbt, name: &str) {
     }
 }
 
+/// The component `old` becomes each of `new` among the hidden components of the tooltip, among the
+/// removed ones (`!name`) and, with `held`, among those that the map does not list or that did not
+/// read; the names of the others are the map's. A name is completed on the way. Of two components
+/// that take the same one, the last the game walks stays, and one that did read wins over both.
+pub(crate) fn rename_component(components: &mut Nbt, layouts: Layouts<'_>, old: &str, new: &[&str], held: bool) {
+    let new_names = |name: &str| -> Vec<String> {
+        let name = namespaced_id(name);
+        if name == old { new.iter().map(|&new| new.to_owned()).collect() } else { vec![name.into_owned()] }
+    };
+    if let Some(names) = field_mut(components, "minecraft:tooltip_display")
+        && let Some(names) = field_mut(names, "hidden_components")
+    {
+        array_to_list(names);
+        if let Nbt::List(names) = names {
+            let texts = |name: &Nbt| match name {
+                Nbt::String(name) => new_names(name).into_iter().map(Nbt::String).collect(),
+                other => vec![other.clone()],
+            };
+            *names = names.iter().flat_map(texts).collect();
+        }
+    }
+    let place = Place::of(Kind::DataComponents, layouts);
+    let nothing = compound([]);
+    let listed = |name: &str| place.field(name, &nothing).is_some();
+    let new_keys = |key: &str| match key.strip_prefix('!') {
+        Some(name) => new_names(name).into_iter().map(|name| format!("!{name}")).collect(),
+        None if held => new_names(key),
+        None => vec![key.to_owned()],
+    };
+    let Nbt::Compound(entries) = components else { return };
+    // The name of an entry the rules do not see, without the mark of one that did not read.
+    let unseen = |key: &str| match key.strip_prefix(HIDDEN) {
+        Some(name) => Some(name.to_owned()),
+        None => (!key.starts_with(MARK) && !listed(key)).then(|| key.to_owned()),
+    };
+    if entries.iter().filter_map(|(key, _)| unseen(key)).all(|key| new_keys(&key) == [key.as_str()]) {
+        return;
+    }
+    let (mut others, seen): (Vec<_>, Vec<_>) =
+        std::mem::take(entries).into_iter().partition(|(key, _)| unseen(key).is_some());
+    for (key, _) in &mut others {
+        *key = unseen(key).unwrap_or_default();
+    }
+    sort_like_the_game(&mut others, 16);
+    *entries = seen;
+    for (key, value) in others {
+        for name in new_keys(&key) {
+            let name = if listed(&name) { hidden(&name) } else { name };
+            match entries.iter_mut().find(|(key, _)| *key == name) {
+                Some((_, other)) => *other = value.clone(),
+                None => entries.push((name, value.clone())),
+            }
+        }
+    }
+}
+
 /// `value` did not read when its holder did, and the map had a place for that: no rule sees it.
 pub(crate) fn left_alone(value: &Nbt) -> bool {
     value.get(LEFT_ALONE).is_some()
@@ -556,7 +612,7 @@ pub(crate) fn join_criterion(objective: &mut Nbt) {
     let packed = if stat_type == SPECIAL_CRITERION {
         id.to_owned()
     } else {
-        format!("{}:{}", pack_with_dot(stat_type), pack_with_dot(id))
+        format!("{}:{}", other_separator(stat_type, ':', '.'), other_separator(id, ':', '.'))
     };
     remove(objective, "CriteriaType");
     remove_unread(objective, "CriteriaType");
@@ -564,29 +620,18 @@ pub(crate) fn join_criterion(objective: &mut Nbt) {
 }
 
 /// A packed criterion `ns.type:ns.id` as two identifiers; `None` for one that is no statistic (no
-/// `:`, or parts that are not identifiers).
+/// `:`).
 fn unpack_criterion(packed: &str) -> Option<(String, String)> {
     let (stat_type, id) = packed.split_once(':')?;
-    Some((dotted_identifier(stat_type)?, dotted_identifier(id)?))
+    Some((other_separator(stat_type, '.', ':'), other_separator(id, '.', ':')))
 }
 
-/// An identifier written with `.` between namespace and path (`minecraft.stone`); no `.`
-/// means the `minecraft` namespace.
-fn dotted_identifier(text: &str) -> Option<String> {
-    let (namespace, path) = match text.split_once('.') {
-        Some(("", path)) => ("minecraft", path),
-        Some((namespace, path)) => (namespace, path),
-        None => ("minecraft", text),
-    };
-    (valid_namespace(namespace) && valid_path(path)).then(|| format!("{namespace}:{path}"))
-}
-
-/// An identifier packed with `.` instead of `:`, or the text as it is when not an identifier.
-fn pack_with_dot(identifier: &str) -> Cow<'_, str> {
-    match parse_identifier(identifier) {
-        Some((namespace, path)) => Cow::Owned(format!("{namespace}.{path}")),
-        None => Cow::Borrowed(identifier),
-    }
+/// An identifier with `new` instead of its first `old` between namespace and path; no `old`, or
+/// nothing before it, means the `minecraft` namespace.
+fn other_separator(id: &str, old: char, new: char) -> String {
+    let (namespace, path) = id.split_once(old).unwrap_or(("", id));
+    let namespace = if namespace.is_empty() { "minecraft" } else { namespace };
+    format!("{namespace}{new}{path}")
 }
 
 /// A number array as the list the game reads it as, and writes back; any other value stays.
@@ -626,13 +671,14 @@ pub(crate) fn sort_like_the_game(entries: &mut [(String, Nbt)], mut places: usiz
     });
 }
 
-/// `id` with the `minecraft:` namespace added when it has none, as the game reads a typed
-/// identifier; text that is not a valid identifier is kept as it is.
+/// `id` with the `minecraft` namespace added when it has none, as the game reads a typed
+/// identifier, valid or not. `DUMMY`, the block entity a removed one leaves, stays as it is.
 pub(crate) fn namespaced_id(id: &str) -> Cow<'_, str> {
-    match parse_identifier(id) {
-        Some((namespace, path)) if id.len() == namespace.len() + 1 + path.len() => Cow::Borrowed(id),
-        Some((namespace, path)) => Cow::Owned(format!("{namespace}:{path}")),
-        None => Cow::Borrowed(id),
+    match id.find(':') {
+        Some(1..) => Cow::Borrowed(id),
+        Some(_) => Cow::Owned(format!("minecraft{id}")),
+        None if id == "DUMMY" => Cow::Borrowed(id),
+        None => Cow::Owned(format!("minecraft:{id}")),
     }
 }
 
@@ -648,22 +694,4 @@ pub(crate) fn namespace_in_place(value: &mut Nbt) {
     if let Nbt::String(id) = value {
         complete(id);
     }
-}
-
-/// Namespace and path of an identifier (`minecraft` when there is no `:` or nothing before it).
-fn parse_identifier(id: &str) -> Option<(&str, &str)> {
-    let (namespace, path) = match id.split_once(':') {
-        Some(("", path)) => ("minecraft", path),
-        Some((namespace, path)) => (namespace, path),
-        None => ("minecraft", id),
-    };
-    (valid_namespace(namespace) && valid_path(path)).then_some((namespace, path))
-}
-
-fn valid_path(path: &str) -> bool {
-    path.bytes().all(|c| matches!(c, b'_' | b'-' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'.'))
-}
-
-fn valid_namespace(namespace: &str) -> bool {
-    namespace != ".." && namespace.bytes().all(|c| matches!(c, b'_' | b'-' | b'a'..=b'z' | b'0'..=b'9' | b'.'))
 }

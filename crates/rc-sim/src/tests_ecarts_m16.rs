@@ -765,7 +765,7 @@ fn primed_tnt_sends_its_fuse_and_its_place_every_tick() {
             _ => {}
         }
     }
-    let burnt: Vec<(u8, Meta)> = (53..58).rev().map(|fuse| (8, Meta::Int(fuse))).collect();
+    let burnt: Vec<(u8, Meta)> = (52..57).rev().map(|fuse| (8, Meta::Int(fuse))).collect();
     assert_eq!(fuses, burnt);
     assert_eq!(places, [([5.3, -60.0, 0.3], 0); 5]);
 }

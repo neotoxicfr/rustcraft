@@ -120,7 +120,6 @@
     },
     "dimensions/minecraft/overworld/region/r.0.0.mca": {
         "0 0": {
-            Status: "minecraft:empty",
             zPos: 0,
             block_entities: [
                 {
@@ -236,7 +235,7 @@
             sections: [
                 {
                     Y: 0b,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {
                         data: [L; 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 37191016277606400, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 37191016277640225, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 74382032555280450, 152143964926969922, 148764072633050248, 149045540087271556, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 163413969860703364, 148764065110560900, 148764065110560914, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 148764065110560900, 135300],
                         palette: [
@@ -295,117 +294,117 @@
                 },
                 {
                     Y: -4,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: -3,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: -2,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: -1,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 1,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 2,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 3,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 4,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 5,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 6,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 7,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 8,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 9,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 10,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 11,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 12,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 13,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 14,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 15,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 16,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 17,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 18,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 19,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 }
             ],
@@ -617,6 +616,22 @@
                     UUID: [I; 9, 0, 0, 8]
                 }
             ],
+            retrogen: {
+                target_status: "minecraft:spawn",
+                missing_bedrock: [L;],
+                has_below_zero_retrogen: 1b,
+                statuses_to_rerun: [
+                    "minecraft:structure_starts",
+                    "minecraft:structure_references",
+                    "minecraft:noise_biomes",
+                    "minecraft:biomes",
+                    "minecraft:terrain",
+                    "minecraft:features",
+                    "minecraft:initialize_light",
+                    "minecraft:light",
+                    "minecraft:spawn"
+                ]
+            },
             block_ticks: [],
             PostProcessing: [
                 [],
@@ -644,14 +659,13 @@
                 [],
                 []
             ],
-            DataVersion: 5023,
+            DataVersion: 5141,
             CarvingMasks: {},
-            below_zero_retrogen: {target_status: "minecraft:spawn", missing_bedrock: [L;]},
             LiquidsToBeTicked: [[], [], [], [], [], [], [], []],
-            fluid_ticks: []
+            fluid_ticks: [],
+            status: "minecraft:empty"
         },
         "1 0": {
-            Status: "minecraft:empty",
             zPos: 0,
             block_entities: [],
             LastUpdate: 100000L,
@@ -663,7 +677,7 @@
             sections: [
                 {
                     Y: 0b,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {
                         data: [L; 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 1229782938247303441, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 2459565876494606882, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323, 3689348814741910323],
                         palette: [
@@ -681,122 +695,134 @@
                 },
                 {
                     Y: -4,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: -3,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: -2,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: -1,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 1,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 2,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 3,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 4,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 5,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 6,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 7,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 8,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 9,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 10,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 11,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 12,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 13,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 14,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 15,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 16,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 17,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 18,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 19,
-                    biomes: {palette: ["minecraft:plains"]},
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 }
             ],
             ToBeTicked: [[], [], [], [], [], [], [], []],
             entities: [],
+            retrogen: {
+                target_status: "minecraft:terrain",
+                missing_bedrock: [L;],
+                has_below_zero_retrogen: 1b,
+                statuses_to_rerun: [
+                    "minecraft:structure_starts",
+                    "minecraft:structure_references",
+                    "minecraft:noise_biomes",
+                    "minecraft:biomes",
+                    "minecraft:terrain"
+                ]
+            },
             block_ticks: [],
             PostProcessing: [
                 [],
@@ -824,11 +850,11 @@
                 [],
                 []
             ],
-            DataVersion: 5023,
+            DataVersion: 5141,
             CarvingMasks: {},
-            below_zero_retrogen: {target_status: "minecraft:terrain", missing_bedrock: [L;]},
             LiquidsToBeTicked: [[], [], [], [], [], [], [], []],
-            fluid_ticks: []
+            fluid_ticks: [],
+            status: "minecraft:empty"
         }
     },
     "dimensions/minecraft/the_end/data/minecraft/ender_dragon_fight.dat": {
@@ -870,7 +896,6 @@
     },
     "dimensions/minecraft/the_nether/region/r.0.0.mca": {
         "0 0": {
-            Status: "minecraft:full",
             zPos: 0,
             block_entities: [],
             LastUpdate: 100000L,
@@ -881,91 +906,93 @@
             sections: [
                 {
                     Y: 0b,
-                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:netherrack"}]}
                 },
                 {
                     Y: 1,
-                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 2,
-                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 3,
-                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 4,
-                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 5,
-                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 6,
-                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 7,
-                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 8,
-                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 9,
-                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 10,
-                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 11,
-                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 12,
-                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 13,
-                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 14,
-                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 },
                 {
                     Y: 15,
-                    biomes: {palette: ["minecraft:nether_wastes"]},
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:air"}]}
                 }
             ],
             entities: [],
+            retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
             block_ticks: [],
             PostProcessing: [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []],
-            DataVersion: 5023,
+            DataVersion: 5141,
             CarvingMasks: {},
-            fluid_ticks: []
+            fluid_ticks: [],
+            status: "minecraft:noise_biomes"
         }
     },
     level.dat: {
@@ -987,11 +1014,11 @@
             version: 19133,
             LastPlayed: 0L,
             spawn: {pos: [I; 8, 4, 8], pitch: 0.0f, dimension: "minecraft:overworld", yaw: 0.0f},
-            Version: {Snapshot: 0b, Series: "main", Id: 5023, Name: "26.3"},
+            Version: {Snapshot: 0b, Series: "main", Id: 5141, Name: "26.4.1"},
             LevelName: "Old 1.13",
             initialized: 1b,
             allowCommands: 1b,
-            DataVersion: 5023,
+            DataVersion: 5141,
             DataPacks: {Enabled: ["vanilla"], Disabled: []},
             SizeOnDisk: 0L
         }

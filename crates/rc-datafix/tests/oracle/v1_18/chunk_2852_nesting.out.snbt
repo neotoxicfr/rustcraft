@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:full",
     zPos: 0,
     block_entities: [
         {CustomName: {text: "x"}, id: "minecraft:banner"},
@@ -109,6 +108,7 @@
             id: "minecraft:item"
         }
     ],
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
     block_ticks: [
         {p: 0, x: 0, i: "minecraft:short_grass", y: 1, z: 2, t: 3},
         {p: 0, x: 1, i: "minecraft:short_grass", y: 1, z: 2, t: 3}
@@ -123,9 +123,14 @@
     sections: [
         {
             Y: 0b,
-            biomes: {palette: ["minecraft:plains", "minecraft:desert"]},
+            noise_biomes: {palette: ["minecraft:plains", "minecraft:desert"]},
             block_states: {palette: [{id: "minecraft:short_grass"}, {id: "minecraft:stone"}]}
         },
-        {biomes: {palette: [5]}, Y: 1b, block_states: {palette: [{id: "minecraft:short_grass"}]}}
-    ]
+        {
+            Y: 1b,
+            noise_biomes: {palette: [5]},
+            block_states: {palette: [{id: "minecraft:short_grass"}]}
+        }
+    ],
+    status: "minecraft:noise_biomes"
 }

@@ -118,6 +118,8 @@ pub struct Dimension {
     /// Region files kept open for reading between loads (`RUSTCRAFT_OPT_REGION_HANDLE_CACHE`),
     /// shared by the clones; closed with the last clone or by [`Dimension::close_region_files`].
     pub(crate) region_files: std::sync::Arc<SharedRegions>,
+    /// The step its old chunks go through again ([`Dimension::upgrade_chunk`]), shared by the clones.
+    pub(crate) biome_rerun: std::sync::Arc<crate::biome_rerun::BiomeRerun>,
     /// Chunks that could not be read, or found in the wrong place, shared by the clones until the
     /// server tells the player.
     pub(crate) failed_reads: std::sync::Arc<FailedChunks>,
@@ -185,6 +187,7 @@ impl Dimension {
             kind: std::sync::OnceLock::new(),
             sea_level: std::sync::OnceLock::new(),
             region_files: Default::default(),
+            biome_rerun: Default::default(),
             failed_reads: Default::default(),
         }
     }
@@ -192,6 +195,11 @@ impl Dimension {
     /// The same dimension, its chunks made by a generator of type `generator`.
     pub(crate) fn with_generator(self, generator: Option<&str>) -> Dimension {
         Dimension { generator: generator.map(str::to_owned), ..self }
+    }
+
+    /// The same dimension, in the world of seed `seed`.
+    pub(crate) fn with_seed(self, seed: i64) -> Dimension {
+        Dimension { biome_rerun: std::sync::Arc::new(crate::biome_rerun::BiomeRerun::new(seed)), ..self }
     }
 
     /// Region file of a chunk in the folder `sub` (`region`, `entities`, `poi`).
@@ -473,9 +481,9 @@ impl Dimension {
         data: &VersionData,
         states: &States,
     ) -> Vec<((i32, i32), Load)> {
-        let read = |root: Option<rc_proto::nbt::Nbt>| {
+        let read = |at: (i32, i32), root: Option<rc_proto::nbt::Nbt>| {
             let Some(mut root) = root else { return Load::Absent };
-            if let Err(why) = chunk::upgrade(&mut root, &self.name, self.generator.as_deref()) {
+            if let Err(why) = self.upgrade_chunk(at, &mut root) {
                 return Load::Skipped(why);
             }
             crate::nbtio::set(&mut root, "status", rc_proto::nbt::Nbt::String("minecraft:full".into()));
@@ -483,7 +491,7 @@ impl Dimension {
         };
         self.read_raw("region", chunks)
             .into_iter()
-            .map(|(p, root)| (p, root.map_or_else(Load::Unreadable, read)))
+            .map(|(p, root)| (p, root.map_or_else(Load::Unreadable, |root| read(p, root))))
             .collect()
     }
 
@@ -633,7 +641,7 @@ fn chunk_of(
         Ok(r) => r,
         Err(e) => return Load::Skipped(Skip::Corrupt(e.to_string())),
     };
-    let converted = match chunk::upgrade(&mut root, &dim.name, dim.generator.as_deref()) {
+    let converted = match dim.upgrade_chunk((x, z), &mut root) {
         Ok(converted) => converted,
         Err(s) => return Load::Skipped(s),
     };

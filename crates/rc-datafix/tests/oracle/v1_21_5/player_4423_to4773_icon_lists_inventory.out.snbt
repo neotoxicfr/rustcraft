@@ -1,9 +1,15 @@
 {
-    RootVehicle: {Entity: {id: "mod:thing"}},
-    recipeBook: {isGuiOpen: 1b},
-    color: 1,
-    EnderItems: ["minecraft:chain"],
+    EnderItems: 5,
     equipment: {head: {count: 1, id: "minecraft:iron_chain"}},
-    style: "minecraft:default",
-    Inventory: [{count: 1, Slot: 0b, id: "minecraft:chain"}]
+    recipeBook: {isGuiOpen: 1b},
+    locator_bar_icon: {
+        EnderItems: ["minecraft:chain"],
+        equipment: {feet: {count: 1, id: "minecraft:chain"}},
+        style: "minecraft:default",
+        RootVehicle: {Entity: {id: "mod:thing"}},
+        color: 1,
+        Inventory: [{count: 1, Slot: 0b, id: "minecraft:chain"}]
+    },
+    DataVersion: 4423,
+    Health: 20.0f
 }

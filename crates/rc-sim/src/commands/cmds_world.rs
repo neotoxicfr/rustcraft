@@ -222,9 +222,6 @@ impl Server {
         let Some(b) = self.block_input(&p.arg(seg, "block").unwrap_or_default()) else {
             return Err(Fail(tr!("commands.setblock.failed")));
         };
-        if self.debug_world {
-            return Err(Fail(tr!("commands.setblock.failed")));
-        }
         let mode = seg.path.get(3).map(String::as_str).unwrap_or("replace");
         let strict = mode == "strict";
         if mode == "keep" && !self.view().is_air(self.get(pos)) {
@@ -259,9 +256,6 @@ impl Server {
         let Some(b) = self.block_input(&p.arg(seg, "block").unwrap_or_default()) else {
             return Err(Fail(tr!("commands.fill.failed")));
         };
-        if self.debug_world {
-            return Err(Fail(tr!("commands.fill.failed")));
-        }
         let mode = FillMode::of(&seg.path);
         let mut filter = self.block_filter(p.arg(seg, "filter"));
         let strict = mode == FillMode::Strict;
@@ -359,9 +353,6 @@ impl Server {
         });
         if !all_loaded {
             return Err(Fail(tr!("argument.pos.unloaded")));
-        }
-        if self.debug_world {
-            return Err(Fail(tr!("commands.clone.failed")));
         }
         let mut filter = self.block_filter(p.arg(seg, "filter"));
         let source = self.in_world(&src_dim, |me| me.clone_scan(min, max, dest, mask, filter.as_mut()));

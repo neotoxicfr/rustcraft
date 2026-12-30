@@ -47,7 +47,6 @@
                         }
                     }
                 ],
-                "minecraft:can_place_on": [{blocks: "minecraft:iron_chain"}, {blocks: 5}],
                 "minecraft:container": [
                     {
                         item: {
@@ -58,10 +57,16 @@
                         slot: 0
                     }
                 ],
+                "minecraft:can_place_on": [{blocks: "minecraft:iron_chain"}, {blocks: 5}],
                 "minecraft:can_break": [
                     {blocks: "minecraft:iron_chain"},
                     {blocks: ["minecraft:iron_chain", "#minecraft:logs"]}
                 ],
+                "minecraft:consumable": {
+                    consume_seconds: 1.6f,
+                    on_consume_effects: [],
+                    sound: "minecraft:entity.generic.eat"
+                },
                 "minecraft:charged_projectiles": [
                     {
                         count: 8,
@@ -69,7 +74,6 @@
                         id: "minecraft:iron_chain"
                     }
                 ],
-                "minecraft:consumable": {consume_seconds: 1.6f, on_consume_effects: []},
                 "minecraft:entity_data": {
                     Type: "birch",
                     attributes: [{id: "minecraft:luck"}],
@@ -119,7 +123,11 @@
                     components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"18\""}}},
                     id: "minecraft:iron_chain"
                 },
-                "minecraft:equippable": {allowed_entities: "minecraft:boat"},
+                "minecraft:equippable": {
+                    shearing_sound: "minecraft:item.shears.snip",
+                    allowed_entities: "minecraft:boat",
+                    equip_sound: "minecraft:item.armor.equip_generic"
+                },
                 "minecraft:sulfur_cube_content": {
                     count: 19,
                     components: {"minecraft:lock": {components: {"minecraft:custom_name": "\"19\""}}},

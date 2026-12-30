@@ -1,13 +1,13 @@
 {
     data: {
         Objectives: [
-            {CriteriaName: "minecraft.mined:%%FILTER_ME%%", Name: "a"},
-            {CriteriaName: "minecraft.mined:mymod:deep:ore", Name: "b"},
-            {CriteriaName: "minecraft.killed:Giant", Name: "c"},
+            {CriteriaName: "minecraft.mined:minecraft.%%FILTER_ME%%", Name: "a"},
+            {CriteriaName: "minecraft.mined:mymod.deep:ore", Name: "b"},
+            {CriteriaName: "minecraft.killed:minecraft.Giant", Name: "c"},
             {CriteriaName: "minecraft.mined:minecraft.stone", Name: "d"},
             {CriteriaName: "minecraft.mined:minecraft.stone", Name: "e"},
             {CriteriaName: "minecraft.mined:minecraft.", Name: "f"},
-            {CriteriaName: "minecraft.used:minecraft:Bad", Name: "g"},
+            {CriteriaName: "minecraft.used:minecraft.Bad", Name: "g"},
             {CriteriaName: "killedByTeam.red", Name: "h"},
             {CriteriaName: "dummy", Name: "i"},
             {CriteriaName: "dummy", Name: "j"},

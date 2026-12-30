@@ -18,12 +18,13 @@ use crate::region::{self, RegionFile, Unreadable};
 /// The old structure index into the chunks.
 pub(super) const STRUCTURE_INDEX: &[Operation] = &[Operation::Run(store_in_chunks)];
 
-/// The files read, all in the `data` folder of the world, and the region folder of their dimension.
-/// Village starts are not read, as in the game: they are lost.
+/// The files read, and the region folder of their dimension: most versions kept them all in the `data`
+/// folder of the world, some those of a dimension in its own. Village starts are not read, as in the
+/// game: they are lost.
 const INDEXES: [(&[&str], &str); 3] = [
-    (&["Monument", "Stronghold", "Mineshaft", "Temple", "Mansion"], "region"),
-    (&["Fortress"], "DIM-1/region"),
-    (&["EndCity"], "DIM1/region"),
+    (&["data/Monument", "data/Stronghold", "data/Mineshaft", "data/Temple", "data/Mansion"], "region"),
+    (&["data/Fortress", "DIM-1/data/Fortress"], "DIM-1/region"),
+    (&["data/EndCity", "DIM1/data/EndCity"], "DIM1/region"),
 ];
 
 /// How far from its start a structure is referred to, in chunks.
@@ -59,7 +60,7 @@ fn store_in_chunks(upgrade: &mut Upgrade<'_>) -> Result<(), UpgradeError> {
     for (names, folder) in INDEXES {
         let mut regions = Regions::new();
         for name in names {
-            let index = upgrade.read_saved_data(&format!("data/{name}.dat"), SavedData::StructureFeatureIndices)?;
+            let index = upgrade.read_saved_data(&format!("{name}.dat"), SavedData::StructureFeatureIndices)?;
             if let Some(index) = index {
                 read_index(index, &mut regions);
             }
@@ -104,7 +105,11 @@ fn read_index(index: Nbt, regions: &mut Regions) {
         let around = |c: i32| c.wrapping_sub(REACH)..=c.wrapping_add(REACH);
         for x in around(cx) {
             for z in around(cz) {
-                found(regions, (x, z)).references.entry(id.clone()).or_default().push(packed((cx, cz)));
+                // Once each: two files, or two places of one, may hold the same start.
+                let references = found(regions, (x, z)).references.entry(id.clone()).or_default();
+                if !references.contains(&packed((cx, cz))) {
+                    references.push(packed((cx, cz)));
+                }
             }
         }
         found(regions, (cx, cz)).starts.insert(id, start);
@@ -352,8 +357,10 @@ mod tests {
     fn each_dimension_has_its_files() {
         let world = world("dimensions");
         // Not in the game's list, or not where it looks: never opened.
-        std::fs::create_dir_all(world.join("DIM-1/data")).unwrap();
-        for file in ["data/Village.dat", "data/Mineshaft_index.dat", "DIM-1/data/Fortress.dat"] {
+        for folder in ["DIM-1/data", "DIM1/data"] {
+            std::fs::create_dir_all(world.join(folder)).unwrap();
+        }
+        for file in ["data/Village.dat", "data/Mineshaft_index.dat", "DIM-1/data/EndCity.dat"] {
             std::fs::write(world.join(file), "not read").unwrap();
         }
         let shaft = |at| start("Mineshaft", at, "MSRoom");
@@ -383,6 +390,26 @@ mod tests {
         // stronghold's square, 3 rows further, leaves 3 rows of its 17 columns out of theirs.
         let overworld = 289 + 289 + 5 * 17 + 3 * 17;
         assert_eq!(counts(&progress), (overworld + 2 * 289, overworld + 2 * 289));
+    }
+
+    /// The structures of the Nether and of the End are also read in the folder of their dimension, after
+    /// the one of the world: the start of the last one stays, and a chunk is referred to once.
+    #[test]
+    fn dimensions_have_a_folder_of_their_own() {
+        let world = world("own folders");
+        for (folder, name, piece) in [("DIM-1", "Fortress", "NeStart"), ("DIM1", "EndCity", "ECP")] {
+            std::fs::create_dir_all(world.join(folder).join("data")).unwrap();
+            write_index(&world, name, &[start(name, (0, 0), "from the world")]);
+            write_index(&world, &format!("../{folder}/data/{name}"), &[start(name, (0, 0), piece), start(name, (2, 0), piece)]);
+            write_chunk(&world, &format!("{folder}/region"), (0, 0), &plain(OLD));
+        }
+        let progress = Progress::default();
+        let mut tree = run(&world, &progress).unwrap();
+        for (folder, name, piece) in [("DIM-1/region", "Fortress", "NeStart"), ("DIM1/region", "EndCity", "ECP")] {
+            let expected = filled(&[(name, start(name, (0, 0), piece))], &[(name, &[0, 2])]);
+            assert_eq!(chunk(&mut tree, folder, (0, 0)), Some(expected));
+        }
+        assert_eq!(counts(&progress), (2 * 19 * 17, 2 * 19 * 17));
     }
 
     /// A chunk that has been through a newer version keeps that version, and what the files do not

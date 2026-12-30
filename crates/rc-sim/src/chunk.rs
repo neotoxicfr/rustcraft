@@ -383,7 +383,7 @@ pub(crate) fn count_non_empty_with(blocks: &Container, states: &States, by_histo
 
 /// Memory container → disk `{ palette, data? }` (§ 4.3): palette recompacted in order
 /// of first appearance, width according to the disk rules.
-fn encode_container(c: &Container, entries: usize, blocks: bool, entry: impl Fn(u32) -> Nbt) -> Nbt {
+pub(crate) fn encode_container(c: &Container, entries: usize, blocks: bool, entry: impl Fn(u32) -> Nbt) -> Nbt {
     if disk_remap() {
         encode_container_remap(c, entries, blocks, entry)
     } else {
@@ -948,7 +948,7 @@ pub fn upgrade(root: &mut Nbt, dimension: &str, generator: Option<&str>) -> Resu
 
 /// First version whose chunks say themselves that their terrain is an older one (`blending_data`):
 /// the conversion marks every chunk made before.
-const OLD_TERRAIN_MARKED: i32 = 4997;
+const OLD_TERRAIN_MARKED: i32 = 5122;
 
 /// Can the chunk with these bytes (NBT) hold the terrain of an older version, or a part still to be
 /// made under it? Decided without parsing it.
@@ -1026,7 +1026,7 @@ fn settle_sections(root: &mut Nbt) -> Result<(), Skip> {
         let Nbt::Compound(fields) = s else { continue };
         let mut wrong_size = false;
         fields.retain(|(key, v)| match key.as_str() {
-            "block_states" | "biomes" => matches!(v, Nbt::Compound(_)),
+            "block_states" | "biomes" | "noise_biomes" => matches!(v, Nbt::Compound(_)),
             "BlockLight" | "SkyLight" => {
                 wrong_size |= matches!(v, Nbt::ByteArray(b) if b.len() != LIGHT_BYTES);
                 matches!(v, Nbt::ByteArray(_))
@@ -1103,6 +1103,7 @@ fn section_read_would_succeed(s: &mut Nbt, h: Height) -> bool {
     }
     container_read_would_succeed(crate::nbtio::get_mut(s, "block_states"), SECTION_BLOCKS, true)
         && container_read_would_succeed(crate::nbtio::get_mut(s, "biomes"), SECTION_BIOMES, false)
+        && container_read_would_succeed(crate::nbtio::get_mut(s, "noise_biomes"), 64, false)
 }
 
 /// Whether the full read accepts this container: its shape, and every packed index inside the

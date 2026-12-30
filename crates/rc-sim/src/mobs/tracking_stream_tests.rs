@@ -323,8 +323,11 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// two rules put in the 26.3 code, its trace is this one line by line, the numbers written as names, the
 /// ice of the course naming its own sounds, the new fields of the packets left out and the push of the
 /// player by a blast in a packet of its own (measured); "a20b68f4…a939", 350,059 before.
+/// And what a tick changes of the items, projectiles and player goes out at the end of that tick, no
+/// longer before the next one; with that order alone put back d5e1f3b7…9511, 330,279 comes back
+/// (measured).
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("d5e1f3b7cb5d068db62360f30cd33b0f563b3d0bcb6feab24f2daa905fdf9511", 330_279);
+    ("38348f578c9ced04fc150032125e8d1cce97f66fdc1e0442b5da7479c3bd5421", 330_303);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).

@@ -1,0 +1,11 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 5023,
+    Entities: [
+        {
+            Item: {components: {"minecraft:consumable": {}}, count: 1, id: "minecraft:apple"},
+            id: "minecraft:ice_ball"
+        },
+        {id: "minecraft:pig"}
+    ]
+}

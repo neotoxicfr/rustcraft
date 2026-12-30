@@ -132,25 +132,21 @@ fn marked_liquid_arrives(s: &mut Server, liquid: &str, y: i32) {
     s.load_now(&around_the_crafted_chunk());
 }
 
-/// The debug world takes its marks away and changes nothing, like the game, whose debug world
-/// refuses every block.
+/// The debug world takes up its marks like any other (26.3 took them away and changed nothing).
 #[test]
-fn the_debug_world_drops_its_marks() {
+fn the_debug_world_takes_up_its_marks() {
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-m08-debug-{}", std::process::id())));
     let data = std::sync::Arc::new(rc_testdata::version_data().expect("game data"));
     let mut w = crate::newworld::NewWorld::new("m08-debug");
     w.preset = crate::newworld::Preset::Debug;
     crate::newworld::create_world(&dir, &data, &w).expect("creation");
     let mut p = crate::other_dimension_send_tests::open_world(&dir);
-    // The liquid is laid as in an ordinary world: this one refuses it.
-    p.s.debug_world = false;
     marked_liquid_arrives(&mut p.s, "minecraft:water", 100);
-    p.s.debug_world = true;
     assert_eq!(marks_left(&p), 1, "setup");
     p.s.wake_chunks();
     assert_eq!(marks_left(&p), 0, "done once");
     assert_eq!(block(&p, here(3, 100, 3)), "minecraft:water", "setup");
-    assert_eq!(block(&p, here(3, 99, 3)), "minecraft:air", "the water flowed");
+    assert_ne!(block(&p, here(3, 99, 3)), "minecraft:air", "the water did not flow");
     finish(p, dir);
 }
 

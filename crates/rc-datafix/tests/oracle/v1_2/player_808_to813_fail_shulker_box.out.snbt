@@ -1,1 +1,10 @@
-#failure
+{
+    Inventory: [
+        {
+            id: "minecraft:purple_shulker_box",
+            Count: 1b,
+            tag: {BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        }
+    ],
+    DataVersion: 808
+}

@@ -142,6 +142,11 @@ fn first_difference(a: &[String], b: &[String]) -> Option<usize> {
 /// stored before come back (measured): archers 0x17ff_edf5_fdae_01a7, dimension changes
 /// 0x5bf6_879e_7457_2110 and 0x9b7b_5ed8_f829_ff49 (bare walk), fishing 0x27d9_c6e7_4ab6_46f4.
 ///
+/// Then what a tick changes of the entities and players goes out at the end of that tick, no longer
+/// before the next one (26.4.1). With that order alone put back, the values stored before come back
+/// (measured): archers 0xf544_55f2_91eb_1c75, dimension changes 0xc131_a8fa_3b8a_f734 and
+/// 0x133b_463b_9a1a_6600 (bare walk), fishing 0x2c40_2e63_f737_429c.
+///
 /// Every path of `paths` gives the trace of the first; the first's fingerprint is `stored`
 /// (Windows only: the libc's sine and cosine differ elsewhere, as for the other fingerprints).
 /// Every sabotage of `faults` must change the trace.
@@ -333,7 +338,7 @@ fn archers_trace_is_the_same_on_every_path() {
     // registries anew and changes fields of some packets: with every number written as its name and
     // those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
     // (measured).
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0xf544_55f2_91eb_1c75);
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0xbd24_d21b_20e8_da0d);
 }
 
 // ---------- Dimension change during a projectile's tick ----------
@@ -365,7 +370,7 @@ fn away_mid_tick(p: &mut Probe, trace: &mut Vec<String>) {
 /// it (the case of a move from a world ticked without the player, under a portal ticket).
 fn away_mid_walk(p: &mut Probe, trace: &mut Vec<String>) {
     away_during(p, trace, |p| {
-        p.s.tick_entities_with(true);
+        p.s.tick_entities_with(true, |_| {});
         p.s.tick += 1;
     });
 }
@@ -460,7 +465,7 @@ fn dimension_change_during_a_tick_keeps_the_parked_slot_whole() {
     // registries anew and changes fields of some packets: with every number written as its name and
     // those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
     // (measured).
-    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0xc131_a8fa_3b8a_f734);
+    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0xa7db_f486_f425_b9a7);
 }
 
 /// The write-back after a list change, reached when the move happens during an entity walk that
@@ -474,7 +479,7 @@ fn dimension_change_during_a_bare_walk_writes_the_parked_slot_back() {
     // registries anew and changes fields of some packets: with every number written as its name and
     // those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
     // (measured).
-    assert_paths_agree("proj-away-walk", AWAY_PACK, away_mid_walk, &paths, &faults, 0x133b_463b_9a1a_6600);
+    assert_paths_agree("proj-away-walk", AWAY_PACK, away_mid_walk, &paths, &faults, 0x1e4b_47c5_36bb_de28);
 }
 
 // ---------- Targets and owner in a crowd ----------
@@ -777,7 +782,7 @@ fn fishing_is_the_same_on_every_path() {
     // registries anew and changes fields of some packets: with every number written as its name and
     // those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
     // (measured).
-    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x2c40_2e63_f737_429c);
+    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x04a0_feca_1067_bffe);
 }
 
 // ---------- Mace smash of a mob ----------

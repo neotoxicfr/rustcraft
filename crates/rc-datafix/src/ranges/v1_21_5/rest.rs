@@ -1,15 +1,14 @@
 //! The other rules 4420 to 4769. Those of the client's options (4651, 4661) are not written: nothing
 //! imports the official client's options.
 
-use crate::map::{self, Node, Schema};
 use crate::ranges::v1_18::chunks::drop_light;
 use crate::ranges::*;
 
 pub(crate) const RULES: &[Rule] = &[
     rule(4420, 0, Kind::Entity, rename_cloud_particle).layouts(&[Kind::Entity]),
     rule(4424, 0, Kind::LevelSummary, |level, _| remove_feature_flags(level, &["minecraft:locator_bar"])),
-    rule(4424, 0, Kind::Player, |player, _| icon_replaces_its_holder(player, Kind::Player)).nth(1),
-    rule(4424, 0, Kind::Entity, |entity, _| icon_replaces_its_holder(entity, Kind::EntityTree)).nth(2),
+    rule(4424, 0, Kind::Player, locator_bar_icon_style).nth(1),
+    rule(4424, 0, Kind::Entity, locator_bar_icon_style).nth(2),
     rule(4535, 0, Kind::Entity, weather_state_to_text),
     rule(4537, 0, Kind::Chunk, drop_light),
     rule(4541, 0, Kind::BlockName, |name, _| rename_id(name, CHAIN)),
@@ -38,41 +37,10 @@ fn rename_cloud_particle(cloud: &mut Nbt, _: &Step<'_>) {
     rename(cloud, "Particle", "custom_particle");
 }
 
-/// 4424: the locator bar icon of a player or an entity gets the default style, and then, the game's
-/// oddity, takes the place of its holder: only the fields the map lists for the holder (of `kind`)
-/// and that did read are left beside those of the icon. An icon that is no compound is all that is
-/// left; an entity can then no longer be written, and the file stays as it was. The fields of the
-/// icon were never read: those the map lists for the holder stay as they are.
-fn icon_replaces_its_holder(holder: &mut Nbt, kind: Kind) {
-    let Some(mut icon) = remove(holder, "locator_bar_icon") else { return };
-    set(&mut icon, "style", text("minecraft:default"));
-    let id = text_or(holder, "id", "").to_owned();
-    if let Nbt::Compound(fields) = &icon {
-        let names = fields.iter().map(|(name, _)| name);
-        let listed: Vec<String> = names.filter(|name| lists(Node::Of(kind), &id, name)).cloned().collect();
-        for name in &listed {
-            set_aside(&mut icon, name);
-        }
-    }
-    let Nbt::Compound(fields) = std::mem::replace(holder, icon) else { return };
-    for (name, value) in fields {
-        if lists(Node::Of(kind), &id, &name) {
-            set(holder, &name, value);
-        }
-    }
-}
-
-/// At 4424, the map lists the field `name` at `node`, in data whose identifier is `id`.
-fn lists(node: Node, id: &str, name: &str) -> bool {
-    let schema = Schema::of_version(4424);
-    match node {
-        Node::Of(kind) => lists(map::shape(kind, schema), id, name),
-        Node::Fields(fields) => fields.iter().any(|(field, _)| *field == name),
-        Node::All(parts) => parts.iter().any(|part| lists(*part, id, name)),
-        Node::Choice { key, namespaced, cases, plain } => {
-            key == name || map::choice(id, namespaced, cases, plain, schema).is_some_and(|case| lists(case, id, name))
-        }
-        _ => false,
+/// 4424: the locator bar icon of a player or an entity gets the default style.
+fn locator_bar_icon_style(holder: &mut Nbt, _: &Step<'_>) {
+    if let Some(icon) = field_mut(holder, "locator_bar_icon") {
+        set(icon, "style", text("minecraft:default"));
     }
 }
 
@@ -105,7 +73,8 @@ fn villager_data_is_final(villager: &mut Nbt, _: &Step<'_>) {
 const CHAIN: Renames = &[("minecraft:chain", "minecraft:iron_chain")];
 
 /// 4649: the `spear` animation of a consumable item is now `trident`.
-fn rename_trident_use_animation(components: &mut Nbt, _: &Step<'_>) {
+fn rename_trident_use_animation(components: &mut Nbt, step: &Step<'_>) {
+    step.rename_component(components, "minecraft:consumable", &["minecraft:consumable"], false);
     if let Some(animation) = field_mut(components, "minecraft:consumable").and_then(|c| field_mut(c, "animation"))
         && animation.as_str() == Some("spear")
     {

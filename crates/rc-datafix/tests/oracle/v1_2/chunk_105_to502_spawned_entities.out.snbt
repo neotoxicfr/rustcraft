@@ -16,7 +16,7 @@
                         Entity: {
                             id: "Zombie",
                             VillagerProfession: 2.9f,
-                            ZombieType: 2,
+                            ZombieType: 3,
                             HandItems: [{id: "minecraft:cooked_fish"}]
                         }
                     }

@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:full",
     zPos: 0,
     block_entities: [
         {
@@ -227,8 +226,8 @@
             item: {count: 1, id: "minecraft:turtle_scute"},
             sherds: {
                 back: {id: "minecraft:turtle_scute"},
-                front: {id: "minecraft:brick"},
                 right: {id: "minecraft:brick"},
+                front: {id: "minecraft:brick"},
                 left: {id: "minecraft:brick"}
             },
             x: 13,
@@ -259,7 +258,7 @@
     sections: [
         {
             Y: -4b,
-            biomes: {data: [L; 1], palette: ["minecraft:plains", "minecraft:desert"]},
+            noise_biomes: {data: [L; 1], palette: ["minecraft:plains", "minecraft:desert"]},
             block_states: {
                 data: [L; 1],
                 palette: [
@@ -270,7 +269,9 @@
         }
     ],
     entities: [{Item: {count: 1, id: "minecraft:turtle_scute"}, id: "minecraft:item_frame"}],
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
     block_ticks: [{p: 0, x: 0, i: "minecraft:short_grass", y: 64, z: 0, t: 1}],
     DataVersion: 3459,
-    fluid_ticks: [{p: 0, t: 1, x: 0, i: "water", y: 64, z: 0}]
+    fluid_ticks: [{p: 0, x: 0, i: "minecraft:water", y: 64, z: 0, t: 1}],
+    status: "minecraft:noise_biomes"
 }

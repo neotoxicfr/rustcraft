@@ -1029,7 +1029,8 @@ impl Server {
                 m.delayed = None;
             } else {
                 let state = self.state_at(pos).unwrap_or(0);
-                if self.destroy_stage(&mut m, state, pos, self.mine_ticks - start) >= 1.0 {
+                let spent = self.mine_ticks - start;
+                if self.destroy_stage(&mut m, state, pos, spent) >= 1.0 {
                     m.delayed = None;
                     self.mining = Some(m);
                     self.player_destroy_block(pos);
@@ -1046,6 +1047,7 @@ impl Server {
                 let event = if spent % 4 == 0 { 2020 } else { 2019 };
                 let state = self.state_at(m.pos).unwrap_or(0);
                 let at = m.pos;
+                // Past the end, the client is about to say the block is broken: no more pieces.
                 if (0.0..=1.0).contains(&self.destroy_stage(&mut m, state, at, spent)) {
                     self.level_event(event, m.pos, i32::from(m.face));
                 }
@@ -1119,7 +1121,7 @@ impl Server {
         // A hive lets its bees out of where it still stands: its removal draws nothing.
         let hive = crate::mobs::wild::hive::is_hive_entity(self, pos);
         if survival && hive {
-            self.on_block_broken(pos, state, !self.debug_world, true);
+            self.on_block_broken(pos, state, true, true);
         }
         // Removal: contents thrown, linked halves, remaining fluid and notifications
         // (`blocks::placement`); then only wear, loot and experience, the block entity lent to them.

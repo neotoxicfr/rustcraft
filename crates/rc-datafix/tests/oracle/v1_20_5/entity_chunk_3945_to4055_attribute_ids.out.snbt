@@ -18,7 +18,7 @@
                 {id: "minecraft:generic.luck"},
                 {id: "minecraft:"},
                 {id: "minecraft:armor"},
-                {id: "generic.maxHealth"},
+                {id: "minecraft:maxHealth"},
                 {id: "minecraft:maxHealth"},
                 {id: "Generic.armor"},
                 {id: 5},

@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:empty",
     block_entities: [
         {
             Items: [
@@ -14,11 +13,11 @@
                                 {
                                     hover_event: {
                                         components: {
+                                            "minecraft:enchantments": {sharpness: 1b},
                                             "minecraft:tooltip_display": {
-                                                hide_tooltip: 0b,
-                                                hidden_components: ["minecraft:enchantments"]
-                                            },
-                                            "minecraft:enchantments": {sharpness: 1b}
+                                                hidden_components: ["minecraft:enchantments"],
+                                                hide_tooltip: 0b
+                                            }
                                         },
                                         action: "show_item",
                                         id: "minecraft:iron_chain"
@@ -30,8 +29,8 @@
                                         hover_event: {
                                             components: {
                                                 "minecraft:tooltip_display": {
-                                                    hide_tooltip: 0b,
-                                                    hidden_components: ["minecraft:enchantments"]
+                                                    hidden_components: ["minecraft:enchantments"],
+                                                    hide_tooltip: 0b
                                                 },
                                                 "minecraft:enchantments": {sharpness: 1b}
                                             },
@@ -46,8 +45,8 @@
                                         hover_event: {
                                             components: {
                                                 "minecraft:tooltip_display": {
-                                                    hide_tooltip: 0b,
-                                                    hidden_components: ["minecraft:enchantments"]
+                                                    hidden_components: ["minecraft:enchantments"],
+                                                    hide_tooltip: 0b
                                                 },
                                                 "minecraft:enchantments": {sharpness: 1b}
                                             },
@@ -71,5 +70,6 @@
             id: "minecraft:chest"
         }
     ],
-    DataVersion: 4289
+    DataVersion: 4289,
+    status: "minecraft:empty"
 }

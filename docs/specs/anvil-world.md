@@ -192,7 +192,7 @@ At `sector · 4096`: `u32 length` (= bytes of the compressed stream **+ 1**), `u
 | `structures` | compound | `starts` (structure starts, by id; read back: `generation-terrain.md` § 11.6) and `References` (by id, long array = packed chunks, `x` low bits / `z` high bits, containing the start) |
 | `entities` | list | **only** in non-`full` chunks (entities waiting for generation) and in the chunks of a world of 1.16.5 or older (§ 4.8) |
 | `UpgradeData` | compound | optional, blocks the conversion of an old world marked for a shape update (below) |
-| `blending_data`, `retrogen` | compounds | optional, old worlds or generation blending |
+| `blending_data`, `retrogen` | compounds | optional, old worlds or generation blending (`retrogen`: below) |
 
 `UpgradeData`: `Indices` (compound, one int array per section, by its number from the bottom: cells
 `y << 8 | z << 4 | x`), `Sides` (byte, one bit per side or corner to walk whole, from the north then
@@ -200,6 +200,15 @@ clockwise), `neighbor_block_ticks` and `neighbor_fluid_ticks` (ticks held for th
 § 4.7). Run once, when the chunk and its 8 neighbours are there, between `PostProcessing` and the
 saved ticks (`rc-sim/src/upgrade_data.rs`): fences, panes and walls join, chests pair up. Until then it
 is saved with the chunk, empty lists left out, and not at all once no list and no side is left.
+
+`retrogen`: a chunk whose generation starts again from an earlier step. The conversion puts it on every
+chunk of 26.3 or older past `noise_biomes`: biomes were saved by cells of 4 blocks, they are now saved
+by block. Such a chunk comes with the status `noise_biomes`, its old cells in `noise_biomes` and no
+`biomes`; `target_status` is the step it had reached. When it is read, only its biomes by block are
+made again, from its cells and those of the 8 chunks around (their cells, or their blocks if they are
+already of this version; its own edge goes on where there is none); its blocks, entities and ticks stay
+as they are, it is back at the step it had reached, and it is written back so at the next save
+(`rc-sim/src/biome_rerun.rs`). A chunk whose cells cannot be read is damaged.
 
 26.4.1 statuses (generation order, read from the registry): `empty`, `structure_starts`,
 `structure_references`, `noise_biomes`, `biomes`, `terrain` (groups noise, surface and caves of the old

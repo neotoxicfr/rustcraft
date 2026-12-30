@@ -805,7 +805,9 @@ impl Server {
 
     fn new_world(&self, name: &str) -> World {
         let height = self.wgs.height(&self.data, &self.life.pack, name);
-        let dim = Dimension::new(&self.world, name, height).with_generator(self.wgs.generator_type(name));
+        let dim = Dimension::new(&self.world, name, height)
+            .with_generator(self.wgs.generator_type(name))
+            .with_seed(self.wgs.seed());
         let forced = crate::commands::cmds_world::read_forced(&dim.dir);
         let portal_tickets = crate::commands::cmds_world::read_portal_tickets(&dim.dir);
         World {
@@ -1251,7 +1253,7 @@ impl Server {
             self.broadcast_changed_blocks();
         }
         self.bs.handling_tick = false;
-        self.tick_entities_with(with_player && !self.player_left_the_ticking_world());
+        self.tick_entities_with(with_player && !self.player_left_the_ticking_world(), |_| {});
         if runs {
             self.tick_block_entities();
         }

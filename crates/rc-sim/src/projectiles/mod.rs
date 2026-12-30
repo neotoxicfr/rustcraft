@@ -1002,9 +1002,11 @@ impl Server {
         }
     }
 
-    /// End of tick.
+    /// End of tick; one born during it is shown first.
     pub(crate) fn proj_send_changes(&self, p: &mut Proj) {
-        self.proj_update_observers(p);
+        if p.track.tick == 0 {
+            self.proj_update_observers(p);
+        }
         if !p.track.observers.any() {
             p.discard_changes();
             p.track.tick += 1;
@@ -1124,7 +1126,10 @@ impl Server {
         // Frozen (`tick freeze`): projectiles, clouds and floats wait.
         let runs = self.cmd.ticking.runs();
         let mask = if runs { bit(Fam::Proj) | bit(Fam::Cloud) | bit(Fam::Hook) } else { 0 };
-        self.walk_alone(mask, move |s| s.proj_pre(runs), move |s| s.proj_post(true));
+        self.walk_alone(mask, move |s| s.proj_pre(runs), |s| {
+            s.proj_post(true);
+            s.proj_track();
+        });
     }
 
     /// Before the entity walk: network tracking, like the official server (the client receives
@@ -1132,12 +1137,22 @@ impl Server {
     /// of the players' flying pearls. The player's own projectile state (cooldowns, stuck arrows,
     /// gliding, item in use) ticks after the walk (`proj_post`).
     pub(crate) fn proj_pre(&mut self, runs: bool) {
-        self.proj_track();
+        self.proj_show();
         if runs {
             self.load_pearl_chunks(); // G3-F13: a pearl beyond the loaded chunks keeps flying
         }
     }
 
+    /// Before the walk: who sees each projectile.
+    pub(crate) fn proj_show(&mut self) {
+        let mut list = std::mem::take(&mut self.proj.list);
+        for p in &mut list {
+            self.proj_update_observers(p);
+        }
+        self.proj.list = list;
+    }
+
+    /// Network tracking once the world has ticked, like the official server.
     pub(crate) fn proj_track(&mut self) {
         let mut list = std::mem::take(&mut self.proj.list);
         for p in list.iter_mut().filter(|p| !p.removed) {

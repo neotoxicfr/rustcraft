@@ -38,7 +38,6 @@
                                         Count: 1b,
                                         tag: {
                                             BlockEntityTag: {
-                                                Record: 2256,
                                                 id: "minecraft:jukebox",
                                                 RecordItem: {id: "minecraft:music_disc_13", Count: 1b}
                                             }

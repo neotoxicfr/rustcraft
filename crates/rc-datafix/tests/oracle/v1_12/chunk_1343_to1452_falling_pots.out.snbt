@@ -24,7 +24,6 @@
                 x: 5,
                 y: 0,
                 z: 0,
-                Record: 2256,
                 id: "minecraft:jukebox",
                 RecordItem: {id: "minecraft:music_disc_13", Count: 1b}
             },
@@ -33,7 +32,6 @@
                 x: 7,
                 y: 0,
                 z: 0,
-                Record: 5,
                 id: "minecraft:jukebox",
                 RecordItem: {id: "minecraft:oak_planks", Count: 1b}
             },
@@ -49,7 +47,6 @@
                 x: 9,
                 y: 0,
                 z: 0,
-                Record: 2257,
                 id: "minecraft:jukebox",
                 RecordItem: {id: "minecraft:music_disc_cat", Count: 1b}
             },
@@ -58,7 +55,6 @@
                 x: 11,
                 y: 0,
                 z: 0,
-                Record: 35.9d,
                 id: "minecraft:jukebox",
                 RecordItem: {id: "minecraft:white_wool", Count: 1b}
             },

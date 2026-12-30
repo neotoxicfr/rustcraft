@@ -29,7 +29,8 @@ fn custom_model_data_lists(components: &mut Nbt, _: &Step<'_>) {
 }
 
 /// 4176: a `lock` that locks nothing is removed.
-fn remove_broken_lock(components: &mut Nbt, _: &Step<'_>) {
+fn remove_broken_lock(components: &mut Nbt, step: &Step<'_>) {
+    step.rename_component(components, "minecraft:lock", &["minecraft:lock"], false);
     if components.get("minecraft:lock").is_some_and(is_broken_lock) {
         remove(components, "minecraft:lock");
     }

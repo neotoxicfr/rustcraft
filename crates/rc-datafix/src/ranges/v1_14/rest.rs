@@ -365,7 +365,7 @@ mod tests {
                 (2500, 2501),
                 r#"{id: "minecraft:furnace", RecipesUsedSize: 3, RecipeLocation0: "x", RecipeAmount0: 3,
                     RecipeLocation1: "UPPER", RecipeAmount1: 1, RecipeLocation2: "minecraft:x", RecipeAmount2: 1}"#,
-                r#"{id: "minecraft:furnace", RecipesUsed: {"minecraft:x": 1, UPPER: 1}}"#,
+                r#"{id: "minecraft:furnace", RecipesUsed: {"minecraft:x": 1, "minecraft:UPPER": 1}}"#,
             ),
             (
                 (2510, 2512),

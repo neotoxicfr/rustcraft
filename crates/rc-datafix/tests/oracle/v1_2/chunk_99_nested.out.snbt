@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:terrain",
     zPos: 0,
     block_entities: [
         {
@@ -97,13 +96,13 @@
                     "minecraft:can_place_on": [{blocks: "minecraft:dirt"}],
                     "minecraft:custom_name": {text: "x"},
                     "minecraft:lore": [{text: "a"}],
-                    "minecraft:can_break": [{blocks: "minecraft:stone"}, {blocks: "minecraft:air"}],
                     "minecraft:custom_data": {
                         ChargedProjectiles: [{count: 1, id: "minecraft:cooked_cod"}],
                         Items: [{count: 1, id: "minecraft:cooked_cod"}],
                         pages: ["a"],
                         filtered_pages: {0: "a"}
-                    }
+                    },
+                    "minecraft:can_break": [{blocks: "minecraft:stone"}, {blocks: "minecraft:air"}]
                 },
                 id: "minecraft:stone"
             },
@@ -247,7 +246,7 @@
         },
         {
             Particle: "mobSpell",
-            custom_particle: {type: "mobSpell"},
+            custom_particle: {type: "minecraft:mobSpell"},
             potion_duration_scale: 0.25f,
             id: "minecraft:area_effect_cloud"
         },
@@ -276,10 +275,12 @@
             id: "minecraft:hopper_minecart"
         }
     ],
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:terrain"},
     hasLegacyStructureData: 1b,
     block_ticks: [{p: 0, x: 1, i: "minecraft:air", y: 0, z: 0, t: 0}],
     DataVersion: 99,
     xPos: 0,
     CarvingMasks: {},
-    fluid_ticks: []
+    fluid_ticks: [],
+    status: "minecraft:noise_biomes"
 }

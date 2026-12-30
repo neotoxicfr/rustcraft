@@ -1,0 +1,117 @@
+{
+    Inventory: [
+        {
+            id: "minecraft:white_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:orange_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:magenta_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:light_blue_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:yellow_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:lime_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:pink_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:gray_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:silver_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:cyan_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:purple_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:blue_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:brown_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:green_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:red_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:black_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:white_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:orange_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:silver_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:white_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:white_shulker_box",
+            Count: 1b,
+            tag: {a: 1, BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {
+            id: "minecraft:shulker_box",
+            Count: 1b,
+            tag: {BlockEntityTag: {Items: [], id: "minecraft:shulker_box"}}
+        },
+        {id: "minecraft:shulker_box", Count: 1b},
+        {id: "minecraft:stone", Count: 1b, tag: {BlockEntityTag: {Color: 3}}}
+    ],
+    DataVersion: 808
+}

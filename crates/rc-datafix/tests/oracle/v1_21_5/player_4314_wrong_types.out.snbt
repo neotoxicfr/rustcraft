@@ -12,8 +12,8 @@
         {components: "x", id: "minecraft:iron_chain"},
         {
             components: {
-                "minecraft:bundle_contents": {id: "chain"},
                 "minecraft:entity_data": {Passengers: [{id: "minecraft:villager"}], id: "minecraft:unknown"},
+                "minecraft:bundle_contents": {id: "chain"},
                 "minecraft:container": [{item: {id: "chain"}}, 3],
                 "minecraft:consumable": "spear"
             },
@@ -23,11 +23,11 @@
             components: {
                 "minecraft:block_entity_data": {components: {"minecraft:consumable": {animation: "spear"}}},
                 "minecraft:can_break": {predicates: [{blocks: "minecraft:chain"}]},
-                "minecraft:consumable": {animation: 5}
+                "minecraft:consumable": {animation: 5, sound: "minecraft:entity.generic.eat"}
             },
             id: "minecraft:iron_chain"
         },
-        {count: 1, id: "Bad Name"},
+        {count: 1, id: "minecraft:Bad Name"},
         {}
     ],
     equipment: {mainhand: 5, offhand: {id: "minecraft:iron_chain"}},

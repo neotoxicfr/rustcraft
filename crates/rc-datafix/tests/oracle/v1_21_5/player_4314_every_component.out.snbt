@@ -21,7 +21,7 @@
                 "minecraft:block_entity_data": {
                     components: {
                         "minecraft:custom_name": {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
-                        "minecraft:consumable": {animation: "trident"}
+                        "minecraft:consumable": {animation: "trident", sound: "minecraft:entity.generic.eat"}
                     },
                     id: "minecraft:furnace",
                     RecipesUsed: {"minecraft:quartz_slab_from_quartz_block_stonecutting": 1}
@@ -87,8 +87,8 @@
             components: {
                 "minecraft:pot_decorations": {
                     back: {id: "minecraft:iron_chain"},
-                    front: {id: "minecraft:brick"},
                     right: {id: "minecraft:brick"},
+                    front: {id: "minecraft:brick"},
                     left: {id: "minecraft:brick"}
                 }
             },
@@ -141,7 +141,12 @@
             count: 1,
             components: {
                 "minecraft:use_remainder": {count: 1, id: "minecraft:iron_chain"},
-                "minecraft:equippable": {allowed_entities: ["minecraft:pig", "minecraft:cow"], slot: "body"},
+                "minecraft:equippable": {
+                    shearing_sound: "minecraft:item.shears.snip",
+                    slot: "body",
+                    allowed_entities: ["minecraft:pig", "minecraft:cow"],
+                    equip_sound: "minecraft:item.armor.equip_generic"
+                },
                 "minecraft:sulfur_cube_content": {count: 1, id: "minecraft:iron_chain"}
             },
             id: "minecraft:stone"
@@ -149,8 +154,12 @@
         {
             count: 1,
             components: {
-                container: [{item: {id: "minecraft:chain"}}],
-                "minecraft:equippable": {allowed_entities: "minecraft:pig"},
+                "minecraft:container": [{item: {id: "minecraft:chain"}}],
+                "minecraft:equippable": {
+                    shearing_sound: "minecraft:item.shears.snip",
+                    allowed_entities: "minecraft:pig",
+                    equip_sound: "minecraft:item.armor.equip_generic"
+                },
                 "minecraft:food": {using_converts_to: {id: "minecraft:chain"}}
             },
             id: "minecraft:stone"

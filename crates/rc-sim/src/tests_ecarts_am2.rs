@@ -134,7 +134,8 @@ fn read_saved_files(dir: &Path, data: &Arc<VersionData>, version: Option<(i32, b
 
 /// All the saved data files are converted as they are read: those of an older version give what the
 /// same ones of today do, and one whose conversion fails is as good as absent. A world the game
-/// brought to 26.2 keeps files of 26.1 (4786), which nothing changed since: read too. The old code
+/// brought to 26.2 keeps files of 26.1 (4786), which nothing changed since, one it brought to 26.4 those
+/// of 26.3 (5023): read too. The old code
 /// read them all as current data, whatever their version.
 #[test]
 fn every_saved_data_file_is_converted() {
@@ -144,7 +145,7 @@ fn every_saved_data_file_is_converted() {
     for (none, some) in absent.iter().zip(&current) {
         assert_ne!(none, some, "the file changes nothing");
     }
-    for version in [OLD, 4786] {
+    for version in [OLD, 4786, 5023] {
         assert_eq!(read_saved_files(&dir, &data, Some((version, false))), current, "version {version}");
     }
     assert_eq!(read_saved_files(&dir, &data, Some((OLD, true))), absent, "conversion failed");
@@ -166,33 +167,30 @@ fn an_objective_follows_its_renamed_item() {
     assert_eq!(criteria, ["minecraft.used:minecraft.ocean_monument_map"]);
 }
 
-/// A file older than the conversion covers, with something in it that a rule changes, is not read, and
-/// no save writes over it; the others are saved. The old code read it as it was (an objective that
-/// counts a block renamed since) and wrote that over the file.
+/// A world with a file the conversion does not cover, with something in it that a rule changes, does
+/// not open: without it the world would go on with the values of a new one. The file stays as it was,
+/// and opens the world once the game has brought it to this version. The old code read it as it was (an
+/// objective that counts a block renamed since) and wrote that over the file.
 #[test]
 fn a_file_too_old_to_convert_is_kept() {
     let (dir, data) = flat_world("kept");
     let scoreboard = minecraft_data(&dir).join("scoreboard.dat");
+    let border = minecraft_data(&crate::world::dimension_dir(&dir, crate::dims::NETHER)).join("world_border.dat");
     let board = |version: i32| {
         let objective = r#"{Name: "paths", CriteriaName: "minecraft.mined:minecraft.grass_path", DisplayName: "paths", RenderType: "integer"}"#;
         dat(&with_version(snbt(&format!("{{data: {{Objectives: [{objective}]}}}}")), version))
     };
-    let old = board(TOO_OLD);
-    write(&scoreboard, &old);
-    let rules = minecraft_data(&dir).join("game_rules.dat");
+    let old_border = dat(&with_version(snbt("{data: {size: 5000.0d}}"), TOO_OLD));
+    for (path, old) in [(&scoreboard, board(TOO_OLD)), (&border, old_border)] {
+        write(path, &old);
+        assert_told(&host_turned_away(&dir, &data), "data version 7", "refused");
+        assert_eq!(std::fs::read(path).expect("file"), old, "written over");
+        std::fs::remove_file(path).expect("removed");
+    }
     let run = |p: &mut Probe, command: &str| {
         let src = p.s.server_source();
         assert!(p.s.perform(src, command).0, "{command}");
     };
-    let mut p = Probe::open(&dir, data.clone());
-    assert!(p.s.cmd.scores.objectives.is_empty(), "read under today's names");
-    run(&mut p, "scoreboard objectives add other dummy");
-    run(&mut p, "gamerule minecraft:random_tick_speed 9");
-    p.s.save(true);
-    drop(p);
-    assert_eq!(std::fs::read(&scoreboard).expect("scoreboard"), old, "written over");
-    let saved = nbtio::read_dat(&rules).expect("game rules");
-    assert_eq!(saved.get("data").and_then(|d| nbtio::int(d, "minecraft:random_tick_speed")), Some(9));
     // Brought to this version (by the game): read and saved like any other.
     write(&scoreboard, &board(DATA_VERSION));
     let mut p = Probe::open(&dir, data);
@@ -380,6 +378,26 @@ fn a_new_map_takes_no_old_map_number() {
     assert_eq!(p.s.map_get(4).map(|m| m.cx), Some(512), "the new map was not saved");
     assert_eq!(p.s.map_create(0.0, 0.0, 0, true, false), 5);
     drop(p);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The counter as each version left it: at the root before 1.13, under `data` since. Taken for one of
+/// the other form, it started again at 0 and the new map took the place of an old one.
+#[test]
+fn the_map_counter_is_read_in_both_its_forms() {
+    let (dir, data) = flat_world("map-counter-forms");
+    let maps = minecraft_data(&dir).join("maps");
+    let old_map = dat(&with_version(snbt("{data: {xCenter: 0, zCenter: 0, dimension: \"minecraft:overworld\"}}"), 5023));
+    let nested = "{data: {map: 41}}";
+    for (counter, version) in [("{map: 41s}", TOO_OLD), (nested, TOO_OLD), (nested, 5023), (nested, DATA_VERSION)] {
+        write(&maps.join("0.dat"), &old_map);
+        write(&maps.join("last_id.dat"), &dat(&with_version(snbt(counter), version)));
+        let mut p = Probe::open(&dir, data.clone());
+        assert_eq!(p.s.map_create(500.0, 500.0, 0, true, false), 42, "{counter} of {version}");
+        p.s.save(true);
+        drop(p);
+        assert_eq!(std::fs::read(maps.join("0.dat")).expect("old map"), old_map, "{counter} of {version}: map lost");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

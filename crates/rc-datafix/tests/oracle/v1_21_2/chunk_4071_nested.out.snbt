@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:full",
     zPos: 0,
     block_entities: [
         {
@@ -210,8 +209,8 @@
             },
             sherds: {
                 back: {id: "minecraft:brick"},
-                front: {id: "minecraft:brick"},
                 right: {id: "minecraft:brick"},
+                front: {id: "minecraft:brick"},
                 left: {id: "minecraft:brick"}
             },
             id: "minecraft:decorated_pot"
@@ -271,14 +270,15 @@
     ],
     yPos: -4,
     entities: [{id: "minecraft:salmon", type: "medium"}],
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
     block_ticks: [{p: 0, x: 0, i: "minecraft:creaking_heart", y: 0, z: 0, t: 1}],
     structures: {starts: {}, References: {}},
     DataVersion: 4071,
     xPos: 0,
     sections: [
         {
-            biomes: {palette: ["minecraft:plains"]},
             Y: 0b,
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {
                 data: [L; 1],
                 palette: [
@@ -287,5 +287,6 @@
                 ]
             }
         }
-    ]
+    ],
+    status: "minecraft:noise_biomes"
 }

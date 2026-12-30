@@ -222,9 +222,11 @@ impl Server {
         }
     }
 
-    /// End of tick.
+    /// End of tick; one born during it is shown first.
     pub(crate) fn cart_send_changes(&self, c: &mut Cart) {
-        self.cart_update_observers(c);
+        if c.track.tick == 0 {
+            self.cart_update_observers(c);
+        }
         if !c.track.observers.any() {
             c.discard_changes();
             if c.track.tick % INTERVAL == 0 {
