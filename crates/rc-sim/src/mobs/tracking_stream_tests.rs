@@ -531,7 +531,8 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // of the tick, in the tracker.
         // 26.4.1: +32, the freezing and the conversion by it in the variants (+16), the water its movements
         // went through, the yaw held for a tick.
-        ("Mob", size_of::<Mob>(), 6736),
+        // Then -16: the chest of a copper golem keeps no list of its halves.
+        ("Mob", size_of::<Mob>(), 6720),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         // +8 each: the boxed equipment modifiers of the attributes kept without being simulated, the
@@ -545,8 +546,9 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         ("cubes::CubeState", size_of::<super::cubes::CubeState>(), 248),
         ("surface::Surf", size_of::<super::surface::Surf>(), 176),
         ("mounts::Mount", size_of::<super::mounts::Mount>(), 272),
-        // L18-P2-10: -32, the anger reference (UUID and relink flag) moved to the mob.
-        ("golems::Golem", size_of::<super::golems::Golem>(), 592),
+        // L18-P2-10: -32, the anger reference (UUID and relink flag) moved to the mob. -16: the chest it goes to
+        // keeps no list of its halves.
+        ("golems::Golem", size_of::<super::golems::Golem>(), 576),
         ("illagers::Ill", size_of::<super::illagers::Ill>(), 176),
         ("aquatic::Aqua", size_of::<super::aquatic::Aqua>(), 36),
         ("sealife::Aqua", size_of::<super::sealife::Aqua>(), 176),
