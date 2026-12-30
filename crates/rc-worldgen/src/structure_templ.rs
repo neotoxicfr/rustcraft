@@ -116,8 +116,8 @@ pub enum TKind {
     },
     /// Nether fossil: placed whole as soon as a chunk touches it, desiccated ghast.
     NetherFossil,
-    /// End city piece (chests, sentinel shulkers, elytra frame).
-    EndCity,
+    /// End city piece (chests, sentinel shulkers, elytra frame); `depth`: label drawn for its branch.
+    EndCity { depth: i32 },
     /// Mansion piece (oriented chests, evokers, vindicators, allays).
     Mansion,
 }
@@ -619,7 +619,7 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, tp: &TemplPiece, rng: &mut DecoRng
             p[1] = ruin_height(cx.r, p, corner);
             *tp.pos.lock().expect("position") = p;
         }
-        TKind::Igloo { .. } | TKind::EndCity | TKind::Mansion => {}
+        TKind::Igloo { .. } | TKind::EndCity { .. } | TKind::Mansion => {}
         TKind::NetherFossil => {
             // The game widens the cut-out to the whole fossil (placed whole, neighbours included).
             zone.encapsulate(&t.bbox(*tp.pos.lock().expect("position"), &tp.settings()));
@@ -641,7 +641,7 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, tp: &TemplPiece, rng: &mut DecoRng
         seed: None,
         shared: false,
         known_shape: false,
-        entities: if matches!(tp.kind, TKind::EndCity | TKind::Mansion) { None } else { Some(None) },
+        entities: if matches!(tp.kind, TKind::EndCity { .. } | TKind::Mansion) { None } else { Some(None) },
     };
     let placed = place_template(cx.r, b, &sg.templates.transforms, sg.seed, &t, pos, reference, &s, rng, 2);
     if let TKind::NetherFossil = &tp.kind {
@@ -790,7 +790,7 @@ fn data_marker(r: &mut Region, tp: &TemplPiece, m: &str, w: [i32; 3], rng: &mut 
                 r.set_p(w, b.default_state(b.k.air), 2);
             }
         }
-        TKind::EndCity => {
+        TKind::EndCity { .. } => {
             if m.starts_with("Chest") {
                 let below = [w[0], w[1] - 1, w[2]];
                 if zone.contains(below) {
