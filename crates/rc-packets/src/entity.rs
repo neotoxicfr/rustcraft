@@ -43,22 +43,29 @@ pub fn read_lp_vec3(r: &mut Reader<'_>) -> Result<[f64; 3]> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PositionPath {
     pub linear: bool,
+    /// Sent at once because the entity was thrown about: the steps still being followed are dropped.
+    pub now: bool,
     pub steps: Vec<([f64; 3], i32)>,
 }
 
 impl PositionPath {
+    /// Straight to `pos`.
+    pub fn straight(pos: [f64; 3]) -> PositionPath {
+        PositionPath { linear: true, now: false, steps: vec![(pos, 0)] }
+    }
+
     pub fn end(&self) -> [f64; 3] {
         self.steps.last().map_or([0.0; 3], |s| s.0)
     }
 }
 
 /// Delta relative to a base: linear or stepwise (units of 1/4096 block). `Step`: the steps of a
-/// server, one, without a list; read back as `Steps`.
+/// server, one, without a list; read back as `Steps`. The boolean is [`PositionPath::now`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Delta {
     Linear([i16; 3]),
-    Steps(Vec<(i32, [i16; 3])>),
-    Step(i32, [i16; 3]),
+    Steps(Vec<(i32, [i16; 3])>, bool),
+    Step(i32, [i16; 3], bool),
 }
 
 /// Coordinate in delta units (1/4096 block), rounded like the game: to nearest, halves
@@ -77,9 +84,11 @@ pub fn apply_delta(base: [f64; 3], d: [i16; 3]) -> [f64; 3] {
 impl Delta {
     pub fn path(&self, base: [f64; 3]) -> PositionPath {
         match self {
-            Delta::Linear(d) => PositionPath { linear: true, steps: vec![(apply_delta(base, *d), 0)] },
-            Delta::Step(ticks, d) => PositionPath { linear: false, steps: vec![(apply_delta(base, *d), *ticks)] },
-            Delta::Steps(list) => {
+            Delta::Linear(d) => PositionPath::straight(apply_delta(base, *d)),
+            Delta::Step(ticks, d, now) => {
+                PositionPath { linear: false, now: *now, steps: vec![(apply_delta(base, *d), *ticks)] }
+            }
+            Delta::Steps(list, now) => {
                 let mut at = base;
                 let steps = list
                     .iter()
@@ -88,7 +97,7 @@ impl Delta {
                         (at, *t)
                     })
                     .collect();
-                PositionPath { linear: false, steps }
+                PositionPath { linear: false, now: *now, steps }
             }
         }
     }
@@ -100,19 +109,20 @@ fn read_delta(r: &mut Reader<'_>, props: i32) -> Result<Delta> {
     if n == 0 {
         return Ok(Delta::Linear(d(r)?));
     }
+    let now = bool::decode(r)?;
     if n > r.remaining() / 7 {
         return Err(bad("movement steps", n as i64));
     }
-    (0..n).map(|_| Ok((read_varint(r)?, d(r)?))).collect::<Result<_>>().map(Delta::Steps)
+    (0..n).map(|_| Ok((read_varint(r)?, d(r)?))).collect::<Result<_>>().map(|steps| Delta::Steps(steps, now))
 }
 
 fn read_path(r: &mut Reader<'_>) -> Result<PositionPath> {
     if read_varint(r)? == 1 {
         let n = rc_proto::read_count(r, 25)?;
         let steps = (0..n).map(|_| Ok((vec3d(r)?, read_varint(r)?))).collect::<Result<_>>()?;
-        Ok(PositionPath { linear: false, steps })
+        Ok(PositionPath { linear: false, now: bool::decode(r)?, steps })
     } else {
-        Ok(PositionPath { linear: true, steps: vec![(vec3d(r)?, 0)] })
+        Ok(PositionPath::straight(vec3d(r)?))
     }
 }
 
@@ -206,6 +216,7 @@ pub struct PositionSync {
     pub path: PositionPath,
     pub yaw: f32,
     pub pitch: f32,
+    pub head_yaw: f32,
     pub on_ground: bool,
 }
 
@@ -215,6 +226,7 @@ pub fn read_position_sync(r: &mut Reader<'_>) -> Result<PositionSync> {
         path: read_path(r)?,
         yaw: f32::decode(r)?,
         pitch: f32::decode(r)?,
+        head_yaw: f32::decode(r)?,
         on_ground: bool::decode(r)?,
     })
 }
@@ -359,7 +371,7 @@ impl MetaCodec {
                 "dust_color_transition" => ParticleOpts::DustTransition,
                 "entity_effect" | "tinted_leaves" | "flash" => ParticleOpts::Color,
                 "effect" | "instant_effect" => ParticleOpts::ColorPower,
-                "dragon_breath" | "sculk_charge" => ParticleOpts::Float,
+                "dragon_breath" | "sculk_charge" | "current_down" | "bubble_column_up" => ParticleOpts::Float,
                 "shriek" => ParticleOpts::VarInt,
                 "item" => ParticleOpts::Item,
                 "vibration" => ParticleOpts::Vibration,
@@ -423,7 +435,8 @@ impl MetaCodec {
                 color = u32::decode(r)?;
                 scale = f32::decode(r)?;
             }
-            // Power (`dragon_breath`) or roll (`sculk_charge`), read like the scale.
+            // Power (`dragon_breath`), roll (`sculk_charge`), radius (`current_down`) or chance to pop
+            // (`bubble_column_up`), read like the scale.
             Some(ParticleOpts::Float) => scale = f32::decode(r)?,
             Some(ParticleOpts::Geyser) => state = i32::decode(r)?,
             Some(ParticleOpts::GeyserBase) => {

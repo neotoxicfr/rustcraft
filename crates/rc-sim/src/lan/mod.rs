@@ -715,7 +715,7 @@ impl Server {
             tags,
             stop: std::sync::atomic::AtomicBool::new(false),
             icon: conn::world_icon(&self.world),
-            keys: std::sync::OnceLock::new(),
+            authenticated: true,
             host: (self.name.clone(), self.uuid),
             status: std::sync::Mutex::new(None),
             features: self.features.clone(),

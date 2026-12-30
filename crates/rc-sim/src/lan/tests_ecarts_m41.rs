@@ -157,6 +157,7 @@ fn a_real_guest_reads_and_hears_its_own_message() {
     let opened = wait(&host, 10, |e| chat_key(e, "menu.multiplayerOptions.publish.started.lan")).0;
     let Some(Event::Chat { component, .. }) = opened else { panic!("not opened") };
     let config = rc_client::Config {
+        properties: Vec::new(),
         host: "127.0.0.1".into(),
         port: click_value(&component).and_then(|p| p.parse().ok()).expect("port"),
         name: "Guest".into(),

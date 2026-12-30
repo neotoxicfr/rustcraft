@@ -96,6 +96,7 @@ fn kind_of(name: &str) -> Option<Kind> {
         | "recipes"
         | "lock"
         | "container_loot"
+        | "dispense_behavior"
         | "bucket_entity_data" => Nbt,
         "max_stack_size"
         | "max_damage"
@@ -516,7 +517,8 @@ impl ItemCodec {
                 list(r, 4, |r| skip_n(r, 4))
             }
             TooltipDisplay => {
-                boolean(r)?;
+                // Lines split, whole tooltip hidden, components hidden.
+                skip_n(r, 2)?;
                 list(r, 1, |r| vi(r).map(|_| ()))
             }
             Food => {
@@ -527,7 +529,7 @@ impl ItemCodec {
             Consumable => {
                 skip_n(r, 4)?;
                 vi(r)?;
-                sound(r)?;
+                option(r, sound)?;
                 boolean(r)?;
                 list(r, 1, |r| self.consume_effect(r))
             }
@@ -554,12 +556,12 @@ impl ItemCodec {
             AttackRange => skip_n(r, 24),
             Equippable => {
                 vi(r)?;
-                sound(r)?;
+                option(r, sound)?;
                 option(r, ident)?;
                 option(r, ident)?;
                 option(r, ref_set)?;
                 skip_n(r, 5)?;
-                sound(r)
+                option(r, sound)
             }
             DeathProtection => list(r, 1, |r| self.consume_effect(r)),
             BlocksAttacks => {

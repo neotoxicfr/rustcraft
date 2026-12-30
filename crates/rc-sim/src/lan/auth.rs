@@ -1,6 +1,5 @@
 //! Authenticated and encrypted login of LAN guests, like the game's integrated server
-//! (which requires authentication): 1024-bit RSA key pair of the opened world, encryption
-//! request with a 4-byte challenge, AES secret decrypted by the private key, then
+//! (which requires authentication): the keys agreed on with the guest (`rc_client::login_keys`), then
 //! `hasJoined` check with the session services ("verify" address of the discovery
 //! document). A guest the services do not recognise, or unreachable services,
 //! do not prevent entry: the game, in singleplayer, lets players in with the offline profile.
@@ -13,76 +12,6 @@ use rc_packets::players::Property;
 /// trials with clients without an account (tests, `RUSTCRAFT_LAN_AUTH=0`): the encryption
 /// request then says "not required", the link stays encrypted, the profile is offline.
 pub static VERIFY: AtomicBool = AtomicBool::new(true);
-
-/// Key pair of the opened world.
-pub struct Keys {
-    private: rsa::PrivateKey,
-    /// Public key, DER `SubjectPublicKeyInfo` (sent as is to the client).
-    pub public_der: Vec<u8>,
-}
-
-impl Keys {
-    /// New 1024-bit RSA pair (the game's size).
-    pub fn generate() -> Result<Keys, String> {
-        use rsa::pkcs8::EncodePublicKey;
-        let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
-        let private = rsa::PrivateKey::new(&mut rng, 1024).map_err(|e| format!("RSA key: {e}"))?;
-        let public_der = rsa::PublicKey::from(&private)
-            .to_public_key_der()
-            .map_err(|e| format!("public key: {e}"))?
-            .as_bytes()
-            .to_vec();
-        Ok(Keys { private, public_der })
-    }
-
-    /// PKCS#1 v1.5 decryption by the private key (with random blinding).
-    pub fn decrypt(&self, data: &[u8]) -> Option<Vec<u8>> {
-        use rsa::traits::RandomizedDecryptor;
-        let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
-        rsa::pkcs1v15::DecryptingKey::new(self.private.clone()).decrypt_with_rng(&mut rng, data).ok()
-    }
-}
-
-/// Challenge of the encryption request: 4 random bytes (a big-endian integer in the game).
-pub fn challenge() -> [u8; 4] {
-    let mut c = [0u8; 4];
-    let _ = getrandom::fill(&mut c);
-    c
-}
-
-/// Body of the encryption request: empty server identifier, public key, challenge, and
-/// the authentication requirement.
-pub fn write_request(w: &mut Vec<u8>, public_der: &[u8], challenge: &[u8], authenticate: bool) {
-    use rc_proto::Encode;
-    rc_proto::write_str(w, "");
-    for b in [public_der, challenge] {
-        rc_proto::varint::write_varint(w, b.len() as i32);
-        w.extend_from_slice(b);
-    }
-    authenticate.encode(w);
-}
-
-/// Client answer: shared secret and challenge, encrypted by the public key.
-pub fn read_key(r: &mut rc_proto::Reader<'_>) -> Option<(Vec<u8>, Vec<u8>)> {
-    let mut take = || -> Option<Vec<u8>> {
-        let n = rc_proto::read_count(r, 1).ok()?;
-        Some(r.take(n).ok()?.to_vec())
-    };
-    let secret = take()?;
-    let challenge = take()?;
-    Some((secret, challenge))
-}
-
-/// AES secret and session digest from the answer; `None`: wrong challenge or unreadable
-/// secret (protocol error, connection closed like the game).
-pub fn accept_key(keys: &Keys, expected: &[u8], secret_enc: &[u8], challenge_enc: &[u8]) -> Option<([u8; 16], String)> {
-    if keys.decrypt(challenge_enc)?.as_slice() != expected {
-        return None;
-    }
-    let secret: [u8; 16] = keys.decrypt(secret_enc)?.try_into().ok()?;
-    let digest = rc_client::session::server_hash("", &secret, &keys.public_der);
-    Some((secret, digest))
-}
 
 /// Profile retained for a guest: name, UUID, properties (signed skin).
 #[derive(Debug, Clone, PartialEq)]
@@ -140,31 +69,6 @@ pub fn has_joined(name: &str, digest: &str) -> Option<rc_client::session::Profil
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Complete exchange with the client side of rc-client: RSA encryption by the public key,
-    /// challenge checked, secret recovered, identical digest on both sides.
-    #[test]
-    fn key_exchange() {
-        let keys = Keys::generate().unwrap();
-        let ch = challenge();
-        let secret = rc_client::session::new_secret().unwrap();
-        let s_enc = rc_client::session::rsa_encrypt(&keys.public_der, &secret).unwrap();
-        let c_enc = rc_client::session::rsa_encrypt(&keys.public_der, &ch).unwrap();
-        let (got, digest) = accept_key(&keys, &ch, &s_enc, &c_enc).expect("key accepted");
-        assert_eq!(got, secret);
-        assert_eq!(digest, rc_client::session::server_hash("", &secret, &keys.public_der));
-        // Wrong challenge: refusal.
-        let bad = rc_client::session::rsa_encrypt(&keys.public_der, &[1, 2, 3, 4]).unwrap();
-        assert!(ch != [1, 2, 3, 4] && accept_key(&keys, &ch, &s_enc, &bad).is_none());
-        // Body of the request re-read by the client.
-        let mut w = Vec::new();
-        write_request(&mut w, &keys.public_der, &ch, true);
-        let req = rc_client::session::read_encryption_request(&mut rc_proto::Reader::new(&w)).unwrap();
-        assert_eq!(
-            (req.server_id.as_str(), req.public_key, req.challenge, req.authenticate),
-            ("", keys.public_der, ch.to_vec(), true)
-        );
-    }
 
     /// Singleplayer: unrecognised guest → offline profile; recognised → UUID and skin of the account.
     #[test]

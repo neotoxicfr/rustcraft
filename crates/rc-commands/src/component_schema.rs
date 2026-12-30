@@ -496,6 +496,7 @@ pub(crate) fn shape_of(id: &str) -> Option<&'static Shape> {
         or("colors", Shape::List(&Shape::Color, 0, NO_MAX), Def::NoElement),
     ]);
     static TOOLTIP: Shape = Shape::Record(&[
+        or("split_lines", Shape::Bool, Def::B(true)),
         or("hide_tooltip", Shape::Bool, Def::B(false)),
         or("hidden_components", Shape::Distinct(&Shape::Named(COMPONENT)), Def::NoElement),
     ]);
@@ -525,7 +526,7 @@ pub(crate) fn shape_of(id: &str) -> Option<&'static Shape> {
             ]),
             Def::S("eat"),
         ),
-        or("sound", A_SOUND, Def::S("minecraft:entity.generic.eat")),
+        opt("sound", A_SOUND),
         or("has_consume_particles", Shape::Bool, Def::B(true)),
         or("on_consume_effects", Shape::List(&CONSUME_EFFECT, 0, NO_MAX), Def::NoElement),
     ]);
@@ -565,7 +566,7 @@ pub(crate) fn shape_of(id: &str) -> Option<&'static Shape> {
                 ("saddle", 7),
             ]),
         ),
-        or("equip_sound", A_SOUND, Def::S("minecraft:item.armor.equip_generic")),
+        opt("equip_sound", A_SOUND),
         opt("asset_id", Shape::Ident),
         opt("camera_overlay", Shape::Ident),
         opt("allowed_entities", Shape::Set(ENTITY)),
@@ -574,7 +575,7 @@ pub(crate) fn shape_of(id: &str) -> Option<&'static Shape> {
         or("damage_on_hurt", Shape::Bool, Def::B(true)),
         or("equip_on_interact", Shape::Bool, Def::B(false)),
         or("can_be_sheared", Shape::Bool, Def::B(false)),
-        or("shearing_sound", A_SOUND, Def::S("minecraft:item.shears.snip")),
+        opt("shearing_sound", A_SOUND),
     ]);
     static REPAIRABLE: Shape = Shape::Record(&[req("items", Shape::Set(ITEM))]);
     static DEATH_PROTECTION: Shape =
@@ -654,6 +655,7 @@ pub(crate) fn shape_of(id: &str) -> Option<&'static Shape> {
     static BLOCK_STATE: Shape = Shape::Map(&ANY_STR);
     static BEES: Shape = Shape::List(&BEE, 0, NO_MAX);
     static LOCK: Shape = Shape::Saved(&ITEM_PREDICATE);
+    static DISPENSE: Shape = Shape::Saved(&Shape::Held("minecraft:dispense_behavior"));
     static LOOT: Shape =
         Shape::Saved(&Shape::Record(&[req("loot_table", Shape::Ident), or("seed", Shape::Long, Def::L(0))]));
     static BREAK_SOUND: Shape = A_SOUND;
@@ -708,6 +710,7 @@ pub(crate) fn shape_of(id: &str) -> Option<&'static Shape> {
         "kinetic_weapon" => &KINETIC,
         "attack_animation" | "interact_animation" => &SWING,
         "block_transformer" => held!("block_transformer"),
+        "dispense_behavior" => &DISPENSE,
         "villager_food" => &VILLAGER_FOOD,
         "dye"
         | "base_color"

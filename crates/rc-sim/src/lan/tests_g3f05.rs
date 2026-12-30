@@ -910,16 +910,25 @@ fn stab_reaches_another_player_who_sees_the_swing() {
     assert_eq!(guest(&t), h1, "pvp forbidden");
 }
 
-/// The host's stab (`player_action` 8) with a full attack charge.
+/// The host's stab (`player_action` 9) with a full attack charge.
 pub(super) fn host_stab(t: &mut T) {
     t.s.mobs.attack_ticker = 100;
     let mut pkt = Vec::new();
     write_varint(&mut pkt, ids(t).player_action);
-    write_varint(&mut pkt, 8);
+    write_varint(&mut pkt, 9);
     pkt.extend(0i64.to_be_bytes());
     pkt.push(0);
     write_varint(&mut pkt, 0);
     assert!(t.s.life_packet(&pkt));
+}
+
+/// The push of an explosion told to the guest, itself the entity named.
+fn push_told(t: &T, packets: &[Vec<u8>]) -> [f64; 3] {
+    let push = ids(t).add_entity_motion;
+    let p = packets.iter().find(|p| id_of(p) == push).expect("push told to the other player");
+    let (id, push) = rc_packets::entity::read_motion(&mut rc_proto::Reader::new(body(p))).expect("push read back");
+    assert_eq!(id, t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap().player_id);
+    push
 }
 
 /// The velocity packets a guest received, as their bodies.
@@ -1067,23 +1076,20 @@ fn smash_and_wind_burst_reach_other_player() {
     assert!(v[2] > 0.0, "other player not pushed away: {v:?}");
     let motion = ids(&t).set_entity_motion;
     assert!(guest_packets(&g).iter().any(|p| id_of(p) == motion), "velocity not sent to the other player");
-    // Wind Burst centred between both players: each packet carries its own knockback.
+    // Wind Burst centred between both players: each hears of its own push.
     guest(&mut t).player_vel = [0.0; 3];
     t.s.wind_burst_with(None, None, [0.5, f64::from(FLOOR + 1) + 0.5, 2.5], 3.5, 1.2, "minecraft:entity.wind_charge.wind_burst", &mut []);
     let v = guest(&mut t).player_vel;
     assert!(v[2] > 0.0, "other player not pushed by the burst: {v:?}");
     let explode = ids(&t).explode;
     let ps = guest_packets(&g);
-    let p = ps.iter().find(|p| id_of(p) == explode).expect("explosion packet to the other player");
-    // Centre (3 doubles), radius (float), block count (int), then the knockback flag and vector.
-    let b = body(p);
-    assert_eq!(b[32], 1, "no knockback in the other player's packet");
-    let kz = f64::from_be_bytes(b[49..57].try_into().unwrap());
-    assert!((kz - v[2]).abs() < 1e-12, "the other player received another knockback: {kz} vs {}", v[2]);
+    assert!(ps.iter().any(|p| id_of(p) == explode), "no explosion packet to the other player");
+    let kz = push_told(&t, &ps)[2];
+    assert!((kz - v[2]).abs() < 1e-4, "the other player received another knockback: {kz} vs {}", v[2]);
 }
 
 /// L10-COMBAT: an ordinary explosion next to another player hurts and pushes that player like the
-/// host (its server velocity, and its own packet's knockback); the host, far away, is untouched.
+/// host (its server velocity, and the push it is told); the host, far away, is untouched.
 /// Before, only the current player was reached.
 #[test]
 fn ordinary_explosion_hurts_and_pushes_other_player() {
@@ -1103,11 +1109,9 @@ fn ordinary_explosion_hurts_and_pushes_other_player() {
     assert!(v[2] > 0.0, "other player not pushed: {v:?}");
     let explode = ids(&t).explode;
     let ps = guest_packets(&g);
-    let p = ps.iter().find(|p| id_of(p) == explode).expect("explosion packet to the other player");
-    let b = body(p);
-    assert_eq!(b[32], 1, "no knockback in the other player's packet");
-    let kz = f64::from_be_bytes(b[49..57].try_into().unwrap());
-    assert!((kz - v[2]).abs() < 1e-12, "packet knockback {kz} vs server velocity {}", v[2]);
+    assert!(ps.iter().any(|p| id_of(p) == explode), "no explosion packet to the other player");
+    let kz = push_told(&t, &ps)[2];
+    assert!((kz - v[2]).abs() < 1e-4, "packet knockback {kz} vs server velocity {}", v[2]);
 }
 
 /// L10-COMBAT: an explosion whose author is the host (its primed TNT) does not hurt another player

@@ -35,8 +35,7 @@ pub struct Link {
     /// clone: on Windows a clone made right after `connect_timeout` may refuse the shutdown
     /// ("not connected") while the connection stays up, the player still in the server's game.
     closer: Option<Arc<TcpStream>>,
-    /// Rank (in the received stream) of the held command tree, or the barrier set when a new play
-    /// session starts; read and written under the `chat` lock.
+    /// Rank (in the received stream) of the held command tree; read and written under the `chat` lock.
     commands_rank: AtomicU64,
     pub ids: Ids,
     player_id: AtomicI32,
@@ -187,9 +186,9 @@ impl Link {
         self.out.lock().unwrap_or_else(|p| p.into_inner()).enc.set_compression(threshold);
     }
 
-    /// AES-128 CFB8 encryption of the sends, to enable right after the encryption response.
-    pub(crate) fn enable_encryption(&self, secret: &[u8; 16]) {
-        self.out.lock().unwrap_or_else(|p| p.into_inner()).enc.enable_encryption(secret);
+    /// AES-128 CFB8 encryption of the sends, to enable right after the packet that acknowledges it.
+    pub(crate) fn enable_encryption(&self, stream: &rc_net::StreamKey) {
+        self.out.lock().unwrap_or_else(|p| p.into_inner()).enc.enable_encryption(stream);
     }
 
     pub(crate) fn set_player_id(&self, id: i32) {
@@ -324,10 +323,12 @@ impl Link {
         self.send(self.ids.chat_command_signed, |w| signing::write_command_signed(w, command, now, salt, &sigs, &u))
     }
 
-    /// Entering the game (`login`): chat reset; returns the number of this entry.
+    /// Entering the game (`login`): chat reset, the command tree aside (the server may have sent it
+    /// during the configuration, and need not send it again); returns the number of this entry.
     pub(crate) fn chat_reset(&self, player: u128, online: bool, enforced: bool) -> u64 {
         let mut chat = self.chat.lock().unwrap_or_else(|p| p.into_inner());
-        *chat = crate::signing::ChatState { player, online, enforced, ..Default::default() };
+        let commands = chat.commands.take();
+        *chat = crate::signing::ChatState { player, online, enforced, commands, ..Default::default() };
         self.in_play.store(true, Ordering::Release);
         self.generation.fetch_add(1, Ordering::AcqRel) + 1
     }
@@ -398,12 +399,6 @@ impl Link {
         }
         self.commands_rank.store(rank, Ordering::Relaxed);
         chat.commands = Some(tree);
-    }
-
-    /// New play session from `rank` on: a tree received before it, still decoding, is dropped.
-    pub(crate) fn drop_commands_before(&self, rank: u64) {
-        let _chat = self.chat.lock().unwrap_or_else(|p| p.into_inner());
-        self.commands_rank.fetch_max(rank, Ordering::Relaxed);
     }
 
     /// New key pair: new session (random UUID, index 0) announced to the server.
@@ -689,12 +684,12 @@ impl Link {
         self.send(self.ids.lock_difficulty_out, |w| locked.encode(w))
     }
 
-    /// Game rules modified: (identifier `minecraft:…`, value as text).
-    pub fn send_set_game_rules(&self, rules: &[(String, String)]) -> std::io::Result<()> {
+    /// Game rules modified: (number in the `game_rule` registry, value as text).
+    pub fn send_set_game_rules(&self, rules: &[(i32, String)]) -> std::io::Result<()> {
         self.send(self.ids.set_game_rule_out, |w| {
             write_varint(w, rules.len() as i32);
             for (k, v) in rules {
-                rc_proto::write_str(w, k);
+                write_varint(w, *k);
                 rc_proto::write_str(w, v);
             }
         })
@@ -840,7 +835,7 @@ mod tests {
     }
 
     /// A command tree decoded on the pool may finish after a later one read inline: the most
-    /// recently received one stays, and a tree from before a new play session never lands in it.
+    /// recently received one stays, a new play session included.
     #[test]
     fn the_most_recently_received_command_tree_is_kept() {
         let Some(data) = rc_testdata::version_data() else { return };
@@ -854,12 +849,9 @@ mod tests {
         assert_eq!(held(), Some(newest), "an older tree replaced a newer one");
         link.set_commands(7, &tree);
         assert_ne!(held(), Some(newest), "two trees of the same rank: the second one is the later");
-        link.drop_commands_before(20);
+        let newest = held();
         link.chat_reset(1, false, false);
-        link.set_commands(19, &tree);
-        assert_eq!(held(), None, "a tree of the previous session landed in the new one");
-        link.set_commands(20, &tree);
-        assert!(held().is_some(), "the new session's tree was dropped");
+        assert_eq!(held(), newest, "a new play session forgot the tree of the configuration");
     }
 
     /// Micro-bench (loaded machine figures in `docs/perf.md`):

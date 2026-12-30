@@ -274,7 +274,7 @@ fn version_values_from_the_jar() {
     use rc_data::game::{DATA_PACK, DATA_VERSION, PROTOCOL, RESOURCE_PACK};
     let format = |(major, minor): (i32, i32)| format!("{major}.{minor}");
     let numbers = [DATA_VERSION.to_string(), format!("{PROTOCOL:#x}"), format(RESOURCE_PACK), format(DATA_PACK)];
-    for v in numbers.iter().map(String::as_str).chain(["\"main\"", "Sep ", "2026"]) {
+    for v in numbers.iter().map(String::as_str).chain(["\"main\"", "Dec ", "2026"]) {
         assert!(dump.contains(v), "{v} missing: {dump}");
     }
     // Launched by the player then passed to a mob: the original output (the player) still

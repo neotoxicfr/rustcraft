@@ -379,7 +379,7 @@ pub fn completions(tree: &Tree, parse: &Parse, input: &[char], cursor: usize, da
             }
             _ => {
                 let Some(ty) = &n.arg else { continue };
-                let asked = match n.suggestions.as_deref() {
+                let asked = match &n.suggestions {
                     Some(id) => crate::args::custom_suggestions(id, &mut b, data),
                     None => crate::args::suggest(ty, &mut b, data, src),
                 };

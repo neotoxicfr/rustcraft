@@ -1,4 +1,4 @@
-//! Integrated server events → game packets of protocol 777 (LAN, S9). The in-memory link of
+//! Integrated server events → game packets of protocol 779 (LAN, S9). The in-memory link of
 //! singleplayer publishes already decoded `Event`s; a remote client receives their network form,
 //! the exact inverse of the decoders (`rc-packets`, `rc-client`).
 
@@ -251,7 +251,7 @@ impl Server {
             "dust_color_transition" => "dust_transition",
             "entity_effect" | "tinted_leaves" | "flash" => "color",
             "effect" | "instant_effect" => "color_power",
-            "dragon_breath" | "sculk_charge" => "float",
+            "dragon_breath" | "sculk_charge" | "current_down" | "bubble_column_up" => "float",
             "shriek" => "varint",
             "item" => "item",
             "vibration" => "vibration",
@@ -422,10 +422,10 @@ impl Server {
                     let id = if rot.is_some() { ids.move_entity_pos_rot } else { ids.move_entity_pos };
                     out.push(pk(id, |w| {
                         write_varint(w, m.id);
-                        let (n, steps): (i32, &[(i32, [i16; 3])]) = match d {
-                            Delta::Linear(v) => (0, &[(0, *v)]),
-                            Delta::Step(ticks, v) => (1, &[(*ticks, *v)]),
-                            Delta::Steps(s) => (s.len() as i32, s),
+                        let (n, now, steps): (i32, bool, &[(i32, [i16; 3])]) = match d {
+                            Delta::Linear(v) => (0, false, &[(0, *v)]),
+                            Delta::Step(ticks, v, now) => (1, *now, &[(*ticks, *v)]),
+                            Delta::Steps(s, now) => (s.len() as i32, *now, s),
                         };
                         write_varint(w, (n << 1) | i32::from(m.on_ground));
                         if n == 0 {
@@ -433,6 +433,7 @@ impl Server {
                                 x.encode(w);
                             }
                         } else {
+                            now.encode(w);
                             for (t, v) in steps {
                                 write_varint(w, *t);
                                 for x in v {
@@ -475,9 +476,11 @@ impl Server {
                         vec3d(w, *p);
                         write_varint(w, *t);
                     }
+                    s.path.now.encode(w);
                 }
                 s.yaw.encode(w);
                 s.pitch.encode(w);
+                s.head_yaw.encode(w);
                 s.on_ground.encode(w);
             })),
             EntityEvent::Head { id, yaw } => out.push(pk(ids.rotate_head, |w| {
@@ -487,6 +490,10 @@ impl Server {
             EntityEvent::Motion { id, velocity } => out.push(pk(ids.set_entity_motion, |w| {
                 write_varint(w, *id);
                 lp_vec3(w, *velocity);
+            })),
+            EntityEvent::Push { id, impulse } => out.push(pk(ids.add_entity_motion, |w| {
+                write_varint(w, *id);
+                lp_vec3(w, *impulse);
             })),
             EntityEvent::Data { id, values } => out.push(pk(ids.set_entity_data, |w| {
                 write_varint(w, *id);
@@ -596,7 +603,7 @@ impl Server {
             // for a current or swimming in a section that announces zero.
             (s.blocks.count_where(4096, |v| fluids.fluid(v) != rc_physics::Fluid::None) as i16).encode(&mut sec);
             container(&mut sec, &s.blocks, 4096, true, bits(states));
-            container(&mut sec, &s.biomes, 64, false, bits(biomes));
+            container(&mut sec, &s.biomes, rc_world::SECTION_BIOMES, false, bits(biomes));
         }
         write_varint(w, sec.len() as i32);
         w.extend_from_slice(&sec);
@@ -973,14 +980,15 @@ impl Server {
                 vec3d(w, x.center);
                 x.radius.encode(w);
                 x.blocks.encode(w);
-                x.knockback.is_some().encode(w);
-                if let Some(k) = x.knockback {
-                    vec3d(w, k);
+                x.particle.is_some().encode(w);
+                if let Some(p) = &x.particle {
+                    self.particle(w, p);
                 }
-                self.particle(w, &x.particle);
+                x.sound.is_some().encode(w);
                 match &x.sound {
-                    rc_packets::play::SoundRef::Id(i) => write_varint(w, i + 1),
-                    rc_packets::play::SoundRef::Named(n) => {
+                    None => {}
+                    Some(rc_packets::play::SoundRef::Id(i)) => write_varint(w, i + 1),
+                    Some(rc_packets::play::SoundRef::Named(n)) => {
                         write_varint(w, 0);
                         write_str(w, n);
                         false.encode(w);
@@ -993,7 +1001,6 @@ impl Server {
                     speed.encode(w);
                     write_varint(w, *weight);
                 }
-                x.play_sound.encode(w);
             })),
             Event::PlayerRotation { yaw, yaw_relative, pitch, pitch_relative } => {
                 out.push(pk(ids.player_rotation, |w| {
@@ -1035,7 +1042,7 @@ impl Server {
                         ((i64::from(*z) << 32) | (i64::from(*x) & 0xffff_ffff)).encode(w);
                         let mut b = Vec::new();
                         for c in cs {
-                            container(&mut b, c, 64, false, bits);
+                            container(&mut b, c, rc_world::SECTION_BIOMES, false, bits);
                         }
                         write_varint(w, b.len() as i32);
                         w.extend_from_slice(&b);
@@ -1185,10 +1192,8 @@ impl Server {
         rc_packets::config::SpawnInfo {
             dimension_type: dt,
             dimension: self.dim.name.clone(),
-            hashed_seed: crate::server::sha256_seed(self.seed()),
             game_mode: self.game_mode,
             previous_game_mode: self.pdata.previous_game_mode,
-            debug: self.debug_world,
             flat: self.spawn_info_flat(),
             last_death: self.last_death_pos(),
             portal_cooldown: self.dims.player.cooldown,
@@ -1200,10 +1205,8 @@ impl Server {
 fn spawn_info(w: &mut Vec<u8>, s: &rc_packets::config::SpawnInfo) {
     write_varint(w, s.dimension_type);
     write_str(w, &s.dimension);
-    s.hashed_seed.encode(w);
     write_varint(w, s.game_mode);
     write_varint(w, s.previous_game_mode.map_or(0, |m| m + 1));
-    s.debug.encode(w);
     s.flat.encode(w);
     s.last_death.is_some().encode(w);
     if let Some((d, p)) = &s.last_death {
@@ -1229,7 +1232,7 @@ fn lan_rawpal() -> bool {
     *ON.get_or_init(|| rc_data::env_str!("RUSTCRAFT_OPT_LANRAWPAL") == Some("1"))
 }
 
-/// Paletted container: single value, palette (4–8 bits for blocks, 1–3 for
+/// Paletted container: single value, palette (4–8 bits for blocks, 1–8 for
 /// biomes) or direct identifiers.
 fn container(w: &mut Vec<u8>, c: &rc_world::Container, n: usize, blocks: bool, global_bits: u8) {
     if lan_rawpal() && container_raw(w, c, n, blocks, global_bits) {
@@ -1242,9 +1245,9 @@ fn container(w: &mut Vec<u8>, c: &rc_world::Container, n: usize, blocks: bool, g
     }
 }
 
-/// Network palette widths: blocks 4–8 bits, biomes 1–3.
+/// Network palette widths: blocks 4–8 bits, biomes 1–8.
 fn net_palette_bits(blocks: bool) -> (u8, u8) {
-    if blocks { (4, 8) } else { (1, 3) }
+    if blocks { (4, 8) } else { (1, 8) }
 }
 
 /// Same bytes as [`container_reference`]: canonical palette (first appearance) computed
@@ -1367,13 +1370,8 @@ fn container_reference(w: &mut Vec<u8>, c: &rc_world::Container, n: usize, block
         return;
     }
     let need = (usize::BITS - (palette.len() - 1).leading_zeros()) as u8;
-    let (bits, indirect) = if blocks {
-        if need <= 8 { (need.max(4), true) } else { (global_bits, false) }
-    } else if need <= 3 {
-        (need.max(1), true)
-    } else {
-        (global_bits, false)
-    };
+    let (min, max) = net_palette_bits(blocks);
+    let (bits, indirect) = if need <= max { (need.max(min), true) } else { (global_bits, false) };
     w.push(bits);
     if indirect {
         write_varint(w, palette.len() as i32);
@@ -1392,7 +1390,7 @@ fn container_reference(w: &mut Vec<u8>, c: &rc_world::Container, n: usize, block
     }
 }
 
-/// Bit set as a byte array (protocol 777).
+/// Bit set as a byte array (protocol 779).
 fn bitset(w: &mut Vec<u8>, words: &[u64]) {
     let mut bytes: Vec<u8> = words.iter().flat_map(|x| x.to_le_bytes()).collect();
     while bytes.last() == Some(&0) {
@@ -1785,19 +1783,19 @@ pub(crate) mod container_tests {
         let mut r = rng(77);
         let mut out = vec![Container::Single(3)];
         for distinct in [2u32, 3, 5, 8, 9, 30] {
-            let values: Vec<u32> = (0..64u32).map(|_| r(u64::from(distinct)) as u32 * 2 % BIOMES).collect();
-            let base = Container::pack_reference(&values, 1, 3, BIOME_BITS);
+            let values: Vec<u32> = (0..4096u32).map(|_| r(u64::from(distinct)) as u32 * 2 % BIOMES).collect();
+            let base = Container::pack_reference(&values, 1, 8, BIOME_BITS);
             out.push(base.clone());
             let mut c = base;
             for _ in 0..40 {
-                c.set_with(r(64) as usize, r(12) as u32, 1, 3, BIOME_BITS, true, true);
+                c.set_with(r(4096) as usize, r(12) as u32, 1, 8, BIOME_BITS, true, true);
                 out.push(c.clone());
             }
         }
-        let mut raws: Vec<u32> = (0..64u32).map(|i| i % 3).collect();
+        let mut raws: Vec<u32> = (0..4096u32).map(|i| i % 3).collect();
         raws[5] = 3;
         out.push(manual(2, Some(vec![4, 8, 12]), &raws));
-        out.push(manual(3, Some(vec![4, 8]), &(0..64u32).map(|i| i % 2).collect::<Vec<_>>()));
+        out.push(manual(3, Some(vec![4, 8]), &(0..4096u32).map(|i| i % 2).collect::<Vec<_>>()));
         out
     }
 

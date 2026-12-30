@@ -51,10 +51,14 @@ pub fn connect(mut cfg: Config, data: Arc<VersionData>) -> Result<Session, Error
     let ids = Ids::resolve(&data)?;
     // Services keys (player chat sessions), asked for at startup; at the latest here.
     crate::chat_verify::start_services_keys();
-    let typed = crate::status::ServerAddress::new(cfg.host.clone(), cfg.port);
+    let typed = crate::status::ServerAddress {
+        host: cfg.host.clone(),
+        port: cfg.port,
+        properties: std::mem::take(&mut cfg.properties),
+    };
     let resolved =
         crate::status::resolve(&typed).ok_or_else(|| Error::Invalid(format!("unknown host: {}", cfg.host)))?;
-    (cfg.host, cfg.port) = (resolved.host, resolved.port);
+    (cfg.host, cfg.port) = (resolved.announced_host(&typed), resolved.port);
     // Connection timeout of 30 s per address (Netty default in the game).
     let mut last = std::io::Error::from(std::io::ErrorKind::AddrNotAvailable);
     let mut opened = None;
@@ -242,6 +246,12 @@ struct Connection<'a> {
     /// Key set of the services for the chat sessions (`chat_verify::services_keys`).
     services_keys: fn() -> Arc<Vec<Vec<u8>>>,
     phase: Phase,
+    /// Agreed with the server, in force once it says so ([`Connection::apply_options`]).
+    login_keys: Option<crate::login_keys::LoginKeys>,
+    /// Compression threshold announced, in force once the server says so.
+    compression: i32,
+    /// What we send is compressed.
+    compressed: bool,
     uuid: u128,
     dims: Vec<Option<DimensionHeight>>,
     biome_names: Vec<String>,
@@ -294,6 +304,9 @@ impl<'a> Connection<'a> {
             progress: crate::progress::ids(&link.ids),
             services_keys,
             phase: Phase::Login,
+            login_keys: None,
+            compression: 0,
+            compressed: false,
             uuid: cfg.uuid.unwrap_or_else(|| crate::offline_uuid(&cfg.name)),
             dims: Vec::new(),
             biome_names: Vec::new(),
@@ -459,6 +472,20 @@ impl<'a> Connection<'a> {
         Ok(Flow::Next)
     }
 
+    /// Command tree (configuration or play): held for the signed commands, and told to the game.
+    fn commands(&self, r: &mut Reader<'_>, out: &mut Emit<'_>) -> Flow {
+        match commands_event(r) {
+            Event::Disconnected(reason) => Flow::End(reason),
+            ev => {
+                if let Event::Commands(t) = &ev {
+                    self.link.set_commands(out.n, t);
+                }
+                out.push(ev);
+                Flow::Next
+            }
+        }
+    }
+
     /// Result of a packet of `extra.rs` (configuration or play).
     fn extra_outcome(&self, handled: Handled, out: &mut Emit<'_>) -> Flow {
         match handled {
@@ -492,15 +519,15 @@ impl<'a> Connection<'a> {
         let ids = &link.ids;
         match packet {
             LoginPacket::Common(c) => return self.common_packet(c, id, r, out),
-            LoginPacket::Compression => {
-                let t = read_varint(r)?;
-                link.set_compression(t);
-                dec.set_compression_unvalidated(t);
+            LoginPacket::SetupCompression => self.compression = read_varint(r)?,
+            LoginPacket::ApplyOptions => {
+                let options = r.u8()?;
+                self.apply_options(options, ids.login_options_applied, dec)?;
             }
             LoginPacket::Finished => {
-                read_login_finished(r)?;
+                let options = read_login_finished(r)?;
                 out.push(Event::LoginFinished);
-                link.send(ids.login_acknowledged, |_| {})?;
+                self.apply_options(options, ids.login_acknowledged, dec)?;
                 self.phase = Phase::Configuration;
                 link.names.set_phase(rc_data::Phase::Configuration);
                 // Client brand, before the client information (§ 13): that of the official game,
@@ -509,19 +536,25 @@ impl<'a> Connection<'a> {
                     rc_proto::write_str(w, "minecraft:brand");
                     rc_proto::write_str(w, "vanilla");
                 })?;
+                // The mods of the client, after its brand: none.
+                link.send(ids.cfg_custom_payload_out, |w| {
+                    rc_proto::write_str(w, "minecraft:mod_list");
+                    write_varint(w, 0);
+                })?;
                 link.send(ids.cfg_client_information, |w| play::write_client_information(w, &cfg.info))?;
             }
             LoginPacket::EncryptionRequest => {
-                // Online server (`authentication.md` § 2): `join`, then plaintext reply
-                // and encryption in both directions.
-                let req = crate::session::read_encryption_request(r)?;
+                // Online server (`authentication.md` § 2): `join`, then our half of the keys. The
+                // streams stay in the clear until the server says so.
+                let opening = crate::login_keys::Opening::read(r)?;
                 out.push(Event::LoginStatus("connect.authorizing"));
-                match crate::session::answer(&req, cfg.token.as_ref(), self.uuid, cfg.lan) {
-                    Ok((body, secret)) => {
+                match crate::session::answer(&opening, &cfg.name, cfg.token.as_ref(), self.uuid, cfg.lan) {
+                    Ok((public_key, keys)) => {
                         out.push(Event::LoginStatus("connect.encrypting"));
-                        link.send(ids.login_key, |w| w.extend_from_slice(&body))?;
-                        link.enable_encryption(&secret);
-                        dec.enable_encryption(&secret);
+                        link.send(ids.login_key, |w| {
+                            crate::login_keys::write_answer(w, &public_key, &keys.signature)
+                        })?;
+                        self.login_keys = Some(keys);
                     }
                     Err(reason) => {
                         out.push(Event::Kicked(reason));
@@ -560,6 +593,32 @@ impl<'a> Connection<'a> {
         Ok(Flow::Next)
     }
 
+    /// Puts in force what the login agreed on: encryption (bit 0), compression (bit 1). What the
+    /// server sends next is read with it; our `acknowledgement` still leaves without it.
+    fn apply_options(&mut self, options: u8, acknowledgement: i32, dec: &mut FrameDecoder) -> Result<(), Error> {
+        let encryption = options & 1 != 0;
+        let keys = if encryption { self.login_keys.take() } else { None };
+        if encryption && keys.is_none() {
+            return Err(invalid("encryption without a key"));
+        }
+        let compression = options & 2 != 0;
+        if let Some(keys) = &keys {
+            dec.enable_encryption(&keys.to_client);
+        }
+        if compression {
+            dec.set_compression_unvalidated(self.compression);
+        }
+        self.link.send(acknowledgement, |_| {})?;
+        if let Some(keys) = &keys {
+            self.link.enable_encryption(&keys.to_server);
+        }
+        if compression {
+            self.link.set_compression(self.compression);
+        }
+        self.compressed = compression;
+        Ok(())
+    }
+
     // ---------- Configuration ----------
 
     fn configuration_packet(
@@ -596,6 +655,7 @@ impl<'a> Connection<'a> {
             }
             C::Tags => out.push(self.update_tags(r)?),
             C::CustomPayload => link.stats.custom_payload(r)?,
+            C::Commands => return Ok(self.commands(r, out)),
             C::Disconnect => {
                 if let Some(c) = rc_proto::nbt::read(r).ok().flatten().as_ref().and_then(rc_text::from_nbt) {
                     out.push(Event::Kicked(Box::new(c)));
@@ -799,9 +859,6 @@ impl<'a> Connection<'a> {
             // only on an online server (`authentication.md` § 3.2).
             self.chat_index = 0;
             self.remote = crate::chat_verify::Remote::new(l.enforces_secure_chat, (self.services_keys)());
-            // A tree of the previous session still decoding on the pool must not land in this one:
-            // the barrier goes up before the reset clears the tree.
-            link.drop_commands_before(out.n);
             let generation = link.chat_reset(self.uuid, l.online_mode, l.enforces_secure_chat);
             if l.online_mode
                 && let Some(t) = &self.cfg.token
@@ -970,15 +1027,7 @@ impl<'a> Connection<'a> {
                     Err(e) => return Ok(Flow::End(e)),
                 }
             }
-            ChatPacket::Commands => match commands_event(r) {
-                Event::Disconnected(reason) => return Ok(Flow::End(reason)),
-                ev => {
-                    if let Event::Commands(t) = &ev {
-                        self.link.set_commands(out.n, t);
-                    }
-                    out.push(ev)
-                }
-            },
+            ChatPacket::Commands => return Ok(self.commands(r, out)),
             ChatPacket::CommandSuggestions => {
                 out.push(Event::CommandSuggestions(rc_packets::commands::read_command_suggestions(r)?))
             }
@@ -1252,6 +1301,10 @@ fn entity_packet(
             let (id, velocity) = en::read_motion(r)?;
             E::Motion { id, velocity }
         }
+        EntityPacket::Push => {
+            let (id, impulse) = en::read_motion(r)?;
+            E::Push { id, impulse }
+        }
         EntityPacket::Data => {
             let (id, values) = meta.read_entity_data(r)?;
             E::Data { id, values }
@@ -1320,7 +1373,8 @@ fn read_known_packs(r: &mut Reader<'_>) -> rc_proto::Result<Vec<(String, String,
 /// The login's last packet, read like the game's client: the profile (UUID, name, at most 16
 /// properties), then the session identifier, and nothing after. A packet without the identifier
 /// is a decoding failure that ends the connection, as in the game.
-fn read_login_finished(r: &mut Reader<'_>) -> rc_proto::Result<()> {
+/// The options it puts in force.
+fn read_login_finished(r: &mut Reader<'_>) -> rc_proto::Result<u8> {
     let _profile_id = u128::decode(r)?;
     let _name = rc_proto::read_str(r, 16)?;
     let properties = rc_proto::read_len(r, 16)?;
@@ -1332,7 +1386,9 @@ fn read_login_finished(r: &mut Reader<'_>) -> rc_proto::Result<()> {
         }
     }
     let _session_id = u128::decode(r)?;
-    r.finish()
+    let options = r.u8()?;
+    r.finish()?;
+    Ok(options)
 }
 
 /// Unknown state identifier: decoding error that ends the session, like the game
@@ -1421,8 +1477,8 @@ fn read_game_test_highlight(r: &mut Reader<'_>) -> rc_proto::Result<Event> {
 mod highlight_tests {
     use super::*;
 
-    /// The login's last packet must hold the session identifier after the profile, and nothing
-    /// more: a server that stops after the profile (or writes extra bytes) is refused like the
+    /// The login's last packet must hold the session identifier and the connection options after the
+    /// profile, and nothing more: a server that stops after the profile (or writes extra bytes) is refused like the
     /// game's client refuses it.
     #[test]
     fn login_finished_needs_the_session_identifier() {
@@ -1433,7 +1489,9 @@ mod highlight_tests {
         assert!(read_login_finished(&mut Reader::new(&profile)).is_err(), "profile alone accepted");
         let mut full = profile.clone();
         9u128.encode(&mut full);
-        assert!(read_login_finished(&mut Reader::new(&full)).is_ok(), "profile and session refused");
+        assert!(read_login_finished(&mut Reader::new(&full)).is_err(), "options missing, accepted");
+        full.push(3);
+        assert_eq!(read_login_finished(&mut Reader::new(&full)).ok(), Some(3), "whole packet refused");
         full.push(0);
         assert!(read_login_finished(&mut Reader::new(&full)).is_err(), "extra byte accepted");
     }

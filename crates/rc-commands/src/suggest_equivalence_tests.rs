@@ -261,7 +261,10 @@ pub(crate) fn fingerprint(traces: &[String]) -> u64 {
 /// unknown component of an item predicate, now after its name (`*[dam`).
 /// Then by the error of data cut short, the furthest one like the game's, on 28 traces and nothing
 /// else in them (`[custom_name='`, `dust{color:[1.`).
-pub(crate) const FORMER_CORPUS_FINGERPRINT: u64 = 11_079_912_875_624_812_876;
+/// Then by the command tree and the lists of 26.4.1: with the numbers of the nodes matched one to
+/// one, only 288 traces change, by names the game adds to the lists or renames and nothing else
+/// (compared).
+pub(crate) const FORMER_CORPUS_FINGERPRINT: u64 = 15_468_714_328_528_624_140;
 
 #[test]
 fn corpus_suggestions_match_the_former_path() {

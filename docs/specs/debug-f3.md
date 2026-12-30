@@ -395,7 +395,7 @@ counts, the outline on a tie. Nothing if the ray does not hit a block.
   (e.g. `#minecraft:mineable/axe`), from the tags received from the server.
 - `looking_at_fluid_state` / `_tags` (group "looking_at_fluid"): same with
   `Targeted Fluid: x, y, z`, the fluid identifier (`minecraft:empty` if the hit block has no
-  fluid), its properties (`falling`, `level`), its tags.
+  fluid), its properties (`source`, `level`), its tags.
 - `looking_at_entity` (group "looking_at_entity"): if an entity is under the crosshair (same
   entity as in `targeting.md`, interaction range): `§nTargeted Entity`, then the type
   identifier (`minecraft:pig`). `looking_at_entity_tags`: `#<tag>` per tag of the type.
@@ -569,7 +569,7 @@ red `§c` for warnings) + space + text (white). See `chat.md`.
 | L | `profiling` | starts a 10 s profiling, or stops it if running | `debug.profiling.start` "Profiling started for 10 seconds. Use F3 + L to stop early"; at the end `commands.debug.stopped` (duration `%.2f` s, ticks, ticks/s `%.2f`) and `debug.profiling.stop` "Profiling ended. Saved results to %s" (underlined clickable path) |
 | C | `copyLocation` | copies `/execute in <dimension> run tp @s %.2f %.2f %.2f %.2f %.2f` (x, y, z, yaw, pitch **not wrapped**); ignored without a player or with reduced info | `debug.copy_location.message` "Copied location to clipboard" |
 | C (held) | `crash` | see § 6.6 | |
-| V | `dumpVersion` | version info in the chat | `debug.version.header` "Client version info:" then the `commands.version.*` lines (id, name, data, series, protocol `777 (0x309)`, build_time, pack.resource, pack.data, stable/unstable) |
+| V | `dumpVersion` | version info in the chat | `debug.version.header` "Client version info:" then the `commands.version.*` lines (id, name, data, series, protocol `779 (0x30b)`, build_time, pack.resource, pack.data, stable/unstable) |
 | 1 | `profilingChart` | toggles the profiler pie chart | none |
 | 2 | `fpsCharts` | toggles the frame charts (+ tick) | none |
 | 3 | `networkCharts` | toggles the network charts | none |

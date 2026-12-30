@@ -1,7 +1,7 @@
 use libdeflater::{CompressionLvl, Compressor, DecompressionError, Decompressor};
 use rc_proto::varint::{peek_varint, varint_len, write_varint};
 
-use crate::{Cfb8, Error, Result};
+use crate::{Cfb8, Error, Result, StreamKey};
 
 /// Maximum length of a frame's content (3-byte VarInt prefix).
 pub const MAX_FRAME_LEN: usize = (1 << 21) - 1;
@@ -36,8 +36,8 @@ impl FrameEncoder {
         self.threshold = threshold_from_wire(wire_threshold);
     }
 
-    pub fn enable_encryption(&mut self, shared_secret: &[u8; 16]) {
-        self.cipher = Some(Cfb8::new(shared_secret));
+    pub fn enable_encryption(&mut self, stream: &StreamKey) {
+        self.cipher = Some(Cfb8::new(stream));
     }
 
     /// Appends to `out` the frame of a packet (`packet` = VarInt identifier + body), encrypted
@@ -216,8 +216,8 @@ impl FrameDecoder {
 
     /// To be called right after the packet that enables encryption; the bytes already received
     /// and not consumed are decrypted at that point.
-    pub fn enable_encryption(&mut self, shared_secret: &[u8; 16]) {
-        let mut c = Cfb8::new(shared_secret);
+    pub fn enable_encryption(&mut self, stream: &StreamKey) {
+        let mut c = Cfb8::new(stream);
         c.decrypt(&mut self.buf[self.head..]);
         self.cipher = Some(c);
     }
@@ -413,7 +413,7 @@ mod tests {
 
     #[test]
     fn encrypted_and_compressed() {
-        let secret = [0x5a; 16];
+        let secret = StreamKey { key: [0x5a; 16], start: [0x5a; 16] };
         let packets = [packet(1, 5), packet(2, 5000), packet(3, 0)];
         let (mut e, mut d) = (FrameEncoder::new(), FrameDecoder::new());
         e.set_compression(64);
@@ -425,7 +425,7 @@ mod tests {
 
     #[test]
     fn encryption_enabled_with_bytes_already_buffered() {
-        let secret = [1; 16];
+        let secret = StreamKey { key: [1; 16], start: [2; 16] };
         let mut e = FrameEncoder::new();
         let mut wire = Vec::new();
         e.encode(&packet(7, 3), &mut wire).unwrap();
@@ -547,7 +547,7 @@ mod tests {
             shared_builder.frame_compressed(p, &mut shared).unwrap();
         }
         let mut wires = Vec::new();
-        for secret in [[0x11u8; 16], [0x77; 16]] {
+        for secret in [[0x11u8; 16], [0x77; 16]].map(|key| StreamKey { key, start: key }) {
             let mut guest = FrameEncoder::new();
             guest.set_compression(256);
             guest.enable_encryption(&secret);

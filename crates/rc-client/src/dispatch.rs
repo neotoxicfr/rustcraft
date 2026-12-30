@@ -16,7 +16,8 @@ use crate::misc::MiscPacket;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoginPacket {
     Common(CommonPacket),
-    Compression,
+    SetupCompression,
+    ApplyOptions,
     Finished,
     EncryptionRequest,
     CustomQuery,
@@ -39,6 +40,7 @@ pub(crate) enum ConfigurationPacket {
     Finish,
     Tags,
     CustomPayload,
+    Commands,
     Disconnect,
     Ignored,
 }
@@ -191,6 +193,7 @@ pub(crate) enum EntityPacket {
     PositionSync,
     RotateHead,
     Motion,
+    Push,
     Data,
     Equipment,
     Event,
@@ -293,7 +296,8 @@ fn login_order(i: &Ids) -> Vec<(i32, LoginPacket)> {
     // The login phase only has the cookie request (-1: the others do not exist in it).
     let mut v = common_order([i.login_cookie_request, -1, -1, -1], L::Common).to_vec();
     v.extend([
-        (i.login_compression, L::Compression),
+        (i.login_setup_compression, L::SetupCompression),
+        (i.login_apply_options, L::ApplyOptions),
         (i.login_finished, L::Finished),
         (i.login_encryption_request, L::EncryptionRequest),
         (i.login_custom_query, L::CustomQuery),
@@ -324,6 +328,7 @@ fn configuration_order(i: &Ids) -> Vec<(i32, ConfigurationPacket)> {
         (i.cfg_finish, C::Finish),
         (i.cfg_update_tags, C::Tags),
         (i.cfg_custom_payload, C::CustomPayload),
+        (i.cfg_commands, C::Commands),
         (i.cfg_disconnect, C::Disconnect),
     ]);
     v
@@ -491,7 +496,7 @@ fn border_order(i: &Ids) -> [(i32, PlayPacket); 6] {
     .map(|(id, b)| (id, PlayPacket::World(WorldPacket::Border(b))))
 }
 
-fn entity_order(i: &Ids) -> [(i32, PlayPacket); 19] {
+fn entity_order(i: &Ids) -> [(i32, PlayPacket); 20] {
     use EntityPacket as E;
     [
         (i.add_entity, E::Add),
@@ -503,6 +508,7 @@ fn entity_order(i: &Ids) -> [(i32, PlayPacket); 19] {
         (i.entity_position_sync, E::PositionSync),
         (i.rotate_head, E::RotateHead),
         (i.set_entity_motion, E::Motion),
+        (i.add_entity_motion, E::Push),
         (i.set_entity_data, E::Data),
         (i.set_equipment, E::Equipment),
         (i.entity_event, E::Event),

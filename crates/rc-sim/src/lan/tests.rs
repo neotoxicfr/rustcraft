@@ -77,7 +77,8 @@ fn login_finished_ends_with_the_session_identifier() {
     assert!(bool::decode(&mut r).unwrap());
     assert_eq!(rc_proto::read_str(&mut r, 1024).unwrap(), "sig");
     assert_eq!(u128::decode(&mut r).unwrap(), session, "session identifier after the profile");
-    assert_eq!(r.remaining(), 0, "nothing after the session identifier");
+    assert_eq!(r.u8().unwrap(), 2, "compression from here on");
+    assert_eq!(r.remaining(), 0, "nothing after the options");
 }
 
 #[test]
@@ -112,6 +113,7 @@ fn guest_joins_and_leaves() {
     let cfg = rc_client::Config {
         host: "127.0.0.1".into(),
         port,
+        properties: Vec::new(),
         name: "Guest".into(),
         info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         transfer: false,
@@ -255,7 +257,7 @@ fn status_like_the_game() {
         tags: Default::default(),
         stop: Default::default(),
         icon: Some("data:image/png;base64,AA==".into()),
-        keys: Default::default(),
+        authenticated: false,
         host: ("Agent".into(), 1),
         status: Default::default(),
         features: Vec::new(),
@@ -359,6 +361,7 @@ fn demo_guest() {
     let cfg = rc_client::Config {
         host: "127.0.0.1".into(),
         port,
+        properties: Vec::new(),
         name: "Guest".into(),
         info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         transfer: false,

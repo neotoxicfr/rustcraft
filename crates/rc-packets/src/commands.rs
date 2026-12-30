@@ -1,4 +1,4 @@
-//! Command tree (`docs/specs/commands.md` § 1): `commands` packet and the 62 argument types
+//! Command tree (`docs/specs/commands.md` § 1): `commands` packet and the 63 argument types
 //! with their properties.
 
 use rc_proto::varint::read_varint;
@@ -19,7 +19,7 @@ pub struct Bounds<T> {
     pub max: Option<T>,
 }
 
-/// Argument type and its properties (§ 1.3, fixed registry indices).
+/// Argument type and its properties (§ 1.3).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ArgType {
     Bool,
@@ -72,12 +72,12 @@ pub enum ArgType {
     FloatRange,
     Dimension,
     Gamemode,
-    /// Minimum in ticks.
-    Time(i32),
+    /// In ticks.
+    Time(Bounds<i32>),
+    /// Regular expression to match from the cursor on (its refusal text is dropped).
+    Pattern(String),
     ResourceOrTag(String),
-    ResourceOrTagKey(String),
     Resource(String),
-    ResourceKey(String),
     ResourceSelector(String),
     TemplateMirror,
     TemplateRotation,
@@ -95,69 +95,70 @@ pub enum ArgType {
 }
 
 /// Identifiers of the `command_argument_type` registry, in index order.
-pub const ARG_TYPE_NAMES: [&str; 62] = [
-    "brigadier:bool",
-    "brigadier:float",
-    "brigadier:double",
-    "brigadier:integer",
-    "brigadier:long",
-    "brigadier:string",
-    "entity",
-    "game_profile",
+pub const ARG_TYPE_NAMES: [&str; 63] = [
+    "angle",
     "block_pos",
-    "column_pos",
-    "vec3",
-    "vec2",
-    "block_state",
     "block_predicate",
-    "item_stack",
-    "item_predicate",
-    "team_color",
-    "hex_color",
+    "block_state",
+    "bool",
+    "column_pos",
     "component",
-    "style",
+    "context_float_provider",
+    "context_int_provider",
+    "dialog",
+    "dimension",
+    "double",
+    "entity",
+    "entity_anchor",
+    "feature",
+    "float",
+    "float_range",
+    "function",
+    "game_profile",
+    "gamemode",
+    "greedy_string",
+    "heightmap",
+    "hex_color",
+    "int_range",
+    "integer",
+    "item_predicate",
+    "item_slot",
+    "item_slots",
+    "item_stack",
+    "long",
+    "loot_modifier",
+    "loot_predicate",
+    "loot_table",
     "message",
     "nbt_compound_tag",
-    "nbt_tag",
     "nbt_path",
+    "nbt_tag",
     "objective",
     "objective_criteria",
     "operation",
     "particle",
-    "angle",
+    "pattern",
+    "quoted_string",
+    "resource",
+    "resource_location",
+    "resource_or_tag",
+    "resource_selector",
     "rotation",
-    "scoreboard_slot",
     "score_holder",
+    "scoreboard_slot",
+    "slot_source",
+    "style",
+    "swing_animation",
     "swizzle",
     "team",
-    "item_slot",
-    "item_slots",
-    "resource_location",
-    "function",
-    "entity_anchor",
-    "int_range",
-    "float_range",
-    "dimension",
-    "gamemode",
-    "time",
-    "resource_or_tag",
-    "resource_or_tag_key",
-    "resource",
-    "resource_key",
-    "resource_selector",
+    "team_color",
     "template_mirror",
     "template_rotation",
-    "heightmap",
-    "loot_table",
-    "loot_predicate",
-    "loot_modifier",
-    "context_float_provider",
-    "context_int_provider",
-    "slot_source",
-    "dialog",
-    "feature",
-    "swing_animation",
+    "time",
     "uuid",
+    "vec2",
+    "vec3",
+    "word",
 ];
 
 fn bounds<'a, T>(r: &mut Reader<'a>, read: impl Fn(&mut Reader<'a>) -> Result<T>) -> Result<Bounds<T>> {
@@ -176,71 +177,110 @@ impl ArgType {
     pub fn read(id: i32, r: &mut Reader<'_>) -> Result<Self> {
         use ArgType as A;
         Ok(match id {
-            0 => A::Bool,
-            1 => A::Float(bounds(r, f32::decode)?),
-            2 => A::Double(bounds(r, f64::decode)?),
-            3 => A::Integer(bounds(r, i32::decode)?),
-            4 => A::Long(bounds(r, i64::decode)?),
-            5 => A::String(rc_proto::check_enum("string type", read_varint(r)?, 3)? as u8),
-            6 => {
+            0 => A::Angle,
+            1 => A::BlockPos,
+            2 => A::BlockPredicate,
+            3 => A::BlockState,
+            4 => A::Bool,
+            5 => A::ColumnPos,
+            6 => A::Component,
+            7 => {
+                // What the value may refer to (`context_key_set`): checked by the server.
+                read_varint(r)?;
+                A::ContextFloatProvider
+            }
+            8 => {
+                // What the value may refer to (`context_key_set`): checked by the server.
+                read_varint(r)?;
+                A::ContextIntProvider
+            }
+            9 => A::Dialog,
+            10 => A::Dimension,
+            11 => A::Double(bounds(r, f64::decode)?),
+            12 => {
                 let f = r.u8()?;
                 A::Entity { single: f & 1 != 0, players: f & 2 != 0 }
             }
-            7 => A::GameProfile,
-            8 => A::BlockPos,
-            9 => A::ColumnPos,
-            10 => A::Vec3,
-            11 => A::Vec2,
-            12 => A::BlockState,
-            13 => A::BlockPredicate,
-            14 => A::ItemStack,
-            15 => A::ItemPredicate,
-            16 => A::TeamColor,
-            17 => A::HexColor,
-            18 => A::Component,
-            19 => A::Style,
-            20 => A::Message,
-            21 => A::NbtCompoundTag,
-            22 => A::NbtTag,
-            23 => A::NbtPath,
-            24 => A::Objective,
-            25 => A::ObjectiveCriteria,
-            26 => A::Operation,
-            27 => A::Particle,
-            28 => A::Angle,
-            29 => A::Rotation,
-            30 => A::ScoreboardSlot,
-            31 => A::ScoreHolder { multiple: r.u8()? & 1 != 0 },
-            32 => A::Swizzle,
-            33 => A::Team,
-            34 => A::ItemSlot,
-            35 => A::ItemSlots,
-            36 => A::ResourceLocation,
-            37 => A::Function,
-            38 => A::EntityAnchor,
-            39 => A::IntRange,
-            40 => A::FloatRange,
-            41 => A::Dimension,
-            42 => A::Gamemode,
-            43 => A::Time(i32::decode(r)?),
-            44 => A::ResourceOrTag(ident(r)?),
-            45 => A::ResourceOrTagKey(ident(r)?),
-            46 => A::Resource(ident(r)?),
-            47 => A::ResourceKey(ident(r)?),
-            48 => A::ResourceSelector(ident(r)?),
-            49 => A::TemplateMirror,
-            50 => A::TemplateRotation,
-            51 => A::Heightmap,
-            52 => A::LootTable,
-            53 => A::LootPredicate,
-            54 => A::LootModifier,
-            55 => A::ContextFloatProvider,
-            56 => A::ContextIntProvider,
-            57 => A::SlotSource,
-            58 => A::Dialog,
-            59 => A::Feature,
-            60 => A::SwingAnimation,
-            61 => A::Uuid,
+            13 => A::EntityAnchor,
+            14 => A::Feature,
+            15 => A::Float(bounds(r, f32::decode)?),
+            16 => A::FloatRange,
+            17 => A::Function,
+            18 => A::GameProfile,
+            19 => A::Gamemode,
+            20 => A::String(2),
+            21 => A::Heightmap,
+            22 => A::HexColor,
+            23 => A::IntRange,
+            24 => A::Integer(bounds(r, i32::decode)?),
+            25 => A::ItemPredicate,
+            26 => A::ItemSlot,
+            27 => A::ItemSlots,
+            28 => A::ItemStack,
+            29 => A::Long(bounds(r, i64::decode)?),
+            30 => {
+                // What the value may refer to (`context_key_set`): checked by the server.
+                read_varint(r)?;
+                A::LootModifier
+            }
+            31 => {
+                // What the value may refer to (`context_key_set`): checked by the server.
+                read_varint(r)?;
+                A::LootPredicate
+            }
+            32 => {
+                // What the value may refer to (`context_key_set`): checked by the server.
+                read_varint(r)?;
+                A::LootTable
+            }
+            33 => A::Message,
+            34 => A::NbtCompoundTag,
+            35 => A::NbtPath,
+            36 => A::NbtTag,
+            37 => A::Objective,
+            38 => A::ObjectiveCriteria,
+            39 => A::Operation,
+            40 => A::Particle,
+            41 => {
+                let pattern = ident(r)?;
+                if bool::decode(r)? {
+                    rc_proto::nbt::read(r)?;
+                }
+                A::Pattern(pattern)
+            }
+            42 => A::String(1),
+            43 => A::Resource(ident(r)?),
+            44 => A::ResourceLocation,
+            45 => A::ResourceOrTag(ident(r)?),
+            46 => A::ResourceSelector(ident(r)?),
+            47 => A::Rotation,
+            48 => A::ScoreHolder { multiple: bool::decode(r)? },
+            49 => A::ScoreboardSlot,
+            50 => {
+                // What the value may refer to (`context_key_set`): checked by the server.
+                read_varint(r)?;
+                A::SlotSource
+            }
+            51 => A::Style,
+            52 => A::SwingAnimation,
+            53 => A::Swizzle,
+            54 => A::Team,
+            55 => A::TeamColor,
+            56 => A::TemplateMirror,
+            57 => A::TemplateRotation,
+            58 => A::Time(bounds(r, i32::decode)?),
+            59 => A::Uuid,
+            60 => {
+                // Whether whole numbers aim at the middle of the block: the server's business.
+                bool::decode(r)?;
+                A::Vec2
+            }
+            61 => {
+                // Whether whole numbers aim at the middle of the block: the server's business.
+                bool::decode(r)?;
+                A::Vec3
+            }
+            62 => A::String(0),
             _ => return Err(Error::InvalidValue { what: "command argument type", value: id.into() }),
         })
     }
@@ -249,73 +289,106 @@ impl ArgType {
     pub fn id(&self) -> usize {
         use ArgType as A;
         match self {
-            A::Bool => 0,
-            A::Float(_) => 1,
-            A::Double(_) => 2,
-            A::Integer(_) => 3,
-            A::Long(_) => 4,
-            A::String(_) => 5,
-            A::Entity { .. } => 6,
-            A::GameProfile => 7,
-            A::BlockPos => 8,
-            A::ColumnPos => 9,
-            A::Vec3 => 10,
-            A::Vec2 => 11,
-            A::BlockState => 12,
-            A::BlockPredicate => 13,
-            A::ItemStack => 14,
-            A::ItemPredicate => 15,
-            A::TeamColor => 16,
-            A::HexColor => 17,
-            A::Component => 18,
-            A::Style => 19,
-            A::Message => 20,
-            A::NbtCompoundTag => 21,
-            A::NbtTag => 22,
-            A::NbtPath => 23,
-            A::Objective => 24,
-            A::ObjectiveCriteria => 25,
-            A::Operation => 26,
-            A::Particle => 27,
-            A::Angle => 28,
-            A::Rotation => 29,
-            A::ScoreboardSlot => 30,
-            A::ScoreHolder { .. } => 31,
-            A::Swizzle => 32,
-            A::Team => 33,
-            A::ItemSlot => 34,
-            A::ItemSlots => 35,
-            A::ResourceLocation => 36,
-            A::Function => 37,
-            A::EntityAnchor => 38,
-            A::IntRange => 39,
-            A::FloatRange => 40,
-            A::Dimension => 41,
-            A::Gamemode => 42,
-            A::Time(_) => 43,
-            A::ResourceOrTag(_) => 44,
-            A::ResourceOrTagKey(_) => 45,
-            A::Resource(_) => 46,
-            A::ResourceKey(_) => 47,
-            A::ResourceSelector(_) => 48,
-            A::TemplateMirror => 49,
-            A::TemplateRotation => 50,
-            A::Heightmap => 51,
-            A::LootTable => 52,
-            A::LootPredicate => 53,
-            A::LootModifier => 54,
-            A::ContextFloatProvider => 55,
-            A::ContextIntProvider => 56,
-            A::SlotSource => 57,
-            A::Dialog => 58,
-            A::Feature => 59,
-            A::SwingAnimation => 60,
-            A::Uuid => 61,
+            A::Angle => 0,
+            A::BlockPos => 1,
+            A::BlockPredicate => 2,
+            A::BlockState => 3,
+            A::Bool => 4,
+            A::ColumnPos => 5,
+            A::Component => 6,
+            A::ContextFloatProvider => 7,
+            A::ContextIntProvider => 8,
+            A::Dialog => 9,
+            A::Dimension => 10,
+            A::Double(_) => 11,
+            A::Entity { .. } => 12,
+            A::EntityAnchor => 13,
+            A::Feature => 14,
+            A::Float(_) => 15,
+            A::FloatRange => 16,
+            A::Function => 17,
+            A::GameProfile => 18,
+            A::Gamemode => 19,
+            A::Heightmap => 21,
+            A::HexColor => 22,
+            A::IntRange => 23,
+            A::Integer(_) => 24,
+            A::ItemPredicate => 25,
+            A::ItemSlot => 26,
+            A::ItemSlots => 27,
+            A::ItemStack => 28,
+            A::Long(_) => 29,
+            A::LootModifier => 30,
+            A::LootPredicate => 31,
+            A::LootTable => 32,
+            A::Message => 33,
+            A::NbtCompoundTag => 34,
+            A::NbtPath => 35,
+            A::NbtTag => 36,
+            A::Objective => 37,
+            A::ObjectiveCriteria => 38,
+            A::Operation => 39,
+            A::Particle => 40,
+            A::Pattern(_) => 41,
+            A::String(1) => 42,
+            A::Resource(_) => 43,
+            A::ResourceLocation => 44,
+            A::ResourceOrTag(_) => 45,
+            A::ResourceSelector(_) => 46,
+            A::Rotation => 47,
+            A::ScoreHolder { .. } => 48,
+            A::ScoreboardSlot => 49,
+            A::SlotSource => 50,
+            A::Style => 51,
+            A::SwingAnimation => 52,
+            A::Swizzle => 53,
+            A::Team => 54,
+            A::TeamColor => 55,
+            A::TemplateMirror => 56,
+            A::TemplateRotation => 57,
+            A::Time(_) => 58,
+            A::Uuid => 59,
+            A::Vec2 => 60,
+            A::Vec3 => 61,
+            A::String(0) => 62,
+            A::String(_) => 20,
         }
     }
 
     pub fn name(&self) -> &'static str {
         ARG_TYPE_NAMES[self.id()]
+    }
+}
+
+/// Suggestions that replace those of the argument's type (flag 0x10).
+#[derive(Debug, Clone, PartialEq)]
+pub enum CustomSuggestions {
+    /// The server is asked.
+    FromServer,
+    AvailableSounds,
+    SummonableEntities,
+    PostEffects,
+    /// These words.
+    Literal(Vec<String>),
+}
+
+impl CustomSuggestions {
+    fn read(r: &mut Reader<'_>) -> Result<Self> {
+        Ok(match read_varint(r)? {
+            0 => Self::FromServer,
+            1 => Self::AvailableSounds,
+            2 => Self::SummonableEntities,
+            3 => Self::PostEffects,
+            4 => {
+                let n = read_count(r, 1)?;
+                let mut words = Vec::with_capacity(n);
+                for _ in 0..n {
+                    words.push(ident(r)?);
+                }
+                Self::Literal(words)
+            }
+            id => return Err(Error::InvalidValue { what: "suggestion type", value: id.into() }),
+        })
     }
 }
 
@@ -331,8 +404,7 @@ pub struct Node {
     /// Empty for the root.
     pub name: String,
     pub arg: Option<ArgType>,
-    /// Custom suggestions identifier (flag 0x10).
-    pub suggestions: Option<String>,
+    pub suggestions: Option<CustomSuggestions>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -372,7 +444,7 @@ fn read_node(r: &mut Reader<'_>) -> Result<Node> {
             let id = read_varint(r)?;
             node.arg = Some(ArgType::read(id, r)?);
             if flags & 0x10 != 0 {
-                node.suggestions = Some(ident(r)?);
+                node.suggestions = Some(CustomSuggestions::read(r)?);
             }
         }
     }
@@ -495,7 +567,7 @@ mod tests {
     /// Tree of an operator on the test server, recorded by `RUSTCRAFT_CMDDUMP` (outside the repository).
     fn tree() -> Option<Commands> {
         let dir = std::path::PathBuf::from(rc_data::env_os!("LOCALAPPDATA")?).join("rustcraft-re").join("captures");
-        Some(decode(&std::fs::read(dir.join("commands-op.bin")).ok()?))
+        Some(decode(&std::fs::read(dir.join(format!("commands-op-{}.bin", rc_data::game::VERSION))).ok()?))
     }
 
     #[test]
@@ -556,20 +628,40 @@ mod tests {
 
     #[test]
     fn full_registry() {
-        // Each re-read index gives the same index (62 types, no gaps).
+        // Each re-read index gives the same index (63 types, no gaps).
         for (i, name) in ARG_TYPE_NAMES.iter().enumerate() {
-            let props: &[u8] = match i {
-                1 | 2 | 3 | 4 | 6 | 31 => &[0],
-                5 => &[2],
-                43 => &[0, 0, 0, 0],
-                44..=48 => &[1, b'x'],
+            let props: &[u8] = match *name {
+                "float" | "double" | "integer" | "long" | "time" | "entity" | "score_holder" | "vec2" | "vec3" => &[0],
+                "context_float_provider" | "context_int_provider" | "slot_source" => &[0],
+                "loot_table" | "loot_predicate" | "loot_modifier" => &[0],
+                "resource" | "resource_or_tag" | "resource_selector" => &[1, b'x'],
+                "pattern" => &[1, b'x', 0],
                 _ => &[],
             };
             let t = ArgType::read(i as i32, &mut Reader::new(props)).expect(name);
             assert_eq!(t.id(), i);
             assert_eq!(t.name(), *name);
         }
-        assert!(ArgType::read(62, &mut Reader::new(&[])).is_err());
+        assert!(ArgType::read(63, &mut Reader::new(&[])).is_err());
+    }
+
+    /// The registry of the game gives the numbers: it is in the order of the names.
+    #[test]
+    fn numbers_are_those_of_the_game() {
+        let Some(data) = rc_testdata::version_data() else { return };
+        for (i, name) in ARG_TYPE_NAMES.iter().enumerate() {
+            assert_eq!(data.registry_id("minecraft:command_argument_type", &format!("minecraft:{name}")), Some(i as u32));
+        }
+    }
+
+    #[test]
+    fn suggestions_of_an_argument() {
+        let read = |body: &[u8]| CustomSuggestions::read(&mut Reader::new(body)).ok();
+        assert_eq!(read(&[0]), Some(CustomSuggestions::FromServer));
+        assert_eq!(read(&[4, 2, 1, b'a', 1, b'b']), Some(CustomSuggestions::Literal(vec!["a".into(), "b".into()])));
+        // A count larger than what follows, and an unknown type.
+        assert_eq!(read(&[4, 0xFF, 0xFF, 0xFF, 0xFF, 7]), None);
+        assert_eq!(read(&[5]), None);
     }
 
     #[test]
@@ -577,12 +669,12 @@ mod tests {
         let mut b = vec![3u8];
         b.extend_from_slice(&1i32.to_be_bytes());
         b.extend_from_slice(&64i32.to_be_bytes());
-        let t = ArgType::read(3, &mut Reader::new(&b)).unwrap();
+        let t = ArgType::read(24, &mut Reader::new(&b)).unwrap();
         assert_eq!(t, ArgType::Integer(Bounds { min: Some(1), max: Some(64) }));
         let mut b = vec![2u8];
         b.extend_from_slice(&1.5f64.to_be_bytes());
         assert_eq!(
-            ArgType::read(2, &mut Reader::new(&b)).unwrap(),
+            ArgType::read(11, &mut Reader::new(&b)).unwrap(),
             ArgType::Double(Bounds { min: None, max: Some(1.5) })
         );
     }

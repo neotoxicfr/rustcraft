@@ -28,15 +28,16 @@ fn session(data: &Arc<VersionData>) -> (Player, String, Vec<u8>) {
     let mut player = Player::new("Walker", data).expect("player");
     let (mut lines, mut wire) = player.tick().expect("hello");
     let mut enc = FrameEncoder::new();
-    let mut bytes = frames(&mut enc, &[packet(ids.login_compression, |w| write_varint(w, 256))]);
-    enc.set_compression(256);
+    let mut bytes = frames(&mut enc, &[packet(ids.login_setup_compression, |w| write_varint(w, 256))]);
     let finished = packet(ids.login_finished, |w| {
         w.extend_from_slice(&crate::offline_uuid("Walker").to_be_bytes());
         rc_proto::write_str(w, "Walker");
         write_varint(w, 0);
         w.extend_from_slice(&[0; 16]);
+        w.push(2);
     });
     bytes.extend(frames(&mut enc, &[finished]));
+    enc.set_compression(256);
     // Cut anywhere: a packet is only read whole.
     for part in bytes.chunks(3) {
         lines.push_str(&player.receive(part).expect("login"));
@@ -57,7 +58,7 @@ fn a_session_says_the_same_things_each_time_in_the_phases_of_the_protocol() {
     let (mut player, lines, wire) = session(&data);
     let heads = heads(&lines);
     assert_eq!(heads[..2], ["> handshake intention", "> login hello"]);
-    assert_eq!(heads[2..4], ["< login login_compression", "< login login_finished"]);
+    assert_eq!(heads[2..4], ["< login setup_compression", "< login login_finished"]);
     assert_eq!(heads[4], "> login login_acknowledged");
     assert!(heads[5..heads.len() - 2].iter().all(|h| h.starts_with("> configuration ")), "{heads:?}");
     assert_eq!(
@@ -157,7 +158,7 @@ fn the_fields_of_the_lines_asked_for() {
         w.extend_from_slice(&[1; 16]);
         rc_proto::write_str(w, "Walker");
         write_varint(w, 0);
-        w.extend_from_slice(&[0; 16]);
+        w.extend_from_slice(&[0; 17]);
     });
     add(rc_data::Phase::Login, finished);
     add(rc_data::Phase::Configuration, packet(ids.cfg_finish, |_| {}));

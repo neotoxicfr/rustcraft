@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use hashbrown::HashMap;
-use rc_packets::commands::{ArgType, Bounds};
+use rc_packets::commands::{ArgType, Bounds, CustomSuggestions};
 
 use crate::component_value::tag_of;
 use crate::parse::Source;
@@ -221,6 +221,10 @@ pub fn parse(ty: &ArgType, r: &mut Reader<'_>, data: &Data, src: Source) -> Resu
             r.read_string()?;
         }
         A::String(_) => r.cursor = r.s.len(),
+        // No command of the game has one: the expression itself is left to the server.
+        A::Pattern(_) => {
+            r.read_until_space();
+        }
         A::Entity { single, players } => {
             let s = SelParser::new(r, src.selectors, data).parse()?;
             if s.max > 1 && *single {
@@ -391,8 +395,8 @@ pub fn parse(ty: &ArgType, r: &mut Reader<'_>, data: &Data, src: Source) -> Resu
             crate::selector::read_range(r, false)?;
         }
         A::Gamemode => enum_word(r, &GAMEMODES, "argument.gamemode.invalid", false)?,
-        A::Time(min) => {
-            let v = r.read_float()?;
+        A::Time(b) => {
+            let v = r.read_double()?;
             let unit = r.read_unquoted();
             let f = match unit.as_str() {
                 "d" => 24000.0,
@@ -401,9 +405,13 @@ pub fn parse(ty: &ArgType, r: &mut Reader<'_>, data: &Data, src: Source) -> Resu
                 _ => return Err(r.err0("argument.time.invalid_unit")),
             };
             // The game's rounding (halves up): -0.5t gives 0 ticks, not -1.
-            let ticks = rc_data::java_math::round_f32_to_i32(v * f);
-            if ticks < *min {
+            let ticks = rc_data::java_math::round_to_i64(v * f);
+            let (min, max) = (b.min.unwrap_or(i32::MIN), b.max.unwrap_or(i32::MAX));
+            if ticks < i64::from(min) {
                 return Err(r.err("argument.time.tick_count_too_low", vec![min.to_string(), ticks.to_string()]));
+            }
+            if ticks > i64::from(max) {
+                return Err(r.err("argument.time.tick_count_too_high", vec![max.to_string(), ticks.to_string()]));
             }
         }
         A::Resource(reg) => {
@@ -411,9 +419,6 @@ pub fn parse(ty: &ArgType, r: &mut Reader<'_>, data: &Data, src: Source) -> Resu
             if data.has_registry(reg) && !data.contains(reg, &id) {
                 return Err(r.err("argument.resource.not_found", vec![id, reg.clone()]));
             }
-        }
-        A::ResourceKey(_) => {
-            read_id(r)?;
         }
         A::ResourceOrTag(reg) => {
             if r.next_is('#') {
@@ -428,12 +433,6 @@ pub fn parse(ty: &ArgType, r: &mut Reader<'_>, data: &Data, src: Source) -> Resu
                     return Err(r.err("argument.resource.not_found", vec![id, reg.clone()]));
                 }
             }
-        }
-        A::ResourceOrTagKey(_) => {
-            if r.next_is('#') {
-                r.skip();
-            }
-            read_id(r).inspect_err(|_| r.cursor = start)?;
         }
         A::ResourceSelector(reg) => {
             let s0 = r.cursor;
@@ -1708,11 +1707,11 @@ pub fn suggest(ty: &ArgType, b: &mut Builder<'_>, data: &Data, src: Source) -> b
                 b.add(s);
             }
         }
-        A::Resource(reg) | A::ResourceKey(reg) | A::ResourceSelector(reg) => match data.registry(reg) {
+        A::Resource(reg) | A::ResourceSelector(reg) => match data.registry(reg) {
             Some(e) => b.suggest_resources(e),
             None => return true,
         },
-        A::ResourceOrTag(reg) | A::ResourceOrTagKey(reg) => match data.registry(reg) {
+        A::ResourceOrTag(reg) => match data.registry(reg) {
             Some(e) => {
                 let tags = data.tag_names(reg);
                 b.suggest_resources_with(tags, "#", "", |_| None);
@@ -1744,18 +1743,19 @@ pub fn suggest(ty: &ArgType, b: &mut Builder<'_>, data: &Data, src: Source) -> b
     false
 }
 
-/// Named provider (§ 1.4); `true`: asked of the server.
-pub fn custom_suggestions(id: &str, b: &mut Builder<'_>, data: &Data) -> bool {
-    match id {
-        "minecraft:available_sounds" => b.suggest_resources(data.sound_ids()),
-        "minecraft:summonable_entities" => {
+/// Suggestions given by the tree (§ 1.4); `true`: asked of the server.
+pub fn custom_suggestions(from: &CustomSuggestions, b: &mut Builder<'_>, data: &Data) -> bool {
+    match from {
+        CustomSuggestions::AvailableSounds => b.suggest_resources(data.sound_ids()),
+        CustomSuggestions::SummonableEntities => {
             let ids: Vec<&String> = data.summonable.iter().map(|(i, _)| i).collect();
             b.suggest_resources_with(ids, "", "", |i| {
                 data.summonable.iter().find(|(x, _)| x == i).map(|(_, k)| Tooltip::Key(k.clone()))
             });
         }
-        "minecraft:post_effects" => b.suggest_resources(&data.post_effects),
-        _ => return true,
+        CustomSuggestions::PostEffects => b.suggest_resources(&data.post_effects),
+        CustomSuggestions::Literal(words) => b.suggest_matching(words),
+        CustomSuggestions::FromServer => return true,
     }
     false
 }
@@ -1763,6 +1763,8 @@ pub fn custom_suggestions(id: &str, b: &mut Builder<'_>, data: &Data) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TIME: ArgType = ArgType::Time(Bounds { min: Some(0), max: None });
 
     fn run(ty: &ArgType, s: &str, data: &Data) -> Result<usize, &'static str> {
         let c: Vec<char> = s.chars().collect();
@@ -1775,11 +1777,11 @@ mod tests {
     #[test]
     fn time_rounds_negative_halves_up() {
         let d = Data::default();
-        assert_eq!(run(&ArgType::Time(0), "-0.5t", &d), Ok(5));
-        assert_eq!(run(&ArgType::Time(0), "-0.5", &d), Ok(4));
+        assert_eq!(run(&TIME, "-0.5t", &d), Ok(5));
+        assert_eq!(run(&TIME, "-0.5", &d), Ok(4));
         let c: Vec<char> = "-1.5".chars().collect();
         let mut r = Reader::new(&c, 0);
-        let refusal = parse(&ArgType::Time(0), &mut r, &d, Source { restricted: true, selectors: true }).unwrap_err();
+        let refusal = parse(&TIME, &mut r, &d, Source { restricted: true, selectors: true }).unwrap_err();
         assert_eq!(refusal.key, "argument.time.tick_count_too_low");
         assert_eq!(refusal.args, ["0", "-1"]);
     }
@@ -1827,9 +1829,9 @@ mod tests {
     #[test]
     fn misc_args() {
         let d = Data::default();
-        assert_eq!(run(&ArgType::Time(0), "1.5d", &d), Ok(4));
-        assert_eq!(run(&ArgType::Time(0), "1x", &d), Err("argument.time.invalid_unit"));
-        assert_eq!(run(&ArgType::Time(1), "0", &d), Err("argument.time.tick_count_too_low"));
+        assert_eq!(run(&TIME, "1.5d", &d), Ok(4));
+        assert_eq!(run(&TIME, "1x", &d), Err("argument.time.invalid_unit"));
+        assert_eq!(run(&ArgType::Time(Bounds { min: Some(1), max: None }), "0", &d), Err("argument.time.tick_count_too_low"));
         assert_eq!(run(&ArgType::HexColor, "F0a", &d), Ok(3));
         assert_eq!(run(&ArgType::HexColor, "+F0000", &d), Ok(6));
         assert_eq!(run(&ArgType::HexColor, "ggg", &d), Err("command.exception"));

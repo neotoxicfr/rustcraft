@@ -8,7 +8,7 @@
 mod cipher;
 mod frame;
 
-pub use cipher::Cfb8;
+pub use cipher::{Cfb8, StreamKey};
 pub use frame::{FrameDecoder, FrameEncoder, MAX_FRAME_LEN, MAX_UNCOMPRESSED_LEN, Next, inflate};
 
 use thiserror::Error;

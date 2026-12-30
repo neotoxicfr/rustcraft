@@ -90,7 +90,7 @@ fn read_container(r: &mut Reader<'_>, kind: Kind, ctx: &ChunkContext) -> Result<
         }
         (Kind::Blocks, 1..=4) => (4, true),
         (Kind::Blocks, 5..=8) => (sent, true),
-        (Kind::Biomes, 1..=3) => (sent, true),
+        (Kind::Biomes, 1..=8) => (sent, true),
         _ => (global_bits, false),
     };
     let palette = if has_palette {

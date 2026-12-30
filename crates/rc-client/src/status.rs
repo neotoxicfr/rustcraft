@@ -29,11 +29,60 @@ pub const ICON_SIDE: u32 = 64;
 pub struct ServerAddress {
     pub host: String,
     pub port: u16,
+    /// What `?key=value&…` after the address and `id@` before it say, told to the server in the
+    /// handshake. The last of several values of a key counts.
+    pub properties: Vec<(String, String)>,
+}
+
+/// Property of the address typed, when the server joined goes by another one.
+const ORIGIN: &str = "_o";
+/// Property of what stands before the `@` of an address.
+const ACCOUNT: &str = "_id";
+
+/// `key=value&…`, each side with the escapes of a web form; `None`: a broken escape.
+fn read_properties(text: &str) -> Option<Vec<(String, String)>> {
+    let mut list = Vec::new();
+    for one in text.split('&') {
+        let (key, value) = one.split_once('=').unwrap_or((one, ""));
+        set_property(&mut list, form_decode(key)?, form_decode(value)?);
+    }
+    Some(list)
+}
+
+fn set_property(list: &mut Vec<(String, String)>, key: String, value: String) {
+    list.retain(|p| p.0 != key);
+    list.push((key, value));
+}
+
+fn form_decode(text: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        out.push(match b {
+            b'+' => b' ',
+            b'%' => {
+                let mut digit = || char::from(bytes.next()?).to_digit(16);
+                (digit()? << 4 | digit()?) as u8
+            }
+            b => b,
+        });
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
+fn form_encode(out: &mut String, text: &str) {
+    for b in text.bytes() {
+        match b {
+            b' ' => out.push('+'),
+            b if b.is_ascii_alphanumeric() || b".-*_".contains(&b) => out.push(b.into()),
+            b => out.push_str(&format!("%{b:02X}")),
+        }
+    }
 }
 
 impl ServerAddress {
     pub fn new(host: impl Into<String>, port: u16) -> Self {
-        ServerAddress { host: host.into(), port }
+        ServerAddress { host: host.into(), port, properties: Vec::new() }
     }
 
     /// Fallback address for an invalid input.
@@ -43,7 +92,20 @@ impl ServerAddress {
 
     /// Parses `host`, `host:port`, `[v6]` or `[v6]:port`; `None` if empty or malformed.
     /// More than one ":" without brackets: the whole string is the host (bare IPv6, default port).
+    /// Around it, the [`Self::properties`].
     pub fn try_parse(input: &str) -> Option<Self> {
+        let (input, mut properties) = match input.rsplit_once('?') {
+            Some((address, "")) => (address, Vec::new()),
+            Some((address, list)) => (address, read_properties(list)?),
+            None => (input, Vec::new()),
+        };
+        let input = match input.split_once('@') {
+            Some((account, address)) => {
+                set_property(&mut properties, ACCOUNT.into(), account.into());
+                address
+            }
+            None => input,
+        };
         let (host, port) = if let Some(rest) = input.strip_prefix('[') {
             let close = rest.find(']')?;
             let host = &rest[..close];
@@ -65,7 +127,7 @@ impl ServerAddress {
             Some(p) if p.bytes().all(|c| c.is_ascii_digit()) => p.parse::<u16>().ok()?,
             Some(_) => return None,
         };
-        (!host.is_empty()).then(|| ServerAddress::new(host, port))
+        (!host.is_empty()).then(|| ServerAddress { properties, ..ServerAddress::new(host, port) })
     }
 
     /// Tolerant parsing: invalid input → `server.invalid:25565`.
@@ -86,6 +148,30 @@ pub struct Resolved {
     pub host: String,
     pub port: u16,
     pub addrs: Vec<SocketAddr>,
+}
+
+impl Resolved {
+    /// Host of the handshake: the name joined, then the properties of the address, with the address
+    /// typed among them when it is not the one joined. An origin written in the address is never
+    /// passed on as it is.
+    pub fn announced_host(&self, typed: &ServerAddress) -> String {
+        let mut properties = typed.properties.clone();
+        if self.host != typed.host || self.port != typed.port {
+            set_property(&mut properties, ORIGIN.into(), format!("{}:{}", typed.host, typed.port));
+        } else {
+            properties.retain(|p| p.0 != ORIGIN);
+        }
+        let mut out = self.host.clone();
+        for (i, (key, value)) in properties.iter().enumerate() {
+            out.push(if i == 0 { '?' } else { '&' });
+            form_encode(&mut out, key);
+            if !value.is_empty() {
+                out.push('=');
+                form_encode(&mut out, value);
+            }
+        }
+        out
+    }
 }
 
 fn system_resolve(host: &str, port: u16) -> Option<Resolved> {
@@ -580,7 +666,8 @@ fn status_response(
     let mut s = open(&resolved.addrs, deadline)?;
     arm(&s, deadline)?;
     let mut hs = Vec::new();
-    rc_packets::play::write_handshake(&mut hs, rc_packets::PROTOCOL, &typed.host, typed.port, 1);
+    let host = resolved.announced_host(typed);
+    rc_packets::play::write_handshake(&mut hs, rc_packets::PROTOCOL, &host, resolved.port, 1);
     send(&mut s, 0x00, &hs)?;
     send(&mut s, 0x00, &[])?;
     let (id, body) = recv(&mut s)?;
@@ -708,6 +795,27 @@ mod tests {
         assert_eq!(p("[::1"), None);
         assert_eq!(ServerAddress::parse("host:x"), ServerAddress::invalid());
         assert!(!ServerAddress::is_valid(""));
+    }
+
+    /// The account before the address and the properties after it reach the server in the handshake,
+    /// with the address typed when a redirect gave another one.
+    #[test]
+    fn what_an_address_says_goes_in_the_handshake() {
+        let typed = ServerAddress::try_parse("me@example.com:25570?lobby=red+one&vip&lobby=%C3%A9").unwrap();
+        assert_eq!((typed.host.as_str(), typed.port), ("example.com", 25570));
+        let to = |host: &str, port| Resolved { host: host.into(), port, addrs: Vec::new() };
+        let same = to("example.com", 25570);
+        assert_eq!(same.announced_host(&typed), "example.com?vip&lobby=%C3%A9&_id=me");
+        assert_eq!(
+            to("node.example.com", 25570).announced_host(&typed),
+            "node.example.com?vip&lobby=%C3%A9&_id=me&_o=example.com%3A25570"
+        );
+        assert_eq!(same.announced_host(&ServerAddress::new("example.com", 25570)), "example.com");
+        // An origin made up in the address does not pass.
+        let made_up = ServerAddress::try_parse("example.com:25570?_o=elsewhere&a").unwrap();
+        assert_eq!(same.announced_host(&made_up), "example.com?a");
+        assert_eq!(ServerAddress::try_parse("example.com?a=%4"), None);
+        assert_eq!(ServerAddress::try_parse("example.com?"), Some(ServerAddress::new("example.com", 25565)));
     }
 
     #[test]

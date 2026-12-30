@@ -1,5 +1,5 @@
 //! Bench of the connection encryption without online services: a fake local server sends an
-//! encryption request (no `join` required, like a proxy), checks the decrypted challenge,
+//! encryption request (no `join` required, like a proxy), checks the signature of the answer,
 //! switches to AES-128 CFB8, finishes the login and waits for the client's encrypted
 //! acknowledgement. Then a second pass requires authentication: without a token, the client
 //! must refuse cleanly.
@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rc_client::ids::Ids;
+use rc_client::login_keys::{self, KeyPair, Opening, SERVER_NAME};
 use rc_client::{Config, Event};
 use rc_net::{FrameDecoder, FrameEncoder};
 use rc_proto::Reader;
@@ -40,29 +41,15 @@ fn send(s: &mut TcpStream, enc: &mut FrameEncoder, id: i32, body: &[u8]) {
     s.write_all(&wire).expect("write");
 }
 
-fn bytes(r: &mut Reader<'_>) -> Vec<u8> {
-    let n = read_varint(r).expect("length") as usize;
-    r.take(n).expect("bytes").to_vec()
-}
-
 fn server(listener: TcpListener, ids: Ids, authenticate: bool) -> Result<String, String> {
-    use rsa::pkcs8::EncodePublicKey;
-    use rsa::traits::Decryptor;
     let (mut s, _) = listener.accept().map_err(|e| e.to_string())?;
     let (mut dec, mut enc) = (FrameDecoder::new(), FrameEncoder::new());
     read_packet(&mut s, &mut dec)?; // handshake
     read_packet(&mut s, &mut dec)?; // hello
-    let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
-    let key = rsa::PrivateKey::new(&mut rng, 1024).map_err(|e| e.to_string())?;
-    let der = key.to_public_key().to_public_key_der().map_err(|e| e.to_string())?.as_bytes().to_vec();
-    let challenge = [7u8, 1, 2, 9];
+    let own = KeyPair::generate()?;
+    let opening = Opening { salt: 7129, server_name: SERVER_NAME.into(), public_key: own.public.clone(), authenticate };
     let mut body = Vec::new();
-    rc_proto::write_str(&mut body, "");
-    write_varint(&mut body, der.len() as i32);
-    body.extend_from_slice(&der);
-    write_varint(&mut body, 4);
-    body.extend_from_slice(&challenge);
-    body.push(u8::from(authenticate));
+    opening.write(&mut body);
     send(&mut s, &mut enc, ids.login_encryption_request, &body);
     let p = read_packet(&mut s, &mut dec)?;
     let mut r = Reader::new(&p);
@@ -70,27 +57,29 @@ fn server(listener: TcpListener, ids: Ids, authenticate: bool) -> Result<String,
     if id != ids.login_key {
         return Err(format!("packet {id} instead of the encryption response"));
     }
-    let dk = rsa::pkcs1v15::DecryptingKey::new(key);
-    let secret: [u8; 16] =
-        dk.decrypt(&bytes(&mut r)).map_err(|e| e.to_string())?.try_into().map_err(|_| "secret ≠ 16")?;
-    if dk.decrypt(&bytes(&mut r)).map_err(|e| e.to_string())? != challenge {
-        return Err("incorrect challenge".into());
+    let (client_key, signature) = login_keys::read_answer(&mut r).map_err(|e| e.to_string())?;
+    let keys = login_keys::as_server(own, &opening, "AgentOnline", &client_key, &signature)?;
+    send(&mut s, &mut enc, ids.login_apply_options, &[1]);
+    let ack = read_packet(&mut s, &mut dec)?;
+    if read_varint(&mut Reader::new(&ack)).ok() != Some(ids.login_options_applied) {
+        return Err("encryption not acknowledged".into());
     }
-    enc.enable_encryption(&secret);
-    dec.enable_encryption(&secret);
+    enc.enable_encryption(&keys.to_client);
+    dec.enable_encryption(&keys.to_server);
     // Login finished (profile without properties, then the session identifier), encrypted.
     let mut fin = Vec::new();
     fin.extend_from_slice(&0x1234u128.to_be_bytes());
     rc_proto::write_str(&mut fin, "AgentOnline");
     write_varint(&mut fin, 0);
     fin.extend_from_slice(&0x5678u128.to_be_bytes());
+    fin.push(0);
     send(&mut s, &mut enc, ids.login_finished, &fin);
     let ack = read_packet(&mut s, &mut dec)?;
     let id = read_varint(&mut Reader::new(&ack)).map_err(|e| e.to_string())?;
     if id != ids.login_acknowledged {
         return Err(format!("unreadable encrypted acknowledgement (packet {id})"));
     }
-    Ok("challenge verified, encrypted acknowledgement received and decrypted".into())
+    Ok("signature verified, encrypted acknowledgement received and decrypted".into())
 }
 
 fn run(data: &Arc<rc_data::VersionData>, authenticate: bool) {

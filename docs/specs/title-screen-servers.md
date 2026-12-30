@@ -243,7 +243,7 @@ Origin (X, Y) = corner of the row's content, Lc = content width.
 TCP connection to the resolved address, ordinary frames (VarInt length), without compression nor
 encryption.
 
-1. Handshake (`intention`, id 0x00): protocol **777**, host = **typed host** (not the SRV
+1. Handshake (`intention`, id 0x00): protocol **779**, host = **typed host** (not the SRV
    target), port = **typed port**, intention **1** (status). Format in `connection.md`.
 2. Status request (id 0x00, empty).
 3. Status response (id 0x00): JSON string (≤ 32767 characters, tolerant reading), § 3.3.
@@ -252,7 +252,7 @@ encryption.
    returned value is not used). Close (`multiplayer.status.finished`).
 
 - Second status response → disconnect (`multiplayer.status.unrequested`).
-- Final state: protocol of the response = 777 → "succeeded", otherwise "incompatible".
+- Final state: protocol of the response = 779 → "succeeded", otherwise "incompatible".
 - Disconnect before any response → MOTD `cannot_connect`, empty status text, then attempt of the
   legacy ping (§ 3.5).
 - Disconnect after the response but before the pong → no legacy ping and no final state: the row

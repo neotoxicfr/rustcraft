@@ -51,11 +51,9 @@ impl DimensionHeight {
 pub struct SpawnInfo {
     pub dimension_type: i32,
     pub dimension: String,
-    pub hashed_seed: i64,
     pub game_mode: i32,
     /// Previous mode, absent if there is none.
     pub previous_game_mode: Option<i32>,
-    pub debug: bool,
     pub flat: bool,
     pub last_death: Option<(String, BlockPos)>,
     pub portal_cooldown: i32,
@@ -66,14 +64,12 @@ pub fn read_spawn_info(r: &mut Reader<'_>) -> Result<SpawnInfo> {
     Ok(SpawnInfo {
         dimension_type: read_varint(r)?,
         dimension: read_str(r, ID_MAX)?.to_owned(),
-        hashed_seed: i64::decode(r)?,
         game_mode: read_varint(r)?,
         // Coded + 1, 0 = absent.
         previous_game_mode: match read_varint(r)? {
             0 => None,
             v => Some(v - 1),
         },
-        debug: bool::decode(r)?,
         flat: bool::decode(r)?,
         last_death: if bool::decode(r)? { Some((read_str(r, ID_MAX)?.to_owned(), BlockPos::decode(r)?)) } else { None },
         portal_cooldown: read_varint(r)?,

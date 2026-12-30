@@ -14,6 +14,7 @@ mod dns;
 pub mod extra;
 pub mod ids;
 pub mod link;
+pub mod login_keys;
 pub mod memory;
 pub mod netstats;
 pub mod progress;
@@ -41,6 +42,8 @@ use rc_packets::config::{DimensionHeight, Login, SpawnInfo};
 pub struct Config {
     pub host: String,
     pub port: u16,
+    /// What the address says beyond its host and port ([`status::ServerAddress::properties`]).
+    pub properties: Vec<(String, String)>,
     pub name: String,
     /// Client information sent during configuration (language, render distance, skin parts…).
     pub info: rc_packets::play::ClientInformation,
@@ -393,6 +396,8 @@ pub enum Event {
     Transfer {
         host: String,
         port: u16,
+        /// Handed back to the server joined, as those of a typed address.
+        properties: Vec<(String, String)>,
     },
     /// Enforced resource pack (§ 9, `resource-packs.md` § 5); URL already validated (http/https).
     PackPush {
@@ -480,6 +485,8 @@ pub enum EntityEvent {
     Sync(rc_packets::entity::PositionSync),
     Head { id: i32, yaw: f32 },
     Motion { id: i32, velocity: [f64; 3] },
+    /// Velocity to add to that of the entity.
+    Push { id: i32, impulse: [f64; 3] },
     Data { id: i32, values: Vec<(u8, rc_packets::entity::Meta)> },
     Equipment { id: i32, slots: rc_packets::entity::Equipment },
     Event { id: i32, event: i8 },

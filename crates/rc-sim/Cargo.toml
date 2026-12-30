@@ -39,9 +39,7 @@ rc-worldgen = { path = "../rc-worldgen" }
 rc-commands.workspace = true
 rc-net.workspace = true
 # Authenticated, encrypted LAN (lan/auth.rs); world icon in the status.
-rsa.workspace = true
 getrandom.workspace = true
-rand_core.workspace = true
 base64.workspace = true
 
 [dev-dependencies]

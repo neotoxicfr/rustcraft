@@ -17,12 +17,10 @@ pub struct Explosion {
     pub center: [f64; 3],
     pub radius: f32,
     pub blocks: i32,
-    pub knockback: Option<[f64; 3]>,
-    pub particle: Particle,
-    pub sound: SoundRef,
+    pub particle: Option<Particle>,
+    pub sound: Option<SoundRef>,
     /// Block particles: (particle, scale, speed, weight).
     pub block_particles: Vec<(Particle, f32, f32, i32)>,
-    pub play_sound: bool,
 }
 
 /// Server link (§ 11): known type (0 to 9) or free-form label.
@@ -251,7 +249,10 @@ fn read_report(r: &mut Reader<'_>) -> rc_proto::Result<Vec<(String, String)>> {
 fn read_transfer(r: &mut Reader<'_>) -> rc_proto::Result<Event> {
     let host = str_owned(r, 32767)?;
     let port = read_varint(r)?;
-    Ok(Event::Transfer { host, port: port.clamp(0, 65535) as u16 })
+    let n = rc_proto::read_count(r, 2)?;
+    let properties =
+        (0..n).map(|_| Ok((str_owned(r, 32767)?, str_owned(r, 32767)?))).collect::<rc_proto::Result<_>>()?;
+    Ok(Event::Transfer { host, port: port.clamp(0, 65535) as u16, properties })
 }
 
 /// Configuration packets of this module.
@@ -387,26 +388,15 @@ fn explosion(r: &mut Reader<'_>, meta: &MetaCodec) -> rc_proto::Result<Event> {
     let center = vec3(r)?;
     let radius = f32::decode(r)?;
     let blocks = i32::decode(r)?;
-    let knockback = if bool::decode(r)? { Some(vec3(r)?) } else { None };
-    let particle = meta.particle(r)?;
-    let sound = read_sound_ref(r)?;
+    let particle = if bool::decode(r)? { Some(meta.particle(r)?) } else { None };
+    let sound = if bool::decode(r)? { Some(read_sound_ref(r)?) } else { None };
     let n = rc_proto::read_count(r, 4)?;
     let mut block_particles = Vec::with_capacity(n);
     for _ in 0..n {
         let p = meta.particle(r)?;
         block_particles.push((p, f32::decode(r)?, f32::decode(r)?, read_varint(r)?));
     }
-    let play_sound = bool::decode(r)?;
-    Ok(Event::Explode(Box::new(Explosion {
-        center,
-        radius,
-        blocks,
-        knockback,
-        particle,
-        sound,
-        block_particles,
-        play_sound,
-    })))
+    Ok(Event::Explode(Box::new(Explosion { center, radius, blocks, particle, sound, block_particles })))
 }
 
 #[cfg(test)]

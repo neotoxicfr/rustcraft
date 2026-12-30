@@ -88,7 +88,7 @@ mod tests {
             check("minecraft:minimum_attack_charge", "1.5f"),
             Err("Value must be within range [0.0;1.0]: 1.5".into())
         );
-        assert_eq!(check("minecraft:rarity", "'legendary'"), Err("Unknown element name:legendary".into()));
+        assert_eq!(check("minecraft:rarity", "'legendary'"), Err("Unknown element name: legendary".into()));
         assert_eq!(check("minecraft:rarity", "1"), Err("Not a string".into()));
         assert_eq!(check("minecraft:dye", "'red'"), Ok(()));
         assert_eq!(

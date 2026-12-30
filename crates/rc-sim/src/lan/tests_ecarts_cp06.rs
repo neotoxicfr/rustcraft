@@ -281,8 +281,8 @@ fn at(x: f64) -> PlayerPlace {
 fn told(tracker: &mut PlayerTracker, places: &[PlayerPlace]) -> Vec<String> {
     let units = |d: &Delta| match d {
         Delta::Linear(d) => format!("straight {d:?}"),
-        Delta::Step(ticks, d) => format!("{ticks} ticks {d:?}"),
-        Delta::Steps(steps) => format!("steps {steps:?}"),
+        Delta::Step(ticks, d, _) => format!("{ticks} ticks {d:?}"),
+        Delta::Steps(steps, _) => format!("steps {steps:?}"),
     };
     let each = |e: EntityEvent| match e {
         EntityEvent::Move(m) => {
@@ -290,7 +290,8 @@ fn told(tracker: &mut PlayerTracker, places: &[PlayerPlace]) -> Vec<String> {
             format!("move {} {:?}", m.delta.as_ref().map(units).unwrap_or_default(), m.rot)
         }
         EntityEvent::Sync(s) => {
-            format!("sync {:?} {:?}", s.path.end(), s.path.steps.iter().map(|s| s.1).collect::<Vec<_>>())
+            let ticks: Vec<_> = s.path.steps.iter().map(|s| s.1).collect();
+            format!("sync {:?} {ticks:?} head {}", s.path.end(), s.head_yaw)
         }
         EntityEvent::Head { yaw, .. } => format!("head {yaw}"),
         EntityEvent::Motion { velocity, .. } => format!("motion {velocity:?}"),
@@ -320,7 +321,7 @@ fn a_walk_is_told_one_tick_in_two() {
 }
 
 /// A turn goes with the step, the head with the next one; a jump, a landing, a long way or the end of a ride tell
-/// the whole place; carried, only the way it faces; gliding, its velocity too.
+/// the whole place, head included; carried, only the way it faces; gliding, its velocity too.
 #[test]
 fn the_other_moves_of_a_player() {
     let turned = PlayerPlace { yaw: 90.0, ..at(0.0) };
@@ -328,13 +329,13 @@ fn the_other_moves_of_a_player() {
     let _ = told(&mut tracker, &[at(0.0); 2]);
     assert_eq!(told(&mut tracker, &[turned; 2]), ["move  Some((90.0, 0.0))", ""]);
     let jump = PlayerPlace { on_ground: false, ..turned };
-    assert_eq!(told(&mut tracker, &[jump; 2]), ["sync [0.0, 64.0, 0.5] [2], head 90", ""]);
+    assert_eq!(told(&mut tracker, &[jump; 2]), ["sync [0.0, 64.0, 0.5] [2] head 90", ""]);
     let far = PlayerPlace { pos: [9.0, 64.0, 0.5], ..jump };
-    assert_eq!(told(&mut tracker, &[far; 2]), ["sync [9.0, 64.0, 0.5] [2]", ""]);
+    assert_eq!(told(&mut tracker, &[far; 2]), ["sync [9.0, 64.0, 0.5] [2] head 90", ""]);
     let ride = PlayerPlace { pos: [9.5, 64.0, 0.5], passenger: true, ..far };
     assert_eq!(told(&mut tracker, &[ride; 2]), ["", ""]);
     let down = PlayerPlace { passenger: false, ..ride };
-    assert_eq!(told(&mut tracker, &[down; 2]), ["sync [9.5, 64.0, 0.5] [2]", ""]);
+    assert_eq!(told(&mut tracker, &[down; 2]), ["sync [9.5, 64.0, 0.5] [2] head 90", ""]);
     // Its data changed between two looks: the next step lasts one tick.
     let near = PlayerPlace { pos: [9.75, 64.0, 0.5], ..down };
     assert!(tracker.tick(ID, &down, false).is_some_and(|m| m.steps.iter().all(Option::is_none)));
@@ -410,7 +411,7 @@ fn the_steps_of_the_mobs_say_how_long_they_last() {
     };
     let pig = of("minecraft:pig");
     assert!(pig.len() >= 3, "{pig:?}");
-    let ticks: Vec<_> = pig.iter().map(|d| if let Delta::Step(ticks, _) = d { *ticks } else { 0 }).collect();
+    let ticks: Vec<_> = pig.iter().map(|d| if let Delta::Step(ticks, ..) = d { *ticks } else { 0 }).collect();
     assert_eq!(ticks[1..], vec![3; ticks.len() - 1], "{pig:?}");
     let shulker = of("minecraft:shulker");
     assert!(shulker.iter().filter(|d| **d == Delta::Linear([4096, 0, 0])).count() >= 2, "{shulker:?}");
@@ -443,11 +444,11 @@ fn a_bounce_ends_a_step_of_a_player() {
     assert_eq!(told(&mut tracker, &[at(0.875), bounced(1.0)]), ["", "move steps [(2, [1024, 0, 0])] None"]);
     // The whole place: the same steps.
     let up = PlayerPlace { on_ground: false, ..at(1.25) };
-    assert_eq!(told(&mut tracker, &[bounced(1.125), up]), ["", "sync [1.25, 64.0, 0.5] [1, 1]"]);
+    assert_eq!(told(&mut tracker, &[bounced(1.125), up]), ["", "sync [1.25, 64.0, 0.5] [1, 1] head 0"]);
     // Carried: what was kept is forgotten.
     let ride = PlayerPlace { passenger: true, ..up };
     let _ = told(&mut tracker, &[PlayerPlace { bounced: true, ..up }, ride, ride]);
-    assert_eq!(told(&mut tracker, &[up]), ["sync [1.25, 64.0, 0.5] [2]"]);
+    assert_eq!(told(&mut tracker, &[up]), ["sync [1.25, 64.0, 0.5] [2] head 0"]);
 }
 
 /// Slime all over the floor.

@@ -394,7 +394,7 @@ pub(crate) fn read(shape: &Shape, v: &Nbt, d: Known<'_>) -> Read {
         Shape::Ident => text_or(ident_of(v)),
         Shape::Enum(names) => match v.as_str() {
             Some(s) if names.iter().any(|(n, _)| *n == s) => Read::ok(v.clone()),
-            Some(s) => Read::err(format!("Unknown element name:{s}")),
+            Some(s) => Read::err(format!("Unknown element name: {s}")),
             None => Read::err(NOT_A_STRING),
         },
         Shape::Named(registry) => text_or(named(registry, v, d)),
@@ -922,7 +922,7 @@ fn kind(kinds: &Kinds, v: &Nbt, d: Known<'_>) -> Read {
         }),
         None => match given.as_str() {
             Some(s) if kinds.cases.iter().any(|(n, ..)| *n == s) => Ok(s.to_owned()),
-            Some(s) => Err(format!("Unknown element name:{s}")),
+            Some(s) => Err(format!("Unknown element name: {s}")),
             None => Err(NOT_A_STRING.to_owned()),
         },
     };

@@ -11,7 +11,7 @@ pub struct Node {
     pub kind: Kind,
     pub name: String,
     pub arg: Option<ArgType>,
-    pub suggestions: Option<String>,
+    pub suggestions: Option<rc_packets::commands::CustomSuggestions>,
     pub executable: bool,
     pub restricted: bool,
     pub redirect: Option<NodeId>,

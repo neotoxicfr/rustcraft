@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender};
 use rc_client::ids::Ids;
+use rc_client::login_keys;
 use rc_data::{Bound, Phase, VersionData};
 use rc_net::{FrameDecoder, FrameEncoder};
 use rc_proto::varint::{read_varint, write_varint};
@@ -18,6 +19,13 @@ use rc_proto::{Decode, Encode, Reader, read_str, write_str};
 
 /// Compression threshold of the integrated server.
 pub const COMPRESSION: i32 = 256;
+
+/// Options of a connection the login puts in force, by bit.
+const OPTION_ENCRYPTION: u8 = 1;
+const OPTION_COMPRESSION: u8 = 2;
+
+/// Longest address in a handshake: the one the client looked up may follow the host's name.
+const HANDSHAKE_ADDRESS: usize = 1024;
 
 /// Silence after which a connection not yet in game is dropped.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -45,8 +53,9 @@ pub struct Shared {
     pub stop: AtomicBool,
     /// World icon (`data:image/png;base64,…`, 64 × 64) for the status.
     pub icon: Option<String>,
-    /// RSA key pair, created by the listening thread before the first connection.
-    pub keys: std::sync::OnceLock<super::auth::Keys>,
+    /// The guests' accounts are asked for and their connections encrypted, as in a world opened to
+    /// the local network; not in the scenes compared with an official server in offline mode.
+    pub authenticated: bool,
     /// Host profile (name, UUID).
     pub host: (String, u128),
     /// Last status built and its time.
@@ -69,13 +78,14 @@ pub(crate) fn random_session_id() -> u128 {
 }
 
 /// Body of the login's last packet, as the game reads it: the profile (UUID, name, properties),
-/// then the session identifier. Without the identifier an official client reads past the end of
-/// the packet and drops the connection before the configuration.
+/// then the session identifier and the options it puts in force. Without them an official client reads
+/// past the end of the packet and drops the connection before the configuration.
 pub(crate) fn write_login_finished(w: &mut Vec<u8>, profile: &super::auth::Profile, session_id: u128) {
     profile.uuid.encode(w);
     write_str(w, &profile.name);
     super::encode::properties(w, &profile.properties);
     session_id.encode(w);
+    w.push(OPTION_COMPRESSION);
 }
 
 /// Player arrived in game, passed to the server.
@@ -103,16 +113,6 @@ pub fn listen(port: u16, sh: Arc<Shared>, joined: Sender<Joined>) -> std::io::Re
     let port = l.local_addr()?.port();
     l.set_nonblocking(true)?;
     std::thread::Builder::new().name("lan-listen".into()).spawn(move || {
-        // Keys of the open world (the game creates them when the integrated server starts);
-        // connections wait in the listen queue meanwhile.
-        if sh.keys.get().is_none() {
-            match super::auth::Keys::generate() {
-                Ok(k) => {
-                    let _ = sh.keys.set(k);
-                }
-                Err(e) => eprintln!("lan: {e} (offline guests)"),
-            }
-        }
         while !sh.stop.load(Ordering::Acquire) {
             match l.accept() {
                 Ok((s, addr)) => {
@@ -366,7 +366,7 @@ pub(crate) fn handle(
     let mut r = Reader::new(&p);
     let _id = read_varint(&mut r).map_err(std::io::Error::other)?;
     let protocol = read_varint(&mut r).map_err(std::io::Error::other)?;
-    let _host = read_str(&mut r, 255).map_err(std::io::Error::other)?;
+    let _host = read_str(&mut r, HANDSHAKE_ADDRESS).map_err(std::io::Error::other)?;
     let _port = u16::decode(&mut r).map_err(std::io::Error::other)?;
     let intent = read_varint(&mut r).map_err(std::io::Error::other)?;
     if intent == 1 {
@@ -387,24 +387,38 @@ pub(crate) fn handle(
     // authentication (the integrated server requires authentication).
     let profile = if name.eq_ignore_ascii_case(&sh.host.0) {
         super::auth::Profile { name: sh.host.0.clone(), uuid: sh.host.1, properties: Vec::new() }
-    } else if let Some(keys) = sh.keys.get() {
+    } else if sh.authenticated {
         let verify = super::auth::VERIFY.load(Ordering::Relaxed);
-        let challenge = super::auth::challenge();
-        io.send_with(ids.login_encryption_request, |w| {
-            super::auth::write_request(w, &keys.public_der, &challenge, verify)
-        })?;
+        let own = login_keys::KeyPair::generate().map_err(std::io::Error::other)?;
+        let mut salt = [0; 8];
+        let _ = getrandom::fill(&mut salt);
+        let opening = login_keys::Opening {
+            salt: i64::from_be_bytes(salt),
+            server_name: login_keys::SERVER_NAME.into(),
+            public_key: own.public.clone(),
+            authenticate: verify,
+        };
+        io.send_with(ids.login_encryption_request, |w| opening.write(w))?;
+        let refused = || std::io::Error::other("protocol error (encryption response)");
         let p = io.next()?;
         let mut r = Reader::new(&p);
-        let key = (read_varint(&mut r).ok() == Some(ids.login_key)).then(|| super::auth::read_key(&mut r)).flatten();
-        let Some((secret, digest)) = key.and_then(|(s, c)| super::auth::accept_key(keys, &challenge, &s, &c)) else {
-            return Err(std::io::Error::other("protocol error (encryption response)"));
-        };
-        io.enc.enable_encryption(&secret);
-        io.dec.enable_encryption(&secret);
-        let found = if verify { super::auth::has_joined(&name, &digest) } else { None };
+        if read_varint(&mut r).ok() != Some(ids.login_key) {
+            return Err(refused());
+        }
+        let (guest_key, signature) = login_keys::read_answer(&mut r).map_err(|_| refused())?;
+        let keys = login_keys::as_server(own, &opening, &name, &guest_key, &signature).map_err(|_| refused())?;
+        let found = if verify { super::auth::has_joined(&name, &keys.digest) } else { None };
         if found.is_none() && verify {
             eprintln!("lan: {name} not verified by the session services, offline entry (singleplayer)");
         }
+        // Encrypted from the client's acknowledgement on, in both directions.
+        io.send_with(ids.login_apply_options, |w| w.push(OPTION_ENCRYPTION))?;
+        let p = io.next()?;
+        if read_varint(&mut Reader::new(&p)).ok() != Some(ids.login_options_applied) {
+            return Err(refused());
+        }
+        io.enc.enable_encryption(&keys.to_client);
+        io.dec.enable_encryption(&keys.to_server);
         super::auth::verified_or_offline(&name, found)
     } else {
         super::auth::offline(&name)
@@ -422,9 +436,7 @@ pub(crate) fn handle(
         io.send_with(ids.login_disconnect, |w| write_str(w, &msg))?;
         return Ok(());
     }
-    io.send_with(ids.login_compression, |w| write_varint(w, COMPRESSION))?;
-    io.enc.set_compression(COMPRESSION);
-    io.dec.set_compression(COMPRESSION);
+    io.send_with(ids.login_setup_compression, |w| write_varint(w, COMPRESSION))?;
     io.send_with(ids.login_finished, |w| write_login_finished(w, &profile, sh.session_id))?;
     // Login acknowledgement, then configuration.
     loop {
@@ -434,6 +446,8 @@ pub(crate) fn handle(
             break;
         }
     }
+    io.enc.set_compression(COMPRESSION);
+    io.dec.set_compression(COMPRESSION);
     io.limit = Limit::Configuration(KeepAlive::new(keep_alive, Instant::now()));
     let cfg_brand = pid(d, Phase::Configuration, Bound::ToClient, "custom_payload");
     io.send_with(cfg_brand, |w| {
@@ -765,8 +779,7 @@ mod tests {
         assert!(reason.contains("multiplayer.disconnect.slow_login"), "{reason}");
     }
 
-    /// An open world's connection data alone, without a key pair (its guests are not asked for
-    /// their account).
+    /// An open world's connection data alone, its guests not asked for their account.
     fn shared() -> Shared {
         let data = rc_testdata::version_data().expect("version data");
         Shared {
@@ -782,7 +795,7 @@ mod tests {
             tags: Default::default(),
             stop: Default::default(),
             icon: None,
-            keys: Default::default(),
+            authenticated: false,
             host: ("Host".into(), 1),
             status: Default::default(),
             features: Vec::new(),
@@ -837,7 +850,6 @@ mod tests {
             0u128.encode(w);
         });
         enc.encode(&hello, &mut sent).expect("frame");
-        enc.set_compression(COMPRESSION);
         enc.encode(&packet(ids.login_acknowledged, |_| {}), &mut sent).expect("frame");
         client.write_all(&sent).expect("send");
 
@@ -853,10 +865,11 @@ mod tests {
         let mut p = Vec::new();
         let mut packets = Vec::new();
         while dec.next_packet(&mut p).expect("frame") {
-            if packets.is_empty() {
+            packets.push(p.clone());
+            // The announced threshold, then the end of the login: compressed from there on.
+            if packets.len() == 2 {
                 dec.set_compression(COMPRESSION);
             }
-            packets.push(p.clone());
         }
         let last: Vec<i32> =
             packets.iter().rev().take(3).map(|p| read_varint(&mut Reader::new(p)).expect("id")).collect();
