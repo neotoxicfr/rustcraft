@@ -286,8 +286,11 @@ fn run_scenes(tag: &str, before: impl FnOnce() + Send + 'static) -> Option<Vec<(
 const FROZEN: &[(&str, &str)] = &[
     ("primed tnt", "71d0ed00fe626d29"),
     ("cells", "9ff0d4b8d980291b"),
-    ("items", "92891fd167c0a29f"),
-    ("mobs", "97fa0c229fa834fd"),
+    // The push of a current of 26.4.1; with the former one alone 92891fd167c0a29f again (checked).
+    ("items", "d77158f766c8d132"),
+    // The number of the species, which the frostbite of 26.4.1 shifts; with the former numbers alone
+    // 97fa0c229fa834fd again (checked).
+    ("mobs", "6dee3be07e5ea97c"),
     ("decorations", "56b1b1d4c660cd67"),
     // Player boxes in single precision; with the former double sizes c57c813a84dd981a again. Then
     // ECART-M12: the player's velocity on the server is simulated at each tick; with the former

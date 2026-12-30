@@ -300,8 +300,12 @@ fn crowd_on_course(n: usize, ticks: i32) -> (String, usize) {
 /// Then by 26.4.1: the undead no longer freeze and a block without a fall sound sends none. With those
 /// two rules put in the 26.3 code, its trace is this one line by line, the numbers written as names, the
 /// ice of the course naming its own sounds (measured); "f2d72b63…21b1", 24,801 before.
+/// Then by the movement rules of 26.4.1: a fall counted at the end of the crossed blocks (mobs, items
+/// and orbs), out of a fluid only for who swims or jumps, freezing that slows in the air too, a new path
+/// that leaves the stuck counter alone, one hiss per second. With all of them put back "988ee49a…ef43",
+/// 24,968 comes back, with any one of them missing it does not (checked).
 const CROWD_ON_COURSE: (&str, usize) =
-    ("988ee49aa37167d8c5c881ec78af41c0bd1ed712480e4a48c323f07c2217ef43", 24_968);
+    ("f536810a630d41bc9365753099e0ee489c9210e3a017b0d4bf29e16a7a30368e", 24_608);
 
 /// 1,000 mobs, 400 ticks on the course: same bodies and sounds as the stored fingerprint, in a
 /// fresh thread (the per-thread test seed restarts there).
