@@ -4,8 +4,8 @@
             {
                 Brain: {
                     memories: {
-                        b: {value: {value: 1}},
                         "minecraft:home": {value: {pos: [I; 1, 2, 3], dimension: "minecraft:overworld"}},
+                        b: {value: {value: 1}},
                         "minecraft:last_slept": {value: 12345L}
                     }
                 },

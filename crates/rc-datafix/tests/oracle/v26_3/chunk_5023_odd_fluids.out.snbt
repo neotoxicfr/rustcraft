@@ -1,0 +1,12 @@
+{
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
+    UpgradeData: {
+        neighbor_fluid_ticks: [{i: "flowing_water"}, 5],
+        neighbor_block_ticks: [{i: "minecraft:stone"}]
+    },
+    DataVersion: 5023,
+    Heightmaps: 5,
+    blending_data: {max_section: 20, min_section: -4},
+    fluid_ticks: [{i: "minecraft:flowing_water"}, {x: 1}],
+    status: "minecraft:noise_biomes"
+}

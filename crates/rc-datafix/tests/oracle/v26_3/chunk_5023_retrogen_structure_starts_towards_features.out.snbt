@@ -1,0 +1,18 @@
+{
+    DataVersion: 5023,
+    blending_data: {max_section: 16, min_section: 0},
+    retrogen: {
+        target_status: "minecraft:features",
+        missing_bedrock: [L; 1, 0],
+        has_below_zero_retrogen: 1b,
+        statuses_to_rerun: [
+            "minecraft:structure_references",
+            "minecraft:noise_biomes",
+            "minecraft:biomes",
+            "minecraft:terrain",
+            "minecraft:features"
+        ]
+    },
+    sections: [{Y: 0b, noise_biomes: {palette: ["minecraft:plains"]}}],
+    status: "minecraft:structure_starts"
+}

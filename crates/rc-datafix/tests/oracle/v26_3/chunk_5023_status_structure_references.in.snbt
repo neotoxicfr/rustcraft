@@ -1,0 +1,1 @@
+{DataVersion: 5023, __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}, Status: "minecraft:structure_references", blending_data: {min_section: 0, max_section: 16}, sections: [{Y: 0b, biomes: {palette: ["minecraft:plains"]}}]}

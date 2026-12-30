@@ -749,8 +749,11 @@ fn a_converted_finished_chunk_is_evicted_under_the_cap() {
         .expect("chunk (1, 0) made");
     let mut root = full.encode(&data, w.states(), crate::dimension_height(&data, DIM), 0).expect("encoding");
     drop(w);
-    // Written back as 26.2 would: data version 4950, block states naming their block `Name`.
+    // Written back as 26.2 would: data version 4950, biomes by cells of 4 blocks, `Status`, block
+    // states naming their block `Name`.
     crate::nbtio::set(&mut root, "DataVersion", Nbt::Int(4950));
+    crate::old_world_tests::age_biomes(&mut root);
+    crate::old_world_tests::rename_key(&mut root, "status", "Status");
     let Some(Nbt::List(sections)) = crate::nbtio::get_mut(&mut root, "sections") else { panic!("sections") };
     for section in sections {
         let Some(Nbt::List(palette)) =

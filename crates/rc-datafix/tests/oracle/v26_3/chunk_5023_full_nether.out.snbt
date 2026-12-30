@@ -1,0 +1,6 @@
+{
+    DataVersion: 5023,
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
+    sections: [{Y: 0b, noise_biomes: {palette: ["minecraft:nether_wastes"]}}],
+    status: "minecraft:noise_biomes"
+}

@@ -33,6 +33,18 @@ fn old_chunks_are_refused_before_their_status() {
     assert_eq!(crate::chunk::parse(chunk_too_old(), &data, &states, h).err(), Some(Skip::OldVersion(i64::from(UNCONVERTED))));
 }
 
+/// The `retrogen` the conversion gives a chunk of before 1.18 which had come to the step `target`.
+pub(crate) fn below_zero_retrogen(target: &str) -> Nbt {
+    let steps = (1..=crate::generation_nbt::status_rank(target).expect("a step"))
+        .map(|rank| Nbt::String(crate::generation_nbt::status_name(rank)))
+        .collect();
+    Nbt::Compound(vec![
+        ("has_below_zero_retrogen".into(), Nbt::Byte(1)),
+        ("statuses_to_rerun".into(), Nbt::List(steps)),
+        ("target_status".into(), Nbt::String(target.into())),
+    ])
+}
+
 pub(crate) fn write_raw(path: &Path, (x, z): (i32, i32), root: &Nbt) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut f = RegionFile::open_or_create(path).unwrap();
@@ -115,8 +127,24 @@ pub(crate) fn snbt(text: &str) -> Nbt {
     crate::commands::snbt::parse(text).unwrap_or_else(|e| panic!("{e}: {text}"))
 }
 
+/// The biomes of a chunk written as before 5116: one for 4 x 4 x 4 blocks, that of the lowest corner.
+pub(crate) fn age_biomes(root: &mut Nbt) {
+    for section in nbtio::get_mut(root, "sections").into_iter().flat_map(list_mut) {
+        let Some(biomes) = nbtio::get_mut(section, "biomes") else { continue };
+        let names = nbtio::list(biomes.get("palette")).to_vec();
+        let number = |e: &Nbt| names.iter().position(|n| n == e).map(|i| i as u32);
+        let (entries, words) = (rc_world::SECTION_BIOMES, crate::chunk::Words::Copied);
+        let blocks = crate::chunk::read_disk_container(Some(biomes), entries, false, 0, number, &mut false, words).unwrap();
+        let corner = |cell: usize| (cell & 3) << 2 | (cell >> 2 & 3) << 6 | (cell >> 4) << 10;
+        let cells: Vec<u32> = (0..64).map(|cell| blocks.get(corner(cell))).collect();
+        let cells = rc_world::Container::pack(&cells, 1, 8, 16);
+        *biomes = crate::chunk::encode_container(&cells, 64, false, |i| names[i as usize].clone());
+    }
+}
+
 /// Every chunk of the region file holding `p`, written back as 26.2 wrote them (data version
-/// 4950, block states with `Name` and `Properties`).
+/// 4950, block states with `Name` and `Properties`, one biome for 4 x 4 x 4 blocks,
+/// their step under `Status`).
 fn age_region_to_26_2(path: &Path) {
     let mut f = RegionFile::open(path, true).unwrap();
     let present: Vec<usize> = f.present().collect();
@@ -126,6 +154,8 @@ fn age_region_to_26_2(path: &Path) {
         let Ok(Some(bytes)) = f.read(i, x, z) else { continue };
         let mut root = nbtio::parse_root(&bytes).unwrap();
         nbtio::set(&mut root, "DataVersion", Nbt::Int(4950));
+        age_biomes(&mut root);
+        rename_key(&mut root, "status", "Status");
         for section in nbtio::get_mut(&mut root, "sections").into_iter().flat_map(list_mut) {
             let palette = nbtio::get_mut(section, "block_states").and_then(|b| nbtio::get_mut(b, "palette"));
             for entry in palette.into_iter().flat_map(list_mut) {
@@ -151,7 +181,7 @@ fn list_mut(v: &mut Nbt) -> &mut [Nbt] {
     }
 }
 
-fn rename_key(v: &mut Nbt, from: &str, to: &str) {
+pub(crate) fn rename_key(v: &mut Nbt, from: &str, to: &str) {
     if let Nbt::Compound(fields) = v
         && let Some((k, _)) = fields.iter_mut().find(|(k, _)| k == from)
     {
@@ -238,4 +268,266 @@ fn saved_chunks(path: &Path) -> Vec<Nbt> {
 
 fn region_for(world: &Path, (x, z): (i32, i32)) -> std::path::PathBuf {
     crate::world::dimension_dir(world, OVERWORLD).join("region").join(region_name(x, z))
+}
+
+/// A chunk, an entity chunk or a chunk of points of interest of this version, as 26.3 wrote it.
+fn age_to_26_3(root: &mut Nbt) {
+    nbtio::set(root, "DataVersion", Nbt::Int(OF_26_3));
+    age_biomes(root);
+    nbtio::remove(root, "blending_data");
+    rename_key(root, "status", "Status");
+}
+
+/// Data version of 26.3.
+const OF_26_3: i32 = 5023;
+
+/// The game writes `level.dat` back at each save, and the other files only when they change: a world
+/// of 26.3 it has opened once is of 26.4 by its `level.dat`, and all the rest is still of 26.3. Each
+/// file is converted for its own version: rules, clocks, weather, border, scores, players, chunks,
+/// entities and points of interest are all there, at this opening and at the next one.
+#[test]
+fn a_world_whose_level_file_alone_is_current_keeps_everything() {
+    use crate::blocks::probe::Probe;
+    const CHUNKS: [(i32, i32); 2] = [(0, 0), (12, 0)];
+    let (mut p, dir) = crate::tests_g3f13::open("mixed-world");
+    let data = p.s.data.clone();
+    p.s.load_now(&CHUNKS);
+    let run = |p: &mut Probe, command: &str| {
+        let source = p.s.server_source();
+        assert!(p.s.perform(source, command).0, "{command}");
+    };
+    for command in [
+        "gamerule minecraft:keep_inventory true",
+        "gamerule minecraft:advance_time false",
+        "time set 7777",
+        "weather thunder 900s",
+        "worldborder set 4321",
+        "scoreboard objectives add coins dummy",
+        "scoreboard players set Someone coins 17",
+        "setblock 5 -60 5 minecraft:composter",
+        "setblock 197 -60 5 minecraft:composter",
+        "setblock 6 -60 5 minecraft:chest{Items:[{Slot:3b,id:\"minecraft:diamond\",count:9}]}",
+        "setblock 7 -60 5 minecraft:oak_log[axis=x]",
+        "setblock 198 -60 5 minecraft:gold_block",
+        "summon minecraft:armor_stand 8.5 -60 8.5 {CustomName:\"near\",NoGravity:1b}",
+        "summon minecraft:armor_stand 200.5 -60 8.5 {CustomName:\"far\",NoGravity:1b}",
+    ] {
+        run(&mut p, command);
+    }
+    p.s.save(true);
+    drop(p);
+    // Everything but `level.dat` goes back to 26.3.
+    let overworld = crate::world::dimension_dir(&dir, OVERWORLD);
+    let mut files = 0;
+    for folder in [dir.join("data"), overworld.join("data"), dir.join("players").join("data")] {
+        for path in dat_files(&folder) {
+            let mut root = nbtio::read_dat(&path).expect("saved data");
+            nbtio::set(&mut root, "DataVersion", Nbt::Int(OF_26_3));
+            std::fs::write(&path, nbtio::gzip(&nbtio::encode_root(&root))).expect("saved data");
+            files += 1;
+        }
+    }
+    assert!(files >= 6, "{files} files: the case proves nothing");
+    for sub in ["region", "entities", "poi"] {
+        for entry in std::fs::read_dir(overworld.join(sub)).expect("regions") {
+            let path = entry.expect("region").path();
+            for mut root in saved_chunks(&path) {
+                age_to_26_3(&mut root);
+                let at = chunk_of(&root);
+                if let Some(at) = at {
+                    write_raw(&path, at, &root);
+                }
+            }
+            if sub == "poi" {
+                age_poi(&path);
+            }
+        }
+    }
+    let level = nbtio::read_dat(&dir.join("level.dat")).expect("level.dat");
+    let version = level.get("Data").and_then(|d| nbtio::int(d, "DataVersion"));
+    assert_eq!(version, Some(i64::from(crate::chunk::DATA_VERSION)));
+
+    for opening in 1..=2 {
+        let mut p = Probe::open(&dir, data.clone());
+        let rule = |p: &Probe, name: &str| p.s.rule(&format!("minecraft:{name}"), name == "advance_time");
+        assert!(rule(&p, "keep_inventory") && !rule(&p, "advance_time"), "opening {opening}: rules");
+        assert_eq!(p.s.day_time(), 7777, "opening {opening}: clock");
+        assert!(p.s.life.weather.thundering, "opening {opening}: weather");
+        assert_eq!(p.s.cmd.border.size, 4321.0, "opening {opening}: border");
+        assert_eq!(p.s.cmd.scores.objectives.len(), 1, "opening {opening}: scores");
+        run(&mut p, "execute if score Someone coins matches 17");
+        // Searched before their chunk is loaded.
+        let farmer = Some(crate::poi::PoiType::Farmer);
+        p.s.poi_read_unloaded([197, -60, 5], 1);
+        assert_eq!(p.s.poi_type([197, -60, 5]), farmer, "opening {opening}: points of interest");
+        p.s.load_now(&CHUNKS);
+        assert_eq!(p.s.poi_type([5, -60, 5]), farmer);
+        for ([x, z], block) in [([7, 5], "minecraft:oak_log[axis=x]"), ([198, 5], "minecraft:gold_block")] {
+            assert_eq!(crate::blocks::probe::state_string(&p.s, p.s.get([x, -60, z])), block, "opening {opening}");
+        }
+        let chest = p.s.block_entity([6, -60, 5]).expect("chest");
+        assert_eq!(nbtio::int(&nbtio::list(chest.get("Items"))[0], "count"), Some(9), "opening {opening}: contents");
+        for name in ["near", "far"] {
+            run(&mut p, &format!("execute if entity @e[type=minecraft:armor_stand,name={name}]"));
+        }
+        for at in CHUNKS {
+            assert!(p.s.chunks[&at].as_ref().is_some_and(|c| opening == 2 || c.dirty), "chunk {at:?} saved converted");
+        }
+        p.s.save(true);
+        drop(p);
+        let region = saved_chunks(&overworld.join("region").join(region_name(0, 0)));
+        for at in CHUNKS {
+            let chunk = region.iter().find(|c| chunk_of(c) == Some(at)).expect("still there");
+            assert_eq!(nbtio::int(chunk, "DataVersion"), Some(i64::from(crate::chunk::DATA_VERSION)), "chunk {at:?}");
+            assert_eq!(chunk.get("status").and_then(Nbt::as_str), Some("minecraft:full"), "chunk {at:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What the conversion must keep of a chunk as saved: its blocks (names without their states' order),
+/// how many block entities and scheduled ticks it has, how long players stayed in it.
+#[derive(Debug, PartialEq)]
+struct Kept {
+    blocks: std::collections::BTreeMap<i64, Vec<String>>,
+    block_entities: usize,
+    ticks: usize,
+    inhabited: Option<i64>,
+}
+
+fn kept(root: &Nbt) -> Kept {
+    let mut blocks = std::collections::BTreeMap::new();
+    for section in nbtio::list(root.get("sections")) {
+        let Some(states) = section.get("block_states") else { continue };
+        let palette: Vec<String> = nbtio::list(states.get("palette")).iter().map(nbtio::unwrap_hetero).map(block_name).collect();
+        let cells = match states.get("data") {
+            Some(Nbt::LongArray(longs)) => {
+                let bits = (usize::BITS - (palette.len() - 1).leading_zeros()).max(4) as usize;
+                let per_long = 64 / bits;
+                let cell = |i: usize| (longs[i / per_long] as u64 >> (i % per_long * bits)) as usize & ((1 << bits) - 1);
+                (0..4096).map(|i| palette[cell(i)].clone()).collect()
+            }
+            _ => vec![palette[0].clone(); 4096],
+        };
+        if cells.iter().any(|name| name != "minecraft:air") {
+            blocks.insert(nbtio::int(section, "Y").expect("section"), cells);
+        }
+    }
+    Kept {
+        blocks,
+        block_entities: nbtio::list(root.get("block_entities")).len(),
+        ticks: nbtio::list(root.get("block_ticks")).len() + nbtio::list(root.get("fluid_ticks")).len(),
+        inhabited: nbtio::int(root, "InhabitedTime"),
+    }
+}
+
+/// Name of a palette entry, in the form of either version.
+fn block_name(entry: &Nbt) -> String {
+    let name = entry.as_str().or_else(|| entry.get("id").or_else(|| entry.get("Name")).and_then(Nbt::as_str));
+    name.expect("palette entry").to_owned()
+}
+
+/// A real world of an older version (`RUSTCRAFT_OLD_WORLD`, only ever copied): optimised, then on
+/// another copy opened, loaded and saved, it keeps every block, block entity and tick.
+#[test]
+#[ignore = "needs RUSTCRAFT_OLD_WORLD"]
+fn a_real_older_world_keeps_its_blocks() {
+    use crate::blocks::probe::Probe;
+    let world = std::path::PathBuf::from(std::env::var_os("RUSTCRAFT_OLD_WORLD").expect("RUSTCRAFT_OLD_WORLD"));
+    let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data"));
+    let regions = |dir: &Path| -> Vec<std::path::PathBuf> {
+        let folder = crate::world::dimension_dir(dir, OVERWORLD).join("region");
+        let mut files: Vec<_> = std::fs::read_dir(folder).expect("regions").map(|e| e.expect("region").path()).collect();
+        files.retain(|f| f.extension().is_some_and(|e| e == "mca") && f.metadata().is_ok_and(|m| m.len() > 8192));
+        files.sort();
+        files
+    };
+    let copied = crate::tests::plain_copy(&world, "real-older");
+    let mut before = std::collections::BTreeMap::new();
+    for path in regions(&copied) {
+        for root in saved_chunks(&path) {
+            let status = root.get("Status").or_else(|| root.get("status")).and_then(Nbt::as_str);
+            let finished = status == Some("minecraft:full");
+            before.insert(chunk_of(&root).expect("chunk position"), (nbtio::int(&root, "DataVersion"), finished, kept(&root)));
+        }
+    }
+    let older = before.values().filter(|(v, ..)| *v < Some(i64::from(crate::chunk::DATA_VERSION))).count();
+    assert!(older > 0, "no chunk of an older version");
+    // Optimised, every chunk is converted where it was; opened, those the generation had not finished go on.
+    let compare = |dir: &Path, all: bool| {
+        let mut seen = 0;
+        for path in regions(dir) {
+            for root in saved_chunks(&path) {
+                let at = chunk_of(&root).expect("chunk position");
+                let current = nbtio::int(&root, "DataVersion") == Some(i64::from(crate::chunk::DATA_VERSION));
+                assert!(current || !all, "chunk {at:?} not converted");
+                if let Some((.., was)) = before.get(&at).filter(|(_, finished, _)| current && (all || *finished)) {
+                    let now = kept(&root);
+                    let sections = |k: &Kept| k.blocks.keys().copied().collect::<Vec<_>>();
+                    assert_eq!(sections(&now), sections(was), "sections of chunk {at:?} ({:?})", root.get("status"));
+                    for (y, cells) in &now.blocks {
+                        let changed = cells.iter().zip(&was.blocks[y]).enumerate().find(|(_, (a, b))| a != b);
+                        assert_eq!(changed, None, "chunk {at:?}, section {y} ({:?})", root.get("status"));
+                    }
+                    assert_eq!((now.block_entities, now.ticks), (was.block_entities, was.ticks), "chunk {at:?}");
+                    assert_eq!(now.inhabited, was.inhabited, "chunk {at:?}");
+                    seen += 1;
+                }
+            }
+        }
+        seen
+    };
+    let progress = crate::storage::Optimize::default();
+    crate::storage::optimize(&copied, false, &progress);
+    assert_eq!(compare(&copied, true), before.len(), "every chunk is still there");
+
+    let opened = crate::tests::plain_copy(&world, "real-older-2");
+    let mut p = Probe::open(&opened, data.clone());
+    let every: Vec<_> = before.keys().copied().collect();
+    for some in every.chunks(64) {
+        p.s.load_now(some);
+    }
+    p.s.save(true);
+    drop(p);
+    let saved = compare(&opened, false);
+    eprintln!("{} chunks, {older} older, {saved} saved converted", before.len());
+    assert!(saved > 0);
+    // And once more, ticking.
+    let mut p = Probe::open(&opened, data);
+    for _ in 0..100 {
+        p.s.game_tick();
+        p.s.tick += 1;
+    }
+    p.s.save(true);
+}
+
+/// Where a chunk or an entity chunk says it is.
+fn chunk_of(root: &Nbt) -> Option<(i32, i32)> {
+    if let Some(Nbt::IntArray(at)) = root.get("Position") {
+        return Some((at[0], at[1]));
+    }
+    Some((nbtio::int(root, "xPos")? as i32, nbtio::int(root, "zPos")? as i32))
+}
+
+/// The points of interest of a region file as 26.3 wrote them.
+fn age_poi(path: &Path) {
+    let mut f = RegionFile::open(path, true).unwrap();
+    let (rx, rz) = region_of(path);
+    for i in f.present().collect::<Vec<_>>() {
+        let (x, z) = (rx * 32 + (i % 32) as i32, rz * 32 + (i / 32) as i32);
+        let mut root = nbtio::parse_root(&f.read(i, x, z).unwrap().unwrap()).unwrap();
+        nbtio::set(&mut root, "DataVersion", Nbt::Int(OF_26_3));
+        f.write(i, x, z, &nbtio::encode_root(&root)).unwrap();
+    }
+    f.close().unwrap();
+}
+
+/// The `.dat` files of a folder and of those in it.
+fn dat_files(folder: &Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+    entries
+        .map(|e| e.expect("entry").path())
+        .flat_map(|path| if path.is_dir() { dat_files(&path) } else { vec![path] })
+        .filter(|path| path.extension().is_some_and(|e| e == "dat"))
+        .collect()
 }

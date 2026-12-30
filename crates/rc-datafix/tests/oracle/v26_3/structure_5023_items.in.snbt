@@ -1,0 +1,2 @@
+{DataVersion: 5023, size: [I; 1, 1, 1], palette: [{id: "minecraft:chest"}], blocks: [{pos: [I; 0, 0, 0], state: 0, nbt: {id: "minecraft:chest", Items: [
+    {Slot: 0b, id: "minecraft:apple", count: 1, components: {"minecraft:consumable": {}}}]}}], entities: []}

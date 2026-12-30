@@ -33,7 +33,7 @@
             "minecraft:oak_wood",
             "minecraft:stripped_oak_bark",
             "mymod:boat",
-            "Bad Id"
+            "minecraft:Bad Id"
         ],
         toBeDisplayed: ["minecraft:oak_boat"]
     },

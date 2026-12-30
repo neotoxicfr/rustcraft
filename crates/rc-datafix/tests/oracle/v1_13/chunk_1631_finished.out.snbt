@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:empty",
     zPos: 0,
     block_entities: [
         {
@@ -14,15 +13,12 @@
     structures: {starts: {}, References: {"minecraft:mineshaft": [L; 1]}},
     InhabitedTime: 20L,
     xPos: 0,
-    Heightmaps: {
-        MOTION_BLOCKING: [L; 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 9279146565],
-        WORLD_SURFACE: [L; 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 1245425969751427653, 9279146565]
-    },
+    Heightmaps: {},
     blending_data: {max_section: 16, min_section: 0},
     sections: [
         {
             Y: 0b,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -46,7 +42,7 @@
         },
         {
             Y: -4,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -54,7 +50,7 @@
         },
         {
             Y: -3,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -62,7 +58,7 @@
         },
         {
             Y: -2,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -70,7 +66,7 @@
         },
         {
             Y: -1,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -78,7 +74,7 @@
         },
         {
             Y: 1,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -86,7 +82,7 @@
         },
         {
             Y: 2,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -94,7 +90,7 @@
         },
         {
             Y: 3,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -102,7 +98,7 @@
         },
         {
             Y: 4,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -110,7 +106,7 @@
         },
         {
             Y: 5,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -118,7 +114,7 @@
         },
         {
             Y: 6,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -126,7 +122,7 @@
         },
         {
             Y: 7,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -134,7 +130,7 @@
         },
         {
             Y: 8,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -142,7 +138,7 @@
         },
         {
             Y: 9,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -150,7 +146,7 @@
         },
         {
             Y: 10,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -158,7 +154,7 @@
         },
         {
             Y: 11,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -166,7 +162,7 @@
         },
         {
             Y: 12,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -174,7 +170,7 @@
         },
         {
             Y: 13,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -182,7 +178,7 @@
         },
         {
             Y: 14,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -190,7 +186,7 @@
         },
         {
             Y: 15,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -198,7 +194,7 @@
         },
         {
             Y: 16,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -206,7 +202,7 @@
         },
         {
             Y: 17,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -214,7 +210,7 @@
         },
         {
             Y: 18,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -222,7 +218,7 @@
         },
         {
             Y: 19,
-            biomes: {
+            noise_biomes: {
                 data: [L; -6872404724144910256, -6872404724144910256],
                 palette: ["minecraft:plains", "minecraft:forest", "minecraft:deep_ocean"]
             },
@@ -231,11 +227,27 @@
     ],
     ToBeTicked: [[], [], [], [], [], [], [], []],
     entities: [],
+    retrogen: {
+        target_status: "minecraft:spawn",
+        missing_bedrock: [L;],
+        has_below_zero_retrogen: 1b,
+        statuses_to_rerun: [
+            "minecraft:structure_starts",
+            "minecraft:structure_references",
+            "minecraft:noise_biomes",
+            "minecraft:biomes",
+            "minecraft:terrain",
+            "minecraft:features",
+            "minecraft:initialize_light",
+            "minecraft:light",
+            "minecraft:spawn"
+        ]
+    },
     block_ticks: [],
     PostProcessing: [[], [], [], [], [], [], [], [], [], []],
     DataVersion: 1631,
     CarvingMasks: {},
-    below_zero_retrogen: {target_status: "minecraft:spawn", missing_bedrock: [L;]},
     LiquidsToBeTicked: [[], [], [], [], [], [], [], []],
-    fluid_ticks: []
+    fluid_ticks: [],
+    status: "minecraft:empty"
 }

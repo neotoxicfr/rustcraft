@@ -321,7 +321,7 @@ fn creative_throw_counts() {
 }
 
 /// Spawn point: on a block with a full face within the radius; world in adventure: height only
-/// corrected, at the centre of the point.
+/// corrected, at the centre of the point; in spectator: the point itself.
 #[test]
 fn spawn_point() {
     let Some((mut p, dir)) = probe("g5f03-spawn") else { return };
@@ -333,6 +333,8 @@ fn spawn_point() {
     let b = [pos[0].floor() as i32, pos[1] as i32 - 1, pos[2].floor() as i32];
     assert!(p.s.face_full_up(p.s.get(b)), "not on a full face: {pos:?}");
     assert_eq!(pos[1] as i32, p.s.surface_y(b[0], b[2], 4), "not at the top of the column");
+    p.s.level.game_type = 3;
+    assert_eq!(p.s.world_spawn_point().0, [216.5, -50.0, 216.5]);
     p.s.level.game_type = 2;
     let (pos, _, _) = p.s.world_spawn_point();
     assert_eq!(pos, [216.5, -59.0, 216.5]);

@@ -544,15 +544,26 @@ impl Server {
         self.carts.list.push(Some(c));
     }
 
-    /// The minecarts as their own walk (tests): network tracking of the previous state, then
-    /// tick of each in an active chunk, passengers included, then removals.
+    /// The minecarts as their own walk (tests): who sees each, then the tick of each in an active
+    /// chunk, passengers included, then removals and network tracking.
     #[cfg(test)]
     pub(crate) fn minecarts_tick(&mut self) {
-        self.walk_alone(crate::walk::bit(crate::walk::Fam::Cart), Self::carts_track, |s| s.carts_post(true));
+        self.walk_alone(crate::walk::bit(crate::walk::Fam::Cart), Self::carts_show, |s| {
+            s.carts_post(true);
+            s.carts_track();
+        });
     }
 
-    /// Network tracking BEFORE the walk, like the official server (entity tracking comes before
-    /// their tick): the client receives the state of the previous tick.
+    /// Before the walk: who sees each cart and boat.
+    pub(crate) fn carts_show(&mut self) {
+        for i in 0..self.carts.list.len() {
+            let Some(mut c) = self.carts.list[i].take() else { continue };
+            self.cart_update_observers(&mut c);
+            self.carts.list[i] = Some(c);
+        }
+    }
+
+    /// Network tracking once the world has ticked, like the official server.
     pub(crate) fn carts_track(&mut self) {
         let mut any_boat = false;
         for i in 0..self.carts.list.len() {

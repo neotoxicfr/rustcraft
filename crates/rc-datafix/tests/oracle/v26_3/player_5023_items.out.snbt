@@ -1,0 +1,38 @@
+{
+    equipment: {
+        feet: {
+            count: 1,
+            components: {
+                "minecraft:equippable": {
+                    shearing_sound: "minecraft:item.shears.snip",
+                    equip_sound: "minecraft:item.armor.equip_generic",
+                    slot: "feet"
+                }
+            },
+            id: "minecraft:iron_boots"
+        }
+    },
+    EnderItems: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {"minecraft:consumable": {sound: "minecraft:entity.generic.eat"}},
+            id: "minecraft:apple"
+        }
+    ],
+    DataVersion: 5023,
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:equippable": {
+                    shearing_sound: "minecraft:item.shears.snip",
+                    equip_sound: "minecraft:item.armor.equip_generic",
+                    slot: "feet"
+                }
+            },
+            id: "minecraft:iron_boots"
+        }
+    ]
+}

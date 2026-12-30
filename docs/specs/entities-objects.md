@@ -699,12 +699,12 @@ simply replace the simulated state. Code: `rc_physics::body`, `rc-app/src/entity
 `rc-app/src/projectile_sim.rs`. Game float constants: taken in single precision then
 widened (0.98 becomes 0.98000001907…).
 
-Server schedule: within a tick, the network tracking (positions, velocities) goes out BEFORE the tick
-of the entities; an entity added between two ticks (command, use of an item) is announced
-immediately, then the first position send (forced at counter 0) arrives on the next tick with the
-spawn position. The client, which has often already run a tick in between, is brought back to the
-starting point: this one-tick setback at spawn is normal (same schedule as the game) and
-is caught up at the next position correction. The singleplayer server (`rc-sim`) follows the same order for items,
+Server schedule: within a tick, who sees whom is settled BEFORE the tick of the entities; what they
+changed (positions, velocities, data) goes out once the world has ticked (entities, then block
+entities), before the players' own ticks: a change reaches the clients in the tick that made it. Each
+world sends its own at the end of its own tick, those of its players included. An
+entity added between two ticks (command, use of an item) is announced immediately, and its first
+position send (forced at counter 0) ends its first tick. The singleplayer server (`rc-sim`) follows the same order for items,
 orbs, TNT, falling blocks, projectiles and the bobber.
 
 ### 13.1 Common movement (items, orbs, falling blocks, TNT, rockets)
@@ -831,7 +831,7 @@ Differences specific to the server: the orb does not skip its first tick; an ite
 (shrunk by 1e-7) touches a collision passes through without collision and leaves towards the nearest
 free face (north, south, west, east, up: neighbour without a full shape; velocity 0.1 to 0.3 on that axis,
 the others × 0.75); a stuck orb without a tracked player does the same if it would still be stuck on the
-next tick. Network tracking: TNT every 10 ticks, falling block and items 20, before the tick.
+next tick. Network tracking: TNT every 10 ticks, falling block and items 20, after the tick.
 `/summon`: TNT (`fuse`, 80), falling block (`BlockState`, sand by default and in place
 of air; `Time`), orb (`Value`, `Count`, `Age`, `Health`) and projectiles are
 simulated with their `Motion` (component beyond 10 read as 0, as everywhere on loading).

@@ -1122,7 +1122,7 @@ impl Server {
         // A hive lets its bees out of where it still stands: its removal draws nothing.
         let hive = crate::mobs::wild::hive::is_hive_entity(self, pos);
         if survival && hive {
-            self.on_block_broken(pos, state, !self.debug_world, true);
+            self.on_block_broken(pos, state, true, true);
         }
         // Removal: contents thrown, linked halves, remaining fluid and notifications
         // (`blocks::placement`); then only wear, loot and experience, the block entity lent to them.

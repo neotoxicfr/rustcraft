@@ -54,6 +54,7 @@ pub enum Kind {
     ItemName,
     EntityName,
     GameEventName,
+    FluidName,
     Biome,
     Recipe,
     MultiNoiseParameterList,

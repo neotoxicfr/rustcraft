@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:full",
     zPos: 0,
     block_entities: [
         {
@@ -22,5 +21,7 @@
         }
     ],
     DataVersion: 3000,
-    xPos: 0
+    xPos: 0,
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
+    status: "minecraft:noise_biomes"
 }

@@ -22,7 +22,7 @@
             {Motive: "minecraft:burningskull", id: "minecraft:painting"},
             {Motive: 5, id: "minecraft:painting"},
             {id: "minecraft:painting"},
-            {Motive: "my art", id: "minecraft:painting"},
+            {Motive: "minecraft:my art", id: "minecraft:painting"},
             {Color: 16b, id: "minecraft:shulker"},
             {Color: 0b, id: "minecraft:shulker"},
             {Color: 16b, id: "minecraft:shulker"},

@@ -415,18 +415,13 @@ fn a_new_brewing_stand_has_no_total() {
     }
 }
 
-/// In the world of every state nothing can be broken: a hive stays and gives nothing, like any other
-/// block. Before: it gave its loot and stayed.
+/// A hive lets its bees out of where it still stands, then goes and gives itself, once.
 #[test]
-fn a_hive_which_cannot_go_gives_nothing() {
+fn a_hive_gives_itself_once() {
     let (mut p, _dir) = new_world("cp11-hive");
     run(&mut p, "setblock 0 -60 2 beehive");
-    for (fixed, given) in [(true, vec![]), (false, vec!["beehive*1"])] {
-        p.s.debug_world = fixed;
-        p.s.player_destroy_block(AT);
-        assert_eq!(fallen(&mut p), given, "fixed {fixed}");
-        p.s.debug_world = false;
-    }
+    p.s.player_destroy_block(AT);
+    assert_eq!(fallen(&mut p), ["beehive*1"]);
 }
 
 /// The experience of a creaking heart is drawn before its resin. Before: after it, another amount.

@@ -444,12 +444,10 @@ fn is_number(word: &str) -> bool {
     let rest_of_number = || {
         let unsigned = word.strip_prefix('-').unwrap_or(word);
         let mut rest = after_digits(unsigned)?;
-        // No digit after a zero. The game looks at the 64 low bits of the value so far, which are
-        // zero as well after a multiple of 2^64.
-        let mut whole = unsigned.bytes().take(unsigned.len() - rest.len()).enumerate();
-        whole.try_fold(0u64, |value, (i, digit)| {
-            (i == 0 || value != 0).then(|| value.wrapping_mul(10).wrapping_add(u64::from(digit - b'0')))
-        })?;
+        // No digit after a leading zero.
+        if unsigned.starts_with('0') && unsigned.len() - rest.len() > 1 {
+            return None;
+        }
         if let Some(fraction) = rest.strip_prefix('.') {
             rest = after_digits(fraction)?;
         }
@@ -576,12 +574,9 @@ mod tests {
             Some(Nbt::List(vec![Nbt::Float(2f32.powi(63)), Nbt::Float(f32::INFINITY)]))
         );
         assert_eq!((list("[1e9999]").is_some(), list("[1e10000]"), list("[1e-99999999999]")), (true, None, None));
-        // 2^64, then ten times that.
-        let texts = nbt(r#"["184467440737095516160"]"#);
-        assert_eq!(
-            (list("[18446744073709551616]"), list("[184467440737095516160]")),
-            (Some(Nbt::List(vec![Nbt::Float(2f32.powi(64))])), Some(texts))
-        );
+        // 2^64, then ten times that: a double, or a float when it loses nothing.
+        let wide = [2f32.powi(64), 2f32.powi(64) * 10.0].map(Nbt::Float);
+        assert_eq!(list("[18446744073709551616,184467440737095516160]"), Some(Nbt::List(wide.into())));
         let digits = |count: usize| format!("[0.{}]", "1".repeat(count - 2));
         assert!(matches!(list(&digits(1023)), Some(Nbt::List(items)) if matches!(items[0], Nbt::Double(_))));
         assert!(matches!(list(&digits(1024)), Some(Nbt::List(items)) if matches!(items[0], Nbt::String(_))));

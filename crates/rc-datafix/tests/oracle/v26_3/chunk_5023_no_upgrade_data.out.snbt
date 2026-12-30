@@ -1,0 +1,9 @@
+{
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
+    UpgradeData: [1],
+    DataVersion: 5023,
+    Heightmaps: {},
+    blending_data: {max_section: 20, min_section: -4},
+    fluid_ticks: 5,
+    status: "minecraft:noise_biomes"
+}

@@ -1,6 +1,7 @@
 {
-    Status: "minecraft:full",
     block_entities: [],
     DataVersion: 4786,
-    blending_data: {max_section: 20, min_section: -4}
+    blending_data: {max_section: 20, min_section: -4},
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
+    status: "minecraft:noise_biomes"
 }

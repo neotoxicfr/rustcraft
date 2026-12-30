@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:full",
     zPos: -1,
     block_entities: [
         {
@@ -37,14 +36,12 @@
     },
     InhabitedTime: 6L,
     xPos: 2,
-    Heightmaps: {
-        MOTION_BLOCKING: [L; 1263440299272208896, 1389787861420904519, 1516135423569600078, 1642482985718295637, 1768830547866991196, 1895178110015686755, 2021525672164382314, 2147873234313077873, 2274220796461773432, 2400568358610468991, 2526915920759164550, 2653263482907860109, 2779611045056555668, 2905958607205251227, 3032306169353946786, 3158653731502642345, 3285001293651337904, 3411348855800033463, 3537696417948729022, 3664043980097424581, 3790391542246120140, 3916739104394815699, 4043086666543511258, 4169434228692206817, 4295781790840902376, 4422129352989597935, 4548476915138293494, 4674824477286989053, 4801172039435684612, 4927519601584380171, 5053867163733075730, 5180214725881771289, 5306562288030466848, 5432909850179162407, 5559257412327857966, 5685604974476553525, 42898979644]
-    },
+    Heightmaps: {},
     blending_data: {max_section: 20, min_section: -4},
     sections: [
         {
             Y: 0b,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {
                 data: [L; 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                 palette: [
@@ -75,117 +72,117 @@
         },
         {
             Y: -4,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: -3,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: -2,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: -1,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 1,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 2,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 3,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 4,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 5,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 6,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 7,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 8,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 9,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 10,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 11,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 12,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 13,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 14,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 15,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 16,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 17,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 18,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         },
         {
             Y: 19,
-            biomes: {palette: ["minecraft:plains"]},
+            noise_biomes: {palette: ["minecraft:plains"]},
             block_states: {palette: [{id: "minecraft:air"}]}
         }
     ],
@@ -247,9 +244,11 @@
             HandItems: [{id: "minecraft:golden_sword", Count: 1b, tag: {Damage: 3}}, {}]
         }
     ],
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
     block_ticks: [{p: 0, x: 33, i: "minecraft:wheat", y: 2, z: -16, t: 1}],
     PostProcessing: [[], [], [], [], [], [], [], []],
     DataVersion: 1952,
     CarvingMasks: {},
-    LiquidsToBeTicked: [[], [], [], [], [], [], [], []]
+    LiquidsToBeTicked: [[], [], [], [], [], [], [], []],
+    status: "minecraft:noise_biomes"
 }

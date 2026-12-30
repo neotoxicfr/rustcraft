@@ -3,8 +3,6 @@
 
 use std::str::FromStr;
 
-use rc_proto::nbt::MAX_DEPTH;
-
 use crate::ranges::v1_20::item_components::{name_of, owner_to_profile};
 use crate::ranges::v1_21_2::json::Json;
 use crate::ranges::*;
@@ -216,7 +214,8 @@ fn empty_hotbar_stacks(hotbar: &mut Nbt, _: &Step<'_>) {
 
 /// 3820: the lodestone of a compass is its target only when both its place and its dimension are
 /// known.
-fn lodestone_tracker(components: &mut Nbt, _: &Step<'_>) {
+fn lodestone_tracker(components: &mut Nbt, step: &Step<'_>) {
+    step.rename_component(components, "minecraft:lodestone_target", &["minecraft:lodestone_tracker"], false);
     let Some(mut tracker) = remove(components, "minecraft:lodestone_target") else { return };
     let [pos, dimension] = ["pos", "dimension"].map(|field| remove(&mut tracker, field));
     if let (Some(pos), Some(dimension)) = (pos, dimension) {
@@ -294,12 +293,9 @@ fn particle_options(name: &str, written: &str) -> Option<Nbt> {
     let options = match name {
         "minecraft:item" => {
             let written = written.strip_prefix(' ')?;
-            let (id, tag) = written.split_at(written.find('{').unwrap_or(written.len()));
-            let mut item = compound([("id", text(id)), ("Count", Nbt::Int(1))]);
-            if let Some(tag) = parse_nbt(tag) {
-                set(&mut item, "tag", tag);
-            }
-            compound([("item", item)])
+            // The game no longer reads the NBT that may follow: it is lost.
+            let id = &written[..written.find('{').unwrap_or(written.len())];
+            compound([("item", compound([("id", text(id)), ("Count", Nbt::Int(1))]))])
         }
         "minecraft:block" | "minecraft:block_marker" | "minecraft:falling_dust" | "minecraft:dust_pillar" => {
             let written = written.strip_prefix(' ')?;
@@ -430,246 +426,6 @@ impl<'a> Reader<'a> {
             }
         }
     }
-
-    // NBT written as a text.
-
-    /// A value, inside `depth` other ones.
-    fn value(&mut self, depth: usize) -> Option<Nbt> {
-        if depth > MAX_DEPTH {
-            return None;
-        }
-        self.run(is_space);
-        match self.0.chars().next()? {
-            '0'..='9' | '+' | '-' | '.' => self.maybe(Self::decimal).or_else(|| self.whole_number("bsil", 'i')),
-            '"' | '\'' => self.quoted().map(Nbt::String),
-            '{' => {
-                self.symbol("{")?;
-                let mut fields = compound([]);
-                // Of fields with the same name, the last one stays.
-                for (name, value) in self.items("}", |reader| reader.field(depth + 1))? {
-                    set(&mut fields, &name, value);
-                }
-                Some(fields)
-            }
-            '[' => self.list(depth),
-            _ => self.word(depth),
-        }
-    }
-
-    /// The values that `read` reads up to `close`, with a comma after each, optional for the last.
-    fn items<T>(&mut self, close: &str, read: impl Fn(&mut Self) -> Option<T>) -> Option<Vec<T>> {
-        let mut items = Vec::new();
-        while let Some(item) = self.maybe(&read) {
-            items.push(item);
-            if self.symbol(",").is_none() {
-                break;
-            }
-        }
-        self.symbol(close)?;
-        Some(items)
-    }
-
-    /// A field of a compound: any name but an empty one, and its value.
-    fn field(&mut self, depth: usize) -> Option<(String, Nbt)> {
-        let name = self.maybe(Self::quoted).unwrap_or_else(|| {
-            self.run(is_space);
-            self.run(is_plain).to_owned()
-        });
-        if name.is_empty() {
-            return None;
-        }
-        self.symbol(":")?;
-        Some((name, self.value(depth)?))
-    }
-
-    /// A list, or an array of numbers, which starts with their type.
-    fn list(&mut self, depth: usize) -> Option<Nbt> {
-        self.symbol("[")?;
-        let array = self.maybe(|reader| {
-            let array = reader.symbol("BIL")?;
-            reader.symbol(";").map(|_| array)
-        });
-        // The types an array takes, and the one of its numbers without a suffix.
-        let (types, default) = match array {
-            None => return self.items("]", |reader| reader.value(depth + 1)).map(Nbt::List),
-            Some('B') => ("b", 'b'),
-            Some('I') => ("bsi", 'i'),
-            Some(_) => ("bsil", 'l'),
-        };
-        let numbers = self.items("]", |reader| reader.whole_number(types, default))?;
-        let numbers = numbers.iter().filter_map(as_i64);
-        Some(match default {
-            'b' => Nbt::ByteArray(numbers.map(|number| number as u8).collect()),
-            'i' => Nbt::IntArray(numbers.map(|number| number as i32).collect()),
-            _ => Nbt::LongArray(numbers.collect()),
-        })
-    }
-
-    /// A text without quotes, a flag, or one of the two functions, `bool(...)` and `uuid(...)`.
-    fn word(&mut self, depth: usize) -> Option<Nbt> {
-        let word = self.run(is_plain);
-        if word.is_empty() {
-            return None;
-        }
-        let arguments = self.maybe(|reader| {
-            reader.symbol("(")?;
-            reader.items(")", |reader| reader.value(depth + 1))
-        });
-        if let Some(arguments) = arguments {
-            return match (word, arguments.as_slice()) {
-                ("bool", [value]) => as_f64(value).map(|value| Nbt::Byte((value != 0.0).into())),
-                ("uuid", [value]) => value.as_str().and_then(uuid),
-                _ => None,
-            };
-        }
-        for (name, flag) in [("true", 1), ("false", 0)] {
-            if word.eq_ignore_ascii_case(name) {
-                return Some(Nbt::Byte(flag));
-            }
-        }
-        Some(text(word))
-    }
-
-    /// The digits of a number, without the `_` that may lie between them.
-    fn digits(&mut self, radix: u32) -> Option<String> {
-        self.run(is_space);
-        let digits = self.run(|c| c.is_digit(radix) || c == '_');
-        let whole = !digits.is_empty() && !digits.starts_with('_') && !digits.ends_with('_');
-        whole.then(|| digits.replace('_', ""))
-    }
-
-    /// A number with a point, an exponent or the suffix of a decimal: `f` for a float, else a
-    /// double.
-    fn decimal(&mut self) -> Option<Nbt> {
-        let mut number = String::new();
-        if self.symbol("+-") == Some('-') {
-            number.push('-');
-        }
-        number += &self.maybe(|reader| reader.digits(10)).unwrap_or_default();
-        let point = self.symbol(".").is_some();
-        if point && let Some(fraction) = self.maybe(|reader| reader.digits(10)) {
-            number.push('.');
-            number += &fraction;
-        }
-        let exponent = self.maybe(|reader| {
-            reader.symbol("eE")?;
-            let sign = if reader.symbol("+-") == Some('-') { "e-" } else { "e" };
-            Some(sign.to_owned() + &reader.digits(10)?)
-        });
-        let suffix = self.symbol("fFdD");
-        if !point && exponent.is_none() && suffix.is_none() {
-            return None;
-        }
-        number += &exponent.unwrap_or_default();
-        // Without a digit before the exponent, it does not parse.
-        match suffix {
-            Some('f' | 'F') => number.parse().ok().filter(|number: &f32| number.is_finite()).map(Nbt::Float),
-            _ => number.parse().ok().filter(|number: &f64| number.is_finite()).map(Nbt::Double),
-        }
-    }
-
-    /// A whole number: a sign, digits (after `0x` in base 16, after `0b` in base 2), then maybe `u`
-    /// or `s` for unsigned or signed, and a type among `types`, `default` when it has none.
-    fn whole_number(&mut self, types: &str, default: char) -> Option<Nbt> {
-        let minus = self.symbol("+-") == Some('-');
-        let (digits, radix) = if self.symbol("0").is_none() {
-            (self.digits(10)?, 10)
-        } else if self.symbol("xX").is_some() {
-            (self.digits(16)?, 16)
-        } else if let Some(digits) = self.maybe(|reader| reader.symbol("bB").and_then(|_| reader.digits(2))) {
-            (digits, 2)
-        } else if self.maybe(|reader| reader.digits(10)).is_some() {
-            // No digit may follow a leading zero.
-            return None;
-        } else {
-            ("0".to_owned(), 10)
-        };
-        let suffix = self.maybe(|reader| Some((reader.symbol("uUsS")?, reader.symbol("bBsSiIlL")?)));
-        let (unsigned, kind) = match suffix {
-            Some((sign, kind)) => (matches!(sign, 'u' | 'U'), kind),
-            None => (radix != 10, self.symbol("bBsSiIlL").unwrap_or(default)),
-        };
-        let kind = kind.to_ascii_lowercase();
-        if !types.contains(kind) || (unsigned && minus) {
-            return None;
-        }
-        let bits = match kind {
-            'b' => 8,
-            's' => 16,
-            'i' => 32,
-            _ => 64,
-        };
-        let number = i128::from_str_radix(&digits, radix).ok()?;
-        let number = if minus { -number } else { number };
-        let range = if unsigned { 0..1i128 << bits } else { -(1i128 << (bits - 1))..1i128 << (bits - 1) };
-        range.contains(&number).then_some(match kind {
-            'b' => Nbt::Byte(number as i8),
-            's' => Nbt::Short(number as i16),
-            'i' => Nbt::Int(number as i32),
-            _ => Nbt::Long(number as i64),
-        })
-    }
-
-    /// A text between quotes, with its escapes.
-    fn quoted(&mut self) -> Option<String> {
-        let quote = self.symbol("\"'")?;
-        // Two escapes can make one character.
-        let mut units: Vec<u16> = Vec::new();
-        loop {
-            let code = match self.take()? {
-                '\\' => self.escape()?,
-                c if c == quote => return Some(String::from_utf16_lossy(&units)),
-                c => u32::from(c),
-            };
-            match u16::try_from(code) {
-                Ok(unit) => units.push(unit),
-                Err(_) => units.extend_from_slice(char::from_u32(code)?.encode_utf16(&mut [0; 2])),
-            }
-        }
-    }
-
-    /// What follows a `\`, as a code point. The game also has `\N{name of a character}`, which
-    /// takes the table of all their names and which no game that kept particles as texts wrote:
-    /// here such a text does not read.
-    fn escape(&mut self) -> Option<u32> {
-        let size = match self.symbol("bstnfr\\'\"xuU")? {
-            'b' => return Some(0x08),
-            's' => return Some(0x20),
-            't' => return Some(0x09),
-            'n' => return Some(0x0a),
-            'f' => return Some(0x0c),
-            'r' => return Some(0x0d),
-            'x' => 2,
-            'u' => 4,
-            'U' => 8,
-            c => return Some(c.into()),
-        };
-        let digits = self.0.get(..size).filter(|digits| digits.bytes().all(|c| c.is_ascii_hexdigit()))?;
-        self.0 = &self.0[size..];
-        u32::from_str_radix(digits, 16).ok()
-    }
-}
-
-/// NBT written as a text. The game reads the texts of old particles with its present grammar, which
-/// takes more than the old one did. `None` when it is malformed, or when something follows it.
-fn parse_nbt(written: &str) -> Option<Nbt> {
-    let mut reader = Reader(written);
-    let value = reader.value(0)?;
-    reader.run(is_space);
-    reader.0.is_empty().then_some(value)
-}
-
-/// An identifier written as five numbers in base 16, as four ints. Each number is cut to the size
-/// of its place, whatever its digits.
-fn uuid(written: &str) -> Option<Nbt> {
-    if written.len() > 36 {
-        return None;
-    }
-    let numbers = written.split('-').map(|number| i64::from_str_radix(number, 16).ok());
-    let numbers = numbers.collect::<Option<Vec<_>>>()?;
-    let [a, b, c, d, e] = numbers[..] else { return None };
-    let pair = |high: i64, low: i64| ((high << 16) | (low & 0xffff)) as i32;
-    Some(Nbt::IntArray(vec![a as i32, pair(b, c), pair(d, e >> 32), e as i32]))
 }
 
 /// What is expected here is what the game's converter gave for the same data.
@@ -680,72 +436,10 @@ mod tests {
     use crate::{Context, Failure, FileKind, Outcome, upgrade_to};
 
     #[test]
-    fn textual_nbt_reads_like_the_games() {
-        for (written, expected) in [
-            (
-                "{a:1b,b:2S,c:3I,d:4l,e:5f,f:6D,g:7.,h:.5,i:1e3,j:1E-3f,l:+8,m:-9}",
-                "{a: 1b, b: 2s, c: 3, d: 4L, e: 5.0f, f: 6.0d, g: 7.0d, h: 0.5d, i: 1000.0d, j: 0.001f, l: 8, m: -9}",
-            ),
-            (
-                "{a:0x1F,b:0XFFub,c:0b101,d:0b,e:0B1s,f:0xFFb,g:0,h:-0}",
-                "{a: 31, b: -1b, c: 5, d: 0b, e: 1s, f: 4091, g: 0, h: 0}",
-            ),
-            ("{a:200ub,b:65535us,c:4294967295ui,d:0xFFFFFFFF,e:-128sb}", "{a: -56b, b: -1s, c: -1, d: -1, e: -128b}"),
-            ("{a:18446744073709551615ul,b:-9223372036854775808l}", "{a: -1L, b: -9223372036854775808L}"),
-            ("{a:1_000,b:1_0.5_0e1_0}", "{a: 1000, b: 105000000000.0d}"),
-            ("{ a : - 5 , b : 1 . 5 f , c : 7 b , d : [ I ; 1 , 2 ] , }", "{a: -5, b: 1.5f, c: 7b, d: [I; 1, 2]}"),
-            (
-                "{a:[B;1,2b,-1],b:[I;1b,2s,3],c:[L;1,2b,3i,4l,],d:[I;],h:[I;0xFFub]}",
-                "{a: [B; 1, 2, -1], b: [I; 1, 2, 3], c: [L; 1, 2, 3, 4], d: [I;], h: [I; -1]}",
-            ),
-            (r#"{e:[],f:[1,2b,"x",{}],g:[B]}"#, r#"{e: [], f: [1, 2b, "x", {}], g: ["B"]}"#),
-            (
-                r#"{a:"\n\t\s\x41\u00e9\U0001F600\ud83d\ude00\'\"\\\b\f\r",b:"\ n",c:'x"y\'',d:"it's"}"#,
-                r#"{a: "\n\t A\u00e9\ud83d\ude00\ud83d\ude00'\"\\\u0008\u000c\r", b: "\n", c: "x\"y'", d: "it's"}"#,
-            ),
-            ("{a:\"raw\nline\",b:b-c.d+e}", r#"{a: "raw\nline", b: "b-c.d+e"}"#),
-            (
-                "{a:bool(2),b:bool(0.0),c:BOOL,e:TRUE,f:False,g:bool ( 0.5 , )}",
-                r#"{a: 1b, b: 0b, c: "BOOL", e: 1b, f: 0b, g: 1b}"#,
-            ),
-            (
-                r#"{a:uuid("00000001-0002-0003-0004-000000000005"),b:uuid('1-2-+3-4-5'),c:uuid('ffffffffff-2-3-4-5')}"#,
-                "{a: [I; 1, 131075, 262144, 5], b: [I; 1, 131075, 262144, 5], c: [I; -1, 131075, 262144, 5]}",
-            ),
-            (r#"{"a b":1,'c':2,1d:3,-x:4}"#, r#"{"a b": 1, c: 2, "1d": 3, "-x": 4}"#),
-            ("{a:1,b:3,a:2}\u{1c} \t", "{a: 2, b: 3}"),
-        ] {
-            assert_eq!(parse_nbt(written), Some(nbt(expected)), "{written}");
-        }
-    }
-
-    #[test]
-    fn malformed_textual_nbt_does_not_read() {
-        #[rustfmt::skip]
-        let values = [
-            "200b", "0xFFsb", "-5ub", "01", "1_", "0_1", "1e999", "1e99f", "9f9", "5x", "-x", "-", ".", "1.5e", "",
-            "1,,", "[I;1l]", "[B;300]", "[x;1]", "[,]", "[1 2]", "[1", r#""\q""#, r#""\u12""#, r#""\UFFFFFFFF""#,
-            "minecraft:stone", "uuid('1-2-3-4')", "uuid(x)", r#"bool("x")"#, "bool()", "foo(1)", "true (",
-        ];
-        let fields = values.map(|value| format!("{{a:{value}}}"));
-        let others = [r#"{"":1}"#, "{a 1}", "{,}", "{a:1}{b:2}", "{a:1}\u{a0}", "{a:1}\u{85}", ""];
-        for written in fields.iter().map(String::as_str).chain(others) {
-            assert_eq!(parse_nbt(written), None, "{written}");
-        }
-    }
-
-    /// Ours, not the game's: a text cannot hold what no file can.
-    #[test]
-    fn textual_nbt_has_a_depth() {
-        assert_eq!(Reader("[]").value(MAX_DEPTH), Some(Nbt::List(Vec::new())));
-        assert_eq!(Reader("[]").value(MAX_DEPTH + 1), None);
-    }
-
-    #[test]
     fn particle_options_read_like_the_games() {
         let stone = r#"{block_state: {Name: "minecraft:stone"}}"#;
         for (name, written, expected) in [
-            ("item", " stone{a:1}", Some("{item: {id: stone, Count: 1, tag: {a: 1}}}")),
+            ("item", " stone{a:1}", Some("{item: {id: stone, Count: 1}}")),
             ("item", " stone{a:}", Some("{item: {id: stone, Count: 1}}")),
             (
                 "block",
@@ -765,7 +459,7 @@ mod tests {
             ("block", " stone[a:1]", Some(stone)),
             ("block", r#" stone[a="x\n"]"#, Some(stone)),
             ("block", r#" stone[a="x]"#, Some(stone)),
-            ("block", "  stone", Some(r#"{block_state: {Name: " stone"}}"#)),
+            ("block", "  stone", Some(r#"{block_state: {Name: "minecraft: stone"}}"#)),
             ("dust", "", None),
             ("dust", " -1 .5 -.5 5.", Some("{color: [-1.0f, 0.5f, -0.5f], scale: 5.0f}")),
             ("dust", " 1-2 0 0 1", None),

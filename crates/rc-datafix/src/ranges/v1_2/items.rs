@@ -36,7 +36,7 @@ pub(crate) const RULES: &[Rule] = &[
     rule(804, 0, Kind::ItemStack, banner_base_to_damage),
     rule(806, 0, Kind::ItemStack, potions_are_water_by_default),
     rule(808, 1, Kind::Entity, shulkers_are_purple_by_default),
-    fallible_rule(813, 0, Kind::ItemStack, refuse_filled_shulker_boxes),
+    fallible_rule(813, 0, Kind::ItemStack, shulker_box_color_to_name),
     rule(813, 0, Kind::BlockEntity, remove_shulker_box_color).nth(1),
     rule(820, 0, Kind::ItemName, |name, _| rename_id(name, TOTEM)),
     // Nothing but a reading: entities on the shoulders and the recipe book, stacks named again.
@@ -119,9 +119,10 @@ fn health_to_float(entity: &mut Nbt, _: &Step<'_>) {
     }
 }
 
-/// 110: a saddled horse has a saddle. `Saddle` stays, as in the game.
+/// 110: a saddled horse has a saddle.
 fn saddle_flag_to_item(entity: &mut Nbt, _: &Step<'_>) {
     if has_id(entity, "EntityHorse") && entity.get("SaddleItem").is_none() && bool_or(entity, "Saddle", false) {
+        remove(entity, "Saddle");
         let saddle = [("id", text("minecraft:saddle")), ("Count", Nbt::Byte(1)), ("Damage", Nbt::Short(0))];
         set(entity, "SaddleItem", compound(saddle));
     }
@@ -189,30 +190,20 @@ fn remove_silence_of_armor_stands(entity: &mut Nbt, _: &Step<'_>) {
     }
 }
 
-/// 502: the profession of a zombie that was a villager is its type, at random when it has none.
-/// Rule 702 takes 0 for a plain zombie: a farmer becomes one, like in the game.
+/// 502: the profession of a zombie that was a villager, from 0 to 4, is one less than its type.
+/// Without one it is a farmer; rule 702 takes the type 0, of any other, for a plain zombie.
 fn number_zombie_villagers(entity: &mut Nbt, _: &Step<'_>) {
     if !has_id(entity, "Zombie") || !bool_or(entity, "IsVillager", false) {
         return;
     }
     if entity.get("ZombieType").is_none() {
-        let profession = match int_or(entity, "VillagerProfession", -1) {
-            known @ 0..6 => known,
-            _ => drawn_profession(entity),
+        let zombie_type = match int_or(entity, "VillagerProfession", 0) {
+            profession @ 0..=4 => profession + 1,
+            _ => 0,
         };
-        set(entity, "ZombieType", Nbt::Int(profession));
+        set(entity, "ZombieType", Nbt::Int(zombie_type));
     }
     remove(entity, "IsVillager");
-}
-
-/// A number from 0 to 5 given by what is the entity's own, its identifier and its place, so that a
-/// file converted twice gives the same villagers. The game draws one each time.
-fn drawn_profession(entity: &Nbt) -> i32 {
-    let place = elements(entity.get("Pos"));
-    let own = std::iter::once(long_or(entity, "UUIDLeast", 0) as u64);
-    let own = own.chain(place.iter().filter_map(as_f64).map(f64::to_bits));
-    let mixed = own.fold(1_u64, |mixed, bits| (mixed ^ bits).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(32));
-    (mixed % 6) as i32
 }
 
 /// 808.1.
@@ -377,12 +368,20 @@ fn refuse_spawners_of_rewritten_eggs(stack: &mut Nbt, _: &Step<'_>) -> Fixed {
 /// 502.
 const COOKED_FISH: Renames = &[("minecraft:cooked_fished", "minecraft:cooked_fish")];
 
-/// 804: the damage of a banner is its base color. `Base` stays, as in the game.
+/// 804: the damage of a banner is its base color. The color goes from its block entity, except when
+/// the only thing the stack displays is the mark of a block picked with its data.
 fn banner_base_to_damage(stack: &mut Nbt, _: &Step<'_>) {
-    if has_id(stack, "minecraft:banner")
-        && let Some(base) = carried_block_entity(stack).and_then(|banner| banner.get("Base")).and_then(as_i32)
+    if !has_id(stack, "minecraft:banner") {
+        return;
+    }
+    let Some(base) = carried_block_entity(stack).and_then(|banner| banner.get("Base")).and_then(as_i32) else { return };
+    set(stack, "Damage", Nbt::Short((base & 15) as i16));
+    let picked = compound([("Lore", Nbt::List(vec![text("(+NBT")]))]);
+    if let Some(tag) = field_mut(stack, "tag")
+        && tag.get("display") != Some(&picked)
+        && let Some(banner) = field_mut(tag, "BlockEntityTag")
     {
-        set(stack, "Damage", Nbt::Short((base & 15) as i16));
+        remove(banner, "Base");
     }
 }
 
@@ -400,12 +399,22 @@ fn potions_are_water_by_default(stack: &mut Nbt, _: &Step<'_>) {
     }
 }
 
-/// 813: the color of a shulker box was to go into its name, but the game stops on every one whose
-/// block entity reads, whatever its color.
-fn refuse_filled_shulker_boxes(stack: &mut Nbt, _: &Step<'_>) -> Fixed {
-    if has_id(stack, "minecraft:shulker_box") && carried_block_entity(stack).is_some() {
-        return Err("a shulker box item with a block entity");
+/// The names of the shulker boxes at this version, by the number of their color.
+const SHULKER_BOX_COLORS: [&str; 16] = [
+    "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "silver", "cyan", "purple", "blue",
+    "brown", "green", "red", "black",
+];
+
+/// 813: the color of a shulker box goes from its block entity into its name. The game stops on a
+/// negative one, unless it is a multiple of 16.
+fn shulker_box_color_to_name(stack: &mut Nbt, _: &Step<'_>) -> Fixed {
+    if !has_id(stack, "minecraft:shulker_box") {
+        return Ok(());
     }
+    let shulker_box = field_mut(stack, "tag").and_then(|tag| field_mut(tag, "BlockEntityTag"));
+    let Some(color) = shulker_box.and_then(|shulker_box| remove(shulker_box, "Color")) else { return Ok(()) };
+    let color = usize::try_from(as_i32(&color).unwrap_or(0) % 16).map_err(|_| "a shulker box of a negative color")?;
+    set(stack, "id", text(format!("minecraft:{}_shulker_box", SHULKER_BOX_COLORS[color])));
     Ok(())
 }
 
@@ -568,16 +577,5 @@ mod tests {
         let new = chest(r#"{id: "MobSpawner", SpawnData: {id: "Cow"}}"#);
         failed(&egg(50, &old));
         assert_eq!(item(&egg(54, &old), 102, 106), Ok(player(&egg(0, &new))), "the entity it already held");
-    }
-
-    /// A zombie villager without a profession may get any of the six, and no other.
-    #[test]
-    fn drawn_professions() {
-        let drawn = |own: i64| drawn_profession(&compound([("UUIDLeast", Nbt::Long(own))]));
-        let mut seen = [false; 6];
-        for own in 0..100 {
-            seen[drawn(own) as usize] = true;
-        }
-        assert_eq!(seen, [true; 6]);
     }
 }

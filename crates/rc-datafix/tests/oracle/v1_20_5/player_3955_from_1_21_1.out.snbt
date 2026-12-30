@@ -55,7 +55,8 @@
                             effects: [{duration: 40, show_icon: 1b, id: "minecraft:nausea"}],
                             probability: 0.25f
                         }
-                    ]
+                    ],
+                    sound: "minecraft:entity.generic.eat"
                 }
             },
             id: "minecraft:mushroom_stew"
@@ -64,6 +65,7 @@
             count: 1,
             Slot: 3b,
             components: {
+                "minecraft:lock": {components: {"minecraft:custom_name": "\"Bob's key\""}},
                 "minecraft:container": [
                     {
                         item: {
@@ -76,8 +78,7 @@
                         },
                         slot: 0
                     }
-                ],
-                "minecraft:lock": {components: {"minecraft:custom_name": "\"Bob's key\""}}
+                ]
             },
             id: "minecraft:shulker_box"
         }

@@ -319,8 +319,8 @@ fn server_source() {
     assert_eq!(t.s.server_source().dim, "minecraft:overworld");
 }
 
-/// Debug world: peaceful locked, spectator, weather frozen, noon (chosen rules
-/// kept).
+/// Debug world: normal locked, spectator, noon; neither weather, time, traders nor explosions of TNT
+/// (the other chosen rules kept).
 #[test]
 fn debug_world_settings() {
     let data = data();
@@ -336,9 +336,11 @@ fn debug_world_settings() {
     let rules = rd("game_rules.dat");
     let clocks = rd("world_clocks.dat");
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!((lv.difficulty.as_str(), lv.difficulty_locked, lv.game_type), ("peaceful", true, 3));
+    assert_eq!((lv.difficulty.as_str(), lv.difficulty_locked, lv.game_type), ("normal", true, 3));
     let r = rules.get("data").unwrap();
-    assert_eq!(r.get("minecraft:advance_weather"), Some(&Nbt::Byte(0)));
+    for rule in ["advance_weather", "advance_time", "spawn_wandering_traders", "tnt_explodes"] {
+        assert_eq!(r.get(&format!("minecraft:{rule}")), Some(&Nbt::Byte(0)), "{rule}");
+    }
     assert_eq!(r.get("minecraft:keep_inventory"), Some(&Nbt::Byte(1)));
     let c = clocks.get("data").and_then(|d| d.get("minecraft:overworld")).and_then(|c| c.get("total_ticks"));
     assert_eq!(c, Some(&Nbt::Long(6000)));

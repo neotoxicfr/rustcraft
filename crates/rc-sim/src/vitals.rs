@@ -2066,6 +2066,10 @@ impl Server {
     pub(crate) fn spawn_point_around(&mut self, s: [i32; 3]) -> ([f64; 3], f32, f32) {
         let (yaw, pitch) = (self.level.spawn_yaw, self.level.spawn_pitch);
         let at = |p: [i32; 3]| [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
+        // World in spectator: the point itself.
+        if self.level.game_type == 3 {
+            return (at(s), yaw, pitch);
+        }
         // World in adventure: no search, height only corrected.
         if self.level.game_type == 2 {
             self.load_now(&[(s[0] >> 4, s[2] >> 4)]);

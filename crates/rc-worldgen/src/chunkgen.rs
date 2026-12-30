@@ -1152,9 +1152,13 @@ impl DimGen {
         let band = 16 * ((hi - lo) >> 2) as usize;
         c.biomes[..band].copy_from_slice(&biomes.chunks.get(&(cx, cz))?.data[..band]);
         c.block_biomes.resize((c.height >> 4) as usize, None);
-        let below = std::mem::take(&mut p.block_biomes).into_iter().take(((hi - lo) >> 4) as usize);
-        for (kept, new) in c.block_biomes.iter_mut().zip(below) {
-            *kept = Some(new);
+        // Above 0 too: an old chunk only knows the biomes of its cells.
+        let below = ((hi - lo) >> 4) as usize;
+        let made = std::mem::take(&mut p.block_biomes);
+        for (i, (kept, new)) in c.block_biomes.iter_mut().zip(made).enumerate() {
+            if i < below || kept.is_none() {
+                *kept = Some(new);
+            }
         }
         let deepslate = b.default_state(b.block_id("deepslate")?);
         let bedrock = b.block_id("bedrock")?;

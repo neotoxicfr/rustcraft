@@ -4,7 +4,10 @@
             {id: "minecraft:furnace", RecipeAmount7: 3, RecipesUsed: {"minecraft:iron_ingot": 5}},
             {Items: [], id: "minecraft:smoker", RecipesUsed: {}},
             {id: "minecraft:blast_furnace", RecipesUsed: {"minecraft:gold_ingot": 4}},
-            {id: "minecraft:furnace", RecipesUsed: {"Bad Name": 1, "minecraft:gold_ingot": 2}},
+            {
+                id: "minecraft:furnace",
+                RecipesUsed: {"minecraft:Bad Name": 1, "minecraft:gold_ingot": 2}
+            },
             {
                 RecipeLocation0: "minecraft:stone",
                 RecipeAmount0: 1,

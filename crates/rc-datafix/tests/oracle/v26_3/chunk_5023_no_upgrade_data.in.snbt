@@ -1,0 +1,1 @@
+{DataVersion: 5023, __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}, Status: "minecraft:full", fluid_ticks: 5, UpgradeData: [1], Heightmaps: {OCEAN_FLOOR: "x"}}

@@ -239,6 +239,7 @@ impl Server {
         let outer_hitting = self.proj.hitting;
         let blast_id = self.proj.blast_id_next.take();
         self.proj.hitting = source.map(|m| m.id).or(blast_id).or(exclude).or(outer_hitting);
+        let silent = std::mem::take(&mut self.proj.blast_silent_next) || source.is_some_and(|m| m.x.silent);
         let by_next = self.proj.blast_by_next.take();
         let exploding = source.map(|m| m.uuid).or(by_next);
         let outer_by = std::mem::replace(&mut self.proj.blast_by, exploding);
@@ -386,7 +387,7 @@ impl Server {
             particle: Some(
                 self.blast_particle(if small { "minecraft:explosion" } else { "minecraft:explosion_emitter" }, indexed),
             ),
-            sound: Some(SoundRef::Id(self.sound_event_id("minecraft:entity.generic.explode", indexed))),
+            sound: (!silent).then(|| SoundRef::Id(self.sound_event_id("minecraft:entity.generic.explode", indexed))),
             block_particles: vec![
                 (self.blast_particle("minecraft:poof", indexed), 0.5, 1.0, 1),
                 (self.blast_particle("minecraft:smoke", indexed), 1.0, 1.0, 1),

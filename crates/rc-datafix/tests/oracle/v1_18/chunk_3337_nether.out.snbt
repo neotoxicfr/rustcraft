@@ -1,9 +1,9 @@
 {
-    Status: "minecraft:terrain",
     zPos: 0,
     block_entities: [],
     yPos: 0,
     entities: [],
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:terrain"},
     structures: {
         starts: {
             "minecraft:fortress": {references: 0, ChunkZ: 0, id: "minecraft:fortress", Children: [], ChunkX: 0}
@@ -15,8 +15,9 @@
     sections: [
         {
             Y: 0b,
-            biomes: {palette: ["minecraft:nether_wastes"]},
+            noise_biomes: {palette: ["minecraft:nether_wastes"]},
             block_states: {palette: [{id: "minecraft:netherrack"}]}
         }
-    ]
+    ],
+    status: "minecraft:noise_biomes"
 }

@@ -26,7 +26,11 @@
                 CriteriaName: "minecraft.killed:minecraft.vindicator",
                 Name: "g"
             },
-            {RenderType: "integer", CriteriaName: "minecraft.killed:VillagerGolem", Name: "h"},
+            {
+                RenderType: "integer",
+                CriteriaName: "minecraft.killed:minecraft.VillagerGolem",
+                Name: "h"
+            },
             {
                 RenderType: "integer",
                 CriteriaName: "minecraft.killed_by:minecraft.zombie_pigman",

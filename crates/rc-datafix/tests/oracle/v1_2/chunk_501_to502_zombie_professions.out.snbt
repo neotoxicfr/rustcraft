@@ -1,0 +1,17 @@
+{
+    Level: {
+        Entities: [
+            {ZombieType: 1, id: "Zombie"},
+            {VillagerProfession: 0, ZombieType: 1, id: "Zombie"},
+            {VillagerProfession: 4, ZombieType: 5, id: "Zombie"},
+            {VillagerProfession: 5, ZombieType: 0, id: "Zombie"},
+            {VillagerProfession: 6, ZombieType: 0, id: "Zombie"},
+            {VillagerProfession: -1, ZombieType: 0, id: "Zombie"},
+            {VillagerProfession: "x", ZombieType: 1, id: "Zombie"},
+            {ZombieType: 9, VillagerProfession: 2, id: "Zombie"},
+            {VillagerProfession: 2, id: "Zombie", IsVillager: 0b},
+            {VillagerProfession: 2, id: "Zombie"}
+        ]
+    },
+    DataVersion: 501
+}

@@ -21,28 +21,40 @@ use crate::states::States;
 pub const DECORATED: &str = "minecraft:initialize_light";
 pub const TERRAIN: &str = "minecraft:terrain";
 
+/// Disk statuses, in the official order.
+const STATUSES: [&str; 11] = [
+    "empty",
+    "structure_starts",
+    "structure_references",
+    "noise_biomes",
+    "biomes",
+    "terrain",
+    "features",
+    "initialize_light",
+    "light",
+    "spawn",
+    "full",
+];
+
+/// Disk status of rank `rank` (see [`status_rank`]).
+pub(crate) fn status_name(rank: u8) -> String {
+    format!("minecraft:{}", STATUSES[usize::from(rank)])
+}
+
 /// Rank of a disk status (official order), `None` if unknown.
 pub fn status_rank(s: &str) -> Option<u8> {
-    const ORDER: [&str; 11] = [
-        "empty",
-        "structure_starts",
-        "structure_references",
-        "noise_biomes",
-        "biomes",
-        "terrain",
-        "features",
-        "initialize_light",
-        "light",
-        "spawn",
-        "full",
-    ];
     let s = s.strip_prefix("minecraft:").unwrap_or(s);
-    ORDER.iter().position(|o| *o == s).map(|i| i as u8)
+    STATUSES.iter().position(|o| *o == s).map(|i| i as u8)
 }
 
 /// Whether a saved chunk is at a known status under `terrain`: nothing is built in it yet.
 pub(crate) fn before_terrain(root: &Nbt) -> bool {
     root.get("status").and_then(Nbt::as_str).and_then(status_rank).is_some_and(|rank| rank < RANK_TERRAIN)
+}
+
+/// Whether the part under y = 0 of a chunk from before 1.18 is still to be made (`retrogen`).
+pub(crate) fn is_below_zero(root: &Nbt) -> bool {
+    root.get("retrogen").and_then(|r| int(r, "has_below_zero_retrogen")).is_some_and(|below_zero| below_zero != 0)
 }
 
 /// How far the old version had taken a converted chunk (`target_status` of its
@@ -535,9 +547,9 @@ impl<'a> Conv<'a> {
     /// lacks are filled with air and plains).
     pub(crate) fn decoration_chunk_with(&self, root: &Nbt, fill_absent_only: bool) -> Option<(DecoChunk, u8, Vec<Nbt>)> {
         let rank = status_rank(root.get("status")?.as_str()?)?;
-        // Old chunk converted by the game (`retrogen`): read at any status, its blocks
+        // Old chunk converted by the game (`retrogen` under y = 0): read at any status, its blocks
         // are kept and the band under y = 0 regenerated (never regenerated entirely over it).
-        let retro = root.get("retrogen").map(|r| rc_worldgen::decor_region::Retro {
+        let retro = root.get("retrogen").filter(|_| is_below_zero(root)).map(|r| rc_worldgen::decor_region::Retro {
             reached: old_step(r),
             missing_bedrock: match r.get("missing_bedrock") {
                 Some(Nbt::LongArray(l)) => l.iter().map(|&v| v as u64).collect(),

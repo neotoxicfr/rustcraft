@@ -7,16 +7,16 @@
                     predicates: [
                         {blocks: "minecraft:stone"},
                         {blocks: "minecraft:dirt"},
-                        {blocks: "#logs"},
+                        {blocks: "minecraft:#logs"},
                         {blocks: "minecraft:stone", state: {}},
                         {blocks: "minecraft:stone", state: {"": "d", a: "b", e: "", f: "g=h"}},
                         {nbt: "{a:1}", blocks: "minecraft:stone", state: {b: "c"}},
                         {blocks: "minecraft:stone"},
                         {blocks: "minecraft:stone"},
-                        {nbt: "", blocks: "stone}"},
+                        {nbt: "", blocks: "minecraft:stone}"},
                         {blocks: "minecraft:"},
                         {blocks: "minecraft:", state: {a: "b"}},
-                        {blocks: "Bad Name", state: {a: "b"}}
+                        {blocks: "minecraft:Bad Name", state: {a: "b"}}
                     ]
                 }
             },

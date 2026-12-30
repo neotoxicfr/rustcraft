@@ -623,8 +623,10 @@ impl Server {
     /// merged walk, then the phases after it. Frozen (`tick freeze`), only the player and what
     /// carries it tick; the player's own phases still run. `with_player` false for a world the
     /// installed player is absent from (only force-loaded chunks tick there, or the player left
-    /// it during its tick): the player has none of its own phases there.
-    pub(crate) fn tick_entities_with(&mut self, with_player: bool) {
+    /// it during its tick): the player has none of its own phases there. `end_of_world`, between the
+    /// walk and the installed player's own tick: the block entities, then the tracking of the players.
+    /// What the walk removed is still in the lists there, marked, as it is for what ticks after it.
+    pub(crate) fn tick_entities_with(&mut self, with_player: bool, end_of_world: impl FnOnce(&mut Server)) {
         #[cfg(test)]
         crate::server::phase("entities");
         let runs = self.cmd.ticking.runs();
@@ -636,17 +638,16 @@ impl Server {
         self.rides_settle(None);
         self.rides_tidy();
         let own = self.walk_begin();
-        // Before the walk: network tracking (the client receives the state of the previous
-        // tick), frozen too: players go on coming and going; the player's parts that already came
-        // before the mobs (hand, memory, parrots, swimming, stingers: `mobs_pre`) and its seat on a
-        // cushion.
-        self.sim_track();
-        self.drops_track();
+        // Before the walk: who sees whom, frozen too: players go on coming and going; the player's
+        // parts that already came before the mobs (hand, memory, parrots, swimming, stingers:
+        // `mobs_pre`) and its seat on a cushion.
+        self.sim_show_all();
+        self.drops_begin();
         if with_player {
             self.mobs_pre();
             self.cushion_seat_tick(); // seated player: it ticks even when the world is frozen
         }
-        self.carts_track();
+        self.carts_show();
         self.proj_pre(runs);
         // What carries a player is never frozen, whatever it is.
         let others_tick = runs || self.others_carry_player();
@@ -657,6 +658,7 @@ impl Server {
         if others_tick {
             self.tick_riders_of_still_vehicles();
         }
+        end_of_world(self);
         self.sim_post();
         self.drops_post();
         self.forget_taken_modifiers();
@@ -669,6 +671,11 @@ impl Server {
         self.proj_post(with_player);
         self.hooks_retain();
         self.rides_tell();
+        // What the tick changed goes to the clients (mobs, crystals and the rest: `mobs_post`).
+        self.sim_track();
+        self.drops_track();
+        self.carts_track();
+        self.proj_track();
         // Last part of the player's own tick, like the game: its pose for the tick to come.
         if with_player {
             self.update_player_pose();
@@ -681,10 +688,11 @@ impl Server {
     pub(crate) fn tick_parked_entities(&mut self) {
         self.walk.parked = PARKED_WALK;
         let own = self.walk_begin();
-        self.proj_track();
+        self.proj_show();
         self.load_pearl_chunks();
         self.walk_run(self.walk.parked);
         self.proj_retain();
+        self.proj_track();
         self.walk_end(own);
         self.walk.parked = 0;
     }

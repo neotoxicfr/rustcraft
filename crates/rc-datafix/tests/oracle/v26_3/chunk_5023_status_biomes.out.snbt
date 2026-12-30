@@ -1,0 +1,5 @@
+{
+    DataVersion: 5023,
+    sections: [{Y: 0b, noise_biomes: {palette: ["minecraft:plains"]}}],
+    status: "minecraft:noise_biomes"
+}

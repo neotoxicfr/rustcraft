@@ -26,7 +26,7 @@ pub const CURRENT_VERSION: i32 = rc_data::game::DATA_VERSION;
 /// Last version whose conversion rules are written here. While it is behind [`CURRENT_VERSION`],
 /// no older file is brought up to date ([`converts`]): marked current without the missing rules, a
 /// chunk would lose what they rename.
-pub const RULES_UP_TO: i32 = 5023;
+pub const RULES_UP_TO: i32 = 5141;
 
 /// Can a file or a world of version `from` be read by this game, converted if it is older?
 pub fn converts(from: i32) -> bool {

@@ -141,7 +141,6 @@
                 x: 0,
                 y: 3,
                 z: 0,
-                Record: 2256,
                 id: "minecraft:jukebox",
                 RecordItem: {id: "minecraft:music_disc_13", Count: 1b}
             },
@@ -164,7 +163,6 @@
                 x: 3,
                 y: 3,
                 z: 0,
-                Record: 1,
                 id: "minecraft:jukebox",
                 RecordItem: {id: "minecraft:stone", Count: 1b}
             },
@@ -172,7 +170,6 @@
                 x: 4,
                 y: 3,
                 z: 0,
-                Record: 35,
                 id: "minecraft:jukebox",
                 RecordItem: {id: "minecraft:white_wool", Count: 1b}
             },
@@ -181,7 +178,6 @@
                 x: 6,
                 y: 3,
                 z: 0,
-                Record: 2267.9d,
                 id: "minecraft:jukebox",
                 RecordItem: {id: "minecraft:music_disc_wait", Count: 1b}
             },

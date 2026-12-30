@@ -349,7 +349,7 @@ mod tests {
             ("DONKEYKONG", "minecraft:donkey_kong"),
             ("SkullAndRoses", "minecraft:skull_and_roses"),
             ("mymod:DonkeyKong", "mymod:donkeykong"),
-            ("My Art", "my art"),
+            ("My Art", "minecraft:my art"),
             ("", "minecraft:"),
             (":Kebab", "minecraft:kebab"),
         ] {

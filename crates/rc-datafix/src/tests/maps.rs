@@ -31,7 +31,7 @@ const LAYOUTS: &[(Kind, Steps)] = &[
     ]),
     (Kind::Chunk, &[
         (99, 0, "#cde07b35"), (1451, 1, "#8a37b386"), (1466, 0, "#5cde65d5"), (2832, 0, "#204a8b0a"),
-        (2842, 0, "#0c543390"),
+        (2842, 0, "#0c543390"), (5116, 0, "#f42dfc4f"), (5123, 0, "#dd88d6d8"),
     ]),
     (Kind::EntityChunk, &[(99, 0, "{Entities?: [EntityTree]}")]),
     (Kind::PoiChunk, &[(99, 0, "any")]),
@@ -82,7 +82,7 @@ const LAYOUTS: &[(Kind, Steps)] = &[
         (4070, 0, "#38d9d415"), (4071, 0, "#36ea29aa"), (4300, 0, "#a0a4873c"), (4306, 0, "#4baba100"),
         (4420, 0, "#6bf68b00"), (4421, 0, "#13a89e1c"), (4531, 0, "#9312f756"), (4543, 0, "#bd030222"),
         (4648, 0, "#e7919619"), (4656, 0, "#101bbc3e"), (4881, 0, "#70a682f3"), (4997, 0, "#a30f60a9"),
-        (5000, 0, "#50bbe58e"),
+        (5000, 0, "#50bbe58e"), (5121, 0, "#f5ca0d64"),
     ]),
     (Kind::EntityEquipment, &[(99, 0, "{Equipment?: [ItemStack]}"), (100, 0, "#67b2853a"), (4301, 0, "#f6e5fb21")]),
     (Kind::BlockEntity, &[
@@ -118,6 +118,7 @@ const LAYOUTS: &[(Kind, Steps)] = &[
     (Kind::ItemName, &[(99, 0, "id")]),
     (Kind::EntityName, &[(99, 0, "id")]),
     (Kind::GameEventName, &[(2684, 0, "id")]),
+    (Kind::FluidName, &[(5123, 0, "id")]),
     (Kind::Biome, &[(1125, 0, "id")]),
     (Kind::Recipe, &[(1022, 0, "id")]),
     (Kind::MultiNoiseParameterList, &[(2832, 0, "id")]),

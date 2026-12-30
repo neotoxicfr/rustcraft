@@ -37,8 +37,8 @@
             },
             {RenderType: "integer", CriteriaName: "minecraft.dropped:minecraft.seagrass", Name: "k"},
             {RenderType: "integer", CriteriaName: "mymod.kind:mymod.thing.x", Name: "l"},
-            {RenderType: "integer", CriteriaName: "Bad Name:x", Name: "m"},
-            {RenderType: "integer", CriteriaName: "minecraft.mined:Bad", Name: "n"},
+            {RenderType: "integer", CriteriaName: "minecraft.Bad Name:minecraft.x", Name: "m"},
+            {RenderType: "integer", CriteriaName: "minecraft.mined:minecraft.Bad", Name: "n"},
             {RenderType: "integer", CriteriaName: "teamkill.red", Name: "o"}
         ]
     },

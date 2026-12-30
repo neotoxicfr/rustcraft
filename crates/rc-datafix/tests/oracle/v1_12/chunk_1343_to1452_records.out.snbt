@@ -1,0 +1,34 @@
+{
+    Level: {
+        Sections: [],
+        TileEntities: [
+            {
+                x: 0,
+                y: 0,
+                z: 0,
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:music_disc_13", Count: 1b}
+            },
+            {
+                x: 0,
+                y: 1,
+                z: 0,
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:stone", Count: 1b}
+            },
+            {x: 0, y: 2, z: 0, Record: 0, id: "minecraft:jukebox"},
+            {x: 0, y: 3, z: 0, Record: -1, id: "minecraft:jukebox"},
+            {x: 0, y: 4, z: 0, Record: 99999, id: "minecraft:jukebox"},
+            {x: 0, y: 5, z: 0, Record: "x", id: "minecraft:jukebox"},
+            {
+                x: 0,
+                y: 6,
+                z: 0,
+                id: "minecraft:jukebox",
+                RecordItem: {id: "minecraft:music_disc_wait", Count: 1b}
+            }
+        ],
+        UpgradeData: {Indices: {}, Sides: 0b}
+    },
+    DataVersion: 1343
+}

@@ -176,7 +176,10 @@
                 {
                     count: 1,
                     Slot: 0b,
-                    components: {"minecraft:custom_data": {n: 28}},
+                    components: {
+                        "minecraft:custom_name": "[184467440737095516160]",
+                        "minecraft:custom_data": {n: 28}
+                    },
                     id: "minecraft:stone"
                 },
                 {
