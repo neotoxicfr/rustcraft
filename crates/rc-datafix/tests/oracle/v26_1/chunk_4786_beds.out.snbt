@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:full",
     block_entities: [
         {x: 4, id: "minecraft:Bed"},
         {x: 5, id: "mymod:bed"},
@@ -13,11 +12,11 @@
             id: "mymod:thing"
         },
         {
+            x: 10,
             components: {
                 "minecraft:attribute_modifiers": [{type: "minecraft:nameplate_distance"}],
                 "minecraft:map_color": 1
             },
-            x: 10,
             id: "minecraft:potent_sulfur"
         },
         {
@@ -29,7 +28,7 @@
                 {
                     count: 1,
                     Slot: 2b,
-                    components: {block_entity_data: {id: "minecraft:bed"}},
+                    components: {"minecraft:block_entity_data": {id: "minecraft:bed"}},
                     id: "minecraft:red_bed"
                 },
                 {
@@ -51,7 +50,9 @@
             id: "minecraft:chest"
         }
     ],
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
     DataVersion: 4786,
     blending_data: {max_section: 20, min_section: -4},
-    sections: [{Y: 0b, block_states: {palette: [{properties: {part: "head"}, id: "minecraft:red_bed"}]}}]
+    sections: [{Y: 0b, block_states: {palette: [{properties: {part: "head"}, id: "minecraft:red_bed"}]}}],
+    status: "minecraft:noise_biomes"
 }

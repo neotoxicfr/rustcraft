@@ -3,7 +3,6 @@
         {
             count: 1,
             components: {
-                "minecraft:custom_model_data": {floats: [148.0f]},
                 "minecraft:bundle_contents": [
                     {
                         count: 1,
@@ -11,7 +10,14 @@
                         id: "minecraft:stone"
                     }
                 ],
-                "minecraft:equippable": {allowed_entities: ["minecraft:pig"], slot: "head", asset_id: "a:b"},
+                "minecraft:custom_model_data": {floats: [148.0f]},
+                "minecraft:equippable": {
+                    shearing_sound: "minecraft:item.shears.snip",
+                    slot: "head",
+                    asset_id: "a:b",
+                    allowed_entities: ["minecraft:pig"],
+                    equip_sound: "minecraft:item.armor.equip_generic"
+                },
                 "minecraft:lore": ["t156", "t157"],
                 "minecraft:bees": [{ticks_in_hive: 1, entity_data: {id: "minecraft:salmon", type: "medium"}}],
                 "minecraft:container": [
@@ -39,7 +45,6 @@
                     id: "minecraft:stone"
                 },
                 "minecraft:item_name": "t155",
-                custom_name: "\"t162\"",
                 "minecraft:food": {
                     using_converts_to: {components: {"minecraft:custom_model_data": 161}, count: 1, id: "stone"}
                 },
@@ -47,8 +52,8 @@
                 "minecraft:custom_name": "t154",
                 "minecraft:pot_decorations": {
                     back: {id: "minecraft:brick"},
-                    front: {id: "minecraft:brick"},
                     right: {id: "minecraft:brick"},
+                    front: {id: "minecraft:brick"},
                     left: {id: "minecraft:brick"}
                 },
                 "minecraft:block_entity_data": {lit_total_time: 149s, id: "minecraft:furnace", lit_time_remaining: 149s}

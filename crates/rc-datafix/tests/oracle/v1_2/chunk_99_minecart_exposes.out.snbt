@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:terrain",
     entities: [
         {
             Items: [
@@ -50,9 +49,11 @@
             id: "minecraft:chest_minecart"
         }
     ],
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:terrain"},
     hasLegacyStructureData: 1b,
     block_ticks: [],
     DataVersion: 99,
     CarvingMasks: {},
-    fluid_ticks: []
+    fluid_ticks: [],
+    status: "minecraft:noise_biomes"
 }

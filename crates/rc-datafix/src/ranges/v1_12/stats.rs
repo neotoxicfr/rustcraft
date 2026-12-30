@@ -208,7 +208,7 @@ mod tests {
         let new = r#"{stats: {
             "minecraft:custom": {"minecraft:drop": 12, "minecraft:jump": -2, "minecraft:deaths": -727379968},
             "minecraft:crafted": {"minecraft:ink_sac": 7, "minecraft:dye": 8}, "minecraft:dropped": {"mymod:a:b:c": 11},
-            "minecraft:mined": {"minecraft:stone": 6, "%%FILTER_ME%%": 4, "minecraft:": 5, "minecraft:furnace": 22},
+            "minecraft:mined": {"minecraft:stone": 6, "minecraft:%%FILTER_ME%%": 4, "minecraft:": 5, "minecraft:furnace": 22},
             "minecraft:used": {"minecraft:spawn_egg": 9},
             "minecraft:killed": {"minecraft:zombie": 14, "minecraft:Zombie": 15}}}"#;
         if let Some(ours) = converted(Kind::Stats, old) {
@@ -220,12 +220,12 @@ mod tests {
     #[test]
     fn odd_criteria() {
         let cases = [
-            (r#""stat.mineBlock.minecraft.skull""#, r#""minecraft.mined:%%FILTER_ME%%""#),
-            (r#""stat.mineBlock.mymod.deep.ore""#, r#""minecraft.mined:mymod:deep:ore""#),
+            (r#""stat.mineBlock.minecraft.skull""#, r#""minecraft.mined:minecraft.%%FILTER_ME%%""#),
+            (r#""stat.mineBlock.mymod.deep.ore""#, r#""minecraft.mined:mymod.deep:ore""#),
             (r#""stat.mineBlock..stone""#, r#""minecraft.mined:minecraft.stone""#),
-            (r#""stat.killEntity.Giant""#, r#""minecraft.killed:Giant""#),
+            (r#""stat.killEntity.Giant""#, r#""minecraft.killed:minecraft.Giant""#),
             (r#""stat.killEntity.PigZombie""#, r#""minecraft.killed:minecraft.zombie_pigman""#),
-            (r#""stat.useItem.minecraft.Bad""#, r#""minecraft.used:minecraft:Bad""#),
+            (r#""stat.useItem.minecraft.Bad""#, r#""minecraft.used:minecraft.Bad""#),
             (r#""stat.playOneMinute""#, r#""minecraft.custom:minecraft.play_one_minute""#),
             (r#""killedByTeam.red""#, r#""killedByTeam.red""#),
             (r#""killedByTeam.pink""#, r#""dummy""#),

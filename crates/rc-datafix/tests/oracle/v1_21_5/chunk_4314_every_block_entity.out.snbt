@@ -1,10 +1,9 @@
 {
-    Status: "minecraft:full",
     zPos: 0,
     block_entities: [
         {
             CustomName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
-            components: {"minecraft:consumable": {animation: "trident"}},
+            components: {"minecraft:consumable": {animation: "trident", sound: "minecraft:entity.generic.eat"}},
             id: "minecraft:banner"
         },
         {
@@ -158,8 +157,8 @@
             item: {count: 1, id: "minecraft:iron_chain"},
             sherds: {
                 back: {id: "minecraft:iron_chain"},
-                front: {id: "minecraft:brick"},
                 right: {id: "minecraft:brick"},
+                front: {id: "minecraft:brick"},
                 left: {id: "minecraft:brick"}
             },
             id: "minecraft:decorated_pot"
@@ -183,7 +182,7 @@
                 }
             ]
         },
-        {Items: ["minecraft:chain"], id: "minecraft:shelf"},
+        {Items: [{count: 1, id: "minecraft:chain"}], id: "minecraft:shelf"},
         {Items: ["minecraft:chain"], id: "mymod:thing"},
         {Items: ["minecraft:chain"]},
         5
@@ -196,9 +195,11 @@
             VillagerDataFinalized: 1b
         }
     ],
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
     structures: {starts: {"minecraft:village_plains": {id: "INVALID"}}, References: {}},
     DataVersion: 4314,
     xPos: 0,
     blending_data: {max_section: 20, min_section: -4},
-    sections: []
+    sections: [],
+    status: "minecraft:noise_biomes"
 }

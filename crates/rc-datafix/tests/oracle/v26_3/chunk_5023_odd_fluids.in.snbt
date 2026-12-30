@@ -1,0 +1,2 @@
+{DataVersion: 5023, __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}, Status: "minecraft:full", fluid_ticks: [{i: "minecraft:flowing_water"}, {x: 1}],
+    UpgradeData: {neighbor_fluid_ticks: [{i: "flowing_water"}, 5], neighbor_block_ticks: [{i: "stone"}]}, Heightmaps: 5}

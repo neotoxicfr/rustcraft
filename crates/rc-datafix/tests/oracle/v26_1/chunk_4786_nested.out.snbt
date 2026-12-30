@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:full",
     zPos: 0,
     block_entities: [
         {
@@ -273,8 +272,8 @@
     blending_data: {max_section: 20, min_section: -4},
     sections: [
         {
-            biomes: {palette: ["minecraft:plains", "a:b"]},
             Y: 0b,
+            noise_biomes: {palette: ["minecraft:plains", "a:b"]},
             block_states: {palette: [{properties: {a: "b"}, id: "minecraft:sand"}, {id: "stone"}]}
         }
     ],
@@ -284,7 +283,9 @@
             id: "minecraft:pig"
         }
     ],
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
     block_ticks: [{p: 0, x: 0, i: "minecraft:water", y: 64, z: 0, t: 1}],
     DataVersion: 4786,
-    fluid_ticks: [{p: 0, t: 1, x: 0, i: "water", y: 64, z: 0}]
+    fluid_ticks: [{p: 0, x: 0, i: "minecraft:water", y: 64, z: 0, t: 1}],
+    status: "minecraft:noise_biomes"
 }

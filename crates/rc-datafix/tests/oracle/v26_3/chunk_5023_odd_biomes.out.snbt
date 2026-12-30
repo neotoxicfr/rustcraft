@@ -1,0 +1,16 @@
+{
+    DataVersion: 5023,
+    blending_data: {max_section: 20, min_section: -4},
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
+    sections: [
+        {Y: 0b},
+        {Y: 1b, noise_biomes: {palette: 5}},
+        {Y: 2b, noise_biomes: {palette: ["minecraft:plains", 5]}},
+        {noise_biomes: {palette: ["minecraft:desert"]}, Y: 3b},
+        {noise_biomes: {palette: ["minecraft:plains"]}, Y: 4b},
+        {noise_biomes: {palette: ["minecraft:plains"]}, Y: 5b},
+        {noise_biomes: 7, Y: 6b},
+        {noise_biomes: {palette: ["minecraft:desert"]}, Y: 7b}
+    ],
+    status: "minecraft:noise_biomes"
+}

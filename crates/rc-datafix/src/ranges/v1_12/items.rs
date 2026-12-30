@@ -82,7 +82,7 @@ fn wears_out(item: &str) -> bool {
 }
 
 /// 1451.6: the record a jukebox holds as an item number becomes an item, over the one it may
-/// already hold. Any item with variants passes for a record; the number stays beside.
+/// already hold. Any item with variants passes for a record; the number of another item stays.
 fn record_into_item(jukebox: &mut Nbt, _: &Step<'_>) {
     if text_or(jukebox, "id", "") != "minecraft:jukebox" {
         return;
@@ -92,6 +92,7 @@ fn record_into_item(jukebox: &mut Nbt, _: &Step<'_>) {
     if number > 0
         && let Some(record) = tables.item(tables.item_of_number(number), 0)
     {
+        remove(jukebox, "Record");
         set(jukebox, "RecordItem", compound([("id", text(record)), ("Count", Nbt::Byte(1))]));
     }
 }

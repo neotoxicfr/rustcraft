@@ -1,7 +1,11 @@
 {
-    equipment: {head: {count: 1, id: "minecraft:iron_chain"}},
-    style: "minecraft:default",
+    respawn: {pitch: 0.0f, pos: [I; 1, 64, 2], dimension: "minecraft:overworld", yaw: 45.0f},
     recipeBook: {isGuiOpen: 1b, recipes: []},
-    color: 255,
+    locator_bar_icon: {color: 255, style: "minecraft:default", Inventory: "x"},
+    Pos: [0.5d, 64.0d, 0.5d],
+    Health: 20.0f,
+    EnderItems: [5],
+    equipment: {head: {count: 1, id: "minecraft:iron_chain"}},
+    DataVersion: 4423,
     Inventory: [{count: 1, Slot: 0b, id: "minecraft:iron_chain"}]
 }

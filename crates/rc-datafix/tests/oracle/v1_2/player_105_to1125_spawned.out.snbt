@@ -15,14 +15,13 @@
                     id: "minecraft:spawner_minecart",
                     SpawnPotentials: [
                         {
-                            Entity: {Profession: 2, VillagerProfession: 3, id: "minecraft:zombie_villager"}
+                            Entity: {Profession: 3, VillagerProfession: 3, id: "minecraft:zombie_villager"}
                         },
                         {Entity: {id: "minecraft:arrow"}},
                         {
                             Entity: {
                                 SaddleItem: {Damage: 0s, Count: 1b, id: "minecraft:saddle"},
-                                id: "minecraft:donkey",
-                                Saddle: 1b
+                                id: "minecraft:donkey"
                             }
                         }
                     ]

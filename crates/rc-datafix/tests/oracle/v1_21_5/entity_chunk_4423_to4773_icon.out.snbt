@@ -2,24 +2,27 @@
     DataVersion: 4423,
     Entities: [
         {
-            style: "minecraft:default",
+            locator_bar_icon: {style: "minecraft:default"},
             id: "minecraft:zombie",
             CustomName: "z",
-            Passengers: [{Health: 4.0f, id: "minecraft:chicken"}]
+            Passengers: [{Health: 4.0f, id: "minecraft:chicken"}],
+            Pos: [0.0d, 0.0d, 0.0d],
+            Health: 5.0f
         },
         {CustomName: "z", Health: 5.0f, id: "minecraft:zombie"},
         {
-            color: 1,
-            style: "minecraft:default",
+            locator_bar_icon: {color: 1, style: "minecraft:default", id: "x"},
+            Health: 5.0f,
             id: "minecraft:villager",
-            VillagerDataFinalized: 1b,
             Offers: {Recipes: []},
+            VillagerDataFinalized: 1b,
             Inventory: [{count: 1, id: "minecraft:iron_chain"}]
         },
         {
             equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
-            style: "minecraft:default",
+            Tame: 1b,
             Items: [{count: 1, id: "minecraft:iron_chain"}],
+            locator_bar_icon: {style: "minecraft:default"},
             id: "minecraft:donkey"
         }
     ]

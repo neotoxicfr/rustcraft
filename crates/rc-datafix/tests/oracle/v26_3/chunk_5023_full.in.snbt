@@ -1,0 +1,14 @@
+{
+    DataVersion: 5023, __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}, xPos: 1, yPos: -4, zPos: -2, Status: "minecraft:full", LastUpdate: 7L, InhabitedTime: 9L, isLightOn: 1b,
+    Heightmaps: {WORLD_SURFACE: [L; 1], OCEAN_FLOOR: [L; 2], MOTION_BLOCKING: [L; 3], MOTION_BLOCKING_NO_LEAVES: [L; 4], WORLD_SURFACE_WG: [L; 5], OCEAN_FLOOR_WG: [L; 6]},
+    blending_data: {min_section: 0, max_section: 16, heights: [1.0f, 2.0f]},
+    sections: [
+        {Y: -4b, block_states: {palette: [{id: "minecraft:stone"}]}, biomes: {palette: ["plains", "minecraft:deep_dark"], data: [L; 1, 2]}, SkyLight: [B; 1, 2]},
+        {Y: 0b, biomes: {palette: ["minecraft:plains"]}},
+        {Y: 1b, block_states: {palette: [{id: "minecraft:air"}]}}
+    ],
+    block_ticks: [{i: "minecraft:flowing_water", x: 16, y: 64, z: -32, t: 3, p: 0}],
+    fluid_ticks: [{i: "minecraft:flowing_water", x: 16, y: 64, z: -32, t: 3, p: 0}, {i: "flowing_lava", x: 17, y: 64, z: -32, t: 30, p: 0}, {i: "minecraft:water", x: 18, y: 64, z: -32, t: 3, p: 0}, {i: "empty"}, {i: "othermod:flowing_water"}],
+    UpgradeData: {Sides: 3b, Indices: {"0": [I; 1, 2]}, neighbor_block_ticks: [{i: "flowing_lava", x: 1}], neighbor_fluid_ticks: [{i: "minecraft:flowing_lava", x: 1}, {i: "lava", x: 2}]},
+    structures: {starts: {}, References: {}}
+}

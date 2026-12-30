@@ -1,0 +1,66 @@
+{
+    Inventory: [
+        {
+            id: "minecraft:banner",
+            Count: 1b,
+            tag: {BlockEntityTag: {id: "minecraft:banner"}},
+            Damage: 3s
+        },
+        {
+            id: "minecraft:banner",
+            Count: 1b,
+            tag: {BlockEntityTag: {id: "minecraft:banner", Patterns: []}},
+            Damage: 3s
+        },
+        {
+            id: "minecraft:banner",
+            Count: 1b,
+            tag: {BlockEntityTag: {id: "minecraft:banner", Base: "x"}},
+            Damage: 0s
+        },
+        {
+            id: "minecraft:banner",
+            Count: 1b,
+            tag: {BlockEntityTag: {id: "minecraft:banner", Base: 3}, display: {Lore: ["(+NBT"]}},
+            Damage: 3s
+        },
+        {
+            id: "minecraft:banner",
+            Count: 1b,
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, display: {Lore: ["(+NBT)"]}},
+            Damage: 3s
+        },
+        {
+            id: "minecraft:banner",
+            Count: 1b,
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, display: {Lore: ["(+NBT", "a"]}},
+            Damage: 3s
+        },
+        {
+            id: "minecraft:banner",
+            Count: 1b,
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, display: {Lore: ["(+NBT"], Name: "a"}},
+            Damage: 3s
+        },
+        {
+            id: "minecraft:banner",
+            Count: 1b,
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, display: 5},
+            Damage: 3s
+        },
+        {
+            id: "minecraft:banner",
+            Count: 1b,
+            tag: {ench: [], BlockEntityTag: {id: "minecraft:banner"}},
+            Damage: 3s
+        },
+        {
+            id: "minecraft:banner",
+            Count: 1b,
+            tag: {BlockEntityTag: {id: "minecraft:banner"}},
+            Damage: 15s
+        },
+        {id: "minecraft:banner", Count: 1b, tag: {BlockEntityTag: 5}, Damage: 0s}
+    ],
+    DataVersion: 800
+}

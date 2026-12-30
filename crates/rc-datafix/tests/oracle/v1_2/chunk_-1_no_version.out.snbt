@@ -1,5 +1,4 @@
 {
-    Status: "minecraft:spawn",
     zPos: 2,
     block_entities: [
         {
@@ -78,11 +77,10 @@
         {
             Variant: 0,
             drop_chances: {saddle: 2.0f},
-            saddle: {count: 1, id: "minecraft:saddle"},
-            Pos: [-8.5d, 64.0d, 40.5d],
             equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
             id: "minecraft:horse",
-            Saddle: 1b
+            saddle: {count: 1, id: "minecraft:saddle"},
+            Pos: [-8.5d, 64.0d, 40.5d]
         },
         {
             Item: {count: 1, id: "minecraft:diamond"},
@@ -93,10 +91,12 @@
             id: "minecraft:item_frame"
         }
     ],
+    retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:spawn"},
     hasLegacyStructureData: 1b,
     block_ticks: [],
     xPos: -1,
     CarvingMasks: {},
     fluid_ticks: [],
-    TerrainPopulated: 1b
+    TerrainPopulated: 1b,
+    status: "minecraft:noise_biomes"
 }

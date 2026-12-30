@@ -1,0 +1,17 @@
+{
+    DataVersion: 5023,
+    blending_data: {max_section: 16, min_section: 0},
+    retrogen: {
+        target_status: "minecraft:full",
+        has_below_zero_retrogen: 1b,
+        statuses_to_rerun: [
+            "minecraft:biomes",
+            "minecraft:features",
+            "minecraft:initialize_light",
+            "minecraft:light",
+            "minecraft:spawn",
+            "minecraft:full"
+        ]
+    },
+    status: "minecraft:noise_biomes"
+}

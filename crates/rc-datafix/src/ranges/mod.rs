@@ -125,6 +125,7 @@ pub(crate) mod v1_21_2;
 pub(crate) mod v1_21_5;
 pub(crate) mod v26_1;
 pub(crate) mod v26_3;
+pub(crate) mod v26_4;
 
 use std::borrow::Cow;
 
@@ -173,6 +174,7 @@ pub(crate) const ALL: &[&[Rule]] = &[
     v1_21_5::rest::RULES,
     v26_1::RULES,
     v26_3::RULES,
+    v26_4::RULES,
 ];
 
 // ---- Compounds ----
@@ -388,13 +390,14 @@ pub(crate) fn plain_translation_key(text: &Nbt) -> Option<&str> {
 
 // ---- Renames by table ----
 
-/// Old identifiers and their new ones, both with their namespace.
+/// Old identifiers and their new ones, both with their namespace but the old ones of the entities
+/// until 704 and of the block entities until 703, which have none.
 pub(crate) type Renames = &'static [(&'static str, &'static str)];
 
 /// The new identifier of `id`, which may lack its namespace; `None` when it is not renamed.
 pub(crate) fn renamed(id: &str, table: Renames) -> Option<&'static str> {
-    let id = namespaced_id(id);
-    table.iter().find(|(old, _)| *old == id).map(|&(_, new)| new)
+    let full = namespaced_id(id);
+    table.iter().find(|(old, _)| *old == full || *old == id).map(|&(_, new)| new)
 }
 
 /// Renames an identifier (a block, item, entity... name); one not in the table stays as written.

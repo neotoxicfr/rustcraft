@@ -38,7 +38,7 @@
         {Count: 1b, tag: {Damage: 1}},
         {id: 5, Count: 1b, tag: {Damage: 1}},
         {},
-        {count: 1, id: "Bad Id"},
+        {count: 1, id: "minecraft:Bad Id"},
         {count: -5, id: "minecraft:stone"},
         {count: 3, id: "minecraft:stone"},
         {count: 2, components: {"minecraft:custom_data": 5}, id: "minecraft:stone"},

@@ -160,11 +160,16 @@ pub(crate) fn rename_illager_banner(name: &mut Nbt) {
 
 // ---- Entities ----
 
-/// 1904: a tamed ocelot is a cat. The game means to have an ocelot without a type but with an
-/// owner trust players, and does not write it.
+/// 1904: a tamed ocelot is a cat; one without a type but with an owner trusts players.
 fn tamed_ocelot_to_cat(entity: &mut Nbt, _: &Step<'_>) {
+    if text_or(entity, "id", "") != "minecraft:ocelot" {
+        return;
+    }
     let cat_type = int_or(entity, "CatType", 0);
-    if text_or(entity, "id", "") != "minecraft:ocelot" || !(1..=3).contains(&cat_type) {
+    if !(1..=3).contains(&cat_type) {
+        if cat_type == 0 && ["Owner", "OwnerUUID"].iter().any(|owner| !text_or(entity, owner, "").is_empty()) {
+            set(entity, "Trusting", Nbt::Byte(1));
+        }
         return;
     }
     let owner = text(text_or(entity, "OwnerUUID", ""));

@@ -122,8 +122,8 @@
         {
             count: 1,
             components: {
-                "minecraft:bucket_entity_data": {Variant: 1, HuntingCooldown: 7L, Health: 3.0f, Age: 5},
-                "minecraft:custom_data": {Other: 1b}
+                "minecraft:custom_data": {Other: 1b},
+                "minecraft:bucket_entity_data": {Variant: 1, HuntingCooldown: 7L, Health: 3.0f, Age: 5}
             },
             id: "minecraft:axolotl_bucket"
         },

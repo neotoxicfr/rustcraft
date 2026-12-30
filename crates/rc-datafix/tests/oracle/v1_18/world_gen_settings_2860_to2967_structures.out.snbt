@@ -44,14 +44,6 @@
             }
         },
         "mymod:debug": {type: "minecraft:overworld", generator: {type: "minecraft:debug"}},
-        "mymod:text": {
-            type: "minecraft:overworld",
-            generator: {
-                settings: "minecraft:overworld",
-                biome_source: {biome: "minecraft:plains", type: "minecraft:fixed"},
-                type: "minecraft:noise"
-            }
-        },
         "minecraft:the_nether": {
             type: "minecraft:the_nether",
             generator: {
@@ -66,6 +58,14 @@
                 },
                 seed: 7L,
                 biome_source: {preset: "minecraft:nether", type: "minecraft:multi_noise"},
+                type: "minecraft:noise"
+            }
+        },
+        "mymod:text": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: "minecraft:overworld",
+                biome_source: {biome: "minecraft:plains", type: "minecraft:fixed"},
                 type: "minecraft:noise"
             }
         },

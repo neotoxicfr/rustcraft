@@ -1,0 +1,23 @@
+{
+    palette: [{id: "minecraft:chest"}],
+    DataVersion: 5023,
+    size: [I; 1, 1, 1],
+    entities: [],
+    blocks: [
+        {
+            nbt: {
+                Items: [
+                    {
+                        count: 1,
+                        Slot: 0b,
+                        components: {"minecraft:consumable": {sound: "minecraft:entity.generic.eat"}},
+                        id: "minecraft:apple"
+                    }
+                ],
+                id: "minecraft:chest"
+            },
+            pos: [I; 0, 0, 0],
+            state: 0
+        }
+    ]
+}

@@ -12,7 +12,7 @@
             {Motive: "mymod:donkeykong", id: "minecraft:painting"},
             {Motive: "minecraft:", id: "minecraft:painting"},
             {Motive: "minecraft:kebab", id: "minecraft:painting"},
-            {Motive: "σας i̇", id: "minecraft:painting"},
+            {Motive: "minecraft:σας i̇", id: "minecraft:painting"},
             {Motive: "minecraft:skull_and_roses", Facing: 1b, id: "minecraft:painting"},
             {Motive: ["Kebab"], id: "minecraft:painting"}
         ]

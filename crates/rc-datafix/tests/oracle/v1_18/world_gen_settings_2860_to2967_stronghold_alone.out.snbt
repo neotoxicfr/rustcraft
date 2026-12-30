@@ -7,6 +7,10 @@
                 type: "minecraft:flat"
             }
         },
+        "mymod:over_number": {
+            type: "minecraft:overworld",
+            generator: {settings: {structures: 5}, type: "minecraft:flat"}
+        },
         "mymod:text": {
             type: "minecraft:overworld",
             generator: {
@@ -18,10 +22,6 @@
                 },
                 type: "minecraft:flat"
             }
-        },
-        "mymod:over_number": {
-            type: "minecraft:overworld",
-            generator: {settings: {structures: 5}, type: "minecraft:flat"}
         }
     }
 }

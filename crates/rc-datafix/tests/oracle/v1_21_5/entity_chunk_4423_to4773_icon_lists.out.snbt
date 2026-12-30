@@ -2,19 +2,26 @@
     DataVersion: 4423,
     Entities: [
         {
-            Passengers: [{id: "mod:thing"}],
-            Items: ["minecraft:chain"],
-            style: "minecraft:default",
+            locator_bar_icon: {
+                Passengers: [{id: "mod:thing"}],
+                Items: ["minecraft:chain"],
+                style: "minecraft:default"
+            },
             id: "minecraft:donkey"
         },
         {
-            Passengers: [{Health: 4.0f, id: "minecraft:pig"}],
-            CustomName: 5,
-            equipment: {saddle: "minecraft:chain"},
             Items: [{count: 1, id: "minecraft:iron_chain"}],
-            style: "minecraft:default",
+            locator_bar_icon: {
+                Passengers: [{id: "mod:thing"}],
+                CustomName: 5,
+                equipment: {saddle: "minecraft:chain"},
+                Items: ["minecraft:stone"],
+                style: "minecraft:default",
+                id: "mod:thing",
+                Offers: {Recipes: 1}
+            },
             id: "minecraft:donkey",
-            Offers: {Recipes: 1}
+            Passengers: [{Health: 4.0f, id: "minecraft:pig"}]
         },
         {Item: {count: 1, id: "minecraft:iron_chain"}, id: "minecraft:item"}
     ]
