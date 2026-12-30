@@ -163,34 +163,47 @@ fn mining_emits_hit_events_with_the_face() {
     assert_eq!(t.s.get(p), stone);
 }
 
-/// 26.3 quirk: deferred breaking takes the start tick as the duration; player who arrived long
-/// ago: breaks at the next tick; player who has just arrived: never.
+/// Stone hit by hand should break after 149 ticks (1/150 of it a tick): a client that goes on
+/// hitting past that shows no more pieces to the others. Up to 26.3 it did without end.
 #[test]
-fn delayed_destroy_uses_the_start_tick() {
+fn hit_events_stop_when_the_block_should_have_broken() {
+    let mut t = open("hits-end");
+    let p = [1, FLOOR + 1, 0];
+    let stone = t.s.default_state("minecraft:stone");
+    t.s.set_block(p, stone, 2);
+    events(&t);
+    t.s.on_action(0, p, 2, 1);
+    for _ in 0..300 {
+        mining_tick(&mut t.s);
+    }
+    assert_eq!(hit_events(&events(&t), p).len(), 149);
+}
+
+/// Block given up too early by its client: it breaks once its mining time has passed, whenever the
+/// player arrived. Up to 26.3 the start tick was taken for the duration: a player there for long
+/// broke it at the next tick, one just arrived never.
+#[test]
+fn a_block_let_go_too_early_breaks_in_its_time() {
     let mut t = open("delayed");
     let p = [1, FLOOR + 1, 0];
     let stone = t.s.default_state("minecraft:stone");
     t.s.set_block(p, stone, 2);
-    t.s.tick = 1000;
-    t.s.mine_ticks = 1000;
-    // A portal does not make a new player: their counter continues.
-    t.s.reset_view();
-    t.s.loaded = true;
-    t.s.on_action(0, p, 1, 1);
-    t.s.on_action(3, p, 1, 2);
-    assert_eq!(t.s.get(p), stone, "broken too early");
-    mining_tick(&mut t.s);
-    assert!(t.s.view().is_air(t.s.get(p)), "deferred breaking not done at the next tick");
-
-    t.s.set_block(p, stone, 2);
-    t.s.mining = None;
-    t.s.mine_ticks = 5;
-    t.s.on_action(0, p, 1, 3);
-    t.s.on_action(3, p, 1, 4);
-    for _ in 0..400 {
+    for arrived in [1000, 5] {
+        t.s.set_block(p, stone, 2);
+        t.s.mining = None;
+        t.s.mine_ticks = arrived;
+        // A portal does not make a new player: their counter continues.
+        t.s.reset_view();
+        t.s.loaded = true;
+        t.s.on_action(0, p, 1, 1);
+        t.s.on_action(3, p, 1, 2);
+        for _ in 0..148 {
+            mining_tick(&mut t.s);
+        }
+        assert_eq!(t.s.get(p), stone, "broken too early, arrived {arrived} ticks before");
         mining_tick(&mut t.s);
+        assert!(t.s.view().is_air(t.s.get(p)), "not broken in its time, arrived {arrived} ticks before");
     }
-    assert_eq!(t.s.get(p), stone, "deferred breaking done while progress stays frozen");
 }
 
 /// Block hitting: note block (note + statistic), lit redstone ore, dragon egg
