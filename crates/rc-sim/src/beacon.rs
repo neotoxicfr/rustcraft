@@ -23,7 +23,7 @@ use crate::menus::{Kind, Menu};
 use crate::server::Server;
 
 /// Network type of the beacon menu (`menu` registry).
-pub(crate) const MENU_TYPE: i32 = 9;
+pub(crate) const MENU_TYPE: i32 = 10;
 
 /// Offered effects, with the number of tiers they require.
 const EFFECTS: [(&str, i32); 6] = [

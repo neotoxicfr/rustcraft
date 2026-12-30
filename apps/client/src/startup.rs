@@ -149,6 +149,7 @@ pub(crate) fn run() {
         lang: resources::LanguageToLoad { code: opts.s("lang"), in_use: None },
         // The card is not known yet.
         atlases: crate::pack_shaders::atlas::settings(&opts, u32::MAX),
+        reload: crate::pack_shaders::reload(&opts),
     };
     let (loaded, dropped) =
         resources::load_recovering(&data, &server_paths, &player_paths, &[], &options, &progress, &mut |assets| {
@@ -261,6 +262,7 @@ pub(crate) fn run() {
         storage: Default::default(),
         fx: Default::default(),
         ev: Default::default(),
+        own_data: None,
         block_anim: block_anim::BlockAnim::new(&data),
         packs: reload::Packs::new(pack_stack, pack_load_failed),
         progress: Default::default(),

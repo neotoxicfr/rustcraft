@@ -90,6 +90,8 @@ pub(crate) enum Kind {
     Leaves,
     Ice,
     FrostedIce,
+    /// Brittle ice: cracks under the living that walk on it.
+    BrittleIce,
     Farmland,
     Fire,
     SoulFire,
@@ -164,10 +166,9 @@ pub(crate) enum Kind {
     Skull,
     /// Beehive and bee nest.
     Beehive,
-    /// G6-F09a: speleothems (pointed dripstone if `dripstone`, sulfur spike otherwise): placement,
-    /// survival, fall, growth (`speleothem.rs`).
+    /// G6-F09a: speleothems: placement, survival, fall, growth (`speleothem.rs`).
     Speleothem {
-        dripstone: bool,
+        sort: Spel,
     },
     /// G6-F09a: active sulfur (state from the water and the block below, ticking block entity).
     PotentSulfur,
@@ -176,6 +177,14 @@ pub(crate) enum Kind {
     Jigsaw,
     Test,
     TestInstance,
+}
+
+/// The speleothems, which share most of their rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Spel {
+    Dripstone,
+    Sulfur,
+    Icicle,
 }
 
 /// Paths of the property reads and writes of the server, read once when the table is made.
@@ -265,6 +274,9 @@ pub(crate) struct Ids {
     pub snow: u16,
     pub ice: u16,
     pub frosted_ice: u16,
+    pub brittle_ice: u16,
+    pub packed_ice: u16,
+    pub icicle: u16,
     pub netherrack: u16,
     pub redstone_block: u16,
     pub observer: u16,
@@ -459,6 +471,7 @@ fn kind_of(name: &str) -> Kind {
         "crimson_nylium" | "warped_nylium" => return Nylium,
         "ice" => return Ice,
         "frosted_ice" => return FrostedIce,
+        "brittle_ice" => return BrittleIce,
         "snow" => return Snow,
         "farmland" => return Farmland,
         "fire" => return Fire,
@@ -502,8 +515,9 @@ fn kind_of(name: &str) -> Kind {
         "chorus_plant" => return ChorusPlant,
         "budding_amethyst" => return BuddingAmethyst,
         "beehive" | "bee_nest" => return Beehive,
-        "pointed_dripstone" => return Speleothem { dripstone: true },
-        "sulfur_spike" => return Speleothem { dripstone: false },
+        "pointed_dripstone" => return Speleothem { sort: Spel::Dripstone },
+        "sulfur_spike" => return Speleothem { sort: Spel::Sulfur },
+        "icicle" => return Speleothem { sort: Spel::Icicle },
         "potent_sulfur" => return PotentSulfur,
         "structure_block" => return Structure,
         "jigsaw" => return Jigsaw,
@@ -700,6 +714,9 @@ impl Table {
             snow: f("snow"),
             ice: f("ice"),
             frosted_ice: f("frosted_ice"),
+            brittle_ice: f("brittle_ice"),
+            packed_ice: f("packed_ice"),
+            icicle: f("icicle"),
             netherrack: f("netherrack"),
             redstone_block: f("redstone_block"),
             observer: f("observer"),

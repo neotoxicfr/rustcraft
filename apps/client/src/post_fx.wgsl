@@ -96,14 +96,13 @@ fn green_vision(c: vec3<f32>) -> vec3<f32> {
 // Where the 4 × 4 mosaic block of the pixel at `t` reads its colour: the block's corner.
 fn mosaic_corner(t: vec2<f32>) -> vec2<f32> {
     let mosaic = cfg.size / 4.0;
-    let fract_pix = fract(t * mosaic) / mosaic;
-    return t - fract_pix;
+    // On the edge of the corner pixel: how this is rounded says which of two pixels is read, as in the game.
+    return floor(t * mosaic) / mosaic;
 }
 
 // 16 levels per channel, saturation 1.5.
 fn sixteen_levels(c: vec3<f32>) -> vec3<f32> {
-    let q = c - fract(c * 16.0) / 16.0;
-    return sat(q, 1.5);
+    return sat(floor(c * 16.0) / 16.0, 1.5);
 }
 
 // What an 8-bit target holds once `c` is written into it and read back: clamped to [0, 1],

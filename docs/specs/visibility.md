@@ -98,7 +98,7 @@ the order down, up, north, south, west, east.
     the Nether does not stop the cull.
 - Improved transparency: a fog-coloured translucent fragment that a hidden section used to cover
   (it belongs to a farther section that is not hidden whole) enters the depth bounds and the
-  wavelet transmittance of its pixel, which then weighs the nearer translucent fragments by a
+  transmittance of its pixel, which then weighs the nearer translucent fragments by a
   slightly different approximation. Every section is drawn under that option;
   `RUSTCRAFT_OPT_FOG_CULL_UNDER_IMPROVED_TRANSPARENCY=1` (off) lets the paths that are on cull
   there too, to be settled by screenshots.

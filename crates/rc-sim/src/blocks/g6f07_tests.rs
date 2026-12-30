@@ -195,9 +195,10 @@ fn break_events(evs: Vec<rc_client::Event>) -> Vec<P> {
         .collect()
 }
 
-/// Fire and soul fire broken: no break effect (event 2001), unlike stone.
+/// Fire and soul fire broken have the break effect of any block (event 2001: since 26.4.1 their
+/// own sound set; their client shows no pieces).
 #[test]
-fn fire_breaks_silently() {
+fn fire_breaks_like_any_block() {
     let mut w = world("firebreak");
     w.set([4, Y - 1, 4], "minecraft:netherrack");
     w.set([4, Y, 4], "minecraft:fire");
@@ -208,13 +209,13 @@ fn fire_breaks_silently() {
     for p in [[4, Y, 4], [6, Y, 6], [8, Y, 8]] {
         assert!(w.p.s.destroy_block(p, true, 512), "{p:?} broken");
     }
-    assert_eq!(break_events(w.events()), vec![[8, Y, 8]], "only the stone has a break effect");
+    assert_eq!(break_events(w.events()), vec![[4, Y, 4], [6, Y, 6], [8, Y, 8]]);
 }
 
 /// Fungus planted next to a fire on netherrack: the cap, when it starts at ground level,
-/// breaks the fire with no break effect.
+/// breaks the fire with its break effect.
 #[test]
-fn planted_fungus_breaks_fire_silently() {
+fn planted_fungus_breaks_fire() {
     let mut w = world("fungusfire");
     let (at, fire) = ([8, Y, 8], [9, Y, 8]);
     let mut gone = 0;
@@ -235,7 +236,7 @@ fn planted_fungus_breaks_fire_silently() {
             breaks.extend(break_events(w.events()));
         }
         assert_eq!(block(&w, at), "minecraft:crimson_stem", "seed {seed}: planted huge fungus");
-        assert!(!breaks.contains(&fire), "seed {seed}: break effect on the fire");
+        assert_eq!(breaks.contains(&fire), block(&w, fire) != "minecraft:fire", "seed {seed}: break effect");
         if block(&w, fire) != "minecraft:fire" {
             gone += 1;
         }

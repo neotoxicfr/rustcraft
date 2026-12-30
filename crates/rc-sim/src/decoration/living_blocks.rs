@@ -177,8 +177,8 @@ impl Server {
 
     /// On the ground, the block 0.2 under its feet (its main supporting block first): magma burns
     /// a mannequin (`hot_floor`), a slime block holds back its sideways speed, redstone ore lights
-    /// up, turtle eggs may crack (one chance in 100, `mob_griefing`), an inactive sculk sensor
-    /// feels a step.
+    /// up, turtle eggs may crack (one chance in 100, `mob_griefing`), brittle ice cracks, an
+    /// inactive sculk sensor feels a step.
     pub(super) fn deco_step_on(&mut self, i: usize) {
         let Some(e) = self.live_nbt(i) else { return };
         let pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
@@ -198,6 +198,9 @@ impl Server {
             self.redstone_ore_touch(p, s);
         } else if b == ids.turtle_egg {
             self.turtle_egg_crush_by_living(p, 100);
+        } else if b == ids.brittle_ice {
+            let who = if self.deco.live[i].kind == DKind::Stand { "minecraft:armor_stand" } else { "minecraft:mannequin" };
+            self.brittle_ice_step_on(p, s, who);
         }
         if !self.mobs.rec.vib_blocks.is_empty() {
             self.sensor_entity_on(pos, support, crate::mobs::recent::vibration::Src::Other, false);

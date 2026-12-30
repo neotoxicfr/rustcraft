@@ -140,6 +140,8 @@ pub(crate) enum Block<'a> {
         /// First cell, from the camera.
         offset: [f32; 3],
     },
+    /// Angles over the horizon, in degrees, where what hides the bottom of the sky starts and ends.
+    SkyOccluder([f32; 2]),
     Lightmap(&'a rc_env::LightmapInput),
     /// Rows of the image drawn into: our own block, for the translated programs.
     TargetHeight(u32),
@@ -157,6 +159,7 @@ impl Block<'_> {
             Block::Terrain { .. } => "TerrainUniform",
             Block::Section { .. } => "ChunkSection",
             Block::Clouds { .. } => "CloudInfo",
+            Block::SkyOccluder(_) => "SkyOccluderInfo",
             Block::Lightmap(_) => "LightmapInfo",
             Block::TargetHeight(_) => "",
         }
@@ -191,6 +194,7 @@ impl Block<'_> {
             Block::Clouds { color, offset } => {
                 block(&[Uniform::Vec4(color), Uniform::Vec3(offset), Uniform::Vec3([12.0, 4.0, 12.0])])
             }
+            Block::SkyOccluder(angles) => block(&angles.map(Uniform::Float)),
             Block::Lightmap(l) => {
                 let numbers = [l.sky_factor, l.block_factor, l.night_vision, l.darkness, l.boss_darken, l.brightness];
                 let colors = [l.block_tint, l.sky_color, l.ambient, l.night_vision_color];

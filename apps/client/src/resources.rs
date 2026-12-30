@@ -73,6 +73,8 @@ pub(crate) struct LoadOptions<'a> {
     pub lang: LanguageToLoad<'a>,
     /// For the shaders of the packs.
     pub atlases: rc_pack_shaders::AtlasSettings,
+    /// What the game asks of these shaders.
+    pub reload: rc_data::shader_table::Reload,
 }
 
 /// Like the game: if loading fails (default font, refused shader), the player's packs are removed and loading
@@ -266,7 +268,7 @@ pub(crate) fn load(
     // (`RUSTCRAFT_OPT_AUDIOEARLY`) or right after (`=0`). The shaders of the packs are judged at the same time: one the
     // game refuses fails the loading too.
     let early = crate::audio_slot::opt().early;
-    let judge = |replaced: &_| pack_shaders::verdict_of_the_game(&install, replaced);
+    let judge = |replaced: &_| pack_shaders::verdict_of_the_game(&install, replaced, options.reload);
     let (pack_shaders, (fonts, (mut models, blocks_bytes))) = pack_shaders::judged_beside(&assets, judge, || {
         fonts_then_blocks(
             respar(),

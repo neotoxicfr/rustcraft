@@ -67,7 +67,7 @@ fn mud_above_a_stalactite_dries_by_the_dimension_type() {
         }
         let stalactite = w.p.s.get(tip);
         for _ in 0..300 {
-            w.p.s.speleothem_random_tick(stalactite, tip, true);
+            w.p.s.speleothem_random_tick(stalactite, tip, super::table::Spel::Dripstone);
         }
         w.name(mud)
     });

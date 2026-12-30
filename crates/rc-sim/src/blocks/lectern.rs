@@ -17,7 +17,7 @@ use crate::player::Stack;
 use crate::server::Server;
 
 /// Network type of the lectern menu (registry `menu`).
-pub(crate) const MENU_TYPE: i32 = 17;
+pub(crate) const MENU_TYPE: i32 = 18;
 
 /// The two contents that make a stack readable, in the order the game looks for them.
 const CONTENTS: [&str; 2] = ["minecraft:written_book_content", "minecraft:writable_book_content"];

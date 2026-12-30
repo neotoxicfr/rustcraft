@@ -99,6 +99,7 @@ fn frame_without_sky(fog: Fog) -> FrameEnv {
         sky: [0.0; 4],
         dome: false,
         disc: false,
+        occluder: None,
         bodies: bodies(None),
         far: 2048.0,
         render_distance: 32,
@@ -630,7 +631,7 @@ enum InPlainFog {
 }
 
 /// Every shader file of the client, classified for the fog cull.
-const SHADERS_IN_PLAIN_FOG: [(&str, InPlainFog); 45] = {
+const SHADERS_IN_PLAIN_FOG: [(&str, InPlainFog); 43] = {
     use InPlainFog::{Condition, Elsewhere, FogColoured};
     const STAGES: InPlainFog = Elsewhere("improved transparency stages: every section is drawn under that option");
     const SCREEN: InPlainFog = Elsewhere("interface or screen effect, drawn after the world");
@@ -660,8 +661,6 @@ const SHADERS_IN_PLAIN_FOG: [(&str, InPlainFog); 45] = {
         ("oit_bounds_compact.wgsl", STAGES),
         ("oit_bounds_rgba.wgsl", STAGES),
         ("oit_passes.wgsl", STAGES),
-        ("oit_wavelet_loops.wgsl", STAGES),
-        ("oit_wavelet_unrolled.wgsl", STAGES),
         ("outline.wgsl", FogColoured),
         ("outline_oit.wgsl", STAGES),
         ("overlays.wgsl", SCREEN),

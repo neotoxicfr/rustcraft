@@ -471,7 +471,9 @@ impl Server {
             Kind::Fire => self.fire_tick(s, p),
             Kind::Leaves => {
                 let ns = self.leaf_update_distance(s, p);
-                self.set_block(p, ns, flag::ALL);
+                if ns != s {
+                    self.set_block(p, ns, flag::ALL);
+                }
             }
             Kind::SugarCane | Kind::Cactus => {
                 if !self.can_survive(s, p) {
@@ -585,32 +587,73 @@ impl Server {
             let bright =
                 if self.dim.name == "minecraft:the_end" { self.light_at(p, false) } else { self.local_brightness(p) };
             let damp = i32::from(self.view().info(s).light_dampening);
-            if bright > 11 - self.view().get_int(s, PropKey::Age) - damp && self.frosted_melt(s, p) {
-                for d in Dir::ALL {
-                    let q = rel(p, d);
-                    let qs = self.get(q);
-                    if self.view().block(qs) == b && !self.frosted_melt(qs, q) {
-                        let delay = 20 + self.bs.rng.next_int_bound(21);
-                        self.schedule_tick(q, b, delay);
-                    }
-                }
+            if bright > 11 - self.view().get_int(s, PropKey::Age) - damp && self.crack_ice(s, p) {
+                self.crack_ice_around(p, b);
                 return;
             }
         }
-        let delay = 20 + self.bs.rng.next_int_bound(21);
+        self.schedule_ice_tick(p, b);
+    }
+
+    /// Next tick of a cracking ice `b` at `p`: 20 to 40 for frosted ice, 24 for brittle ice.
+    fn schedule_ice_tick(&mut self, p: P, b: u16) {
+        let delay = if b == self.bs.t.id.brittle_ice { 24 } else { 20 + self.bs.rng.next_int_bound(21) };
         self.schedule_tick(p, b, delay);
     }
 
-    fn frosted_melt(&mut self, s: u32, p: P) -> bool {
-        let age = self.view().get_int(s, PropKey::Age);
-        if age < 3 {
-            let ns = self.view().set_int(s, PropKey::Age, age + 1);
-            self.set_block(p, ns, flag::CLIENTS);
-            false
-        } else {
-            self.ice_melt(p, s);
-            true
+    /// The ice `b` that has just melted at `p` cracks the same ice around it once each.
+    fn crack_ice_around(&mut self, p: P, b: u16) {
+        for d in Dir::ALL {
+            let q = rel(p, d);
+            let qs = self.get(q);
+            if self.view().block(qs) == b && !self.crack_ice(qs, q) {
+                self.schedule_ice_tick(q, b);
+            }
         }
+    }
+
+    /// One more crack in the frosted or brittle ice `s` at `p` ("block changed" with the state it
+    /// had; brittle ice is heard, and seen at its first crack), or its end after the third: true.
+    /// Frosted ice melts, brittle ice breaks without loot.
+    fn crack_ice(&mut self, s: u32, p: P) -> bool {
+        let age = self.view().get_int(s, PropKey::Age);
+        let brittle = self.view().kind(s) == Kind::BrittleIce;
+        if age >= 3 {
+            if brittle {
+                self.destroy_block(p, false, 512);
+            } else {
+                self.ice_melt(p, s);
+            }
+            return true;
+        }
+        let ns = self.view().set_int(s, PropKey::Age, age + 1);
+        self.set_block(p, ns, flag::CLIENTS);
+        if brittle {
+            self.block_sound(p, "minecraft:block.brittle_ice.crack", 1.0, 1.0);
+            if age == 0 {
+                self.level_event(2014, p, s as i32);
+            }
+        }
+        self.game_event_block("minecraft:block_change", p, None, Some(s));
+        false
+    }
+
+    /// Brittle ice `s` at `p` under the feet of a living entity of type `who`: it cracks, at most
+    /// once every 24 ticks. A player always does it (spawn protection does not exist in
+    /// singleplayer), the others under `mob_griefing`, except the types of the tag
+    /// `does_not_break_brittle_ice`.
+    pub(crate) fn brittle_ice_step_on(&mut self, p: P, s: u32, who: &str) {
+        let b = self.view().block(s);
+        if self.has_scheduled_tick(p, b)
+            || self.entity_type_in_tag(who, "minecraft:does_not_break_brittle_ice")
+            || !(who == "minecraft:player" || self.rule("minecraft:mob_griefing", true))
+        {
+            return;
+        }
+        if self.crack_ice(s, p) {
+            self.crack_ice_around(p, b);
+        }
+        self.schedule_ice_tick(p, b);
     }
 
     /// Melting of frosted ice (`melt`) triggered by a neighbour.
@@ -619,9 +662,10 @@ impl Server {
         self.ice_melt(p, s);
     }
 
-    /// Melting of ice (frosted too): evaporated where water does, otherwise water, neighbour notified and
-    /// "block destroyed" game event (ice state).
+    /// Melting of ice (frosted too): "block destroyed" game event (ice state), then evaporated
+    /// where water does, otherwise water and neighbour notified.
     fn ice_melt(&mut self, p: P, s: u32) {
+        self.game_event_block("minecraft:block_destroy", p, None, Some(s));
         if self.water_evaporates_at(p) {
             self.remove_block(p, false);
         } else {
@@ -629,7 +673,6 @@ impl Server {
             self.set_update(p, water);
             let wb = self.bs.t.id.water;
             self.neighbor_changed_at(p, wb);
-            self.game_event_block("minecraft:block_destroy", p, None, Some(s));
         }
     }
 
@@ -780,7 +823,7 @@ impl Server {
             Kind::GrowingHead { up } => self.growing_random_tick(s, p, up),
             Kind::ChorusFlower => self.chorus_flower_random_tick(s, p),
             Kind::BuddingAmethyst => self.budding_amethyst_random_tick(p),
-            Kind::Speleothem { dripstone } => self.speleothem_random_tick(s, p, dripstone), // G6-F09a
+            Kind::Speleothem { sort } => self.speleothem_random_tick(s, p, sort), // G6-F09a
             _ => {
                 let id = &self.bs.t.id;
                 if b == id.redstone_ore || b == id.deepslate_redstone_ore {
@@ -891,7 +934,13 @@ impl Server {
             let dz = sv.bs.rng.next_int_bound(3) - 1;
             add(from, dx, dy, dz)
         };
-        let fits = |sv: &Self, q: P| sv.view().is_air(sv.get(q)) && sv.can_survive(s, q);
+        // It spreads where the ground lifts the light rule, or in the dark on a ground that holds it.
+        let fits = |sv: &Self, q: P| {
+            let ground = sv.view().block(sv.get(below(q)));
+            sv.view().is_air(sv.get(q))
+                && (sv.tag("minecraft:overrides_mushroom_light_requirement", ground)
+                    || (sv.raw_brightness(q) < 13 && sv.can_survive(s, q)))
+        };
         let mut base = p;
         let mut q = hop(self, base);
         for _ in 0..4 {

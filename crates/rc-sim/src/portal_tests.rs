@@ -988,6 +988,40 @@ fn primed_tnt_at_the_end_of_its_fuse_explodes_on_both_sides_of_a_portal() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A spectator goes to the End without making its platform again, which every other player does: a
+/// hole in it stays.
+#[test]
+fn a_spectator_makes_no_end_platform() {
+    for (mode, made) in [(3, false), (1, true)] {
+        let Some((mut s, dir)) = open_new_world(&format!("end-platform-{mode}"), 83) else { return };
+        ready(&mut s);
+        let spawn = s.level.spawn_pos;
+        let at = [spawn[0] + 6, 200, spawn[2] + 3];
+        s.load_now(&[(at[0] >> 4, at[2] >> 4)]);
+        s.game_mode = mode;
+        s.pos = [f64::from(at[0]) + 0.5, 203.0, f64::from(at[2]) + 0.5];
+        ticks(&mut s, 11);
+        s.in_world(crate::dims::END, |s| {
+            s.load_now(&[(100 >> 4, 0)]);
+            let air = s.default_state("minecraft:air");
+            s.set_block([100, 48, 0], air, crate::blocks::flag::ALL);
+        });
+        let portal = s.default_state("minecraft:end_portal");
+        s.set_block(at, portal, crate::blocks::flag::ALL);
+        s.pos[1] = 200.4;
+        // A spectator only goes through by a click.
+        if mode == 3 {
+            s.spectator_portal(at);
+        } else {
+            ticks(&mut s, 1);
+        }
+        assert_eq!(s.dim.name, crate::dims::END, "mode {mode}");
+        let obsidian = s.view().block(s.get([100, 48, 0])) == s.table().block_id("obsidian");
+        assert_eq!(obsidian, made, "mode {mode}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// Item through the End portal: yaw set to 90, its velocity rotates by the difference with its
 /// own yaw (drawn at its creation), not with a zero yaw.
 #[test]

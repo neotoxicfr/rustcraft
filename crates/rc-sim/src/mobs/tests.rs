@@ -643,7 +643,7 @@ fn pickaxe_wear_and_drop_sent() {
     let ground = [p.pos[0].floor() as i32 + 1, p.pos[1].floor() as i32 - 1, p.pos[2].floor() as i32];
     s.link.send_player_action(0, ground, 1, 3).unwrap();
     // Grass with a pickaxe: 18 ticks. End sent after 70 % (otherwise deferred break, see
-    // `a_delayed_destroy_takes_the_time_of_the_block`). Counted in
+    // `a_block_let_go_too_early_breaks_in_its_time`). Counted in
     // ticks: under load, 1.5 s of wall clock covered fewer than the 13 needed.
     run_ticks(&s, 30, |_| {});
     s.link.send_player_action(3, ground, 1, 4).unwrap();

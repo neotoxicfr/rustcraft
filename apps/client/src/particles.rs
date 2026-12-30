@@ -748,7 +748,8 @@ impl ParticleAssets {
             .par_iter()
             .map(|b| {
                 let air = matches!(b.name.as_str(), "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air");
-                let fragmentless = air || b.name == "minecraft:moving_piston";
+                let fragmentless =
+                    air || matches!(b.name.as_str(), "minecraft:moving_piston" | "minecraft:fire" | "minecraft:soul_fire");
                 let state = models.states.get(b.default_state as usize);
                 let first_quad = state
                     .and_then(|s| s.parts.first())
@@ -4809,7 +4810,7 @@ pub(crate) mod tests {
     }
 
     /// A column (0, 0) of a section (y 0 to 15), single biome, blocks placed.
-    pub(super) fn column(biome: u32, blocks: &[([usize; 3], u32)], bits: u8) -> rc_world::Column {
+    pub(crate) fn column(biome: u32, blocks: &[([usize; 3], u32)], bits: u8) -> rc_world::Column {
         let mut s = rc_world::Section::empty(0, biome);
         let changes: Vec<(u16, u32)> =
             blocks.iter().map(|&(p, st)| (rc_world::block_index(p[0], p[1], p[2]) as u16, st)).collect();
@@ -4824,8 +4825,11 @@ pub(crate) mod tests {
         }
     }
 
-    pub(super) fn engine(data: &rc_data::VersionData) -> Particles {
-        let mut p = Particles::new(assets(), data);
+    pub(crate) fn engine(data: &rc_data::VersionData) -> Particles {
+        let mut a = assets();
+        // Every state of the game's data has its texture.
+        a.state_block.resize(data.states.len().max(3), 1);
+        let mut p = Particles::new(a, data);
         p.parallel = Some(false);
         p.rng = Rng(0x5eed_1234);
         p

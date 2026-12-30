@@ -148,6 +148,7 @@ impl View {
             sky: [0.3, 0.5, 1.0, 1.0],
             dome: !self.end && shows("sky"),
             disc: false,
+            occluder: None,
             bodies,
             far: 512.0,
             render_distance: COLUMNS,
@@ -266,7 +267,7 @@ impl Stage {
         let lang = crate::resources::LanguageToLoad { code: "en_us", in_use: None };
         let packs = [folder.to_owned()];
         let atlases = crate::pack_shaders::atlas::settings(&Default::default(), 8192);
-        let options = crate::resources::LoadOptions { lang, atlases };
+        let options = crate::resources::LoadOptions { lang, atlases, reload: crate::pack_shaders::USUAL };
         let loaded =
             crate::resources::load(&data, &packs, &options, &Default::default(), &mut |_| {}).expect("resources");
         let Loaded {

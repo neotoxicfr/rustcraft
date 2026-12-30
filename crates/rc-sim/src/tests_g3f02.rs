@@ -163,39 +163,47 @@ fn mining_emits_hit_events_with_the_face() {
     assert_eq!(t.s.get(p), stone);
 }
 
-/// A block let go of too early breaks once the time its breaking takes has passed since the first hit,
-/// whenever the player arrived (26.3 counted that time from their arrival: broken at the next tick, or
-/// never); and the pieces of a block no longer fly past that time.
+/// Stone hit by hand should break after 149 ticks (1/150 of it a tick): a client that goes on
+/// hitting past that shows no more pieces to the others. Up to 26.3 it did without end.
 #[test]
-fn a_delayed_destroy_takes_the_time_of_the_block() {
+fn hit_events_stop_when_the_block_should_have_broken() {
+    let mut t = open("hits-end");
+    let p = [1, FLOOR + 1, 0];
+    let stone = t.s.default_state("minecraft:stone");
+    t.s.set_block(p, stone, 2);
+    events(&t);
+    t.s.on_action(0, p, 2, 1);
+    for _ in 0..300 {
+        mining_tick(&mut t.s);
+    }
+    assert_eq!(hit_events(&events(&t), p).len(), 149);
+}
+
+/// Block given up too early by its client: it breaks once its mining time has passed, whenever the
+/// player arrived. Up to 26.3 the start tick was taken for the duration: a player there for long
+/// broke it at the next tick, one just arrived never.
+#[test]
+fn a_block_let_go_too_early_breaks_in_its_time() {
     let mut t = open("delayed");
     let p = [1, FLOOR + 1, 0];
     let stone = t.s.default_state("minecraft:stone");
-    t.s.tick = 1000;
-    // A portal does not make a new player: their counter continues.
-    t.s.reset_view();
-    t.s.loaded = true;
-    // Stone by hand: 150 ticks, the one of the first hit included.
+    t.s.set_block(p, stone, 2);
     for arrived in [1000, 5] {
         t.s.set_block(p, stone, 2);
         t.s.mining = None;
         t.s.mine_ticks = arrived;
+        // A portal does not make a new player: their counter continues.
+        t.s.reset_view();
+        t.s.loaded = true;
         t.s.on_action(0, p, 1, 1);
         t.s.on_action(3, p, 1, 2);
-        let broken = (1..400).find(|_| {
+        for _ in 0..148 {
             mining_tick(&mut t.s);
-            t.s.view().is_air(t.s.get(p))
-        });
-        assert_eq!(broken, Some(149), "arrived {arrived} ticks ago");
-    }
-    t.s.set_block(p, stone, 2);
-    t.s.mining = None;
-    events(&t);
-    t.s.on_action(0, p, 1, 3);
-    for _ in 0..200 {
+        }
+        assert_eq!(t.s.get(p), stone, "broken too early, arrived {arrived} ticks before");
         mining_tick(&mut t.s);
+        assert!(t.s.view().is_air(t.s.get(p)), "not broken in its time, arrived {arrived} ticks before");
     }
-    assert_eq!((hit_events(&events(&t), p).len(), t.s.get(p)), (149, stone));
 }
 
 /// Block hitting: note block (note + statistic), lit redstone ore, dragon egg

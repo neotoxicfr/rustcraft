@@ -86,11 +86,11 @@ fn pipeline(blend: Blend, image: bool) -> &'static str {
     match (blend, image) {
         (Blend::Invert, false) => "gui_invert",
         (Blend::Additive, false) => "gui_text_highlight",
-        (_, false) => "gui",
-        (Blend::Invert, true) => "crosshair",
-        (Blend::Vignette, true) => "vignette",
+        (_, false) => "gui_default",
+        (Blend::Invert, true) => "gui_crosshair",
+        (Blend::Vignette, true) => "gui_vignette",
         (Blend::Additive, true) => "gui_nausea_overlay",
-        (Blend::AdditiveAlpha, true) => "mojang_logo",
+        (Blend::AdditiveAlpha, true) => "gui_mojang_logo",
         (Blend::Opaque, true) => "gui_opaque_textured_background",
         (Blend::Normal | Blend::Premultiplied, true) => "gui_textured",
     }
@@ -174,7 +174,7 @@ impl Gui {
     /// Something of a text of the screens, over the shapes of its layer.
     pub(super) fn game_glyph(&mut self, sheet: Sheet, p: [[f32; 2]; 4], depth: f32, uv: [[f32; 2]; 4], c: [f32; 4]) {
         let grey = matches!(sheet, Sheet::Page { grey: true, .. });
-        let name = if grey { "gui_text_grayscale" } else { "gui_text" };
+        let name = if grey { "text_gui_grayscale" } else { "text_gui" };
         let face = self.numbered((name, Reads::Text(sheet)), p, depth, uv, [c; 4]);
         self.layers.last_mut().expect("layer").2.extend(face.into_iter().flatten());
     }
@@ -357,7 +357,7 @@ impl Gui {
         let of_packs = self.packs.as_ref().is_some_and(|packs| packs.end.is_some());
         if of_packs {
             let p = [[x1, y1], [x1, y0], [x0, y0], [x0, y1]];
-            self.game_face("end_portal", Reads::End, p, WHOLE, [WHITE; 4]);
+            self.game_face("end_portal_gui", Reads::End, p, WHOLE, [WHITE; 4]);
         }
         of_packs
     }

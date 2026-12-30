@@ -365,10 +365,9 @@ impl Server {
         if !self.view().is_air(s) {
             if kind == 2 {
                 self.level_event(1501, p, 0);
-            } else {
-                // Water: the carried-away block drops its loot (no tool, block entity in place).
-                self.drop_resources(p, s, None);
             }
+            // The carried-away block breaks, loot included.
+            self.destroy_block(p, true, 512);
         }
         let ns = self.legacy_block(target);
         self.set_update(p, ns);
@@ -376,8 +375,17 @@ impl Server {
 
     // --- Liquid blocks. ---
 
-    /// Water-lava meeting (in the lava block); false if the lava was transformed.
-    fn settle_lava_contact(&mut self, s: u32, p: P) -> bool {
+    /// Water-lava meeting (in the lava block), water beside blue ice; false if the liquid was
+    /// transformed.
+    fn settle_liquid_contact(&mut self, s: u32, p: P) -> bool {
+        if self.fluid_of(s).kind == 1 && self.view().kind(s) == Kind::Water {
+            let blue_ice = self.bs.t.id.blue_ice;
+            if Dir::HORIZONTAL.iter().any(|&d| self.view().block(self.get(rel(p, d))) == blue_ice) {
+                let ice = self.view().default_state(self.bs.t.id.brittle_ice);
+                self.set_update(p, ice);
+                return false;
+            }
+        }
         if self.view().kind(s) != Kind::Lava {
             return true;
         }
@@ -405,7 +413,7 @@ impl Server {
     /// Liquid block placed (or warned by a neighbour, same reaction): its fluid tick, then the
     /// bubble column a full source water over soul sand or magma plans.
     pub(crate) fn liquid_on_place(&mut self, s: u32, p: P) {
-        if self.settle_lava_contact(s, p) {
+        if self.settle_liquid_contact(s, p) {
             let f = self.fluid_of(s);
             let delay = self.fluid_delay(f.kind);
             self.schedule_fluid_tick(p, f.kind, delay);

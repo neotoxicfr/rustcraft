@@ -163,12 +163,18 @@ impl Server {
         true
     }
 
-    /// Bone meal on the small dripleaf (always valid; the upper half defers to the lower one):
+    /// Bone meal on the small dripleaf, valid with both halves (the upper one defers to the lower):
     /// upper half removed (its fluid stays, flags 18), then a big dripleaf of 2 to 5 cells grown
     /// upward as long as the cell accepts it, stems then leaf, facing kept.
     pub(crate) fn small_dripleaf_bone_meal(&mut self, s: u32, p: P) -> bool {
         let v = self.view();
-        let (s, p) = if v.get(s, PropKey::Half) == Some("upper") { (self.get(below(p)), below(p)) } else { (s, p) };
+        let upper = v.get(s, PropKey::Half) == Some("upper");
+        let other = if upper { below(p) } else { above(p) };
+        let os = self.get(other);
+        if v.block(os) != v.block(s) || v.get(os, PropKey::Half) == v.get(s, PropKey::Half) {
+            return false;
+        }
+        let (s, p) = if upper { (os, other) } else { (s, p) };
         let facing = v.facing(s);
         let up = above(p);
         let left = self.fluid_at(up);

@@ -13,7 +13,7 @@ them. Code: `apps/client/src/oit.rs`, `oit.wgsl`, `oit_passes.wgsl`, and one
 | bounds | RG32F, MAX blend | (0, −FLT_MAX) | (depth, −depth) |
 | opaque bounds | R32F, MAX blend | 0 | depth if opaque |
 | pruned bounds | RG32F | copy of the bounds | bounds after pruning, then bounds of the clouds |
-| coefficients 0-3, 4-7 | RGBA16F, additive | 0 | absorbance in wavelets |
+| bins 0-3, 4-7 | RGBA16F, additive | 0 | absorbance by slice of depth |
 | accumulation | RGBA16F, additive | 0 | attenuated premultiplied color |
 | cloud depth | D32F | copy of the main depth | nearest cloud face |
 | terrain depth | D32F | copy + boat water mask | translucent terrain test |
@@ -37,7 +37,8 @@ with the frame's projection (shake and bob included).
 2. **Transmittance**: depth brought into [0, 1] between the near bound and the far bound
    of the pixel; if 3/4 of the range exceed 10 blocks, the first 6 of the 8 bins cover the
    first 10 blocks, the last 2 the rest. Absorbance `clamp(−ln(max(1 − α, 1e-4)), 0, 4)`
-   written as 8 Haar coefficients (mean + rank-2 tree) into the two targets.
+   added into the two targets, as what is in front of 8 depths: the bins behind the fragment take all
+   of it, its own bin what is left of that bin behind it, those in front nothing.
    Additive surfaces (lightning, dragon beams, energy swirls, border): nothing.
 3. **Accumulation**: transmittance in front of the fragment (own contribution removed, interpolated
    between its bin and the previous one) × (rgb·α, α); additive surfaces: own transmittance 1,

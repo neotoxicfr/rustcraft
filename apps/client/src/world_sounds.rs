@@ -24,6 +24,27 @@ pub fn sound_type(data: &VersionData, state: u32) -> Option<&SoundType> {
     data.states.get(state as usize).and_then(|s| data.sound_types.get(usize::from(s.sound)))
 }
 
+impl crate::App {
+    /// Block sound sets of the server joined: the game's, or what its data packs put in their place.
+    pub(crate) fn set_block_sounds(&mut self, entries: &rc_client::RegistryEntries) {
+        self.restore_block_sounds();
+        let json = |set: &rc_proto::nbt::Nbt| rc_client::world_types::nbt_json(set);
+        let entries = entries.iter().map(|(name, set)| (name.clone(), set.as_ref().map(json))).collect();
+        let read = |path: &str| self.assets.read(path);
+        if let Some(sounds) = rc_data::replaced_block_sounds(&self.data.sound_types, &entries, read) {
+            self.own_data = Some(self.data.clone());
+            std::sync::Arc::make_mut(&mut self.data).sound_types = sounds;
+        }
+    }
+
+    /// The game's own block sound sets again: they do not follow the player to the next world.
+    pub(crate) fn restore_block_sounds(&mut self) {
+        if let Some(own) = self.own_data.take() {
+            self.data = own;
+        }
+    }
+}
+
 fn is_air(data: &VersionData, state: u32) -> bool {
     data.states.get(state as usize).is_none_or(|s| s.flags & flags::AIR != 0)
 }

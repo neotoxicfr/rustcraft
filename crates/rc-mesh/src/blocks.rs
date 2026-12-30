@@ -1509,17 +1509,22 @@ fn offset_words(pos: u32, q: u32, class: u8, world: [i32; 3]) -> Option<(u32, u3
     Some((pos | u32::from(class) << CLASS_SHIFT, q | n[0] << 20 | n[1] << 24 | n[2] << 28))
 }
 
+/// Offset of a compact face, from the table of [`Tables::offset_table`]; zero for a face without one.
+pub fn face_offset(table: &[f32], f: &Face) -> [f32; 3] {
+    let class = (f[0] >> CLASS_SHIFT) as usize;
+    let nibble = |a: usize| (f[1] >> (20 + 4 * a) & 15) as usize;
+    std::array::from_fn(|a| if class == 0 { 0.0 } else { table[((class - 1) * 3 + a) * 16 + nibble(a)] })
+}
+
 /// Explicit quad equivalent to a compact offset face, computed like the shader (`vs` of
 /// `terrain.wgsl`): corner = (block + offset) + baked corner, in f32 in that order; colour
 /// = gray × shading then × tint (`vertex_color`). `None` for a face without offset.
 pub fn offset_face_quad(t: &Tables, table: &[f32], f: &Face, shade: &[f32; 6]) -> Option<crate::fluid::FluidQuad> {
-    let class = (f[0] >> CLASS_SHIFT) as usize;
-    if class == 0 {
+    if f[0] >> CLASS_SHIFT == 0 {
         return None;
     }
     let quad = &t.models.quads[(f[1] & QUAD_MASK) as usize];
-    let n = [(f[1] >> 20) & 15, (f[1] >> 24) & 15, (f[1] >> 28) & 15];
-    let o: [f32; 3] = std::array::from_fn(|a| table[((class - 1) * 3 + a) * 16 + n[a] as usize]);
+    let o = face_offset(table, f);
     let block = [(f[0] & 15) as f32, ((f[0] >> 8) & 4095) as f32, ((f[0] >> 4) & 15) as f32];
     let s = shade[quad.shade_dir as usize];
     Some(crate::fluid::FluidQuad {
