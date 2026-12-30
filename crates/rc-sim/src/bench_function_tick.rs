@@ -21,7 +21,7 @@ use crate::bench_kit::{self, cmd};
 use crate::blocks::probe::Probe;
 use crate::commands::paths::CommandPaths;
 
-const MCMETA: &str = r#"{"pack":{"description":"bench","pack_format":121,"min_format":121,"max_format":121}}"#;
+const MCMETA: &str = r#"{"pack":{"description":"bench","pack_format":129,"min_format":129,"max_format":129}}"#;
 
 /// 20 plain lines working on the executing marker's score and a storage (no entity search).
 const WORK: &str = "scoreboard players add @s bw 1

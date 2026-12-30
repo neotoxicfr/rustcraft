@@ -114,14 +114,12 @@ impl Client {
     }
 }
 
-fn spawn(dimension: &str, hashed_seed: i64, game_mode: i32) -> SpawnInfo {
+fn spawn(dimension: &str, game_mode: i32) -> SpawnInfo {
     SpawnInfo {
         dimension_type: 0,
         dimension: dimension.into(),
-        hashed_seed,
         game_mode,
         previous_game_mode: Some(game_mode + 1),
-        debug: false,
         flat: false,
         last_death: Some(("pack:a".into(), BlockPos { x: 1, y: 2, z: game_mode })),
         portal_cooldown: 0,
@@ -132,48 +130,33 @@ fn spawn(dimension: &str, hashed_seed: i64, game_mode: i32) -> SpawnInfo {
 const HEIGHT: DimensionHeight = DimensionHeight { min_y: -64, height: 384, nether_light: false };
 
 /// Two worlds of one type, as a multi-world server has them. In the same world everything stays;
-/// in the other one nothing does, and its own seed and height come with it. In both, and at the
+/// in the other one nothing does, and its own height comes with it. In both, and at the
 /// login, the player takes the packet's game modes and last death. The old code emptied the world at
-/// every respawn, told the worlds apart by their type, and kept the seed and the modes of the login.
+/// every respawn, told the worlds apart by their type, and kept the modes of the login.
 #[test]
 fn a_respawn_keeps_the_world_of_the_same_name_only() {
-    let seed = crate::environ::biome_zoom_seed;
     let player = |c: &Client, mode: i32| {
         assert_eq!((c.env.game_mode, c.debug.current_mode, c.debug.previous_mode), (mode, mode, Some(mode + 1)));
         assert_eq!(c.last_death, Some(("pack:a".into(), [1, 2, mode])));
     };
     let mut c = Client::new();
     c.fill();
-    c.entry().join(&spawn("pack:a", 11, 0), HEIGHT);
+    c.entry().join(&spawn("pack:a", 0), HEIGHT);
     assert!(!c.holds_its_world());
-    assert_eq!((c.dimension.as_str(), seed(), c.world.min_y), ("pack:a", 11, -64));
+    assert_eq!((c.dimension.as_str(), c.world.min_y), ("pack:a", -64));
     player(&c, 0);
 
     c.fill();
-    assert!(!c.entry().respawn(&spawn("pack:a", 11, 2), HEIGHT));
+    assert!(!c.entry().respawn(&spawn("pack:a", 2), HEIGHT));
     assert!(c.holds_its_world(), "same world");
     assert_eq!(c.world.held_over, [(0, 0)]);
     player(&c, 2);
 
     let other = DimensionHeight { min_y: 0, height: 256, nether_light: false };
-    assert!(c.entry().respawn(&spawn("pack:b", 22, 1), other));
+    assert!(c.entry().respawn(&spawn("pack:b", 1), other));
     assert!(!c.holds_its_world(), "another world of the same type");
-    assert_eq!((c.dimension.as_str(), seed(), c.world.min_y, c.world.height), ("pack:b", 22, 0, 256));
+    assert_eq!((c.dimension.as_str(), c.world.min_y, c.world.height), ("pack:b", 0, 256));
     player(&c, 1);
-}
-
-/// Another test entering its world at the same time leaves this one's biome seed alone. Fails with
-/// one seed for the whole test program.
-#[test]
-fn a_world_entered_by_another_test_keeps_its_seed_to_itself() {
-    let enter = |seed: i64| {
-        let mut c = Client::new();
-        c.entry().join(&spawn("pack:a", seed, 0), HEIGHT);
-        crate::environ::biome_zoom_seed()
-    };
-    assert_eq!(enter(11), 11);
-    assert_eq!(std::thread::spawn(move || enter(22)).join().expect("the other test"), 22);
-    assert_eq!(crate::environ::biome_zoom_seed(), 11);
 }
 
 /// Compass and recovery compass read the world's name from the same place as the respawn: a target in
@@ -183,7 +166,7 @@ fn a_world_entered_by_another_test_keeps_its_seed_to_itself() {
 fn a_compass_knows_the_world_by_its_name() {
     use rc_assets::item::EvalEnv;
     let mut c = Client::new();
-    c.entry().join(&spawn("pack:a", 0, 0), HEIGHT);
+    c.entry().join(&spawn("pack:a", 0), HEIGHT);
     let points = |c: &Client| {
         let env = crate::stack::HudEnv {
             dimension: c.dimension.clone(),
@@ -193,6 +176,6 @@ fn a_compass_knows_the_world_by_its_name() {
         env.last_death().map(|(world, _)| world) == env.dimension()
     };
     assert!(points(&c), "death in this world");
-    c.entry().respawn(&spawn("pack:b", 0, 0), HEIGHT);
+    c.entry().respawn(&spawn("pack:b", 0), HEIGHT);
     assert!(!points(&c), "death in the other one");
 }

@@ -165,8 +165,8 @@ fn batches_do_not_change_the_blending() {
 /// A chunk of before 1.18 left at the step `target` of its generation, `plateau` being its terrain.
 fn write_before_1_18(w: &Worker, dir: &Path, at: (i32, i32), target: &str, more: &[(&str, Nbt)]) -> DecoChunk {
     let mut fields = vec![
-        ("Status", text("minecraft:empty")),
-        ("below_zero_retrogen", compound(&[("target_status", text(target))])),
+        ("status", text("minecraft:empty")),
+        ("retrogen", compound(&[("target_status", text(target))])),
         ("InhabitedTime", Nbt::Long(1234)),
         ("UpgradeData", compound(&[("Sides", Nbt::Byte(-1))])),
     ];
@@ -208,7 +208,7 @@ fn old_chunks_are_completed_from_the_step_they_had_reached() {
     for p in all {
         let c = full(&outs, p);
         assert_eq!(c.inhabited_time, 1234, "{p:?}");
-        assert!(c.root.get("UpgradeData").is_some() && c.root.get("below_zero_retrogen").is_none(), "{p:?}");
+        assert!(c.root.get("UpgradeData").is_some() && c.root.get("retrogen").is_none(), "{p:?}");
         assert_eq!(c.root.get("blending_data").is_some(), p != biomes_only, "{p:?}");
     }
     // Blocks above the old bedrock that are not those of the plateau.
@@ -383,7 +383,7 @@ fn a_damaged_chunk_loses_its_recorded_structures() {
         let Some(Nbt::Compound(starts)) = nbtio::get_mut(&mut record, "starts") else { panic!("no starts") };
         starts.push(("other:castle".into(), compound(&[("id", text("other:castle"))])));
         let recorded = || ("structures", record.clone());
-        let status = |s: &str| ("Status", text(s));
+        let status = |s: &str| ("status", text(s));
         let runs = [
             ("sound", vec![recorded()], 0),
             ("sound-bare", vec![], 0),
@@ -426,15 +426,15 @@ fn chunk_sets_hold_squares() {
 fn old_chunks_are_told_from_their_bytes() {
     let of = |fields: &[(&str, Nbt)]| crate::chunk::may_be_old(&nbtio::encode_root(&compound(fields)));
     let current = ("DataVersion", Nbt::Int(crate::chunk::DATA_VERSION));
-    assert!(!of(&[("Status", text("minecraft:full")), current.clone()]));
-    assert!(of(&[("Status", text("minecraft:full"))]), "no version");
+    assert!(!of(&[("status", text("minecraft:full")), current.clone()]));
+    assert!(of(&[("status", text("minecraft:full"))]), "no version");
     assert!(of(&[("DataVersion", Nbt::Int(4996))]) && !of(&[("DataVersion", Nbt::Int(4997))]));
     assert!(of(&[current.clone(), old_terrain(0, 16)]));
-    assert!(of(&[("below_zero_retrogen", compound(&[])), current.clone()]));
+    assert!(of(&[("retrogen", compound(&[])), current.clone()]));
     // Of this version: read for the structure starts it holds.
     let holds_starts = |starts: &[(&str, Nbt)]| {
         let structures = compound(&[("starts", compound(starts))]);
-        let fields = compound(&[("Status", text("minecraft:full")), current.clone(), ("structures", structures)]);
+        let fields = compound(&[("status", text("minecraft:full")), current.clone(), ("structures", structures)]);
         crate::chunk::holds_starts(&nbtio::encode_root(&fields))
     };
     let start =

@@ -43,7 +43,11 @@ use crate::tests_g3f13::{finish, open};
 /// 0x7eb3_2c13_d7d0_aa3b comes back (measured). Then ECART-CP-06: the player is told its first three
 /// attributes and no absorption, and the game time before the tick; without these 0x972c_fba3_f1b6_ebd7
 /// comes back (measured).
-const SERVER_TRACE_FINGERPRINT: u64 = 0xddba_a12f_5f60_a119;
+/// Recorded again with 26.4.1 (0xddba_a12f_5f60_a119 before), which numbers the states and the
+/// registries anew and changes fields of some packets: with every number written as its name and
+/// those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
+/// (measured).
+const SERVER_TRACE_FINGERPRINT: u64 = 0x055a_2c1e_e890_9501;
 
 const CHEST: [i32; 3] = [2, -60, 0];
 const FEEDER: [i32; 3] = [2, -59, 0];

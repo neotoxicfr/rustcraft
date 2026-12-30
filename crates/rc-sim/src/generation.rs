@@ -2407,8 +2407,8 @@ fn of_a_newer_version(root: &Nbt) -> bool {
 /// A proto saved at `structure_starts` itself has not run its reference step yet: its (empty)
 /// `References` are left out, for the generator to compute them as the game does.
 fn saved_starts_proto(root: &Nbt) -> Option<Nbt> {
-    let rank = crate::generation_nbt::status_rank(root.get("Status")?.as_str()?)?;
-    if !(1..RANK_TERRAIN).contains(&rank) || root.get("below_zero_retrogen").is_some() {
+    let rank = crate::generation_nbt::status_rank(root.get("status")?.as_str()?)?;
+    if !(1..RANK_TERRAIN).contains(&rank) || root.get("retrogen").is_some() {
         return None;
     }
     let mut s = root.get("structures").filter(|s| s.get("starts").is_some()).cloned()?;
@@ -2454,14 +2454,14 @@ mod saved_starts_tests {
 
     fn proto(status: &str, retro: bool) -> Nbt {
         let mut f = vec![
-            ("Status".to_owned(), Nbt::String(status.into())),
+            ("status".to_owned(), Nbt::String(status.into())),
             (
                 "structures".to_owned(),
                 Nbt::Compound(vec![("starts".into(), Nbt::Compound(vec![("a".into(), Nbt::Int(1))]))]),
             ),
         ];
         if retro {
-            f.push(("below_zero_retrogen".into(), Nbt::Compound(Vec::new())));
+            f.push(("retrogen".into(), Nbt::Compound(Vec::new())));
         }
         Nbt::Compound(f)
     }

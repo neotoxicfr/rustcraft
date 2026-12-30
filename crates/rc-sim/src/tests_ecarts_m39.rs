@@ -22,7 +22,7 @@ fn open_with_the_mine(tag: &str) -> Probe {
     w.allow_commands = true;
     create_world(&dir, &data, &w).expect("world creation");
     for (path, text) in [
-        ("pack.mcmeta", r#"{"pack":{"description":"M39","min_format":121,"max_format":121}}"#),
+        ("pack.mcmeta", r#"{"pack":{"description":"M39","min_format":129,"max_format":129}}"#),
         (
             "data/x/dimension/mine.json",
             r#"{"type":"minecraft:the_nether","generator":{"type":"minecraft:noise","settings":"minecraft:nether","biome_source":{"type":"minecraft:multi_noise","preset":"minecraft:nether"}}}"#,

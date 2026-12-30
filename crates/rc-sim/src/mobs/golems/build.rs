@@ -343,7 +343,7 @@ mod tests {
         create_world(&dir, &data, &w).expect("world creation");
         let pack = dir.join("datapacks").join("narrow");
         std::fs::create_dir_all(pack.join("data/minecraft/tags/block")).expect("pack folders");
-        let meta = r#"{"pack":{"description":"narrow","min_format":121,"max_format":121}}"#;
+        let meta = r#"{"pack":{"description":"narrow","min_format":129,"max_format":129}}"#;
         std::fs::write(pack.join("pack.mcmeta"), meta).expect("pack meta");
         std::fs::write(
             pack.join("data/minecraft/tags/block/copper.json"),

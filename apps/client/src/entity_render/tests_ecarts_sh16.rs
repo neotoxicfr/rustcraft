@@ -425,7 +425,7 @@ fn a_head_waits_for_its_skin_in_that_of_its_id() {
 #[test]
 fn a_head_reads_the_whole_of_a_large_default_skin() {
     let pack = rc_testdata::scratch(std::env::temp_dir().join("rc-sh16-large-skin"));
-    write(&pack, &[("pack.mcmeta", r#"{"pack": {"description": "large", "min_format": 97, "max_format": 97}}"#)]);
+    write(&pack, &[("pack.mcmeta", r#"{"pack": {"description": "large", "min_format": 104, "max_format": 104}}"#)]);
     let image = rc_assets::texture::Image::missing(128);
     let file = pack.join("assets/minecraft/textures/entity/player/slim/sunny.png");
     std::fs::create_dir_all(file.parent().expect("parent")).expect("folder");
@@ -447,7 +447,7 @@ fn what_is_made_after_a_frame_without_faces_is_no_frame() {
     write(
         &pack,
         &[
-            ("pack.mcmeta", r#"{"pack": {"description": "bare", "min_format": 97, "max_format": 97}}"#),
+            ("pack.mcmeta", r#"{"pack": {"description": "bare", "min_format": 104, "max_format": 104}}"#),
             ("assets/minecraft/models/block/item_frame.json", bare),
             ("assets/minecraft/models/block/glow_item_frame.json", bare),
         ],

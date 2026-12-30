@@ -204,7 +204,8 @@ pub struct SpeleothemCluster {
 }
 
 #[derive(Debug, Clone)]
-pub struct LargeDripstone {
+pub struct LargeSpeleothem {
+    pub base: BlockId,
     pub replaceable: Blockset,
     pub search_range: i32,
     pub column_radius: IntP,
@@ -277,7 +278,7 @@ pub enum Feature {
     FallenTree(Box<FallenTree>),
     Speleothem(Box<Speleothem>),
     SpeleothemCluster(Box<SpeleothemCluster>),
-    LargeDripstone(Box<LargeDripstone>),
+    LargeSpeleothem(Box<LargeSpeleothem>),
     BlockBlob {
         state: State,
         can_place_on: Pred,
@@ -535,20 +536,17 @@ impl Registry {
                 let st = j.get("state").ok_or_else(|| bad("state"))?;
                 let name =
                     st.get("id").and_then(Json::as_str).ok_or_else(|| bad("fluid"))?;
-                let (block, flowing) = match name.strip_prefix("minecraft:").unwrap_or(name) {
-                    "water" => ("water", false),
-                    "flowing_water" => ("water", true),
-                    "lava" => ("lava", false),
-                    "flowing_lava" => ("lava", true),
+                let block = match name.strip_prefix("minecraft:").unwrap_or(name) {
+                    n @ ("water" | "lava") => n,
                     x => return Err(bad(format!("source fluid {x}"))),
                 };
                 let bid = b.block_id(block).ok_or_else(|| bad("fluid"))?;
-                // Level of the block for the fluid state: a source is 0 whatever its properties. A
-                // flowing fluid is of amount 1 and falling unless its properties say otherwise.
+                // Level of the block for the fluid state: a source is 0 whatever its amount, a full
+                // flowing one falls. A source of amount 8 unless the properties say otherwise.
                 let property = |k: &str| st.get("properties").and_then(|p| p.get(k)).and_then(Json::as_str);
-                let amount = ["1", "2", "3", "4", "5", "6", "7", "8"].iter().position(|v| property("level") == Some(v));
-                let falling = if property("falling") == Some("false") { 0 } else { 8 };
-                let level = if flowing { 7 - amount.unwrap_or(0) as i32 + falling } else { 0 };
+                let amount = ["1", "2", "3", "4", "5", "6", "7"].iter().position(|v| property("level") == Some(v));
+                let flowing = property("source") == Some("false");
+                let level = if flowing { amount.map_or(8, |i| 7 - i as i32) } else { 0 };
                 Feature::Spring(Box::new(Spring {
                     state: b.with_int(b.default_state(bid), b.prop("level").ok_or_else(|| bad("level"))?, level),
                     requires_below: opt_bool(j, "requires_block_below", true)?,
@@ -689,7 +687,8 @@ impl Registry {
                 max_edge: i32_in(j, "max_distance_from_edge_affecting_chance_of_speleothem", 1, 64)?,
                 max_center: i32_in(j, "max_distance_from_center_affecting_height_bias", 1, 64)?,
             })),
-            "large_dripstone" => Feature::LargeDripstone(Box::new(LargeDripstone {
+            "large_speleothem" => Feature::LargeSpeleothem(Box::new(LargeSpeleothem {
+                base: b.block(b.parse_state(j.get("base_block").ok_or_else(|| bad("base_block"))?)?),
                 replaceable: block_set("replaceable_blocks")?,
                 search_range: within(
                     "floor_to_ceiling_search_range",
@@ -853,7 +852,7 @@ pub fn place_feature(cx: &mut Ctx, id: FeatureId, rng: &mut DecoRng, p: [i32; 3]
         Feature::FallenTree(t) => crate::tree::place_fallen(cx, t, rng, p),
         Feature::Speleothem(s) => crate::feature_cave::speleothem(cx, s, rng, p),
         Feature::SpeleothemCluster(s) => crate::feature_cave::speleothem_cluster(cx, s, rng, p),
-        Feature::LargeDripstone(s) => crate::feature_cave::large_dripstone(cx, s, rng, p),
+        Feature::LargeSpeleothem(s) => crate::feature_cave::large_speleothem(cx, s, rng, p),
         Feature::BlockBlob { state, can_place_on } => crate::feature_veg::block_blob(cx, *state, can_place_on, rng, p),
         Feature::SculkPatch(c) => crate::feature_sculk::sculk_patch(cx, c, rng, p),
         Feature::Template(t) => crate::feature_templ::place_template_feature(cx, t, rng, p),

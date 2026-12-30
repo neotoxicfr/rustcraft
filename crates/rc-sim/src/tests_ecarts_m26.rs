@@ -517,7 +517,8 @@ fn rules_sent(p: &mut Probe) -> (usize, Option<String>) {
 fn set_speed_rule(p: &mut Probe, value: &str) {
     let mut w = Vec::new();
     rc_proto::varint::write_varint(&mut w, 1);
-    rc_proto::write_str(&mut w, SPEED);
+    let rule = p.s.data.registry_id("minecraft:game_rule", SPEED).expect("speed rule");
+    rc_proto::varint::write_varint(&mut w, rule as i32);
     rc_proto::write_str(&mut w, value);
     let id = p.s.peer.ids().set_game_rule_out;
     assert!(p.s.solo_packet(id, &mut rc_proto::Reader::new(&w)));

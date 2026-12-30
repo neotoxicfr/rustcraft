@@ -329,12 +329,16 @@ fn shoot_at_player(p: &mut Probe, id: i32) {
 /// back (measured).
 #[test]
 fn archers_trace_is_the_same_on_every_path() {
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x0954_69ed_22e3_66d2);
+    // Recorded again with 26.4.1 (0x0954_69ed_22e3_66d2 before), which numbers the states and the
+    // registries anew and changes fields of some packets: with every number written as its name and
+    // those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
+    // (measured).
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0xf544_55f2_91eb_1c75);
 }
 
 // ---------- Dimension change during a projectile's tick ----------
 
-const PACK_FORMAT: &str = r#"{"pack":{"description":"t","pack_format":121,"min_format":121,"max_format":121}}"#;
+const PACK_FORMAT: &str = r#"{"pack":{"description":"t","pack_format":129,"min_format":129,"max_format":129}}"#;
 
 /// Hitting a target block takes the player to the Nether, during the tick of the arrow that hits
 /// it. (A mob hurt by the player's arrow would not do: the mob is out of its list for the time of
@@ -452,7 +456,11 @@ fn check_hit_kept(arrow: Option<&Proj>, place: &str, trace: &mut Vec<String>) {
 #[test]
 fn dimension_change_during_a_tick_keeps_the_parked_slot_whole() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0xb530_b273_7a44_549f);
+    // Recorded again with 26.4.1 (0xb530_b273_7a44_549f before), which numbers the states and the
+    // registries anew and changes fields of some packets: with every number written as its name and
+    // those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
+    // (measured).
+    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0xc131_a8fa_3b8a_f734);
 }
 
 /// The write-back after a list change, reached when the move happens during an entity walk that
@@ -462,7 +470,11 @@ fn dimension_change_during_a_tick_keeps_the_parked_slot_whole() {
 fn dimension_change_during_a_bare_walk_writes_the_parked_slot_back() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
     let faults = [("slot-not-written-back", sabotaged(Sabotage::SlotNotWrittenBackAfterListChange))];
-    assert_paths_agree("proj-away-walk", AWAY_PACK, away_mid_walk, &paths, &faults, 0xd339_9e4c_7c71_713f);
+    // Recorded again with 26.4.1 (0xd339_9e4c_7c71_713f before), which numbers the states and the
+    // registries anew and changes fields of some packets: with every number written as its name and
+    // those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
+    // (measured).
+    assert_paths_agree("proj-away-walk", AWAY_PACK, away_mid_walk, &paths, &faults, 0x133b_463b_9a1a_6600);
 }
 
 // ---------- Targets and owner in a crowd ----------
@@ -705,7 +717,11 @@ fn chorus(p: &mut Probe, trace: &mut Vec<String>) {
 #[test]
 fn chorus_destinations_are_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-chorus", &[], chorus, &paths, &[], 0x6f0a_86b5_c01d_7f98);
+    // Recorded again with 26.4.1 (0x6f0a_86b5_c01d_7f98 before), which numbers the states and the
+    // registries anew and changes fields of some packets: with every number written as its name and
+    // those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
+    // (measured).
+    assert_paths_agree("proj-chorus", &[], chorus, &paths, &[], 0x5f57_a1c0_f5f0_eb36);
 }
 
 // ---------- Fishing ----------
@@ -757,7 +773,11 @@ fn fishing(p: &mut Probe, trace: &mut Vec<String>) {
 #[test]
 fn fishing_is_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x9920_36db_8487_b736);
+    // Recorded again with 26.4.1 (0x9920_36db_8487_b736 before), which numbers the states and the
+    // registries anew and changes fields of some packets: with every number written as its name and
+    // those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
+    // (measured).
+    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x2c40_2e63_f737_429c);
 }
 
 // ---------- Mace smash of a mob ----------
@@ -798,5 +818,9 @@ fn mob_mace_smash(p: &mut Probe, trace: &mut Vec<String>) {
 #[test]
 fn mob_mace_smash_is_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-mace", &[], mob_mace_smash, &paths, &[], 0x8bed_b110_d64d_71d4);
+    // Recorded again with 26.4.1 (0x8bed_b110_d64d_71d4 before), which numbers the states and the
+    // registries anew and changes fields of some packets: with every number written as its name and
+    // those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
+    // (measured).
+    assert_paths_agree("proj-mace", &[], mob_mace_smash, &paths, &[], 0x11d8_19ed_3b3b_b4a0);
 }

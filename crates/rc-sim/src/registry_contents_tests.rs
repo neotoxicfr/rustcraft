@@ -14,7 +14,7 @@ use rc_proto::nbt::Nbt;
 use crate::blocks::probe::Probe;
 use crate::newworld::{NewWorld, Preset, create_world};
 
-const PACK_META: &str = r#"{"pack":{"description":"registry contents tests","min_format":121,"max_format":121}}"#;
+const PACK_META: &str = r#"{"pack":{"description":"registry contents tests","min_format":129,"max_format":129}}"#;
 const BIG_PAINTING: &str = r#"{"asset_id":"p:big","width":4,"height":3,"title":{"text":"Big"}}"#;
 const WIDE_KEBAB: &str = r#"{"asset_id":"minecraft:kebab","width":2,"height":1}"#;
 

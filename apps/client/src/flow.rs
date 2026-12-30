@@ -543,6 +543,8 @@ fn quick_play_entry(list: &mut crate::servers::ServerList, address: &str, defaul
 /// Connection asked by the server (`transfer`): its address, and the cookies of the connection left.
 pub(crate) struct Transfer {
     pub address: String,
+    /// Told to the server joined ([`rc_client::status::ServerAddress::properties`]).
+    pub properties: Vec<(String, String)>,
     pub cookies: rc_client::Cookies,
 }
 
@@ -603,9 +605,13 @@ impl App {
             self.front.lan_guest = entry.lan;
         }
         let address = network_address(&entry, transfer.as_ref()).to_owned();
-        let addr = rc_client::status::ServerAddress::parse(&address);
+        let mut addr = rc_client::status::ServerAddress::parse(&address);
+        let cookies = transfer.map(|t| {
+            addr.properties = t.properties;
+            t.cookies
+        });
         self.front.login_finished = false;
-        self.front.transfer_connection = transfer.is_some();
+        self.front.transfer_connection = cookies.is_some();
         // Set again by `quick_play_join` for its own connection.
         self.front.quick_play_connection = false;
         self.debug.logs.place = entry.name.clone(); // F3+L archive name
@@ -617,10 +623,11 @@ impl App {
         let cfg = Config {
             host: addr.host,
             port: addr.port,
+            properties: addr.properties,
             name: name.clone(),
             info: info.clone(),
-            transfer: transfer.is_some(),
-            cookies: transfer.map(|t| t.cookies).unwrap_or_default(),
+            transfer: cookies.is_some(),
+            cookies: cookies.unwrap_or_default(),
             uuid: Some(uuid),
             token,
             lan: self.front.lan_guest,

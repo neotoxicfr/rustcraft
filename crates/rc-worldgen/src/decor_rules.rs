@@ -309,7 +309,7 @@ pub fn can_survive(r: &Region, s: State, p: [i32; 3]) -> bool {
         }
         Kind::LilyPad => {
             let d = r.get_p(below(p));
-            (crate::decor_pred::fluid_bits(b, d) & t.fluid_lily != 0 || tag(b, d, t.supports_lily_pad))
+            (crate::decor_pred::fluid_bits(b, d) & t.fluid_lily & crate::decor_pred::SOURCES != 0 || tag(b, d, t.supports_lily_pad))
                 && b.fluid(r.get_p(p)) == 0
         }
         Kind::Seagrass => {

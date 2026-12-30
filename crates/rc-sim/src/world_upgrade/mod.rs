@@ -244,11 +244,18 @@ pub fn upgrade(world: &Path, lock: SessionLock, progress: &Progress) -> Result<S
     upgrade_with(world, lock, progress, RULES, version, has_hard_links)
 }
 
+/// [`upgrade`], unless what the world holds cannot be converted then: its files are left where they are.
+pub fn upgrade_to_play(world: &Path, lock: SessionLock, progress: &Progress) -> Result<SessionLock, UpgradeError> {
+    let (_, version) = level_data(nbtio::read_dat(&world.join("level.dat"))?);
+    crate::level::refuse_unconverted(version)?;
+    upgrade(world, lock, progress)
+}
+
 /// [`upgrade`] of a world opened without the screens (what a dedicated server does): no question
 /// before or after it. An error is told to whoever opens the world.
 pub(crate) fn unattended(world: &Path) -> Result<(), Error> {
     let lock = SessionLock::take(world)?;
-    match upgrade(world, lock, &Progress::default()) {
+    match upgrade_to_play(world, lock, &Progress::default()) {
         Ok(lock) => {
             lock.release();
             Ok(())

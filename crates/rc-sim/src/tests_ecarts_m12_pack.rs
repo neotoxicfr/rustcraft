@@ -30,7 +30,7 @@ pub(crate) fn world(tag: &str, enchantments: &[(&str, Value)], files: &[(&str, &
         std::fs::create_dir_all(file.parent().expect("folder")).expect("pack folder");
         std::fs::write(file, text).expect("pack file");
     };
-    write("pack.mcmeta", r#"{"pack":{"description":"test","min_format":121,"max_format":121}}"#);
+    write("pack.mcmeta", r#"{"pack":{"description":"test","min_format":129,"max_format":129}}"#);
     for (name, effects) in enchantments {
         let definition = json!({
             "description": "test", "supported_items": "#minecraft:enchantable/durability", "weight": 1, "max_level": 3,

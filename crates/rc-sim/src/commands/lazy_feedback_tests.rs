@@ -15,7 +15,7 @@ use super::paths::CommandPaths;
 use super::src::Src;
 use crate::blocks::probe::Probe;
 
-const MCMETA: &str = r#"{"pack":{"description":"lf","pack_format":121,"min_format":121,"max_format":121}}"#;
+const MCMETA: &str = r#"{"pack":{"description":"lf","pack_format":129,"min_format":129,"max_format":129}}"#;
 
 /// The corpus, one command per line (also the body of `lf:work`).
 const WORK: &str = "summon minecraft:item 3 -60 3 {Item:{id:\"minecraft:stone\",count:1},PickupDelay:32767}

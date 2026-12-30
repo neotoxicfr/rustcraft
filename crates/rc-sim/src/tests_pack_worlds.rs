@@ -14,7 +14,7 @@ use crate::chunk::Height;
 use crate::dims::NETHER;
 use crate::newworld::{ChosenPacks, NewWorld, Preset, create_world_with_packs};
 
-const PACK_META: &str = r#"{"pack":{"description":"pack world tests","min_format":121,"max_format":121}}"#;
+const PACK_META: &str = r#"{"pack":{"description":"pack world tests","min_format":129,"max_format":129}}"#;
 /// A type of the pack: low, dark, closed by a ceiling, with a clock and a timeline of its own.
 const LOW_TYPE: &str = r##"{"min_y":16,"height":64,"logical_height":64,"coordinate_scale":1.0,"has_skylight":false,
     "has_ceiling":true,"ambient_light":0.25,"skybox":"end","default_clock":"t:clock","timelines":"#t:mine",
@@ -86,20 +86,20 @@ fn block(p: &Probe, at: [i32; 3]) -> String {
     state_string(&p.s, p.s.get(at))
 }
 
-/// The game's noise settings of the overworld, from its jar.
-fn overworld_settings(data: &rc_data::VersionData) -> String {
+/// The game's `kind` (`noise_settings`, `material_rule`…) of the overworld, from its jar.
+fn overworld_settings(data: &rc_data::VersionData, kind: &str) -> String {
     let jar = crate::registries::client_jar(data).expect("client jar");
     let pack = rc_worldgen::data::DataPack::from_jar(&jar).expect("generation data");
-    pack.raw("noise_settings", "minecraft:overworld").expect("noise settings").to_owned()
+    pack.raw(kind, "minecraft:overworld").expect("noise settings").to_owned()
 }
 
-/// Noise settings of a pack whose default block is sandstone: the ground of the world is made of
-/// it, from its creation on.
+/// Noise settings of a pack whose last material rule, the ground where no other rule says anything, is
+/// sandstone: the ground of the world is made of it, from its creation on.
 #[test]
-fn a_pack_noise_setting_changes_the_ground() {
+fn a_pack_material_rule_changes_the_ground() {
     let data = rc_testdata::version_data().expect("game data cache missing");
-    let settings = overworld_settings(&data).replacen("minecraft:stone", "minecraft:sandstone", 1);
-    let w = World::new("ground", Preset::Normal, &[("data/minecraft/worldgen/noise_settings/overworld.json", &settings)]);
+    let settings = overworld_settings(&data, "material_rule").replacen("minecraft:stone", "minecraft:sandstone", 1);
+    let w = World::new("ground", Preset::Normal, &[("data/minecraft/worldgen/material_rule/overworld.json", &settings)]);
     let mut p = w.open();
     p.s.load_now(&[(0, 0)]);
     let (mut stone, mut sandstone) = (0, 0);
@@ -546,7 +546,7 @@ fn lava_and_water_follow_the_type_and_the_place() {
 #[test]
 fn a_pack_dimension_with_settings_in_place_has_the_exact_ground() {
     let data = rc_testdata::version_data().expect("game data cache missing");
-    let settings = overworld_settings(&data);
+    let settings = overworld_settings(&data, "noise_settings");
     let dimension = |settings: &str| {
         format!(
             r#"{{"type":"minecraft:overworld","generator":{{"type":"minecraft:noise","settings":{settings},

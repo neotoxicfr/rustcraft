@@ -610,17 +610,17 @@ fn vanilla_band_kernels() {
     let k = t.material.below_surface_kernels().expect("kernels under the preliminary surface");
     let id = |n: &str| t.blocks.get(n).unwrap_or_else(|| panic!("{n}"));
     let at = |y: i32| *k.iter().find(|b| b.0 <= y && y < b.1).unwrap_or_else(|| panic!("no band at {y}"));
-    let (bedrock, deepslate) = (id("minecraft:bedrock"), id("minecraft:deepslate"));
+    let (bedrock, deepslate, stone) = (id("minecraft:bedrock"), id("minecraft:deepslate"), id("minecraft:stone"));
     let (copper, iron) = (0, 1);
-    // Without the sulfur caves condition: a block, veins, nothing.
+    // Without the conditions on the cave biomes: a block, veins, stone as the last rule.
     assert_eq!(at(-64).3, BandKernel::Block(bedrock));
     assert!(matches!(at(-62).3, BandKernel::Tree(_)), "bedrock gradient");
     assert_eq!(at(-30).3, BandKernel::VeinOrBlock(iron, deepslate));
     assert_eq!(at(-4).3, BandKernel::Block(deepslate));
     assert_eq!(at(0).3, BandKernel::VeinOrBlock(copper, deepslate));
     assert!(matches!(at(4).3, BandKernel::Tree(_)), "deepslate gradient");
-    assert_eq!(at(20).3, BandKernel::Vein(copper));
-    assert_eq!(at(60).3, BandKernel::Nothing);
+    assert_eq!(at(20).3, BandKernel::VeinOrBlock(copper, stone));
+    assert_eq!(at(60).3, BandKernel::Block(stone));
     // With it, the cells read their biome.
     assert!(matches!(at(-30).2, BandKernel::Tree(_)));
     assert!(matches!(at(60).2, BandKernel::Tree(_)));

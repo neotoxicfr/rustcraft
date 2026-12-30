@@ -254,9 +254,9 @@ impl Dimension {
             .collect()
     }
 
-    /// One chunk read on the calling thread: an occasional read from the server thread (the biome
-    /// of a neighbour not loaded) skips the grouping by region and the two pool hand-overs of
+    /// One chunk read on the calling thread: an occasional read from the server thread skips the grouping by region and the two pool hand-overs of
     /// [`Dimension::load`], which cost more than the read of an absent chunk itself.
+    #[cfg(test)]
     pub(crate) fn load_one(&self, (x, z): (i32, i32), data: &VersionData, states: &States) -> Load {
         let plan = LoadPlan::from_switches();
         if !(plan.shared_handle && plan.handle_cache) {
@@ -264,28 +264,6 @@ impl Dimension {
         }
         let file = self.region_files.get(&self.region_dir().join(region_name(x, z)));
         read_one_shared(file.as_ref().map(Option::as_deref), x, z, plan.read, data, states, self)
-    }
-
-    /// Biome of one cell of a chunk as saved complete, read on the calling thread without
-    /// converting the chunk (see [`crate::chunk::saved_biome_cell`]); `None` when absent, not
-    /// complete or unreadable. Without the kept region files, the chunk is read whole.
-    pub(crate) fn saved_biome_cell(
-        &self,
-        (x, z): (i32, i32),
-        section_y: i32,
-        cell: usize,
-        data: &VersionData,
-        states: &States,
-    ) -> Option<u32> {
-        let plan = LoadPlan::from_switches();
-        if !(plan.shared_handle && plan.handle_cache) {
-            let Load::Loaded(chunk) = self.load_one((x, z), data, states) else { return None };
-            let section = usize::try_from(section_y - self.height.min_section()).ok()?;
-            return Some(chunk.sections.get(section)?.biomes.get(cell));
-        }
-        let file = self.region_files.get(&self.region_dir().join(region_name(x, z))).ok()??;
-        let root = file.read_then(local_index(x, z), x, z, plan.read, crate::nbtio::parse_root).ok()??.ok()?;
-        crate::chunk::saved_biome_cell(root, section_y, cell, states, self.height, &self.name, self.generator.as_deref())
     }
 
     /// Loads chunks: grouped by region, one task per region.
@@ -500,7 +478,7 @@ impl Dimension {
             if let Err(why) = chunk::upgrade(&mut root, &self.name, self.generator.as_deref()) {
                 return Load::Skipped(why);
             }
-            crate::nbtio::set(&mut root, "Status", rc_proto::nbt::Nbt::String("minecraft:full".into()));
+            crate::nbtio::set(&mut root, "status", rc_proto::nbt::Nbt::String("minecraft:full".into()));
             chunk::parse(root, data, states, self.height).map_or_else(Load::Skipped, |c| Load::Loaded(Box::new(c)))
         };
         self.read_raw("region", chunks)

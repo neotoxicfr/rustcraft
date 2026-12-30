@@ -5,12 +5,12 @@
 //! Everything is prepared once per world and dimension; the per-chunk calls are `&self` and
 //! shareable between threads (parallelism is the caller's business).
 
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::path::Path;
 use std::sync::Arc;
 
 use crate::{Error, PackOverlay};
-use crate::biome::{BiomeSource, ChunkBiomes, ClimateList, quantize};
+use crate::biome::{BiomeSource, ChunkBiomes, ClimateList, SectionBiomes, block_biomes, quantize};
 use crate::blend::{Blend, OldChunk};
 use crate::data::{DataPack, full_id};
 use crate::decor::{DecorStats, Decorator};
@@ -485,6 +485,17 @@ fn parse_param(j: &Json) -> Option<(i64, i64)> {
     }
 }
 
+/// The biome of every block of the chunk `at` ([`block_biomes`]), under the biomes `cache`, those of
+/// the source where it has none.
+fn chunk_block_biomes(t: &TerrainGenerator, at: (i32, i32), cache: &BiomeCache) -> Vec<SectionBiomes> {
+    let around: [Cow<'_, ChunkBiomes>; 9] = std::array::from_fn(|i| {
+        let p = (at.0 + i as i32 % 3 - 1, at.1 + i as i32 / 3 - 1);
+        cache.chunks.get(&p).map_or_else(|| Cow::Owned(t.chunk_biomes(p.0, p.1)), Cow::Borrowed)
+    });
+    let quarts = std::array::from_fn(|i| &around[i].data[..]);
+    block_biomes(t.zoom_seed, at, around[4].min_qy, around[4].height_q, quarts)
+}
+
 impl DimGen {
     /// Generator of one of the game's dimensions (`minecraft:overworld`…), at its usual height.
     pub fn new(w: &WorldData, spec: &GenSpec, dimension: &str, seed: i64) -> Result<Self, Error> {
@@ -815,7 +826,7 @@ impl DimGen {
         }
     }
 
-    /// Like `structures_nbt` for a converted chunk (`below_zero_retrogen`): the starts
+    /// Like `structures_nbt` for a converted chunk (`retrogen`): the starts
     /// whose box leaves the −64..−1 band are rejected.
     pub fn structures_nbt_retro(&self, cx: i32, cz: i32) -> rc_proto::nbt::Nbt {
         match (&self.structures, self.structure_terrain()) {
@@ -978,6 +989,7 @@ impl DimGen {
             Some(b) => c.biomes.copy_from_slice(&b.data),
             None => c.biomes.copy_from_slice(&t.chunk_biomes(cx, cz).data),
         }
+        c.block_biomes = chunk_block_biomes(t, (cx, cz), cache).into_iter().map(Some).collect();
         for &m in &p.post_processing {
             let sec = (m >> 16) as i32;
             let (x, y, z) = ((m & 15) as i32, ((m >> 4) & 15) as i32, ((m >> 8) & 15) as i32);
@@ -1098,7 +1110,7 @@ impl DimGen {
         }
     }
 
-    /// Regeneration below y = 0 of an old converted chunk (`below_zero_retrogen`): biomes of
+    /// Regeneration below y = 0 of an old converted chunk (`retrogen`): biomes of
     /// the −64..−1 band (cave biomes of the noise kept, otherwise the old biome of the column at
     /// y = 0), terrain of the band (noise, surface, aquifers, caves) under the kept old blocks,
     /// old bedrock (y 0 to 4) changed to deepslate, columns without bedrock emptied over
@@ -1146,6 +1158,12 @@ impl DimGen {
         }
         let band = 16 * ((hi - lo) >> 2) as usize;
         c.biomes[..band].copy_from_slice(&biomes.chunks.get(&(cx, cz))?.data[..band]);
+        let Kind::Noise(whole_height) = &self.kind else { return None };
+        c.block_biomes.resize((c.height >> 4) as usize, None);
+        let below = chunk_block_biomes(whole_height, (cx, cz), biomes).into_iter().take(((hi - lo) >> 4) as usize);
+        for (kept, new) in c.block_biomes.iter_mut().zip(below) {
+            *kept = Some(new);
+        }
         let deepslate = b.default_state(b.block_id("deepslate")?);
         let bedrock = b.block_id("bedrock")?;
         for y in 0..=4 {

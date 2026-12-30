@@ -50,7 +50,8 @@ Since 26.x the delta can be **multi-step** ("stepped"): see §1.3.
 #### 1.0.3 Position path (used by `entity_position_sync`)
 - `kind : varint` — 0 = linear, 1 = stepped (any other id → 0).
 - kind 0: `position : vec3d` (final position).
-- kind 1: `n : varint` then `n` × { `position : vec3d`, `tick_offset : varint` }; the final
+- kind 1: `n : varint`, `now : bool` (absent if `n` = 0: start at once, the steps still being followed are
+  dropped), then `n` × { `position : vec3d`, `tick_offset : varint` }; the final
   position is that of the last step.
 
 #### 1.0.4 Set of relative flags (`teleport_entity`)
@@ -133,6 +134,7 @@ otherwise the packet's value replaces it. (Same rule as `player_position`, alrea
 | path | position path (§1.0.3) |
 | yaw | f32 (degrees) |
 | pitch | f32 (degrees) |
+| head_yaw | f32 (degrees) |
 | on_ground | bool |
 
 Periodic absolute resynchronization (corrects the drift of the deltas).

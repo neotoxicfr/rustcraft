@@ -798,7 +798,7 @@ mod listener_tests {
     use super::{VibData, VibInfo};
     use crate::other_dimension_send_tests::{new_world, open_world};
 
-    const PACK_META: &str = r#"{"pack":{"description":"event tags","min_format":121,"max_format":121}}"#;
+    const PACK_META: &str = r#"{"pack":{"description":"event tags","min_format":129,"max_format":129}}"#;
 
     /// Game event tags are read like the game's tag loader: a member without a namespace is in
     /// `minecraft`, optional members and nested tags of another namespace count, and a tag with a

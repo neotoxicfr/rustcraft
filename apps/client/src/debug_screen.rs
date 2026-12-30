@@ -1342,7 +1342,7 @@ impl crate::App {
                 }
                 "biome" => {
                     if block[1] >= self.world.min_y && block[1] < self.world.min_y + self.world.height {
-                        let b = self.env.biome_full_at(&view, feet) as usize;
+                        let b = self.env.biome_at(&view, feet) as usize;
                         c.line(format!(
                             "Biome: {}",
                             self.biome_names.get(b).map_or_else(|| format!("[unregistered {b}]"), Clone::clone)

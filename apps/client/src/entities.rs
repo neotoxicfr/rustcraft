@@ -1036,6 +1036,17 @@ impl Entity {
         self.linear = None;
     }
 
+    /// The head told to face `yaw`.
+    fn turn_head(&mut self, yaw: f32) {
+        if self.class == Kind::Other {
+            self.head = yaw;
+        } else if self.kind != "ender_dragon" {
+            // The dragon keeps the target without ever smoothing it (its AI step replaces the
+            // living entity's, which does it): its head only follows the body catch-up.
+            self.head_target = Some((yaw, 3));
+        }
+    }
+
     /// New interpolation target (path and rotation).
     fn interpolate(&mut self, path: &PositionPath, yaw: f32, pitch: f32) {
         match self.interp {
@@ -1053,6 +1064,9 @@ impl Entity {
                 self.linear = Some((target.0, target.1, target.2, n));
             }
             Interp::Stepped(n) => {
+                if path.now {
+                    self.stepper = Stepper::default();
+                }
                 let st = &mut self.stepper;
                 let nf = n as f32;
                 if st.steps.is_empty() {
@@ -1930,7 +1944,7 @@ impl Entities {
                 }
                 let cur = e.interp_target();
                 let (yaw, pitch) = m.rot.unwrap_or((cur.1, cur.2));
-                let path = path.unwrap_or_else(|| PositionPath { linear: true, steps: vec![(cur.0, 0)] });
+                let path = path.unwrap_or_else(|| PositionPath::straight(cur.0));
                 crate::capseq::log_resync(m.id, e, path.end());
                 e.interpolate(&path, yaw, pitch);
                 e.on_ground = m.on_ground;
@@ -1942,6 +1956,7 @@ impl Entities {
                 if local {
                     return;
                 }
+                e.turn_head(s.head_yaw);
                 let end = s.path.end();
                 crate::capseq::log_resync(s.id, e, end);
                 let d: f64 = (0..3).map(|i| (end[i] - e.pos[i]).powi(2)).sum();
@@ -1967,18 +1982,18 @@ impl Entities {
                     e.set_direct(pos, yaw, pitch);
                     e.pos_o = e.pos;
                 } else {
-                    e.interpolate(&PositionPath { linear: true, steps: vec![(pos, 0)] }, yaw, pitch);
+                    e.interpolate(&PositionPath::straight(pos), yaw, pitch);
                 }
                 e.on_ground = t.on_ground;
             }
             EntityEvent::Head { id, yaw } => {
                 let Some(e) = self.map.get_mut(&id) else { return };
-                if e.class == Kind::Other {
-                    e.head = yaw;
-                } else if e.kind != "ender_dragon" {
-                    // The dragon keeps the target without ever smoothing it (its AI step replaces the
-                    // living entity's, which does it): its head only follows the body catch-up.
-                    e.head_target = Some((yaw, 3));
+                e.turn_head(yaw);
+            }
+            EntityEvent::Push { id, impulse } => {
+                if let Some(e) = self.map.get(&id) {
+                    let velocity = std::array::from_fn(|i| e.velocity[i] + impulse[i]);
+                    self.apply(EntityEvent::Motion { id, velocity });
                 }
             }
             EntityEvent::Motion { id, velocity } => {
@@ -2631,7 +2646,7 @@ mod size_tests {
     /// client did not push them at all.
     #[test]
     fn push_is_added_to_the_interpolation() {
-        let to = |x: f64| PositionPath { linear: true, steps: vec![([x, 64.0, 0.5], 0)] };
+        let to = |x: f64| PositionPath::straight([x, 64.0, 0.5]);
         let mut pig = spawn("pig", [0.5, 64.0, 0.5], 0);
         pig.interpolate(&to(2.5), 0.0, 0.0);
         pig.step_interpolation();

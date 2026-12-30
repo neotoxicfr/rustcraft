@@ -347,8 +347,6 @@ pub(crate) struct Table {
     pub fluid_kind: Vec<u8>,
     /// Per fluid: 1 if the name contains `water`, 2 if it contains `lava` (mob view).
     pub fluid_mob: Vec<u8>,
-    /// Per fluid: exactly `minecraft:water` (source).
-    pub fluid_water_source: Vec<bool>,
     /// Per block: tints the beacon beam (beacon, stained glass and panes).
     pub beam: Vec<bool>,
     /// Per block: oxidation stage (0..3) of an aging (unwaxed) copper block, including
@@ -780,13 +778,12 @@ impl Table {
             .fluids
             .iter()
             .map(|n| match n.as_str() {
-                "minecraft:water" | "minecraft:flowing_water" => 1,
-                "minecraft:lava" | "minecraft:flowing_lava" => 2,
+                "minecraft:water" => 1,
+                "minecraft:lava" => 2,
                 _ => 0,
             })
             .collect();
         let fluid_mob = fluid_mob(d);
-        let fluid_water_source = d.fluids.iter().map(|n| n == "minecraft:water").collect();
         // Blocks that the beacon beam passes through while tinting it: the beacon, stained glass and
         // stained glass panes.
         let beam = d
@@ -813,7 +810,6 @@ impl Table {
             face_masks: super::fluid::face_masks(d),
             fluid_kind,
             fluid_mob,
-            fluid_water_source,
             by_name,
         };
         table.liquid_states = table.legacy_liquid_states(d);

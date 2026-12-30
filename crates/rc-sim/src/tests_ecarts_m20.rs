@@ -78,7 +78,7 @@ fn click(p: &mut Probe, slot: i16, mode: i32) {
 /// Data pack `x` of these files, loaded.
 fn load_pack(p: &mut Probe, world: &std::path::Path, files: &[(&str, &str)]) {
     let root = world.join("datapacks").join("x");
-    let meta = ("pack.mcmeta", r#"{"pack":{"description":"x","min_format":121,"max_format":121}}"#);
+    let meta = ("pack.mcmeta", r#"{"pack":{"description":"x","min_format":129,"max_format":129}}"#);
     for (path, text) in files.iter().chain([&meta]) {
         let file = root.join(path);
         std::fs::create_dir_all(file.parent().expect("folder")).expect("pack folder");

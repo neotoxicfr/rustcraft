@@ -44,6 +44,7 @@ fn entity_event_subject(e: &EntityEvent) -> Option<i32> {
         EntityEvent::Passengers { vehicle: id, .. }
         | EntityEvent::Head { id, .. }
         | EntityEvent::Motion { id, .. }
+        | EntityEvent::Push { id, .. }
         | EntityEvent::Data { id, .. }
         | EntityEvent::Equipment { id, .. }
         | EntityEvent::Event { id, .. }

@@ -341,7 +341,7 @@ fn add_dimension_with_moving_border(dir: &std::path::Path, name: &str, ticks: i6
     ]);
     let border_dir = crate::world::dimension_dir(dir, name).join("data").join("minecraft");
     std::fs::create_dir_all(&border_dir).expect("border folder");
-    let root = Nbt::Compound(vec![("data".into(), border)]);
+    let root = Nbt::Compound(vec![("DataVersion".into(), Nbt::Int(rc_data::game::DATA_VERSION)), ("data".into(), border)]);
     std::fs::write(border_dir.join("world_border.dat"), gzip(&encode_root(&root))).expect("border written");
 }
 

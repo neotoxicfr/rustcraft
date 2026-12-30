@@ -2,23 +2,17 @@
 //! around the decorated chunk, height maps kept up to date, biomes (raw and zoomed).
 //! Independent of terrain filling: one input chunk is enough.
 
-use crate::biome::zoom;
+use crate::biome::{SectionBiomes, zoom};
 use crate::decor_blocks::{BlockId, Blocks, Dir, State, hm};
 
 /// Fluid types of a tick scheduled by generation (index = kind noted in
 /// [`DecoChunk::fluid_ticks`]).
-pub const FLUID_TICK_NAMES: [&str; 4] =
-    ["minecraft:water", "minecraft:flowing_water", "minecraft:lava", "minecraft:flowing_lava"];
+pub const FLUID_TICK_NAMES: [&str; 2] = ["minecraft:water", "minecraft:lava"];
 
-/// Kind of fluid tick carried by a state (water or lava, source or flowing); `None` without fluid.
+/// Kind of fluid tick carried by a state (water or lava, source or not); `None` without fluid.
 #[inline]
 pub fn fluid_tick_kind(b: &Blocks, s: State) -> Option<u8> {
-    let flowing = u8::from(!b.is_source(s));
-    match b.fluid(s) {
-        1 => Some(flowing),
-        2 => Some(2 + flowing),
-        _ => None,
-    }
+    b.fluid(s).checked_sub(1)
 }
 
 /// Height maps, in the official order.
@@ -145,6 +139,9 @@ pub struct DecoChunk {
     pub heights: [[i16; 256]; 6],
     /// Raw biomes per 4×4×4 cell: index `((qy − min_y/4)·4 + qz)·4 + qx`, value = biome index.
     pub biomes: Vec<u16>,
+    /// Biome of every block, per section from the bottom ([`crate::biome::block_biomes`]). None for
+    /// a section still to be given its own; empty where the whole chunk has the biomes of its cells.
+    pub block_biomes: Vec<Option<SectionBiomes>>,
     /// Positions marked for post-processing (arrival order).
     pub post_process: Vec<[i32; 3]>,
     /// Block entity data placed by decoration (the last one of a position wins;
@@ -162,7 +159,7 @@ pub struct DecoChunk {
     pub entities: Vec<rc_proto::nbt::Nbt>,
     /// Disk compound `structures` (starts and references), read back or computed.
     pub structures: Option<rc_proto::nbt::Nbt>,
-    /// Chunk of an old converted world to regenerate below y = 0 (`below_zero_retrogen`): the
+    /// Chunk of an old converted world to regenerate below y = 0 (`retrogen`): the
     /// decoration centred on it only writes into the −64..−1 band.
     pub retro: Option<Retro>,
     /// Keys of the disk compound to keep as they are (`blending_data`, `UpgradeData` and
@@ -233,6 +230,7 @@ impl DecoChunk {
             blocks,
             heights: [[min_y as i16; 256]; 6],
             biomes: vec![0; (16 * height / 4) as usize],
+            block_biomes: Vec::new(),
             post_process: Vec::new(),
             be_data: Vec::new(),
             fluid_ticks: Vec::new(),
@@ -244,10 +242,32 @@ impl DecoChunk {
         }
     }
 
+    /// Every biome found in the chunk, marked in `present`.
+    pub fn mark_biomes(&self, present: &mut [bool]) {
+        let mut mark = |biomes: &[u16]| {
+            for &b in biomes {
+                if let Some(p) = present.get_mut(usize::from(b)) {
+                    *p = true;
+                }
+            }
+        };
+        for (i, cells) in self.biomes.chunks(64).enumerate() {
+            match self.block_biomes.get(i) {
+                Some(Some(SectionBiomes::One(b))) => mark(&[*b]),
+                Some(Some(SectionBiomes::Each(all))) => {
+                    // The biome the section was first filled with counts, chosen by a block or not.
+                    mark(&cells[..1]);
+                    mark(all);
+                }
+                Some(None) | None => mark(cells),
+            }
+        }
+    }
+
     /// The regeneration below y = 0 is over: what follows treats the chunk like any other.
     pub fn end_retro(&mut self) {
         self.retro = None;
-        self.keep.retain(|(k, _)| k != "below_zero_retrogen");
+        self.keep.retain(|(k, _)| k != "retrogen");
     }
 
     #[inline]
@@ -740,8 +760,14 @@ impl<'a> Region<'a> {
         c.biomes[(((qy - qmin) * 4 + (qz & 3)) * 4 + (qx & 3)) as usize]
     }
 
-    /// Biome of a block (blurry zoom, like the game's biome read).
+    /// Biome of a block: the one the chunk keeps for it, chosen among the cells around otherwise.
     pub fn biome(&self, x: i32, y: i32, z: i32) -> u16 {
+        if let Some(c) = self.chunk_index(x, z).map(|i| &self.chunks[i]) {
+            let ly = (y - c.min_y).clamp(0, c.height - 1);
+            if let Some(Some(section)) = c.block_biomes.get((ly >> 4) as usize) {
+                return section.get(((((ly & 15) << 4) | (z & 15)) << 4 | (x & 15)) as usize);
+            }
+        }
         let (qx, qy, qz) = zoom(self.zoom_seed, x, y, z);
         self.noise_biome(qx, qy, qz)
     }

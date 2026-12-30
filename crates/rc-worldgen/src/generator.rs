@@ -107,7 +107,6 @@ pub struct NoiseSettings {
     pub height: i32,
     pub sea_level: i32,
     pub legacy_random: bool,
-    pub default_block: String,
     pub default_fluid: String,
     /// Router in order: temperature, vegetation, continents, erosion, depth, ridges,
     /// chunk_surface_level, final_density.
@@ -142,7 +141,6 @@ impl NoiseSettings {
             height: noise.get("height").and_then(Json::as_i32).ok_or_else(|| bad("height"))?,
             sea_level: j.get("sea_level").and_then(Json::as_i32).ok_or_else(|| bad("sea_level"))?,
             legacy_random: j.get("legacy_random_source").and_then(Json::as_bool).unwrap_or(false),
-            default_block: block("default_block"),
             default_fluid: block("default_fluid"),
             router: [
                 field(ROUTER_FIELDS[0])?,
@@ -565,13 +563,7 @@ impl Generator {
             Df::Prepared(id) => return Ok(self.prepared[*id as usize].sampler),
             Df::BlendDensity(i) if self.blends => S::BlendDensity(self.compile(i)?),
             Df::BlendDensity(i) => return self.compile(i),
-            Df::Interpolated { input, cxz, cy } => S::Interpolated {
-                input: self.compile(input)?,
-                cxz: *cxz,
-                cy: *cy,
-                ixz: 1.0 / *cxz as f32,
-                iy: 1.0 / *cy as f32,
-            },
+            Df::Interpolated { input, cell } => S::Interpolated { input: self.compile(input)?, cell: *cell },
             Df::Slice(axis, c, input) => {
                 let pair = match (&**input, axis) {
                     (Df::Slice(Axis::Z, cz, inner), Axis::X) => Some((*c, *cz, inner)),
@@ -761,7 +753,6 @@ mod tests {
             height: 384,
             sea_level: 63,
             legacy_random: false,
-            default_block: "minecraft:stone".into(),
             default_fluid: "minecraft:water".into(),
             router,
             aquifers: None,

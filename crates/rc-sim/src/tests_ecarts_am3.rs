@@ -297,8 +297,8 @@ fn portals_of_unfinished_chunks_are_found() {
     let mut s = reopened(s, &dir, |dir| {
         rewrite(dir, (65, 61), |root| {
             let step = Nbt::Compound(vec![("target_status".into(), Nbt::String("minecraft:spawn".into()))]);
-            nbtio::set(root, "Status", Nbt::String("minecraft:empty".into()));
-            nbtio::set(root, "below_zero_retrogen", step);
+            nbtio::set(root, "status", Nbt::String("minecraft:empty".into()));
+            nbtio::set(root, "retrogen", step);
         });
     });
     assert_eq!(s.find_closest_portal(exit, false), Some(at));

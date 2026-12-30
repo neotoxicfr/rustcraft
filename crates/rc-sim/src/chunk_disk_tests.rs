@@ -13,14 +13,14 @@ use crate::server::Server;
 use crate::states::States;
 use crate::world::{Dimension, Load};
 
-/// Biome of the 4×4×4 cell holding block `p` in the chunk `c`.
+/// Biome of block `p` in the chunk `c`.
 fn biome_at(c: &crate::chunk::Chunk, p: [i32; 3], min_y: i32) -> u32 {
     let ly = p[1] - min_y;
-    let cell = (((ly & 15) >> 2) << 4) | (((p[2] & 15) >> 2) << 2) | ((p[0] & 15) >> 2);
-    c.sections[(ly >> 4) as usize].biomes.get(cell as usize)
+    let block = rc_world::block_index((p[0] & 15) as usize, (ly & 15) as usize, (p[2] & 15) as usize);
+    c.sections[(ly >> 4) as usize].biomes.get(block)
 }
 
-/// Runs `/fillbiome` over the 4×4×4 cell at `p` (as the server).
+/// Runs `/fillbiome` over the 4×4×4 blocks from `p` (as the server).
 fn fill_cell(s: &mut Server, p: [i32; 3], biome: &str) {
     let text = format!("fillbiome {} {} {} {} {} {} {biome}", p[0], p[1], p[2], p[0] + 3, p[1] + 3, p[2] + 3);
     let src = s.server_source();
@@ -160,7 +160,7 @@ fn random_edit(c: &mut Chunk, r: &mut Draws, data: &VersionData, states: &States
             let si = r.below(h.sections as u64) as usize;
             let biome = r.below(states.biome_names.len() as u64) as u32;
             let direct = (usize::BITS - states.biome_names.len().saturating_sub(1).leading_zeros()) as u8;
-            c.sections[si].biomes.set(r.below(64) as usize, biome, 1, 3, direct);
+            c.sections[si].biomes.set(r.below(4096) as usize, biome, 1, 8, direct);
             c.biomes_changed[si] = true;
             c.dirty = true;
         }

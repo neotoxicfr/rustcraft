@@ -355,7 +355,6 @@ pub struct Known {
     pub gravel: BlockId,
     pub clay: BlockId,
     pub pointed_dripstone: BlockId,
-    pub dripstone_block: BlockId,
     pub sculk: BlockId,
     pub sculk_catalyst: BlockId,
     pub sculk_sensor: BlockId,
@@ -576,8 +575,8 @@ impl Blocks {
             .fluids
             .iter()
             .map(|f| match f.as_str() {
-                "minecraft:water" | "minecraft:flowing_water" => 1,
-                "minecraft:lava" | "minecraft:flowing_lava" => 2,
+                "minecraft:water" => 1,
+                "minecraft:lava" => 2,
                 _ => 0,
             })
             .collect();
@@ -773,7 +772,6 @@ impl Blocks {
             gravel: bid("gravel"),
             clay: bid("clay"),
             pointed_dripstone: bid("pointed_dripstone"),
-            dripstone_block: bid("dripstone_block"),
             sculk: bid("sculk"),
             sculk_catalyst: bid("sculk_catalyst"),
             sculk_sensor: bid("sculk_sensor"),
@@ -1239,10 +1237,8 @@ fn fluid_tags(data: &DecorData) -> HashMap<String, u8> {
         let mut m = 0;
         for (e, _) in raw.get(n).map(Vec::as_slice).unwrap_or(&[]) {
             m |= match e.as_str() {
-                "minecraft:water" => 1,
-                "minecraft:flowing_water" => 2,
-                "minecraft:lava" => 4,
-                "minecraft:flowing_lava" => 8,
+                "minecraft:water" => 1 | 2,
+                "minecraft:lava" => 4 | 8,
                 // `fluid_bits` reports blocks without fluid as 16.
                 "minecraft:empty" => 16,
                 t => t.strip_prefix('#').map_or(0, |t| resolve(t, raw, depth + 1)),
@@ -1381,7 +1377,7 @@ mod tests {
         d.insert("tags_fluid/minecraft:both", r##"{"values":["minecraft:water","#minecraft:only_empty"]}"##.to_owned());
         let t = fluid_tags(&d);
         assert_eq!(t["minecraft:only_empty"], 16);
-        assert_eq!(t["minecraft:both"], 17);
+        assert_eq!(t["minecraft:both"], 16 | 1 | 2);
     }
 
     /// A required cycle fails, an optional reference that cycles is dropped, and neither depends

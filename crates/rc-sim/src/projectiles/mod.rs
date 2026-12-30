@@ -1029,9 +1029,10 @@ impl Server {
             let sync = |s: &Server, p: &Proj| {
                 let ps = PositionSync {
                     id: p.id,
-                    path: PositionPath { linear: true, steps: vec![(p.pos, 0)] },
+                    path: PositionPath::straight(p.pos),
                     yaw: p.yaw,
                     pitch: p.pitch,
+                    head_yaw: 0.0,
                     on_ground: p.on_ground,
                 };
                 let _ = s.send(Event::Entity(EntityEvent::Sync(ps)));

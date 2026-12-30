@@ -498,7 +498,8 @@ fn extreme_trader_spawner_counters_wrap() {
     {
         let counters =
             Nbt::Compound(vec![("spawn_delay".into(), Nbt::Int(delay)), ("spawn_chance".into(), Nbt::Int(chance))]);
-        let root = Nbt::Compound(vec![("data".into(), counters)]);
+        let root =
+            Nbt::Compound(vec![("DataVersion".into(), Nbt::Int(rc_data::game::DATA_VERSION)), ("data".into(), counters)]);
         std::fs::write(&path, crate::nbtio::gzip(&crate::nbtio::encode_root(&root))).unwrap();
         let npc = &mut p.s.mobs.npc;
         (npc.loaded, npc.tick_delay) = (false, 1);

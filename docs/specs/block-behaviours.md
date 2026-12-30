@@ -291,9 +291,9 @@ light alone. Propagation and values: `lighting.md`.
 
 ### 2.1 Fluids (server-side flow)
 
-Data: a fluid is `empty`, `water`/`lava` **source** (amount 8) or **flowing** (`level`
-1..8 = amount, `falling`). Water/lava block: property `level` 0..15 = 0 for a source,
-`8 − amount` for a flowing one, +8 if `falling` (see `fluids.md` § 0 for the inverse reading).
+Data: a fluid is `empty`, or `water`/`lava` with `source` (true: amount 8) and `level` 1..8 = amount; not a
+source and level 8 = **falling**. Water/lava block: property `level` 0..15 = 0 for a source,
+`8 − amount` for a flowing one, 8 if falling (see `fluids.md` § 0 for the inverse reading).
 Waterlogged blocks: fluid = source water if `waterlogged`.
 
 Constants per fluid:

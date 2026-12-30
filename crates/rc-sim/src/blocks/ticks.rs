@@ -683,9 +683,8 @@ pub(crate) fn section_has_random_ticks(
     (0..4096).any(|i| random_ticks(sec.blocks.get(i)))
 }
 
-/// Names of the fluid types (indices of `Fluid::type_id`).
-pub(crate) const FLUID_NAMES: [&str; 5] =
-    ["minecraft:empty", "minecraft:water", "minecraft:flowing_water", "minecraft:lava", "minecraft:flowing_lava"];
+/// Names of the fluids (indices of `Fluid::kind`).
+pub(crate) const FLUID_NAMES: [&str; 3] = ["minecraft:empty", "minecraft:water", "minecraft:lava"];
 
 /// Index in `names` (written with their namespace) of the fluid `name`, with or without its own.
 pub(crate) fn fluid_index(names: &[&str], name: &str) -> Option<u32> {
@@ -854,7 +853,7 @@ impl Server {
         self.bs.fluid_ticks.collect(now, 65536, ticking, by_candidates);
         while let Some(t) = self.bs.fluid_ticks.pop_next() {
             let s = self.get(t.pos);
-            if u32::from(self.fluid_of(s).type_id()) == t.kind {
+            if u32::from(self.fluid_of(s).kind) == t.kind {
                 self.fluid_tick(s, t.pos);
             }
         }

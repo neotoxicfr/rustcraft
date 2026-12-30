@@ -281,8 +281,8 @@ fn an_old_chunk_completed_by_the_generation_keeps_its_entities_and_marks() {
     }
     let data = saved_and_closed(p);
     rewrite(&dir, HOME, |root| {
-        set(root, "Status", text("minecraft:empty"));
-        set(root, "below_zero_retrogen", compound(vec![("target_status", text("minecraft:spawn"))]));
+        set(root, "status", text("minecraft:empty"));
+        set(root, "retrogen", compound(vec![("target_status", text("minecraft:spawn"))]));
         set(root, "entities", Nbt::List(one_of_each(HOME)));
         set(root, FIELD, upgrade_data(fence));
     });
@@ -388,7 +388,7 @@ fn an_unfinished_chunk_writes_its_marks_like_the_game() {
     let status = crate::generation_nbt::TERRAIN;
     let mut root = compound(vec![
         ("DataVersion", Nbt::Int(crate::chunk::DATA_VERSION)),
-        ("Status", text(status)),
+        ("status", text(status)),
         ("xPos", Nbt::Int(AT.0)),
         ("zPos", Nbt::Int(AT.1)),
         (

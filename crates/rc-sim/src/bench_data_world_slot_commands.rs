@@ -136,7 +136,7 @@ fn storage_case(variant: &str, paths: CommandPaths) {
     std::fs::create_dir_all(pack.join("data/bs/function")).expect("pack folder");
     std::fs::write(
         pack.join("pack.mcmeta"),
-        r#"{"pack":{"description":"bs","pack_format":121,"min_format":121,"max_format":121}}"#,
+        r#"{"pack":{"description":"bs","pack_format":129,"min_format":129,"max_format":129}}"#,
     )
     .expect("pack");
     std::fs::write(pack.join("data/bs/function/f.mcfunction"), "$scoreboard players set #v bs $(v)\n").expect("pack");

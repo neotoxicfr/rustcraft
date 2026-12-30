@@ -70,10 +70,8 @@ fn the_events_that_clear_the_screen() {
         spawn: rc_packets::config::SpawnInfo {
             dimension_type: 0,
             dimension: overworld(),
-            hashed_seed: 0,
             game_mode: 0,
             previous_game_mode: None,
-            debug: false,
             flat: false,
             last_death: None,
             portal_cooldown: 0,

@@ -591,7 +591,7 @@ pub fn zombifies_here(s: &Server, p: [f64; 3]) -> bool {
 pub fn env_bool(s: &Server, bp: [i32; 3], key: &str, default: bool) -> bool {
     // Read on the stored biome cell, without the block zoom.
     let dimension = s.dim_rule(&s.dim.name, key, default);
-    let Some(biome) = s.life.pack.get("worldgen/biome", s.stored_biome_str(bp)) else { return dimension };
+    let Some(biome) = s.life.pack.get("worldgen/biome", s.biome_str(bp)) else { return dimension };
     let own = crate::dims::attribute(&biome, key);
     own.map_or(dimension, |v| super::illagers::patrol::bool_attribute_layer(v, dimension))
 }

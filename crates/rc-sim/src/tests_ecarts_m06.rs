@@ -332,7 +332,12 @@ fn the_surplus_of_a_gift_is_reserved() {
         "criteria": { "c": { "trigger": "minecraft:impossible" } },
         "rewards": { "loot": ["minecraft:blocks/dirt"] },
     });
-    p.s.prog.reload(std::sync::Arc::new(crate::progress::Tree::build(BTreeMap::from([("test:r".to_owned(), reward)]))));
+    let pack = dir.join("datapacks").join("reward");
+    std::fs::create_dir_all(pack.join("data/test/advancement")).expect("pack folder");
+    let meta = r#"{"pack":{"description":"reward","min_format":129,"max_format":129}}"#;
+    std::fs::write(pack.join("pack.mcmeta"), meta).expect("pack");
+    std::fs::write(pack.join("data/test/advancement/r.json"), reward.to_string()).expect("advancement");
+    run(&mut p, "reload");
     run(&mut p, "advancement grant S3 only test:r");
     let dropped: Vec<_> = p.s.life.drops.iter().map(|d| (d.kept.reserved_for, d.pickup_delay)).collect();
     assert_eq!(dropped, [(Some(me), 0)], "reward");
@@ -635,7 +640,7 @@ fn rewarding_world(tag: &str, trigger: &str, commands: &str) -> (Probe, std::pat
         "rewards": { "function": "t:reward" },
     });
     for (path, text) in [
-        ("pack.mcmeta", r#"{"pack":{"description":"t","min_format":121,"max_format":121}}"#.to_owned()),
+        ("pack.mcmeta", r#"{"pack":{"description":"t","min_format":129,"max_format":129}}"#.to_owned()),
         ("data/t/advancement/a.json", advancement.to_string()),
         ("data/t/function/reward.mcfunction", commands.to_owned()),
     ] {

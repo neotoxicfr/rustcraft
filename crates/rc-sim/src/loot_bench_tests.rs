@@ -17,7 +17,10 @@ use crate::player::Stack;
 /// suspicious stew being kept in the game's form, a duration of 160 (the default) left out (with the
 /// values kept as drawn the former fingerprint, 0xaf88…fb25, comes back); then by the counts drawn
 /// below zero, which are nothing before Looting adds to them (left below, 0x81fd…e37f comes back).
-const EVERY_TABLE_FINGERPRINT: u64 = 0x12b8_2965_80b6_08f2;
+/// Recorded again with the tables of 26.4.1 (0x12b8_2965_80b6_08f2 with those of 26.3): 26 tables
+/// are new and two are changed by the game (the ancient city, the igloo); the 1,445 others draw what
+/// the 26.3 code drew, one by one (measured).
+const EVERY_TABLE_FINGERPRINT: u64 = 0x7d0c_9197_e289_6dcf;
 
 /// The fingerprint of the bench, checked at every run of the tests (the bench's timing stays
 /// ignored). The frozen value is only checked on Windows, where it was recorded (the maths of

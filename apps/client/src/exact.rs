@@ -28,8 +28,8 @@ impl App {
                 return;
             }
             // Transfer: nothing of the old session is applied any more (§ 10).
-            Event::Transfer { host, port } => {
-                self.transfer(host, port);
+            Event::Transfer { host, port, properties } => {
+                self.transfer(host, port, properties);
                 return;
             }
             ev => ev,
@@ -141,13 +141,13 @@ impl App {
 
     /// `transfer` (§ 10): connection closed without disconnect screen, new connection to
     /// `host:port` with intent 3 and its cookies.
-    fn transfer(&mut self, host: String, port: u16) {
+    fn transfer(&mut self, host: String, port: u16, properties: Vec<(String, String)>) {
         let cookies = self.session.link.cookies.clone();
         eprintln!("transfer to {host}:{port}");
         self.disconnect_quietly();
         self.front.ensure_parent(&self.options);
         let address = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
-        let transfer = crate::flow::Transfer { address, cookies };
+        let transfer = crate::flow::Transfer { address, properties, cookies };
         let entry = crate::flow::transfer_entry(self.misc.server.as_ref(), &transfer);
         self.connect_to(entry, Some(transfer));
         self.front.set_status("connect.transferring");

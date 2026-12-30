@@ -268,7 +268,7 @@ impl Server {
             let name = crate::commands::args::id(name);
             let fluid = match FLUID_NAMES.iter().position(|n| *n == name) {
                 Some(named @ 1..) => named as u32,
-                _ => u32::from(self.fluid_at(p).type_id()),
+                _ => u32::from(self.fluid_at(p).kind),
             };
             if fluid == 0 || !self.is_loaded(p) {
                 continue;

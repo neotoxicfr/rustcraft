@@ -885,7 +885,7 @@ impl Server {
         if let Some(eq) = &eq
             && eq["slot"].as_str() == Some(name)
         {
-            let snd = eq["equip_sound"].as_str().unwrap_or("minecraft:item.armor.equip_generic").to_owned();
+            let snd = eq["equip_sound"].as_str().unwrap_or_default().to_owned();
             self.play_sound(&snd, 7, self.pos, 1.0, 1.0);
         }
         if (5..9).contains(&slot) {
@@ -1018,7 +1018,7 @@ impl Server {
             self.trig_sheared_equipment(&worn, crate::progress::pred::Who::Mob(m));
             let sound = match &eq["shearing_sound"] {
                 Value::String(t) => t.clone(),
-                o => o["sound_id"].as_str().unwrap_or("minecraft:item.shears.snip").to_owned(),
+                o => o["sound_id"].as_str().unwrap_or_default().to_owned(),
             };
             self.mob_sound(m, &sound, 1.0, 1.0);
             return true;

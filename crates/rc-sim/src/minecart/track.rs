@@ -311,9 +311,10 @@ impl Server {
                 Pk::Sync => {
                     let s = PositionSync {
                         id: c.id,
-                        path: PositionPath { linear: true, steps: vec![(c.pos, 0)] },
+                        path: PositionPath::straight(c.pos),
                         yaw: c.yaw,
                         pitch: c.pitch,
+                        head_yaw: 0.0,
                         on_ground: c.on_ground,
                     };
                     let _ = self.send(Event::Entity(EntityEvent::Sync(s)));

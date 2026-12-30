@@ -1095,7 +1095,8 @@ fn screen_effects_are_offered() {
     let offered = |typed: &str| -> Vec<String> {
         let typed: Vec<char> = typed.chars().collect();
         let mut b = rc_commands::suggest::Builder::new(&typed, 0);
-        assert!(!rc_commands::args::custom_suggestions("minecraft:post_effects", &mut b, &ui.data), "asked of the server");
+        let effects = rc_packets::commands::CustomSuggestions::PostEffects;
+        assert!(!rc_commands::args::custom_suggestions(&effects, &mut b, &ui.data), "asked of the server");
         b.build().list.into_iter().map(|s| s.text).collect()
     };
     assert_eq!(offered("cr"), ["minecraft:creeper"]);

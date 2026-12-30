@@ -224,7 +224,7 @@ fn clone_refuses_a_source_it_cannot_read() {
     w.finish();
 }
 
-/// A debug world is recognised when it is opened, and announced as one to the host.
+/// A debug world is recognised when it is opened.
 #[test]
 fn a_debug_world_is_known_from_its_opening() {
     for (preset, tag, expected) in [(Preset::Debug, "debug-open", true), (Preset::Flat, "flat-open", false)] {
@@ -232,12 +232,7 @@ fn a_debug_world_is_known_from_its_opening() {
         let mut p = Probe::open(&dir, data);
         assert_eq!(p.s.debug_world, expected, "{tag}");
         p.s.join();
-        let events = p.take_events();
-        let announced = events.iter().find_map(|e| match e {
-            Event::Joined { login, .. } => Some(login.spawn.debug),
-            _ => None,
-        });
-        assert_eq!(announced, Some(expected), "{tag}");
+        p.take_events();
         // Unknown to the registry: refused as the command is read, whatever the generator holds.
         let mut w = W { p, dir };
         w.refused("place feature minecraft:nope", "argument.resource_or_id.no_such_element");
@@ -301,7 +296,7 @@ fn a_block_mined_in_the_debug_world_gives_nothing() {
 
 /// The debug world has neither scheduled nor random ticks: without them its leaves would drop
 /// their loot without end. The tick its sand waits for is still due once the world is an ordinary
-/// one. The players are told what the world is.
+/// one.
 #[test]
 fn the_debug_world_ticks_no_block() {
     let mut w = world("debug-ticks");
@@ -310,7 +305,6 @@ fn the_debug_world_ticks_no_block() {
     w.cmd(&format!("setblock 1 {} 1 minecraft:oak_leaves[distance=7,persistent=false]", Y + 3));
     w.cmd(&format!("setblock 3 {} 1 minecraft:sand", Y + 3));
     w.p.s.debug_world = true;
-    assert!(w.p.s.lan_spawn_info().debug);
     for _ in 0..40 {
         w.p.s.time += 1;
         w.p.s.tick_level_blocks(true);
@@ -358,7 +352,7 @@ fn an_inline_feature_is_checked_when_the_command_is_read() {
     let (dir, data) = created("feature-inline", Preset::Flat);
     let pack = dir.join("datapacks").join("m21");
     std::fs::create_dir_all(pack.join("data/m21/function")).expect("pack folder");
-    let meta = r#"{"pack":{"description":"m21","pack_format":121,"min_format":121,"max_format":121}}"#;
+    let meta = r#"{"pack":{"description":"m21","pack_format":129,"min_format":129,"max_format":129}}"#;
     std::fs::write(pack.join("pack.mcmeta"), meta).expect("pack file");
     for (name, rest) in [("whole", ",exact:0b"), ("partial", "")] {
         let line = format!("place feature {{type:\"minecraft:end_gateway\"{rest}}} 5 {Y} 5\n");
@@ -393,7 +387,7 @@ fn place_checks_in_the_order_of_the_game() {
     w.refused(&format!("place template x:nope 100000 {Y} 0"), "argument.pos.unloaded");
     w.refused(&format!("place template x:nope 0 {Y} 0"), "commands.place.template.invalid");
     w.refused("place structure minecraft:igloo 0 5000 0", "argument.pos.outofworld");
-    w.refused(&format!("place jigsaw x:nope minecraft:empty 1 100000 {Y} 0"), "commands.place.jigsaw.invalid");
+    w.refused(&format!("place jigsaw x:nope minecraft:empty 1 100000 {Y} 0"), "argument.resource.not_found");
     let pool = "minecraft:pillager_outpost/base_plates";
     w.refused(&format!("place jigsaw {pool} minecraft:empty 1 100000 {Y} 0"), "argument.pos.unloaded");
     w.finish();

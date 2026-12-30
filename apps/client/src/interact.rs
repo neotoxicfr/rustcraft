@@ -37,8 +37,8 @@ mod action {
     pub const DROP_ALL: i32 = 4;
     pub const DROP_ONE: i32 = 5;
     pub const RELEASE: i32 = 6;
-    pub const SWAP: i32 = 7;
-    pub const STAB: i32 = 8;
+    pub const SWAP: i32 = 8;
+    pub const STAB: i32 = 9;
     pub const CHANGE_FACE: i32 = 1;
 }
 

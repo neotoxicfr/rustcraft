@@ -8,39 +8,6 @@ use rc_world::ChunkGrid;
 
 use crate::render::FrameEnv;
 
-/// Hashed seed of the current world, for the biome blur zoom: sent at each change of world. The
-/// dimensions of one save share it, the worlds behind a proxy or of a multi-world server do not.
-#[cfg(not(test))]
-static BIOME_ZOOM_SEED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-
-// The tests of one program run side by side, each its own client on its own thread: a seed set by
-// one must not reach the frames another compares.
-#[cfg(test)]
-thread_local! {
-    static BIOME_ZOOM_SEED: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
-}
-
-pub fn set_biome_zoom_seed(seed: i64) {
-    #[cfg(not(test))]
-    BIOME_ZOOM_SEED.store(seed, std::sync::atomic::Ordering::Relaxed);
-    #[cfg(test)]
-    BIOME_ZOOM_SEED.set(seed);
-}
-
-pub fn biome_zoom_seed() -> i64 {
-    #[cfg(not(test))]
-    return BIOME_ZOOM_SEED.load(std::sync::atomic::Ordering::Relaxed);
-    #[cfg(test)]
-    BIOME_ZOOM_SEED.get()
-}
-
-/// `RUSTCRAFT_OPT_BIOMEZOOMMEMO` (read once; `=0`: old path): the blur zoom of a block read
-/// on the main thread (moving blocks, rain columns, particles) comes from the per-thread memo
-/// of the mesher instead of being recomputed on every read, every frame.
-fn biome_zoom_memo_on() -> bool {
-    rc_data::env_str!("RUSTCRAFT_OPT_BIOMEZOOMMEMO") != Some("0")
-}
-
 /// `RUSTCRAFT_OPT_LIGHTPAIRONCE` (read once; `=0`: old path): a read of both light layers
 /// looks the column up once instead of once per layer.
 fn light_pair_once_on() -> bool {
@@ -99,33 +66,15 @@ impl WorldView<'_> {
             .unwrap_or(0)
     }
 
-    /// Biome at the quart (qx, qy, qz); column absent: `missing`.
-    pub(crate) fn biome(&self, qx: i32, qy: i32, qz: i32, missing: u32) -> u32 {
-        let Some(c) = self.grid.get(qx >> 2, qz >> 2) else { return missing };
-        let (lo, hi) = (self.min_y >> 2, ((self.min_y + self.height) >> 2) - 1);
-        let ly = qy.clamp(lo, hi) - lo;
-        let Some(s) = c.sections.get((ly >> 2) as usize) else { return missing };
-        s.biomes.get((((ly & 3) as usize) << 4) | (((qz & 3) as usize) << 2) | ((qx & 3) as usize))
+    /// Biome of the block (x, y, z), y bounded to the world; column absent: `missing`.
+    pub(crate) fn biome(&self, x: i32, y: i32, z: i32, missing: u32) -> u32 {
+        let Some(c) = self.grid.get(x >> 4, z >> 4) else { return missing };
+        let ly = (y - self.min_y).clamp(0, self.height - 1) as usize;
+        let Some(s) = c.sections.get(ly >> 4) else { return missing };
+        s.biomes.get(rc_world::block_index((x & 15) as usize, ly & 15, (z & 15) as usize))
     }
 
-    /// Biome at the block (x, y, z) after the game's blur zoom (tints, precipitation, rain
-    /// fog, F3 screen); column absent: `missing`.
-    pub(crate) fn biome_full(&self, x: i32, y: i32, z: i32, missing: u32) -> u32 {
-        self.zoomed_biome(biome_zoom_memo_on(), biome_zoom_seed(), [x, y, z], missing)
-    }
-
-    /// `biome_full` for the zoom seed `seed`; `memo`: zoom read from the per-thread memo of the
-    /// mesher, exact because the zoom only depends on the seed and the block.
-    fn zoomed_biome(&self, memo: bool, seed: i64, [x, y, z]: [i32; 3], missing: u32) -> u32 {
-        let (qx, qy, qz) = if memo {
-            rc_mesh::blocks::biome_zoom_cached(seed, x, y, z)
-        } else {
-            rc_mesh::blocks::biome_zoom(seed, x, y, z)
-        };
-        self.biome(qx, qy, qz, missing)
-    }
-
-    /// Biome colors of the block (x, y, z) after the blur zoom, without blending (grass, foliage,
+    /// Biome colors of the block (x, y, z), without blending (grass, foliage,
     /// dry foliage, water; RGB), swamp grass by (x, z): tint of a moving or falling
     /// block, which reads only one biome. Biome outside the palette: white.
     pub(crate) fn biome_tints(
@@ -136,7 +85,7 @@ impl WorldView<'_> {
         z: i32,
         missing: u32,
     ) -> [u32; 4] {
-        let id = self.biome_full(x, y, z, missing);
+        let id = self.biome(x, y, z, missing);
         let mut c = palette.get(id as usize).copied().unwrap_or([0xff_ffff; 4]);
         if c[0] == rc_mesh::blocks::SWAMP_GRASS {
             c[0] = rc_mesh::blocks::swamp_grass(x, z);
@@ -283,14 +232,9 @@ pub struct EnvState {
 /// Caches of `frame` (`RUSTCRAFT_OPT_ENVIRONCACHE`, `=0`: everything re-read on every frame).
 struct ViewCache {
     on: bool,
-    /// Blur zoom of the eye's block: (block, seed) → retained quart (pure function of both).
-    zoom: Option<ZoomMemo>,
     /// 3×3×3 neighborhood of the eye's block with no water, lava or powder snow.
     clear: Option<(ClearKey, bool)>,
 }
-
-/// (block, seed, retained quart).
-type ZoomMemo = ([i32; 3], i64, (i32, i32, i32));
 
 /// What the neighborhood depends on: block, buffers of the columns that contain it, world bounds,
 /// tables and data (addresses), state of the powder snow.
@@ -309,23 +253,11 @@ impl Default for ViewCache {
     fn default() -> Self {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let on = *ON.get_or_init(|| rc_data::env_str!("RUSTCRAFT_OPT_ENVIRONCACHE") != Some("0"));
-        ViewCache { on, zoom: None, clear: None }
+        ViewCache { on, clear: None }
     }
 }
 
 impl ViewCache {
-    /// Quart of the blur zoom at block `b` (kept as long as the block and the seed do not change).
-    fn zoom(&mut self, seed: i64, b: [i32; 3]) -> (i32, i32, i32) {
-        match self.zoom {
-            Some((kb, ks, q)) if kb == b && ks == seed => q,
-            _ => {
-                let q = rc_mesh::blocks::biome_zoom(seed, b[0], b[1], b[2]);
-                self.zoom = Some((b, seed, q));
-                q
-            }
-        }
-    }
-
     /// True if the 27 blocks around `b` have no water, lava or powder snow: the camera
     /// is then necessarily in the air (the five points of the near plane stay within one block
     /// of the eye, checked by `reach`).
@@ -539,7 +471,9 @@ impl EnvState {
         let plains = self.plains;
         // The list of the previous tick is refilled (its capacity kept, no allocation per tick).
         let mut weights = std::mem::take(&mut self.probe.weights);
-        rc_env::biome_weights_into(self.cam, |x, y, z| w.biome(x, y, z, plains), &mut weights);
+        // The kernel reads one block per cell of four, the third on each axis.
+        let biome = |x, y, z| w.biome(x * 4 + 2, y * 4 + 2, z * 4 + 2, plains);
+        rc_env::biome_weights_into(self.cam, biome, &mut weights);
         self.probe.tick(weights);
     }
 
@@ -555,16 +489,10 @@ impl EnvState {
         (self.skybox == 2 && self.flash.started()).then_some((self.flash.angle_x, self.flash.angle_y))
     }
 
-    /// Biome of the quart containing `pos` (non-interpolated attributes: audio).
+    /// Biome of the block containing `pos`.
     pub fn biome_at(&self, w: &WorldView<'_>, pos: [f64; 3]) -> u32 {
-        let q = pos.map(|v| (v.floor() as i32) >> 2);
-        w.biome(q[0], q[1], q[2], self.plains)
-    }
-
-    /// Biome of the block containing `pos` after the blur zoom (F3 screen, like the game).
-    pub fn biome_full_at(&self, w: &WorldView<'_>, pos: [f64; 3]) -> u32 {
         let b = pos.map(|v| v.floor() as i32);
-        w.biome_full(b[0], b[1], b[2], self.plains)
+        w.biome(b[0], b[1], b[2], self.plains)
     }
 
     /// Sun angle (degrees), for the clock hands.
@@ -683,15 +611,11 @@ impl EnvState {
     ) -> FrameEnv {
         self.cam = eye;
         let b = eye.map(|v| v.floor() as i32);
-        let (kind, biome) = if self.cache.on {
-            let clear = reach(aspect, self.near_half.0) && self.cache.clear_around(w, t, d, self.powder_snow, b);
-            let kind =
-                if clear { FogKind::Atmospheric } else { self.camera_kind(w, t, d, eye, yaw, pitch, aspect) };
-            let q = self.cache.zoom(biome_zoom_seed(), b);
-            (kind, w.biome(q.0, q.1, q.2, self.plains))
-        } else {
-            (self.camera_kind(w, t, d, eye, yaw, pitch, aspect), w.biome_full(b[0], b[1], b[2], self.plains))
-        };
+        let clear = self.cache.on
+            && reach(aspect, self.near_half.0)
+            && self.cache.clear_around(w, t, d, self.powder_snow, b);
+        let kind = if clear { FogKind::Atmospheric } else { self.camera_kind(w, t, d, eye, yaw, pitch, aspect) };
+        let biome = w.biome(b[0], b[1], b[2], self.plains);
         let render_chunks = if self.server_view > 0 { option_view.min(self.server_view) } else { option_view };
         let (yr, pr) = (yaw.to_radians(), pitch.to_radians());
         let input = FogInput {

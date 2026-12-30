@@ -153,7 +153,7 @@ fn autosave_follows_the_tick_rate() {
 fn nested_function_tags_are_resolved() {
     let t = open_with("ftags", |dir| {
         let p = dir.join("datapacks").join("t");
-        write(&p.join("pack.mcmeta"), r#"{"pack":{"description":"t","min_format":121,"max_format":121}}"#);
+        write(&p.join("pack.mcmeta"), r#"{"pack":{"description":"t","min_format":129,"max_format":129}}"#);
         write(&p.join("data/t/function/a.mcfunction"), "say a\n");
         write(&p.join("data/t/function/b.mcfunction"), "say b\n");
         let tags = p.join("data/t/tags/function");
@@ -179,7 +179,7 @@ fn nested_function_tags_are_resolved() {
 fn world_packs_are_selected_and_stacked() {
     let t = open_with("stack", |dir| {
         let dp = dir.join("datapacks");
-        write(&dp.join("a/pack.mcmeta"), r#"{"pack":{"description":"a","min_format":121,"max_format":121}}"#);
+        write(&dp.join("a/pack.mcmeta"), r#"{"pack":{"description":"a","min_format":129,"max_format":129}}"#);
         write(&dp.join("a/data/minecraft/tags/block/mineable/pickaxe.json"), r#"{"values":["minecraft:dirt"]}"#);
         write(&dp.join("a/data/minecraft/loot_table/blocks/dirt.json"), r#"{"type":"minecraft:block","pools":[],"random_sequence":"g3f03:a"}"#);
         // Archive: replaces the loot table of pack "a" (above it).
@@ -187,7 +187,7 @@ fn world_packs_are_selected_and_stacked() {
         let mut z = zip::ZipWriter::new(f);
         let o = zip::write::SimpleFileOptions::default();
         z.start_file("pack.mcmeta", o).unwrap();
-        z.write_all(br#"{"pack":{"description":"b","min_format":121,"max_format":121}}"#).unwrap();
+        z.write_all(br#"{"pack":{"description":"b","min_format":129,"max_format":129}}"#).unwrap();
         z.start_file("data/minecraft/loot_table/blocks/dirt.json", o).unwrap();
         z.write_all(br#"{"type":"minecraft:block","pools":[],"random_sequence":"g3f03:b"}"#).unwrap();
         z.finish().unwrap();
@@ -333,7 +333,7 @@ fn reload_keeps_the_frozen_registries() {
     let before = reg_tag(&t.s, "minecraft:enchantment", "minecraft:in_enchanting_table").expect("jar tag");
     let synced = t.s.regs.synced.clone();
     let p = t.dir.join("datapacks").join("x");
-    write(&p.join("pack.mcmeta"), r#"{"pack":{"description":"x","min_format":121,"max_format":121}}"#);
+    write(&p.join("pack.mcmeta"), r#"{"pack":{"description":"x","min_format":129,"max_format":129}}"#);
     write(&p.join("data/a/enchantment/aaa.json"), "{}");
     write(&p.join("data/a/tags/enchantment/uses_new.json"), r#"{"values":["a:aaa"]}"#);
     write(&p.join("data/a/tags/enchantment/old_only.json"), r#"{"values":["minecraft:sharpness"]}"#);
@@ -356,7 +356,7 @@ fn pack_filter_hides_the_packs_below() {
         let p = dir.join("datapacks").join("f");
         write(
             &p.join("pack.mcmeta"),
-            r#"{"pack":{"description":"f","min_format":121,"max_format":121},
+            r#"{"pack":{"description":"f","min_format":129,"max_format":129},
                 "filter":{"block":[{"namespace":"minecraft","path":"^loot_table/blocks/dirt\\.json$|tags/block/mineable/pickaxe"}]}}"#,
         );
         write(&p.join("data/minecraft/tags/block/mineable/pickaxe.json"), r#"{"values":["minecraft:dirt"]}"#);
@@ -377,7 +377,7 @@ fn pack_filter_hides_the_packs_below() {
 fn tag_with_invalid_content_exists_empty() {
     let t = open_with("badtag", |dir| {
         let p = dir.join("datapacks").join("p");
-        write(&p.join("pack.mcmeta"), r#"{"pack":{"description":"p","min_format":121,"max_format":121}}"#);
+        write(&p.join("pack.mcmeta"), r#"{"pack":{"description":"p","min_format":129,"max_format":129}}"#);
         let tags = p.join("data/p/tags/block");
         write(&tags.join("bad.json"), r#"{"vals":[]}"#);
         write(&tags.join("use.json"), r##"{"values":["#p:bad","minecraft:dirt"]}"##);

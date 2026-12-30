@@ -228,8 +228,8 @@ impl Worker {
             if !newer && !crate::chunk::sections_are_readable(&mut root, self.height) {
                 return None;
             }
-            let rank = status_rank(root.get("Status")?.as_str()?);
-            let band = root.get("below_zero_retrogen").is_some();
+            let rank = status_rank(root.get("status")?.as_str()?);
+            let band = root.get("retrogen").is_some();
             let drawn = if band {
                 DrawnStarts::BelowZero
             } else if rank == Some(0) || rank.is_none() && !newer {

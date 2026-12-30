@@ -396,24 +396,25 @@ impl Server {
             }
             true
         } else if id == ids.player_action {
-            // 26.3 numbering: 0 start, 1 face change, 2 abort, 3 end of mining (milestone 1),
-            // 4 drop all, 5 drop one, 6 release use, 7 swap hands, 8 stab.
+            // 0 start, 1 face change, 2 abort, 3 end of mining (milestone 1), 4 drop all,
+            // 5 drop one, 6 release use, 7 give up the use, 8 swap hands, 9 stab.
             let Ok(action) = read_varint(r) else { return false };
-            if !(4..=8).contains(&action) {
+            if !(4..=9).contains(&action) {
                 return false;
             }
             // Dead, or its client still loading: no hand moves.
             if !self.player_ready() {
                 return true;
             }
-            if action == 8 {
+            if action == 9 {
                 self.player_stab();
                 return true;
             }
             if action == 6 {
                 self.proj_release(); // S8: bow, trident
             }
-            self.on_hand_action(action - 1);
+            // Given up, a use only stops.
+            self.on_hand_action(if action == 8 { 6 } else { action.min(6) - 1 });
             true
         } else if id == ids.use_item {
             let (Ok(hand), Ok(seq)) = (read_varint(r), read_varint(r)) else { return false };

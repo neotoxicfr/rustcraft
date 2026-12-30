@@ -1845,6 +1845,9 @@ impl crate::App {
                 let _ = link.send_client_command(2);
             }
             Action::SetGameRules(rules) => {
+                let rules: Vec<_> = (rules.into_iter())
+                    .filter_map(|(k, v)| Some((self.data.registry_id("minecraft:game_rule", &k)? as i32, v)))
+                    .collect();
                 let _ = link.send_set_game_rules(&rules);
             }
             Action::PauseExtra => {

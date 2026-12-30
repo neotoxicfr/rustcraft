@@ -71,7 +71,7 @@ fn generated_chunks_match_official_server() {
     for (rx, rz) in refdim.regions() {
         let list: Vec<(i32, i32)> = (0..1024).map(|i| ((rx << 5) + (i & 31), (rz << 5) + (i >> 5))).collect();
         for (p, n) in refdim.load_raw("region", &list) {
-            if let Some(s) = n.as_ref().and_then(|n| n.get("Status")).and_then(|s| s.as_str()) {
+            if let Some(s) = n.as_ref().and_then(|n| n.get("status")).and_then(|s| s.as_str()) {
                 status.insert(p, s.to_owned());
             }
         }
@@ -539,7 +539,7 @@ fn area_in_known_order_matches_probe() {
             for z in z0..=z1 {
                 for x in x0..=x1 {
                     let Some(raw) = dim.load_raw("region", &[(x, z)]).pop().and_then(|(_, n)| n) else { continue };
-                    let st = raw.get("Status").and_then(|s| s.as_str()).unwrap_or("");
+                    let st = raw.get("status").and_then(|s| s.as_str()).unwrap_or("");
                     if !matches!(st, "minecraft:full" | "minecraft:initialize_light") {
                         continue;
                     }
@@ -621,11 +621,11 @@ fn official_server_is_reproducible() {
         let list: Vec<(i32, i32)> = (0..1024).map(|i| ((rx << 5) + (i & 31), (rz << 5) + (i >> 5))).collect();
         for (p, ra) in da.load_raw("region", &list) {
             let Some(ra) = ra else { continue };
-            if ra.get("Status").and_then(|s| s.as_str()) != Some("minecraft:full") {
+            if ra.get("status").and_then(|s| s.as_str()) != Some("minecraft:full") {
                 continue;
             }
             let Some(rb) = db.load_raw("region", &[p]).pop().and_then(|(_, n)| n) else { continue };
-            if rb.get("Status").and_then(|s| s.as_str()) != Some("minecraft:full") {
+            if rb.get("status").and_then(|s| s.as_str()) != Some("minecraft:full") {
                 continue;
             }
             let (ca, cb) = (conv.from_nbt(&ra).unwrap().0, conv.from_nbt(&rb).unwrap().0);
@@ -973,7 +973,7 @@ fn structure_starts_match_official_server() {
             v.sort();
             // Disk compound: references (keys, order included) and ids of the pieces.
             let ours_s = dg.structures_nbt(p.0, p.1);
-            let status = n.get("Status").and_then(Nbt::as_str).unwrap_or("");
+            let status = n.get("status").and_then(Nbt::as_str).unwrap_or("");
             let refs_done = !matches!(status, "minecraft:empty" | "minecraft:structure_starts");
             if refs_done {
                 // Sorted by structure; `None` when a side has no references compound (the game

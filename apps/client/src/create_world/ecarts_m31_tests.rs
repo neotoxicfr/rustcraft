@@ -10,7 +10,7 @@ fn root(name: &str) -> PathBuf {
 /// Pack `name` of `dir`: `more` follows the `pack` section of its `pack.mcmeta`.
 fn pack(dir: &Path, name: &str, more: &str) {
     std::fs::create_dir_all(dir.join(name)).unwrap();
-    let meta = format!(r#"{{"pack":{{"description":"Mine","min_format":121,"max_format":121}}{more}}}"#);
+    let meta = format!(r#"{{"pack":{{"description":"Mine","min_format":129,"max_format":129}}{more}}}"#);
     std::fs::write(dir.join(name).join("pack.mcmeta"), meta).unwrap();
 }
 

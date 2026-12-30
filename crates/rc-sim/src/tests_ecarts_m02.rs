@@ -129,16 +129,21 @@ fn only(p: &mut Probe, list: BTreeMap<String, Value>) {
 fn count_triggers(p: &mut Probe, dir: &Path) {
     let mut list = BTreeMap::new();
     let pack = dir.join("datapacks").join("m02");
-    let functions = pack.join("data/m02/function");
-    std::fs::create_dir_all(&functions).expect("pack folder");
+    let (functions, advancements) = (pack.join("data/m02/function"), pack.join("data/m02/advancement"));
+    for folder in [&functions, &advancements] {
+        std::fs::create_dir_all(folder).expect("pack folder");
+    }
     for (i, t) in ["placed_block", "item_used_on_block", "default_block_use", "any_block_use"].iter().enumerate() {
         std::fs::write(functions.join(format!("{t}.mcfunction")), format!("advancement revoke @s only m02:{t}\n"))
             .expect("function");
         let rewards = json!({ "experience": 10_i64.pow(i as u32), "function": format!("m02:{t}") });
         let criteria = json!({ "c": { "trigger": format!("minecraft:{t}") } });
-        list.insert(format!("m02:{t}"), json!({ "criteria": criteria, "rewards": rewards }));
+        let advancement = json!({ "criteria": criteria, "rewards": rewards });
+        // In the pack too: a function is read with the names of the advancements known.
+        std::fs::write(advancements.join(format!("{t}.json")), advancement.to_string()).expect("advancement");
+        list.insert(format!("m02:{t}"), advancement);
     }
-    let meta = r#"{"pack":{"description":"m02","min_format":121,"max_format":121}}"#;
+    let meta = r#"{"pack":{"description":"m02","min_format":129,"max_format":129}}"#;
     std::fs::write(pack.join("pack.mcmeta"), meta).expect("pack");
     run(p, "reload");
     only(p, list);

@@ -1175,7 +1175,10 @@ mod tests {
             ])
         };
         let teams = vec![team("a", &["p", "q"]), team("b", &["p", "p"]), team("c", &[])];
-        let root = Nbt::Compound(vec![("data".into(), Nbt::Compound(vec![("Teams".into(), Nbt::List(teams))]))]);
+        let root = Nbt::Compound(vec![
+            ("DataVersion".into(), Nbt::Int(rc_data::game::DATA_VERSION)),
+            ("data".into(), Nbt::Compound(vec![("Teams".into(), Nbt::List(teams))])),
+        ]);
         let folder = dir.join("data").join("minecraft");
         std::fs::create_dir_all(&folder).expect("save folder");
         std::fs::write(folder.join("scoreboard.dat"), crate::nbtio::gzip(&crate::nbtio::encode_root(&root)))

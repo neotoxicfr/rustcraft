@@ -78,7 +78,7 @@ impl Server {
         // (read on the stored biome cell, without the block zoom).
         let key = "minecraft:gameplay/can_pillager_patrol_spawn";
         let dimension = self.dim_attribute(&self.dim.name, key).is_none_or(|v| bool_attribute_layer(&v, true));
-        let biome = self.stored_biome_str(p);
+        let biome = self.biome_str(p);
         self.life
             .pack
             .get("worldgen/biome", biome.trim_start_matches("minecraft:"))
@@ -200,7 +200,7 @@ mod tests {
             None => s.clocks.push(("minecraft:overworld".into(), 200_000)),
         }
         let p = super::super::super::mth::block_of(s.pos);
-        let biome = s.stored_biome_str(p).trim_start_matches("minecraft:").to_owned();
+        let biome = s.biome_str(p).trim_start_matches("minecraft:").to_owned();
         assert!(s.can_patrol_spawn(p), "{biome}: patrols allowed past the early game");
         let mut def = (*s.life.pack.get("worldgen/biome", &biome).expect("biome file")).clone();
         let cases = [

@@ -466,7 +466,8 @@ const ATTRIBUTE_VALUES: Types = &[
         "audio/firefly_bush_sounds gameplay/bees_stay_in_hive gameplay/can_pillager_patrol_spawn \
          gameplay/can_start_raid gameplay/creaking_active gameplay/fast_lava gameplay/increased_fire_burnout \
          gameplay/monsters_burn gameplay/nether_portal_spawns_piglin gameplay/piglins_zombify \
-         gameplay/respawn_anchor_works gameplay/snow_golem_melts gameplay/water_evaporates",
+         gameplay/respawn_anchor_works gameplay/snow_golem_melts gameplay/water_evaporates \
+         visual/has_sky_occluder",
         &[req("value", Kind::Bool)],
     ),
     (

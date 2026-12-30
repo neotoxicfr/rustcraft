@@ -649,7 +649,7 @@ impl Solo {
             direct: false,
             safe_mode: false,
             upgraded: None,
-            upgrade: rc_sim::world_upgrade::upgrade,
+            upgrade: rc_sim::world_upgrade::upgrade_to_play,
         }
     }
 

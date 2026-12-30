@@ -13,7 +13,7 @@ use rc_client::recipes::RecipeEvent;
 use crate::blocks::probe::Probe;
 use crate::newworld::{NewWorld, Preset, create_world};
 
-const PACK_META: &str = r#"{"pack":{"description":"reload tests","min_format":121,"max_format":121}}"#;
+const PACK_META: &str = r#"{"pack":{"description":"reload tests","min_format":129,"max_format":129}}"#;
 const DIRT_TO_DIAMOND: &str =
     r#"{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:dirt"],"result":{"id":"minecraft:diamond"}}"#;
 const DIRT_TO_EMERALD: &str =

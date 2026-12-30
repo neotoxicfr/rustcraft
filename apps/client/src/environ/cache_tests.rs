@@ -1,6 +1,6 @@
 //! Equivalence proof of `RUSTCRAFT_OPT_ENVIRONCACHE`: a camera trajectory (entering and
 //! leaving water, lava, powder snow, biome and column changes, blocks placed and
-//! removed under the camera, column replaced then removed, seed changed) replayed with and without
+//! removed under the camera, column replaced then removed) replayed with and without
 //! cache; `FrameEnv` identical field by field on every frame.
 
 use std::sync::Arc;
@@ -39,7 +39,7 @@ fn enter_overworld(e: &mut EnvState, d: &rc_data::VersionData, biomes: &[String]
 }
 
 /// Test terrain: stone floor up to y = 62, water pool, lava pool, pile of powder snow,
-/// and four biomes in a checkerboard of quarts.
+/// and four biomes in a checkerboard ([`biome`]).
 fn block(s: &States, x: i32, y: i32, z: i32) -> u32 {
     if y <= 62 {
         return s.stone;
@@ -68,15 +68,12 @@ pub(super) fn column(s: &States, cx: i32, cz: i32, shift: u32) -> Column {
                     }
                 }
             }
-            let mut b = vec![0u32; 64];
-            for (i, e) in b.iter_mut().enumerate() {
-                let (qx, qz) = (cx * 4 + (i & 3) as i32, cz * 4 + ((i >> 2) & 3) as i32);
-                *e = ((qx + 2 * qz).rem_euclid(4) as u32 + shift) % 4;
-            }
+            let b: Vec<u32> =
+                (0..4096).map(|i| biome(cx * 16 + (i & 15), cz * 16 + ((i >> 4) & 15), shift)).collect();
             Section {
                 non_empty: v.iter().filter(|&&x| x != 0).count() as i16,
                 blocks: Container::pack(&v, 4, 8, s.direct_bits),
-                biomes: Container::pack(&b, 1, 3, 6),
+                biomes: Container::pack(&b, 1, 8, 6),
             }
         })
         .collect();
@@ -89,6 +86,11 @@ pub(super) fn column(s: &States, cx: i32, cz: i32, shift: u32) -> Column {
         block_light: vec![Some(Arc::new([0x77; rc_world::LIGHT_BYTES])); n].into_boxed_slice(),
         heightmaps: Vec::new(),
     }
+}
+
+/// Biome of the test terrain at (x, z), at every height: tiles of 3 blocks, not of 4.
+pub(super) fn biome(x: i32, z: i32, shift: u32) -> u32 {
+    ((x.div_euclid(3) + 2 * z.div_euclid(3)).rem_euclid(4) as u32 + shift) % 4
 }
 
 /// Places `state` at block (x, y, z) of the grid.
@@ -179,7 +181,6 @@ fn frame_env_identical_with_and_without_cache() {
         // Rain: the biome at the eye's block (precipitation) matters for the fog.
         e.env.weather.event(7, 1.0);
     }
-    set_biome_zoom_seed(0x5eed_1234_abcd);
     // Trajectory: (start, end, step); eyes at varying height.
     let legs: [([f64; 3], [f64; 3]); 6] = [
         ([-12.3, 66.6, 0.4], [3.2, 63.9, 2.7]),  // powder snow then dive into the pool
@@ -232,7 +233,7 @@ fn frame_env_identical_with_and_without_cache() {
             run(&grid, eye, &mut frame_no);
         }
     }
-    // Column replaced (other biomes), then removed, then seed changed.
+    // Column replaced (other biomes), then removed.
     let eye = [-24.2, 70.6, 9.5];
     run(&grid, eye, &mut frame_no);
     grid.insert(column(&s, -2, 0, 1));
@@ -241,15 +242,4 @@ fn frame_env_identical_with_and_without_cache() {
     run(&grid, eye, &mut frame_no);
     grid.insert(column(&s, -2, 0, 2));
     run(&grid, eye, &mut frame_no);
-    // Seed changed under a motionless eye, block after block (the desert, without precipitation,
-    // changes the rain fog, which persists from one frame to the next).
-    for i in 0..64 {
-        let eye = [-30.5 + f64::from(i) * 0.75, 70.6, -20.5 + f64::from(i) * 0.5];
-        set_biome_zoom_seed(0x5eed_1234_abcd);
-        run(&grid, eye, &mut frame_no);
-        set_biome_zoom_seed(-77 - i64::from(i));
-        for _ in 0..3 {
-            run(&grid, eye, &mut frame_no);
-        }
-    }
 }

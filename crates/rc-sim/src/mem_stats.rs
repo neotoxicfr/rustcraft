@@ -547,7 +547,7 @@ mod tests {
             ("sections".into(), Nbt::List(vec![sec(0), sec(1)])),
             ("Heightmaps".into(), Nbt::Compound(vec![("WORLD_SURFACE".into(), Nbt::LongArray(vec![0; 37]))])),
             ("block_entities".into(), Nbt::List(vec![])),
-            ("Status".into(), Nbt::String("minecraft:full".into())),
+            ("status".into(), Nbt::String("minecraft:full".into())),
         ]);
         let mut parts = RootBytes::default();
         root_parts(&root, &mut parts);
@@ -617,7 +617,7 @@ mod tests {
             ("block_entities".into(), Nbt::List(vec![Nbt::Compound(vec![("id".into(), Nbt::String("minecraft:chest".into()))])])),
             ("block_ticks".into(), Nbt::List(vec![])),
             ("structures".into(), Nbt::Compound(vec![("starts".into(), Nbt::Compound(vec![]))])),
-            ("Status".into(), Nbt::String("minecraft:full".into())),
+            ("status".into(), Nbt::String("minecraft:full".into())),
         ])
     }
 

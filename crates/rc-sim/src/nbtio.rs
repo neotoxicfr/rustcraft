@@ -528,7 +528,7 @@ mod tests {
         let full: Vec<&Nbt> = columns
             .iter()
             .copied()
-            .filter(|r| r.get("Status").and_then(Nbt::as_str) == Some("minecraft:full"))
+            .filter(|r| r.get("status").and_then(Nbt::as_str) == Some("minecraft:full"))
             .collect();
         bench_columns("full columns", &full);
     }

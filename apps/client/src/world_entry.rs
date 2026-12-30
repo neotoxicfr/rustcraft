@@ -61,8 +61,6 @@ impl WorldEntry<'_> {
         self.ev.reset_world();
         self.act.reset_world();
         self.env.join(self.data, self.types, spawn.dimension_type, &spawn.dimension, self.biomes, spawn.flat);
-        // Before the first column of the world, coloured with it.
-        crate::environ::set_biome_zoom_seed(spawn.hashed_seed);
         self.world.replace(self.env.server_view, height.min_y, height.height);
     }
 

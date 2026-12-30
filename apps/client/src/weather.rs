@@ -202,7 +202,7 @@ impl BiomeClimate {
         if w.grid.get(x >> 4, z >> 4).is_none() {
             return Precip::None;
         }
-        let b = w.biome_full(x, y, z, 0) as usize;
+        let b = w.biome(x, y, z, 0) as usize;
         if !self.rain.get(b).copied().unwrap_or(true) {
             return Precip::None;
         }

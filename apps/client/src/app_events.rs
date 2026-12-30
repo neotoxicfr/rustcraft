@@ -336,6 +336,12 @@ impl App {
                     rc_client::EntityEvent::Motion { id, velocity } if id == self.player_id => {
                         self.player.set_motion(velocity);
                     }
+                    // Explosion: added to the velocity of the local player.
+                    rc_client::EntityEvent::Push { id, impulse } if id == self.player_id => {
+                        if self.player.push(impulse) && rc_data::env_flag!("RUSTCRAFT_PROTOLOG") {
+                            eprintln!("explosion: knockback {impulse:?}, velocity {:?}", self.player.vel);
+                        }
+                    }
                     // The local player's own arm: its effects change how long it swings.
                     rc_client::EntityEvent::Swing { id, hand, kind, duration } if id == self.player_id => {
                         let duration = self.own_swing_ticks(duration);

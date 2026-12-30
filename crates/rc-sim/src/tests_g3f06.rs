@@ -75,7 +75,7 @@ fn write_pack(world: &std::path::Path) {
     for d in ["data/gt/test_instance", "data/gt/structure"] {
         std::fs::create_dir_all(pack.join(d)).expect("pack folders");
     }
-    std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"pack_format":121,"description":"gt"}}"#).expect("meta");
+    std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"pack_format":129,"description":"gt"}}"#).expect("meta");
     let tests = [
         ("accept", r#"{"type":"block_based","environment":"minecraft:default","structure":"gt:accept","max_ticks":20}"#),
         (

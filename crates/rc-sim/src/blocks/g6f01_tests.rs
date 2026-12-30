@@ -147,7 +147,7 @@ fn jukebox_plays_and_ejects() {
     w.set(j, "minecraft:jukebox");
     w.hold(stack("minecraft:music_disc_13", 2));
     w.click(j, Dir::Up, [0.5, 1.0, 0.5]);
-    assert_eq!(w.name(j), "minecraft:jukebox[has_record=true]");
+    assert_eq!(w.name(j), "minecraft:jukebox[has_record=true,playlist_mode=false]");
     assert_eq!(w.held().map(|s| s.count), Some(1), "one disc taken");
     let evs = w.events();
     let idx = w.p.s.regs.entries("minecraft:jukebox_song").iter().position(|e| e == "minecraft:13").unwrap();
@@ -166,7 +166,7 @@ fn jukebox_plays_and_ejects() {
     w.hold(None);
     w.click(j, Dir::Up, [0.5, 1.0, 0.5]);
     let evs = w.events();
-    assert_eq!(w.name(j), "minecraft:jukebox[has_record=false]");
+    assert_eq!(w.name(j), "minecraft:jukebox[has_record=false,playlist_mode=false]");
     assert_eq!(level_events(&evs, 1011).len(), 1, "1011 on stop");
     assert_eq!(w.items_on_ground("minecraft:music_disc_13"), 1);
     assert_eq!(w.p.s.weak(w.p.s.get(j), j, Dir::Up), 0);
@@ -178,7 +178,7 @@ fn jukebox_plays_and_ejects() {
     assert!(level_events(&evs, 1011).is_empty(), "not finished yet at 1440");
     w.ticks(1, &mut evs);
     assert_eq!(level_events(&evs, 1011).len(), 1, "end at ceil(71 × 20) + 20");
-    assert_eq!(w.name(j), "minecraft:jukebox[has_record=true]", "the disc stays");
+    assert_eq!(w.name(j), "minecraft:jukebox[has_record=true,playlist_mode=false]", "the disc stays");
     // Breaking: disc given back.
     w.p.s.destroy_block(j, false, 512);
     assert_eq!(w.items_on_ground("minecraft:music_disc_11"), 1, "disc dropped on breaking");
@@ -557,7 +557,7 @@ fn hopper_inserts_disc_and_jukebox_plays() {
     ));
     let mut evs = Vec::new();
     w.ticks(20, &mut evs);
-    assert_eq!(w.name(j), "minecraft:jukebox[has_record=true]");
+    assert_eq!(w.name(j), "minecraft:jukebox[has_record=true,playlist_mode=false]");
     let left = w.p.s.slots([4, Y + 1, 4])[0].as_ref().and_then(Stack::from_nbt).map(|s| s.count);
     assert_eq!(left, Some(1), "only one disc poured");
     assert_eq!(level_events(&evs, 1010).len(), 1, "playback started once");
@@ -604,7 +604,7 @@ fn jukebox_clone_keeps_playing() {
     // cat: 185 s → end at 3720; we skip to near the end.
     w.cmd(&format!("data merge block {} {} {} {{ticks_since_song_started:3700L}}\n", j[0], j[1], j[2]));
     w.cmd(&format!("clone {0} {1} {2} {0} {1} {2} {3} {4} {5}\n", j[0], j[1], j[2], k[0], k[1], k[2]));
-    assert_eq!(w.name(k), "minecraft:jukebox[has_record=true]");
+    assert_eq!(w.name(k), "minecraft:jukebox[has_record=true,playlist_mode=false]");
     assert_eq!(w.p.s.weak(w.p.s.get(k), k, Dir::Up), 15, "the copy plays");
     let _ = w.events();
     let mut evs = Vec::new();

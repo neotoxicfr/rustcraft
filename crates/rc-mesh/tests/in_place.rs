@@ -377,9 +377,7 @@ fn reference_meshes() -> Option<Vec<BlockMesh>> {
     Some(
         keys.iter()
             .map(|&(x, z)| {
-                let mut j = rc_mesh::wire::MeshJob::gather(cols[&(x, z)].clone(), 0, |x, z| cols.get(&(x, z)).cloned());
-                j.biome_zoom_seed = 293_737_985_876_514_017;
-                j.min_y = -64;
+                let j = rc_mesh::wire::MeshJob::gather(cols[&(x, z)].clone(), 0, |x, z| cols.get(&(x, z)).cloned());
                 rc_mesh::blocks::mesh(&j, &t, &palette, -64)
             })
             .collect(),

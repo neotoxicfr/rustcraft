@@ -160,7 +160,7 @@ impl Server {
             layer(EnvLayer::Entry(e));
         }
         if let Some(p) = place
-            && let Some(biome) = self.life.pack.get("worldgen/biome", self.stored_biome_str(p))
+            && let Some(biome) = self.life.pack.get("worldgen/biome", self.biome_str(p))
             && let Some(e) = entry_of(&biome["attributes"], name)
         {
             layer(EnvLayer::Entry(e));

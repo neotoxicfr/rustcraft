@@ -589,6 +589,9 @@ impl Server {
         // as it is (after the backup offered by the world list), like the game. A world whose
         // files are still to be moved (`ready_to_open`) is refused.
         let version = level.data_version;
+        if let Err(e) = crate::level::refuse_unconverted(version) {
+            return fail(peer, e);
+        }
         if rc_datafix::requires_file_fixing(version) {
             let game = rc_data::game::VERSION;
             let e = Error::Refused(format!("world with data version {version}: open it first with the official game {game}"));
@@ -1016,10 +1019,8 @@ impl Server {
             spawn: SpawnInfo {
                 dimension_type: self.dimension_type_index(),
                 dimension: self.dim.name.clone(),
-                hashed_seed: sha256_seed(self.seed()),
                 game_mode: self.game_mode,
                 previous_game_mode: self.pdata.previous_game_mode,
-                debug: self.debug_world,
                 flat,
                 last_death: self.last_death_pos(),
                 portal_cooldown: self.dims.player.cooldown, // S6

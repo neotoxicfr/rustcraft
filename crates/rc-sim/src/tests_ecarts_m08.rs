@@ -254,7 +254,7 @@ fn half_generated_chunks_read_their_ticks_like_complete_ones() {
     let elsewhere = [AT.0 * 16 - 1, -60, 3];
     let fluids = vec![
         whole("water", here(3, -60, 3)),
-        whole("minecraft:flowing_lava", here(4, -60, 3)),
+        whole("minecraft:lava", here(4, -60, 3)),
         whole("water", elsewhere),
         whole("not_a_fluid", here(5, -60, 3)),
     ];
@@ -263,7 +263,7 @@ fn half_generated_chunks_read_their_ticks_like_complete_ones() {
     let root = Nbt::Compound(
         [
             ("DataVersion", Nbt::Int(crate::chunk::DATA_VERSION)),
-            ("Status", Nbt::String(crate::generation_nbt::TERRAIN.into())),
+            ("status", Nbt::String(crate::generation_nbt::TERRAIN.into())),
             ("xPos", Nbt::Int(AT.0)),
             ("zPos", Nbt::Int(AT.1)),
             ("fluid_ticks", Nbt::List(fluids)),
@@ -276,7 +276,7 @@ fn half_generated_chunks_read_their_ticks_like_complete_ones() {
     let (read, _, _) = conv.from_nbt(&root).expect("half-generated chunk");
     let name = |k: u8| rc_worldgen::decor_region::FLUID_TICK_NAMES[usize::from(k)];
     let fluids: Vec<_> = read.fluid_ticks.iter().map(|&(at, k, _)| (at, name(k))).collect();
-    assert_eq!(fluids, [(here(3, -60, 3), "minecraft:water"), (here(4, -60, 3), "minecraft:flowing_lava")]);
+    assert_eq!(fluids, [(here(3, -60, 3), "minecraft:water"), (here(4, -60, 3), "minecraft:lava")]);
     let sand = blocks.block_id("minecraft:sand").expect("sand");
     assert_eq!(read.block_ticks, [(here(6, -60, 3), sand, 0)]);
     assert_eq!(read.post_process, [here(3, -60, 5)]);
@@ -367,7 +367,10 @@ fn saved_events_read_any_number() {
         event("a:byte", Nbt::Byte(6)),
         event("a:text", text("5")),
     ];
-    let root = compound(vec![("data", compound(vec![("events", Nbt::List(events))]))]);
+    let root = compound(vec![
+        ("DataVersion", Nbt::Int(rc_data::game::DATA_VERSION)),
+        ("data", compound(vec![("events", Nbt::List(events))])),
+    ]);
     std::fs::write(&file, nbtio::gzip(&nbtio::encode_root(&root))).expect("file");
     let mut q = ScheduledFunctions::new(true);
     q.read_saved(&world);

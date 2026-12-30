@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::blocks::probe::Probe;
 use crate::newworld::{NewWorld, Preset, create_world};
 
-const PACK_META: &str = r#"{"pack":{"description":"empty tag","min_format":121,"max_format":121}}"#;
+const PACK_META: &str = r#"{"pack":{"description":"empty tag","min_format":129,"max_format":129}}"#;
 
 /// Flat world with pack `lt`, whose function tag `lt:empty` lists nothing, opened from
 /// `<scratch>/saves/world`: `debug function` writes its trace in the game folder, the world's

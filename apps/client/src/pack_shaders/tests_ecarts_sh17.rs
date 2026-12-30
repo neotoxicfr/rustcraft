@@ -71,7 +71,7 @@ impl World {
             Blocks {
                 non_empty: states.iter().filter(|state| **state != 0).count() as i16,
                 blocks: Container::pack(&states, 4, 8, direct_bits),
-                biomes: Container::pack(&[0; 64], 1, 3, 6),
+                biomes: Container::pack(&[0; 4096], 1, 8, 6),
             }
         };
         let light = |levels: u8| vec![Some(Arc::new([levels; LIGHT_BYTES])); SECTIONS as usize + 2].into();

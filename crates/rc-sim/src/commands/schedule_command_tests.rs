@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::blocks::probe::Probe;
 
-const MCMETA: &str = r#"{"pack":{"description":"sc","pack_format":121,"min_format":121,"max_format":121}}"#;
+const MCMETA: &str = r#"{"pack":{"description":"sc","pack_format":129,"min_format":129,"max_format":129}}"#;
 
 const FUNCTIONS: &[(&str, &str)] = &[
     ("sc/function/mark", "scoreboard players add #mark sc 1\n"),

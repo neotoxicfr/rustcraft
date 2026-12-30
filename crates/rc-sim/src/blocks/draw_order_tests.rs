@@ -21,19 +21,20 @@ fn seed(i: i64) -> i64 {
 
 /// Digest per scenario (first 16 hexadecimal digits of the SHA-256), recorded on main 34e1be81
 /// (owned view); an extra draw in the vine tick, or the bamboo stage drawn every time, changes
-/// the first and third.
+/// the first and third. Recorded again with 26.4.1, which numbers the states anew (they are what is
+/// digested): with the states written as names, the eleven are those of the 26.3 code (measured).
 const EXPECTED: &[(&str, &str)] = &[
-    ("vine spreading", "19e721033a8f15a6"),
-    ("tall bamboo with bone meal", "1e22926f1289e3c6"),
-    ("bamboo sapling and short bamboo ticks", "56a121f51859e2c3"),
-    ("cave vines tick and shape", "9d50fa3e5f9c2110"),
-    ("netherrack between two nyliums", "78da0cf5c84af1b7"),
-    ("weeping vines with bone meal", "a03803e4eb308433"),
-    ("glow lichen with bone meal", "aba1aea544cdedc1"),
-    ("sea pickles on coral and water plants", "ab99ec06500010b8"),
-    ("crops tick", "7ee36e5375137c44"),
-    ("frosted ice placed", "cdbb40b2c68977ea"),
-    ("pale moss carpet placed", "8892f8a671fabf4d"),
+    ("vine spreading", "0879e1406ea366dd"),
+    ("tall bamboo with bone meal", "bcde13ee4db64e1b"),
+    ("bamboo sapling and short bamboo ticks", "cfd2a5373b1693b7"),
+    ("cave vines tick and shape", "4e101b78de716898"),
+    ("netherrack between two nyliums", "d8db13806418ecf9"),
+    ("weeping vines with bone meal", "5b558c86ae508513"),
+    ("glow lichen with bone meal", "6007c65d03330e51"),
+    ("sea pickles on coral and water plants", "66d6c834546383b1"),
+    ("crops tick", "03c7a89bb415ba91"),
+    ("frosted ice placed", "fc0af57a1b6e0320"),
+    ("pale moss carpet placed", "5ad554afc320c115"),
 ];
 
 /// Air over a grass floor in the 16 × 16 columns of chunk 0, from the floor to `Y + 14`.

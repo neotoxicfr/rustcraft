@@ -48,7 +48,7 @@ impl Guests {
                 let (shared, joined) = self.door.get_or_insert_with(|| {
                     let start = crate::compare_probe::publish(s);
                     // The session identifier is drawn at random by both games.
-                    let shared = Arc::new(conn::Shared { session_id: 0, ..s.lan_shared() });
+                    let shared = Arc::new(conn::Shared { session_id: 0, authenticated: false, ..s.lan_shared() });
                     let (tx, rx) = crossbeam_channel::unbounded();
                     s.lan_open(0, shared.clone(), rx, Arc::default());
                     if let Some(l) = &mut s.lan {

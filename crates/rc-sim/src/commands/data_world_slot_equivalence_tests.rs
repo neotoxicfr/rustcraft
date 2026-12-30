@@ -30,7 +30,7 @@ struct Corpus {
     ticks: u32,
 }
 
-const MCMETA: &str = r#"{"pack":{"description":"dw","pack_format":121,"min_format":121,"max_format":121}}"#;
+const MCMETA: &str = r#"{"pack":{"description":"dw","pack_format":129,"min_format":129,"max_format":129}}"#;
 
 fn write_pack(world: &Path) {
     let pack = world.join("datapacks").join("dw");

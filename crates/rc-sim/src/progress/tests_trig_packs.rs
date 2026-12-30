@@ -27,7 +27,7 @@ fn write_pack_file(world: &Path, path: &str, text: &str) {
 
 /// Writes data pack `x` with `files` into the world, then reloads the packs.
 fn add_pack(p: &mut Probe, world: &Path, files: &[(&str, Value)]) {
-    write_pack_file(world, "pack.mcmeta", r#"{"pack":{"description":"x","min_format":121,"max_format":121}}"#);
+    write_pack_file(world, "pack.mcmeta", r#"{"pack":{"description":"x","min_format":129,"max_format":129}}"#);
     for (path, json) in files {
         write_pack_file(world, path, &json.to_string());
     }

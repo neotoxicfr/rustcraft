@@ -143,7 +143,7 @@ fn packed_fields_hold_every_state_of_the_data() {
     let count = |key| (0..d.states.len() as u32).filter(|&s| v.get_bool(s, key)).count();
     // Expected numbers stored: the packing of each boolean is read back, not only compared.
     let counts = [PropKey::Waterlogged, PropKey::Powered, PropKey::Lit].map(count);
-    assert_eq!(counts, [13_325, 3_344, 221], "waterlogged, powered, lit = true states");
+    assert_eq!(counts, [14_376, 3_344, 221], "waterlogged, powered, lit = true states");
 }
 
 /// Sabotages caught: a boolean property with `true` and `false` swapped, a property that

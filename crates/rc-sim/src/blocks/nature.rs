@@ -1161,30 +1161,16 @@ impl Server {
         min
     }
 
-    /// Biome attribute "fire goes out faster" (jungles, swamps, peaks…). An environment attribute:
-    /// read on the block's own stored biome cell, without the block zoom.
+    /// Biome attribute "fire goes out faster" (jungles, swamps, peaks…).
     pub(crate) fn increased_fire_burnout(&self, p: P) -> bool {
-        self.biome_at_quart(p[0] >> 2, p[1] >> 2, p[2] >> 2)
+        self.biome_of(p)
             .and_then(|b| b.attributes.iter().find(|e| e.attr == "gameplay/increased_fire_burnout"))
             .is_some_and(|e| e.arg[0] != 0.0)
     }
 
-    /// Biome of a block like the game: quart (a 4×4×4 biome cell) chosen by the fuzzy zoom
-    /// (hashed seed), then its stored biome; quart outside the loaded chunks: that of the block without zoom.
+    /// Biome of a block, in a loaded chunk.
     pub(crate) fn biome_of(&self, p: P) -> Option<&rc_data::Biome> {
-        let (qx, qy, qz) = rc_worldgen::biome::zoom(self.wgs.zoom_seed, p[0], p[1], p[2]);
-        self.biome_at_quart(qx, qy, qz).or_else(|| self.biome_at_quart(p[0] >> 2, p[1] >> 2, p[2] >> 2))
-    }
-
-    /// Stored biome of the quart `(qx, qy, qz)` (height clamped to the sections of the chunk).
-    fn biome_at_quart(&self, qx: i32, qy: i32, qz: i32) -> Option<&rc_data::Biome> {
-        let c = self.chunks.get(&(qx >> 2, qz >> 2))?.as_ref()?;
-        let top = (c.sections.len() as i32 * 4 - 1).max(0);
-        let lq = (qy - (self.dim.height.min_y >> 2)).clamp(0, top);
-        let sec = c.sections.get(usize::try_from(lq >> 2).ok()?)?;
-        let i = ((lq & 3) << 4) | ((qz & 3) << 2) | (qx & 3);
-        let b = sec.biomes.get(i as usize);
-        let k = *self.states.biome_data.get(b as usize)?;
+        let k = *self.states.biome_data.get(self.biome_at(p)?)?;
         self.data.biomes.get(usize::from(k))
     }
 

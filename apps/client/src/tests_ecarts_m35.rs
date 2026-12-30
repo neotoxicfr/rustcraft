@@ -346,9 +346,10 @@ fn hit_point_is_relative_to_the_entity_aimed_at() {
     assert!(close(expected, [0.0, 1.62, -0.3]), "{expected:?}");
     let path = rc_packets::entity::PositionSync {
         id: 1,
-        path: rc_packets::entity::PositionPath { linear: true, steps: vec![([0.8, 64.0, 2.5], 0)] },
+        path: rc_packets::entity::PositionPath::straight([0.8, 64.0, 2.5]),
         yaw: 0.0,
         pitch: 0.0,
+        head_yaw: 0.0,
         on_ground: true,
     };
     s.ents.apply(EntityEvent::Sync(path));

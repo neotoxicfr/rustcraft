@@ -508,7 +508,7 @@ fn a_damaged_chunk_is_generated_again() {
             ("DataVersion", Nbt::Int(version)),
             ("xPos", Nbt::Int(x)),
             ("zPos", Nbt::Int(z)),
-            ("Status", text("minecraft:full")),
+            ("status", text("minecraft:full")),
             ("sections", Nbt::List(vec![section])),
         ];
         nbtio::zlib(&nbtio::encode_root(&compound(&fields)))
@@ -556,7 +556,7 @@ fn chunk_root(at: (i32, i32), damage: impl FnOnce(&mut Vec<(String, Nbt)>)) -> N
         ("DataVersion", Nbt::Int(DATA_VERSION)),
         ("xPos", Nbt::Int(at.0)),
         ("zPos", Nbt::Int(at.1)),
-        ("Status", text("minecraft:full")),
+        ("status", text("minecraft:full")),
         ("sections", Nbt::List(vec![Nbt::Compound(section)])),
     ])
 }

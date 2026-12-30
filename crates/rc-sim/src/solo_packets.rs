@@ -415,11 +415,17 @@ impl Server {
 
     fn read_set_game_rules(&mut self, r: &mut Reader<'_>) -> rc_proto::Result<()> {
         let n = rc_proto::read_count(r, 2)?;
+        if n > 256 {
+            return Err(rc_proto::Error::LengthOutOfRange { len: n as i64, max: 256 });
+        }
         let mut entries = Vec::with_capacity(n);
         for _ in 0..n {
-            let k = rc_proto::read_str(r, 32767)?.to_owned();
-            let v = rc_proto::read_str(r, 32767)?.to_owned();
-            entries.push((k, v));
+            let id = read_varint(r)?;
+            let rules = self.data.registry("minecraft:game_rule").map_or(&[][..], |g| &g.entries);
+            let Some(k) = usize::try_from(id).ok().and_then(|i| rules.get(i)).cloned() else {
+                return Err(rc_proto::Error::LengthOutOfRange { len: id.into(), max: 256 });
+            };
+            entries.push((k, rc_proto::read_str(r, 64)?.to_owned()));
         }
         if !self.gamemaster() {
             return Ok(());

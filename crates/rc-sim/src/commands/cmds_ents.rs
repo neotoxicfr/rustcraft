@@ -1241,7 +1241,7 @@ mod debug_tests {
         std::fs::rename(&copy, &dir).unwrap();
         let pack = dir.join("datapacks").join("t");
         std::fs::create_dir_all(pack.join("data/t/function")).unwrap();
-        std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"pack_format":121,"description":"t"}}"#).unwrap();
+        std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"pack_format":129,"description":"t"}}"#).unwrap();
         std::fs::write(
             pack.join("data/t/function/f.mcfunction"),
             "# comment\nscoreboard objectives add dbg dummy\nscoreboard players set #a dbg 7\nkill @e[tag=nobody]\nexecute as @e[type=player] run kill @e[tag=nobody]\n",
@@ -1368,7 +1368,7 @@ mod summon_and_trace_tests {
     use crate::blocks::probe::Probe;
     use crate::newworld::{NewWorld, Preset, create_world};
 
-    const PACK_META: &str = r#"{"pack":{"description":"trace","min_format":121,"max_format":121}}"#;
+    const PACK_META: &str = r#"{"pack":{"description":"trace","min_format":129,"max_format":129}}"#;
 
     /// Flat world opened from `<game>/saves/world` (the trace goes to `<game>/debug`), with the
     /// function `t:f` that sets `#ran` on the objective `t`. Returns the game folder too.

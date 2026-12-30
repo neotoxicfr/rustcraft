@@ -909,6 +909,7 @@ pub fn refresh_level(
     let mut level = crate::level::Level::from_root(read_level(world, false)?)?;
     // The same worlds as at opening.
     let version = level.data_version;
+    crate::level::refuse_unconverted(version)?;
     if rc_datafix::requires_file_fixing(version) {
         return Err(Error::Refused(format!(
             "world with data version {version}: open it first with the official game {}",

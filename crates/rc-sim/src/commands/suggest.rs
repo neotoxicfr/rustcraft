@@ -9,7 +9,7 @@ use rc_client::Event;
 use rc_commands::Tree;
 use rc_commands::suggest::{Builder, Suggestions, Tooltip, fast_suggestions};
 use rc_proto::nbt::Nbt;
-use rc_packets::commands::{ArgType, Kind};
+use rc_packets::commands::{ArgType, CustomSuggestions, Kind};
 
 use super::cmds_s9a::escape_if_required;
 use crate::server::Server;
@@ -87,8 +87,8 @@ impl Server {
                 }
                 _ => {
                     let Some(ty) = &n.arg else { continue };
-                    match n.suggestions.as_deref() {
-                        Some("minecraft:ask_server") => {
+                    match &n.suggestions {
+                        Some(CustomSuggestions::FromServer) => {
                             self.provider(&root_name, &path, &n.name, ty, &read, &mut b);
                         }
                         Some(id) => {
@@ -114,7 +114,7 @@ impl Server {
                 let names: Vec<String> = self.cmd.scores.objectives.iter().map(|o| o.name.clone()).collect();
                 b.suggest_matching(names);
             }
-            ArgType::Resource(reg) | ArgType::ResourceKey(reg) | ArgType::ResourceSelector(reg) => {
+            ArgType::Resource(reg) | ArgType::ResourceSelector(reg) => {
                 if let Some(e) = self.cmd.server_regs.get(reg) {
                     b.suggest_resources(e);
                 }

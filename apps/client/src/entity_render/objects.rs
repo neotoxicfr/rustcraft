@@ -1281,7 +1281,7 @@ impl EntityRenderer {
     }
 
     /// World tint of a moving block drawn as `states` (pushed, falling, transient). The biome
-    /// colours cost a blur zoom per block and per frame, so with `BLOCKTINTLAZY` they are only
+    /// colours cost a world read per block and per frame, so with `BLOCKTINTLAZY` they are only
     /// read when one of the states takes them; otherwise `UNREAD_BIOME`, which `block_tint`
     /// never looks at for these states.
     pub(super) fn world_tint(&self, states: &[u32], biome_colours: impl FnOnce() -> [u32; 4]) -> BlockTint {

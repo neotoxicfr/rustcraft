@@ -6,7 +6,7 @@
 //! COMPARED to a value written here. An optimisation must never change one; an intended
 //! rendering fix replaces them (the failure message gives the new values).
 //!
-//! Game settings: bottom of the world −64, biome zoom seed of the capture, plains for
+//! Game settings: bottom of the world −64, plains for
 //! absent columns (variant: desert). The capture and the cache are checked first (`INPUT`).
 //! Values of the mesher of commit 08df4a1 (before optimisation series 2): computed on the
 //! branch whose `src/` differs from 08df4a1 only by the addition of `digest` and the removal of the
@@ -286,7 +286,7 @@ fn mesh_digests_match_stored() {
 
 /// Biome tint paths (C2-M06, C2-M14): each combination gives the stored fingerprints
 /// "default", "blend 0/1/7" and "absent columns as desert" on all the columns (the meshes of a
-/// pool thread follow one another: persistent memo and section buffers carried from one mesh to
+/// pool thread follow one another: section buffers carried from one mesh to
 /// the next); then `Tint` equals the direct computation without cache on a sample of columns,
 /// radii 0 to 7.
 #[test]
@@ -298,26 +298,18 @@ fn tint_paths_digests_match_stored() {
     keys.sort_unstable();
     let desert = d.biomes.iter().position(|b| b.name == "minecraft:desert").expect("desert") as u32;
     let (all, old) = (TintPaths::ALL, TintPaths::OLD);
-    let before_cells = TintPaths { uniform_cells: false, four_block_rows: false, ..all };
     let combos = [
         all,
         old,
-        before_cells,
         TintPaths { single_biome_zone: false, ..all },
-        TintPaths { lattice: false, ..all },
         TintPaths { grid: false, ..all },
         TintPaths { column_index: false, ..all },
         TintPaths { sliding_sums: 0, ..all },
         TintPaths { sliding_sums: 1, ..all },
-        TintPaths { uniform_cells: false, ..all },
-        TintPaths { four_block_rows: false, ..all },
         TintPaths { single_biome_zone: true, ..old },
-        TintPaths { lattice: true, ..old },
         TintPaths { grid: true, ..old },
         TintPaths { column_index: true, ..old },
         TintPaths { sliding_sums: 1, ..old },
-        TintPaths { uniform_cells: true, ..old },
-        TintPaths { grid: true, four_block_rows: true, ..old },
     ];
     let expected = |n: &str| EXPECTED.iter().find(|e| e.0 == n).expect("variant").1;
     for p in combos {

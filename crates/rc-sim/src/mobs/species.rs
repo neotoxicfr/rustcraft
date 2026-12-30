@@ -835,9 +835,9 @@ impl Kind {
         matches!(self, Kind::Rabbit | Kind::Fox | Kind::Silverfish | Kind::Endermite)
     }
 
-    /// `#freeze_immune_entity_types`.
+    /// `#immune_to_freezing`.
     pub fn freeze_immune(self) -> bool {
-        matches!(self, Kind::Stray | Kind::PolarBear | Kind::SnowGolem | Kind::Wither)
+        self.undead() || matches!(self, Kind::PolarBear | Kind::SnowGolem)
     }
 
     /// `#not_affected_by_geysers`: never launched by an active sulfur geyser.

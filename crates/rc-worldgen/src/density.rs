@@ -190,10 +190,10 @@ pub enum Df {
     },
     Cache(DfRef),
     BlendDensity(DfRef),
+    /// Read at the corners of the cells of size `cell` (x, y, z), linear between them (§ 3.8).
     Interpolated {
         input: DfRef,
-        cxz: i32,
-        cy: i32,
+        cell: [i32; 3],
     },
     Slice(Axis, i32, DfRef),
     FindTop {
@@ -446,12 +446,18 @@ fn parse_df(j: &Json) -> Result<Df, Error> {
         }
         "cache" => Ok(Df::Cache(child(j, "input")?)),
         "blend_density" => Ok(Df::BlendDensity(child(j, "input")?)),
-        "interpolated" => {
-            let (cxz, cy) = (i32_field(j, "cell_size_xz")?, i32_field(j, "cell_size_y")?);
-            if cxz <= 0 || cy <= 0 {
-                return Err(bad("cell size"));
-            }
-            Ok(Df::Interpolated { input: child(j, "input")?, cxz, cy })
+        "upscale" => {
+            let cell_size = |axis: &str| {
+                let j = j.get(axis).ok_or_else(|| bad(axis))?;
+                // The game's own data only interpolates in a straight line.
+                match j.get("mode").and_then(Json::as_str) {
+                    Some("interpolate_linear") => {}
+                    mode => return Err(bad(&format!("upscale: unhandled mode {mode:?}"))),
+                }
+                let size = i32_field(j, "cell_size")?;
+                if (1..=64).contains(&size) { Ok(size) } else { Err(bad("cell size")) }
+            };
+            Ok(Df::Interpolated { cell: [cell_size("x")?, cell_size("y")?, cell_size("z")?], input: child(j, "input")? })
         }
         "slice" => Ok(Df::Slice(axis_field(j, "axis")?, i32_field(j, "coordinate")?, child(j, "input")?)),
         "find_top_surface" => {
@@ -586,6 +592,26 @@ fn round_to_integer_with_library(v: f32, k: RoundKind) -> f32 {
     }
 }
 
+/// Values an interpolation can give over `input`: along z, x then y, the union of the weighted sums
+/// of two corners at each position in the cell.
+fn interpolated_range(input: Interval, [cx, cy, cz]: [i32; 3]) -> Interval {
+    [cz, cx, cy].into_iter().fold(input, |range, cell| {
+        Interval::encapsulating((0..cell).map(|k| {
+            let (near, far) = corner_weights(k, cell);
+            // In the game's order: a sum started at 0.
+            let near = Interval::add(Interval::exact(0.0), Interval::mul(Interval::exact(near), range));
+            Interval::add(near, Interval::mul(Interval::exact(far), range))
+        }))
+    })
+}
+
+/// Weights of the two corners around position `k` of a cell of size `cell`.
+#[inline]
+pub fn corner_weights(k: i32, cell: i32) -> (f32, f32) {
+    let far = k as f32 / cell as f32;
+    (1.0 - far, far)
+}
+
 pub fn range(df: &Df, r: &dyn Resolver) -> Interval {
     match df {
         Df::Const(v) => Interval::exact(v.0),
@@ -634,7 +660,7 @@ pub fn range(df: &Df, r: &dyn Resolver) -> Interval {
         Df::RangeChoice { inside, outside, .. } => Interval::encapsulating([range(inside, r), range(outside, r)]),
         Df::IntervalSelect { functions, .. } => Interval::encapsulating(functions.iter().map(|f| range(f, r))),
         Df::Cache(i) | Df::BlendDensity(i) | Df::Slice(_, _, i) => range(i, r),
-        Df::Interpolated { input, .. } => range(input, r),
+        Df::Interpolated { input, cell } => interpolated_range(range(input, r), *cell),
         Df::FindTop { upper, lower, .. } => {
             let lo = *lower as f32;
             Interval::of(lo, jmax(lo, range(upper, r).max))
@@ -767,7 +793,7 @@ pub fn rewrite_children(f: &DfRef, rule: &mut dyn Rewriter, resolver: &dyn Resol
         }
         Df::Cache(i) => Df::Cache(c(i)),
         Df::BlendDensity(i) => Df::BlendDensity(c(i)),
-        Df::Interpolated { input, cxz, cy } => Df::Interpolated { input: c(input), cxz: *cxz, cy: *cy },
+        Df::Interpolated { input, cell } => Df::Interpolated { input: c(input), cell: *cell },
         Df::Slice(a, k, i) => Df::Slice(*a, *k, c(i)),
         Df::FindTop { density, upper, lower, cell } => {
             let density = c(density);
@@ -882,7 +908,6 @@ mod tests {
             height: 384,
             sea_level: 63,
             legacy_random: false,
-            default_block: "minecraft:stone".into(),
             default_fluid: "minecraft:water".into(),
             router: std::array::from_fn(|_| zero.clone()),
             aquifers: None,

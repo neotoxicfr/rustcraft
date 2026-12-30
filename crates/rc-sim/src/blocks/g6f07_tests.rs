@@ -544,37 +544,20 @@ fn corals_in_warm_ocean() {
     assert_eq!(prop(&w, fan, "facing"), "east");
 }
 
-/// Warm ocean / plains border: the coral biome is read through the fuzzy zoom, not in the
-/// block's raw quart. On cells where the two readings differ, the wall fan of the first attempt
-/// follows the zoom.
+/// Warm ocean / plains border: the coral biome is the one of the very block that receives it.
 #[test]
-fn corals_follow_zoomed_biome() {
-    let mut w = world("coralzoom");
-    w.cmd(&format!("fillbiome 0 {} 0 7 {} 15 minecraft:warm_ocean", Y - 4, Y + 8));
+fn corals_follow_the_biome_of_their_block() {
+    let mut w = world("coralborder");
+    w.cmd(&format!("fillbiome 0 {} 0 6 {} 15 minecraft:warm_ocean", Y - 4, Y + 8));
     w.cmd(&format!("fill 0 {} 0 15 {} 15 minecraft:stone", Y - 1, Y - 1));
     w.cmd(&format!("fill 0 {Y} 0 15 {} 15 minecraft:water", Y + 3));
-    let seed = w.p.s.wgs.zoom_seed;
-    // Warm quart: quart x 0 or 1 (blocks 0 to 7 of chunk 0).
-    let warm = |qx: i32| (0..2).contains(&qx);
-    let mut probes: Vec<(P, bool)> = Vec::new();
-    for z in 0..16 {
-        for x in 5..11 {
-            let p = [x, Y, z];
-            let (qx, _, _) = rc_worldgen::biome::zoom(seed, p[0], p[1], p[2]);
-            let zoomed = warm(qx);
-            if zoomed != warm(x >> 2) && !probes.iter().any(|(q, z2)| *z2 == zoomed || (q[2] - z).abs() < 9) {
-                probes.push((p, zoomed));
-            }
-        }
-    }
-    assert!(!probes.is_empty(), "no cell where the zoom and the raw quart differ");
-    for (p, zoomed) in probes {
+    for (p, warm) in [([6, Y, 3], true), ([7, Y, 12], false)] {
         let wall = rel(p, Dir::West);
         w.set(wall, "minecraft:stone");
         w.hold(stack("minecraft:bone_meal", 1));
         w.click(wall, Dir::East, [1.0, 0.5, 0.5]);
         let fan = block(&w, p).ends_with("_coral_wall_fan");
-        assert_eq!(fan, zoomed, "cell {p:?}: fan {fan}, zoomed biome has corals {zoomed} ({})", w.name(p));
+        assert_eq!(fan, warm, "block {p:?}: fan {fan}, corals in its biome {warm} ({})", w.name(p));
     }
 }
 

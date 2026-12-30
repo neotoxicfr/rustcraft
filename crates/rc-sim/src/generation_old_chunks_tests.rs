@@ -55,7 +55,7 @@ fn chunks_too_old_to_convert_are_never_generated_over() {
         ("DataVersion".into(), Nbt::Int(crate::nbtio::UNCONVERTED)),
         ("xPos".into(), Nbt::Int(1)),
         ("zPos".into(), Nbt::Int(0)),
-        ("Status".into(), Nbt::String("minecraft:full".into())),
+        ("status".into(), Nbt::String("minecraft:full".into())),
         ("sections".into(), Nbt::List(Vec::new())),
     ]);
     let old_proto = Nbt::Compound(vec![
@@ -65,7 +65,7 @@ fn chunks_too_old_to_convert_are_never_generated_over() {
             Nbt::Compound(vec![
                 ("xPos".into(), Nbt::Int(2)),
                 ("zPos".into(), Nbt::Int(0)),
-                ("Status".into(), Nbt::String("features".into())),
+                ("status".into(), Nbt::String("features".into())),
             ]),
         ),
     ]);

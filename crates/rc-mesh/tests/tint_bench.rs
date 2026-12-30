@@ -16,7 +16,7 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use rayon::prelude::*;
-use rc_mesh::blocks::{TintCounters, TintPaths, mesh, record_tint_requests, replay_tint_requests, take_tint_counters};
+use rc_mesh::blocks::{TintPaths, mesh, record_tint_requests, replay_tint_requests};
 use rc_mesh::wire::MeshJob;
 
 /// Best and median of a list of timings.
@@ -32,16 +32,10 @@ fn tint_paths_bench() {
     let mut keys: Vec<(i32, i32)> = cols.keys().copied().collect();
     keys.sort_unstable();
     let (all, old) = (TintPaths::ALL, TintPaths::OLD);
-    // The paths before C2-M14: the reference of the new ones.
-    let before = TintPaths { uniform_cells: false, four_block_rows: false, ..all };
     let variants = [
         ("old", old),
-        ("before C2-M14", before),
-        ("+ uniform cells", TintPaths { uniform_cells: true, ..before }),
-        ("+ rows of four", TintPaths { four_block_rows: true, ..before }),
-        ("+ cells + rows", TintPaths { uniform_cells: true, four_block_rows: true, ..before }),
-        ("all except cells", TintPaths { uniform_cells: false, ..all }),
-        ("all except rows", TintPaths { four_block_rows: false, ..all }),
+        ("all except grid", TintPaths { grid: false, ..all }),
+        ("all except sums", TintPaths { sliding_sums: 0, ..all }),
         ("all", all),
     ];
     let rad: i32 = rc_data::env_str!("RC_TINT_BLEND").and_then(|v| v.parse().ok()).unwrap_or(2);
@@ -63,12 +57,10 @@ fn tint_paths_bench() {
     let n = variants.len();
     let (mut tint1, mut tintp, mut mesh1, mut meshp) =
         (vec![vec![]; n], vec![vec![]; n], vec![vec![]; n], vec![vec![]; n]);
-    let mut counters = vec![TintCounters::default(); n];
     let mut sums = vec![0u64; n];
     for pass in 0..7 {
         for k in 0..n {
             let i = (k + pass * 3) % n;
-            take_tint_counters();
             let s = Instant::now();
             let sum = one[i]
                 .iter()
@@ -76,7 +68,6 @@ fn tint_paths_bench() {
                 .fold(0u64, |h, (j, r)| h.rotate_left(5) ^ replay_tint_requests(j, &palette, variants[i].1, r));
             tint1[i].push(s.elapsed().as_secs_f64() * 1e3);
             if pass == 0 {
-                counters[i] = take_tint_counters();
                 sums[i] = sum;
             }
             let s = Instant::now();
@@ -101,15 +92,13 @@ fn tint_paths_bench() {
     }
     let total: usize = requests.iter().map(Vec::len).sum();
     eprintln!(
-        "radius {rad}, ms (best / median, gain of the best against 'before C2-M14'), 1 thread on {} columns, {} threads on {}, {total} recorded requests:",
+        "radius {rad}, ms (best / median, gain of the best against 'old'), 1 thread on {} columns, {} threads on {}, {total} recorded requests:",
         one[0].len(),
         rayon::current_num_threads(),
         par[0].len()
     );
-    let reference = [&tint1, &tintp, &mesh1, &meshp].map(|v| v[1].clone());
+    let reference = [&tint1, &tintp, &mesh1, &meshp].map(|v| v[0].clone());
     for i in 0..n {
-        let c = counters[i];
-        let share = |hits: u64| 100.0 * hits as f64 / c.zoomed_blocks.max(1) as f64;
         let mut line = format!("  {:<18}", variants[i].0);
         for (name, (times, base)) in ["tint 1t", "tint all", "mesh 1t", "mesh all"]
             .iter()
@@ -122,11 +111,7 @@ fn tint_paths_bench() {
             let (b0, _) = best_and_median(&mut base.clone());
             line += &format!("  {name} {b:7.1} / {m:7.1} ({:+5.1} %)", (b / b0 - 1.0) * 100.0);
         }
-        eprintln!(
-            "{line}  zooms {:>9}, uniform cells {:5.1} %",
-            c.zoomed_blocks,
-            share(c.uniform_cell_hits)
-        );
+        eprintln!("{line}");
     }
     assert!(sums.iter().all(|&s| s == sums[0]), "replayed colours differ between the paths: {sums:x?}");
 }

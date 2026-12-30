@@ -630,7 +630,7 @@ Instance: effect, duration (ticks, −1 = infinite), amplifier (0 = level I), am
 visible particles, icon, hidden effect (stack of weaker but longer instances).
 
 - **Adding**: refused if immune (types `immune_to_infested`, `immune_to_oozing`,
-  `ignores_poison_and_regen`). New → added, attribute modifiers set, packet
+  `immune_to_poison`, `immune_to_regeneration`). New → added, attribute modifiers set, packet
   `update_mob_effect`. Existing → merge:
   - stronger amplifier: if the new one is shorter, the old one is kept as a hidden effect;
     the new one's amplifier and duration are taken;

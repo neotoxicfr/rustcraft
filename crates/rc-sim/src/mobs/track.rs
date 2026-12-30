@@ -116,6 +116,8 @@ struct Way {
     bounces: Vec<([f64; 3], i16)>,
     /// Ticks of the last step; 0: no step after the bounces, or straight there without any.
     ticks: i16,
+    /// Told at once, because it was thrown about: its clients drop the steps they still follow.
+    now: bool,
 }
 
 impl Way {
@@ -130,7 +132,7 @@ impl Way {
         if steps.is_empty() || self.ticks > 0 {
             steps.push((pos, self.ticks.into()));
         }
-        PositionPath { linear, steps }
+        PositionPath { linear, now: self.now, steps }
     }
 
     /// The way from `base`, the place last told, to `pos`, each step from the one before; `None`: one of
@@ -142,14 +144,14 @@ impl Way {
         };
         if self.bounces.is_empty() {
             let d = step(base, pos)?;
-            return Some(if self.ticks == 0 { Delta::Linear(d) } else { Delta::Step(self.ticks.into(), d) });
+            return Some(if self.ticks == 0 { Delta::Linear(d) } else { Delta::Step(self.ticks.into(), d, self.now) });
         }
         let last = (self.ticks > 0).then_some((pos, self.ticks));
         let mut from = base;
         let steps = self.bounces.iter().copied().chain(last).map(|(to, ticks)| {
             Some((ticks.into(), step(std::mem::replace(&mut from, to), to)?))
         });
-        steps.collect::<Option<_>>().map(Delta::Steps)
+        steps.collect::<Option<_>>().map(|steps| Delta::Steps(steps, self.now))
     }
 }
 
@@ -173,7 +175,7 @@ fn interval_of(m: &Mob) -> i32 {
 pub(crate) struct PlayerTracker {
     of: Tracker,
     /// Its yaw at the tick before.
-    seen_yaw: i8,
+    seen_yaw: f32,
     /// The chunk section it was in at the tick before.
     section: [i32; 3],
     /// The world it is tracked in.
@@ -192,7 +194,7 @@ impl PlayerTracker {
             was_on_ground: p.on_ground,
             ..Default::default()
         };
-        PlayerTracker { of, seen_yaw: pack_degrees(p.yaw), section: section_of(p.pos), world: world.into() }
+        PlayerTracker { of, seen_yaw: p.yaw, section: section_of(p.pos), world: world.into() }
     }
 
     /// Whether the player has gone to another chunk section since the last tick of the tracker.
@@ -217,7 +219,7 @@ impl PlayerTracker {
     pub(crate) fn tick(&mut self, id: i32, p: &PlayerPlace, data_changed: bool) -> Option<PlayerMoves> {
         let (yaw, pitch) = (pack_degrees(p.yaw), pack_degrees(p.pitch));
         // The head follows at the end of the player's own tick, after this look in the game.
-        let head = std::mem::replace(&mut self.seen_yaw, yaw);
+        let head_yaw = std::mem::replace(&mut self.seen_yaw, p.yaw);
         self.section = section_of(p.pos);
         let t = &mut self.of;
         let tick = t.tick;
@@ -229,7 +231,7 @@ impl PlayerTracker {
         if !pass {
             return None;
         }
-        let way = t.take_way();
+        let way = t.take_way(p.needs_sync);
         let turned = yaw != t.last_yaw || pitch != t.last_pitch;
         let turn = || (unpack(yaw), unpack(pitch));
         let mut told = PlayerMoves::default();
@@ -257,8 +259,10 @@ impl PlayerTracker {
                     path: way.path(p.pos),
                     yaw: p.yaw,
                     pitch: p.pitch,
+                    head_yaw,
                     on_ground: p.on_ground,
                 }));
+                t.last_head = pack_degrees(head_yaw);
             } else if moved || turned {
                 step = Some(EntityEvent::Move(Move { id, on_ground: p.on_ground, delta, rot: turned.then(turn) }));
             }
@@ -275,6 +279,7 @@ impl PlayerTracker {
             (t.last_yaw, t.last_pitch) = (yaw, pitch);
         }
         told.steps[1] = step;
+        let head = pack_degrees(head_yaw);
         if head != t.last_head {
             t.last_head = head;
             told.head = Some(EntityEvent::Head { id, yaw: unpack(head) });
@@ -361,10 +366,10 @@ impl Tracker {
         self.since_step = self.since_step.saturating_add(1);
     }
 
-    /// The way since the last time it was taken, right after [`Self::look`].
-    fn take_way(&mut self) -> Way {
+    /// The way since the last time it was taken, right after [`Self::look`]; `now`: [`Way::now`].
+    fn take_way(&mut self, now: bool) -> Way {
         let ticks = std::mem::replace(&mut self.since_step, 1) - 1;
-        Way { bounces: self.bounces.take().map_or_else(Vec::new, |b| b.steps), ticks }
+        Way { bounces: self.bounces.take().map_or_else(Vec::new, |b| b.steps), ticks, now }
     }
 
     /// An entity that is not alive, looked at every `interval` ticks, bounced: the next tick of the tracker
@@ -1005,7 +1010,7 @@ impl Server {
             m.discard_changes();
             m.track.look(m.pos());
             if m.needs_sync || m.track.tick % interval_of(m) == 0 {
-                m.track.take_way();
+                m.track.take_way(false);
             }
             m.track.tick += 1;
             return;
@@ -1024,7 +1029,7 @@ impl Server {
         let pass = m.needs_sync || t_tick % interval_of(m) == 0 || dirty_data;
         m.track.look(m.pos());
         if pass {
-            let way = m.track.take_way();
+            let way = m.track.take_way(m.needs_sync);
             // A shulker, which only jumps from place to place, is the one living being without steps.
             let way = if m.kind == super::species::Kind::Shulker { Way::straight() } else { way };
             let yaw = pack_degrees(m.yaw);
@@ -1049,6 +1054,7 @@ impl Server {
                 m.track.was_on_ground = m.on_ground;
                 m.track.teleport_delay = 0;
                 self.sync_full(m, way);
+                m.track.last_head = pack_degrees(m.head_yaw);
                 sent_pos = true;
                 sent_rot = true;
             } else if send_pos {
@@ -1063,6 +1069,7 @@ impl Server {
                     sent_rot = rot;
                 } else {
                     self.sync_full(m, way);
+                    m.track.last_head = pack_degrees(m.head_yaw);
                     sent_rot = true;
                 }
                 sent_pos = true;
@@ -1162,7 +1169,7 @@ impl Server {
         let pass = tick % interval == 0 || t.needs_sync;
         t.look(pos);
         if pass {
-            let way = t.take_way();
+            let way = t.take_way(t.needs_sync);
             let way = if living { way } else { Way::straight() };
             t.needs_sync = false;
             t.teleport_delay += 1;
@@ -1180,7 +1187,10 @@ impl Server {
                 let step = match delta {
                     Some(_) => EntityEvent::Move(Move { id, on_ground, delta, rot: None }),
                     None => {
-                        EntityEvent::Sync(PositionSync { id, path: way.path(pos), yaw: rot[0], pitch: rot[1], on_ground })
+                        let (path, yaw, pitch) = (way.path(pos), rot[0], rot[1]);
+                        // Only a living being has a head.
+                        let head_yaw = if living { yaw } else { 0.0 };
+                        EntityEvent::Sync(PositionSync { id, path, yaw, pitch, head_yaw, on_ground })
                     }
                 };
                 let _ = self.send(Event::Entity(step));
@@ -1214,6 +1224,7 @@ impl Server {
             path: way.path(m.pos()),
             yaw: m.yaw,
             pitch: m.pitch,
+            head_yaw: m.head_yaw,
             on_ground: m.on_ground,
         };
         let _ = self.send(Event::Entity(EntityEvent::Sync(s)));

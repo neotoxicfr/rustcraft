@@ -9,7 +9,7 @@ use hashbrown::HashMap;
 use crate::Error;
 use crate::decor_blocks::{BlockId, BlockSet, Blocks, Dir, Prop, State};
 use crate::decor_data::DecorData;
-use crate::decor_region::Region;
+use crate::decor_region::{Hm, Region};
 use crate::decor_rng::DecoRng;
 use crate::decor_rules;
 use crate::json::Json;
@@ -568,6 +568,9 @@ impl Blockset {
     }
 }
 
+/// Bits of [`fluid_bits`] of a source.
+pub const SOURCES: u8 = 1 | 4;
+
 /// Fluids: bits 1 source water, 2 flowing water, 4 source lava, 8 flowing lava, 16 none.
 pub fn fluid_bits(b: &Blocks, s: State) -> u8 {
     match (b.fluid(s), b.is_source(s)) {
@@ -585,10 +588,8 @@ pub fn parse_fluids(j: &Json, b: &Blocks) -> Result<u8, Error> {
             return b.fluid_tag(t).ok_or_else(|| Error::Missing(format!("fluid tag {t}")));
         }
         Ok(match n.strip_prefix("minecraft:").unwrap_or(n) {
-            "water" => 1,
-            "flowing_water" => 2,
-            "lava" => 4,
-            "flowing_lava" => 8,
+            "water" => 1 | 2,
+            "lava" => 4 | 8,
             "empty" => 16,
             x => return Err(bad(format!("fluid {x}"))),
         })
@@ -604,6 +605,23 @@ pub fn parse_fluids(j: &Json, b: &Blocks) -> Result<u8, Error> {
         }
         _ => Err(bad("fluids")),
     }
+}
+
+/// Fluids of a predicate: those of its set whose state has the properties asked.
+fn fluids_asked(j: &Json, b: &Blocks) -> Result<u8, Error> {
+    let mut asked = parse_fluids(j.get("fluids").ok_or_else(|| bad("fluids"))?, b)?;
+    if let Some(state) = j.get("state") {
+        // Only the property the game's own data asks for.
+        let Json::Obj(asks) = state else { return Err(bad("state")) };
+        for (name, value) in asks.iter() {
+            asked &= match (name, value.as_str()) {
+                ("source", Some("true")) => SOURCES,
+                ("source", Some("false")) => 2 | 8,
+                _ => return Err(bad(format!("fluid property {name}"))),
+            };
+        }
+    }
+    Ok(asked)
 }
 
 // ---------------------------------------------------------------- Block predicates
@@ -622,6 +640,8 @@ pub enum Pred {
     InWorld([i32; 3]),
     Height(Anchor, Anchor),
     Volume([i32; 3], [i32; 3], Box<Pred>),
+    /// Under the height map, at the position itself.
+    BelowHeightmap(Hm),
     All(Vec<Pred>),
     Any(Vec<Pred>),
     Not(Box<Pred>),
@@ -696,7 +716,7 @@ impl Pred {
                 (o, Some(tag)) => Pred::Tag(o, tag),
                 (_, None) => Pred::Any(Vec::new()),
             },
-            "matching_fluids" => Pred::Fluids(off()?, parse_fluids(j.get("fluids").ok_or_else(|| bad("fluids"))?, b)?),
+            "matching_fluids" => Pred::Fluids(off()?, fluids_asked(j, b)?),
             "matching_biomes" => Pred::Biomes(biome_set(j.get("biomes"), c)?),
             "has_sturdy_face" => Pred::Sturdy(
                 off()?,
@@ -719,6 +739,9 @@ impl Pred {
                 }
                 Pred::Volume(min, max, Box::new(Pred::parse(j.get("match").ok_or_else(|| bad("match"))?, c)?))
             }
+            "below_heightmap" => Pred::BelowHeightmap(
+                j.get("heightmap").and_then(Json::as_str).and_then(Hm::from_name).ok_or_else(|| bad("heightmap"))?,
+            ),
             "all_of" => Pred::All(list("predicates")?),
             "any_of" => Pred::Any(list("predicates")?),
             "not" => Pred::Not(Box::new(Pred::parse(j.get("predicate").ok_or_else(|| bad("predicate"))?, c)?)),
@@ -743,6 +766,7 @@ impl Pred {
             Pred::Replaceable(o) => b.replaceable(at(o)),
             Pred::Survive(o, s) => decor_rules::can_survive(r, *s, [p[0] + o[0], p[1] + o[1], p[2] + o[2]]),
             Pred::InWorld(o) => !r.outside_height(p[1] + o[1]),
+            Pred::BelowHeightmap(h) => p[1] < r.height_at(*h, p[0], p[2]),
             Pred::Height(lo, hi) => {
                 let c = r.gen_ctx();
                 p[1] >= lo.resolve(c) && p[1] <= hi.resolve(c)

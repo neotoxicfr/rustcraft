@@ -73,8 +73,8 @@ const LAVA: Pouring =
 fn fluid_kind(data: &rc_data::VersionData, s: u32) -> u8 {
     let name = data.state(s).and_then(|i| data.fluids.get(usize::from(i.fluid))).map_or("", String::as_str);
     match name {
-        "minecraft:water" | "minecraft:flowing_water" => 1,
-        "minecraft:lava" | "minecraft:flowing_lava" => 2,
+        "minecraft:water" => 1,
+        "minecraft:lava" => 2,
         _ => 0,
     }
 }

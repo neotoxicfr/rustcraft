@@ -262,18 +262,16 @@ impl Server {
         for p in blast_cells.iter().copied() {
             self.wind_trigger_block(p);
         }
-        // 4. Packet to each player within 64 blocks, with its own knockback.
+        // 4. Knockback of each player, then the packet to those within 64 blocks.
         // Radius of at least 2 with interaction (trigger): big burst, otherwise small.
         let emitter = if radius >= 2.0 { "minecraft:gust_emitter_large" } else { "minecraft:gust_emitter_small" };
         let ex = rc_client::extra::Explosion {
             center,
             radius,
             blocks: blast_cells.len() as i32,
-            knockback: None,
-            particle: self.blast_particle(emitter, paths.lookups_once),
-            sound: SoundRef::Id(self.sound_event_id(sound, paths.lookups_once)),
+            particle: Some(self.blast_particle(emitter, paths.lookups_once)),
+            sound: Some(SoundRef::Id(self.sound_event_id(sound, paths.lookups_once))),
             block_particles: Vec::new(),
-            play_sound: true,
         };
         self.send_explosion(ex, player_kb, &peers);
         for (who, kb) in peers {

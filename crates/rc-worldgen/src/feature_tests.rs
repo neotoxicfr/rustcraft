@@ -128,16 +128,16 @@ fn replaceable_blocks_is_a_block_set() {
     assert!(with(predicate).is_err());
 }
 
-/// The radius of a large dripstone goes from 1 to 16: past 16, the shift allowed to the wind was
+/// The radius of a large speleothem goes from 1 to 16: past 16, the shift allowed to the wind was
 /// negative and the first anchoring panicked.
 #[test]
-fn large_dripstone_radius_is_bounded() {
+fn large_speleothem_radius_is_bounded() {
     let Some(w) = world_data() else { return };
     let with = |radius: &str| {
         load(
             w,
             &format!(
-                r#"{{"type": "minecraft:large_dripstone", "replaceable_blocks": "minecraft:stone",
+                r#"{{"type": "minecraft:large_speleothem", "base_block": "minecraft:dripstone_block", "replaceable_blocks": "minecraft:stone",
                     "column_radius": {radius}, "height_scale": 1.0, "max_column_radius_to_cave_height_ratio": 0.5,
                     "stalactite_bluntness": 1.0, "stalagmite_bluntness": 1.0, "wind_speed": 0.5,
                     "min_radius_for_wind": 1, "min_bluntness_for_wind": 0.0}}"#
@@ -394,18 +394,18 @@ fn noise_providers_of_a_command_read_their_seed() {
     }
 }
 
-/// The fluid of a spring: a source whatever its properties, a flowing one of the level its
-/// properties give, 1 and falling by default. Before: always a source.
+/// The fluid of a spring: a source unless its properties say it flows, then of the level they give; a
+/// full flowing one falls.
 #[test]
 fn a_spring_places_the_fluid_state_written() {
     let Some(w) = world_data() else { return };
     let cases = [
-        (r#""minecraft:water", "properties": {"falling": "true"}"#, "water[level=0]"),
-        (r#""minecraft:flowing_water""#, "water[level=15]"),
-        (r#""minecraft:flowing_water", "properties": {"falling": "false"}"#, "water[level=7]"),
-        (r#""minecraft:flowing_water", "properties": {"falling": "false", "level": "8"}"#, "water[level=0]"),
-        (r#""flowing_lava", "properties": {"falling": "true", "level": "6"}"#, "lava[level=10]"),
-        (r#""flowing_lava", "properties": {"falling": "no", "level": "9"}"#, "lava[level=15]"),
+        (r#""minecraft:water""#, "water[level=0]"),
+        (r#""minecraft:water", "properties": {"source": "true", "level": "3"}"#, "water[level=0]"),
+        (r#""minecraft:water", "properties": {"source": "false"}"#, "water[level=8]"),
+        (r#""minecraft:water", "properties": {"source": "false", "level": "7"}"#, "water[level=1]"),
+        (r#""lava", "properties": {"source": "false", "level": "2"}"#, "lava[level=6]"),
+        (r#""lava", "properties": {"source": "no", "level": "9"}"#, "lava[level=0]"),
     ];
     for (fluid, expected) in cases {
         let json =

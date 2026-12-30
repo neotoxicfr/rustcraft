@@ -75,11 +75,10 @@ impl Server {
         }
     }
 
-    /// Fluid EXACTLY `minecraft:water` (source or captive water), without flowing water: the
-    /// fluid tags of the frog and the axolotl only contain the source.
+    /// Water source (or captive water), without flowing water: what the frog and the axolotl look
+    /// for.
     pub(crate) fn mob_source_water(&self, p: [i32; 3]) -> bool {
-        let Some(i) = self.data.state(self.st(p)) else { return false };
-        i.fluid != 0 && self.bs.t.fluid_water_source.get(i.fluid as usize).copied().unwrap_or(false)
+        self.fluid_at(p).is_still_water()
     }
 
     pub(crate) fn has_collision(&self, p: [i32; 3]) -> bool {
@@ -243,87 +242,14 @@ impl Server {
         min_y + v as i32
     }
 
-    /// Biome of block `p` as the game reads it (registry index): the 4×4×4 cell chosen by the
-    /// hashed-seed fuzzy zoom, which near a border is often a neighbour of the block's own cell.
-    /// A chosen cell outside the loaded chunks: the block's own (same fallback as `biome_of`).
+    /// Biome of block `p` (registry index), height clamped to the world; `None` outside the loaded
+    /// chunks.
+    #[inline]
     pub(crate) fn biome_at(&self, p: [i32; 3]) -> Option<usize> {
-        self.biome_at_with(p, rc_data::opt_switch!("RUSTCRAFT_OPT_BIOME_UNIFORM_SECTION_SHORTCUT"))
-    }
-
-    /// `biome_at`; `uniform_section_shortcut`: the zoom is skipped where it cannot matter
-    /// (`RUSTCRAFT_OPT_BIOME_UNIFORM_SECTION_SHORTCUT`, on by default, `=0` always zooms).
-    pub(crate) fn biome_at_with(&self, p: [i32; 3], uniform_section_shortcut: bool) -> Option<usize> {
-        if uniform_section_shortcut && let Some(biome) = self.biome_of_uniform_sections_around(p) {
-            return Some(biome);
-        }
-        let (qx, qy, qz) = rc_worldgen::biome::zoom(self.wgs.zoom_seed, p[0], p[1], p[2]);
-        self.stored_biome_at([qx << 2, qy << 2, qz << 2]).or_else(|| self.stored_biome_at(p))
-    }
-
-    /// The biome of block `p` without running the zoom, when the zoom cannot change it: every
-    /// section holding one of the eight cells it chooses among is loaded and holds one single
-    /// biome, the same for all (one section most of the time, eight in four chunks at most).
-    /// `None`: the zoom must run.
-    pub(crate) fn biome_of_uniform_sections_around(&self, p: [i32; 3]) -> Option<usize> {
-        self.uniform_sections_biome(p, true)
-    }
-
-    /// Sabotaged shortcut (sections not compared with each other): the equivalence test of the
-    /// shortcut must reject it.
-    #[cfg(test)]
-    pub(crate) fn biome_of_uniform_sections_sabotaged(&self, p: [i32; 3]) -> Option<usize> {
-        self.uniform_sections_biome(p, false)
-    }
-
-    fn uniform_sections_biome(&self, p: [i32; 3], compare_sections: bool) -> Option<usize> {
-        // On each axis the zoom picks the cell of `p - 2` or the next one; four cells per
-        // section and per chunk on each axis.
-        let first_cell = p.map(|v| v.wrapping_sub(2) >> 2);
-        let last_cell = first_cell.map(|cell| cell.wrapping_add(1));
-        // Heights clamped to the world's sections, like the stored read the zoom ends with.
-        let top_section = self.dim.height.sections as i32 - 1;
-        let section_of = |cell_y: i32| ((cell_y << 2).wrapping_sub(self.dim.height.min_y) >> 4).clamp(0, top_section);
-        let (low, high) = (section_of(first_cell[1]), section_of(last_cell[1]));
-        let mut uniform: Option<u32> = None;
-        for chunk_x in first_cell[0] >> 2..=last_cell[0] >> 2 {
-            for chunk_z in first_cell[2] >> 2..=last_cell[2] >> 2 {
-                let chunk = self.chunks.get(&(chunk_x, chunk_z))?.as_ref()?;
-                for section in low..=high {
-                    let rc_world::Container::Single(biome) = chunk.sections.get(section as usize)?.biomes else {
-                        return None;
-                    };
-                    if uniform.replace(biome).is_some_and(|other| compare_sections && other != biome) {
-                        return None;
-                    }
-                }
-            }
-        }
-        uniform.map(|biome| biome as usize)
-    }
-
-    /// Biome stored for the 4×4×4 cell that holds block `p`, without the zoom: what the game
-    /// reads for an environment attribute (all but the natural mob spawns, read per block).
-    pub(crate) fn stored_biome_at(&self, p: [i32; 3]) -> Option<usize> {
         let c = self.chunks.get(&(p[0] >> 4, p[2] >> 4))?.as_ref()?;
-        self.biome_cell_in(c, p)
-    }
-
-    /// Biome of the cell holding block `p` in chunk `c` (the chunk of `p`), height clamped to
-    /// the world.
-    #[inline]
-    pub(crate) fn biome_cell_in(&self, c: &crate::chunk::Chunk, p: [i32; 3]) -> Option<usize> {
-        let (section, cell) = self.biome_cell_index(p);
-        Some(c.sections.get(section)?.biomes.get(cell) as usize)
-    }
-
-    /// Where the biome of block `p` is stored in its chunk: index of the section (from the
-    /// bottom of the world, height clamped to it) and of the 4×4×4 cell in that section. Shared
-    /// by every reader of a stored cell, loaded or saved, so they always agree on the cell.
-    #[inline]
-    pub(crate) fn biome_cell_index(&self, p: [i32; 3]) -> (usize, usize) {
         let ly = (p[1] - self.dim.height.min_y).clamp(0, self.dim.height.sections as i32 * 16 - 1);
-        let cell = (((ly & 15) >> 2) * 4 + ((p[2] & 15) >> 2)) * 4 + ((p[0] & 15) >> 2);
-        ((ly >> 4) as usize, cell as usize)
+        let block = rc_world::block_index((p[0] & 15) as usize, (ly & 15) as usize, (p[2] & 15) as usize);
+        Some(c.sections.get((ly >> 4) as usize)?.biomes.get(block) as usize)
     }
 
     pub(crate) fn biome_name(&self, p: [i32; 3]) -> String {
@@ -333,11 +259,6 @@ impl Server {
     /// Like `biome_name`, without copy (spawn attempts).
     pub(crate) fn biome_str(&self, p: [i32; 3]) -> &str {
         self.biome_id_name(self.biome_at(p))
-    }
-
-    /// Name of the biome `stored_biome_at` reads (environment attributes).
-    pub(crate) fn stored_biome_str(&self, p: [i32; 3]) -> &str {
-        self.biome_id_name(self.stored_biome_at(p))
     }
 
     /// Name of a biome of the registry (`None`: the first one, like an unloaded chunk).

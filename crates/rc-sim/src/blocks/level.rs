@@ -238,14 +238,9 @@ impl Fluid {
         self.kind == 0
     }
 
-    /// Exact type of the game (source and flowing are two types): 0 empty, 1 water, 2 flowing
-    /// water, 3 lava, 4 flowing lava.
-    pub fn type_id(self) -> u8 {
-        match (self.kind, self.source) {
-            (0, _) => 0,
-            (k, true) => k * 2 - 1,
-            (k, false) => k * 2,
-        }
+    /// Source of water, the only fluid a block can hold along with its own state.
+    pub fn is_still_water(self) -> bool {
+        self.kind == 1 && self.source
     }
 
     pub fn own_height(self) -> f32 {

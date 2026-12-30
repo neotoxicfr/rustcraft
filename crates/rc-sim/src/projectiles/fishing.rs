@@ -406,9 +406,10 @@ impl Server {
             }
             let s = rc_packets::entity::PositionSync {
                 id: p.id,
-                path: rc_packets::entity::PositionPath { linear: true, steps: vec![(p.pos, 0)] },
+                path: rc_packets::entity::PositionPath::straight(p.pos),
                 yaw: p.yaw,
                 pitch: p.pitch,
+                head_yaw: 0.0,
                 on_ground: p.on_ground,
             };
             self.tell_holders(p.track.observers, Event::Entity(EntityEvent::Sync(s)));
@@ -545,9 +546,7 @@ impl Server {
         if info.is_some_and(|i| i.has(rc_data::flags::AIR) || Some(i.block) == lily_pad) {
             return OpenWaterCell::Above;
         }
-        let source_water = info.is_some_and(|i| {
-            i.fluid != 0 && self.bs.t.fluid_water_source.get(usize::from(i.fluid)).copied().unwrap_or(false)
-        });
+        let source_water = info.is_some_and(|i| i.has(rc_data::flags::FLUID_SOURCE));
         let inside =
             self.phys.fluids.fluid(s) == rc_physics::Fluid::Water && source_water && self.phys.shape(s).is_empty();
         if inside { OpenWaterCell::Inside } else { OpenWaterCell::Invalid }

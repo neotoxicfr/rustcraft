@@ -2336,12 +2336,12 @@ impl Server {
             let sound = match &cons["sound"] {
                 serde_json::Value::String(t) => Some(t.as_str()),
                 o => o["sound_id"].as_str(),
+            };
+            if let Some(sound) = sound {
+                let rng = &mut self.life.rng;
+                let pitch = 1.0 + 0.4 * (rng.next_float() - rng.next_float());
+                self.play_sound(sound, 6, self.pos, 1.0, pitch);
             }
-            .unwrap_or("minecraft:entity.generic.eat")
-            .to_owned();
-            let rng = &mut self.life.rng;
-            let pitch = 1.0 + 0.4 * (rng.next_float() - rng.next_float());
-            self.play_sound(&sound, 6, self.pos, 1.0, pitch);
             let v = &mut self.life.vit;
             v.food = (v.food + nutrition).clamp(0, 20);
             v.saturation = (v.saturation + sat).clamp(0.0, v.food as f32);

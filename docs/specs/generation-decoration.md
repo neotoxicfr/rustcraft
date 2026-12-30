@@ -381,7 +381,7 @@ ignored). Drawing an element from a list = `list[next_int(len)]`. Randomly drawn
 | `matching_blocks` (`blocks`: list/tag/identifier) | block at p+offset ∈ blocks |
 | `matching_block_tag` (`tag`) | block ∈ tag |
 | `matching_fluids` (`fluids`) | the block's FLUID state ∈ fluids |
-| `matching_biomes` (`biomes`) | zoomed biome at p (offset ignored) ∈ biomes |
+| `matching_biomes` (`biomes`) | biome of the block p (offset ignored) ∈ biomes |
 | `has_sturdy_face` (`direction`) | the `direction` face of the block at p+offset is full ("complete" support shape) |
 | `solid` (obsolete) | the block is "solid" (legacy property of the state) |
 | `replaceable` | the state is replaceable (tall grass, air, fluids, snow layer…) |
@@ -753,7 +753,7 @@ Type registry (59): `bamboo`, `block_blob`, `block_column`, `block_pile`, `blue_
 `bonus_chest`, `chorus_plant`, `coral_claw`, `coral_tree`, `delta_feature`, `disk`,
 `end_gateway`, `end_island`, `end_platform`, `end_podium`, `end_spike`, `fallen_tree`,
 `fill_layer`, `fossil`, `freeze_top_layer`, `geode`, `huge_brown_mushroom`, `huge_fungus`,
-`huge_red_mushroom`, `iceberg`, `lake`, `large_dripstone`, `monster_room`,
+`huge_red_mushroom`, `iceberg`, `lake`, `large_speleothem`, `monster_room`,
 `multiface_growth`, `netherrack_replace_blobs`, `no_op`, `ore`, `overlay`,
 `projected_random_patchy_square`, `random_boolean_selector`, `random_neighbor_spread`,
 `random_selector`, `replace_single_block`, `root_system`, `scattered_ore`, `sculk_patch`,
@@ -799,7 +799,7 @@ Nether glowstone are generic; poplars, sulfur and fallen trunks appear.
 | `random_neighbor_spread` | `block`, `accepted_neighbors`, `can_replace`, `attempts` (1..3000), `xz_offset`, `y_offset` | places block at p (unconditionally); N = attempts; N times: q = p + (xz, y, xz) drawn in this order; if `can_replace(q)`: count the neighbours (order down, up, north, south, west, east) ∈ accepted, stopping at 2; if exactly 1 → placement. True (Nether glowstone) |
 | `projected_random_patchy_square` | `block`, `project_through`, `size` (1..16), `max_projection_height` | s = size; b = s² + 1; for dx = −s..s, dz = −s..s: if next_int(b) < b − |dx|·|dz|: q = p + (dx,0,dz); k = max; while `project_through(q − y)`: q −= y; k−−; if k ≤ 0 stop; optional state at q → placement. True |
 | `void_start_platform` | — | if the chunk is more than 1 away (Chebyshev distance) from chunk (0,0) → true without doing anything. Centre c = (8, p.y + 3, 8); for z then x of the chunk: if max(|x−8|, |z−8|) ≤ 16: placement at (x, c.y, z) of stone, except at c itself: cobblestone. True |
-| `freeze_top_layer` | — | for dx, dz = 0..15: t = (x, MOTION_BLOCKING(x,z), z), d = t − y; biome = zoomed biome at t; if freeze(d) → ice at d; if snow(t) → snow layer at t, and if the block at d has `snowy` → `snowy=true` |
+| `freeze_top_layer` | — | for dx, dz = 0..15: t = (x, MOTION_BLOCKING(x,z), z), d = t − y; biome = biome at t; if freeze(d) → ice at d; if snow(t) → snow layer at t, and if the block at d has `snowy` → `snowy=true` |
 | `bonus_chest` | — | xs = shuffle of the chunk's 16 x, zs = shuffle of the 16 z (both by "shuffled list" § 5.1.8, x first); for x of xs, z of zs: c = `MOTION_BLOCKING_NO_LEAVES` position at (x, z); if c empty or without collision: chest (loot table `chests/spawn_bonus_chest`, loot seed drawn), torches on the 4 horizontal sides (north, east, south, west) if they hold; true. Otherwise false |
 
 Freeze/snow (biome at t): temperature(p) = biome temperature modified (`frozen`: see
@@ -909,7 +909,7 @@ carving: for x, z, y with G : if can_replace_with_air_or_fluid : y ≥ 4 → cav
     (+ tick scheduled 0 + marking above) ; otherwise fl
 barrier: br = barrier.state(o) ; if br not air : for x, z, y edge : if y < 4 or next_int(2) ≠ 0
     (draw ONLY if y ≥ 4) : if block "solid" and can_replace_with_barrier → br + marking
-if fl is water: for x, z: q = o + (x, 4, z) ; if freeze(q) (zoomed biome at q) and
+if fl is water: for x, z: q = o + (x, 4, z) ; if freeze(q) (biome at q) and
     can_replace_with_air_or_fluid(q) → ice
 true
 ```
@@ -1350,7 +1350,7 @@ pool_possible(s) : the block is neither water, nor base, nor tip ; no water abov
 "Known column height" = ceiling and floor' present; height = ceiling − floor' − 1.
 `clamped_map(v, a, b, c, d)` = c + (d − c)·clamp((v − a)/(b − a), 0, 1).
 
-**`large_dripstone`** — `replaceable_blocks`, `floor_to_ceiling_search_range` (30),
+**`large_speleothem`** — `base_block`, `replaceable_blocks`, `floor_to_ceiling_search_range` (30),
 `column_radius`, `height_scale`, `max_column_radius_to_cave_height_ratio`,
 `stalactite_bluntness`, `stalagmite_bluntness`, `wind_speed`, `min_radius_for_wind`,
 `min_bluntness_for_wind`.

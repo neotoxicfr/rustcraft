@@ -443,10 +443,11 @@ fn block_components_and_fluid_state() {
     let fluid = |state: Value| json!({"fluid": {"state": state}});
     let at = |p: &Probe, y: f64, v: Value| p.s.p_location(&v, 9.5, y, 9.5);
     let wet = f64::from(G) - 0.5;
-    assert!(at(&p, wet, fluid(json!({"falling": "false"}))), "a source does not fall");
-    assert!(!at(&p, wet, fluid(json!({"falling": "true"}))));
-    assert!(!at(&p, wet, fluid(json!({"level": "8"}))), "a source has no level");
-    assert!(!at(&p, wet + 1.0, fluid(json!({"falling": "false"}))), "no fluid, no property");
+    assert!(at(&p, wet, fluid(json!({"source": "true"}))));
+    assert!(!at(&p, wet, fluid(json!({"source": "false"}))));
+    assert!(at(&p, wet, fluid(json!({"level": "8"}))), "a source is full");
+    assert!(!at(&p, wet, fluid(json!({"falling": "false"}))), "no such property");
+    assert!(!at(&p, wet + 1.0, fluid(json!({"source": "false"}))), "no fluid, no property");
 }
 
 /// A partial predicate asks for the component it reads: a stone holds no container, even an empty
@@ -640,7 +641,7 @@ fn a_criterion_sees_how_the_struck_guest_moves() {
     let advancement = json!({"criteria": {"crouched": struck("is_sneaking"), "ran": struck("is_sprinting")}});
     let pack = dir.join("datapacks").join("t");
     std::fs::create_dir_all(pack.join("data/t/advancement")).expect("pack folder");
-    let meta = r#"{"pack":{"description":"t","pack_format":121,"min_format":121,"max_format":121}}"#;
+    let meta = r#"{"pack":{"description":"t","pack_format":129,"min_format":129,"max_format":129}}"#;
     std::fs::write(pack.join("pack.mcmeta"), meta).expect("pack file");
     std::fs::write(pack.join("data/t/advancement/struck.json"), advancement.to_string()).expect("pack file");
     let mut p = crate::tests_g3f13::reopen(&dir, data);

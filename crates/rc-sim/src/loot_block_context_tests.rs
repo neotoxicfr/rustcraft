@@ -11,8 +11,11 @@ use rc_proto::nbt::Nbt;
 use crate::loot::{BlockProps, Ctx, Loot};
 use crate::player::Stack;
 
-/// Fingerprint of every block table, recorded before the borrowed context.
-const BLOCK_TABLES_FINGERPRINT: u64 = 0x651f_c71b_4e03_9258;
+/// Fingerprint of every block table, recorded before the borrowed context. Recorded again with 26.4.1
+/// (0x651f_c71b_4e03_9258 before): its new blocks are drawn too, the jukebox has one more property,
+/// and the seeds are numbers of states; seeded alike, every other block draws what the 26.3 code
+/// drew (measured).
+const BLOCK_TABLES_FINGERPRINT: u64 = 0x46d4_4259_de18_54aa;
 
 /// Up to `count` states of the block, spread over its whole range, its default state first.
 fn sample_states(block: &rc_data::BlockInfo, count: u32) -> Vec<u32> {

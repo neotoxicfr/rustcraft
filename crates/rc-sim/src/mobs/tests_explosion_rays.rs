@@ -293,7 +293,9 @@ const FROZEN: &[(&str, &str)] = &[
     // ECART-M12: the player's velocity on the server is simulated at each tick; with the former
     // damping and sending alone put back 7dc2629fbc8f8e6f again (measured).
     ("player", "7cdc9992dc49e114"),
-    ("blocks", "a5233ee5c37ef9bd"),
+    // The numbers of the states, which 26.4.1 gives anew (a5233ee5c37ef9bd before): written as names,
+    // the 368,641 blocks of the scenes are those of the 26.3 code (measured).
+    ("blocks", "5dea71cb79b2d81a"),
 ];
 
 /// Median of 3 timings of `n` calls of `f`, in microseconds per call.

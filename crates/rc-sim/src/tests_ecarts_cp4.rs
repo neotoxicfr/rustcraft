@@ -288,13 +288,13 @@ fn liquids_a_structure_touches_flow_at_their_own_pace() {
         let (wd, _) = s.place_data().expect("generation data");
         let mut left = rc_worldgen::decor_region::DecoChunk::new(c.0, c.1, 0, 256);
         for y in 0..8 {
-            left.fluid_ticks.push(([at[0], 100 + i32::from(y), at[2]], y % 4, y > 3));
+            left.fluid_ticks.push(([at[0], 100 + i32::from(y), at[2]], y % 2, y > 3));
         }
         s.deco_finish(&[left], &wd.blocks);
         let mut left = waits(&s, c);
         left.sort_unstable();
         let delays: Vec<i64> = left.iter().map(|t| t.2).collect();
-        assert_eq!(delays, [0, 0, 0, 0, 5, 5, slow, slow], "{dimension}");
+        assert_eq!(delays, [0, 0, 0, 0, 5, slow, 5, slow], "{dimension}");
     }
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);

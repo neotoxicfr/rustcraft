@@ -79,10 +79,11 @@ fn difficulty_and_game_rules() {
     assert_eq!(v.len(), 58, "rules available");
     assert!(v.iter().any(|(k, x)| k == "minecraft:keep_inventory" && x == "false"));
     let ticks = v.iter().find(|(k, _)| k == "minecraft:random_tick_speed").map(|x| x.1.clone()).unwrap();
+    let rule = |name: &str| data.registry_id("minecraft:game_rule", name).expect("rule") as i32;
     link.send_set_game_rules(&[
-        ("minecraft:keep_inventory".into(), "true".into()),
-        ("minecraft:random_tick_speed".into(), "-4".into()),
-        ("minecraft:spawn_phantoms".into(), "yes".into()),
+        (rule("minecraft:keep_inventory"), "true".into()),
+        (rule("minecraft:random_tick_speed"), "-4".into()),
+        (rule("minecraft:spawn_phantoms"), "yes".into()),
     ])
     .unwrap();
     let msg = wait(

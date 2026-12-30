@@ -55,7 +55,7 @@ fn open_with_pack(tag: &str, pack: &[(&str, &str)]) -> Option<(Probe, PathBuf)> 
     Some((crate::tests_g3f13::reopen(&dir, data), dir))
 }
 
-const PACK_FORMAT: &str = r#"{"pack":{"description":"t","pack_format":121,"min_format":121,"max_format":121}}"#;
+const PACK_FORMAT: &str = r#"{"pack":{"description":"t","pack_format":129,"min_format":129,"max_format":129}}"#;
 
 fn adv(p: &Probe, id: &str) -> usize {
     *p.s.prog.tree.index.get(id).unwrap_or_else(|| panic!("advancement {id} absent from the tree"))

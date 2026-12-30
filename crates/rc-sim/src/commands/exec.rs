@@ -1544,7 +1544,7 @@ mod dimension_and_return_tests {
             std::fs::create_dir_all(file.parent().expect("parent")).expect("pack folder");
             std::fs::write(file, body).expect("pack file");
         };
-        write("pack.mcmeta", r#"{"pack":{"description":"rr","min_format":121,"max_format":121}}"#);
+        write("pack.mcmeta", r#"{"pack":{"description":"rr","min_format":129,"max_format":129}}"#);
         write("data/rr/tags/function/empty.json", r#"{"values":[]}"#);
         write("data/rr/function/notag.mcfunction", "return run function #rr:empty\nreturn 7\n");
         write("data/rr/function/badstep.mcfunction", "return run execute in minecraft:nope run say a\nreturn 7\n");

@@ -445,7 +445,9 @@ impl TerrainGenerator {
         let mut g = Generator::new_blending(pack, settings_id, seed, blends)?;
         let mut blocks = BlockTable::new(pack);
         let s = g.settings.clone();
-        let default_block = blocks.intern(&s.default_block);
+        // What the noise leaves solid stays unnamed until the material rules give it a block: stone
+        // stands for it meanwhile (no rule of the game leaves a solid cell without a block).
+        let default_block = blocks.intern("minecraft:stone");
         let default_fluid = blocks.intern(&s.default_fluid);
         let lava = blocks.intern("minecraft:lava");
         blocks.intern("minecraft:water");
@@ -518,7 +520,7 @@ impl TerrainGenerator {
         }
         let beard_ok = matches!(&*top, Df::Binary(Binary::Add, _, r) if **r == Df::Simple(Simple::Beardifier));
         let lazy_step = g.program.nodes.iter().fold(8i64, |l, n| match n {
-            crate::sampler::S::Interpolated { cy, .. } => {
+            crate::sampler::S::Interpolated { cell: [_, cy, _], .. } => {
                 let (mut a, mut b) = (l, i64::from(*cy));
                 while b != 0 {
                     (a, b) = (b, a % b);

@@ -114,7 +114,7 @@ macro_rules! kinds {
 
 kinds! {
     Block = "block", BlockCrumble = "block_crumble", DustPillar = "dust_pillar", Item = "item",
-    ItemSnowball = "item_snowball", ItemSlime = "item_slime", ItemCobweb = "item_cobweb", Poof = "poof",
+    ItemSnowball = "freezing", ItemSlime = "item_slime", ItemCobweb = "item_cobweb", Poof = "poof",
     Smoke = "smoke", LargeSmoke = "large_smoke", Ash = "ash", WhiteAsh = "white_ash", Flame = "flame",
     SoulFireFlame = "soul_fire_flame", SmallFlame = "small_flame", CopperFireFlame = "copper_fire_flame",
     Lava = "lava", DrippingWater = "dripping_water", DrippingLava = "dripping_lava",
@@ -556,8 +556,8 @@ impl rc_assets::item::EvalEnv for GroundItem {
 }
 
 /// Biome colour of kind `kind` (`rc_data::tint`, grass to water) at block `at`, blended like
-/// the game: integer average over (2r + 1)² blocks at the same height, each taken from the biome of the
-/// blurred zoom; absent column: plains.
+/// the game: integer average over (2r + 1)² blocks at the same height, each with its own biome;
+/// absent column: plains.
 fn biome_color(
     view: &crate::environ::WorldView<'_>,
     (palette, rad, plains): &(std::sync::Arc<rc_mesh::blocks::BiomePalette>, i32, u32),
@@ -569,7 +569,7 @@ fn biome_color(
     let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
     for z in at[2] - rad..=at[2] + rad {
         for x in at[0] - rad..=at[0] + rad {
-            let id = view.biome_full(x, at[1], z, *plains);
+            let id = view.biome(x, at[1], z, *plains);
             let mut c = palette.get(id as usize).map_or(0xff_ffff, |c| c[k]);
             if c == SWAMP_GRASS {
                 c = swamp_grass(x, z);

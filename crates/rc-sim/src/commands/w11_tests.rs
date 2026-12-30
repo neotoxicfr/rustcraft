@@ -68,7 +68,7 @@ pub(super) fn open(tag: &str) -> Option<(Server, rc_client::Session, std::path::
     let copy = crate::tests::fresh_copy(&world, tag);
     let pack = copy.join("datapacks").join("w11");
     std::fs::create_dir_all(pack.join("data/t/function")).unwrap();
-    std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"pack_format":121,"description":"t"}}"#).unwrap();
+    std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"pack_format":129,"description":"t"}}"#).unwrap();
     for (name, body) in FUNCTIONS {
         std::fs::write(pack.join(format!("data/t/function/{name}.mcfunction")), body).unwrap();
     }

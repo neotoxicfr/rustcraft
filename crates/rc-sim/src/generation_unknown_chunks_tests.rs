@@ -69,7 +69,7 @@ fn newer((x, z): (i32, i32), status: &str) -> Nbt {
         ("DataVersion", Nbt::Int(crate::chunk::DATA_VERSION + 1)),
         ("xPos", Nbt::Int(x)),
         ("zPos", Nbt::Int(z)),
-        ("Status", Nbt::String(status.into())),
+        ("status", Nbt::String(status.into())),
         ("sections", Nbt::List(vec![section])),
     ])
 }

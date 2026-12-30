@@ -375,23 +375,22 @@ impl Server {
                 }
             }
         }
-        // 4. Packet to each player within 64 blocks, carrying that player's own knockback, also
-        //    given to its server velocity.
+        // 4. Its knockback to each player it pushed (also given to its server velocity), then the
+        //    packet to those within 64 blocks.
         let small = radius < 2.0 || !griefing;
         let indexed = paths.lookups_once;
         let ex = rc_client::extra::Explosion {
             center,
             radius,
             blocks: count,
-            knockback: None,
-            particle: self
-                .blast_particle(if small { "minecraft:explosion" } else { "minecraft:explosion_emitter" }, indexed),
-            sound: SoundRef::Id(self.sound_event_id("minecraft:entity.generic.explode", indexed)),
+            particle: Some(
+                self.blast_particle(if small { "minecraft:explosion" } else { "minecraft:explosion_emitter" }, indexed),
+            ),
+            sound: Some(SoundRef::Id(self.sound_event_id("minecraft:entity.generic.explode", indexed))),
             block_particles: vec![
                 (self.blast_particle("minecraft:poof", indexed), 0.5, 1.0, 1),
                 (self.blast_particle("minecraft:smoke", indexed), 1.0, 1.0, 1),
             ],
-            play_sound: true,
         };
         self.send_explosion(ex, player_kb, &peers);
     }
@@ -747,12 +746,12 @@ impl Server {
         Some(PlayerAuthor { id, name: name.clone(), display: self.ent_display(e), named_item })
     }
 
-    /// Explosion packet to each player of its world within 64 blocks of its centre, carrying that player's
-    /// own knockback (`own`: the current player's; `peers`: those of other players by seat,
-    /// none for the others), like the game sends one per player.
+    /// Knockback of each player an explosion pushed (`own`: the current player's; `peers`: those of other
+    /// players by seat), then the explosion packet to each player of its world within 64 blocks of its
+    /// centre.
     pub(crate) fn send_explosion(
         &mut self,
-        mut ex: rc_client::extra::Explosion,
+        ex: rc_client::extra::Explosion,
         own: Option<[f64; 3]>,
         peers: &[(Option<usize>, Option<[f64; 3]>)],
     ) {
@@ -761,18 +760,20 @@ impl Server {
         }
         let center = ex.center;
         if self.lan.is_none() {
+            self.tell_push(own);
             if dist2(self.pos, center) < 4096.0 {
-                ex.knockback = own;
                 let _ = self.send(Event::Explode(Box::new(ex)));
             }
             return;
         }
+        self.tell_push(own);
+        for &(who, push) in peers {
+            self.as_player(who, |sv| sv.tell_push(push));
+        }
         // Only the players standing in the explosion's world get the packet (the game sends it to
         // the players of the level). The current player may stand elsewhere (`execute in`).
         if self.player_stands_here() && dist2(self.pos, center) < 4096.0 {
-            let mut mine = ex.clone();
-            mine.knockback = own;
-            let _ = self.send_to_current(Event::Explode(Box::new(mine)));
+            let _ = self.send_to_current(Event::Explode(Box::new(ex.clone())));
         }
         // The others are chosen before `as_player`, which would carry the range test into the
         // guest's own world, where the same coordinates may well be in range.
@@ -781,8 +782,7 @@ impl Server {
         // Stable: the host first, the guests in their arrival order (`other_player_seats`).
         seats.sort_by_key(Option::is_some);
         for who in seats {
-            let mut theirs = ex.clone();
-            theirs.knockback = peers.iter().find(|p| p.0 == who).and_then(|p| p.1);
+            let theirs = ex.clone();
             self.as_player(who, |sv| {
                 if dist2(sv.pos, center) < 4096.0 {
                     let _ = sv.send_to_current(Event::Explode(Box::new(theirs)));
@@ -791,6 +791,14 @@ impl Server {
         }
     }
 
+
+    /// Tells the current player what an explosion adds to its velocity.
+    fn tell_push(&mut self, push: Option<[f64; 3]>) {
+        if let Some(v) = push {
+            let impulse = super::track::lp_quantize(v);
+            let _ = self.send_to_current(Event::Entity(rc_client::EntityEvent::Push { id: self.player_id, impulse }));
+        }
+    }
 
     /// Default state of block `name` (0, air, when unknown), through the block name index
     /// (`RUSTCRAFT_OPT_NAMEINDEX=0`: a walk over the block list).

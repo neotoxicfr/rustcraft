@@ -1347,6 +1347,105 @@ pub fn zoom(zoom_seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
     (if i & 4 == 0 { px } else { px + 1 }, if i & 2 == 0 { py } else { py + 1 }, if i & 1 == 0 { pz } else { pz + 1 })
 }
 
+/// Biomes of the 16×16×16 blocks of a section, one per block (index `(y · 16 + z) · 16 + x`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SectionBiomes {
+    /// The same everywhere.
+    One(u16),
+    Each(Box<[u16]>),
+}
+
+impl SectionBiomes {
+    #[inline]
+    pub fn get(&self, i: usize) -> u16 {
+        match self {
+            SectionBiomes::One(b) => *b,
+            SectionBiomes::Each(all) => all[i],
+        }
+    }
+}
+
+/// Biome of every block of the chunk `(cx, cz)`, section by section, from the quarts of the chunk
+/// and of its eight neighbours (`around`, [`ChunkBiomes`] order, neighbour `(dx, dz)` at
+/// `(dz + 1) · 3 + dx + 1`): the choice of [`zoom`], written once when the chunk gets its biomes
+/// and read back from then on. Only the outermost quart of a neighbour counts, and nothing changes
+/// below the lowest quart nor above the highest.
+///
+/// Where the eight quarts around a block agree there is nothing to choose. The three squares are
+/// added x, then y, then z, the other way round from [`zoom`]: the last bit of the sum decides
+/// between two quarts just as far.
+pub fn block_biomes(
+    zoom_seed: i64,
+    (cx, cz): (i32, i32),
+    min_qy: i32,
+    height_q: i32,
+    around: [&[u16]; 9],
+) -> Vec<SectionBiomes> {
+    const SIDE: i32 = 6;
+    // One quart of margin on each side, heights included.
+    let tall = height_q + 2;
+    let at = |x: i32, y: i32, z: i32| ((x * SIDE + z) * tall + y) as usize;
+    let mut quarts = vec![0u16; at(SIDE, 0, 0)];
+    for x in 0..SIDE {
+        for z in 0..SIDE {
+            let (qx, qz) = (x - 1, z - 1);
+            let from = around[(((qz >> 2) + 1) * 3 + (qx >> 2) + 1) as usize];
+            for y in 0..tall {
+                let qy = (y - 1).clamp(0, height_q - 1);
+                quarts[at(x, y, z)] = from[((qy * 4 + (qz & 3)) * 4 + (qx & 3)) as usize];
+            }
+        }
+    }
+    let mut offsets: Vec<[f64; 3]> = Vec::new();
+    (0..height_q / 4)
+        .map(|section| {
+            let base = section * 4;
+            let first = quarts[at(1, base + 1, 1)];
+            let mixed = (0..SIDE).any(|x| {
+                (0..SIDE).any(|z| quarts[at(x, base, z)..=at(x, base + SIDE - 1, z)].iter().any(|&b| b != first))
+            });
+            if !mixed {
+                return SectionBiomes::One(first);
+            }
+            if offsets.is_empty() {
+                let (qx, qy, qz) = (cx * 4 - 1, min_qy - 1, cz * 4 - 1);
+                offsets = (0..SIDE * SIDE * tall)
+                    .map(|i| corner_offsets(zoom_seed, qx + i / tall / SIDE, qy + i % tall, qz + i / tall % SIDE))
+                    .collect();
+            }
+            let mut blocks = vec![first; 4096].into_boxed_slice();
+            for (i, block) in blocks.iter_mut().enumerate() {
+                let i = i as i32;
+                // Two blocks further than the corner before: the position in the grid with its margin.
+                let (ax, az, ay) = ((i & 15) + 2, ((i >> 4) & 15) + 2, (i >> 8) + 2);
+                let corner = at(ax >> 2, base + (ay >> 2), az >> 2);
+                let step = [(SIDE * tall) as usize, 1, tall as usize];
+                let q = |n: usize| {
+                    corner + (n >> 2) * step[0] + ((n >> 1) & 1) * step[1] + (n & 1) * step[2]
+                };
+                let biome = quarts[corner];
+                if (1..8).all(|n| quarts[q(n)] == biome) {
+                    *block = biome;
+                    continue;
+                }
+                let inside = [ax, ay, az].map(|a| f64::from(a & 3) / 4.0);
+                let mut best = (corner, f64::INFINITY);
+                for n in 0..8 {
+                    let [ox, oy, oz] = offsets[q(n)];
+                    let side = |axis: usize, bit: usize| if n & bit == 0 { inside[axis] } else { inside[axis] - 1.0 };
+                    let (a, b, c) = (side(0, 4) + ox, side(1, 2) + oy, side(2, 1) + oz);
+                    let d = a * a + b * b + c * c;
+                    if best.1 > d {
+                        best = (q(n), d);
+                    }
+                }
+                *block = quarts[best.0];
+            }
+            SectionBiomes::Each(blocks)
+        })
+        .collect()
+}
+
 /// Shortcut: zoom with the world seed.
 pub fn zoom_world(seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
     zoom(biome_zoom_seed(seed), x, y, z)
@@ -1478,6 +1577,34 @@ pub fn zoom_cached(zoom_seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
 
 #[cfg(test)]
 mod tests {
+    /// The biomes written once for a chunk are the ones [`super::zoom`] chooses block by block, the
+    /// quarts of the neighbours included, the lowest and highest quarts holding beyond the world.
+    #[test]
+    fn the_biome_of_each_block_is_the_one_the_zoom_chooses() {
+        use super::{SectionBiomes, block_biomes, zoom};
+        let (seed, cx, cz, min_qy, height_q) = (0x1234_5678_9abc_def0_i64, -3, 7, -16, 12);
+        // The second section and its surroundings hold one biome, the rest a mix of four.
+        let quart = |qx: i32, qy: i32, qz: i32| {
+            let y = qy.clamp(min_qy, min_qy + height_q - 1) - min_qy;
+            if (3..9).contains(&y) { 9 } else { (qx * 31 + y * 17 + qz * 7 + ((qx * qz) >> 1)).rem_euclid(4) as u16 }
+        };
+        let chunk = |dx: i32, dz: i32| -> Vec<u16> {
+            let at = |i: i32| quart((cx + dx) * 4 + (i & 3), min_qy + (i >> 4), (cz + dz) * 4 + ((i >> 2) & 3));
+            (0..height_q * 16).map(at).collect()
+        };
+        let all: [Vec<u16>; 9] = std::array::from_fn(|i| chunk(i as i32 % 3 - 1, i as i32 / 3 - 1));
+        let made = block_biomes(seed, (cx, cz), min_qy, height_q, std::array::from_fn(|i| &all[i][..]));
+        assert_eq!(made.len(), 3);
+        assert_eq!(made[1], SectionBiomes::One(9));
+        for (s, section) in made.iter().enumerate() {
+            for i in 0..4096 {
+                let (x, z, y) = (cx * 16 + (i & 15), cz * 16 + ((i >> 4) & 15), min_qy * 4 + s as i32 * 16 + (i >> 8));
+                let (qx, qy, qz) = zoom(seed, x, y, z);
+                assert_eq!(section.get(i as usize), quart(qx, qy, qz), "{x} {y} {z}");
+            }
+        }
+    }
+
     use super::*;
 
     /// "Biome builder" line: builder slices, upper bound excluded, "?" beyond the last numbered

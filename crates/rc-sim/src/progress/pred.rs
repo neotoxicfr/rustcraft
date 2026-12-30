@@ -918,14 +918,7 @@ impl Server {
 
     /// Identifier of the fluid at `p` (`minecraft:empty` without one).
     pub(crate) fn fluid_name(&self, p: [i32; 3]) -> &'static str {
-        let fl = self.fluid_at(p);
-        match (fl.kind, fl.source) {
-            (1, true) => "minecraft:water",
-            (1, false) => "minecraft:flowing_water",
-            (2, true) => "minecraft:lava",
-            (2, false) => "minecraft:flowing_lava",
-            _ => "minecraft:empty",
-        }
+        crate::blocks::ticks::FLUID_NAMES[usize::from(self.fluid_at(p).kind)]
     }
 
     fn p_fluid(&self, f: &Value, p: [i32; 3]) -> bool {
@@ -939,20 +932,7 @@ impl Server {
         {
             return false;
         }
-        if let Some(Value::Object(props)) = f.get("state") {
-            for (k, want) in props {
-                // No fluid has no property at all, and a source no level.
-                let have = match k.as_str() {
-                    "level" if fl.kind != 0 && !fl.source => fl.amount.to_string(),
-                    "falling" if fl.kind != 0 => fl.falling.to_string(),
-                    _ => return false,
-                };
-                if !prop_match(want, &have) {
-                    return false;
-                }
-            }
-        }
-        true
+        fluid_has(fl, f.get("state"))
     }
 
     /// Structure (set) one of whose pieces contains `p`, from the references of its loaded chunk
@@ -1983,3 +1963,13 @@ pub fn inv_to_menu(i: usize) -> usize {
 #[cfg(test)]
 #[path = "tests_pred.rs"]
 mod tests;
+
+/// Properties `asked` of the state of fluid `f`; no fluid has none at all.
+pub(crate) fn fluid_has(f: crate::blocks::level::Fluid, asked: Option<&Value>) -> bool {
+    let Some(Value::Object(props)) = asked else { return true };
+    props.iter().all(|(k, want)| match k.as_str() {
+        "level" if f.kind != 0 => prop_match(want, &f.amount.to_string()),
+        "source" if f.kind != 0 => prop_match(want, &f.source.to_string()),
+        _ => false,
+    })
+}

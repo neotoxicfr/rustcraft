@@ -72,7 +72,7 @@ fn linked_packs_follow_the_allowed_list() {
 fn data_pack_formats_are_compared() {
     let root = scratch("formats");
     let cases = [
-        ("current", r#","min_format":121,"max_format":121"#, Compat::Compatible),
+        ("current", r#","min_format":129,"max_format":129"#, Compat::Compatible),
         ("old", r#","pack_format":48"#, Compat::TooOld),
         ("new", r#","min_format":130,"max_format":130"#, Compat::TooNew),
         ("silent", "", Compat::Unknown),

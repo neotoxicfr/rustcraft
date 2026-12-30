@@ -37,7 +37,7 @@ fn open(tag: &str) -> T {
     crate::newworld::create_world(&dir, &data, &w).expect("world creation");
     let pack = dir.join("datapacks").join("t");
     std::fs::create_dir_all(pack.join("data/t/context_int_provider")).unwrap();
-    std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"pack_format":121,"description":"t"}}"#).unwrap();
+    std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"pack_format":129,"description":"t"}}"#).unwrap();
     std::fs::write(pack.join("data/t/context_int_provider/five.json"), r#"{"type":"minecraft:constant","value":5}"#)
         .unwrap();
     crate::tests::solo_slot();

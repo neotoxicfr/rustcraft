@@ -15,7 +15,7 @@ use crate::options::Options;
 use crate::server_list::Column;
 use crate::widgets::{self, Event, Panel, Widget, chars, tr};
 
-/// What moves the files of a world, given its lock (`rc_sim::world_upgrade::upgrade`).
+/// What moves the files of a world, given its lock (`rc_sim::world_upgrade::upgrade_to_play`).
 pub(super) type Upgrade = fn(&Path, SessionLock, &Progress) -> Outcome;
 /// The lock of the upgraded world, or why it was not upgraded.
 pub(super) type Outcome = Result<SessionLock, UpgradeError>;

@@ -290,7 +290,6 @@ impl App {
             job.has_sky = self.env.has_sky;
             job.opts = self.video.mesh;
             job.plains_biome = self.env.plains();
-            (job.biome_zoom_seed, job.min_y) = (crate::environ::biome_zoom_seed(), self.world.min_y);
             let tx = self.meshes_tx.clone();
             self.in_flight += 1;
             let n = job.center.sections.len();

@@ -1150,7 +1150,7 @@ impl Server {
             .or_else(|| m.kind.info().step_sound.map(Cow::Borrowed))
     }
 
-    /// Can freeze: not in `#freeze_immune_entity_types`, no `#freeze_immune_wearables` piece worn.
+    /// Can freeze: not in `#immune_to_freezing`, no `#freeze_immune_wearables` piece worn.
     pub(crate) fn mob_can_freeze(&self, m: &Mob) -> bool {
         !m.kind.freeze_immune()
             && !m.equipment[2..=6].iter().flatten().any(|s| self.item_tag(&s.id, "minecraft:freeze_immune_wearables"))

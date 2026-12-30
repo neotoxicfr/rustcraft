@@ -788,8 +788,8 @@ pub(crate) trait AttachRules: BlockReader {
                 let bp = below(p);
                 let tag =
                     if sup == Sup::LilyPad { "minecraft:supports_lily_pad" } else { "minecraft:supports_frogspawn" };
-                // The fluid tag holds still water only: flowing water carries neither.
-                (self.fluid_at(bp).type_id() == 1 || self.tag(tag, v.block(b))) && self.fluid_at(p).is_empty()
+                // A source only: flowing water carries neither.
+                (self.fluid_at(bp).is_still_water() || self.tag(tag, v.block(b))) && self.fluid_at(p).is_empty()
             }
             Sup::SeaPickle => !self.collision_face_empty(b, Dir::Up) || v.sturdy(b, Dir::Up),
             Sup::Seagrass => {

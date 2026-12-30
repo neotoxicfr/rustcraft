@@ -1915,6 +1915,8 @@ fn decode_particle(
         }
         "dragon_breath" => part.scale = f.opt("power", 1.0, float_tag).unwrap_or(1.0),
         "sculk_charge" => part.scale = f.req("roll", float_tag).unwrap_or(1.0),
+        "current_down" => part.scale = f.req("radius", float_tag).unwrap_or(1.0),
+        "bubble_column_up" => part.scale = f.opt("pop_chance", 0.0, float_tag).unwrap_or(0.0),
         "shriek" => part.state = f.req("delay", int_tag).unwrap_or(0),
         "item" => {
             let item = f.req("item", |v| {

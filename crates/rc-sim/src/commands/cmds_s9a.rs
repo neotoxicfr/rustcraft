@@ -911,11 +911,8 @@ impl Server {
             return Err(Fail(tr!("argument.resource.not_found", biome, "minecraft:worldgen/biome")));
         };
         let filter = p.arg(seg, "filter");
-        let q = |v: i32| (v >> 2) << 2;
-        let (lo, hi) = (
-            [q(a[0]).min(q(b[0])), q(a[1]).min(q(b[1])), q(a[2]).min(q(b[2]))],
-            [q(a[0]).max(q(b[0])), q(a[1]).max(q(b[1])), q(a[2]).max(q(b[2]))],
-        );
+        let lo: [i32; 3] = std::array::from_fn(|i| a[i].min(b[i]));
+        let hi: [i32; 3] = std::array::from_fn(|i| a[i].max(b[i]));
         let volume = i64::from(hi[0] - lo[0] + 1) * i64::from(hi[1] - lo[1] + 1) * i64::from(hi[2] - lo[2] + 1);
         let limit = self.rules.get("minecraft:max_block_modifications").and_then(Nbt::as_i64).unwrap_or(32768);
         if volume > limit {
@@ -953,11 +950,9 @@ impl Server {
                 let before = changed;
                 for (si, sec) in c.sections.iter_mut().enumerate() {
                     let section_before = changed;
-                    for i in 0..64 {
-                        let (qx, qz, qy) = (i & 3, (i >> 2) & 3, i >> 4);
-                        let bx = cx * 16 + (qx as i32) * 4;
-                        let bz = cz * 16 + (qz as i32) * 4;
-                        let by = min_y + si as i32 * 16 + (qy as i32) * 4;
+                    for i in 0..rc_world::SECTION_BIOMES {
+                        let (x, z, y) = ((i & 15) as i32, ((i >> 4) & 15) as i32, (i >> 8) as i32);
+                        let (bx, bz, by) = (cx * 16 + x, cz * 16 + z, min_y + si as i32 * 16 + y);
                         if !(lo[0]..=hi[0]).contains(&bx)
                             || !(lo[1]..=hi[1]).contains(&by)
                             || !(lo[2]..=hi[2]).contains(&bz)
@@ -968,7 +963,7 @@ impl Server {
                         if !in_filter(cur) || cur == bid {
                             continue;
                         }
-                        sec.biomes.set(i, bid as u32, 1, 3, direct);
+                        sec.biomes.set(i, bid as u32, 1, 8, direct);
                         changed += 1;
                     }
                     // Only the biomes of the sections they moved in are re-encoded at the save (the
@@ -1371,7 +1366,7 @@ mod s9a_tests {
         let (mut p, dir) = new_world("reload-failure");
         let pack = dir.join("datapacks").join("x");
         std::fs::create_dir_all(pack.join("data")).expect("pack folder");
-        let meta = r#"{"pack":{"description":"x","min_format":121,"max_format":121}}"#;
+        let meta = r#"{"pack":{"description":"x","min_format":129,"max_format":129}}"#;
         std::fs::write(pack.join("pack.mcmeta"), meta).expect("pack meta");
         // A pack placed while the world runs is known once listed.
         assert!(operator(&mut p, "datapack list").0);

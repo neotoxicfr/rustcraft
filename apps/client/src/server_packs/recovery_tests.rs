@@ -42,7 +42,7 @@ impl Server {
     }
 
     pub(super) fn good(&mut self, id: u128) {
-        self.push(id, r#"{"pack":{"description":"x","min_format":97,"max_format":97}}"#);
+        self.push(id, r#"{"pack":{"description":"x","min_format":104,"max_format":104}}"#);
     }
 
     fn plan(&mut self) -> Option<Vec<String>> {

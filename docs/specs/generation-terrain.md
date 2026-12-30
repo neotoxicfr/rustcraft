@@ -72,7 +72,7 @@ Details of the stages other than `terrain`:
 
 ## 2. Noise settings (`noise_settings`) relevant here
 
-Keys: `noise.min_y`, `noise.height` (generated volume), `default_block`, `default_fluid`,
+Keys: `noise.min_y`, `noise.height` (generated volume), `default_fluid`,
 `sea_level`, `aquifers` (absent = aquifers disabled), `material_rule` (reference to
 `worldgen/material_rule/`), `noise_router.final_density`, `noise_router.chunk_surface_level`,
 `legacy_random_source`, `disable_mob_generation`, `spawn_target` (spawn point, out of scope).
@@ -100,7 +100,7 @@ height (if the resulting height is ≤ 0, the `terrain` stage does nothing).
 ### 3.1 Iteration
 1. Final density `final_density` sampled per block over the whole volume (f32 values).
 2. For `z` from 0 to 15, then `x` from 0 to 15, then `y` **from top to bottom**:
-   `s = substance(x, y, z, density)` (§ 3.3); if `s` is empty → `default_block`.
+   `s = substance(x, y, z, density)` (§ 3.3); if `s` is empty → stone.
    If `s` is not air: write into the section (no other effect), update
    `OCEAN_FLOOR_WG` then `WORLD_SURFACE_WG` (§ 6), and if the aquifer asks for a fluid update
    and `s` contains a fluid → mark the position for post-processing (fluid tick when
@@ -282,8 +282,8 @@ cell `(y + o + 192) mod 192`.
 `p = min(|badlands_surface(X, 0, Z)·8.25|, badlands_pillar(X·0.2, 0, Z·0.2)·15)`; if `p > 0`:
 `r = |badlands_pillar_roof(X·0.75, 0, Z·0.75)·1.5|`;
 `top = 64 + min(p²·2.5, ⌈r·50⌉ + 24)`; `yd = ⌊top⌋`. If `h0 ≤ yd`: descend from `yd`: at the first
-`default_block` block we stop; if we meet **water** before, the column is abandoned.
-Then from `yd` downward, while the block is air: place `default_block`.
+stone block we stop; if we meet **water** before, the column is abandoned.
+Then from `yd` downward, while the block is air: place stone.
 
 **Frozen ocean icebergs** (after the column's rules):
 `i = min(|iceberg_surface(X, 0, Z)·8.25|, iceberg_pillar(X·1.28, 0, Z·1.28)·15)`; if `i > 1.8`:
@@ -374,8 +374,8 @@ veins, surface, underground.
 
 ### 4.8 Biome "at the block" (zoom blur)
 Reading used by the surface: zoom seed `gz` = first 8 bytes (little-endian) of the
-SHA-256 of the 8 little-endian bytes of the world seed (same value as the "hashed seed"
-sent to the client).
+SHA-256 of the 8 little-endian bytes of the world seed (done once, the
+result is stored per block).
 `lcg(r, c) = r·(r·6364136223846793005 + 1442695040888963407) + c` (wrapping i64).
 At block (x, y, z): `a = x−2, b = y−2, c = z−2`; parent `(a>>2, b>>2, c>>2)`, fractions
 `(a&3)/4` etc. For `i` from 0 to 7 (bit 4 → x, bit 2 → y, bit 1 → z; bit at 0 = parent, at 1 =
@@ -701,7 +701,7 @@ Points confirmed by this comparison: 2 (provided the **order** of the
 samplings is reproduced in a single context with per-chunk caches: aquifer → density → points →
 pre-filling of the veins over the reduced volume → lazy minimum surface → caves, whose
 "material above" recompiles the rule over a one-block volume), 3, 4, 5, 6, 8. Pitfalls:
-`default_block` is a string in 26.3; outside the server the block tags are not bound
+outside the server the block tags are not bound
 (the probe binds them itself, otherwise bedrock is carved and `OCEAN_FLOOR_WG` stays at the floor).
 
 ## Uncertain points
@@ -712,8 +712,8 @@ pre-filling of the veins over the reduced volume → lazy minimum surface → ca
 2. **Per-block vs per-point sampling**: I assume the values of the functions
    pre-sampled over a volume (final density, veins, surface max of the aquifers with step 4)
    identical to the point values; to confirm via `generation-noise.md` (cell interpolation).
-3. **Biome zoom seed**: byte order of the SHA-256 (little-endian assumed, like the
-   "hashed seed" of the login packet); to compare with the value received from a server.
+3. **Order of the filling in 26.4.1**: the official game now carves while it applies the material rules, in one
+   pass per column, and leaves air where no rule gives a block. Not reproduced yet: the order above is that of 26.3.
 4. **Precision**: density functions return f32; thresholds and products (f32 `×10` of the
    aquifer level, island `size`) reproduced as read; roundings untested.
 5. **Shortcut of the `biome` conditions** by the biomes of the 3×3 chunks: I believe it equivalent

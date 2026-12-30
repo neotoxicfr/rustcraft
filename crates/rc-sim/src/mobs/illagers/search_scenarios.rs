@@ -271,7 +271,9 @@ pub(super) const SCENARIOS: [Scenario; 3] = [
 /// The raid then followed ECART-M16, a mob appearing with its head and its body to the south whatever
 /// its yaw, like the game (0xb7a5_0bea_19eb_b48d before, which comes back with both turned at once;
 /// measured).
-const TRACES_BEFORE: [u64; 3] = [0x9a9b_c327_269e_10ed, 0xc1fd_84f3_3f9c_7f94, 0xd63f_4ec8_3e66_cd98];
+/// The first one again with 26.4.1 (0x9a9b_c327_269e_10ed before): only the layer of the walk
+/// changes, which holds numbers of states; written as names, it is the one of the 26.3 code (measured).
+const TRACES_BEFORE: [u64; 3] = [0x7100_d8c2_d7aa_eafa, 0xc1fd_84f3_3f9c_7f94, 0xd63f_4ec8_3e66_cd98];
 
 /// The village of an ongoing raid moves two sections east: with the new bell claimed before the
 /// raid's tick, the same raid goes on, its centre in the closest village section; claimed only

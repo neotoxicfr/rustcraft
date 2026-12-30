@@ -44,8 +44,8 @@ component	attribute_modifiers	[{type:"armor",id:"x",amount:1,operation:"add_valu
 component	custom_model_data	{}	ok	{}	00000000
 component	custom_model_data	{floats:[1,2.5f],flags:[true,0b],strings:["a","b"],colors:[255,[1.0,0.5,0.0]]}	ok	{colors:[255,-33024],flags:[1b,0b],floats:[1.0f,2.5f],strings:["a","b"]}	023f80000040200000020100020161016202000000ffffff7f00
 component	custom_model_data	{colors:[I;1,2],flags:[B;1b,0b]}	ok	{colors:[1,2],flags:[1b,0b]}	0002010000020000000100000002
-component	tooltip_display	{}	ok	{}	0000
-component	tooltip_display	{hide_tooltip:true,hidden_components:["damage","minecraft:lore","damage"]}	ok	{hidden_components:["minecraft:damage","minecraft:lore"],hide_tooltip:1b}	0102030b
+component	tooltip_display	{}	ok	{}	010000
+component	tooltip_display	{hide_tooltip:true,hidden_components:["damage","minecraft:lore","damage"]}	ok	{hidden_components:["minecraft:damage","minecraft:lore"],hide_tooltip:1b}	010102030b
 component	repair_cost	7	ok	7	07
 component	enchantment_glint_override	true	ok	1b	01
 component	enchantment_glint_override	0	ok	0b	00
@@ -57,22 +57,22 @@ component	intangible_projectile	{a:1}	ok	{}	0a00
 component	food	{nutrition:4,saturation:2.5}	ok	{nutrition:4,saturation:2.5f}	044020000000
 component	food	{nutrition:4b,saturation:2,can_always_eat:true,extra:1}	ok	{can_always_eat:1b,nutrition:4,saturation:2.0f}	044000000001
 component	food	{nutrition:1,saturation:1,can_always_eat:false}	ok	{nutrition:1,saturation:1.0f}	013f80000000
-component	consumable	{}	ok	{}	3fcccccd01bf050100
-component	consumable	{consume_seconds:1.6f,animation:"eat",sound:"entity.generic.eat",has_consume_particles:true,on_consume_effects:[]}	ok	{}	3fcccccd01bf050100
-component	consumable	{consume_seconds:0.5,animation:"drink",sound:{sound_id:"a:b",range:3.0},has_consume_particles:false,on_consume_effects:[{type:"apply_effects",effects:[{id:"speed",amplifier:2,duration:100}],probability:0.5},{type:"apply_effects",effects:[]},{type:"remove_effects",effects:"poison"},{type:"remove_effects",effects:["poison","wither"]},{type:"clear_all_effects"},{type:"teleport_randomly"},{type:"teleport_randomly",diameter:4,directional_particles:false},{type:"play_sound",sound:"entity.bat.ambient"}]}	ok	{animation:"drink",consume_seconds:0.5f,has_consume_particles:0b,on_consume_effects:[{effects:[{amplifier:2b,duration:100,id:"minecraft:speed",show_icon:1b}],probability:0.5f,type:"minecraft:apply_effects"},{effects:[],type:"minecraft:apply_effects"},{effects:"minecraft:poison",type:"minecraft:remove_effects"},{effects:["minecraft:poison","minecraft:wither"],type:"minecraft:remove_effects"},{type:"minecraft:clear_all_effects"},{type:"minecraft:teleport_randomly"},{diameter:4.0f,directional_particles:0b,type:"minecraft:teleport_randomly"},{sound:"minecraft:entity.bat.ambient",type:"minecraft:play_sound"}],sound:{range:3.0f,sound_id:"a:b"}}	3f000000020003613a62014040000000080001000264000101003f00000000003f8000000102120103121302034180000001034080000000049401
-component	consumable	{animation:"none"}	ok	{animation:"none"}	3fcccccd00bf050100
-component	consumable	{animation:"block"}	ok	{animation:"block"}	3fcccccd03bf050100
-component	consumable	{animation:"bow"}	ok	{animation:"bow"}	3fcccccd04bf050100
-component	consumable	{animation:"trident"}	ok	{animation:"trident"}	3fcccccd05bf050100
-component	consumable	{animation:"crossbow"}	ok	{animation:"crossbow"}	3fcccccd06bf050100
-component	consumable	{animation:"spyglass"}	ok	{animation:"spyglass"}	3fcccccd07bf050100
-component	consumable	{animation:"toot_horn"}	ok	{animation:"toot_horn"}	3fcccccd08bf050100
-component	consumable	{animation:"brush"}	ok	{animation:"brush"}	3fcccccd09bf050100
-component	consumable	{animation:"bundle"}	ok	{animation:"bundle"}	3fcccccd0abf050100
-component	consumable	{animation:"spear"}	ok	{animation:"spear"}	3fcccccd0bbf050100
-component	use_remainder	"stick"	ok	{id:"minecraft:stick"}	a408010000
-component	use_remainder	{id:"bowl"}	ok	{id:"minecraft:bowl"}	ee07010000
-component	use_remainder	{id:"bowl",count:3,components:{damage:4b,"!minecraft:lore":{}}}	ok	{components:{"!minecraft:lore":{},"minecraft:damage":4},count:3,id:"minecraft:bowl"}	ee0703010103040b
+component	consumable	{}	ok	{}	3fcccccd01000100
+component	consumable	{consume_seconds:1.6f,animation:"eat",sound:"entity.generic.eat",has_consume_particles:true,on_consume_effects:[]}	ok	{sound:"minecraft:entity.generic.eat"}	3fcccccd0101f5030100
+component	consumable	{consume_seconds:0.5,animation:"drink",sound:{sound_id:"a:b",range:3.0},has_consume_particles:false,on_consume_effects:[{type:"apply_effects",effects:[{id:"speed",amplifier:2,duration:100}],probability:0.5},{type:"apply_effects",effects:[]},{type:"remove_effects",effects:"poison"},{type:"remove_effects",effects:["poison","wither"]},{type:"clear_all_effects"},{type:"teleport_randomly"},{type:"teleport_randomly",diameter:4,directional_particles:false},{type:"play_sound",sound:"entity.bat.ambient"}]}	ok	{animation:"drink",consume_seconds:0.5f,has_consume_particles:0b,on_consume_effects:[{effects:[{amplifier:2b,duration:100,id:"minecraft:speed",show_icon:1b}],probability:0.5f,type:"minecraft:apply_effects"},{effects:[],type:"minecraft:apply_effects"},{effects:"minecraft:poison",type:"minecraft:remove_effects"},{effects:["minecraft:poison","minecraft:wither"],type:"minecraft:remove_effects"},{type:"minecraft:clear_all_effects"},{type:"minecraft:teleport_randomly"},{diameter:4.0f,directional_particles:0b,type:"minecraft:teleport_randomly"},{sound:"minecraft:entity.bat.ambient",type:"minecraft:play_sound"}],sound:{range:3.0f,sound_id:"a:b"}}	3f00000002010003613a62014040000000080001000264000101003f00000000003f80000001021201031213020341800000010340800000000464
+component	consumable	{animation:"none"}	ok	{animation:"none"}	3fcccccd00000100
+component	consumable	{animation:"block"}	ok	{animation:"block"}	3fcccccd03000100
+component	consumable	{animation:"bow"}	ok	{animation:"bow"}	3fcccccd04000100
+component	consumable	{animation:"trident"}	ok	{animation:"trident"}	3fcccccd05000100
+component	consumable	{animation:"crossbow"}	ok	{animation:"crossbow"}	3fcccccd06000100
+component	consumable	{animation:"spyglass"}	ok	{animation:"spyglass"}	3fcccccd07000100
+component	consumable	{animation:"toot_horn"}	ok	{animation:"toot_horn"}	3fcccccd08000100
+component	consumable	{animation:"brush"}	ok	{animation:"brush"}	3fcccccd09000100
+component	consumable	{animation:"bundle"}	ok	{animation:"bundle"}	3fcccccd0a000100
+component	consumable	{animation:"spear"}	ok	{animation:"spear"}	3fcccccd0b000100
+component	use_remainder	"stick"	ok	{id:"minecraft:stick"}	bb08010000
+component	use_remainder	{id:"bowl"}	ok	{id:"minecraft:bowl"}	8508010000
+component	use_remainder	{id:"bowl",count:3,components:{damage:4b,"!minecraft:lore":{}}}	ok	{components:{"!minecraft:lore":{},"minecraft:damage":4},count:3,id:"minecraft:bowl"}	850803010103040b
 component	use_cooldown	{seconds:1.5}	ok	{seconds:1.5f}	3fc0000000
 component	use_cooldown	{seconds:2,cooldown_group:"x"}	ok	{cooldown_group:"minecraft:x",seconds:2.0f}	40000000010b6d696e6563726166743a78
 component	damage_resistant	{types:"#minecraft:is_fire"}	ok	{types:"#minecraft:is_fire"}	00116d696e6563726166743a69735f66697265
@@ -88,29 +88,29 @@ component	weapon	{item_damage_per_attack:2,disable_blocking_for_seconds:5}	ok	{d
 component	attack_range	{}	ok	{}	00000000404000000000000040a000003e99999a3f800000
 component	attack_range	{min_reach:1,max_reach:6.5,min_creative_reach:2,max_creative_reach:7,hitbox_margin:0.5,mob_factor:0.5}	ok	{hitbox_margin:0.5f,max_creative_reach:7.0f,max_reach:6.5f,min_creative_reach:2.0f,min_reach:1.0f,mob_factor:0.5f}	3f80000040d000004000000040e000003f0000003f000000
 component	enchantable	{value:10}	ok	{value:10}	0a
-component	equippable	{slot:"head"}	ok	{slot:"head"}	04470000000101010000a80b
-component	equippable	{slot:"body",equip_sound:"item.armor.equip_iron",asset_id:"iron",camera_overlay:"misc/pumpkinblur",allowed_entities:"#minecraft:skeletons",dispensable:false,swappable:false,damage_on_hurt:false,equip_on_interact:true,can_be_sheared:true,shearing_sound:"entity.bat.ambient"}	ok	{allowed_entities:"#minecraft:skeletons",asset_id:"minecraft:iron",camera_overlay:"minecraft:misc/pumpkinblur",can_be_sheared:1b,damage_on_hurt:0b,dispensable:0b,equip_on_interact:1b,equip_sound:"minecraft:item.armor.equip_iron",shearing_sound:"minecraft:entity.bat.ambient",slot:"body",swappable:0b}	0649010e6d696e6563726166743a69726f6e011a6d696e6563726166743a6d6973632f70756d706b696e626c75720100136d696e6563726166743a736b656c65746f6e7300000001019401
-component	equippable	{slot:"saddle",allowed_entities:["pig","horse"],equip_sound:"item.armor.equip_generic",shearing_sound:"item.shears.snip"}	ok	{allowed_entities:["minecraft:pig","minecraft:horse"],slot:"saddle"}	07470000010365430101010000a80b
-component	equippable	{slot:"mainhand"}	ok	{slot:"mainhand"}	00470000000101010000a80b
-component	equippable	{slot:"offhand"}	ok	{slot:"offhand"}	05470000000101010000a80b
-component	equippable	{slot:"feet"}	ok	{slot:"feet"}	01470000000101010000a80b
-component	equippable	{slot:"legs"}	ok	{slot:"legs"}	02470000000101010000a80b
-component	equippable	{slot:"chest"}	ok	{slot:"chest"}	03470000000101010000a80b
-component	repairable	{items:"diamond"}	ok	{items:"minecraft:diamond"}	02f407
+component	equippable	{slot:"head"}	ok	{slot:"head"}	0400000000010101000000
+component	equippable	{slot:"body",equip_sound:"item.armor.equip_iron",asset_id:"iron",camera_overlay:"misc/pumpkinblur",allowed_entities:"#minecraft:skeletons",dispensable:false,swappable:false,damage_on_hurt:false,equip_on_interact:true,can_be_sheared:true,shearing_sound:"entity.bat.ambient"}	ok	{allowed_entities:"#minecraft:skeletons",asset_id:"minecraft:iron",camera_overlay:"minecraft:misc/pumpkinblur",can_be_sheared:1b,damage_on_hurt:0b,dispensable:0b,equip_on_interact:1b,equip_sound:"minecraft:item.armor.equip_iron",shearing_sound:"minecraft:entity.bat.ambient",slot:"body",swappable:0b}	060135010e6d696e6563726166743a69726f6e011a6d696e6563726166743a6d6973632f70756d706b696e626c75720100136d696e6563726166743a736b656c65746f6e7300000001010164
+component	equippable	{slot:"saddle",allowed_entities:["pig","horse"],equip_sound:"item.armor.equip_generic",shearing_sound:"item.shears.snip"}	ok	{allowed_entities:["minecraft:pig","minecraft:horse"],equip_sound:"minecraft:item.armor.equip_generic",shearing_sound:"minecraft:item.shears.snip",slot:"saddle"}	070133000001036744010101000001e807
+component	equippable	{slot:"mainhand"}	ok	{slot:"mainhand"}	0000000000010101000000
+component	equippable	{slot:"offhand"}	ok	{slot:"offhand"}	0500000000010101000000
+component	equippable	{slot:"feet"}	ok	{slot:"feet"}	0100000000010101000000
+component	equippable	{slot:"legs"}	ok	{slot:"legs"}	0200000000010101000000
+component	equippable	{slot:"chest"}	ok	{slot:"chest"}	0300000000010101000000
+component	repairable	{items:"diamond"}	ok	{items:"minecraft:diamond"}	028b08
 component	repairable	{items:"#minecraft:planks"}	ok	{items:"#minecraft:planks"}	00106d696e6563726166743a706c616e6b73
-component	repairable	{items:["stick","stone"]}	ok	{items:["minecraft:stick","minecraft:stone"]}	03a40801
+component	repairable	{items:["stick","stone"]}	ok	{items:["minecraft:stick","minecraft:stone"]}	03bb0801
 component	glider	{}	ok	{}	
 component	tooltip_style	"a:b"	ok	"a:b"	03613a62
 component	death_protection	{}	ok	{}	00
 component	death_protection	{death_effects:[{type:"clear_all_effects"}]}	ok	{death_effects:[{type:"minecraft:clear_all_effects"}]}	0102
 component	blocks_attacks	{}	ok	{}	000000003f8000000142b4000000000000003f8000003f800000000000003f800000000000
-component	blocks_attacks	{block_delay_seconds:0.25,disable_cooldown_scale:2,damage_reductions:[{base:1,factor:0.5},{horizontal_blocking_angle:45,type:"#minecraft:is_fire",base:0,factor:1}],item_damage:{threshold:3,base:1,factor:1},bypassed_by:"#minecraft:bypasses_shield",block_sound:"item.shield.block",disabled_sound:"item.shield.break"}	ok	{block_delay_seconds:0.25f,block_sound:"minecraft:item.shield.block",bypassed_by:"#minecraft:bypasses_shield",damage_reductions:[{base:1.0f,factor:0.5f},{base:0.0f,factor:1.0f,horizontal_blocking_angle:45.0f,type:"#minecraft:is_fire"}],disable_cooldown_scale:2.0f,disabled_sound:"minecraft:item.shield.break",item_damage:{base:1.0f,factor:1.0f,threshold:3.0f}}	3e800000400000000242b40000003f8000003f000000423400000100116d696e6563726166743a69735f66697265000000003f800000404000003f8000003f8000000100196d696e6563726166743a62797061737365735f736869656c6401b40b01b50b
+component	blocks_attacks	{block_delay_seconds:0.25,disable_cooldown_scale:2,damage_reductions:[{base:1,factor:0.5},{horizontal_blocking_angle:45,type:"#minecraft:is_fire",base:0,factor:1}],item_damage:{threshold:3,base:1,factor:1},bypassed_by:"#minecraft:bypasses_shield",block_sound:"item.shield.block",disabled_sound:"item.shield.break"}	ok	{block_delay_seconds:0.25f,block_sound:"minecraft:item.shield.block",bypassed_by:"#minecraft:bypasses_shield",damage_reductions:[{base:1.0f,factor:0.5f},{base:0.0f,factor:1.0f,horizontal_blocking_angle:45.0f,type:"#minecraft:is_fire"}],disable_cooldown_scale:2.0f,disabled_sound:"minecraft:item.shield.break",item_damage:{base:1.0f,factor:1.0f,threshold:3.0f}}	3e800000400000000242b40000003f8000003f000000423400000100116d696e6563726166743a69735f66697265000000003f800000404000003f8000003f8000000100196d696e6563726166743a62797061737365735f736869656c6401ef0701f007
 component	blocks_attacks	{damage_reductions:[],item_damage:{threshold:1,base:0,factor:1}}	ok	{damage_reductions:[]}	000000003f800000003f800000000000003f800000000000
 component	blocks_attacks	{damage_reductions:[{base:0,factor:1}]}	ok	{}	000000003f8000000142b4000000000000003f8000003f800000000000003f800000000000
 component	piercing_weapon	{}	ok	{}	01000000
-component	piercing_weapon	{deals_knockback:false,dismounts:true,sound:"entity.bat.ambient",hit_sound:"entity.bat.death"}	ok	{deals_knockback:0b,dismounts:1b,hit_sound:"minecraft:entity.bat.death",sound:"minecraft:entity.bat.ambient"}	0001019401019501
+component	piercing_weapon	{deals_knockback:false,dismounts:true,sound:"entity.bat.ambient",hit_sound:"entity.bat.death"}	ok	{deals_knockback:0b,dismounts:1b,hit_sound:"minecraft:entity.bat.death",sound:"minecraft:entity.bat.ambient"}	000101640165
 component	kinetic_weapon	{}	ok	{}	0a00000000000000003f8000000000
-component	kinetic_weapon	{contact_cooldown_ticks:5,delay_ticks:2,dismount_conditions:{max_duration_ticks:10,min_speed:1.5,min_relative_speed:2},knockback_conditions:{max_duration_ticks:0},damage_conditions:{max_duration_ticks:4},forward_movement:0.4,damage_multiplier:0.7,sound:"entity.bat.ambient",hit_sound:"entity.bat.death"}	ok	{contact_cooldown_ticks:5,damage_conditions:{max_duration_ticks:4},damage_multiplier:0.7f,delay_ticks:2,dismount_conditions:{max_duration_ticks:10,min_relative_speed:2.0f,min_speed:1.5f},forward_movement:0.4f,hit_sound:"minecraft:entity.bat.death",knockback_conditions:{max_duration_ticks:0},sound:"minecraft:entity.bat.ambient"}	0502010a3fc000004000000001000000000000000000010400000000000000003ecccccd3f333333019401019501
+component	kinetic_weapon	{contact_cooldown_ticks:5,delay_ticks:2,dismount_conditions:{max_duration_ticks:10,min_speed:1.5,min_relative_speed:2},knockback_conditions:{max_duration_ticks:0},damage_conditions:{max_duration_ticks:4},forward_movement:0.4,damage_multiplier:0.7,sound:"entity.bat.ambient",hit_sound:"entity.bat.death"}	ok	{contact_cooldown_ticks:5,damage_conditions:{max_duration_ticks:4},damage_multiplier:0.7f,delay_ticks:2,dismount_conditions:{max_duration_ticks:10,min_relative_speed:2.0f,min_speed:1.5f},forward_movement:0.4f,hit_sound:"minecraft:entity.bat.death",knockback_conditions:{max_duration_ticks:0},sound:"minecraft:entity.bat.ambient"}	0502010a3fc000004000000001000000000000000000010400000000000000003ecccccd3f33333301640165
 component	attack_animation	{}	ok	{}	0106
 component	attack_animation	{type:"stab",duration:10}	ok	{duration:10,type:"stab"}	020a
 component	attack_animation	{type:"none"}	ok	{type:"none"}	0006
@@ -127,8 +127,8 @@ component	map_id	-2	ok	-2	feffffff0f
 component	map_decorations	{}	ok	{}	0a00
 component	map_decorations	{a:{type:"player",x:1,z:2.5f,rotation:90}}	ok	{a:{rotation:90.0f,type:"minecraft:player",x:1.0d,z:2.5d}}	0a0a000161050008726f746174696f6e42b40000060001783ff00000000000000600017a40040000000000000800047479706500106d696e6563726166743a706c617965720000
 component	charged_projectiles	[]	ok	[]	00
-component	charged_projectiles	[{id:"arrow"},"spectral_arrow",{id:"tipped_arrow",count:2,components:{potion_contents:"poison"}}]	ok	[{id:"minecraft:arrow"},{id:"minecraft:spectral_arrow"},{components:{"minecraft:potion_contents":{potion:"minecraft:poison"}},count:2,id:"minecraft:tipped_arrow"}]	03f107010000a30b010000a40b02010035011c000000
-component	bundle_contents	[{id:"stone",count:5},{id:"bundle",components:{bundle_contents:[{id:"stick"}]}}]	ok	[{count:5,id:"minecraft:stone"},{components:{"minecraft:bundle_contents":[{id:"minecraft:stick"}]},id:"minecraft:bundle"}]	020105000081090101003401a408010000
+component	charged_projectiles	[{id:"arrow"},"spectral_arrow",{id:"tipped_arrow",count:2,components:{potion_contents:"poison"}}]	ok	[{id:"minecraft:arrow"},{id:"minecraft:spectral_arrow"},{components:{"minecraft:potion_contents":{potion:"minecraft:poison"}},count:2,id:"minecraft:tipped_arrow"}]	038808010000bc0b010000bd0b02010036011c000000
+component	bundle_contents	[{id:"stone",count:5},{id:"bundle",components:{bundle_contents:[{id:"stick"}]}}]	ok	[{count:5,id:"minecraft:stone"},{components:{"minecraft:bundle_contents":[{id:"minecraft:stick"}]},id:"minecraft:bundle"}]	020105000099090101003501bb08010000
 component	potion_contents	"swiftness"	ok	{potion:"minecraft:swiftness"}	010d000000
 component	potion_contents	{}	ok	{}	00000000
 component	potion_contents	{potion:"minecraft:swiftness",custom_color:255,custom_effects:[{id:"speed"},{id:"slowness",amplifier:200,duration:-1,ambient:true,show_particles:false,hidden_effect:{amplifier:1,duration:5}},{id:"luck",amplifier:-1b,show_icon:false}],custom_name:"brew"}	ok	{custom_color:255,custom_effects:[{id:"minecraft:speed",show_icon:1b},{ambient:1b,amplifier:-56b,duration:-1,id:"minecraft:slowness",show_icon:0b,show_particles:0b},{amplifier:-1b,id:"minecraft:luck",show_icon:0b}],custom_name:"brew",potion:"minecraft:swiftness"}	010d01000000ff030000000001010001c801ffffffff0f0100000019ff010000010000010462726577
@@ -144,17 +144,18 @@ component	trim	{material:{palette_id:"a:b",description:"D"},pattern:{asset_id:"c
 component	trim	{material:"minecraft:gold",pattern:{asset_id:"c",description:"E"}}	ok	{material:"minecraft:gold",pattern:{asset_id:"minecraft:c",decal:0b,description:"E"}}	05000b6d696e6563726166743a630800014500
 component	debug_stick_state	{}	ok	{}	0a00
 component	debug_stick_state	{"minecraft:oak_stairs":"facing"}	ok	{"minecraft:oak_stairs":"facing"}	0a0800146d696e6563726166743a6f616b5f7374616972730006666163696e6700
-component	entity_data	{id:"pig",Age:3}	ok	{Age:3,id:"minecraft:pig"}	650a0300034167650000000300
-component	entity_data	"{id:'pig'}"	ok	{id:"minecraft:pig"}	650a00
+component	entity_data	{id:"pig",Age:3}	ok	{Age:3,id:"minecraft:pig"}	670a0300034167650000000300
+component	entity_data	"{id:'pig'}"	ok	{id:"minecraft:pig"}	670a00
 component	bucket_entity_data	{Age:3}	ok	{Age:3}	0a0300034167650000000300
 component	bucket_entity_data	"{Age:3}"	ok	{Age:3}	0a0300034167650000000300
 component	block_entity_data	{id:"chest",Lock:"x"}	ok	{Lock:"x",id:"minecraft:chest"}	010a0800044c6f636b00017800
 component	instrument	"ponder_goat_horn"	ok	"minecraft:ponder_goat_horn"	05
-component	instrument	{sound_event:"entity.bat.ambient",use_duration:7,range:256,description:"D"}	ok	{description:"D",range:256.0f,sound_event:"minecraft:entity.bat.ambient",use_duration:7.0f}	00940140e00000438000000008000144
+component	instrument	{sound_event:"entity.bat.ambient",use_duration:7,range:256,description:"D"}	ok	{description:"D",range:256.0f,sound_event:"minecraft:entity.bat.ambient",use_duration:7.0f}	006440e00000438000000008000144
 component	instrument	{sound_event:{sound_id:"x"},use_duration:7,range:256,durability_damage:3,description:{text:"D"}}	ok	{description:"D",durability_damage:3,range:256.0f,sound_event:{sound_id:"minecraft:x"},use_duration:7.0f}	00000b6d696e6563726166743a780040e00000438000000308000144
 component	provides_trim_material	"diamond"	ok	"minecraft:diamond"	03
 component	provides_trim_material	{palette_id:"a:b",description:{translate:"k"}}	ok	{description:{translate:"k"},palette_id:"a:b"}	0003613a620a0800097472616e736c61746500016b00
 component	ominous_bottle_amplifier	3	ok	3	03
+component	dispense_behavior	"bone_meal"	ok	"minecraft:bone_meal"	0800136d696e6563726166743a626f6e655f6d65616c
 component	jukebox_playable	"13"	ok	"minecraft:13"	02
 component	provides_banner_patterns	"#minecraft:pattern_item/creeper"	ok	"#minecraft:pattern_item/creeper"	001e6d696e6563726166743a7061747465726e5f6974656d2f63726565706572
 component	provides_banner_patterns	["creeper","skull"]	ok	["minecraft:creeper","minecraft:skull"]	030418
@@ -185,15 +186,15 @@ component	banner_patterns	[]	ok	[]	00
 component	banner_patterns	[{pattern:"creeper",color:"red"},{pattern:{asset_id:"a:b",translation_key:"k"},color:"blue"}]	ok	[{color:"red",pattern:"minecraft:creeper"},{color:"blue",pattern:{asset_id:"a:b",translation_key:"k"}}]	02050e0003613a62016b0b
 component	base_color	"lime"	ok	"lime"	05
 component	pot_decorations	{}	ok	{}	00000000
-component	pot_decorations	{back:"brick",left:{id:"brick"},front:{id:"angler_pottery_sherd",count:1}}	ok	{back:{id:"minecraft:brick"},front:{id:"minecraft:angler_pottery_sherd"},left:{id:"minecraft:brick"}}	01f60801000001f6080100000001be0c010000
+component	pot_decorations	{back:"brick",left:{id:"brick"},front:{id:"angler_pottery_sherd",count:1}}	ok	{back:{id:"minecraft:brick"},front:{id:"minecraft:angler_pottery_sherd"},left:{id:"minecraft:brick"}}	018e09010000018e090100000001da0c010000
 component	container	[]	ok	[]	00
-component	container	[{slot:3,item:{id:"stone",count:5}},{slot:0,item:"stick"}]	ok	[{item:{id:"minecraft:stick"},slot:0},{item:{count:5,id:"minecraft:stone"},slot:3}]	0401a40801000000000101050000
-component	container	[{slot:1,item:{id:"stone"}},{slot:1,item:{id:"dirt"}}]	ok	[{item:{id:"minecraft:dirt"},slot:1}]	02000137010000
+component	container	[{slot:3,item:{id:"stone",count:5}},{slot:0,item:"stick"}]	ok	[{item:{id:"minecraft:stick"},slot:0},{item:{count:5,id:"minecraft:stone"},slot:3}]	0401bb0801000000000101050000
+component	container	[{slot:1,item:{id:"stone"}},{slot:1,item:{id:"dirt"}}]	ok	[{item:{id:"minecraft:dirt"},slot:1}]	02000143010000
 component	block_state	{}	ok	{}	00
 component	block_state	{lit:"true",level:"3"}	ok	{level:"3",lit:"true"}	02056c6576656c0133036c69740474727565
 component	bees	[]	ok	[]	00
 component	bees	[{entity_data:{id:"bee",Age:1},ticks_in_hive:5,min_ticks_in_hive:600}]	ok	[{entity_data:{Age:1,id:"minecraft:bee"},min_ticks_in_hive:600,ticks_in_hive:5}]	010b0a030003416765000000010005d804
-component	sulfur_cube_content	{id:"tnt"}	ok	{id:"minecraft:tnt"}	d506010000
+component	sulfur_cube_content	{id:"tnt"}	ok	{id:"minecraft:tnt"}	ec06010000
 component	sulfur_cube_content	"stone"	ok	{id:"minecraft:stone"}	01010000
 component	lock	{}	ok	{}	0a00
 component	lock	{items:"stick",count:{min:2},components:{damage:3},predicates:{damage:{damage:{max:4}},enchantments:[{enchantments:"sharpness",levels:{min:1}}]}}	ok	{components:{"minecraft:damage":3},count:{min:2},items:"minecraft:stick",predicates:{"minecraft:damage":{damage:{max:4}},"minecraft:enchantments":[{enchantments:"minecraft:sharpness",levels:{min:1}}]}}	0a0a000a636f6d706f6e656e74730300106d696e6563726166743a64616d61676500000003000a000a707265646963617465730900166d696e6563726166743a656e6368616e746d656e74730a0000000108000c656e6368616e746d656e747300136d696e6563726166743a73686172706e6573730a00066c6576656c730300036d696e0000000100000a00106d696e6563726166743a64616d6167650a000664616d6167650300036d6178000000040000000a0005636f756e740300036d696e00000002000800056974656d73000f6d696e6563726166743a737469636b00
@@ -201,7 +202,7 @@ component	lock	{items:["stick","stone"],count:3}	ok	{count:3,items:["minecraft:s
 component	container_loot	{loot_table:"chests/simple_dungeon"}	ok	{loot_table:"minecraft:chests/simple_dungeon"}	0a08000a6c6f6f745f7461626c65001f6d696e6563726166743a6368657374732f73696d706c655f64756e67656f6e00
 component	container_loot	{loot_table:"a:b",seed:5}	ok	{loot_table:"a:b",seed:5L}	0a04000473656564000000000000000508000a6c6f6f745f7461626c650003613a6200
 component	container_loot	{loot_table:"a:b",seed:0}	ok	{loot_table:"a:b"}	0a08000a6c6f6f745f7461626c650003613a6200
-component	break_sound	"entity.bat.ambient"	ok	"minecraft:entity.bat.ambient"	9401
+component	break_sound	"entity.bat.ambient"	ok	"minecraft:entity.bat.ambient"	64
 component	break_sound	{sound_id:"q",range:"x"}	ok	{sound_id:"minecraft:q"}	000b6d696e6563726166743a7100
 component	break_sound	{sound_id:"q",range:16}	ok	{range:16.0f,sound_id:"minecraft:q"}	000b6d696e6563726166743a710141800000
 component	compostable	{layers:1}	ok	{layers:1}	0100000001
@@ -210,7 +211,7 @@ component	cooking_fuel	{burn_time:200,speed_multiplier:1}	ok	{burn_time:200,spee
 component	cooking_fuel	{burn_time:"a:b",speed_multiplier:"c"}	ok	{burn_time:"a:b",speed_multiplier:"minecraft:c"}	0003613a62000b6d696e6563726166743a63
 component	brewing_fuel	{uses:20,speed_multiplier:1.5}	ok	{speed_multiplier:1.5f,uses:20}	0100000014013fc00000
 component	mob_visibility	{targeting_entity_types:"creeper",visibility:0.5}	ok	{targeting_entity_types:"minecraft:creeper",visibility:0.5f}	02203f000000
-component	mob_visibility	{targeting_entity_types:["creeper","zombie"],visibility:10}	ok	{targeting_entity_types:["minecraft:creeper","minecraft:zombie"],visibility:10.0f}	03209a0141200000
+component	mob_visibility	{targeting_entity_types:["creeper","zombie"],visibility:10}	ok	{targeting_entity_types:["minecraft:creeper","minecraft:zombie"],visibility:10.0f}	03209c0141200000
 component	villager/variant	"desert"	ok	"minecraft:desert"	00
 component	wolf/variant	"ashen"	ok	"minecraft:ashen"	00
 component	wolf/sound_variant	"angry"	ok	"minecraft:angry"	00
@@ -315,7 +316,7 @@ component	item_model	"A"	error	Not a valid resource location: A Non [a-z0-9/._-]
 component	lore	["a",5,"b",{}]	error	Failed to parse either. First: Failed to parse either. First: Not a string; Second: Not a list: {}; Second: No matching codec found; Failed to parse either. First: Failed to parse either. First: Not a string; Second: Not a list: 5; Second: Not a map: 5	["a","b"]
 component	lore	5	error	Not a list: 5	-
 component	lore	{}	error	Not a list: {}	-
-component	rarity	"x"	error	Unknown element name:x	-
+component	rarity	"x"	error	Unknown element name: x	-
 component	rarity	5	error	Not a string	-
 component	enchantments	{sharpness:0}	error	Value 0 outside of range [1:255] missed input: {sharpness:0}	{}
 component	enchantments	{sharpness:0,mending:1}	error	Value 0 outside of range [1:255] missed input: {sharpness:0}	{"minecraft:mending":1}
@@ -340,9 +341,9 @@ component	can_place_on	{predicates:{food:5}}	error	Not a map: 5 missed input: {f
 component	attribute_modifiers	{}	error	Not a list: {}	-
 component	attribute_modifiers	[{}]	error	No key operation in MapLike[{}]; No key amount in MapLike[{}]; No key id in MapLike[{}]; No key type in MapLike[{}]	[]
 component	attribute_modifiers	[{type:"nope",id:"a",amount:1,operation:"add_value"}]	error	Unknown registry key in ResourceKey[minecraft:root / minecraft:attribute]: minecraft:nope	[]
-component	attribute_modifiers	[{type:"armor",id:"a",amount:1,operation:"x",slot:"y"}]	error	Unknown element name:y; Unknown element name:x	[]
+component	attribute_modifiers	[{type:"armor",id:"a",amount:1,operation:"x",slot:"y"}]	error	Unknown element name: y; Unknown element name: x	[]
 component	attribute_modifiers	[{type:"armor",id:"a",amount:1,operation:"add_value",display:{}}]	error	No key type in MapLike[{}]	[{amount:1.0d,id:"minecraft:a",operation:"add_value",type:"minecraft:armor"}]
-component	attribute_modifiers	[{type:"armor",id:"a",amount:1,operation:"add_value",display:{type:"x"}}]	error	Unknown element name:x	[{amount:1.0d,id:"minecraft:a",operation:"add_value",type:"minecraft:armor"}]
+component	attribute_modifiers	[{type:"armor",id:"a",amount:1,operation:"add_value",display:{type:"x"}}]	error	Unknown element name: x	[{amount:1.0d,id:"minecraft:a",operation:"add_value",type:"minecraft:armor"}]
 component	attribute_modifiers	[{type:"armor",id:"a",amount:1,operation:"add_value",display:{type:"override"}}]	error	No key value in MapLike[{type:"override"}]	[{amount:1.0d,id:"minecraft:a",operation:"add_value",type:"minecraft:armor"}]
 component	attribute_modifiers	[{type:"armor",id:"a",amount:1,operation:"add_value",display:5}]	error	Not a map: 5	[{amount:1.0d,id:"minecraft:a",operation:"add_value",type:"minecraft:armor"}]
 component	attribute_modifiers	[{type:"armor",id:"a",amount:1,operation:"add_value"},{type:"armor",id:"A",amount:"x",operation:"add_value"}]	error	Not a number; Not a valid resource location: A Non [a-z0-9/._-] character in path of location: minecraft:A	[{amount:1.0d,id:"minecraft:a",operation:"add_value",type:"minecraft:armor"}]
@@ -353,7 +354,7 @@ component	custom_model_data	{floats:["x",1]}	error	Not a number	{floats:[1.0f]}
 component	custom_model_data	{strings:[1,"a"],flags:5}	error	Not a string; Not a list: 5	{strings:["a"]}
 component	tooltip_display	{hidden_components:["nope"]}	error	Unknown registry key in ResourceKey[minecraft:root / minecraft:data_component_type]: minecraft:nope	{}
 component	tooltip_display	{hidden_components:["Nope","damage"]}	error	Not a valid resource location: Nope Non [a-z0-9/._-] character in path of location: minecraft:Nope	{hidden_components:["minecraft:damage"]}
-component	tooltip_display	{hidden_components:["creative_slot_lock"]}	ok	{hidden_components:["minecraft:creative_slot_lock"]}	000114
+component	tooltip_display	{hidden_components:["creative_slot_lock"]}	ok	{hidden_components:["minecraft:creative_slot_lock"]}	01000114
 component	enchantment_glint_override	"x"	error	Not a number	-
 component	intangible_projectile	5	error	Not a map: 5	-
 component	food	{}	error	No key saturation in MapLike[{}]; No key nutrition in MapLike[{}]	-
@@ -362,7 +363,7 @@ component	food	{nutrition:-1,saturation:1}	error	Value must be non-negative: -1	
 component	food	{nutrition:"x",saturation:"y",can_always_eat:"z"}	error	Not a number; Not a number; Not a number	-
 component	food	{nutrition:1,saturation:1,can_always_eat:"z"}	error	Not a number	{nutrition:1,saturation:1.0f}
 component	food	"x"	error	Not a map: "x"	-
-component	consumable	{animation:"x"}	error	Unknown element name:x	{}
+component	consumable	{animation:"x"}	error	Unknown element name: x	{}
 component	consumable	{sound:"nope"}	error	Failed to get element minecraft:nope from registry minecraft:sound_event	{}
 component	consumable	{sound:"No"}	error	Not a map: "No"	{}
 component	consumable	{sound:{}}	error	No key sound_id in MapLike[{}]	{}
@@ -411,7 +412,7 @@ component	attack_range	{min_reach:-1,max_reach:65,hitbox_margin:2,mob_factor:3}	
 component	enchantable	{value:0}	error	Value must be positive: 0	-
 component	enchantable	5	error	Not a map: 5	-
 component	equippable	{}	error	No key slot in MapLike[{}]	-
-component	equippable	{slot:"x"}	error	Unknown element name:x	-
+component	equippable	{slot:"x"}	error	Unknown element name: x	-
 component	equippable	{slot:"head",asset_id:"A",allowed_entities:"nope"}	error	Failed to parse either. First: Not a tag id; Second: Failed to parse either. First: Not a list: "nope"; Second: Failed to get element minecraft:nope from registry minecraft:entity_type; Not a valid resource location: A Non [a-z0-9/._-] character in path of location: minecraft:A	{slot:"head"}
 component	repairable	{items:"nope"}	error	Failed to parse either. First: Not a tag id; Second: Failed to parse either. First: Not a list: "nope"; Second: Failed to get element minecraft:nope from registry minecraft:item	-
 component	death_protection	{death_effects:5}	error	Not a list: 5	{}
@@ -419,12 +420,12 @@ component	blocks_attacks	{damage_reductions:[{}]}	error	No key factor in MapLike
 component	blocks_attacks	{damage_reductions:[{horizontal_blocking_angle:0,base:0,factor:0}]}	error	Value must be positive: 0.0	{damage_reductions:[{base:0.0f,factor:0.0f}]}
 component	blocks_attacks	{item_damage:{}}	error	No key factor in MapLike[{}]; No key base in MapLike[{}]; No key threshold in MapLike[{}]	{}
 component	kinetic_weapon	{contact_cooldown_ticks:-1,dismount_conditions:{}}	error	No key max_duration_ticks in MapLike[{}]; Value must be non-negative: -1	{}
-component	attack_animation	{type:"x",duration:-1}	error	Value must be non-negative: -1; Unknown element name:x	{}
+component	attack_animation	{type:"x",duration:-1}	error	Value must be non-negative: -1; Unknown element name: x	{}
 component	block_transformer	"nope"	error	Failed to get element minecraft:nope from registry minecraft:block_transformer	-
 component	block_transformer	[]	error	Not a string	-
 component	block_transformer	{}	error	Not a string	-
 component	villager_food	{nutrition:0}	error	Value must be positive: 0	-
-component	dye	"x"	error	Unknown element name:x	-
+component	dye	"x"	error	Unknown element name: x	-
 component	dyed_color	"x"	error	Failed to parse either. First: Not a number; Second: Not a list: "x"	-
 component	dyed_color	[1.0]	error	Failed to parse either. First: Not a number; Second: Input is not a list of 3 elements	-
 component	dyed_color	{}	error	Failed to parse either. First: Not a number; Second: Not a list: {}	-
@@ -476,6 +477,7 @@ component	instrument	"nope"	error	Failed to get element minecraft:nope from regi
 component	instrument	{}	error	No key description in MapLike[{}]; No key range in MapLike[{}]; No key use_duration in MapLike[{}]; No key sound_event in MapLike[{}]	-
 component	instrument	{sound_event:"nope",use_duration:-1,range:0,durability_damage:-1,description:5}	error	Failed to parse either. First: Failed to parse either. First: Not a string; Second: Not a list: 5; Second: Not a map: 5; Value must be non-negative: -1; Value must be positive: 0.0; Value must be non-negative: -1.0; Failed to get element minecraft:nope from registry minecraft:sound_event	-
 component	ominous_bottle_amplifier	5	error	Value must be within range [0;4]: 5	-
+component	dispense_behavior	"nope"	error	Failed to get element minecraft:nope from registry minecraft:dispense_behavior	-
 component	jukebox_playable	"nope"	error	Failed to get element minecraft:nope from registry minecraft:jukebox_song	-
 component	jukebox_playable	{}	error	Not a string	-
 component	provides_banner_patterns	"nope"	error	Failed to parse either. First: Not a tag id; Second: Failed to parse either. First: Not a list: "nope"; Second: Failed to get element minecraft:nope from registry minecraft:banner_pattern	-
@@ -487,7 +489,7 @@ component	lodestone_tracker	{target:{dimension:"A",pos:[1,2]}}	error	Input is no
 component	lodestone_tracker	{target:{dimension:"overworld",pos:"x"}}	error	Not a list	{}
 component	lodestone_tracker	{target:{dimension:"overworld",pos:[1,2,3,4]},tracked:"x"}	error	Not a number; Input is not a list of 3 ints	{target:{dimension:"minecraft:overworld",pos:[I;1,2,3]}}
 component	firework_explosion	{}	error	No key shape in MapLike[{}]	-
-component	firework_explosion	{shape:"x"}	error	Unknown element name:x	-
+component	firework_explosion	{shape:"x"}	error	Unknown element name: x	-
 component	firework_explosion	{shape:"star",colors:["x"]}	error	Not a number	{shape:"star"}
 component	fireworks	{flight_duration:"x"}	error	Not a number	{}
 component	fireworks	{explosions:[{}]}	error	No key shape in MapLike[{}]	{}
@@ -500,10 +502,10 @@ component	profile	{id:[I;1,2]}	error	Failed to parse either. First: Input is not
 component	profile	{properties:5}	error	Failed to parse either. First: Failed to parse either. First: Not a map: 5; Second: Not a list: 5; Failed to parse either. First: Not a map: 5; Second: Not a list: 5; No key name in MapLike[{properties:5}]; No key id in MapLike[{properties:5}]; Second: Not a string	-
 component	profile	{properties:[{}]}	error	Failed to parse either. First: No key value in MapLike[{}]; No key name in MapLike[{}]; No key value in MapLike[{}]; No key name in MapLike[{}]; No key name in MapLike[{properties:[{}]}]; No key id in MapLike[{properties:[{}]}]; Second: Not a string	-
 component	profile	{properties:{a:5}}	error	Failed to parse either. First: Not a list: 5 missed input: {a:5}; Not a list: 5 missed input: {a:5}; No key name in MapLike[{properties:{a:5}}]; No key id in MapLike[{properties:{a:5}}]; Second: Not a string	-
-component	profile	{model:"x",cape:"A"}	error	Unknown element name:x; Not a valid resource location: A Non [a-z0-9/._-] character in path of location: minecraft:A	{}
+component	profile	{model:"x",cape:"A"}	error	Unknown element name: x; Not a valid resource location: A Non [a-z0-9/._-] character in path of location: minecraft:A	{}
 component	note_block_sound	"A"	error	Not a valid resource location: A Non [a-z0-9/._-] character in path of location: minecraft:A	-
 component	banner_patterns	[{}]	error	No key color in MapLike[{}]; No key pattern in MapLike[{}]	[]
-component	banner_patterns	[{pattern:"nope",color:"x"}]	error	Unknown element name:x; Failed to get element minecraft:nope from registry minecraft:banner_pattern	[]
+component	banner_patterns	[{pattern:"nope",color:"x"}]	error	Unknown element name: x; Failed to get element minecraft:nope from registry minecraft:banner_pattern	[]
 component	pot_decorations	{back:"nope"}	error	Failed to parse either. First: Not a map: "nope"; Second: Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: minecraft:nope	{}
 component	container	[{}]	error	No key item in MapLike[{}]; No key slot in MapLike[{}]	[]
 component	container	[{slot:256,item:"stick"}]	error	Value 256 outside of range [0:255]	[]
@@ -530,19 +532,19 @@ component	cooking_fuel	{burn_time:1}	error	No key speed_multiplier in MapLike[{b
 component	mob_visibility	{targeting_entity_types:"creeper",visibility:11}	error	Value must be within range [0.0;10.0]: 11.0	-
 component	villager/variant	"nope"	error	Failed to get element minecraft:nope from registry minecraft:villager_type	-
 component	wolf/variant	{}	error	Not a string	-
-component	fox/variant	"x"	error	Unknown element name:x	-
+component	fox/variant	"x"	error	Unknown element name: x	-
 component	painting/variant	{width:1}	error	Not a string	-
 component	sign_text_front	{}	error	No key messages in MapLike[{}]	-
 component	sign_text_front	{messages:["a"]}	error	List is too short: 1, expected range [4-4]	-
 component	sign_text_front	{messages:["a","b","c","d","e"]}	error	List is too long: 5, expected range [4-4]	{color:"black",has_glowing_text:0b,messages:["a","b","c","d"]}
-component	sign_text_front	{messages:["a","b","c",5],color:"x"}	error	Unknown element name:x; List is too short: 3, expected range [4-4]	-
-component	sign_text_front	{messages:["a","b","c","d"],color:"x",has_glowing_text:"y"}	error	Not a number; Unknown element name:x	{color:"black",has_glowing_text:0b,messages:["a","b","c","d"]}
+component	sign_text_front	{messages:["a","b","c",5],color:"x"}	error	Unknown element name: x; List is too short: 3, expected range [4-4]	-
+component	sign_text_front	{messages:["a","b","c","d"],color:"x",has_glowing_text:"y"}	error	Not a number; Unknown element name: x	{color:"black",has_glowing_text:0b,messages:["a","b","c","d"]}
 component	sign_text_front	{messages:["a",{selector:"@e[bad]"},"",""]}	error	List is too short: 3, expected range [4-4]	-
-component	sign_text_front	{messages:["a","","",""],filtered_messages:["f",{selector:"@e[bad]"},"",""]}	ok	{color:"black",has_glowing_text:0b,messages:["a","","",""]}	08000161080000080000080000000f00	-885496075
+component	sign_text_front	{messages:["a","","",""],filtered_messages:["f",{selector:"@e[bad]"},"",""]}	ok	{color:"black",has_glowing_text:0b,messages:["a","","",""]}	08000161080000080000080000000f00
 component	sign_text_front	{messages:[{text:"a",hover_event:{action:"show_entity",id:"minecraft:nope",uuid:"00000000-0000-0000-0000-000000000001"}},"","",""]}	error	Unknown registry key in ResourceKey[minecraft:root / minecraft:entity_type]: minecraft:nope	{color:"black",has_glowing_text:0b,messages:["a","","",""]}
 component	sign_text_front	{messages:[{text:"a",click_event:{action:"show_dialog",dialog:"minecraft:nope"}},"","",""]}	error	Failed to get element minecraft:nope from registry minecraft:dialog	{color:"black",has_glowing_text:0b,messages:["a","","",""]}
 component	sign_text_front	{messages:[{text:"a",hover_event:{action:"show_item",id:"minecraft:nope"}},"","",""]}	error	Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: minecraft:nope	{color:"black",has_glowing_text:0b,messages:["a","","",""]}
-component	sign_text_front	{messages:[{text:"a",color:"red",hover_event:{action:"show_item",id:"minecraft:nope"}},"b","",""],color:"nope"}	error	Unknown element name:nope; Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: minecraft:nope	{color:"black",has_glowing_text:0b,messages:[{color:"red",text:"a"},"b","",""]}
+component	sign_text_front	{messages:[{text:"a",color:"red",hover_event:{action:"show_item",id:"minecraft:nope"}},"b","",""],color:"nope"}	error	Unknown element name: nope; Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: minecraft:nope	{color:"black",has_glowing_text:0b,messages:[{color:"red",text:"a"},"b","",""]}
 component	sign_text_front	{messages:["a",{text:"b",extra:[{selector:"@e[bad]"}]},"",""]}	error	Failed to parse either. First: Failed to parse either. First: Not a string; Second: Not a list: {selector:"@e[bad]"}; Second: No matching codec found; List must have contents	{color:"black",has_glowing_text:0b,messages:["a","b","",""]}
 component	waxed	5	error	Not a map: 5	-
 predicate	damage	5	error	Not a map: 5	-
@@ -577,7 +579,7 @@ predicate	bundle_contents	{items:{size:{max:3}}}	ok	{items:{size:{max:3}}}	-
 predicate	firework_explosion	{}	ok	{}	-
 predicate	firework_explosion	{shape:"star",has_twinkle:true,has_trail:0b}	ok	{has_trail:0b,has_twinkle:1b,shape:"star"}	-
 predicate	firework_explosion	{has_twinkle:256}	ok	{has_twinkle:1b}	-
-predicate	firework_explosion	{shape:"x"}	error	Unknown element name:x	{}
+predicate	firework_explosion	{shape:"x"}	error	Unknown element name: x	{}
 predicate	fireworks	{explosions:{contains:[{shape:"star"}]},flight_duration:{min:1}}	ok	{explosions:{contains:[{shape:"star"}]},flight_duration:{min:1}}	-
 predicate	fireworks	{flight_duration:"x"}	error	Failed to parse either. First: Not a map: "x"; Second: Not a number	{}
 predicate	writable_book_content	{pages:{contains:["a"],size:2}}	ok	{pages:{contains:["a"],size:2}}	-
@@ -585,7 +587,7 @@ predicate	writable_book_content	{pages:{contains:[5]}}	error	Not a string	{pages
 predicate	written_book_content	{pages:{contains:[{text:"a"}],count:[{test:"b",count:1}]},author:"a",title:"t",generation:{max:1},resolved:false}	ok	{author:"a",generation:{max:1},pages:{contains:["a"],count:[{count:1,test:"b"}]},resolved:0b,title:"t"}	-
 predicate	written_book_content	{author:5,generation:"x"}	error	Failed to parse either. First: Not a map: "x"; Second: Not a number; Not a string	{}
 predicate	attribute_modifiers	{modifiers:{contains:[{attribute:"armor",id:"a",amount:{min:1},operation:"add_value",slot:"any"},{attribute:["armor","max_health"],amount:3}]}}	ok	{modifiers:{contains:[{amount:{min:1.0d},attribute:"minecraft:armor",id:"minecraft:a",operation:"add_value",slot:"any"},{amount:3.0d,attribute:["minecraft:armor","minecraft:max_health"]}]}}	-
-predicate	attribute_modifiers	{modifiers:{contains:[{attribute:"nope",operation:"x"}]}}	error	Unknown element name:x; Failed to parse either. First: Not a tag id; Second: Failed to parse either. First: Not a list: "nope"; Second: Failed to get element minecraft:nope from registry minecraft:attribute	{modifiers:{contains:[{}]}}
+predicate	attribute_modifiers	{modifiers:{contains:[{attribute:"nope",operation:"x"}]}}	error	Unknown element name: x; Failed to parse either. First: Not a tag id; Second: Failed to parse either. First: Not a list: "nope"; Second: Failed to get element minecraft:nope from registry minecraft:attribute	{modifiers:{contains:[{}]}}
 predicate	trim	{material:"iron",pattern:["coast","dune"]}	ok	{material:"minecraft:iron",pattern:["minecraft:coast","minecraft:dune"]}	-
 predicate	trim	{material:"nope"}	error	Failed to parse either. First: Not a tag id; Second: Failed to parse either. First: Not a list: "nope"; Second: Failed to get element minecraft:nope from registry minecraft:trim_material	{}
 predicate	jukebox_playable	{}	ok	{}	-
@@ -597,22 +599,22 @@ predicate	villager/variant	"nope"	error	Failed to parse either. First: Not a tag
 predicate	villager/variant	{}	error	Failed to parse either. First: Not a string; Second: Failed to parse either. First: Not a list: {}; Second: Not a string	-
 match	-	*[damage~5]	refused	Malformed 'minecraft:damage' predicate: 'Not a map: 5' at position 10: *[damage~5<--[HERE]	10
 match	-	*[enchantments~{levels:1}]	refused	Malformed 'minecraft:enchantments' predicate: 'Not a list: {levels:1}' at position 25: ...{levels:1}<--[HERE]	25
-match	-	*[food~{}]	ok
+match	-	*[food~{}]	ok	10
 match	-	*[food~1]	refused	Malformed 'minecraft:food' predicate: 'Not a map: 1' at position 8: *[food~1<--[HERE]	8
 match	-	*[food~[]]	refused	Malformed 'minecraft:food' predicate: 'Not a map: []' at position 9: *[food~[]<--[HERE]	9
 match	-	*[food={nutrition:"x"}]	refused	Malformed 'minecraft:food' component: 'No key saturation in MapLike[{nutrition:"x"}]; Not a number' at position 22: ...ition:"x"}<--[HERE]	22
-match	-	*[count=5]	ok
-match	-	*[count~{min:5}]	ok
+match	-	*[count=5]	ok	10
+match	-	*[count~{min:5}]	ok	16
 match	-	*[count~"x"]	refused	Malformed 'minecraft:count' predicate: 'Failed to parse either. First: Not a map: "x"; Second: Not a number' at position 11: ...[count~"x"<--[HERE]	11
-match	-	*[custom_name="A"|damage~{durability:1}]	ok
-match	-	*[!damage]	ok
+match	-	*[custom_name="A"|damage~{durability:1}]	ok	40
+match	-	*[!damage]	ok	10
 match	-	*[nope]	refused	Unknown item component 'minecraft:nope' at position 6: *[nope<--[HERE]	6
 match	-	*[nope~{}]	refused	Unknown item component 'minecraft:nope' at position 6: *[nope<--[HERE]	6
 match	-	*[nope=1]	refused	Unknown item component 'minecraft:nope' at position 6: *[nope<--[HERE]	6
 match	-	*[creative_slot_lock]	refused	Expected literal ~ at position 20: ..._slot_lock<--[HERE]	20
 match	-	*[creative_slot_lock={}]	refused	Expected literal ~ at position 20: ..._slot_lock<--[HERE]	20
 match	-	*[villager/variant~"nope"]	refused	Malformed 'minecraft:villager/variant' predicate: 'Failed to parse either. First: Not a tag id; Second: Failed to parse either. First: Not a list: "nope"; Second: Failed to get element minecraft:nope from registry minecraft:villager_type' at position 25: ...ant~"nope"<--[HERE]	25
-match	-	#minecraft:planks[damage=1]	ok
+match	-	#minecraft:planks[damage=1]	ok	27
 item	-	stone[food={nutrition:"x",saturation:1}]	refused	Malformed 'minecraft:food' component: 'Not a number' at position 11: ...tone[food=<--[HERE]	11
 item	-	stone[enchantments={sharpness:0}]	refused	Malformed 'minecraft:enchantments' component: 'Value 0 outside of range [1:255] missed input: {sharpness:0}' at position 19: ...hantments=<--[HERE]	19
 item	-	stone[damage=1,damage=2]	refused	Item component 'minecraft:damage' was repeated, but only one value can be specified	-1
@@ -704,7 +706,7 @@ text	-	{nbt:"a",storage:"a:b"}	ok	{nbt:"a",storage:"a:b"}	0a0800036e627400016108
 text	-	{nbt:"a",block:"1 2 3"}	ok	{block:"1 2 3",nbt:"a"}	0a0800036e6274000161080005626c6f636b0005312032203300
 text	-	{nbt:"a",block:"1 2 3 4"}	error	Failed to parse either. First: Failed to parse either. First: Not a string; Second: Not a list: {block:"1 2 3 4",nbt:"a"}; Second: No matching codec found	-
 text	-	{nbt:"a b",entity:"@s"}	error	Failed to parse either. First: Failed to parse either. First: Not a string; Second: Not a list: {entity:"@s",nbt:"a b"}; Second: No matching codec found	-
-text	-	{type:"nbt",nbt:"a b",entity:"@s"}	error	Failed to parse either. First: Failed to parse either. First: Not a string; Second: Not a list: {entity:"@s",nbt:"a b",type:"nbt"}; Second: Invalid NBT path: a b: Trailing data found: a[ b]	-
+text	-	{type:"nbt",nbt:"a b",entity:"@s"}	error	Failed to parse either. First: Failed to parse either. First: Not a string; Second: Not a list: {entity:"@s",nbt:"a b",type:"nbt"}; Second: Invalid NBT path: a b: Trailing data found 'a[ b]'	-
 text	-	{text:"a",translate:"b"}	ok	"a"	08000161
 text	-	{text:5,translate:"b"}	ok	{translate:"b"}	0a0800097472616e736c61746500016200
 text	-	{type:"object",sprite:"item/stick"}	ok	{sprite:"minecraft:item/stick"}	0a08000673707269746500146d696e6563726166743a6974656d2f737469636b00
@@ -743,7 +745,7 @@ text	-	{text:"a",click_event:{action:"show_dialog",dialog:"nope"}}	error	Failed 
 text	-	{text:"a",click_event:{action:"show_dialog",dialog:"minecraft:server_links"}}	ok	{click_event:{action:"show_dialog",dialog:"minecraft:server_links"},text:"a"}	0a0a000b636c69636b5f6576656e740800066469616c6f6700166d696e6563726166743a7365727665725f6c696e6b73080006616374696f6e000b73686f775f6469616c6f67000800047465787400016100
 text	-	{text:"a",click_event:{action:"show_dialog",dialog:{type:"notice",title:"t"}}}	ok	{click_event:{action:"show_dialog",dialog:{title:"t",type:"minecraft:notice"}},text:"a"}	0a0a000b636c69636b5f6576656e740a00066469616c6f670800057469746c650001740800047479706500106d696e6563726166743a6e6f7469636500080006616374696f6e000b73686f775f6469616c6f67000800047465787400016100
 text	-	{text:"a",click_event:{action:"show_dialog",dialog:{}}}	error	No key type in MapLike[{}]	"a"
-text	-	{text:"a",click_event:{action:"nope"}}	error	Unknown element name:nope	"a"
+text	-	{text:"a",click_event:{action:"nope"}}	error	Unknown element name: nope	"a"
 text	-	{text:"a",click_event:{}}	error	No key action in MapLike[{}]	"a"
 text	-	{text:"a",click_event:5}	error	Not a map: 5	"a"
 text	-	{text:"a",hover_event:{action:"show_text",value:{text:"b"}}}	ok	{hover_event:{action:"show_text",value:"b"},text:"a"}	0a080004746578740001610a000b686f7665725f6576656e74080006616374696f6e000973686f775f7465787408000576616c75650001620000
@@ -757,7 +759,7 @@ text	-	{text:"a",hover_event:{action:"show_entity",id:"pig",uuid:[I;1,2,3,4],nam
 text	-	{text:"a",hover_event:{action:"show_entity",id:"pig",uuid:"00000001-0000-0002-0000-000300000004"}}	ok	{hover_event:{action:"show_entity",id:"minecraft:pig",uuid:[I;1,2,3,4]},text:"a"}	0a080004746578740001610a000b686f7665725f6576656e74080006616374696f6e000b73686f775f656e746974790800026964000d6d696e6563726166743a7069670b00047575696400000004000000010000000200000003000000040000
 text	-	{text:"a",hover_event:{action:"show_entity",id:"pig",uuid:"x"}}	error	Failed to parse either. First: Not a list; Second: Invalid UUID x: Invalid UUID string: x	"a"
 text	-	{text:"a",hover_event:{action:"show_entity",id:"nope",uuid:5}}	error	Failed to parse either. First: Not a list; Second: Not a string; Unknown registry key in ResourceKey[minecraft:root / minecraft:entity_type]: minecraft:nope	"a"
-text	-	{text:"a",hover_event:{action:"nope"}}	error	Unknown element name:nope	"a"
+text	-	{text:"a",hover_event:{action:"nope"}}	error	Unknown element name: nope	"a"
 text	-	{text:"a",unknown:1}	ok	"a"	08000161
 text	-	{text:"a",bold:"x",color:"foo"}	error	Not a number; Invalid color name: foo	"a"
 text	-	{text:"a",extra:[5]}	error	Failed to parse either. First: Failed to parse either. First: Not a string; Second: Not a list: 5; Second: Not a map: 5; List must have contents	"a"
