@@ -1407,7 +1407,7 @@ impl Server {
             let ticking = self.entity_ticks_at(o.pos);
             if self.meet(&mut o.rank, ticking, crate::walk::Fam::Ominous) == crate::walk::Meet::Tick {
                 o.age += 1;
-                if o.age == o.after - 36 {
+                if o.age == o.after.wrapping_sub(36) {
                     let at = center(block_of(o.pos));
                     self.world_sound("minecraft:block.trial_spawner.about_to_spawn_item", 6, at, 1.0, 1.0);
                 }
