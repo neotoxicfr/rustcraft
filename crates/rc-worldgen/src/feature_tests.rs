@@ -588,3 +588,142 @@ fn bonus_chest_stands_on_the_surface_with_its_torches() {
     let loot = c.iter().flat_map(|c| &c.be_data).find(|(p, _)| *p == at).expect("contents");
     assert!(matches!(loot.1, crate::decor_region::BeData::Loot { table: "minecraft:chests/spawn_bonus_chest", .. }));
 }
+
+/// The first target that accepts a block decides alone: refused for its contact with the air, the
+/// cell is left as it is. The next target used to try its own luck.
+#[test]
+fn the_first_target_of_a_vein_decides_alone() {
+    let Some(w) = world_data() else { return };
+    let b = &*w.blocks;
+    let (stone, first, second) = (state(b, "stone"), state(b, "coal_ore"), state(b, "iron_ore"));
+    let target = |state| OreTarget { rule: Rule::Block(b.block(stone)), state };
+    let vein = Ore { targets: vec![target(first), target(second)], size: 33, discard: 0.5 };
+    // Every stone layer touches the air.
+    let run = |feature: fn(&mut Ctx, &Ore, &mut DecoRng, [i32; 3]) -> bool| {
+        let mut ch = chunks(|y| if y < 80 && y % 2 == 0 { stone } else { 0 });
+        for c in &mut ch {
+            c.heights = [[320; 256]; 6];
+        }
+        for seed in 0..20 {
+            place(w, &mut ch, |cx| feature(cx, &vein, &mut DecoRng::xoroshiro(seed), [8, 40, 8]));
+        }
+        let count = |s| ch.iter().flat_map(|c| &c.blocks).filter(|&&c| c == s).count();
+        (count(first), count(second))
+    };
+    for (name, feature) in [
+        ("vein", crate::feature_basic::ore as fn(&mut Ctx, &Ore, &mut DecoRng, [i32; 3]) -> bool),
+        ("scattered", crate::feature_basic::scattered_ore),
+    ] {
+        let (a, z) = run(feature);
+        assert!(a > 20, "{name}: {a} blocks of the first target");
+        assert_eq!(z, 0, "{name}: blocks of the second target");
+    }
+}
+
+/// Clusters of a single side: icicles hang from the ceiling alone, the cell that holds them is
+/// "attached", and those that stop at water never grow in it.
+#[test]
+fn a_cluster_keeps_to_its_side() {
+    let Some(w) = world_data() else { return };
+    let b = &*w.blocks;
+    let json = |mode: &str, water: bool| {
+        format!(
+            r#"{{"type": "minecraft:speleothem_cluster", "base_block": "minecraft:packed_ice",
+            "pointed_block": "minecraft:icicle", "replaceable_blocks": [], "floor_to_ceiling_search_range": 32,
+            "height": 3, "radius": 3, "max_stalagmite_stalactite_height_diff": 1, "height_deviation": 1,
+            "speleothem_block_layer_thickness": 1, "density": 1.0, "wetness": 0.0,
+            "chance_of_speleothem_at_max_distance_from_center": 1.0,
+            "max_distance_from_edge_affecting_chance_of_speleothem": 1,
+            "max_distance_from_center_affecting_height_bias": 1,
+            "placement_options": {{"placement_mode": "{mode}", "base_block_transformer": "set_attached",
+            "allow_water_placement": {water}}}}}"#
+        )
+    };
+    let (ice, water, icicle) = (state(b, "packed_ice"), state(b, "water"), state(b, "icicle"));
+    let attached = b.p.attached;
+    // Heights of the icicles, and of those marked, in a cave from y = 60 to 69 filled with `inside`.
+    let run = |mode: &str, in_water: bool, inside: State| {
+        let Feature::SpeleothemCluster(c) = load(w, &json(mode, in_water)).expect("feature") else { panic!("cluster") };
+        let mut ch = chunks(|y| if (60..70).contains(&y) { inside } else { ice });
+        place(w, &mut ch, |cx| crate::feature_cave::speleothem_cluster(cx, &c, &mut DecoRng::xoroshiro(1), [8, 65, 8]));
+        let (mut all, mut held) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+        for c in &ch {
+            for (i, &s) in c.blocks.iter().enumerate().filter(|(_, s)| b.block(**s) == b.block(icicle)) {
+                let y = (i >> 8) as i32 - 64;
+                all.insert(y);
+                if b.get_bool(s, attached) == Some(true) {
+                    held.insert(y);
+                }
+            }
+        }
+        (all, held)
+    };
+    let (all, held) = run("ceiling_only", false, 0);
+    assert_eq!((all.last(), held), (Some(&69), [69].into()), "from the ceiling");
+    assert!(*all.first().expect("icicles") >= 65, "too long: {all:?}");
+    let (all, held) = run("floor_only", false, 0);
+    assert_eq!((all.first(), held), (Some(&60), [60].into()), "from the floor");
+    assert!(*all.last().expect("icicles") <= 64, "too long: {all:?}");
+    let (_, held) = run("floor_and_ceiling", false, 0);
+    assert_eq!(held, [60, 69].into(), "both sides");
+    assert!(run("ceiling_only", false, water).0.is_empty(), "grown in water");
+    assert!(!run("ceiling_only", true, water).0.is_empty(), "nothing in water");
+    assert!(load(w, &json("walls", true)).is_err());
+}
+
+/// A crevasse opens the ice of a flat floor: brittle ice over it, water at the bottom, and never
+/// deeper than its depth. The blocks themselves are compared with the game by `tests/decor_ref.rs`.
+#[test]
+fn a_crevasse_is_closed_by_brittle_ice_over_water() {
+    let Some(w) = world_data() else { return };
+    let b = &*w.blocks;
+    let Feature::Crevasse(c) = load(w, r#""minecraft:ice_crevasse""#).expect("feature") else { panic!("crevasse") };
+    let (ice, brittle, water) = (state(b, "packed_ice"), state(b, "brittle_ice"), state(b, "water"));
+    let mut opened = 0;
+    for seed in 0..10 {
+        let mut ch = chunks(|y| if y < 64 { ice } else { 0 });
+        if !place(w, &mut ch, |cx| crate::feature_ice::crevasse(cx, &c, &mut DecoRng::xoroshiro(seed), [8, 63, 8])) {
+            continue;
+        }
+        opened += 1;
+        let mut columns = 0;
+        for c in &ch {
+            for (x, z) in (0..256).map(|i| (i & 15, i >> 4)) {
+                let at = |y: i32| c.blocks[((y + 64) * 256 + z * 16 + x) as usize];
+                assert_eq!(at(64), 0, "above the floor");
+                if at(63) == ice {
+                    continue;
+                }
+                columns += 1;
+                assert_eq!(at(63), brittle, "seed {seed}");
+                let bottom = (0..63).rev().find(|&y| at(y) == ice).expect("bottom") + 1;
+                assert!(64 - bottom <= 10, "seed {seed}: {} deep", 64 - bottom);
+                // Air, then water down to the bottom: 4 to 6 blocks under the floor at the highest.
+                for y in bottom..63 {
+                    assert!(at(y) == 0 || at(y) == water, "seed {seed}, y = {y}");
+                    assert!(at(y) == 0 || y <= 59, "seed {seed}: water at {y}");
+                    assert!(at(y) == water || y > 57, "seed {seed}: air at {y}");
+                }
+            }
+        }
+        assert!(columns >= 10, "seed {seed}: {columns} columns");
+    }
+    assert!(opened >= 5, "{opened} crevasses out of 10");
+}
+
+/// The sizes of a cuboid count its blocks: they used to be the offset of its last block.
+#[test]
+fn the_sizes_of_a_cuboid_count_its_blocks() {
+    let Some(w) = world_data() else { return };
+    let mut ch = chunks(|_| 0);
+    let mut cells = |edges, interior| {
+        let m = crate::placement::Modifier::Cuboid { xz: IntP::Const(3), y: IntP::Const(3), edges, interior };
+        let mut out = Vec::new();
+        place(w, &mut ch, |cx| m.apply(cx, &mut DecoRng::xoroshiro(1), [5, 70, 9], None, &mut out));
+        out
+    };
+    let all = cells(true, true);
+    assert_eq!((all.len(), all[0], all[1], all[26]), (27, [5, 70, 9], [5, 70, 10], [7, 72, 11]));
+    // Without its edges nor its inside, the centre of each face is left.
+    assert_eq!(cells(false, false).len(), 6);
+}

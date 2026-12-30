@@ -157,6 +157,24 @@ fn lists() -> Vec<(String, ClimateList)> {
     out
 }
 
+/// `list` with a copy of every box under another biome. The upper bound of a box is outside it, so
+/// the boxes of the game no longer share an edge and its lists give no tie: the sabotages of the
+/// tie rules need these.
+fn with_copies(list: &ClimateList) -> ClimateList {
+    let entry = |(s, b): &([(i64, i64); 7], u16)| (*s, list.names[usize::from(*b)].clone());
+    let copies = list.entries.iter().map(|e| (e.0, format!("copy of {}", entry(e).1)));
+    ClimateList::new(list.entries.iter().map(entry).chain(copies).collect())
+}
+
+/// [`lists`], each with ties.
+fn lists_with_ties() -> Vec<(String, ClimateList)> {
+    let mut out = lists();
+    for (_, list) in out.iter_mut().filter(|(name, _)| !name.starts_with("synthetic")) {
+        *list = with_copies(list);
+    }
+    out
+}
+
 #[test]
 fn tree_paths_match_old() {
     for (name, list) in lists() {
@@ -168,7 +186,7 @@ fn tree_paths_match_old() {
 
 #[test]
 fn tree_checker_detects_sabotage() {
-    for (name, list) in lists() {
+    for (name, list) in lists_with_ties() {
         let ts = targets(&list, &mut Mix(name.len() as u64 + 1), 200_000);
         for p in all_paths().into_iter().filter(|p| !p.memo) {
             let diff = check_paths(&list, &ts, &[p], |l, t, s, p| l.find_entry_sabotaged(t, s, p));
@@ -302,13 +320,17 @@ fn split_matches_chained_on_real_chunks() {
     assert_eq!(ts.len(), 1_572_864);
     let diff = check_split(&list, &ts, |l, ts, s, h, p| l.find_entries_split(ts, s, h, p));
     assert!(diff.is_none(), "{}", diff.unwrap());
+    // The same climates among tied boxes.
+    let list = with_copies(&list);
+    let diff = check_split(&list, &ts, |l, ts, s, h, p| l.find_entries_split(ts, s, h, p));
+    assert!(diff.is_none(), "with copies: {}", diff.unwrap());
     let diff = check_split(&list, &ts, |l, ts, s, h, p| l.find_entries_split_sabotaged(ts, s, h, p, 1));
     assert!(diff.is_some(), "sabotage (≥) not detected on the real climates");
 }
 
 #[test]
 fn split_checker_detects_sabotage() {
-    for (name, list) in lists() {
+    for (name, list) in lists_with_ties() {
         let ts = targets(&list, &mut Mix(name.len() as u64 + 8), 200_000);
         let diff = check_split(&list, &ts, |l, ts, s, h, p| l.find_entries_split_sabotaged(ts, s, h, p, 1));
         assert!(diff.is_some(), "{name}: sabotage (≥) of the stateless phase not detected");
@@ -341,8 +363,9 @@ fn split_keeps_last_leaf_on_ties() {
 const COLUMN_SABOTAGES: [ColumnSabotage; 3] =
     [ColumnSabotage::LaterLeafWinsTies, ColumnSabotage::LaterGroupWinsTies, ColumnSabotage::LastLeafIgnored];
 
-/// Depth intervals of the synthetic column lists: the four of the overworld and one more.
-const SYNTHETIC_DEPTHS: [(i64, i64); 5] = [(0, 0), (10_000, 10_000), (2_000, 9_000), (11_000, 11_000), (-3_000, 1_000)];
+/// Depth intervals of the synthetic column lists, close to the four of the overworld, and one more.
+/// A depth is as far from two of them when their facing bounds have an odd sum.
+const SYNTHETIC_DEPTHS: [(i64, i64); 5] = [(0, 0), (10_001, 10_001), (2_001, 9_000), (11_000, 11_000), (-3_000, 1_000)];
 
 /// Synthetic list for the column search: few depth intervals like the overworld, boxes often copied
 /// at another depth (ties between depth groups at mid-depth) or under another biome (ties inside a
@@ -527,9 +550,10 @@ fn column_search_keeps_the_ties_of_the_chained_search() {
     surface[6] = (0, 0);
     let (mut deep, mut cave) = (surface, surface);
     surface[4] = (0, 0);
-    deep[4] = (10_000, 10_000);
+    // Facing bounds of odd sum: 5,000 is as far from 0 as from 10,001, 150 from 100 as from 201.
+    deep[4] = (10_001, 10_001);
     cave[4] = (2_000, 9_000);
-    cave[0] = (200, 300);
+    cave[0] = (201, 300);
     let mut detected = [false; 3];
     for order in [[surface, deep, cave], [deep, surface, cave], [cave, deep, surface]] {
         let list = ClimateList::new(order.iter().enumerate().map(|(i, s)| (*s, format!("b{i}"))).collect());
@@ -563,9 +587,12 @@ fn column_search_matches_chained_on_real_chunks() {
     assert_eq!(constant, chunks.len() * 16, "real columns whose five parameters change with height");
     let diff = check_columns(&list, &chunks, &by_columns);
     assert!(diff.is_none(), "{}", diff.unwrap());
-    // Ties inside a depth group and with the last leaf do happen on real climates (box edges); a tie
-    // between two depth groups did not (measured on 12/11: it needs a depth exactly halfway), the
-    // synthetic tests catch that sabotage.
+    // The same climates among tied boxes: ties inside a depth group and with the last leaf. The
+    // synthetic tests catch the sabotage of the ties between two depth groups.
+    let list = with_copies(&list);
+    assert!(list.column_search_ready(), "overworld list with copies: column search not ready");
+    let diff = check_columns(&list, &chunks, &by_columns);
+    assert!(diff.is_none(), "with copies: {}", diff.unwrap());
     for sabotage in [ColumnSabotage::LaterLeafWinsTies, ColumnSabotage::LastLeafIgnored] {
         let f = sabotaged_columns(sabotage);
         assert!(check_columns(&list, &chunks, &f).is_some(), "real climates: sabotage {sabotage:?} not detected");

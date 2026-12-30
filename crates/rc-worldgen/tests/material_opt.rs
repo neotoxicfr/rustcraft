@@ -35,8 +35,10 @@ impl Mix {
 
 const SEED: i64 = 20_261_011;
 
-/// Fingerprint of the 64 chunks (old path, surface then caves), block names included.
-const EXPECTED: &str = "909b45abb4118b6311c6523afa8c9df22b7d0e05853e385d6744ae386c0c740e";
+/// Fingerprint of the 64 chunks (old path, surface and caves), block names included. Taken again for
+/// the terrain of 26.4.1 once `tests/terrain_ref.rs` had found no difference with the game over 64
+/// chunks of every dimension.
+const EXPECTED: &str = "c9dd0c667bc30eccadabcda27a75bb76364fa67802e40d529933d63baa0904d4";
 
 /// The new paths of the first material work, without the band kernels and what came with them.
 const EARLIER_PATHS: MatOpts = MatOpts {

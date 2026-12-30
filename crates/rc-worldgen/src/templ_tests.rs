@@ -295,8 +295,10 @@ fn content(h: &mut Fnv, t: &Option<Arc<crate::template::Template>>) {
     };
 }
 
-/// Fingerprint of all the decoded templates (old code, 26.3) and their number.
-const STORED_TEMPLATES: (u64, usize) = (0x6368_39ae_8c5e_42c3, 1511);
+/// Fingerprint of all the decoded templates and their number. Taken again for 26.4.1, which changed
+/// 16 templates (15 of the abandoned camps, a house of the snowy villages) and the states: on the
+/// data of 26.3 this code still gives 0x6368_39ae_8c5e_42c3.
+const STORED_TEMPLATES: (u64, usize) = (0x5aea_6966_51be_2edf, 1511);
 
 /// Every build of the state tables: each lead alone and every combination (16).
 fn every_table_build() -> Vec<TableBuild> {
@@ -427,8 +429,9 @@ fn bench_state_transforms() {
 
 /// Fingerprint of the tables rot[1..3] then mirror[0..1] (26.3; changed by G6-F14: mirror of the
 /// 16-step rotation; then by ECART-M25: chest halves and anvils under a mirror, sides of fire and of
-/// chorus plants, the old value coming back with these states put back).
-const STORED_TRANSFORMS: u64 = 0x42ad_f2ea_5f5e_696b;
+/// chorus plants, the old value coming back with these states put back; then by the states of
+/// 26.4.1: on those of 26.3 this code still gives 0x42ad_f2ea_5f5e_696b).
+const STORED_TRANSFORMS: u64 = 0xd354_aca7_7070_ec0d;
 
 /// Mirror of a 16-step rotation (standing signs, banners, heads): left-right swaps north and
 /// south (rotation 1 -> 7), front-back swaps east and west (rotation 1 -> 15); the cardinal
@@ -1173,12 +1176,14 @@ fn lazy_pools_match_pools_read_at_start() {
 }
 
 /// (structure, fingerprint of the assemblies anywhere and of the draw after each, starts placed),
-/// taken with the code from before the failed-element and expansion memos.
+/// taken with the code from before the failed-element and expansion memos. Those of the snowy
+/// villages were taken again for 26.4.1, which corrected the name of a junction of one of their
+/// houses, never matched before; `tests/structure_ref.rs` compares them with the game.
 const STORED_ASSEMBLIES: [(&str, u64, usize); 9] = [
     ("minecraft:village_plains", 0xc61e_152d_09d3_695f, 100),
     ("minecraft:village_desert", 0x6bb7_601d_a1bc_51a2, 100),
     ("minecraft:village_savanna", 0xe8f0_d9f6_f032_46d2, 100),
-    ("minecraft:village_snowy", 0xbcb8_42d0_a13a_1379, 100),
+    ("minecraft:village_snowy", 0xa6b5_6ba4_9716_cd65, 100),
     ("minecraft:village_taiga", 0xbfc5_bc9f_5a73_8822, 100),
     ("minecraft:pillager_outpost", 0xe5cb_f24f_06bf_4611, 500),
     ("minecraft:trial_chambers", 0xdc46_df7d_64cd_fd21, 500),

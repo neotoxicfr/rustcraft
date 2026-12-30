@@ -6,6 +6,7 @@
 //     DecorationProbe FOLDER SEED:CX:CZ...                    each of these chunks
 //     DecorationProbe FOLDER force:FEATURE:TRIES SEED:CX:CZ...   one feature, tried again and again, instead
 //     DecorationProbe FOLDER area:SEED:X0:Z0:X1:Z1            chunks one after the other, row by row, x growing
+//     DecorationProbe FOLDER structures:SEED:RADIUS           the structures that start around the origin, not placed
 
 import java.io.*;
 import java.lang.reflect.*;
@@ -418,6 +419,48 @@ public class DecorationProbe {
         System.out.println(stem);
     }
 
+    /** The rings of the seed, then what each chunk of the square [-radius, radius[ and of the first ring starts,
+     *  as it is saved: `structures_<dimension>_<seed>.nbt`. */
+    static void structures(Path out, NoiseBasedChunkGenerator gen, net.minecraft.server.packs.resources.ResourceManager files, long seed, int radius) throws Exception {
+        RandomState rs = RandomState.createForTesting(lookup.lookupOrThrow(Registries.NOISE), seed, gen.generatorSettings().value());
+        ChunkGeneratorStructureState state = gen.createState(lookup.lookupOrThrow(Registries.STRUCTURE_SET), rs, seed);
+        var saves = net.minecraft.world.level.storage.LevelStorageSource.createDefault(Files.createTempDirectory(Path.of("").toAbsolutePath(), "saves"));
+        var level = END ? Level.END : NETHER ? Level.NETHER : Level.OVERWORLD;
+        LevelHeightAccessor height = LevelHeightAccessor.create(MIN_Y, HEIGHT);
+        var root = new net.minecraft.nbt.CompoundTag();
+        var list = new net.minecraft.nbt.ListTag();
+        try (var save = saves.createAccess("none")) {
+            var templates = new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager(files, save, net.minecraft.util.datafix.DataFixers.getDataFixer(), net.minecraft.core.registries.BuiltInRegistries.BLOCK);
+            RegistryAccess all = new RegistryAccess.ImmutableRegistryAccess(java.util.stream.Stream.concat(
+                RegistryAccess.fromRegistryOfRegistries(net.minecraft.core.registries.BuiltInRegistries.REGISTRY).registries(), WORLD.registries()));
+            var context = new net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext(all, templates);
+            Set<ChunkPos> chunks = new LinkedHashSet<>();
+            for (int x = -radius; x < radius; x++) for (int z = -radius; z < radius; z++) chunks.add(new ChunkPos(x, z));
+            for (var set : state.possibleStructureSets()) {
+                if (!(set.value().placement() instanceof net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStructurePlacement rings)) continue;
+                List<ChunkPos> at = state.getRingPositionsFor(rings);
+                root.putIntArray("rings", at.stream().flatMapToInt(p -> java.util.stream.IntStream.of(p.x(), p.z())).toArray());
+                chunks.addAll(at.subList(0, 3));
+            }
+            for (ChunkPos at : chunks) {
+                var starts = new net.minecraft.nbt.CompoundTag();
+                var sampler = rs.createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.builder().enableCaches().build());
+                for (var set : state.possibleStructureSets()) {
+                    if (!set.value().placement().isStructureChunk(state, at.x(), at.z())) continue;
+                    var start = set.value().tryGenerateStartInChunk(gen, all, state, at, height, templates, level, sampler);
+                    if (start != null) starts.put(lookup.lookupOrThrow(Registries.STRUCTURE).listElements().filter(e -> e.value() == start.getStructure()).findFirst().orElseThrow().key().identifier().toString(), start.createTag(context, at));
+                }
+                if (starts.isEmpty()) continue;
+                starts.putIntArray("at", new int[]{at.x(), at.z()});
+                list.add(starts);
+            }
+        }
+        root.put("chunks", list);
+        try (DataOutputStream w = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(out.resolve("structures_" + (END ? "end" : NETHER ? "nether" : "overworld") + "_" + seed + ".nbt"))))) {
+            net.minecraft.nbt.NbtIo.write(root, w);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Path out = Paths.get(args[0]);
         Files.createDirectories(out);
@@ -456,6 +499,12 @@ public class DecorationProbe {
         if (args.length > 1 && args[1].startsWith("area:")) {
             String[] p = args[1].split(":");
             area(out, gen, src, Long.parseLong(p[1]), Integer.parseInt(p[2]), Integer.parseInt(p[3]), Integer.parseInt(p[4]), Integer.parseInt(p[5]));
+            System.out.println("ok");
+            return;
+        }
+        if (args.length > 1 && args[1].startsWith("structures:")) {
+            String[] p = args[1].split(":");
+            structures(out, gen, rm, Long.parseLong(p[1]), Integer.parseInt(p[2]));
             System.out.println("ok");
             return;
         }

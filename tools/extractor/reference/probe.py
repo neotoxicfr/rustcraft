@@ -54,6 +54,8 @@ FORCED = {
     "sulfur_spike_cluster:60": [f"{A}:-207:207", f"{C}:-3:-3"],
 }
 AREAS = {"overworld": f"area:{C}:4:-4:8:0", "nether": f"area:{C}:0:-8:5:-3"}
+# The structures that start around the origin, before anything is placed: seeds, radius in chunks.
+STRUCTURES = {"overworld": ([A, B, C], 64), "nether": ([A, C], 48), "end": ([A], 96)}
 
 
 def starts(out: Path, only: str | None):
@@ -67,6 +69,9 @@ def starts(out: Path, only: str | None):
             yield "DecorationProbe", [str(out / "decor"), *chunks], dimension
         for dimension, area in AREAS.items():
             yield "DecorationProbe", [str(out / "decor"), area], dimension
+        for dimension, (seeds, radius) in STRUCTURES.items():
+            for seed in seeds:
+                yield "DecorationProbe", [str(out), f"structures:{seed}:{radius}"], dimension
         for feature, chunks in FORCED.items():
             yield "DecorationProbe", [str(out / "decor"), f"force:minecraft:{feature}", *chunks], "overworld"
 

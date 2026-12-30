@@ -722,7 +722,7 @@ impl DimGen {
     }
 
     /// Generator seen by the structures (noise, or flat world view).
-    pub(crate) fn structure_terrain(&self) -> Option<&TerrainGenerator> {
+    pub fn structure_terrain(&self) -> Option<&TerrainGenerator> {
         match &self.kind {
             Kind::Noise(t) => Some(t),
             Kind::Flat { t, .. } => t.as_deref(),

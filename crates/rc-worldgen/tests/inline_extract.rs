@@ -19,7 +19,7 @@ fn seed_zero_extract() {
     let g = Generator::new(&pack, "overworld", 0).unwrap();
     let d = g.final_density(0, 0);
     for (i, bits) in
-        [(0, 0x3d19_872a), (100, 0x3e25_7199), (20_000, 0x3da8_7ecf), (49_282, 0xbdd9_84fc), (98_303, 0xbccc_c1e0)]
+        [(0, 0x3d19_872a), (100, 0x3e25_719b), (20_000, 0x3da8_7ecf), (49_282, 0xbdd9_84fc), (98_303, 0xbccc_c1e0)]
     {
         assert_eq!(d[i].to_bits(), bits, "density [{i}]");
     }

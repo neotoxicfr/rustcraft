@@ -10,7 +10,9 @@ use super::*;
 /// md5 of the debug rendering of every JSON file of the jar (see [`jar_json_files`]), taken with
 /// the old reader (`BTreeMap<String, Json>` objects, `String` numbers) before the compact tree.
 /// The same on every system: only text goes in (numbers included), no C library arithmetic.
-const JAR_RENDERING_MD5: &str = "81dfa95ccf68989b9421042607560df4";
+/// Taken again for the files of 26.4.1: on those of 26.3 this code still gives
+/// `81dfa95ccf68989b9421042607560df4`.
+const JAR_RENDERING_MD5: &str = "eb37d8516d0da25afe70c75f1b94c5a3";
 
 /// Texts that reach every branch of both readers, valid or not.
 const CRAFTED: &[&str] = &[
