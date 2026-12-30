@@ -993,7 +993,8 @@ impl Server {
 
     /// Shears on a mob (before its own interaction): the first worn piece
     /// whose equipment can be sheared (saddle, wolf armor, harness…) falls off, except for a curse
-    /// of binding outside creative. Wolf: only by its owner; the others: without a passenger.
+    /// of binding outside creative; a piece held, or in another slot than its own, stays. Wolf: only
+    /// by its owner; villagers and wandering traders: never; the others: without a passenger.
     /// Wear of the shears, `shear` event, item dropped at the passengers' mean point,
     /// `player_sheared_equipment` trigger, equipment shearing sound.
     pub(crate) fn shear_equipment(&mut self, m: &mut crate::mobs::mob::Mob, slot: usize) -> bool {
@@ -1003,6 +1004,7 @@ impl Server {
         }
         let allowed = match m.kind {
             Kind::Wolf => m.owner == Some(self.uuid),
+            Kind::Villager | Kind::WanderingTrader => false,
             _ => m.mount.passengers.is_empty(),
         };
         if !allowed {
@@ -1012,7 +1014,8 @@ impl Server {
             let Some(worn) = m.equipment[i].clone() else { continue };
             let Some(eq) = self.comp_json(&worn, "minecraft:equippable") else { continue };
             let locked = self.game_mode != 1 && self.ench_has(&worn, "minecraft:prevent_armor_change");
-            if !eq["can_be_sheared"].as_bool().unwrap_or(false) || locked {
+            let in_its_slot = eq["slot"].as_str().and_then(crate::mobs::mob::slot_index) == Some(i);
+            if !eq["can_be_sheared"].as_bool().unwrap_or(false) || !in_its_slot || locked {
                 continue;
             }
             self.hurt_item(slot, 1);
@@ -1027,7 +1030,10 @@ impl Server {
                 Value::String(t) => t.clone(),
                 o => o["sound_id"].as_str().unwrap_or_default().to_owned(),
             };
-            self.mob_sound(m, &sound, 1.0, 1.0);
+            // Without a sound of its own (optional since 26.4.1), it comes off in silence.
+            if !sound.is_empty() {
+                self.mob_sound(m, &sound, 1.0, 1.0);
+            }
             return true;
         }
         false

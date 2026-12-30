@@ -284,6 +284,28 @@ fn a_silent_creeper_explodes_in_silence() {
     assert_eq!(heard, [true, false]);
 }
 
+/// Shears take a saddle off a back, not out of the paws of a fox that holds it, and nothing off a
+/// villager or a wandering trader.
+#[test]
+fn shears_take_what_is_worn_not_what_is_held() {
+    let Some(mut p) = world("2641-shears") else { return };
+    let slot = 36 + p.s.held as usize;
+    p.s.slots[slot] = Some(stack("minecraft:shears"));
+    let cases = [
+        (Kind::Fox, 0, false),
+        (Kind::Zombie, 1, false),
+        (Kind::Pig, 7, true),
+        (Kind::Villager, 7, false),
+        (Kind::WanderingTrader, 7, false),
+    ];
+    for (kind, worn, sheared) in cases {
+        let mut m = mob(&mut p, kind, [216.5, -59.0, 206.5]);
+        m.equipment[worn] = Some(stack("minecraft:saddle"));
+        assert_eq!(p.s.shear_equipment(&mut m, slot), sheared, "{kind:?}");
+        assert_eq!(m.equipment[worn].is_none(), sheared, "{kind:?}");
+    }
+}
+
 /// A snowball that hurts nobody still lands on a player: it pushes, and a raised shield parries it
 /// whole. An egg does neither.
 #[test]

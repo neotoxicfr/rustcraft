@@ -970,7 +970,7 @@ mod tests {
         };
         // Component: network slot, sound no. 1, no appearance, optional overlay.
         let comp = |slot: u8, overlay: Option<&str>| {
-            let mut b = vec![slot, 2, 0];
+            let mut b = vec![slot, 1, 2, 0];
             match overlay {
                 Some(o) => {
                     b.extend([1, o.len() as u8]);

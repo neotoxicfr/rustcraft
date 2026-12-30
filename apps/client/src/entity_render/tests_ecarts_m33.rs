@@ -359,9 +359,9 @@ fn overlay_covers_the_carried_chest() {
     }
 }
 
-/// An `equippable` component as the network sends it: slot (network id), look, everyone allowed.
+/// An `equippable` component as the network sends it: slot (network id), a sound, look, everyone allowed.
 fn equippable(slot: u8, look: Option<&str>) -> Box<[u8]> {
-    let mut b = vec![slot, 1];
+    let mut b = vec![slot, 1, 1];
     match look {
         Some(look) => {
             b.extend([1, look.len() as u8]);
