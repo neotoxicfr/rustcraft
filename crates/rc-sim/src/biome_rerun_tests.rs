@@ -170,6 +170,31 @@ fn the_edge_goes_on_where_there_is_no_neighbour() {
     assert!(biomes(&root) == zoomed(AT, edge));
 }
 
+/// A neighbour the disk fails to give for a while is not one the world does not have: nothing is made,
+/// and the chunk has its true biomes once the disk is back. Before, the edge went on for good.
+#[test]
+fn a_neighbour_the_disk_fails_to_give_is_waited_for() {
+    let dim = world("beside-unread");
+    for at in around(AT) {
+        write(&dim, at, &old_chunk(at, "minecraft:full"));
+    }
+    // The chunks to the east are in another file, which another program holds.
+    let east = dim.region_path("region", (AT.0 + 1, AT.1));
+    assert_ne!(east, dim.region_path("region", AT), "setup: another file");
+    let Some(held) = crate::tests_ecarts_m24::hold(&east) else { return };
+    let before = old_chunk(AT, "minecraft:full");
+    let got = dim.upgrade_chunk(AT, &mut before.clone());
+    assert!(matches!(&got, Err(Skip::BesideUnread(why)) if why.may_pass()), "{got:?}");
+    let data = rc_testdata::version_data().expect("version data missing");
+    let states = crate::states::States::new(&data, vec!["minecraft:plains".into(), "minecraft:desert".into()]);
+    let read = dim.load_split_with(&[AT], &data, &states, 1, crate::world::LoadPlan::from_switches());
+    assert!(matches!(&read[..], [(AT, crate::world::Load::Unreadable(why))] if why.may_pass()), "{read:?}");
+    drop(held);
+    let mut root = before;
+    assert_eq!(dim.upgrade_chunk(AT, &mut root), Ok(true));
+    assert!(biomes(&root) == zoomed(AT, cell));
+}
+
 /// An unfinished chunk comes back to its own step, and keeps its cells while the generation reads
 /// them; one that had not come to its biomes is not touched.
 #[test]

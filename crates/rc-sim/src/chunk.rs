@@ -136,6 +136,8 @@ pub enum Skip {
     NotFull(String),
     OldVersion(i64),
     Corrupt(String),
+    /// The disk did not give a chunk beside it, which its conversion needs: a later read may.
+    BesideUnread(crate::region::Unreadable),
 }
 
 impl std::fmt::Display for Skip {
@@ -144,6 +146,7 @@ impl std::fmt::Display for Skip {
             Skip::NotFull(s) => write!(f, "status '{s}'"),
             Skip::OldVersion(v) => write!(f, "data version {v}"),
             Skip::Corrupt(e) => write!(f, "corrupt: {e}"),
+            Skip::BesideUnread(e) => write!(f, "chunk beside it: {e}"),
         }
     }
 }

@@ -21,6 +21,7 @@ use rc_worldgen::structure::DrawnStarts;
 use rc_worldgen::terrain::BiomeCache;
 
 use super::{Out, Slot, Stage, Worker};
+use crate::chunk::Skip;
 use crate::generation_nbt::{RANK_FULL, RANK_TERRAIN, is_below_zero, status_rank};
 
 /// Old chunks that count for a new one: its surface reads the biomes of its neighbours, which the
@@ -222,7 +223,6 @@ impl Worker {
         }
         let conv = self.conv();
         let convert = |p: (i32, i32), mut root: Nbt| {
-            self.dim.upgrade_chunk(p, &mut root).ok()?;
             let newer = super::of_a_newer_version(&root);
             // Damaged: made again as if it had never been saved, its structures drawn again too.
             if !newer && !crate::chunk::sections_are_readable(&mut root, self.height) {
@@ -250,7 +250,12 @@ impl Worker {
         // Without any start, a chunk only matters where the seed may place one.
         let wanted = |p| self.dg.may_start_a_structure(p);
         read.par_extend(self.dim.read_maybe_old(&on_disk, wanted).into_par_iter().filter_map(|(p, raw)| match raw {
-            Ok(root) => Some((p, root.and_then(|root| convert(p, root)))),
+            Ok(None) => Some((p, None)),
+            Ok(Some(mut root)) => match self.dim.upgrade_chunk(p, &mut root) {
+                Ok(_) => Some((p, convert(p, root))),
+                Err(Skip::BesideUnread(_)) => None,
+                Err(_) => Some((p, None)),
+            },
             Err(why) => (!why.may_pass()).then_some((p, None)),
         }));
         read
