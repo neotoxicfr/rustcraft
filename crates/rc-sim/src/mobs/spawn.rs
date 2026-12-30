@@ -1519,7 +1519,7 @@ impl Server {
 
     /// Animals placed at the generation of a new chunk (§ 2.8):
     /// "creature" list and biome probability at the chunk's corner (at the world ceiling); chunk
-    /// decoration random source for the draws, world random source for the spawn rules.
+    /// decoration random source for the draws, that of the region for the spawn rules and the mobs.
     pub(crate) fn spawn_original_mobs(&mut self, c: (i32, i32)) {
         let Some(seed) = self.generator.as_ref().filter(|g| g.mob_gen).map(|g| g.seed) else { return };
         if !self.rule("minecraft:spawn_mobs", true) {
@@ -1543,6 +1543,10 @@ impl Server {
         let mut g = JRand::new(seed);
         let (a, b) = (g.next_long() | 1, g.next_long() | 1);
         let mut g = JRand::new((i64::from(xo).wrapping_mul(a)).wrapping_add(i64::from(zo).wrapping_mul(b)) ^ seed);
+        // The rules and the mobs draw from the generator of the region, new at this step.
+        let region = self.generator.as_ref().and_then(|g| g.built_generator(&self.dim.name));
+        let region = region.map(|dg| dg.region_random(c.0, c.1));
+        let own = region.map(|region| self.mobs.rng.enter_region(region));
         while g.next_float() < prob {
             if total <= 0 {
                 continue;
@@ -1610,6 +1614,9 @@ impl Server {
                 m.head_yaw = m.yaw;
                 m.body_yaw = m.yaw;
             }
+        }
+        if let Some(own) = own {
+            self.mobs.rng.leave_region(own);
         }
     }
 

@@ -15,18 +15,36 @@ pub fn mob(id: &str, pos: [f64; 3], yaw: f32, persistent: bool) -> Nbt {
     Nbt::Compound(f)
 }
 
-/// Persistent mob the game finalises as it places it: its follow bonus and its hand are drawn here,
-/// from the region's randomness and in the game's order, since the draws that follow in the chunk
-/// depend on them. The rest of the finalisation is done by the server at the mob's first load, from
-/// the mark left with these two values.
+/// Persistent mob the game finalises as it places it. The server does it at the mob's first load, from
+/// the mark left; its draws are taken from the region's generator here too, since those that follow in
+/// the chunk depend on them.
 pub fn finalized(r: &mut Region, id: &str, pos: [f64; 3]) -> Nbt {
-    let spread = r.region_rng.next_double() - r.region_rng.next_double();
-    let left_handed = r.region_rng.next_float() < 0.05;
-    let drawn = vec![
-        ("bonus".into(), Nbt::Double(0.114_850_000_000_000_01 * spread)),
-        ("left".into(), Nbt::Byte(i8::from(left_handed))),
-    ];
-    with(mob(id, pos, 0.0, true), vec![("rc_finalize_structure".into(), Nbt::Compound(drawn))])
+    let mark = finalize_later(r);
+    if matches!(id, "minecraft:drowned" | "minecraft:cat") {
+        r.region_rng_lost = true;
+    } else {
+        // Its follow bonus, its hand.
+        for _ in 0..2 {
+            r.region_rng.next_double();
+        }
+        r.region_rng.next_float();
+    }
+    with(mob(id, pos, 0.0, true), vec![mark])
+}
+
+/// The mark of a mob the server finalises with the draws of the region's generator: where it stands
+/// or, once lost, "where the mob before left it". Placed into the live world by a command or a jigsaw
+/// block, it takes the draws of that world, which nothing here knows.
+pub fn finalize_later(r: &Region) -> (String, Nbt) {
+    if r.live_log.is_some() {
+        return ("rc_finalize_structure".into(), Nbt::Byte(1));
+    }
+    let from = if r.region_rng_lost {
+        ("next".into(), Nbt::Byte(1))
+    } else {
+        ("random".into(), Nbt::LongArray(r.region_rng.state()))
+    };
+    ("rc_finalize_structure".into(), Nbt::Compound(vec![from]))
 }
 
 /// Common fields of an entity.

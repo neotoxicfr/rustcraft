@@ -1,0 +1,9 @@
+# New terrain: five seeds, the three dimensions, 64 chunks a scene, at the origin of the world and up to
+# 100,000 blocks from it; three more places of the overworld.
+terrain = true
+
+# The same chunks, decorated in another order.
+[fault]
+scene = "1234-overworld"
+replace = "order replayed"
+by = "order reversed"

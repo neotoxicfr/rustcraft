@@ -49,8 +49,11 @@ fn add_evil_goals(m: &mut Mob) {
 
 /// The killer gets armor, damage, attack goals and its name.
 pub fn set_variant(m: &mut Mob, v: i32) {
+    // Looked at for every rabbit, which is enough to be written.
+    m.attrs.attack.saved = true;
     if v == EVIL {
         m.attrs.armor.base = 8.0;
+        m.attrs.armor.saved = true;
         add_evil_goals(m);
         m.attrs.attack.set_mod(EVIL_MOD, 5.0, 0);
         if m.custom_name.is_none() {

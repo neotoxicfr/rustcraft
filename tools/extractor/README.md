@@ -46,4 +46,6 @@ of its atlases, with or without packs, or pieces of any size, and prints the pla
 tests of the two-dimensional atlases compare with (`docs/specs/resource-packs.md`, § 6.2).
 
 `reference/` (development tool, run through `tools/compare/reference.py`) starts the game's own
-server code to play scenes and record what happens at each tick: see `tools/compare/README.md`.
+server code to play scenes and record what happens at each tick: see `tools/compare/README.md`. Its
+`probe.py` runs `TerrainProbe` and `DecorationProbe`, which write the values the bit-exact tests of the
+terrain read (`docs/specs/generation-noise.md`, § 6.1).

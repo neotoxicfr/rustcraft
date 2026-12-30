@@ -453,10 +453,11 @@ fn mirror_of_sixteen_step_rotation() {
 fn area_digest(chunks: &[DecoChunk]) -> u64 {
     let mut h = Fnv::new();
     for c in chunks {
+        let fluids: Vec<_> = c.fluid_ticks.iter().map(|&(p, k, _)| (p, k)).collect();
         let _ = write!(
             h,
             "{},{} {:?} {:?} {:?} {:?} {:?} {:?}",
-            c.cx, c.cz, c.blocks, c.be_data, c.entities, c.fluid_ticks, c.block_ticks, c.post_process
+            c.cx, c.cz, c.blocks, c.be_data, c.entities, fluids, c.block_ticks, c.post_process
         );
     }
     h.0
@@ -698,9 +699,9 @@ fn waterlogged_template_block_schedules_a_water_tick() {
         let ticks: Vec<_> = chunks
             .iter()
             .flat_map(|c| c.fluid_ticks.iter())
-            .map(|&(p, k)| (p, FLUID_TICK_NAMES[usize::from(k)]))
+            .map(|&(p, k, flows)| (p, FLUID_TICK_NAMES[usize::from(k)], flows))
             .collect();
-        assert_eq!(ticks, [(at, "minecraft:water")], "water at {water_at:?}");
+        assert_eq!(ticks, [(at, "minecraft:water", true)], "water at {water_at:?}");
     }
 }
 

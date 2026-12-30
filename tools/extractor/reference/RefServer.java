@@ -142,7 +142,8 @@ import net.minecraft.world.phys.Vec3;
  * <pre>
  *   scene &lt;world&gt; [keep]     plays the scenes listed on the standard input, one a line, separated by
  *                            tabs: record, folder of the world's copy, scripts to play one after another
- *   gen   &lt;world&gt; &lt;seed&gt; &lt;preset&gt; &lt;structures&gt; &lt;dimension&gt; &lt;cx0&gt; &lt;cz0&gt; &lt;cx1&gt; &lt;cz1&gt;
+ *   gen                      makes the worlds listed on the standard input, one a line, separated by tabs:
+ *                            folder, seed, preset, structures, dimension, cx0, cz0, cx1, cz1
  *   serve &lt;world&gt; &lt;port&gt; &lt;seconds&gt;
  * </pre>
  *
@@ -205,22 +206,39 @@ public class RefServer extends MinecraftServer {
         // Its static generator would take a seed in the first scene which has one, and only there.
         Class.forName("net.minecraft.world.level.block.entity.EnchantingTableBlockEntity");
         report("started", since(start));
-        Path world = Path.of(args[1]).toAbsolutePath();
         return switch (args[0]) {
-            case "scene" -> scenes(world, args.length > 2);
-            case "gen" -> open(world, new NewWorld(Long.parseLong(args[2]), args[3], Boolean.parseBoolean(args[4])), true,
-                server -> server.generate(world, args[5], Arrays.stream(args, 6, 10).mapToInt(Integer::parseInt).toArray()));
-            case "serve" -> open(world, null, true, server -> server.serve(Integer.parseInt(args[2]), Long.parseLong(args[3])));
+            case "scene" -> scenes(Path.of(args[1]).toAbsolutePath(), args.length > 2);
+            case "gen" -> worlds();
+            case "serve" -> open(Path.of(args[1]).toAbsolutePath(), null, true,
+                server -> server.serve(Integer.parseInt(args[2]), Long.parseLong(args[3])));
             default -> throw new IllegalArgumentException(args[0]);
         };
+    }
+
+    private static List<String[]> listed() {
+        return new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).lines().map(line -> line.split("\t")).toList();
+    }
+
+    /** Each world by its own server: nothing passes from one to the next. */
+    private static boolean worlds() throws Exception {
+        boolean ok = true;
+        for (String[] w : listed()) {
+            long start = System.nanoTime();
+            Path world = Path.of(w[0]).toAbsolutePath();
+            var create = new NewWorld(Long.parseLong(w[1]), w[2], Boolean.parseBoolean(w[3]));
+            int[] box = Arrays.stream(w, 5, 9).mapToInt(Integer::parseInt).toArray();
+            DECORATED.clear();
+            boolean made = open(world, create, true, server -> server.generate(world, w[4], box));
+            report("world", w[0], made ? "ok" : "failed", since(start));
+            ok &= made;
+        }
+        return ok;
     }
 
     /** Each scene in its own copy of the world and its own server: nothing passes from one to the next. */
     private static boolean scenes(Path world, boolean keep) throws Exception {
         boolean ok = true;
-        BufferedReader list = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-        for (String line; (line = list.readLine()) != null; ) {
-            String[] w = line.split("\t");
+        for (String[] w : listed()) {
             long start = System.nanoTime();
             Path record = Path.of(w[0]), copy = Path.of(w[1]);
             copyWorld(world, copy);
@@ -372,15 +390,13 @@ public class RefServer extends MinecraftServer {
     private void generate(Path world, String dimension, int[] box) throws IOException {
         ServerLevel level = getLevel(ResourceKey.create(Registries.DIMENSION, Identifier.parse(dimension)));
         if (level == null) throw new IllegalArgumentException("no dimension " + dimension);
-        int n = 0;
         computing = true;
         for (int z = box[1]; z <= box[3]; z++)
-            for (int x = box[0]; x <= box[2]; x++, n++) level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, true);
+            for (int x = box[0]; x <= box[2]; x++) level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, true);
         // What the chunks have started (light, neighbours) ends before the save.
         finishTasks();
         computing = false;
         Files.write(world.resolveSibling(world.getFileName() + ".order"), DECORATED);
-        report("generated", n);
     }
 
     // ---- serve ----

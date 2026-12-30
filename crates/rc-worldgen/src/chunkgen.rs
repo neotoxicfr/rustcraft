@@ -1289,6 +1289,15 @@ impl DimGen {
         }
     }
 
+    /// A new generator of the region of a chunk (`decor_region::region_random`).
+    pub fn region_random(&self, cx: i32, cz: i32) -> crate::rng::Rng {
+        let world = match &self.kind {
+            Kind::Noise(t) => t.g.positional(),
+            Kind::Flat { .. } | Kind::Debug => crate::rng::Rng::xoroshiro(self.seed).fork_positional(),
+        };
+        crate::decor_region::region_random(world, cx, cz)
+    }
+
     /// Decorates the central chunk of the 3×3 (z then x increasing order, centre at 4).
     pub fn decorate(&self, chunks: [&mut DecoChunk; 9]) -> DecorStats {
         self.decorate_reusing(chunks, None)
@@ -1298,6 +1307,7 @@ impl DimGen {
     /// [`Self::terrain_with_structures`], used instead of a new walk while they are still current.
     pub fn decorate_reusing(&self, chunks: [&mut DecoChunk; 9], kept: Option<&TerrainReferences>) -> DecorStats {
         let mut r = Region::new(chunks, &self.blocks, self.sea_level, self.seed);
+        r.region_rng = self.region_random(r.cx, r.cz);
         let stats = if let Kind::Debug = self.kind {
             self.place_debug_states(&mut r);
             DecorStats::default()

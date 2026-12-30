@@ -524,13 +524,16 @@ fn add_ruin(g: &mut GenStart, out: &mut Vec<Piece>, pos: [i32; 3], rot: Rot, war
     }
 }
 
+/// Height of an ocean ruin until it is placed on the sea floor.
+pub(crate) const UNPLACED_RUIN: i32 = 90;
+
 pub fn ocean_ruin(g: &mut GenStart, warm: bool, large_p: f32, cluster_p: f32) -> Option<([i32; 3], Vec<Piece>)> {
     if !biome_on_center(g) {
         return None;
     }
     let (cx, cz) = (16 * g.cx + 8, 16 * g.cz + 8);
     let start = [cx, occupied(g, cx, cz, true), cz];
-    let p = [16 * g.cx, 90, 16 * g.cz];
+    let p = [16 * g.cx, UNPLACED_RUIN, 16 * g.cz];
     let rot = Rot::from_index(g.rng.next_int_bounded(4));
     let large = g.rng.next_float() <= large_p;
     let integrity = if large { 0.9 } else { 0.8 };
@@ -735,8 +738,6 @@ fn data_marker(r: &mut Region, tp: &TemplPiece, m: &str, w: [i32; 3], rng: &mut 
                 r.note_block_entity(w, BeData::Loot { table, seed });
             } else if m == "drowned" {
                 // Persistent drowned at the bottom centre of the cell, which becomes air or water.
-                // The draws of its equipment and age, which follow in the game, are not taken from
-                // the region: a second drowned of the chunk has its own bonus and hand.
                 let at = [f64::from(w[0]) + 0.5, f64::from(w[1]), f64::from(w[2]) + 0.5];
                 let e = crate::structure_entities::finalized(r, "minecraft:drowned", at);
                 r.add_entity(w[0], w[2], e);

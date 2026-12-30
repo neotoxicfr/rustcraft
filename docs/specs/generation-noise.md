@@ -552,8 +552,8 @@ r × (r × 6364136223846793005 + 1442695040888963407) + c` (i64 modulo); `noise(
 
 ### 6.1 Reference bench (bit for bit, top priority)
 
-A Java probe kept outside the repository, launched like the extractor (`tools/extractor/README.md`: classpath of the
-server jar, call of the public API like a mod, nothing copied), writes for a seed and a preset:
+A small Java program (`tools/extractor/reference/TerrainProbe.java`), run with the class path of the installed game,
+calls it like a mod, nothing copied, and writes for a seed and a preset:
 1. the first 16 outputs of the root, of `from_name` for a few names, of `from_position`;
 2. for each named noise: offsets and `P[0]`, `P[255]` of each Perlin, factor `N`, amplitudes;
 3. the values (f32 bits) of each noise and of each named function of `density_function/` over a
@@ -567,10 +567,10 @@ The Rust tests compare bit for bit; at the first divergence we walk up the tree 
 named sub-functions. Seeds: 0, a negative one, a large one; presets normal, `large_biomes`,
 `amplified`; Nether and End.
 
-**Done (X19)**: probe and references in `%LOCALAPPDATA%\rustcraft-re\26.3\worldgen-ref` (`Probe.java`,
-`run-probe.ps1`; modes `synthetic <jsonl>`, `zoom`, `column`), read by the tests in
+**Done (X19)**: `python -I tools/extractor/reference/probe.py` makes them all again, those of the decoration
+(`DecorationProbe.java`) included, in `%LOCALAPPDATA%\rustcraft-re\26.3\worldgen-ref`; read by the tests in
 `crates/rc-worldgen/tests/*_ref.rs` (folder overridden by `RUSTCRAFT_WORLDGEN_REF`, tests skipped if
-missing). 0 differences on: randomness, all normal noises (point and volume), all named functions
+missing). Whole chunks, structures and mobs included, are compared by `tools/compare/scenes/worldgen`. 0 differences on: randomness, all normal noises (point and volume), all named functions
 (point, block volume, cell volume, ranges, axes), 59 synthetic functions covering the
 rare types and the caches, the final density of 23 chunks (5 presets, x up to 3.2 M) and of
 isolated columns, the climate and biome of 48,640 quarts, 4,410 zoomed blocks.

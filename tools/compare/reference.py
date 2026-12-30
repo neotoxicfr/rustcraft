@@ -316,18 +316,39 @@ def play(world: Path, scenes: list[Path], out: Path, before: Path | None = None,
             shutil.rmtree(out / "worlds", ignore_errors=True)
 
 
-def generate(world: Path, seed: int, preset: str, structures: bool, dimension: str, box: list[int]) -> None:
-    if world.exists():
-        raise SystemExit(f"{world} exists already")
-    world.parent.mkdir(parents=True, exist_ok=True)
-    args = [world.resolve(), seed, preset, str(structures).lower(), dimension, *box]
+def generate(worlds: dict[Path, argparse.Namespace], log: Path) -> None:
+    """Makes worlds, each as `gen` is asked for it, in one start of the game."""
+    listed = ""
+    for world, a in worlds.items():
+        if world.exists():
+            raise SystemExit(f"{world} exists already")
+        world.parent.mkdir(parents=True, exist_ok=True)
+        listed += "\t".join(map(str, [world.resolve(), a.seed, a.preset, str(a.structures).lower(), a.dimension, *a.chunks])) + "\n"
+    unfinished = {world.resolve() for world in worlds}
     try:
-        for words in run(world.with_name(world.name + ".log"), "gen", *args):
-            print(*words)
-    except BaseException:
+        for word, *rest in run(log, "gen", scenes=listed):
+            print(word, *rest, flush=True)
+            if word == "world" and rest[1] == "ok":
+                unfinished.discard(Path(rest[0]))
+    finally:
         # Half a world would pass for a whole one.
-        shutil.rmtree(world, ignore_errors=True)
-        raise
+        for world in unfinished:
+            shutil.rmtree(world, ignore_errors=True)
+
+
+def asked_world(words: str) -> argparse.Namespace:
+    """What `gen` is asked for by these words, those of its options."""
+    parser = argparse.ArgumentParser(prog="world", add_help=False)
+    world_options(parser)
+    return parser.parse_args(words.split())
+
+
+def world_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--preset", default="minecraft:flat")
+    p.add_argument("--no-structures", dest="structures", action="store_false")
+    p.add_argument("--dimension", default="minecraft:overworld")
+    p.add_argument("--chunks", type=int, nargs=4, default=[0, 0, 0, 0], metavar=("X0", "Z0", "X1", "Z1"))
 
 
 def serve(world: Path, port: int, seconds: int) -> None:
@@ -348,11 +369,7 @@ def main(argv=None) -> None:
     p.add_argument("--guest", type=Path, help="the program of the guests' clients, built")
     p = modes.add_parser("gen", help="create a world and generate chunks")
     p.add_argument("world", type=Path)
-    p.add_argument("--seed", type=int, default=1)
-    p.add_argument("--preset", default="minecraft:flat")
-    p.add_argument("--no-structures", dest="structures", action="store_false")
-    p.add_argument("--dimension", default="minecraft:overworld")
-    p.add_argument("--chunks", type=int, nargs=4, default=[0, 0, 0, 0], metavar=("X0", "Z0", "X1", "Z1"))
+    world_options(p)
     p = modes.add_parser("serve", help="open a world to players of this machine")
     p.add_argument("world", type=Path)
     p.add_argument("--port", type=int, default=25599)
@@ -363,7 +380,7 @@ def main(argv=None) -> None:
             for name, passed, ticks, seconds in play(a.world, a.scenes, a.out, a.before, a.keep, a.guest):
                 print(f"{name:32} {'ok' if passed else 'FAILED':6} {ticks:6} ticks {seconds:7.2f} s", flush=True)
         case "gen":
-            generate(a.world, a.seed, a.preset, a.structures, a.dimension, a.chunks)
+            generate({a.world: a}, a.world.with_name(a.world.name + ".log"))
         case "serve":
             serve(a.world, a.port, a.seconds)
 

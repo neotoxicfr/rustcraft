@@ -289,11 +289,16 @@ impl Mob {
             self.health = self.max_health();
         }
         match self.kind {
-            Kind::Slime => self.attrs.attack.base = f64::from(actual),
+            Kind::Slime => {
+                self.attrs.attack.base = f64::from(actual);
+                self.attrs.attack.saved = true;
+            }
             Kind::MagmaCube => {
                 self.attrs.attack.base = f64::from(actual);
+                self.attrs.attack.saved = true;
                 // The uncapped parameter, like the game.
                 self.attrs.armor.base = f64::from(size.wrapping_mul(3));
+                self.attrs.armor.saved = true;
             }
             Kind::SulfurCube if update_health && size == 1 && !self.is_baby() => self.set_baby(true),
             _ => {}

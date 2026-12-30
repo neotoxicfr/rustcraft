@@ -195,7 +195,14 @@ pub fn load_extra(m: &mut Mob, e: &Nbt) {
         x.life = geti("Lifetime", 0);
     }
     if m.kind == Kind::Phantom {
-        x.size = geti("size", 0).clamp(0, 64);
+        let size = geti("size", 0).clamp(0, 64);
+        // The damage only follows a size which changes: a phantom of the night, of size 0 from the start,
+        // keeps that of any monster, 2.
+        if size != x.size {
+            x.size = size;
+            m.attrs.attack.base = f64::from(6 + size);
+            m.attrs.attack.saved = true;
+        }
         x.anchor = match e.get("anchor_pos") {
             Some(Nbt::IntArray(a)) if a.len() == 3 => Some([a[0], a[1], a[2]]),
             _ => None,
@@ -401,9 +408,6 @@ impl Server {
     pub(crate) fn variant_init(&self, m: &mut Mob) {
         if m.kind == Kind::CaveSpider {
             m.nav.climber = true;
-        }
-        if m.kind == Kind::Phantom {
-            m.attrs.attack.base = f64::from(6 + m.x.size);
         }
         if let Some((reg, def, sound_reg)) = variant_regs(m.kind) {
             // Default variants of the constructor, then those already re-read (loaded mob).

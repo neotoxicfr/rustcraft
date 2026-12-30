@@ -880,7 +880,7 @@ impl Server {
             "spawn" => {
                 let pos = args::vec3(self, s, &p.arg(seg, "targetPos").unwrap_or_default());
                 for d in &drops {
-                    self.spawn_item_at(pos, d.clone());
+                    self.spawn_item_random(pos, d.clone(), 10);
                     t.track(d.clone(), 1);
                 }
             }

@@ -139,6 +139,9 @@ pub enum Rng {
 }
 
 impl Rng {
+    /// Holds the place of a generator.
+    pub const NONE: Rng = Rng::Legacy(LegacyRandom { seed: 0, gaussian: None });
+
     pub fn legacy(seed: i64) -> Self {
         Rng::Legacy(LegacyRandom::new(seed))
     }
@@ -157,6 +160,22 @@ impl Rng {
     /// Algorithm chosen by `legacy_random_source`.
     pub fn for_world(seed: i64, legacy: bool) -> Self {
         if legacy { Rng::legacy(seed) } else { Rng::xoroshiro(seed) }
+    }
+
+    /// Where it stands, for [`Rng::from_state`]; a Gaussian kept in reserve is lost.
+    pub fn state(&self) -> Vec<i64> {
+        match self {
+            Rng::Legacy(r) => vec![r.seed],
+            Rng::Xoro(x, _) => vec![x.lo as i64, x.hi as i64],
+        }
+    }
+
+    pub fn from_state(state: &[i64]) -> Option<Rng> {
+        match *state {
+            [seed] => Some(Rng::Legacy(LegacyRandom { seed: seed & LCG_MASK, gaussian: None })),
+            [lo, hi] => Some(Rng::xoroshiro_raw(lo, hi)),
+            _ => None,
+        }
     }
 
     pub fn next_long(&mut self) -> i64 {

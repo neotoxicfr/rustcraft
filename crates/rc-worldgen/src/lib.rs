@@ -125,6 +125,8 @@ mod pack_overlay_tests;
 #[cfg(test)]
 mod tests_ecarts_am2;
 #[cfg(test)]
+mod tests_ecarts_cp4;
+#[cfg(test)]
 mod vine_rules_tests;
 
 pub use generator::{Generator, NoiseSettings};

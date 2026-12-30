@@ -152,8 +152,9 @@ pub struct DecoChunk {
     pub be_data: Vec<([i32; 3], BeData)>,
     /// Fluid ticks scheduled during generation, with the fluid kind at the time of the
     /// tick ([`FLUID_TICK_NAMES`]). The game saves every proto-chunk tick with a delay of 0;
-    /// duplicates (same kind, same position) are dropped at save.
-    pub fluid_ticks: Vec<([i32; 3], u8)>,
+    /// duplicates (same kind, same position) are dropped at save. The last field only matters for a
+    /// placement in the live world: `true` asks for the delay of the fluid in its dimension, `false` for none.
+    pub fluid_ticks: Vec<([i32; 3], u8, bool)>,
     /// Block ticks scheduled (block targeted at the time of the tick, requested delay), same rules; the
     /// delay only matters for a placement in the live world (command, bone meal).
     pub block_ticks: Vec<([i32; 3], BlockId, i32)>,
@@ -453,11 +454,21 @@ pub struct Region<'a> {
     /// structure`, `place jigsaw`): every accepted write with its game flags, the breaks, the
     /// direct section writes and the neighbour updates, in their order.
     pub live_log: Option<Vec<LiveOp>>,
-    /// Randomness of the region (factory "worldgen_region_random" at the corner of the central chunk).
+    /// Randomness of the region (factory "worldgen_region_random" at the corner of the central chunk). In
+    /// the live world the game draws from that of the world: to be set along with `live_log`.
     pub region_rng: crate::rng::Rng,
+    /// A mob placed here takes a number of draws from it which only the server knows: what is drawn
+    /// next is not where the game stands, except by the mobs the server finalises in its turn.
+    pub region_rng_lost: bool,
     /// Centre converted under regeneration: only the placements in this band (bottom, top excluded)
     /// go through, in the whole region.
     pub write_band: Option<(i32, i32)>,
+}
+
+/// The generator of the region of a chunk, from the root factory of its world: one more for each step
+/// of the generation, its decoration then its first animals.
+pub fn region_random(world: crate::rng::Positional, cx: i32, cz: i32) -> crate::rng::Rng {
+    world.from_hash_of("minecraft:worldgen_region_random").fork_positional().at(cx * 16, 0, cz * 16)
 }
 
 impl<'a> Region<'a> {
@@ -485,11 +496,8 @@ impl<'a> Region<'a> {
             writes: 0,
             set_log: None,
             live_log: None,
-            region_rng: crate::rng::Rng::xoroshiro(seed)
-                .fork_positional()
-                .from_hash_of("minecraft:worldgen_region_random")
-                .fork_positional()
-                .at(cx * 16, 0, cz * 16),
+            region_rng: region_random(crate::rng::Rng::xoroshiro(seed).fork_positional(), cx, cz),
+            region_rng_lost: false,
             write_band,
         }
     }
@@ -781,12 +789,22 @@ impl<'a> Region<'a> {
     /// Schedules an immediate tick at `p` for the fluid carried by `s` (nothing without fluid; write
     /// area only).
     pub fn schedule_fluid_tick(&mut self, p: [i32; 3], s: State) {
+        self.push_fluid_tick(p, s, false);
+    }
+
+    /// Schedules at `p` a tick of the fluid carried by `s`, after the time this fluid takes to flow: what a
+    /// shape update asks for (nothing without fluid; write area only).
+    pub fn schedule_flow(&mut self, p: [i32; 3], s: State) {
+        self.push_fluid_tick(p, s, true);
+    }
+
+    fn push_fluid_tick(&mut self, p: [i32; 3], s: State, flows: bool) {
         let Some(kind) = fluid_tick_kind(self.b, s) else { return };
         if self.outside_height(p[1]) {
             return;
         }
         if let Some(i) = self.chunk_index(p[0], p[2]) {
-            self.chunks[i].fluid_ticks.push((p, kind));
+            self.chunks[i].fluid_ticks.push((p, kind, flows));
         }
     }
 

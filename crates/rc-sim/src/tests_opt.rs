@@ -159,7 +159,14 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// Then ECART-CP-09: the body the server simulates for the player says whether it stands on the ground:
 /// its own data are the only ones to change; with the body keeping that flag to itself 54582a9f…1dc7,
 /// 714 comes back (measured).
-const EXPECTED_NEW: (&str, usize) = ("d49a0149e6b0ffcd02d8ff34051082805710d81bd3a198516df14402d4abb8c6", 714);
+/// Then ECART-CP-04, what the comparison of new terrain with the official game showed: the first animals
+/// of a chunk draw from the generator of its region (with them back on the world's 5b90f720…2553, 714,
+/// so the file more is theirs), the shape updates around trees and templates schedule their ticks (without
+/// them 86ca2f74…ebc9), the pieces of the structures are saved with the game's fields (855c4c6d…c897
+/// with the former ones), the chest minecarts of a mineshaft with `HasTicked` (2b28868a…725c without), the
+/// damage of rabbits, goats, slimes and magma cubes (f3da9ec6…4616 without), and no empty count of tickets
+/// (ec03fa13…f77c with it). All undone d49a0149…b8c6, 714 comes back (measured).
+const EXPECTED_NEW: (&str, usize) = ("782e872f51c2dac0813b0d4ab6c537ec463730e64803d449d9e03ce9167d7959", 715);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -371,7 +378,10 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// Then ECART-M16, the mobs that appear to the south (see `EXPECTED_NEW`), the only cause of the change
 /// (without it 0ff2d11b…bd25, 376 comes back, measured). Then ECART-AM-7, the `UUID` of the player file
 /// (see `EXPECTED_NEW`): with it alone d840d273…2b82, 376, which comes back with the former facing.
-const EXPECTED_MECH: (&str, usize) = ("cab928e66899d25feba048279e11d7d4a3d829431b0f3dc9f8a181f41af47026", 376);
+/// Then ECART-CP-04 (see `EXPECTED_NEW`): the first animals (with them back on the world's generator
+/// 41f22083…87ae, 376), the ticks of the shape updates, the pieces and the chest minecarts; all undone
+/// cab928e6…7026, 376 comes back (measured).
+const EXPECTED_MECH: (&str, usize) = ("5b7d866b55185c531b54d2dd811dfddb8e5825656cee08bd36466468feff6b43", 380);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
@@ -592,7 +602,11 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// back (measured on the first variant).
 /// Then ECART-M16, the yaw of the animals of a new chunk no longer brought back between -180 and 180 (see
 /// `EXPECTED_NEW`): with the former facing de7fc7ee…42e4, 1245 comes back (measured on two variants).
-const EXPECTED_REGIONS: (&str, usize) = ("93c1f23fee1cd84d9ea480f3134961244e6c3e1470f308de01b2a4cde057b6ae", 1245);
+/// Then ECART-CP-04 (see `EXPECTED_NEW`): each of its causes there, and two more, the ticks which wait
+/// named in full (2eebf7e7…6810 otherwise) and no seed for a container without a loot table (4f7388b5…9640
+/// with it). The first animals alone change the number of chunks: 020295fb…f605, 1245 with them back on the
+/// world's generator. All undone 93c1f23f…b6ae, 1245 comes back (measured).
+const EXPECTED_REGIONS: (&str, usize) = ("599156c1a33ecaeb1ef5c4614560f38dd1f1b7563cc0d9243504b27d7ea987ed", 1242);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and

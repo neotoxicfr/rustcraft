@@ -25,6 +25,7 @@ opposite order: a scene of which the game itself gives two records is not compar
     before = "../before/a.txt"    script played first in each scene
     world = "--seed 5 ..."        the world, in the words of `reference.py gen`; flat, without structures, without it
     level = "full"                only played with `--level full`
+    terrain = true                its scenes are not scripts, but new worlds to make: `worldgen.py`
     [fault]                       a fault of our side, which the comparison must see: in this scene, the first
     scene = "clock"               `replace` becomes `by` before our side plays it
     replace = "delay=1"
@@ -55,13 +56,14 @@ import diff_state  # noqa: E402
 import made  # noqa: E402
 import reference  # noqa: E402
 import report  # noqa: E402
+import worldgen  # noqa: E402
 
 ROOT, TARGET = reference.ROOT, reference.TARGET
 SCENES = HERE / "scenes"
 KNOWN = HERE / "known.toml"
 CACHE = Path(os.environ.get("COMPARE_CACHE") or TARGET / "cache")
 FLAT = "--no-structures --chunks -3 -3 14 14"
-KEYS = {"scenes": str, "before": str, "world": str, "level": str, "fault": dict}
+KEYS = {"scenes": str, "before": str, "world": str, "level": str, "terrain": bool, "fault": dict}
 # What the client of the guests is made of, from the root.
 CLIENT = ("crates/rc-client/examples/scripted.rs", *(f"crates/{c}/src/**/*.rs" for c in ("rc-client", "rc-net", "rc-proto", "rc-proto-v777")))
 # Scenes given to one start of our side: Windows takes 32,767 characters a variable.
@@ -77,6 +79,7 @@ class Domain:
     full: bool
     # Scene, what is replaced, by what.
     fault: tuple[str, str, str]
+    terrain: bool = False
 
 
 @dataclass(frozen=True)
@@ -126,7 +129,8 @@ def domain(path: Path, name: str) -> Domain:
     before = (path.parent / given["before"]).resolve() if "before" in given else None
     if fault["scene"] not in [p.stem for p in scenes] or before and not before.is_file():
         raise SystemExit(f"{path}: no scene {fault['scene']} in {folder}, or no {before}")
-    return Domain(name, scenes, before, given.get("world", FLAT), "level" in given, (fault["scene"], fault["replace"], fault["by"]))
+    change = (fault["scene"], fault["replace"], fault["by"])
+    return Domain(name, scenes, before, given.get("world", FLAT), "level" in given, change, given.get("terrain", False))
 
 
 def chosen(known: list[Domain], only: list[str], names: list[str], level: str) -> list[Play]:
@@ -415,7 +419,11 @@ def main(argv=None) -> int:
     if not program.is_file():
         raise SystemExit(f"{program}: no such program")
     client = build_client() if any(play.guests for play in plays) else None
-    results, faults = compare(plays, program, Kept(CACHE, fingerprint, client), known)
+    kept = Kept(CACHE, fingerprint, client)
+    results, faults = compare([play for play in plays if not play.domain.terrain], program, kept, known)
+    if terrain := [play for play in plays if play.domain.terrain]:
+        made, unseen = worldgen.compare(terrain, program, kept, known, TARGET / "ours")
+        results, faults = results + made, faults + unseen
     useless = known.useless({r.name for r in results if r.events})
     failed = report.failures(results, faults, useless)
     built = program.stat().st_mtime

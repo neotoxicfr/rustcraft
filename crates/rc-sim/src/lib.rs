@@ -346,6 +346,8 @@ mod compare_guest; // players who come by the network in a scene of `compare_pro
 #[cfg(test)]
 mod compare_probe; // scenes of the reference server played here, same record (`tools/compare`)
 #[cfg(test)]
+mod compare_worldgen; // new terrain in the order the reference decorated it (`tools/compare`)
+#[cfg(test)]
 mod compare_probe_tests; // the probe itself: repeatable, seeds, numbers, imposed values, mistakes
 #[cfg(test)]
 mod tests_entity_tick_order; // one entity walk, every kind in the order of arrival
@@ -451,6 +453,8 @@ mod tests_ecarts_m21; // clone, place, locate poi, structure and test blocks, bo
 mod tests_ecarts_m39; // name and type of the world told on login and on a change of world
 #[cfg(test)]
 mod tests_ecarts_m43; // team damage, a player's own boat, summoned yaw, spears on what is no creature
+#[cfg(test)]
+mod tests_ecarts_cp4; // new terrain against the game: first animals, structure mobs, names of the ticks
 #[cfg(test)]
 mod tests_ecarts_m34; // a tamed animal is in the team of its owner
 #[cfg(test)]

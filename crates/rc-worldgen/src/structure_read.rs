@@ -191,14 +191,18 @@ fn read_piece(sg: &StructureGen, b: &Blocks, born: (i32, i32), p: Saved) -> Opti
                 spider: p.flag("sc"),
                 sections: p.int("Num"),
                 spider_placed: Arc::new(AtomicBool::new(p.flag("hps"))),
+                depth: p.int("GD"),
             };
             coded("mineshaft_corridor", bbox, corridor)
         }
         "mscrossing" => {
-            let crossing = CodedPiece::MsCrossing { mesa, dir: horizontal(p.int("D")), two_floors: p.flag("tf") };
+            let (dir, two_floors) = (horizontal(p.int("D")), p.flag("tf"));
+            let crossing = CodedPiece::MsCrossing { mesa, dir, two_floors, depth: p.int("GD") };
             coded("mineshaft_crossing", bbox, crossing)
         }
-        "msstairs" => coded("mineshaft_stairs", bbox, CodedPiece::MsStairs { mesa, dir: p.facing()? }),
+        "msstairs" => {
+            coded("mineshaft_stairs", bbox, CodedPiece::MsStairs { mesa, dir: p.facing()?, depth: p.int("GD") })
+        }
         "tedp" => {
             let chests =
                 ["hasPlacedChest0", "hasPlacedChest1", "hasPlacedChest2", "hasPlacedChest3"].map(|k| p.flag(k));

@@ -133,6 +133,10 @@ pub struct RuleTags {
     pub beneath_bamboo: u16,
     pub features_cannot_replace: u16,
     pub supports_chorus: u16,
+    pub supports_chorus_flower: u16,
+    pub supports_big_dripleaf: u16,
+    pub cannot_support_kelp: u16,
+    pub maintains_farmland: u16,
     pub fluid_lily: u8,
     pub fluid_sugar_cane_adj: u8,
 }
@@ -185,6 +189,10 @@ impl RuleTags {
             beneath_bamboo: m,
             features_cannot_replace: m,
             supports_chorus: m,
+            supports_chorus_flower: m,
+            supports_big_dripleaf: m,
+            cannot_support_kelp: m,
+            maintains_farmland: m,
             fluid_lily: 0,
             fluid_sugar_cane_adj: 0,
         }
@@ -237,6 +245,10 @@ impl RuleTags {
             beneath_bamboo: t("beneath_bamboo_podzol_replaceable"),
             features_cannot_replace: t("features_cannot_replace"),
             supports_chorus: t("minecraft:supports_chorus_plant"),
+            supports_chorus_flower: t("supports_chorus_flower"),
+            supports_big_dripleaf: t("supports_big_dripleaf"),
+            cannot_support_kelp: t("cannot_support_kelp"),
+            maintains_farmland: t("maintains_farmland"),
             fluid_lily: b.fluid_tag("supports_lily_pad").unwrap_or(0),
             fluid_sugar_cane_adj: b.fluid_tag("supports_sugar_cane_adjacently").unwrap_or(0),
         }

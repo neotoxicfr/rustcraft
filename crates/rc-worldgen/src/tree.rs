@@ -1909,48 +1909,11 @@ fn update_leaves(cx: &mut Ctx) {
 
 /// Shape updates on the faces of the voxel shape (edge of the tree).
 fn edge_updates(cx: &mut Ctx, mn: [i32; 3], size: [i32; 3]) {
-    let full = |cx: &Ctx, x: i32, y: i32, z: i32| {
+    let full = |cx: &Ctx, [x, y, z]: [i32; 3]| {
         let i = (x * size[1] * size[2] + y * size[2] + z) as usize;
         cx.tree.shape[i >> 6] >> (i & 63) & 1 != 0
     };
-    // Passes: (axis c, a, b) = (z; x, y), (y; z, x), (x; y, z).
-    for pass in 0..3 {
-        let (asz, bsz, csz) = match pass {
-            0 => (size[0], size[1], size[2]),
-            1 => (size[2], size[0], size[1]),
-            _ => (size[1], size[2], size[0]),
-        };
-        let (neg, pos) = match pass {
-            0 => (Dir::North, Dir::South),
-            1 => (Dir::Down, Dir::Up),
-            _ => (Dir::West, Dir::East),
-        };
-        let xyz = |a: i32, b: i32, c: i32| match pass {
-            0 => (a, b, c),
-            1 => (b, c, a),
-            _ => (c, a, b),
-        };
-        for a in 0..asz {
-            for bb in 0..bsz {
-                let mut last = false;
-                for c in 0..=csz {
-                    let f = c != csz && {
-                        let (x, y, z) = xyz(a, bb, c);
-                        full(cx, x, y, z)
-                    };
-                    if !last && f {
-                        let (x, y, z) = xyz(a, bb, c);
-                        face_update(cx, [mn[0] + x, mn[1] + y, mn[2] + z], neg);
-                    }
-                    if last && !f {
-                        let (x, y, z) = xyz(a, bb, c - 1);
-                        face_update(cx, [mn[0] + x, mn[1] + y, mn[2] + z], pos);
-                    }
-                    last = f;
-                }
-            }
-        }
-    }
+    crate::shape_update::faces(cx, size, full, |cx, [x, y, z], d| face_update(cx, [mn[0] + x, mn[1] + y, mn[2] + z], d));
 }
 
 fn face_update(cx: &mut Ctx, p: [i32; 3], d: Dir) {
@@ -1960,10 +1923,12 @@ fn face_update(cx: &mut Ctx, p: [i32; 3], d: Dir) {
     // Block that no shape update changes: call skipped (`RUSTCRAFT_OPT_TREE_FACESKIP`).
     let b = cx.r.b;
     let skip = crate::opt::tree_faceskip();
+    crate::shape_update::schedule(cx.r, s, p, d, n);
     let ns = if skip && b.shape.inert(b.block(s)) { s } else { crate::shape_update::update(cx.r, s, p, d, n) };
     if ns != s {
         cx.r.set_p(p, ns, 2);
     }
+    crate::shape_update::schedule(cx.r, n, q, d.opposite(), ns);
     if skip && b.shape.inert(b.block(n)) {
         return;
     }

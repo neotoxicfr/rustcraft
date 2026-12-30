@@ -71,6 +71,25 @@ What stays outside: the encryption and the account (both sides take the guest in
 does), the cut of the bytes into network packets, the compression (each side's is undone before the comparison), and
 delays shorter than a tick.
 
+## New terrain
+
+`scenes/worldgen` is not made of scripts: each scene is a world, whose chunks both sides make and `worldgen.py`
+compares, blocks, biomes, heights, block entities, ticks which wait, starts of structures and mobs.
+
+The decoration of a chunk writes into its neighbours, so the terrain depends on the order in which the chunks are
+decorated: that of the threads in the real game, one of the possible ones in the reference, which writes it down.
+Our side replays this order. A scene then has no reason to differ; the fault of the domain is the same order from the end.
+
+Not compared: the light, what the game draws from its clock, and what `NOT_HELD` in `worldgen.py` names. The chunks
+stay as the generation leaves them, before their first tick. `scenes/waking` and `scenes/waking-nether` play what follows, on
+chunks the game made: the columns of bubbles, the shapes, the mushrooms and the fluids which settle once a chunk ticks.
+
+The game itself has two answers for a few cells (`known.toml`): a cell as near to two biomes takes that of the search
+its thread made before, and an animal only stands under leaves if the chunks around had their light. The same seed made with
+other boxes of chunks shows both.
+
+`crates/rc-sim/src/compare_worldgen.rs` is our side.
+
 ## The two sides
 
 `reference.py` is the official side. It starts the world code of the installed game from a small Java
@@ -169,5 +188,5 @@ Each scene has its own copy of the world and its own server, so its record does 
 scenes played before it in the same start of Java. `distance` and the size of the area loaded count,
 though: each chunk which ticks draws from the generator of its level.
 
-Tests: `test_compare.py` and `test_packets.py`, without the game, and `test_reference.py`; those which need the installed game are
+Tests: `test_compare.py`, `test_packets.py` and `test_worldgen.py`, without the game, and `test_reference.py`; those which need the installed game are
 skipped without it.

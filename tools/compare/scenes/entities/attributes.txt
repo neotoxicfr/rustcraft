@@ -1,0 +1,164 @@
+# Damage of the mobs whose size, age or kind sets it, and which attributes the game writes of them: a block for
+# each answer. A phantom of the night has the size 0, and hits as its species does until its size changes.
+gamerule advance_time false
+gamerule advance_weather false
+gamerule spawn_mobs false
+gamerule mob_drops false
+gamerule random_tick_speed 0
+gamerule spawn_wandering_traders false
+time set midnight
+tp AgentS6 8 -60 40
+load -1 -1 2 2
+region 0 -58 0 15 -58 15
+scoreboard objectives add damage dummy
+seed 1000
+nextid 1000
+summon minecraft:phantom 8.5 -50 0.5
+execute store result score it damage run attribute @e[type=minecraft:phantom,limit=1] minecraft:attack_damage get
+execute if score it damage matches 1 run setblock 0 -58 0 minecraft:white_wool
+execute if score it damage matches 2 run setblock 0 -58 0 minecraft:orange_wool
+execute if score it damage matches 3 run setblock 0 -58 0 minecraft:magenta_wool
+execute if score it damage matches 4 run setblock 0 -58 0 minecraft:light_blue_wool
+execute if score it damage matches 6 run setblock 0 -58 0 minecraft:yellow_wool
+execute if score it damage matches 8 run setblock 0 -58 0 minecraft:lime_wool
+execute if score it damage matches 9 run setblock 0 -58 0 minecraft:pink_wool
+execute if entity @e[type=minecraft:phantom,nbt={attributes:[{id:"minecraft:attack_damage"}]}] run setblock 1 -58 0 minecraft:stone
+execute if entity @e[type=minecraft:phantom,nbt={attributes:[{id:"minecraft:armor"}]}] run setblock 2 -58 0 minecraft:stone
+kill @e[type=minecraft:phantom]
+tick 1
+seed 2000
+nextid 1020
+summon minecraft:phantom 8.5 -50 1.5 {size:0}
+execute store result score it damage run attribute @e[type=minecraft:phantom,limit=1] minecraft:attack_damage get
+execute if score it damage matches 1 run setblock 0 -58 1 minecraft:white_wool
+execute if score it damage matches 2 run setblock 0 -58 1 minecraft:orange_wool
+execute if score it damage matches 3 run setblock 0 -58 1 minecraft:magenta_wool
+execute if score it damage matches 4 run setblock 0 -58 1 minecraft:light_blue_wool
+execute if score it damage matches 6 run setblock 0 -58 1 minecraft:yellow_wool
+execute if score it damage matches 8 run setblock 0 -58 1 minecraft:lime_wool
+execute if score it damage matches 9 run setblock 0 -58 1 minecraft:pink_wool
+execute if entity @e[type=minecraft:phantom,nbt={attributes:[{id:"minecraft:attack_damage"}]}] run setblock 1 -58 1 minecraft:stone
+execute if entity @e[type=minecraft:phantom,nbt={attributes:[{id:"minecraft:armor"}]}] run setblock 2 -58 1 minecraft:stone
+kill @e[type=minecraft:phantom]
+tick 1
+seed 3000
+nextid 1040
+summon minecraft:phantom 8.5 -50 2.5 {size:3}
+execute store result score it damage run attribute @e[type=minecraft:phantom,limit=1] minecraft:attack_damage get
+execute if score it damage matches 1 run setblock 0 -58 2 minecraft:white_wool
+execute if score it damage matches 2 run setblock 0 -58 2 minecraft:orange_wool
+execute if score it damage matches 3 run setblock 0 -58 2 minecraft:magenta_wool
+execute if score it damage matches 4 run setblock 0 -58 2 minecraft:light_blue_wool
+execute if score it damage matches 6 run setblock 0 -58 2 minecraft:yellow_wool
+execute if score it damage matches 8 run setblock 0 -58 2 minecraft:lime_wool
+execute if score it damage matches 9 run setblock 0 -58 2 minecraft:pink_wool
+execute if entity @e[type=minecraft:phantom,nbt={attributes:[{id:"minecraft:attack_damage"}]}] run setblock 1 -58 2 minecraft:stone
+execute if entity @e[type=minecraft:phantom,nbt={attributes:[{id:"minecraft:armor"}]}] run setblock 2 -58 2 minecraft:stone
+kill @e[type=minecraft:phantom]
+tick 1
+seed 4000
+nextid 1060
+summon minecraft:phantom 8.5 -50 3.5 {size:3}
+data merge entity @e[type=minecraft:phantom,limit=1] {size:0}
+execute store result score it damage run attribute @e[type=minecraft:phantom,limit=1] minecraft:attack_damage get
+execute if score it damage matches 1 run setblock 0 -58 3 minecraft:white_wool
+execute if score it damage matches 2 run setblock 0 -58 3 minecraft:orange_wool
+execute if score it damage matches 3 run setblock 0 -58 3 minecraft:magenta_wool
+execute if score it damage matches 4 run setblock 0 -58 3 minecraft:light_blue_wool
+execute if score it damage matches 6 run setblock 0 -58 3 minecraft:yellow_wool
+execute if score it damage matches 8 run setblock 0 -58 3 minecraft:lime_wool
+execute if score it damage matches 9 run setblock 0 -58 3 minecraft:pink_wool
+execute if entity @e[type=minecraft:phantom,nbt={attributes:[{id:"minecraft:attack_damage"}]}] run setblock 1 -58 3 minecraft:stone
+execute if entity @e[type=minecraft:phantom,nbt={attributes:[{id:"minecraft:armor"}]}] run setblock 2 -58 3 minecraft:stone
+kill @e[type=minecraft:phantom]
+tick 1
+seed 5000
+nextid 1080
+summon minecraft:rabbit 8.5 -50 4.5
+execute store result score it damage run attribute @e[type=minecraft:rabbit,limit=1] minecraft:attack_damage get
+execute if score it damage matches 1 run setblock 0 -58 4 minecraft:white_wool
+execute if score it damage matches 2 run setblock 0 -58 4 minecraft:orange_wool
+execute if score it damage matches 3 run setblock 0 -58 4 minecraft:magenta_wool
+execute if score it damage matches 4 run setblock 0 -58 4 minecraft:light_blue_wool
+execute if score it damage matches 6 run setblock 0 -58 4 minecraft:yellow_wool
+execute if score it damage matches 8 run setblock 0 -58 4 minecraft:lime_wool
+execute if score it damage matches 9 run setblock 0 -58 4 minecraft:pink_wool
+execute if entity @e[type=minecraft:rabbit,nbt={attributes:[{id:"minecraft:attack_damage"}]}] run setblock 1 -58 4 minecraft:stone
+execute if entity @e[type=minecraft:rabbit,nbt={attributes:[{id:"minecraft:armor"}]}] run setblock 2 -58 4 minecraft:stone
+kill @e[type=minecraft:rabbit]
+tick 1
+seed 6000
+nextid 1100
+summon minecraft:rabbit 8.5 -50 5.5 {RabbitType:99}
+execute store result score it damage run attribute @e[type=minecraft:rabbit,limit=1] minecraft:attack_damage get
+execute if score it damage matches 1 run setblock 0 -58 5 minecraft:white_wool
+execute if score it damage matches 2 run setblock 0 -58 5 minecraft:orange_wool
+execute if score it damage matches 3 run setblock 0 -58 5 minecraft:magenta_wool
+execute if score it damage matches 4 run setblock 0 -58 5 minecraft:light_blue_wool
+execute if score it damage matches 6 run setblock 0 -58 5 minecraft:yellow_wool
+execute if score it damage matches 8 run setblock 0 -58 5 minecraft:lime_wool
+execute if score it damage matches 9 run setblock 0 -58 5 minecraft:pink_wool
+execute if entity @e[type=minecraft:rabbit,nbt={attributes:[{id:"minecraft:attack_damage"}]}] run setblock 1 -58 5 minecraft:stone
+execute if entity @e[type=minecraft:rabbit,nbt={attributes:[{id:"minecraft:armor"}]}] run setblock 2 -58 5 minecraft:stone
+kill @e[type=minecraft:rabbit]
+tick 1
+seed 7000
+nextid 1120
+summon minecraft:goat 8.5 -50 6.5
+execute store result score it damage run attribute @e[type=minecraft:goat,limit=1] minecraft:attack_damage get
+execute if score it damage matches 1 run setblock 0 -58 6 minecraft:white_wool
+execute if score it damage matches 2 run setblock 0 -58 6 minecraft:orange_wool
+execute if score it damage matches 3 run setblock 0 -58 6 minecraft:magenta_wool
+execute if score it damage matches 4 run setblock 0 -58 6 minecraft:light_blue_wool
+execute if score it damage matches 6 run setblock 0 -58 6 minecraft:yellow_wool
+execute if score it damage matches 8 run setblock 0 -58 6 minecraft:lime_wool
+execute if score it damage matches 9 run setblock 0 -58 6 minecraft:pink_wool
+execute if entity @e[type=minecraft:goat,nbt={attributes:[{id:"minecraft:attack_damage"}]}] run setblock 1 -58 6 minecraft:stone
+execute if entity @e[type=minecraft:goat,nbt={attributes:[{id:"minecraft:armor"}]}] run setblock 2 -58 6 minecraft:stone
+kill @e[type=minecraft:goat]
+tick 1
+seed 8000
+nextid 1140
+summon minecraft:goat 8.5 -50 7.5 {Age:-100}
+execute store result score it damage run attribute @e[type=minecraft:goat,limit=1] minecraft:attack_damage get
+execute if score it damage matches 1 run setblock 0 -58 7 minecraft:white_wool
+execute if score it damage matches 2 run setblock 0 -58 7 minecraft:orange_wool
+execute if score it damage matches 3 run setblock 0 -58 7 minecraft:magenta_wool
+execute if score it damage matches 4 run setblock 0 -58 7 minecraft:light_blue_wool
+execute if score it damage matches 6 run setblock 0 -58 7 minecraft:yellow_wool
+execute if score it damage matches 8 run setblock 0 -58 7 minecraft:lime_wool
+execute if score it damage matches 9 run setblock 0 -58 7 minecraft:pink_wool
+execute if entity @e[type=minecraft:goat,nbt={attributes:[{id:"minecraft:attack_damage"}]}] run setblock 1 -58 7 minecraft:stone
+execute if entity @e[type=minecraft:goat,nbt={attributes:[{id:"minecraft:armor"}]}] run setblock 2 -58 7 minecraft:stone
+kill @e[type=minecraft:goat]
+tick 1
+seed 9000
+nextid 1160
+summon minecraft:slime 8.5 -50 8.5 {Size:3}
+execute store result score it damage run attribute @e[type=minecraft:slime,limit=1] minecraft:attack_damage get
+execute if score it damage matches 1 run setblock 0 -58 8 minecraft:white_wool
+execute if score it damage matches 2 run setblock 0 -58 8 minecraft:orange_wool
+execute if score it damage matches 3 run setblock 0 -58 8 minecraft:magenta_wool
+execute if score it damage matches 4 run setblock 0 -58 8 minecraft:light_blue_wool
+execute if score it damage matches 6 run setblock 0 -58 8 minecraft:yellow_wool
+execute if score it damage matches 8 run setblock 0 -58 8 minecraft:lime_wool
+execute if score it damage matches 9 run setblock 0 -58 8 minecraft:pink_wool
+execute if entity @e[type=minecraft:slime,nbt={attributes:[{id:"minecraft:attack_damage"}]}] run setblock 1 -58 8 minecraft:stone
+execute if entity @e[type=minecraft:slime,nbt={attributes:[{id:"minecraft:armor"}]}] run setblock 2 -58 8 minecraft:stone
+kill @e[type=minecraft:slime]
+tick 1
+seed 10000
+nextid 1180
+summon minecraft:magma_cube 8.5 -50 9.5 {Size:1}
+execute store result score it damage run attribute @e[type=minecraft:magma_cube,limit=1] minecraft:attack_damage get
+execute if score it damage matches 1 run setblock 0 -58 9 minecraft:white_wool
+execute if score it damage matches 2 run setblock 0 -58 9 minecraft:orange_wool
+execute if score it damage matches 3 run setblock 0 -58 9 minecraft:magenta_wool
+execute if score it damage matches 4 run setblock 0 -58 9 minecraft:light_blue_wool
+execute if score it damage matches 6 run setblock 0 -58 9 minecraft:yellow_wool
+execute if score it damage matches 8 run setblock 0 -58 9 minecraft:lime_wool
+execute if score it damage matches 9 run setblock 0 -58 9 minecraft:pink_wool
+execute if entity @e[type=minecraft:magma_cube,nbt={attributes:[{id:"minecraft:attack_damage"}]}] run setblock 1 -58 9 minecraft:stone
+execute if entity @e[type=minecraft:magma_cube,nbt={attributes:[{id:"minecraft:armor"}]}] run setblock 2 -58 9 minecraft:stone
+kill @e[type=minecraft:magma_cube]
+tick 1

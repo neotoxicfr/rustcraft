@@ -1,0 +1,2 @@
+--seed 20261011 --preset minecraft:normal --dimension minecraft:the_nether --chunks 781 -781 788 -774
+order replayed

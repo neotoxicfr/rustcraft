@@ -177,7 +177,7 @@ class Refused(InFolder):
 
     def test_generation_over_a_folder(self):
         with self.assertRaisesRegex(SystemExit, "exists already"):
-            reference.generate(self.dir, 1, "minecraft:flat", True, "minecraft:overworld", [0, 0, 0, 0])
+            reference.main(["gen", str(self.dir)])
 
 
 class SceneList(InFolder):
@@ -246,8 +246,8 @@ class Repeatable(InFolder):
 
     def generate(self, name: str, preset: str) -> Path:
         world = self.dir / name
-        with contextlib.redirect_stdout(io.StringIO()):
-            reference.generate(world, 1234, preset, True, "minecraft:overworld", [0, 0, 1, 1])
+        with contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO())):
+            reference.main(["gen", str(world), *f"--seed 1234 --preset {preset} --chunks 0 0 1 1".split()])
         return world
 
     def test_same_bytes_in_any_order(self):

@@ -1192,11 +1192,15 @@ impl Server {
                     .records
                     .iter()
                     .map(|r| {
-                        Nbt::Compound(vec![
+                        let mut f = vec![
                             ("pos".into(), Nbt::IntArray(r.pos.to_vec())),
                             ("type".into(), Nbt::String(r.ty.name().into())),
-                            ("free_tickets".into(), Nbt::Int(r.free)),
-                        ])
+                        ];
+                        // None left: the default, which the game does not write.
+                        if r.free != 0 {
+                            f.push(("free_tickets".into(), Nbt::Int(r.free)));
+                        }
+                        Nbt::Compound(f)
                     })
                     .collect();
                 secs.push((

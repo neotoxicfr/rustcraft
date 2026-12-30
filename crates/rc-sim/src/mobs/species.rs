@@ -524,7 +524,6 @@ static ENDERMITE: Info = {
 /// Phantom: flying mob (not "Monster" in the game's sense but monster category).
 static PHANTOM: Info = {
     let mut i = monster("minecraft:phantom", 0.9, 0.5, 0.175);
-    i.attack = 6.0;
     i.hurt = "minecraft:entity.phantom.hurt";
     i.death = "minecraft:entity.phantom.death";
     i.ambient = Some("minecraft:entity.phantom.ambient");

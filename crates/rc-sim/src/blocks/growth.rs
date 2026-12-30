@@ -663,6 +663,7 @@ impl Server {
             let refs: [&mut DecoChunk; 9] = std::array::from_fn(|_| it.next().expect("9 chunks"));
             let mut r = Region::new(refs, &wd.blocks, dg.sea_level, dg.seed);
             r.live_log = Some(Vec::new());
+            r.region_rng = rc_worldgen::rng::Rng::xoroshiro(seed);
             let mut ctx = rc_worldgen::decor::Ctx::new(&mut r, deco);
             let mut rng = rc_worldgen::decor_rng::DecoRng::legacy(seed);
             let fid = match what {
