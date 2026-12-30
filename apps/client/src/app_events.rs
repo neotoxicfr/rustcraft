@@ -240,6 +240,8 @@ impl App {
                     screens_work::set_patterns(&entries);
                 } else if name == "minecraft:jukebox_song" {
                     self.fx.set_songs(&entries);
+                } else if name == "minecraft:block_sound_set" {
+                    self.set_block_sounds(&entries);
                 } else {
                     self.packs.remember_registry(&name, &entries);
                     self.pending_registries.push((name, entries));

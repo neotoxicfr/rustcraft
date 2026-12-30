@@ -137,19 +137,22 @@ fn tags_of(jar: &Jar, regs: &Registries, registry: &str) -> std::collections::BT
     crate::packs::resolve_tags(&raw, &|_| Some(())).into_keys().collect()
 }
 
-/// The registries the look of a world comes from, as the pack stack gives them: contents only for
-/// the entries another pack than the game's base pack placed.
+/// Registry `name` as the pack stack gives it: contents only for the entries another pack than the
+/// game's base pack placed.
+fn stacked_registry(regs: &Registries, name: &str) -> rc_data::Entries {
+    let Some(i) = regs.synced.iter().position(|(n, _)| n == name) else { return Vec::new() };
+    let sources = regs.contents.sources[i].iter();
+    let contents = sources.map(|s| match (s.known_pack, s.file.as_deref()) {
+        (Some(0), _) | (_, None) => None,
+        // Unreadable files were refused before (`check_files`).
+        (_, Some(file)) => Some(serde_json::from_slice(file).unwrap_or_default()),
+    });
+    regs.synced[i].1.iter().cloned().zip(contents).collect()
+}
+
+/// The registries the look of a world comes from, as the pack stack gives them.
 fn stacked_entries(regs: &Registries) -> WorldEntries {
-    let entries = |name: &str| {
-        let Some(i) = regs.synced.iter().position(|(n, _)| n == name) else { return Vec::new() };
-        let sources = regs.contents.sources[i].iter();
-        let contents = sources.map(|s| match (s.known_pack, s.file.as_deref()) {
-            (Some(0), _) | (_, None) => None,
-            // Unreadable files were refused before (`check_files`).
-            (_, Some(file)) => Some(serde_json::from_slice(file).unwrap_or_default()),
-        });
-        regs.synced[i].1.iter().cloned().zip(contents).collect()
-    };
+    let entries = |name: &str| stacked_registry(regs, name);
     WorldEntries {
         dimension_types: entries("minecraft:dimension_type"),
         biomes: entries("minecraft:worldgen/biome"),
@@ -168,17 +171,24 @@ fn types_of(entries: &WorldEntries, data: &VersionData) -> Result<WorldTypes, cr
     entries.resolve(data).map_err(|e| crate::Error::Refused(e.to_string()))
 }
 
-/// Keeps the types in force in `regs` and returns the version data that carry them: the game's
-/// own (`data` itself) unless a pack placed one. An invalid timeline, or the name of a clock no
+/// Keeps the types in force in `regs` and returns the version data that carry them, with the block
+/// sound sets in force: the game's own (`data` itself) unless a pack placed one. An invalid timeline, or the name of a clock no
 /// pack declares, refuses the world.
 pub(crate) fn in_force(data: Arc<VersionData>, regs: &mut Registries) -> Result<Arc<VersionData>, crate::Error> {
     let entries = stacked_entries(regs);
     regs.types = Arc::new(types_of(&entries, &data)?);
     let placed = |list: &rc_data::Entries| list.iter().any(|(_, contents)| contents.is_some());
-    if ![&entries.dimension_types, &entries.biomes, &entries.timelines].into_iter().any(placed) {
+    let jar = || rc_data::jar::index(&crate::registries::client_jar(&data)?).ok();
+    let game_file = |path: &str| jar()?.get(path).map(|file| file.as_bytes().to_vec());
+    let sets = stacked_registry(regs, "minecraft:block_sound_set");
+    let sounds = rc_data::replaced_block_sounds(&data.sound_types, &sets, game_file);
+    if sounds.is_none() && ![&entries.dimension_types, &entries.biomes, &entries.timelines].into_iter().any(placed) {
         return Ok(data);
     }
     let mut data = VersionData::clone(&data);
+    if let Some(sounds) = sounds {
+        data.sound_types = sounds;
+    }
     data.dimension_types.clone_from(&regs.types.dimension_types);
     data.biomes.clone_from(&regs.types.biomes);
     data.timelines.clone_from(&regs.types.timelines);
