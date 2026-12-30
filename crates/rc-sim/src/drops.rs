@@ -14,6 +14,7 @@ use crate::commands::ents::E;
 use crate::common_fields::Kept;
 use crate::items::same;
 use crate::menus::inventory_add;
+use crate::mobs::aquatic::splash::{Splash, sound_speed};
 use crate::mobs::combat::same_identifier;
 use crate::mobs::mob::Ent;
 use crate::mobs::recent::vibration::Src;
@@ -742,6 +743,13 @@ impl Server {
         }
     }
 
+    /// Every slot of a scattered container: the game draws the spot of the empty ones too.
+    pub(crate) fn drop_slots(&mut self, at: [f64; 3], slots: Vec<Option<Stack>>) {
+        for slot in slots {
+            self.drop_contents(at, slot.unwrap_or(Stack { id: String::new(), count: 0, components: None }));
+        }
+    }
+
     pub(crate) fn spawn_item_at(&mut self, at: [f64; 3], stack: Stack) {
         self.drop_contents(at, stack);
     }
@@ -1351,6 +1359,19 @@ impl Server {
             }
             if d.on_ground {
                 d.body.fall = 0.0;
+            }
+            if let Some((at, vel)) = d.body.splashed.take() {
+                let source = self.item_src(d);
+                let splash = Splash {
+                    category: 8,
+                    pos: at,
+                    speed: sound_speed(vel, 0.2),
+                    width: ITEM_SIZE as f32,
+                    silent: d.kept.silent,
+                };
+                // `!`: another seed than the movement above, in the same tick.
+                let mut rng = crate::mobs::jrand::JRand::new(i64::from(d.id) << 32 ^ i64::from(!d.ticks));
+                self.thing_splash(splash, &mut rng, Some(source));
             }
             // The block it rests on (step effect), before the blocks it is in, like the game: a
             // shrieker answers its thrower.
@@ -2244,19 +2265,9 @@ impl Server {
         eq.iter().filter_map(|(k, v)| Some((slot_of(k)?, self.net(Some(&Stack::from_nbt(v)?))))).collect()
     }
 
-    /// Block broken by the player, just before its removal: contents thrown,
-    /// tool wear, exhaustion, loot and experience (survival only).
-    pub(crate) fn on_block_broken(&mut self, p: [i32; 3], state: u32) {
-        self.piglin_block_destroyed(p); // F13: block guarded by the piglins
-        // Contents before the loot of the block, like the game (which throws them at the removal,
-        // before that loot); consumed here, the removal then finds nothing. In the debug world the
-        // block stays, with its contents.
-        if !self.debug_world {
-            self.container_broken(p);
-        }
-        if self.game_mode == 1 {
-            return;
-        }
+    /// Block broken by the player in survival, after its removal: tool wear, exhaustion, then with
+    /// `loot` its loot and experience. `removed`: a block which stays (debug world) gives nothing.
+    pub(crate) fn on_block_broken(&mut self, p: [i32; 3], state: u32, removed: bool, loot: bool) {
         // The version data held by its own handle: the block's name is lent, not copied.
         let data = self.data.clone();
         let Some(block) = data.block_of(state).map(|b| b.name.as_str()) else { return };
@@ -2277,8 +2288,7 @@ impl Server {
             self.hurt_item(held, per_block);
         }
         self.s9_tool_used(tool.as_ref()); // S9: tool wear after mining
-        // The debug world refuses the removal: the tool wears, a block that stays gives nothing.
-        if self.debug_world {
+        if !removed {
             return;
         }
         // Right tool (or block with no requirement): loot, exhaustion, experience.
@@ -2289,6 +2299,15 @@ impl Server {
         }
         self.s9_block_mined(block); // S9: destruction by a player
         self.life.vit.exhaust(0.005, self.abilities().invulnerable);
+        if loot {
+            self.drop_broken_block(p, state, tool.as_ref());
+        }
+    }
+
+    /// Loot, experience and creatures of a block broken by the player with `tool`.
+    pub(crate) fn drop_broken_block(&mut self, p: [i32; 3], state: u32, tool: Option<&Stack>) {
+        let data = self.data.clone();
+        let Some(block) = data.block_of(state).map(|b| b.name.as_str()) else { return };
         let hive = block == "minecraft:beehive" || block == "minecraft:bee_nest";
         // Bees inside when it breaks, read before the loot like the block entity it lends.
         let bees_inside = if hive {
@@ -2299,19 +2318,19 @@ impl Server {
         // The loot's draw lends the world to the conditions (location offset of tall grass,
         // breaking player).
         let breaker = crate::block_loot::Breaker::Entity(crate::commands::ents::E::Player.into());
-        let mined = crate::block_loot::BlockRemoval::Mined { tool: tool.as_ref(), breaker };
+        let mined = crate::block_loot::BlockRemoval::Mined { tool, breaker };
         let drops = self.draw_block_loot(p, state, mined);
         for d in drops {
             self.pop_resource(p, d);
         }
-        self.drop_block_xp(p, block, tool.as_ref());
-        let keeps_bees = self.tool_in_enchantment_tag(tool.as_ref(), "minecraft:prevents_bee_spawns_when_mining");
-        self.infested_broken(p, block, tool.as_ref()); // F01: silverfish of infested blocks
-        self.hive_broken(p, block, tool.as_ref()); // F11: bees released, anger
+        self.drop_block_xp(p, block, tool);
+        let keeps_bees = self.tool_in_enchantment_tag(tool, "minecraft:prevents_bee_spawns_when_mining");
+        self.infested_broken(p, block, tool); // F01: silverfish of infested blocks
+        self.hive_broken(p, block, tool); // F11: bees released, anger
         // W8c: `bee_nest_destroyed`: bees left inside (all when the tool keeps them in).
         if hive {
             let bees = if keeps_bees { bees_inside } else { 0 };
-            self.trig_bee_nest(state, tool.as_ref(), bees);
+            self.trig_bee_nest(state, tool, bees);
         }
     }
 

@@ -51,6 +51,39 @@ player stays where it was put, even in the air, and once dead stays dead.
     settle N                  N ticks, not recorded
     tick N (or wait N)        N ticks, recorded
 
+What a player does with things (`DataScenes.java`), as its client would send it:
+
+    useon X Y Z               clicks the block, the main hand first
+    use main (or off)         uses what this hand holds
+    interact K                clicks the K-th entity created by the draw
+    break X Y Z               breaks the block
+    put SLOT ITEM [COUNT]     this item in this slot of the open menu
+    click SLOT BUTTON MODE    clicks the slot
+    button N                  presses the button of the menu (a recipe, an offer of enchantment)
+    rename TEXT               the text of the anvil
+    close                     closes the menu
+    xpseed N                  seed of the player's enchantments
+    bob X Y Z                 its bobber at rest there, with a generator of its own drawn from the level's
+    bite N                    waits for a bite, N ticks at most, and says how long it waited
+
+and what is written of it, a line `TICK t SUBJECT CASE FIRST LAST TEXT` each:
+
+    rolls SUBJECT CASE N | STEP ; STEP...
+                              the same steps for N draws, from the seeds 1 to N (`%n` in a step): what came into the
+                              world each time (items, experience, entities), which is then taken away. One line
+                              for the draws in a row which gave the same
+    states SUBJECT N FIRST LAST | STEP ; STEP...
+                              the same with N draws for each state of the blocks FIRST to LAST (`%s` in a step)
+    show [SUBJECT CASE]       the slots of the menu, its numbers, the stack held by the cursor and by the hand, the
+                              level of experience. Without a subject, at the end of the text of the draw
+    read X Y Z                the data of the block, at the end of the text of the draw
+    contents SUBJECT CASE X Y Z
+                              the data of the block
+    drawn                     the next number of the level's generator: both sides have drawn as many times
+
+A scene of `scenes/` may also hold lines `every WHAT`, which `made.py` replaces by one line for each recipe,
+loot table, enchantment... of the installed game.
+
 A record is a line per change of a block, `TICK b X Y Z STATE`, and per entity (players aside) and
 tick, `TICK e KIND id N pos X Y Z mot X Y Z rot YAW PITCH ground BOOL hp HEALTH rng STATE`: numbers as
 the bits of the game's own, and the state of the entity's generator after the tick. The player's line,
@@ -88,7 +121,7 @@ try:
 except ImportError:
     import fcntl
 
-SOURCES = [ROOT / "tools/extractor/reference" / name for name in ("FixedSeeds.java", "RefServer.java")]
+SOURCES = [ROOT / "tools/extractor/reference" / name for name in ("FixedSeeds.java", "RefServer.java", "DataScenes.java")]
 TARGET = ROOT / "target/compare"
 MARK = "[ref]\t"
 # A game which hangs must not hold an unattended run for ever.

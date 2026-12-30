@@ -113,12 +113,12 @@ fn shears_wear_on_zero_hardness_but_not_fire() {
     let fire = p.s.data.blocks.iter().position(|b| b.name == "minecraft:fire").expect("fire");
     let fire = p.s.data.blocks[fire].default_state;
     p.s.slots[held] = Some(stack("minecraft:shears", 1));
-    p.s.on_block_broken([110, -59, 112], grass);
+    p.s.on_block_broken([110, -59, 112], grass, true, true);
     assert_eq!(wear(p.s.slots[held].as_ref()), 1, "shears on short grass");
-    p.s.on_block_broken([110, -59, 112], fire);
+    p.s.on_block_broken([110, -59, 112], fire, true, true);
     assert_eq!(wear(p.s.slots[held].as_ref()), 1, "shears on fire");
     p.s.slots[held] = Some(stack("minecraft:iron_pickaxe", 1));
-    p.s.on_block_broken([110, -59, 112], grass);
+    p.s.on_block_broken([110, -59, 112], grass, true, true);
     assert_eq!(wear(p.s.slots[held].as_ref()), 0, "pickaxe on short grass");
     done(p, dir);
 }

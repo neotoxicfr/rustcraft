@@ -45,6 +45,8 @@ class Record:
     entities: dict = field(default_factory=dict)
     # Fields of the player, by (tick, record of the tick).
     player: dict = field(default_factory=dict)
+    # What a scene says in words, by (subject, case): (tick, first draw, last draw, what these draws give).
+    texts: dict = field(default_factory=dict)
     # What happens after the first record: blocks changed, entities which come or are not as the tick before.
     events: int = 0
 
@@ -54,6 +56,8 @@ class Comparison:
     differences: dict[str, Difference]
     not_held: list[str]
     events: int
+    # Subjects of the texts: recipes, loot tables...
+    subjects: int = 0
 
 
 def read(text: str) -> Record:
@@ -65,6 +69,12 @@ def read(text: str) -> Record:
         try:
             tick, letter, *words = line.split(" ")
             tick = int(tick)
+            if letter == "t":
+                subject, case, first_draw, last_draw = words[:4]
+                draws = (int(first_draw), int(last_draw))
+                record.texts.setdefault((subject, case), []).append((tick, *draws, line.split(" ", 6)[6]))
+                record.events += draws[1] - draws[0] + 1
+                continue
             if tick < when[0]:
                 raise ValueError("goes back in time")
             if tick > when[0] or letter == "b" and there:
@@ -121,11 +131,11 @@ def compare(reference: str, ours: str) -> Comparison:
     a, b = read(reference), read(ours)
     found, not_held = {}, set()
 
-    def differs(name: str, tick: int, where: str, *sides: str):
+    def differs(name: str, tick: int, where: str, *sides: str, count: int = 1):
         first = found.get(name)
         if first is None or tick < first.tick:
             found[name] = first = Difference(tick, where, *sides, count=first.count if first else 0)
-        first.count += 1
+        first.count += count
 
     for cell in sorted(a.blocks.keys() | b.blocks.keys()):
         x, y = a.blocks.get(cell, []), b.blocks.get(cell, [])
@@ -159,7 +169,37 @@ def compare(reference: str, ours: str) -> Comparison:
                 not_held.add(f"player.{name}" + (" (by the game)" if u == "-" else ""))
             elif u != v:
                 differs(f"player.{name}", when[0], "player", *(shown(name, w) if name in PLAYER_FLOATS else w for w in (u, v)))
-    return Comparison(dict(sorted(found.items(), key=lambda f: f[1].tick)), sorted(not_held), a.events)
+    for subject, case in dict.fromkeys([*a.texts, *b.texts]):
+        for tick, draw, count, *sides in apart(a.texts.get((subject, case), []), b.texts.get((subject, case), [])):
+            differs(subject, tick, f"{case} {draw}" if draw else case, *parted(*sides), count=count)
+    subjects = len({subject for subject, _ in a.texts})
+    return Comparison(dict(sorted(found.items(), key=lambda f: f[1].tick)), sorted(not_held), a.events, subjects)
+
+
+def apart(x: list, y: list):
+    """The draws two sides do not give the same for: (tick, first of them, how many, the two texts)."""
+    x, y = [[[*run] for run in side] for side in (x, y)]
+    while x or y:
+        if not x or not y:
+            missing = not y
+            tick, first, last, text = (x or y).pop(0)
+            yield tick, first, last - first + 1, *((text, "not recorded") if missing else ("not recorded", text))
+            continue
+        (tick, first, last, u), (_, other, end, v) = x[0], y[0]
+        count = min(last - first, end - other) + 1
+        if u != v:
+            yield tick, first, count, u, v
+        for side in (x, y):
+            side[0][1] += count
+            if side[0][1] > side[0][2]:
+                side.pop(0)
+
+
+def parted(u: str, v: str) -> tuple[str, str]:
+    """Two long texts cut around the first place where they are not the same."""
+    at = next((i for i, (c, d) in enumerate(zip(u, v)) if c != d), min(len(u), len(v)))
+    start = max(0, at - 60)
+    return tuple(("..." if start else "") + s[start : at + 100] + ("..." if len(s) > at + 100 else "") for s in (u, v))
 
 
 def shown(name: str, value: str) -> str:

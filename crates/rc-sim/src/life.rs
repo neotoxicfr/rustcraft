@@ -29,7 +29,7 @@ pub(crate) fn s2log() -> bool {
 
 /// An item a menu lets fall in front of the player.
 pub struct MenuDrop {
-    stack: Stack,
+    pub(crate) stack: Stack,
     /// Thrown on purpose: counted in the statistics.
     thrown: bool,
     /// The player's client throws it too, and swings its own arm.
@@ -94,6 +94,12 @@ pub struct Life {
 }
 
 impl Life {
+    /// What the cursor holds in the open menu, or in the player's own.
+    pub(crate) fn cursor(&mut self, open: bool) -> Option<&mut Option<Stack>> {
+        let menu = if open { self.menu.as_mut()? } else { &mut self.inv_menu };
+        Some(&mut menu.carried)
+    }
+
     pub(crate) fn new(
         jar: &crate::registries::Jar,
         data: &std::sync::Arc<rc_data::VersionData>,
@@ -182,7 +188,8 @@ pub struct MenuEnv<'a> {
     pub xp_level: i32,
     pub rng: &'a mut Rng,
     /// S8: loaded maps (cartography table).
-    pub maps: &'a crate::maps::Maps,
+    pub maps: &'a mut crate::maps::Maps,
+    pub world: &'a std::path::Path,
     /// Definitions of the enchantments.
     pub(crate) pack: &'a crate::datapack::DataPack,
 }
@@ -203,6 +210,9 @@ impl Env for MenuEnv<'_> {
     fn map_info(&self, id: i32) -> Option<(bool, u8)> {
         self.maps.maps.get(&id).map(|m| (m.locked, m.scale))
     }
+    fn finish_map(&mut self, s: &mut Stack) -> bool {
+        self.maps.post_process_stack(self.world, s)
+    }
     fn items(&self) -> &Items {
         self.items
     }
@@ -222,7 +232,7 @@ impl Env for MenuEnv<'_> {
         self.pending.dropped.push(MenuDrop { stack: s, thrown: false, predicted: true });
     }
     fn craft(&mut self, grid: &[Option<Stack>], w: usize) -> Option<Stack> {
-        let maps = self.maps;
+        let maps = &*self.maps;
         let (i, s) = self.recipes.craft(self.items, grid, w, &|id| maps.scale_of(id))?;
         *self.last_recipe = Some(i);
         if let Some(known) = self.limited {
@@ -238,11 +248,11 @@ impl Env for MenuEnv<'_> {
         Some(s)
     }
     fn crafter_result(&mut self, grid: &[Option<Stack>]) -> Option<Stack> {
-        let maps = self.maps;
+        let maps = &*self.maps;
         self.recipes.craft(self.items, grid, 3, &|id| maps.scale_of(id)).map(|r| r.1)
     }
     fn remaining(&mut self, grid: &[Option<Stack>], _w: usize) -> Vec<Option<Stack>> {
-        let maps = self.maps;
+        let maps = &*self.maps;
         self.recipes.remaining(self.items, grid, &|id| maps.scale_of(id))
     }
     fn crafted(&mut self, _result: &Stack, _count: i32) {
@@ -332,7 +342,8 @@ impl Server {
             pending,
             last_recipe,
             limited: if limited { Some(known) } else { None },
-            maps: &self.maps, // S8
+            maps: &mut self.maps, // S8
+            world: &self.world,
             pack,
         };
         let m = if open { menu.as_mut()? } else { inv_menu };
@@ -569,14 +580,18 @@ impl Server {
         }
         // Armour and off hand of the inventory before the click (equipment sound and event).
         let worn_before = (!open).then(|| EQUIP_SLOTS.map(|k| self.slots[k].clone()));
-        self.with_menu(open, |m, inv, env| {
+        let resync = self.with_menu(open, |m, inv, env| {
             let resync = state != m.state;
             m.click(env, inv, slot, button, mode);
+            resync
+        });
+        self.finish_taken_maps(open);
+        self.with_menu(open, |m, inv, env| {
             for (s, h) in changed {
                 m.set_remote(s, h);
             }
             m.set_remote_carried(carried);
-            if resync {
+            if resync == Some(true) {
                 m.send_all(inv);
             } else {
                 m.broadcast(env, inv);

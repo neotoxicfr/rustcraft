@@ -386,7 +386,7 @@ public class RefServer extends MinecraftServer {
 
     // ---- ticks ----
 
-    private static Field field(Class<?> owner, String name) {
+    static Field field(Class<?> owner, String name) {
         try {
             Field f = owner.getDeclaredField(name);
             f.setAccessible(true);
@@ -396,8 +396,19 @@ public class RefServer extends MinecraftServer {
         }
     }
 
+    private static final Field ENTITIES = field(ServerLevel.class, "ENTITY_COUNTER");
+
     private static void nextEntity(int number) throws IllegalAccessException {
-        ((AtomicInteger) field(ServerLevel.class, "ENTITY_COUNTER").get(null)).set(number - 1);
+        ((AtomicInteger) ENTITIES.get(null)).set(number - 1);
+    }
+
+    /** Number of the last entity created. */
+    static int lastEntity() {
+        try {
+            return ((AtomicInteger) ENTITIES.get(null)).get();
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static final Field DEADLINE = field(MinecraftServer.class, "nextTickTimeNanos");
@@ -466,6 +477,10 @@ public class RefServer extends MinecraftServer {
         @Override public Optional<GameProfile> fetchById(UUID id) { return Optional.empty(); }
     }
 
+    static String text(BlockState state) {
+        return Scene.text(state);
+    }
+
     // ---- scenes ----
 
     /** A script played by one simulated player; writes what changed after each recorded tick. */
@@ -475,6 +490,7 @@ public class RefServer extends MinecraftServer {
         /** Its `player` changes when the player comes back to life. */
         final ServerGamePacketListenerImpl client;
         final EmbeddedChannel channel;
+        final DataScenes data;
         int tick;
         /** The last `random`, 3 when none is imposed. */
         int imposed = 3;
@@ -500,6 +516,7 @@ public class RefServer extends MinecraftServer {
             // The player's own tick (items picked up, hunger, effects, statistics...) is run by its
             // connection, after the levels: the listener adds it itself to those which come from outside.
             server.getConnection().getConnections().add(connection);
+            data = new DataScenes(server, client, out, () -> tick, this::play);
         }
 
         void play(Path script) throws Exception {
@@ -560,6 +577,7 @@ public class RefServer extends MinecraftServer {
                     }
                 }
                 default -> {
+                    if (data.play(line)) return;
                     // `/tick freeze` is the game's, `tick 5` ours.
                     if (line.startsWith("/")) line = line.substring(1);
                     CommandSourceStack source = server.createCommandSourceStack();

@@ -156,6 +156,8 @@ mod tests_ecarts_m03; // clicks on a block foreseen by the client, shapes around
 #[cfg(test)]
 mod tests_ecarts_m04; // hoppers on double chests and shelves, dispensers on mobs, stands and rails
 #[cfg(test)]
+mod tests_ecarts_cp11; // recipes, stations, loot and fishing: what the comparison with the game showed
+#[cfg(test)]
 mod tests_ecarts_m14; // clicks and care on the mobs: babies from an egg, leftovers, orbs, reach, vibrations
 #[cfg(test)]
 mod tests_ecarts_m15; // vex, shulker, silent mobs, warden, fangs, structure starts on disk

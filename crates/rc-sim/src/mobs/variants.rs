@@ -207,9 +207,7 @@ pub fn load_extra(m: &mut Mob, e: &Nbt) {
     x.absorption = nbtio::float(e, "AbsorptionAmount").unwrap_or(0.0);
     if variant_regs(m.kind).is_some() {
         // Identifier without namespace: `minecraft:` (identifier codec).
-        let id = |k: &str| {
-            e.get(k).and_then(Nbt::as_str).map(|s| if s.contains(':') { s.to_owned() } else { format!("minecraft:{s}") })
-        };
+        let id = |k: &str| e.get(k).and_then(Nbt::as_str).map(|s| crate::resource_id::full_id(s).into_owned());
         x.variant_names = [id("variant"), id("sound_variant")];
     }
 }
@@ -440,6 +438,18 @@ impl Server {
     /// Variant and sound variant re-read, translated into registry indices; an absent or
     /// unknown name keeps the current variant (like the game). Called by `load_mob`.
     fn resolve_variants(&self, m: &mut Mob) {
+        // Two species keep the name itself.
+        let named = match m.kind {
+            Kind::Frog => Some(("minecraft:frog_variant", &mut m.bm.frog_variant)),
+            Kind::ZombieNautilus => Some(("minecraft:zombie_nautilus_variant", &mut m.sea.variant_name)),
+            _ => None,
+        };
+        if let Some((reg, name)) = named {
+            match name.as_deref().and_then(|n| self.variant_index(reg, n)) {
+                Some(i) => m.variant = i,
+                None => *name = self.regs.entries(reg).get(m.variant as usize).cloned(),
+            }
+        }
         let Some((reg, _, sound_reg)) = variant_regs(m.kind) else { return };
         let [v, s] = std::mem::take(&mut m.x.variant_names);
         if let Some(i) = v.and_then(|n| self.variant_index(reg, &n)) {
@@ -1031,7 +1041,7 @@ impl Server {
         let Some(target) = m.target.or(by) else { return };
         if self.level.difficulty_id() != 3
             || f64::from(m.rng.next_float()) >= chance
-            || !(self.rule("minecraft:spawn_mobs", true) && self.rule("minecraft:spawn_monsters", true))
+            || !self.spawning_monsters()
         {
             return;
         }

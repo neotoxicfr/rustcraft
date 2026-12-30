@@ -294,9 +294,10 @@ fn crowd_on_course(n: usize, ticks: i32) -> (String, usize) {
 /// back between -180 and 180, like the game's ("8cbf84f5…50f1", 24,997 before; it comes back with
 /// that yaw brought back again, checked). Then by ECART-CP-02R: the rabbits start towards the origin
 /// of the world, no longer towards their own place; with that place alone put back "b1953672…253c",
-/// 24,863 comes back (checked).
+/// 24,863 comes back (checked). Then by ECART-CP-11: items splash in the course's water; without
+/// their splash "f9a71bcd…69ff", 24,822 comes back (checked).
 const CROWD_ON_COURSE: (&str, usize) =
-    ("f9a71bcd2ac27bc7ccb1c4590afa85e5071470ff2b6f499d659c017ee76569ff", 24_822);
+    ("fc1a90cab3f71808d2c69304c17588b64c5cb54aa33b3e070b94492210c03cde", 24_826);
 
 /// 1,000 mobs, 400 ticks on the course: same bodies and sounds as the stored fingerprint, in a
 /// fresh thread (the per-thread test seed restarts there).

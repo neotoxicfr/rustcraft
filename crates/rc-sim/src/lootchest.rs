@@ -124,65 +124,50 @@ impl Server {
         table: &str,
         seed: i64,
         by_player: bool,
-        items: &mut Vec<Option<Stack>>,
+        items: &mut [Option<Stack>],
         origin: [i32; 3],
     ) {
         let p = origin;
         let luck = if by_player { self.luck() } else { 0.0 };
-        let generated = {
-            let mut items = std::mem::take(items);
-            // Fixed seed, otherwise sequence declared by the table (`random_sequence`), otherwise the level's
-            // random (table without sequence or nonexistent: nothing is created in the sequences). The
-            // world's generator is taken out for the draw, the world being lent to it.
-            let table_value = self.life.pack.get("loot_table", table);
-            let seq = table_value.as_deref().and_then(|t| t["random_sequence"].as_str());
-            let mut world_rng = match seq {
-                _ if seed != 0 => None,
-                Some(q) => Some(*self.life.seqs.get(q)),
-                None => Some(self.life.rng),
-            };
-            {
-                let tag_fn = |tag: &str, name: &str| self.block_name_tagged(tag, name);
-                let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &tag_fn };
-                // Chest context: the opening player is `this`, origin at the centre of the block.
-                let view = self.loot_world_with_entities(crate::progress::pred::Ctx {
-                    this: by_player.then_some(crate::progress::pred::Who::E(crate::commands::ents::E::Player)),
-                    origin: Some(p.map(|c| f64::from(c) + 0.5)),
-                    ..Default::default()
-                });
-                let ctx = crate::loot::Ctx { luck, world: Some(&view), ..Default::default() };
-                // The table read above is drawn as it is (not looked up again by name).
-                let resolved = table_value.as_deref();
-                match &mut world_rng {
-                    None => {
-                        let mut rng = crate::mobs::jrand::JRand::new(seed);
-                        let stacks = loot.drops_of_looked_up_table(table, resolved, &ctx, &mut rng);
-                        fill(&mut items, stacks, &mut rng);
-                    }
-                    Some(rng) => {
-                        let stacks = loot.drops_of_looked_up_table(table, resolved, &ctx, rng);
-                        fill(&mut items, stacks, rng);
-                    }
-                }
-            }
-            match (seq, world_rng) {
-                (Some(q), Some(r)) => *self.life.seqs.get(q) = r,
-                (None, Some(r)) => self.life.rng = r,
-                _ => {}
-            }
-            items
+        // Fixed seed, otherwise sequence declared by the table (`random_sequence`), otherwise the level's
+        // random (table without sequence or nonexistent: nothing is created in the sequences). The
+        // world's generator is taken out for the draw, the world being lent to it.
+        let table_value = self.life.pack.get("loot_table", table);
+        let seq = table_value.as_deref().and_then(|t| t["random_sequence"].as_str());
+        let mut world_rng = match seq {
+            _ if seed != 0 => None,
+            Some(q) => Some(*self.life.seqs.get(q)),
+            None => Some(self.life.rng),
         };
-        // S8: exploration maps in the loot (structure searched from the container).
-        let mut generated = generated;
-        for it in generated.iter_mut() {
-            if let Some(s) = it {
-                self.resolve_exploration(s, p);
-                if s.count <= 0 {
-                    *it = None;
-                }
-            }
+        let mut fixed = crate::mobs::jrand::JRand::new(seed);
+        let rng: &mut dyn Rand = match &mut world_rng {
+            Some(rng) => rng,
+            None => &mut fixed,
+        };
+        let mut stacks = {
+            let tag_fn = |tag: &str, name: &str| self.block_name_tagged(tag, name);
+            let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &tag_fn };
+            // Chest context: the opening player is `this`, origin at the centre of the block.
+            let view = self.loot_world_with_entities(crate::progress::pred::Ctx {
+                this: by_player.then_some(crate::progress::pred::Who::E(crate::commands::ents::E::Player)),
+                origin: Some(p.map(|c| f64::from(c) + 0.5)),
+                ..Default::default()
+            });
+            let ctx = crate::loot::Ctx { luck, world: Some(&view), ..Default::default() };
+            // The table read above is drawn as it is (not looked up again by name).
+            loot.drops_of_looked_up_table(table, table_value.as_deref(), &ctx, rng)
+        };
+        // S8: exploration maps (structure searched from the container), before the slots are drawn:
+        // one which leads nowhere is no longer a stack to place.
+        for s in &mut stacks {
+            self.resolve_exploration(s, p);
         }
-        *items = generated;
+        fill(items, stacks, rng);
+        match (seq, world_rng) {
+            (Some(q), Some(r)) => *self.life.seqs.get(q) = r,
+            (None, Some(r)) => self.life.rng = r,
+            _ => {}
+        }
     }
 
     /// A still sealed container (block or vehicle) refused to a spectator: red message above the

@@ -1313,7 +1313,7 @@ impl Server {
         };
         let to = p.old_pos;
         // The endermite appears in the pearl's dimension, at the player's position.
-        if p.rng.next_float() < 0.05 && self.rule("minecraft:spawn_monsters", true) && self.level.difficulty_id() != 0 {
+        if p.rng.next_float() < 0.05 && self.spawning_monsters() && self.level.difficulty_id() != 0 {
             let mut m = self.new_mob(Kind::Endermite, owner_pos, yaw);
             m.pitch = pitch;
             self.add_mob(m);

@@ -13,10 +13,11 @@ use crate::loot::{Ctx, Loot};
 use crate::player::Stack;
 
 /// Fingerprint of every table of the base pack, recorded on the code before the series
-/// (G6-F17). Changed once since, by one table (chests/shipwreck_supply): the effect of its
-/// suspicious stew is kept in the game's form, a duration of 160 (the default) left out; with the
-/// values kept as drawn the former fingerprint (0xaf88…fb25) comes back.
-const EVERY_TABLE_FINGERPRINT: u64 = 0x81fd_a571_cc37_e37f;
+/// (G6-F17). Changed twice since: by one table (chests/shipwreck_supply), the effect of its
+/// suspicious stew being kept in the game's form, a duration of 160 (the default) left out (with the
+/// values kept as drawn the former fingerprint, 0xaf88…fb25, comes back); then by the counts drawn
+/// below zero, which are nothing before Looting adds to them (left below, 0x81fd…e37f comes back).
+const EVERY_TABLE_FINGERPRINT: u64 = 0x12b8_2965_80b6_08f2;
 
 /// The fingerprint of the bench, checked at every run of the tests (the bench's timing stays
 /// ignored). The frozen value is only checked on Windows, where it was recorded (the maths of

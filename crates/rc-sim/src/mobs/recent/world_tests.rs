@@ -95,6 +95,8 @@ fn creaking_bound_to_heart() {
         "setblock 216 -59 222 minecraft:pale_oak_log[axis=y]\nsetblock 216 -58 222 minecraft:creaking_heart[axis=y,natural=true]\nsetblock 216 -57 222 minecraft:pale_oak_log[axis=y]\n",
     );
     let heart = [216, -58, 222];
+    // The test map has the rule off, and a heart waits for it; off again afterwards, nothing else comes.
+    crate::nbtio::set(&mut p.s.rules, "minecraft:spawn_mobs", rc_proto::nbt::Nbt::Byte(1));
     let mut found = None;
     for _ in 0..200 {
         step(&mut p, 1);
@@ -103,6 +105,7 @@ fn creaking_bound_to_heart() {
             break;
         }
     }
+    crate::nbtio::set(&mut p.s.rules, "minecraft:spawn_mobs", rc_proto::nbt::Nbt::Byte(0));
     eprintln!("heart state {:?}", p.s.heart_state_value(heart));
     let c = found.expect("creaking never appeared");
     assert_eq!(mob(&p, c).unwrap().rec.home, Some(heart), "creaking not linked to the heart");

@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import diff_state  # noqa: E402
 import diff_world  # noqa: E402
+import made  # noqa: E402
 import reference  # noqa: E402
 import report  # noqa: E402
 import run  # noqa: E402
@@ -171,6 +172,64 @@ class Records(unittest.TestCase):
                 diff_state.compare(text(good, bad), text(good, bad))
         with self.assertRaisesRegex(ValueError, "back in time"):
             diff_state.read(text(line(2, "pig", 1), line(1, "pig", 1)))
+
+
+    def test_draws_told_in_words(self):
+        one = text("0 t loot/stone hand 1 5 nothing", "0 t loot/stone hand 6 9 stone*1", "3 t loot/dirt hand 1 9 dirt*1")
+        self.assertEqual(self.differences(one, one), {})
+        # The same draws, in other runs.
+        cut = text("0 t loot/stone hand 1 2 nothing", "0 t loot/stone hand 3 5 nothing", *one.splitlines()[1:])
+        self.assertEqual(self.differences(one, cut), {})
+        other = text("0 t loot/stone hand 1 3 nothing", "0 t loot/stone hand 4 9 stone*1")
+        self.assertEqual(
+            self.differences(one, other),
+            {"loot/stone": (0, "hand 4", "nothing", "stone*1", 2), "loot/dirt": (3, "hand 1", "dirt*1", "not recorded", 9)},
+        )
+        found = diff_state.compare(one, other)
+        self.assertEqual((found.events, found.subjects), (18, 2))
+
+    def test_long_words_are_cut_where_they_part(self):
+        self.assertEqual(diff_state.parted("same", "sane"), ("same", "sane"))
+        one, other = diff_state.parted("a" * 200 + "b" + "c" * 200, "a" * 200 + "d")
+        self.assertEqual((one, other), ("..." + "a" * 60 + "b" + "c" * 99 + "...", "..." + "a" * 60 + "d"))
+
+
+class Made(unittest.TestCase):
+    """The lines written from the data of the game, here from a few files."""
+
+    FILES = {
+        "recipe/slab": {"type": "minecraft:stonecutting", "ingredient": "#minecraft:rocks", "result": {"id": "minecraft:slab", "count": 2}},
+        "recipe/stair": {"type": "minecraft:stonecutting", "ingredient": ["minecraft:stone"], "result": {"id": "minecraft:stair"}},
+        "tags/item/rocks": {"values": ["minecraft:stone", {"id": "#minecraft:hard", "required": False}, "minecraft:stone"]},
+        "tags/item/hard": {"values": ["minecraft:deepslate"]},
+    }
+
+    def setUp(self):
+        self.data = made.Data.__new__(made.Data)
+        self.data.files = {name: json.dumps(value).encode() for name, value in self.FILES.items()}
+        made.expanded.cache_clear()
+        self.addCleanup(made.expanded.cache_clear)
+        patcher = mock.patch.object(made, "data", lambda: self.data)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_items_of_an_ingredient(self):
+        self.assertEqual(self.data.items("#minecraft:rocks"), ["stone", "deepslate"])
+        self.assertEqual(self.data.items(["minecraft:stone", "minecraft:dirt"]), ["stone", "dirt"])
+
+    def test_an_offer_for_each_recipe(self):
+        lines = made.expanded("distance 3\n  every stonecutting\ntick 1\n").splitlines()
+        self.assertEqual((lines[0], lines[-1]), ("distance 3", "tick 1"))
+        shown = [line.removeprefix("show stonecutting/") for line in lines if line.startswith("show ")]
+        # An offer each, and one more which is not there.
+        slate = ["put", "button0", "button1", "taken"]
+        self.assertEqual(shown, [f"deepslate {case}" for case in slate] + [f"stone {case}" for case in [*slate[:3], "button2", "taken"]])
+
+    def test_a_scene_without_such_lines_is_played_as_it_is(self):
+        self.data.files = {}
+        self.assertEqual(made.expanded("setblock 0 0 0 stone\n# every one\ntick 1\n"), "setblock 0 0 0 stone\n# every one\ntick 1\n")
+        with self.assertRaisesRegex(SystemExit, "every thing: expected shaped"):
+            made.expanded("every thing")
 
 
 class Worlds(InFolder):

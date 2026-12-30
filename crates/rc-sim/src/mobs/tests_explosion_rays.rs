@@ -281,10 +281,12 @@ fn run_scenes(tag: &str, before: impl FnOnce() + Send + 'static) -> Option<Vec<(
 /// the primed TNT to 8034538fd1394bb7 for the blocks (measured). A mob summoned to face south
 /// (ECART-M16) still draws the angle it is made with; without that draw all of them change, from
 /// b8fb847f4b10124d for the primed TNT to 65b84ccfacc05286 for the blocks (measured).
+/// ECART-CP-11: the empty slots of a scattered container draw their spot too; without them
+/// b28e68409da75abe comes back for the items (measured).
 const FROZEN: &[(&str, &str)] = &[
     ("primed tnt", "71d0ed00fe626d29"),
     ("cells", "9ff0d4b8d980291b"),
-    ("items", "b28e68409da75abe"),
+    ("items", "92891fd167c0a29f"),
     ("mobs", "97fa0c229fa834fd"),
     ("decorations", "56b1b1d4c660cd67"),
     // Player boxes in single precision; with the former double sizes c57c813a84dd981a again. Then

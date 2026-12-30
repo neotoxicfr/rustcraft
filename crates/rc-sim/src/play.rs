@@ -1111,11 +1111,28 @@ impl Server {
         // Tool as before the wear.
         let tool = self.held_stack().cloned();
         let state = self.player_will_destroy(pos, state, tool.as_ref());
-        // Loot, wear, experience and container contents (block entity still there), then
-        // removal: linked halves, remaining fluid and notifications (`blocks::placement`).
-        self.on_block_broken(pos, state);
+        self.piglin_block_destroyed(pos); // F13: block guarded by the piglins
+        let survival = self.game_mode != 1;
+        let kind = self.view().kind(state);
+        // A double plant gives its loot before it goes.
+        let plant = matches!(kind, crate::blocks::Kind::DoublePlant | crate::blocks::Kind::PitcherCrop);
+        if survival && plant {
+            self.drop_broken_block(pos, state, tool.as_ref());
+        }
+        // A hive lets its bees out of where it still stands: its removal draws nothing.
+        let hive = crate::mobs::wild::hive::is_hive_entity(self, pos);
+        if survival && hive {
+            self.on_block_broken(pos, state, !self.debug_world, true);
+        }
+        // Removal: contents thrown, linked halves, remaining fluid and notifications
+        // (`blocks::placement`); then only wear, loot and experience, the block entity lent to them.
+        self.bs.broken = self.block_entity(pos).cloned().map(|held| (pos, held));
         let removed = self.player_destroy(pos);
-        if removed && self.game_mode != 1 {
+        if survival && !hive {
+            self.on_block_broken(pos, state, removed, !plant);
+        }
+        self.bs.broken = None;
+        if removed && survival {
             self.player_destroyed(pos, state, tool.as_ref());
         }
         true
@@ -1323,8 +1340,9 @@ impl Server {
                 components = prop(PropKey::HoneyLevel).map(|v| block_state("honey_level", v.to_owned()))
             }
             "decorated_pot" => {
-                if let Some(sherds) = be.and_then(|b| b.get("sherds")) {
-                    components = Some(Nbt::Compound(vec![("minecraft:pot_decorations".into(), sherds.clone())]));
+                if let Some(held) = be {
+                    let sherds = held.get("sherds").cloned().unwrap_or(Nbt::Compound(Vec::new()));
+                    components = Some(Nbt::Compound(vec![("minecraft:pot_decorations".into(), sherds)]));
                 }
             }
             s if s.ends_with("banner") || s.contains("copper_golem_statue") => {

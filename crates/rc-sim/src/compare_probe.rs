@@ -39,6 +39,9 @@ use crate::nbtio;
 use crate::server::Server;
 use crate::tickrate::Schedule;
 
+#[path = "compare_data.rs"]
+mod data;
+
 // ---- randomness ----
 
 /// What `random` imposes on the draws of the levels and of the player.
@@ -97,6 +100,15 @@ pub(crate) fn seed_for(salt: i64) -> Option<i64> {
 /// The shared generator of the level `name`, `None` outside a scene.
 pub(crate) fn level_of(name: &str) -> Option<LevelRandom> {
     LEVELS.with_borrow(|l| l.iter().position(|(n, _)| n == name).map(LevelRandom))
+}
+
+/// For a test which checks figures of the game: the current level of `s` draws from a generator of the
+/// game's kind, started from `seed`, and what is created from the seeds which follow, as in a scene.
+pub(crate) fn level_from(s: &mut Server, seed: i64) {
+    SEED.set(Some(seed));
+    LEVELS.set(vec![(s.dim.name.clone(), JRand::new(seed))]);
+    s.life.rng.follow(level_of(&s.dim.name));
+    s.mobs.rng.follow(level_of(&s.dim.name));
 }
 
 /// The next draws are those a new entity makes with its own generator in the game, after `skipped`
@@ -213,6 +225,7 @@ struct Scene {
     /// After `watch player`: the player is recorded, with the texts it was shown during the tick.
     watched: bool,
     said: Vec<String>,
+    kept: data::Kept,
 }
 
 /// Level and box recorded, with the blocks last written.
@@ -276,6 +289,7 @@ impl Scene {
             sequence: 0,
             watched: false,
             said: Vec::new(),
+            kept: Default::default(),
         };
         scene.share_generators();
         scene
@@ -347,6 +361,9 @@ impl Scene {
                 }
             }
             _ => {
+                if self.play_data(line)? {
+                    return Ok(());
+                }
                 // `/tick freeze` is the game's, `tick 5` ours. A command which fails is part of the
                 // scene; one that cannot be read is a mistake.
                 let text = line.strip_prefix('/').unwrap_or(line);

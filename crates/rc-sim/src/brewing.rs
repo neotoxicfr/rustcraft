@@ -229,18 +229,14 @@ impl Server {
         }
     }
 
-    /// Block broken: contents thrown out, and consumed from the block entity as well (the
-    /// player's break comes back here at the removal, and the stored `Items` must not be thrown
-    /// a second time).
+    /// Block broken: contents thrown out, and consumed from the block entity as well.
     pub(crate) fn brewer_broken(&mut self, p: [i32; 3]) -> bool {
         let Some(b) = self.life.brewers.remove(&p) else { return false };
         if let Some(be) = self.be_get_mut(p) {
             crate::nbtio::remove(be, "Items");
         }
         let at = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
-        for s in b.items.into_iter().flatten() {
-            self.drop_contents(at, s);
-        }
+        self.drop_slots(at, b.items.into());
         true
     }
 

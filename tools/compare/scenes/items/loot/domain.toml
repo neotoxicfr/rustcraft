@@ -1,0 +1,8 @@
+# Every loot table, 200 draws, by what a player does whenever something draws it.
+before = "../../before/items.txt"
+
+# Another draw.
+[fault]
+scene = "blocks-hand"
+replace = '2 oak_leaves strict'
+by = '2 birch_leaves strict'

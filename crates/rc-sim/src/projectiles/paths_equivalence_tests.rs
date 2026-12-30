@@ -745,10 +745,12 @@ fn fishing(p: &mut Probe, trace: &mut Vec<String>) {
 /// the light and the blocks of the roof told with it 0x500b_34f8_48a8_c7e5 comes back (measured).
 /// ECART-CP-02R: with nothing around, a movement under 1e-7 is made, like the game's; with it
 /// refused again 0x570a_f290_9895_21d9 comes back (measured).
+/// ECART-CP-11: the bobber splashes and the wear of the rod is drawn before the pitch of its sound; without
+/// either 0x53a4_a6be_3e3d_afce comes back (measured; alone 0x1c85_bc85_83b4_67b9 and 0x9b8a_7975_3d5e_586b).
 #[test]
 fn fishing_is_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x53a4_a6be_3e3d_afce);
+    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x27d9_c6e7_4ab6_46f4);
 }
 
 // ---------- Mace smash of a mob ----------
