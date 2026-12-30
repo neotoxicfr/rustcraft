@@ -534,7 +534,7 @@ fn a_mob_converted_in_its_sleep_keeps_the_bed() {
     assert!(p.s.villager_struck(&mut villager), "struck");
     let i = p.s.mobs.list.iter().position(|o| o.kind == Kind::Witch).expect("witch");
     let mut witch = p.s.mobs.list.take(i).expect("witch");
-    assert!((0.0..std::f32::consts::TAU).contains(&witch.head_yaw), "head at {}", witch.head_yaw);
+    assert!((0.0..360.0).contains(&witch.head_yaw) && witch.head_yaw != 120.0, "head at {}", witch.head_yaw);
     assert_eq!(witch.get(14), Some(&Meta::BlockPos(Some(bed))), "place in the bed");
     assert!(taken(&p), "bed freed by the conversion");
     witch.sync_data();

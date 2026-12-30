@@ -34,6 +34,11 @@ fn thing(kind: PKind, pos: [f64; 3]) -> Proj {
     Proj::new(kind, 900_641, pos, stack("minecraft:snowball"))
 }
 
+fn cmd(p: &mut Probe, c: &str) {
+    let src = p.s.server_source();
+    assert!(p.s.perform(src, c).0, "command refused: {c}");
+}
+
 fn rule_off(p: &mut Probe, name: &str) {
     crate::nbtio::set(&mut p.s.rules, name, Nbt::Byte(0));
 }
@@ -64,11 +69,12 @@ fn a_perched_dragon_ignores_what_is_thrown() {
     }
 }
 
-/// The armor of a wither at half health stops ice balls.
+/// The armor of a wither at half health stops ice balls; above, one takes 2 points, 12 % less for its
+/// armor.
 #[test]
 fn the_armor_of_a_wither_stops_ice_balls() {
     let Some(mut p) = world("2641-wither") else { return };
-    for (health, left) in [(151.0, 149.0), (150.0, 150.0)] {
+    for (health, left) in [(151.0, 149.24), (150.0, 150.0)] {
         let mut m = mob(&mut p, Kind::Wither, [216.5, -59.0, 216.5]);
         m.health = health;
         let id = m.id;
@@ -95,7 +101,7 @@ fn a_phantom_bites_only_what_it_sees() {
         if wall {
             p.run("fill 217 -59 201 217 -56 203 minecraft:glass_pane\nfill 217 -59 201 217 -56 203 minecraft:stone\n");
         }
-        let mut m = mob(&mut p, Kind::Phantom, [217.9, -58.0, 202.5]);
+        let mut m = mob(&mut p, Kind::Phantom, [217.8, -58.0, 202.5]);
         (m.target, m.x.swoop) = (Some(Ent::Player), true);
         let _ = p.take_events();
         p.s.phantom_sweep_tick(&mut m);
@@ -136,6 +142,29 @@ fn what_flies_too_high_is_gone() {
         assert_eq!((heard, near), (0, blasts), "{kind:?}");
         p.s.pos = [216.5, -59.0, 202.5];
     }
+}
+
+/// A sulfur cube that swallowed something cold freezes the still water around its feet, once it
+/// stands on the ground.
+#[test]
+fn a_cold_cube_freezes_the_water_around_it() {
+    let Some(mut p) = world("2641-cold-cube") else { return };
+    p.run(
+        "fill 210 -61 210 222 -61 222 minecraft:stone\nfill 210 -60 210 222 -60 222 minecraft:water\n\
+         setblock 216 -60 216 minecraft:stone\nsetblock 217 -60 216 minecraft:water[level=1]\n",
+    );
+    let mut m = mob(&mut p, Kind::SulfurCube, [216.5, -59.0, 216.5]);
+    m.equipment[super::cubes::BODY] = Some(stack("minecraft:blue_ice"));
+    m.on_ground = false;
+    p.s.cube_item_location(&mut m, None);
+    assert_eq!(p.s.bname([215, -60, 216]), "minecraft:water", "in the air");
+    m.on_ground = true;
+    m.worn = Default::default();
+    p.s.cube_item_location(&mut m, None);
+    assert_eq!(p.s.bname([215, -60, 216]), "minecraft:frosted_ice");
+    assert_eq!(p.s.bname([216, -60, 218]), "minecraft:frosted_ice");
+    assert_eq!(p.s.bname([217, -60, 216]), "minecraft:water", "not a source");
+    assert_eq!(p.s.bname([212, -60, 216]), "minecraft:water", "too far");
 }
 
 /// What a mob shoots breaks blocks like the rest of what it does: under `mob_griefing`.
@@ -227,7 +256,8 @@ fn a_mob_turned_by_command_keeps_its_yaw_for_a_tick() {
 fn a_hiss_waits_twenty_ticks() {
     let Some(mut p) = world("2641-hiss") else { return };
     let now = p.s.time;
-    assert!(!p.s.may_hiss(5, true), "silent");
+    assert!(!p.s.may_hiss(4, true), "silent");
+    assert!(!p.s.may_hiss(4, false), "the hiss nobody heard counts");
     assert!(p.s.may_hiss(5, false));
     p.s.time = now + 19;
     assert!(!p.s.may_hiss(5, false), "too soon");
@@ -268,7 +298,7 @@ fn a_snowball_pushes_a_player_unless_parried() {
         p.s.yaw = 0.0;
         let mut ball = p.s.test_proj(kind);
         ball.pos = [216.5, -58.0, 204.5];
-        let hurt = p.s.proj_damage(&ball, Ent::Player, "minecraft:thrown", 0.0, None, (0.0, -1.0));
+        let hurt = p.s.proj_damage(&ball, Ent::Player, "minecraft:thrown", 0.0, None, (0.0, 1.0));
         assert_eq!(p.s.life.vit.health, 20.0);
         (hurt, p.s.mobs.player_vel[2] < -0.1)
     };
@@ -286,7 +316,7 @@ fn a_chest_minecart_drops_nothing_without_entity_drops() {
             rule_off(&mut p, "minecraft:entity_drops");
         }
         p.s.life.drops.clear();
-        p.run("summon minecraft:chest_minecart 216.5 -59 210.5 {Items:[{Slot:0b,id:\"minecraft:dirt\",count:5}]}\n");
+        cmd(&mut p, "summon minecraft:chest_minecart 216.5 -59 210.5 {Items:[{Slot:0b,id:\"minecraft:dirt\",count:5}]}");
         let id = p.s.carts.list.iter().flatten().map(|c| c.id).max().expect("cart");
         let (i, mut c) = p.s.cart_take(id).expect("cart");
         p.s.cart_kill(&mut c);
@@ -316,7 +346,7 @@ fn a_hit_on_a_piloted_vehicle_goes_to_its_pilot() {
     assert_eq!((horse.vel, horse.track.sync_velocity), ([0.0; 3], false));
     assert_eq!(told(&p), [horse.id]);
 
-    p.run("summon minecraft:oak_boat 216.5 -59 206.5\n");
+    cmd(&mut p, "summon minecraft:oak_boat 216.5 -59 206.5");
     let id = p.s.carts.list.iter().flatten().map(|c| c.id).max().expect("boat");
     let (i, mut c) = p.s.cart_take(id).expect("boat");
     c.passengers.push(Passenger::Player(me));

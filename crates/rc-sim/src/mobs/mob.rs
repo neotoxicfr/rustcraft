@@ -1651,10 +1651,10 @@ impl Mob {
                     if !self.x.vdata_final {
                         self.villager = [super::variants::PLAINS_ID, prof, 1];
                     }
-                    self.define(19, Meta::Bool(false));
+                    self.define(20, Meta::Bool(false));
                     // Initial value = drawn data (the client only receives it if it changes).
-                    self.define(20, Meta::Villager([super::variants::PLAINS_ID, prof, 1]));
-                    self.define(21, Meta::Bool(false));
+                    self.define(21, Meta::Villager([super::variants::PLAINS_ID, prof, 1]));
+                    self.define(22, Meta::Bool(false));
                 }
             }
             Kind::Skeleton | Kind::Bogged => self.define(16, Meta::Bool(false)),

@@ -139,7 +139,8 @@ fn flint_and_steel_is_heard_by_everyone() {
     let (mut t, g) = host_beside_acting_guest("flintsound", &[(tnt, "minecraft:tnt")]);
     t.s.as_guest(0, |sv| {
         let slot = hold_one(sv, "minecraft:flint_and_steel");
-        assert!(sv.use_igniter(slot, "minecraft:flint_and_steel", [0, FLOOR, 5], crate::blocks::Dir::Up));
+        let lit = sv.use_igniter(slot, "minecraft:flint_and_steel", [0, FLOOR, 5], crate::blocks::Dir::Up);
+        assert_eq!(lit, Some(true));
     });
     let flint = sound_id(&t, "minecraft:item.flintandsteel.use");
     assert_eq!((host_sound_ids(&t), guest_sound_ids(&t, &g)), (vec![flint], vec![flint]), "fire");

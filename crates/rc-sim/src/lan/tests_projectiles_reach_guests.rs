@@ -289,7 +289,8 @@ fn a_host_snowball_pushes_the_guest_without_hurting_it() {
     assert_eq!(c.player_hurt_by, None, "the guest still blames the mob");
     assert_eq!(c.vit.health, 20.0, "the snowball hurt");
     assert!(c.vit.cooldown > 10, "no invulnerability window");
-    assert!(c.player_vel[0] > vel[0] + 0.3, "not pushed along the flight: {:?}", c.player_vel);
+    // A push of 0.4, slowed for one tick by the ground (0.6 x 0.91).
+    assert!((c.player_vel[0] - vel[0] - 0.2184).abs() < 1.0e-3, "not pushed along the flight: {:?}", c.player_vel);
 }
 
 /// A pearl in flight of `owner` above the floor.

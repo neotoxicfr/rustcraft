@@ -102,8 +102,8 @@ fn a_boosted_mob_keeps_its_health_across_a_save() {
 /// most), long before its goals choose one on the ground. Before: always to the south.
 #[test]
 fn a_new_cube_turns_to_the_direction_it_was_made_with() {
-    // The angle every creature draws, in radians, then in degrees.
-    let drawn = 180.0 * (JRand::new(42).next_float() * std::f32::consts::TAU) / std::f32::consts::PI;
+    // The angle every creature draws, in degrees, taken for radians: 41 turns and 247 degrees.
+    let drawn = 15_007.077;
     for kind in [Kind::Slime, Kind::MagmaCube, Kind::SulfurCube] {
         let cube = Mob::new(kind, 7, 1, [0.5, 64.0, 0.5], 0.0, JRand::new(42));
         assert_eq!(cube.cube.dir, drawn, "{kind:?}");

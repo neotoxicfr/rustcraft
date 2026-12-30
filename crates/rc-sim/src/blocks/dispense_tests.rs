@@ -363,6 +363,7 @@ fn mob_landing_on_honey_sends_event() {
     m.fall_distance = 3.0;
     let _ = p.take_events();
     p.s.mob_move(&mut m, [0.0, -1.0, 0.0]);
+    p.s.inside_blocks(&mut crate::inside_blocks::Who::Mob(&mut m));
     let id = m.id;
     let hit = p.take_events().iter().any(|e| {
         matches!(e, rc_client::Event::Entity(rc_client::EntityEvent::Event { id: i, event: 54 }) if *i == id)

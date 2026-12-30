@@ -524,7 +524,9 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // the attributes (+8), one more fingerprint in the tracker (+8), the multiplier in force (+8).
         // Both together leave no padding. ECART-CP-06: +16, the boxed bounces still to be told and the bounce
         // of the tick, in the tracker.
-        ("Mob", size_of::<Mob>(), 6704),
+        // 26.4.1: +32, the freezing and the conversion by it in the variants (+16), the water its movements
+        // went through, the yaw held for a tick.
+        ("Mob", size_of::<Mob>(), 6736),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         // +8 each: the boxed equipment modifiers of the attributes kept without being simulated, the
@@ -534,7 +536,7 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         ("Tracker", size_of::<super::track::Tracker>(), 216),
         ("Nav", size_of::<super::nav::Nav>(), 224),
         ("goal Selector", size_of::<super::goals::Selector>(), 96),
-        ("variants::Extra", size_of::<super::variants::Extra>(), 208),
+        ("variants::Extra", size_of::<super::variants::Extra>(), 224),
         ("cubes::CubeState", size_of::<super::cubes::CubeState>(), 248),
         ("surface::Surf", size_of::<super::surface::Surf>(), 176),
         ("mounts::Mount", size_of::<super::mounts::Mount>(), 272),

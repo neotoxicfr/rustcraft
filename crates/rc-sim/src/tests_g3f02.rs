@@ -211,7 +211,7 @@ fn a_block_let_go_too_early_breaks_in_its_time() {
 /// never); and the pieces of a block no longer fly past that time.
 #[test]
 fn a_delayed_destroy_takes_the_time_of_the_block() {
-    let mut t = open("delayed");
+    let mut t = open("delayed-time");
     let p = [1, FLOOR + 1, 0];
     let stone = t.s.default_state("minecraft:stone");
     t.s.tick = 1000;

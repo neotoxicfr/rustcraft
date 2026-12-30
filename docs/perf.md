@@ -7877,8 +7877,8 @@ path for every restart, and called the breeding statistic a second time after bo
   (`mobs/ground_items.rs`); position before tag, only the chosen stack copied, searches stop at their
   first item (`first_of`).
 - `RUSTCRAFT_OPT_NAUTILUSNOCLONE`: partner test on three copied fields (`Suitor`), visible list walked
-  by position with its verdicts filled in place, path moved into the restart (the restart keeps an
-  equal path), the dead second statistic call skipped.
+  by position with its verdicts filled in place, the dead second statistic call skipped (the path was also
+  moved into the restart: since 26.4.1 it goes there straight from its search, switch or not).
 
 Proof: `animal_scan_tests` (fresh flat world, a pool, 104 mobs, 200 items, two thirds placed in a
 picker's reach) compares every new path with the old one in the same process: same item, mob or

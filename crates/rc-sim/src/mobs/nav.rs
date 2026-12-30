@@ -254,7 +254,7 @@ pub struct Nav {
     pub path: Option<Path>,
     pub speed_mod: f64,
     pub tick: i32,
-    last_stuck_check: i32,
+    pub(super) last_stuck_check: i32,
     last_stuck_pos: [f64; 3],
     timeout_node: [i32; 3],
     timeout_timer: i64,

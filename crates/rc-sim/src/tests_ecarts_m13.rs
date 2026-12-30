@@ -93,6 +93,7 @@ fn use_flags(m: &mut Mob) -> i8 {
 
 fn mob(p: &mut Probe, kind: Kind, pos: [f64; 3]) -> Mob {
     let mut m = p.s.new_mob(kind, pos, 0.0);
+    m.head_yaw = 0.0;
     m.tick_count = 1;
     m
 }

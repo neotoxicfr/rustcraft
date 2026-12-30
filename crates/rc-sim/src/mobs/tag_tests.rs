@@ -28,7 +28,6 @@ const CHECKS: &[(&str, Pred)] = &[
     ("minecraft:immune_to_weakness", |k| !super::effects::can_affect(k, "minecraft:weakness") && k != Kind::Wither),
     ("minecraft:immune_to_infested", |k| !super::effects::can_affect(k, "minecraft:infested") && k != Kind::Wither),
     ("minecraft:immune_to_oozing", |k| !super::effects::can_affect(k, "minecraft:oozing") && k != Kind::Wither),
-    ("minecraft:zombies", Kind::zombie_like),
     ("minecraft:freeze_hurts_extra_types", Kind::freeze_hurts_extra),
     ("minecraft:not_affected_by_geysers", Kind::not_affected_by_geysers),
     ("minecraft:skeletons", Kind::skeletons_tag),

@@ -167,13 +167,15 @@ fn a_fall_is_forgotten_by_what_it_crosses() {
 }
 
 /// A falling block never looks at the fluids around it: once through water, it forgets its fall
-/// until it lands, even far below in the air. A primed TNT counts again as soon as it is out.
+/// until it lands, even far below in the air.
 #[test]
 fn a_falling_block_that_went_through_water_never_falls_again() {
     let Some((mut p, dir)) = probe("w4b-reset-block") else { return };
     // One layer of still water held by glass, 40 blocks up.
     p.run(&format!("{BASE}fill 104 -20 104 106 -20 106 minecraft:glass\nsetblock 105 -20 105 minecraft:water\n"));
-    p.run("summon minecraft:falling_block 105.5 -15 105.5 {BlockState:{Name:\"minecraft:sand\"},Time:1}\n");
+    let src = p.s.server_source();
+    let sand = "summon minecraft:falling_block 105.5 -15 105.5 {BlockState:{Name:\"minecraft:sand\"},Time:1}";
+    assert!(p.s.perform(src, sand).0);
     let mut below = 0.0f64;
     for _ in 0..30 {
         p.s.tick_sim_entities();
@@ -188,7 +190,8 @@ fn a_falling_block_that_went_through_water_never_falls_again() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Item, TNT and falling block emit `hit_ground` on landing.
+/// Item, TNT and falling block emit `hit_ground` on landing: an item once more for each tick it rests
+/// before it is moved again, its last movement counting anew.
 #[test]
 fn landing_emits_hit_ground_for_plain_entities() {
     let Some((mut p, dir)) = probe("w4b-hit") else { return };
@@ -205,12 +208,12 @@ fn landing_emits_hit_ground_for_plain_entities() {
         p.s.drops_tick();
     }
     let n = |p: &Probe| p.s.mobs.rec.vib.log.iter().filter(|e| e.0 == "minecraft:hit_ground").count();
-    assert_eq!(n(&p), 1, "item");
+    assert_eq!(n(&p), 2, "item");
     p.s.tnt_prime([110, -50, 110]);
     p.run("tick 30\n");
-    assert_eq!(n(&p), 2, "TNT");
+    assert_eq!(n(&p), 3, "TNT");
     p.run("setblock 115 -50 115 minecraft:sand\ntick 30\n");
-    assert_eq!(n(&p), 3, "falling block");
+    assert_eq!(n(&p), 4, "falling block");
     drop(p);
     let _ = std::fs::remove_dir_all(dir);
 }
