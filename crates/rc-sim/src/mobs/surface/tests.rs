@@ -1,6 +1,6 @@
 //! Unit tests of family F02 (no world): info sheets, data, NBT, variants.
 
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::super::jrand::JRand;
 use super::super::mob::Mob;

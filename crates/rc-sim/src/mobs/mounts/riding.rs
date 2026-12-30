@@ -904,7 +904,7 @@ impl Server {
     /// Sending of the syncable attributes: all (`changed_only` false) or only those whose
     /// fingerprint changed since the last send (end-of-tick tracking, like the game).
     pub(crate) fn send_mob_attributes(&self, m: &mut Mob, changed_only: bool) {
-        use rc_proto_v777::play::{Attribute, Modifier};
+        use rc_packets::play::{Attribute, Modifier};
         let prints = super::super::mob::syncable_fingerprint(&m.attrs);
         let old = std::mem::replace(&mut m.track.attr_hash, prints);
         let keep = |i: usize| !changed_only || old[i] != prints[i];

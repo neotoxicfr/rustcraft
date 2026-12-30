@@ -210,7 +210,7 @@ ALSA and udev development packages). The Linux launch script is in [packaging/li
 | `rc-app` ([`apps/client`](apps/client)) | the client: window, rendering, interface, game loop |
 | `rc-sim`, `rc-light` | the integrated server's simulation, lighting |
 | `rc-worldgen` | world generation |
-| `rc-net`, `rc-proto`, `rc-proto-v777`, `rc-client` | networking, encryption, protocol 777 |
+| `rc-net`, `rc-proto`, `rc-packets`, `rc-client` | networking, encryption, protocol 777 |
 | `rc-world`, `rc-mesh`, `rc-physics`, `rc-env` | world data, meshing, physics, environment |
 | `rc-assets`, `rc-data` | resources and game data read from the player's own installation |
 | `rc-text`, `rc-audio`, `rc-commands` | text and translations, sound, command tree |

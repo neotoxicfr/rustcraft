@@ -58,7 +58,7 @@ fn login_finished_ends_with_the_session_identifier() {
     let profile = super::auth::Profile {
         name: "Guest".into(),
         uuid: 0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10,
-        properties: vec![rc_proto_v777::players::Property {
+        properties: vec![rc_packets::players::Property {
             name: "textures".into(),
             value: "e30=".into(),
             signature: Some("sig".into()),
@@ -113,7 +113,7 @@ fn guest_joins_and_leaves() {
         host: "127.0.0.1".into(),
         port,
         name: "Guest".into(),
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         transfer: false,
         lan: true,
         cookies: Default::default(),
@@ -294,8 +294,8 @@ fn status_like_the_game() {
 /// client's decoder.
 #[test]
 fn maps_and_trading_reread() {
-    use rc_proto_v777::item::ItemStack;
-    use rc_proto_v777::map::{MapDecoration, MapItemData, MapPatch};
+    use rc_packets::item::ItemStack;
+    use rc_packets::map::{MapDecoration, MapItemData, MapPatch};
     let m = MapItemData {
         id: 7,
         scale: 2,
@@ -306,14 +306,14 @@ fn maps_and_trading_reread() {
     let mut w = Vec::new();
     super::encode::map_item_data(&mut w, &m);
     let mut r = rc_proto::Reader::new(&w);
-    assert_eq!(rc_proto_v777::map::read_map_item_data(&mut r).unwrap(), m);
+    assert_eq!(rc_packets::map::read_map_item_data(&mut r).unwrap(), m);
     assert!(r.is_empty());
     let empty = MapItemData { id: 3, scale: 0, locked: true, decorations: None, patch: None };
     let mut w = Vec::new();
     super::encode::map_item_data(&mut w, &empty);
     assert_eq!(w, [3, 0, 1, 0, 0]);
     let st = |item, count| ItemStack { item, count, added: Vec::new(), removed: Vec::new() };
-    let offer = rc_proto_v777::special::Offer {
+    let offer = rc_packets::special::Offer {
         cost_a: st(1, 12),
         result: Some(st(2, 1)),
         cost_b: Some(st(3, 1)),
@@ -325,9 +325,9 @@ fn maps_and_trading_reread() {
         price_multiplier: 0.05,
         demand: 3,
     };
-    let mo = rc_proto_v777::special::MerchantOffers {
+    let mo = rc_packets::special::MerchantOffers {
         window: 4,
-        offers: vec![offer.clone(), rc_proto_v777::special::Offer { cost_b: None, ..offer }],
+        offers: vec![offer.clone(), rc_packets::special::Offer { cost_b: None, ..offer }],
         level: 2,
         xp: 30,
         show_progress: true,
@@ -335,9 +335,9 @@ fn maps_and_trading_reread() {
     };
     let mut w = Vec::new();
     super::encode::merchant_offers(&mut w, &mo);
-    let items = rc_proto_v777::item::ItemCodec::new(&[], &[]);
+    let items = rc_packets::item::ItemCodec::new(&[], &[]);
     let mut r = rc_proto::Reader::new(&w);
-    assert_eq!(rc_proto_v777::special::read_merchant_offers(&items, &mut r).unwrap(), mo);
+    assert_eq!(rc_packets::special::read_merchant_offers(&items, &mut r).unwrap(), mo);
     assert!(r.is_empty());
 }
 
@@ -356,7 +356,7 @@ fn demo_guest() {
         host: "127.0.0.1".into(),
         port,
         name: "Guest".into(),
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         transfer: false,
         lan: true,
         cookies: Default::default(),

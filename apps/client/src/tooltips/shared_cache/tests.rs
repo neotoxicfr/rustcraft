@@ -86,14 +86,14 @@ fn assert_change_is_followed(
     assert_kept_equals_rebuilt(world, stacks, text, what);
 }
 
-fn enchantment_tags(order: &[i32], curses: &[i32]) -> rc_proto_v777::play::Tags {
+fn enchantment_tags(order: &[i32], curses: &[i32]) -> rc_packets::play::Tags {
     let tags =
         vec![("minecraft:tooltip_order".to_owned(), order.to_vec()), ("minecraft:curse".to_owned(), curses.to_vec())];
     vec![("minecraft:enchantment".to_owned(), tags)]
 }
 
-fn map_packet(id: i32) -> rc_proto_v777::map::MapItemData {
-    rc_proto_v777::map::MapItemData { id, scale: 1, locked: false, decorations: None, patch: None }
+fn map_packet(id: i32) -> rc_packets::map::MapItemData {
+    rc_packets::map::MapItemData { id, scale: 1, locked: false, decorations: None, patch: None }
 }
 
 #[test]

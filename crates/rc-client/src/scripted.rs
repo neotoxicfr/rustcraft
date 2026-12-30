@@ -11,7 +11,7 @@ use crossbeam_channel::Receiver;
 use hashbrown::{HashMap, HashSet};
 use rc_data::Bound;
 use rc_net::FrameEncoder;
-use rc_proto_v777::play::relative;
+use rc_packets::play::relative;
 
 use super::*;
 use crate::link::Sink;

@@ -374,7 +374,7 @@ pub(crate) fn item_in_use(e: &Entity) -> Option<(usize, i32)> {
 
 /// Ticks a stack must be held up before it blocks attacks, `None` when it never does. The shield
 /// is the only item of the game that blocks by default, after a quarter of a second.
-pub(crate) fn block_delay(data: &rc_data::VersionData, stack: &rc_proto_v777::item::ItemStack) -> Option<i32> {
+pub(crate) fn block_delay(data: &rc_data::VersionData, stack: &rc_packets::item::ItemStack) -> Option<i32> {
     let component = crate::stack::component_type_id(data, "minecraft:blocks_attacks")?;
     if let Some(bytes) = stack.component(component) {
         // Its first field: the delay in seconds.
@@ -2417,7 +2417,7 @@ fn wings_texture((cape, elytra): (Option<[f32; 4]>, Option<[f32; 4]>), cape_show
 /// Network profile of a mannequin (profile metadata), read.
 fn mannequin_profile(e: &Entity) -> Option<AvatarProfile> {
     e.meta.values().find_map(|m| match m {
-        rc_proto_v777::entity::Meta::Profile(b) => parse_profile(b),
+        rc_packets::entity::Meta::Profile(b) => parse_profile(b),
         _ => None,
     })
 }
@@ -3126,7 +3126,7 @@ fn within_render_distance_by_rules(e: &Entity, d2: f64, view_scale: f64, full: i
         DistanceRule::WithinBlocks(blocks) => d2 < f64::from(blocks) * f64::from(blocks),
         DistanceRule::Display => {
             let range = match e.meta.get(&17) {
-                Some(rc_proto_v777::entity::Meta::Float(v)) => f64::from(*v),
+                Some(rc_packets::entity::Meta::Float(v)) => f64::from(*v),
                 _ => 1.0,
             };
             within(range * 64.0 * view_scale)
@@ -4845,7 +4845,7 @@ impl EntityRenderer {
             "creeper" => u32::from(e.meta_bool(17)),
             "iron_golem" => {
                 let health = match e.meta.get(&9) {
-                    Some(rc_proto_v777::entity::Meta::Float(h)) => *h / 100.0,
+                    Some(rc_packets::entity::Meta::Float(h)) => *h / 100.0,
                     _ => 1.0,
                 };
                 // Cracks: below 3/4, 1/2, 1/4 of the maximum health (100).
@@ -4862,7 +4862,7 @@ impl EntityRenderer {
             "bee" | "fox" | "panda" => animals::texture_state(e),
             // Copper golem oxidation (0 to 3).
             "copper_golem" => match e.meta.get(&16) {
-                Some(rc_proto_v777::entity::Meta::Variant(v, _) | rc_proto_v777::entity::Meta::Int(v)) => {
+                Some(rc_packets::entity::Meta::Variant(v, _) | rc_packets::entity::Meta::Int(v)) => {
                     (*v).clamp(0, 3) as u32
                 }
                 _ => 0,
@@ -4870,7 +4870,7 @@ impl EntityRenderer {
             "villager" | "zombie_villager" => {
                 let i = if e.kind == "villager" { 19 } else { 20 };
                 match e.meta.get(&i) {
-                    Some(rc_proto_v777::entity::Meta::Villager([t, p, l])) => {
+                    Some(rc_packets::entity::Meta::Villager([t, p, l])) => {
                         (*t.clamp(&0, &63) as u32) | (*p.clamp(&0, &63) as u32) << 6 | (*l.clamp(&1, &5) as u32) << 12
                     }
                     // Data left at their starting value (not sent): plains, no
@@ -4940,7 +4940,7 @@ impl EntityRenderer {
             return env;
         }
         if e.pose() == 2
-            && let Some(rc_proto_v777::entity::Meta::BlockPos(Some(b))) = e.meta.get(&14)
+            && let Some(rc_packets::entity::Meta::BlockPos(Some(b))) = e.meta.get(&14)
         {
             let s = (w.state)(b[0], b[1], b[2]);
             let is_bed = self.source.block_of(s).is_some_and(|i| i.name.ends_with("_bed"));
@@ -5560,7 +5560,7 @@ impl EntityRenderer {
 
     /// Worn texture of an armor piece's trim (network slot), recoloured and
     /// placed in the atlas on first use.
-    fn trim_rect(&mut self, stack: &rc_proto_v777::item::ItemStack, slot: usize) -> Option<[f32; 4]> {
+    fn trim_rect(&mut self, stack: &rc_packets::item::ItemStack, slot: usize) -> Option<[f32; 4]> {
         let b = stack.component(self.ids.id(crate::stack::DataComponent::Trim)?)?;
         let look = self.looks.name(self.worn(stack)?.1)?;
         let ty = if slot == 3 { "humanoid_leggings" } else { "humanoid" };
@@ -5583,7 +5583,7 @@ impl EntityRenderer {
     }
 
     /// Charge duration of a crossbow (ticks), Quick Charge included.
-    fn crossbow_charge(&self, stack: &rc_proto_v777::item::ItemStack) -> i32 {
+    fn crossbow_charge(&self, stack: &rc_packets::item::ItemStack) -> i32 {
         let info = usize::try_from(stack.item).ok().and_then(|i| self.source.items.get(i));
         let view =
             crate::stack::StackRef { stack, info, ids: &self.ids, data: &self.source, hold: crate::stack::Hold::NONE };
@@ -5705,7 +5705,7 @@ impl EntityRenderer {
 
     /// Slot (code of `ItemInfo::equip_slot`) and look ([`looks::Looks`]) of a worn stack; `None` if it
     /// has no look. The component of the stack itself decides, then the one of its item.
-    fn worn(&self, stack: &rc_proto_v777::item::ItemStack) -> Option<(u8, u32)> {
+    fn worn(&self, stack: &rc_packets::item::ItemStack) -> Option<(u8, u32)> {
         self.looks.of(stack, self.ids.equippable)
     }
 
@@ -5757,7 +5757,7 @@ impl EntityRenderer {
     }
 
     /// Tint (colour component) of a stack, if there is one; opaque, so that black is not 0.
-    fn dyed(&self, stack: &rc_proto_v777::item::ItemStack) -> Option<u32> {
+    fn dyed(&self, stack: &rc_packets::item::ItemStack) -> Option<u32> {
         let info = usize::try_from(stack.item).ok().and_then(|i| self.source.items.get(i));
         let view =
             crate::stack::StackRef { stack, info, ids: &self.ids, data: &self.source, hold: crate::stack::Hold::NONE };
@@ -5907,7 +5907,7 @@ impl EntityRenderer {
         const PARROTS: [&str; 5] = ["red_blue", "blue", "green", "yellow_blue", "grey"];
         let Some(&layer) = self.layer_index.get("minecraft:parrot#main") else { return };
         for (index, left) in [(19u8, true), (20, false)] {
-            let Some(rc_proto_v777::entity::Meta::OptionalInt(Some(v))) = e.meta.get(&index) else { continue };
+            let Some(rc_packets::entity::Meta::OptionalInt(Some(v))) = e.meta.get(&index) else { continue };
             let Some(rect) = self.atlas.rect(&format!("entity/parrot/parrot_{}", PARROTS[(*v).clamp(0, 4) as usize]))
             else {
                 continue;
@@ -5990,7 +5990,7 @@ impl EntityRenderer {
         &mut self,
         e: &Entity,
         models: &rc_assets::item::ItemModels,
-        stack: &rc_proto_v777::item::ItemStack,
+        stack: &rc_packets::item::ItemStack,
         m: Mat4,
         light: u32,
     ) {
@@ -6293,7 +6293,7 @@ impl EntityRenderer {
     ) {
         match e.kind.as_str() {
             "enderman" => {
-                let Some(rc_proto_v777::entity::Meta::BlockState(Some(s))) = e.meta.get(&16) else { return };
+                let Some(rc_packets::entity::Meta::BlockState(Some(s))) = e.meta.get(&16) else { return };
                 let b = m
                     * Mat4::from_translation(Vec3::new(0.0, 0.6875, -0.75))
                     * Mat4::from_rotation_x(deg(20.0))
@@ -6440,7 +6440,7 @@ impl EntityRenderer {
     }
 
     /// The stack glows (enchantment glint: forced component, enchantments, linked compass…).
-    fn foil(&self, stack: &rc_proto_v777::item::ItemStack) -> bool {
+    fn foil(&self, stack: &rc_packets::item::ItemStack) -> bool {
         let info = usize::try_from(stack.item).ok().and_then(|i| self.source.items.get(i));
         let view =
             crate::stack::StackRef { stack, info, ids: &self.ids, data: &self.source, hold: crate::stack::Hold::NONE };
@@ -6631,7 +6631,7 @@ impl EntityRenderer {
     pub fn push_hand_item(
         &mut self,
         models: &rc_assets::item::ItemModels,
-        stack: &rc_proto_v777::item::ItemStack,
+        stack: &rc_packets::item::ItemStack,
         right: bool,
         hold: crate::stack::Hold,
         hud: &crate::stack::HudEnv,
@@ -6893,7 +6893,7 @@ impl EntityRenderer {
         world: [f64; 3],
         light: &dyn Fn(i32, i32, i32) -> (u8, u8),
     ) -> bool {
-        let Some(rc_proto_v777::entity::Meta::Item(Some(stack))) = e.meta.get(&8) else { return false };
+        let Some(rc_packets::entity::Meta::Item(Some(stack))) = e.meta.get(&8) else { return false };
         let bob_offs = (e.uuid as u32 >> 8) as f32 / (1u32 << 24) as f32 * 2.0 * PI;
         let age = e.age as f32 + pt;
         let bob = table_sin(age / 10.0 + bob_offs) * 0.1 + 0.1;
@@ -8445,7 +8445,7 @@ fn hoglin(p: &mut Pose<'_>, e: &Entity, s: &AnimState) {
 /// Armor stand (§ 6): received poses, rods, base, flags.
 fn armor_stand(p: &mut Pose<'_>, e: &Entity) {
     let rot = |i: u8, d: [f32; 3]| match e.meta.get(&i) {
-        Some(rc_proto_v777::entity::Meta::Rotations(r)) => {
+        Some(rc_packets::entity::Meta::Rotations(r)) => {
             // The game keeps the truncated remainder (a negative angle stays negative).
             r.map(|v| if v.is_finite() { deg(rc_data::java_math::degrees_remainder(v)) } else { 0.0 })
         }
@@ -8582,7 +8582,7 @@ mod tests {
     }
 
     use super::keyframes::testkit;
-    use rc_proto_v777::entity::Meta;
+    use rc_packets::entity::Meta;
 
     /// Full top face (solid ground for the guardian's flop): full block, union of two
     /// halves, high slab; not a low slab, a hole in the middle or a single half.
@@ -8928,7 +8928,7 @@ mod tests {
             let e = all.map.get_mut(&7).unwrap();
             e.meta.insert(16, Meta::Byte(1));
             e.meta.insert(15, Meta::Byte(flags));
-            let sword = rc_proto_v777::item::ItemStack { item: 1, count: 1, added: vec![], removed: vec![] };
+            let sword = rc_packets::item::ItemStack { item: 1, count: 1, added: vec![], removed: vec![] };
             e.equipment[slot] = Some(sword);
             let p = testkit::posed(&l, e, 0.0);
             ["right_arm", "left_arm"].map(|arm| testkit::part(&p, arm)[3] == 7.0 * PI / 6.0)

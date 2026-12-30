@@ -34,7 +34,7 @@ fn string(s: &str) -> Vec<u8> {
 /// The stack as the network writes it, read back by the decoder of the received stacks.
 fn decoded(world: &TooltipWorld, s: &ItemStack) -> Option<ItemStack> {
     let names = |r: &str| world.data.registry(r).expect("registry").entries.clone();
-    let codec = rc_proto_v777::item::ItemCodec::new(
+    let codec = rc_packets::item::ItemCodec::new(
         &names("minecraft:data_component_type"),
         &names("minecraft:consume_effect_type"),
     );

@@ -753,8 +753,8 @@ impl Server {
     /// the game holds an instance (a saved entry, or a modifier of its equipment): base and every
     /// modifier, as the spawn of the entity or a change sends them (`only`: that attribute alone,
     /// whatever it holds).
-    pub(crate) fn nbt_synced_attributes(&self, e: &Nbt, ty: &str, only: Option<&str>) -> Vec<rc_proto_v777::play::Attribute> {
-        use rc_proto_v777::play::{Attribute, Modifier};
+    pub(crate) fn nbt_synced_attributes(&self, e: &Nbt, ty: &str, only: Option<&str>) -> Vec<rc_packets::play::Attribute> {
+        use rc_packets::play::{Attribute, Modifier};
         let Some(reg) = self.data.registry("minecraft:attribute") else { return Vec::new() };
         let eq = self.nbt_equipment_mods(e);
         let saved = crate::nbtio::list(e.get("attributes"));
@@ -799,7 +799,7 @@ impl Server {
     /// modifiers); an attribute that went back to its default state is sent without modifiers.
     /// Compared in place: a tick without a change allocates nothing.
     fn tell_changed_attributes(&mut self, own_tick: bool) {
-        use rc_proto_v777::play::{Attribute, Modifier};
+        use rc_packets::play::{Attribute, Modifier};
         let Some(reg) = self.data.registry("minecraft:attribute") else { return };
         let mut out: Vec<Attribute> = Vec::new();
         for d in ATTRS.iter().filter(|d| d.synced) {
@@ -846,8 +846,8 @@ impl Server {
 impl EquipAttrs {
     /// Every synced attribute the player's own client holds (base and modifiers), in id order:
     /// what another player is told when it starts tracking this player.
-    pub(crate) fn synced_attributes(&self) -> Vec<rc_proto_v777::play::Attribute> {
-        use rc_proto_v777::play::{Attribute, Modifier};
+    pub(crate) fn synced_attributes(&self) -> Vec<rc_packets::play::Attribute> {
+        use rc_packets::play::{Attribute, Modifier};
         let mut out: Vec<Attribute> = self
             .sent
             .iter()

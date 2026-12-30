@@ -98,10 +98,10 @@ pub struct LocateIn<'a> {
 
 /// Tracked waypoint (`waypoint` packet).
 struct Tracked {
-    id: rc_proto_v777::waypoint::WaypointId,
+    id: rc_packets::waypoint::WaypointId,
     style: String,
     color: Option<u32>,
-    pos: rc_proto_v777::waypoint::WaypointPos,
+    pos: rc_packets::waypoint::WaypointPos,
 }
 
 /// Point to draw on the bar: sprite, horizontal offset, colour, arrow (−1 down, 1 up).
@@ -113,8 +113,8 @@ struct Dot {
 }
 
 /// Colour of a waypoint without colour: tint drawn from the hash (UUID or name), brightness 0.9.
-fn hash_color(id: &rc_proto_v777::waypoint::WaypointId) -> u32 {
-    use rc_proto_v777::waypoint::WaypointId;
+fn hash_color(id: &rc_packets::waypoint::WaypointId) -> u32 {
+    use rc_packets::waypoint::WaypointId;
     let h = match id {
         WaypointId::Uuid(u) => {
             let (msb, lsb) = ((u >> 64) as u64, *u as u64);
@@ -631,8 +631,8 @@ impl HudMore {
     }
 
     /// `waypoint` packet: track (replaces), untrack, update (same kind of position).
-    pub fn waypoint(&mut self, w: rc_proto_v777::waypoint::Waypoint) {
-        use rc_proto_v777::waypoint::WaypointOp;
+    pub fn waypoint(&mut self, w: rc_packets::waypoint::Waypoint) {
+        use rc_packets::waypoint::WaypointOp;
         let i = self.waypoints.iter().position(|t| t.id == w.id);
         match (w.op, i) {
             (WaypointOp::Track, Some(i)) => {
@@ -663,7 +663,7 @@ impl HudMore {
     /// Bar points for the frame: yaw angle at the camera in ]−60°, 60°], sprite
     /// according to the distance to the player, arrow if the waypoint leaves the screen in height.
     pub fn locate(&mut self, l: &LocateIn<'_>) {
-        use rc_proto_v777::waypoint::{WaypointId, WaypointPos};
+        use rc_packets::waypoint::{WaypointId, WaypointPos};
         self.dots.clear();
         if self.waypoints.is_empty() {
             return;
@@ -857,7 +857,7 @@ pub fn vehicle_of(
     let id = vehicle?;
     let e = entities.map.get(&id)?;
     let health = match e.meta.get(&9) {
-        Some(rc_proto_v777::entity::Meta::Float(h)) => *h,
+        Some(rc_packets::entity::Meta::Float(h)) => *h,
         _ => 0.0,
     };
     let controls = e.passengers.first() == Some(&local) && e.equipment[7].is_some();
@@ -877,7 +877,7 @@ pub fn vehicle_of(
 /// patch, removed by `!equippable`), otherwise the item's; `equippable`: its id. One place per
 /// equipment slot, in their order (no allocation on any frame).
 pub fn equipped_overlays<'a>(
-    equipment: &'a [Option<rc_proto_v777::item::ItemStack>; 8],
+    equipment: &'a [Option<rc_packets::item::ItemStack>; 8],
     data: &'a rc_data::VersionData,
     equippable: Option<u16>,
 ) -> [Option<&'a str>; 8] {
@@ -929,7 +929,7 @@ pub fn in_portal(
 
 /// Value of an attribute: base + additions, × (1 + Σ base multipliers), × Π (1 + totals).
 /// The result is brought into the attribute's range (`name`), a NaN giving the minimum.
-pub(crate) fn attribute_value(name: &str, a: &rc_proto_v777::play::Attribute) -> f64 {
+pub(crate) fn attribute_value(name: &str, a: &rc_packets::play::Attribute) -> f64 {
     let ops = |op: i32| a.modifiers.iter().filter(move |m| m.operation == op).map(|m| m.amount);
     let base = a.base + ops(0).sum::<f64>();
     let mut v = base * (1.0 + ops(1).sum::<f64>());
@@ -954,7 +954,7 @@ mod tests {
     /// ignored outside the designated slot; item default without patch.
     #[test]
     fn camera_overlay_follows_stack_components() {
-        use rc_proto_v777::item::ItemStack;
+        use rc_packets::item::ItemStack;
         const EQ: u16 = 9;
         let data = rc_data::VersionData {
             items: vec![
@@ -1048,7 +1048,7 @@ mod tests {
     /// the XP bar for 100 ticks; the anvil / enchanting screen keeps it in front while open.
     #[test]
     fn xp_bar_priority_over_the_locator() {
-        use rc_proto_v777::waypoint::{Waypoint, WaypointId, WaypointOp, WaypointPos};
+        use rc_packets::waypoint::{Waypoint, WaypointId, WaypointOp, WaypointPos};
         let plain = |h: &mut HudMore| {
             h.tick(&TickIn { air: None, eyes_in_water: false, vehicle: None, jump: false, frozen: None, in_portal: false })
         };
@@ -1097,10 +1097,10 @@ mod tests {
     /// The scale received is brought into [0.0625, 16], a NaN giving the minimum.
     #[test]
     fn scale_attribute_is_clamped() {
-        let mk = |base: f64, amount: f64| rc_proto_v777::play::Attribute {
+        let mk = |base: f64, amount: f64| rc_packets::play::Attribute {
             id: 0,
             base,
-            modifiers: vec![rc_proto_v777::play::Modifier { id: "m".into(), amount, operation: 0 }],
+            modifiers: vec![rc_packets::play::Modifier { id: "m".into(), amount, operation: 0 }],
         };
         let n = "minecraft:scale";
         assert_eq!(attribute_value(n, &mk(100.0, 0.0)), 16.0);

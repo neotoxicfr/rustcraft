@@ -414,7 +414,7 @@ fn tag_source<'a>(
     match e.meta.get(&2) {
         _ if let Some(n) = frame_name => NameRef::Nbt(n),
         _ if e.kind == "player" => NameRef::Text(profile.unwrap_or_default()),
-        Some(rc_proto_v777::entity::Meta::Text(Some(n))) => NameRef::Nbt(n),
+        Some(rc_packets::entity::Meta::Text(Some(n))) => NameRef::Nbt(n),
         _ => NameRef::Type(&e.kind),
     }
 }
@@ -554,8 +554,8 @@ impl BelowLineKeys {
 /// as long as the server has not sent one, nothing if hidden.
 fn mannequin_description(e: &entities::Entity) -> Option<rc_text::Component> {
     match e.meta.get(&19) {
-        Some(rc_proto_v777::entity::Meta::Text(Some(n))) => rc_text::from_nbt(n),
-        Some(rc_proto_v777::entity::Meta::Text(None)) => None,
+        Some(rc_packets::entity::Meta::Text(Some(n))) => rc_text::from_nbt(n),
+        Some(rc_packets::entity::Meta::Text(None)) => None,
         _ => Some(rc_text::Component::translate("entity.minecraft.mannequin.label", vec![])),
     }
 }
@@ -588,7 +588,7 @@ fn tag_shown(
     frame_named: impl FnOnce() -> bool,
     team: impl FnOnce(bool) -> Option<bool>,
 ) -> bool {
-    let named = matches!(e.meta.get(&2), Some(rc_proto_v777::entity::Meta::Text(Some(_))));
+    let named = matches!(e.meta.get(&2), Some(rc_packets::entity::Meta::Text(Some(_))));
     let by_name = e.meta_bool(3) || (named && c.picked);
     match e.kind.as_str() {
         "armor_stand" => d2 < e.tag_dist * e.tag_dist && e.meta_bool(3),
@@ -617,7 +617,7 @@ fn frame_item_name(e: &entities::Entity, ids: &stack::ComponentIds) -> Option<rc
         return None;
     }
     match e.meta.get(&9) {
-        Some(rc_proto_v777::entity::Meta::Item(Some(s))) if s.count > 0 => ids.custom_name_nbt(s),
+        Some(rc_packets::entity::Meta::Item(Some(s))) if s.count > 0 => ids.custom_name_nbt(s),
         _ => None,
     }
 }
@@ -805,7 +805,7 @@ fn can_have_unseen_owner(kind: &str) -> bool {
 
 /// Owner of a pet (data 19), when it is in the world.
 fn pet_owner<'a>(e: &entities::Entity, ents: &'a entities::Entities) -> Option<&'a entities::Entity> {
-    let Some(&rc_proto_v777::entity::Meta::Entity(Some(owner))) = e.meta.get(&19).filter(|_| is_pet(&e.kind)) else {
+    let Some(&rc_packets::entity::Meta::Entity(Some(owner))) = e.meta.get(&19).filter(|_| is_pet(&e.kind)) else {
         return None;
     };
     ents.me.iter().chain(ents.map.values()).find(|o| o.uuid == owner)

@@ -9,7 +9,7 @@ use hashbrown::HashMap;
 use rc_data::PropKey;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::{AddEntity, Meta};
+use rc_packets::entity::{AddEntity, Meta};
 
 use super::mob::{Ent, f64_of};
 use super::recent::vibration::Src;

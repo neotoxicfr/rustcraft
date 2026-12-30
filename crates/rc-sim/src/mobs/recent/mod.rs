@@ -23,7 +23,7 @@ mod tests;
 mod world_tests;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::mob::{Ent, Mob};
 use super::nav::PathType;
@@ -717,8 +717,8 @@ impl Server {
         else {
             return;
         };
-        let p = rc_proto_v777::entity::LevelParticles {
-            particle: rc_proto_v777::entity::Particle {
+        let p = rc_packets::entity::LevelParticles {
+            particle: rc_packets::entity::Particle {
                 kind: kind as i32,
                 color: 0,
                 state: state as i32,

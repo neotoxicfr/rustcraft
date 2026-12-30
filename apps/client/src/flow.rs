@@ -510,7 +510,7 @@ impl App {
 pub(crate) struct Pending {
     rx: crossbeam_channel::Receiver<Result<Session, String>>,
     name: String,
-    info: rc_proto_v777::play::ClientInformation,
+    info: rc_packets::play::ClientInformation,
 }
 
 /// Channel of a connection result, without capacity: a result is handed over only to a

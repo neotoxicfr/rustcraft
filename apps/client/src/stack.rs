@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rc_data::{ItemInfo, VersionData};
 use rc_proto::Reader;
 use rc_proto::varint::read_varint;
-use rc_proto_v777::item::{ItemCodec, ItemStack};
+use rc_packets::item::{ItemCodec, ItemStack};
 
 #[cfg(test)]
 mod component_id_tests;
@@ -1412,14 +1412,14 @@ mod tests {
         let items = &data.registry("minecraft:item").expect("item registry").entries;
         let item = |name: &str| items.iter().position(|n| n == name).unwrap_or_else(|| panic!("{name}"));
         let id = |name: &str| ids.of(name).unwrap_or_else(|| panic!("{name}"));
-        let stack = |item: usize, added: &[&str], removed: &[&str]| rc_proto_v777::item::ItemStack {
+        let stack = |item: usize, added: &[&str], removed: &[&str]| rc_packets::item::ItemStack {
             item: item as i32,
             count: 1,
             added: added.iter().map(|name| (id(name), Box::default())).collect(),
             removed: removed.iter().map(|name| id(name)).collect(),
         };
         // (present, not the default) of `component`, named with and without its namespace.
-        let read = |stack: &rc_proto_v777::item::ItemStack, component: &str| {
+        let read = |stack: &rc_packets::item::ItemStack, component: &str| {
             let info = data.items.get(stack.item as usize);
             let view = super::StackRef { stack, info, ids: &ids, data: &data, hold: super::Hold::NONE };
             let full = (view.has(component), view.patched(component));
@@ -1475,7 +1475,7 @@ mod tests {
     #[test]
     fn worn_by_others_ignores_local_use() {
         use rc_assets::item::StackView;
-        let stack = rc_proto_v777::item::ItemStack { item: 7, count: 1, added: vec![], removed: vec![] };
+        let stack = rc_packets::item::ItemStack { item: 7, count: 1, added: vec![], removed: vec![] };
         let ids = super::ComponentIds::default();
         let data = rc_data::VersionData::default();
         let view = |hold| super::StackRef { stack: &stack, info: None, ids: &ids, data: &data, hold };
@@ -1587,7 +1587,7 @@ mod tests {
         let mut cmd = vec![1];
         cmd.extend(1.5f32.to_be_bytes());
         cmd.extend([2, 1, 0, 2, 1, b'a', 2, b'b', b'c', 2, 0, 0xff, 0, 0, 0, 0, 0xff, 0]);
-        let stack = |cmd: &[u8], fw: &[u8]| rc_proto_v777::item::ItemStack {
+        let stack = |cmd: &[u8], fw: &[u8]| rc_packets::item::ItemStack {
             item: 0,
             count: 1,
             added: vec![(1, cmd.into()), (2, fw.into())],

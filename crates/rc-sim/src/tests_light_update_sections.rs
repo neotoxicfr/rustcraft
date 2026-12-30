@@ -67,7 +67,7 @@ fn layers_hash(s: &Server) -> String {
 }
 
 /// Light received: layers present or declared empty; check of the empty mask.
-fn check_light(l: &rc_proto_v777::chunk::LightData, rule_empty: bool, fault: &mut Option<String>, what: &str) {
+fn check_light(l: &rc_packets::chunk::LightData, rule_empty: bool, fault: &mut Option<String>, what: &str) {
     for (layers, mask, empty, kind) in [(&l.sky, &l.sky_mask, &l.sky_empty, "sky"), (&l.block, &l.block_mask, &l.block_empty, "block")] {
         for (i, x) in layers.iter().enumerate() {
             let Some(x) = x else {

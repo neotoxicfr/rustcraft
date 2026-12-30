@@ -39,7 +39,7 @@ pub(crate) mod brain_cost {
 
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::jrand::JRand;
 use super::mob::{Ent, Mob};
@@ -462,7 +462,7 @@ impl Server {
     pub(crate) fn send_main_hand(&self, m: &Mob) {
         if m.track.paired() {
             let net = self.net(m.equipment[0].as_ref());
-            let slots: rc_proto_v777::entity::Equipment = vec![(0, net)];
+            let slots: rc_packets::entity::Equipment = vec![(0, net)];
             let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Equipment { id: m.id, slots }));
         }
     }
@@ -634,12 +634,12 @@ impl Server {
             t.offers.clone_from(offers);
         }
         let items = &self.life.items;
-        let net_offers: Vec<rc_proto_v777::special::Offer> = offers
+        let net_offers: Vec<rc_packets::special::Offer> = offers
             .iter()
             .map(|o| {
                 let cost = |c: &super::trades::Cost| {
                     let s = c.stack(c.count);
-                    let mut i = self.net(Some(&s)).unwrap_or_else(|| rc_proto_v777::item::ItemStack {
+                    let mut i = self.net(Some(&s)).unwrap_or_else(|| rc_packets::item::ItemStack {
                         item: items.id(&c.id).unwrap_or(0),
                         count: c.count,
                         added: Vec::new(),
@@ -649,7 +649,7 @@ impl Server {
                     i.removed.clear();
                     i
                 };
-                rc_proto_v777::special::Offer {
+                rc_packets::special::Offer {
                     cost_a: cost(&o.cost_a),
                     result: self.net(Some(&o.result)),
                     cost_b: o.cost_b.as_ref().map(cost),
@@ -664,7 +664,7 @@ impl Server {
             })
             .collect();
         let villager = m.kind == Kind::Villager;
-        let mo = rc_proto_v777::special::MerchantOffers {
+        let mo = rc_packets::special::MerchantOffers {
             window,
             offers: net_offers,
             level: if villager { m.villager[2] } else { 1 },

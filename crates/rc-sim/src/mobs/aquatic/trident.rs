@@ -4,7 +4,7 @@
 //! common projectile engine (`projectiles/`, S8), pickup forbidden (mob thrower).
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::super::mob::Mob;
 use crate::items::Items;

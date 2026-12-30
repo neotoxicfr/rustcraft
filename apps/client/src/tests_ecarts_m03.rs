@@ -2,7 +2,7 @@
 //! once. What a block answers and what an item does to it are tested with the server's rules
 //! (`rc_sim`, same mission).
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use crate::entities::{Entities, Entity};
 use crate::interact::click_blocks::{HeldStack, dragon_part_in, frame_signal, lodestone_bytes, transformers};
@@ -203,7 +203,7 @@ fn the_release_of_a_riptide_trident_carries_the_player() {
 /// with two, 0 for an empty one, 1 to 8 by the rotation of its item.
 #[test]
 fn a_frame_gives_its_rotation_to_a_comparator() {
-    use rc_proto_v777::entity::Meta;
+    use rc_packets::entity::Meta;
     const AT: [i32; 3] = [4, 70, -3];
     let frame = |at: [i32; 3], face: i32, item: Option<ItemStack>, rotation: i32| {
         let mut e = crate::debug_render::tests::test_entity("item_frame");

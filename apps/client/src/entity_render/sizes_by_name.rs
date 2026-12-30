@@ -25,7 +25,7 @@ pub(super) fn within_render_distance_of(e: &Entity, d2: f64, view_scale: f64, fu
         "leash_knot" => d2 < 1024.0,
         "block_display" | "item_display" | "text_display" => {
             let range = match e.meta.get(&17) {
-                Some(rc_proto_v777::entity::Meta::Float(v)) => f64::from(*v),
+                Some(rc_packets::entity::Meta::Float(v)) => f64::from(*v),
                 _ => 1.0,
             };
             within(range * 64.0 * view_scale)

@@ -3,7 +3,7 @@
 
 use super::tests::{assets, engine};
 use super::*;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 struct Game {
     data: rc_data::VersionData,
@@ -86,6 +86,6 @@ fn falling_dust_first_sweeps_from_zero() {
 fn vibration_is_forced() {
     let mut p = engine(&rc_data::VersionData::default());
     p.level = 2;
-    let vib = Some((rc_proto_v777::entity::VibDest::Block([100, 0, 0]), 20));
+    let vib = Some((rc_packets::entity::VibDest::Block([100, 0, 0]), 20));
     assert!(p.spawn(K::Vibration, &Options { vib, ..Default::default() }, [100.0, 0.0, 0.0], [0.0; 3]));
 }

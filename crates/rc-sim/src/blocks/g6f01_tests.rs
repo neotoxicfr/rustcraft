@@ -100,7 +100,7 @@ impl W {
         let id = self.p.s.sound_id(name).expect("known sound");
         evs.iter()
             .filter(
-                |e| matches!(e, Event::Sound(s) if matches!(s.sound, rc_proto_v777::play::SoundRef::Id(i) if i == id)),
+                |e| matches!(e, Event::Sound(s) if matches!(s.sound, rc_packets::play::SoundRef::Id(i) if i == id)),
             )
             .count()
     }
@@ -128,7 +128,7 @@ fn level_events(evs: &[Event], kind: i32) -> Vec<i32> {
         .collect()
 }
 
-pub(super) fn particles(w: &W, evs: &[Event], name: &str) -> Vec<rc_proto_v777::entity::LevelParticles> {
+pub(super) fn particles(w: &W, evs: &[Event], name: &str) -> Vec<rc_packets::entity::LevelParticles> {
     let kind = w.p.s.data.registry("minecraft:particle_type").unwrap().entries.iter().position(|e| e == name).unwrap();
     evs.iter()
         .filter_map(|e| match e {

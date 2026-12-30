@@ -5,7 +5,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::{Meta, Particle};
+use rc_packets::entity::{Meta, Particle};
 
 use crate::nbtio::{int, list};
 use crate::resource_id::id_eq;

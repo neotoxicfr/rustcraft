@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::input::Input;
 use crate::player::Stack;
@@ -44,7 +44,7 @@ fn open(tag: &str) -> T {
         world: dir.clone(),
         name: "G3F02".into(),
         uuid,
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
         packs: Default::default(),
     };
@@ -360,25 +360,25 @@ fn client_information_sets_model_parts() {
     let ids = rc_client::ids::Ids::resolve(&t.s.data).expect("identifiers");
     let mut pk = Vec::new();
     rc_proto::varint::write_varint(&mut pk, ids.client_information_out);
-    let info = rc_proto_v777::play::ClientInformation {
+    let info = rc_packets::play::ClientInformation {
         view_distance: 7,
         skin_parts: 0x3f,
         main_hand: 0,
         ..Default::default()
     };
-    rc_proto_v777::play::write_client_information(&mut pk, &info);
+    rc_packets::play::write_client_information(&mut pk, &info);
     assert_eq!(
         crate::input::decode(&ids, &pk).expect("decoding"),
         Input::ClientInfo { view: 7, skin_parts: 0x3f, main_hand: 0 }
     );
     let mut pk = Vec::new();
     rc_proto::varint::write_varint(&mut pk, ids.pick_item_from_block);
-    rc_proto_v777::interact::write_pick_block(&mut pk, [1, 2, 3], true);
+    rc_packets::interact::write_pick_block(&mut pk, [1, 2, 3], true);
     assert_eq!(crate::input::decode(&ids, &pk).unwrap(), Input::PickBlock { pos: [1, 2, 3], with_data: true });
     for target in [None, Some(41), Some(i32::MAX)] {
         let mut pk = Vec::new();
         rc_proto::varint::write_varint(&mut pk, ids.spectator_action);
-        rc_proto_v777::interact::write_spectator_action(&mut pk, target);
+        rc_packets::interact::write_spectator_action(&mut pk, target);
         assert_eq!(crate::input::decode(&ids, &pk).unwrap(), Input::SpectatorAction(target));
     }
 
@@ -398,7 +398,7 @@ fn client_information_sets_model_parts() {
         "metadata 15/16 missing: {evs:?}"
     );
     let hat = evs.iter().find_map(|e| match e {
-        Event::PlayerInfo(u) if u.actions == rc_proto_v777::players::action::UPDATE_HAT => u.entries[0].show_hat,
+        Event::PlayerInfo(u) if u.actions == rc_packets::players::action::UPDATE_HAT => u.entries[0].show_hat,
         _ => None,
     });
     assert_eq!(hat, Some(false), "hat not updated");

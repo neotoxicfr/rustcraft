@@ -72,7 +72,7 @@ pub(super) fn push_tags(
         let source = match e.meta.get(&2) {
             _ if let Some(n) = frame_name => NameRef::Nbt(n),
             _ if e.kind == "player" => NameRef::Text(players.name(e.uuid).unwrap_or_default()),
-            Some(rc_proto_v777::entity::Meta::Text(Some(n))) => NameRef::Nbt(n),
+            Some(rc_packets::entity::Meta::Text(Some(n))) => NameRef::Nbt(n),
             _ => NameRef::Type(&e.kind),
         };
         let chars = |lang: &rc_text::Lang| {
@@ -147,7 +147,7 @@ fn tag_shown(
     frame_named: impl FnOnce() -> bool,
     team: impl FnOnce(bool) -> Option<bool>,
 ) -> bool {
-    let named = matches!(e.meta.get(&2), Some(rc_proto_v777::entity::Meta::Text(Some(_))));
+    let named = matches!(e.meta.get(&2), Some(rc_packets::entity::Meta::Text(Some(_))));
     let by_name = e.meta_bool(3) || (named && c.picked);
     match e.kind.as_str() {
         "armor_stand" => d2 < e.tag_dist * e.tag_dist && e.meta_bool(3),

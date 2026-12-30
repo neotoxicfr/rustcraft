@@ -65,7 +65,7 @@ CACHE = Path(os.environ.get("COMPARE_CACHE") or TARGET / "cache")
 FLAT = "--no-structures --chunks -3 -3 14 14"
 KEYS = {"scenes": str, "before": str, "world": str, "level": str, "terrain": bool, "fault": dict}
 # What the client of the guests is made of, from the root.
-CLIENT = ("crates/rc-client/examples/scripted.rs", *(f"crates/{c}/src/**/*.rs" for c in ("rc-client", "rc-net", "rc-proto", "rc-proto-v777")))
+CLIENT = ("crates/rc-client/examples/scripted.rs", *(f"crates/{c}/src/**/*.rs" for c in ("rc-client", "rc-net", "rc-proto", "rc-packets")))
 # Scenes given to one start of our side: Windows takes 32,767 characters a variable.
 AT_ONCE = 100
 

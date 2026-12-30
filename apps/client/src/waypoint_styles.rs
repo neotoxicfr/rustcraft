@@ -133,7 +133,7 @@ mod tests {
     /// sprite of the full identifier, not the missing texture.
     #[test]
     fn style_received_without_its_namespace_is_drawn() {
-        use rc_proto_v777::waypoint::{Waypoint, WaypointId, WaypointOp, WaypointPos, read_waypoint, write_waypoint};
+        use rc_packets::waypoint::{Waypoint, WaypointId, WaypointOp, WaypointPos, read_waypoint, write_waypoint};
         let table = styles(&[(
             "assets/minecraft/waypoint_style/bowtie.json",
             r#"{"near_distance":64,"sprites":["bowtie","default_0"]}"#,

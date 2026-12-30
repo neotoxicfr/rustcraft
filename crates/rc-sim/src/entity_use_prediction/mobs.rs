@@ -367,7 +367,7 @@ impl Click<'_> {
 
     /// Villager: an awake, living one takes the click (trading, refusal, a young one's shake).
     fn villager(&mut self) -> Res {
-        let sleeping = matches!(self.seen.data(6), Some(rc_proto_v777::entity::Meta::Pose(2)));
+        let sleeping = matches!(self.seen.data(6), Some(rc_packets::entity::Meta::Pose(2)));
         if !self.alive() || sleeping {
             return self.ageable();
         }

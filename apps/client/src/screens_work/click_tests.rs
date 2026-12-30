@@ -43,7 +43,7 @@ impl Crafter {
     fn switched(&self, slot: i32, active: bool) -> Vec<u8> {
         let mut w = Vec::new();
         rc_proto::varint::write_varint(&mut w, self.session.link.ids.container_slot_state_changed);
-        rc_proto_v777::special::write_slot_state(&mut w, slot, 1, active);
+        rc_packets::special::write_slot_state(&mut w, slot, 1, active);
         w
     }
 

@@ -493,7 +493,7 @@ pub fn transport_kind(e: &ureq::Error) -> &'static str {
 pub struct ProfileResult {
     pub id: u128,
     pub name: String,
-    pub properties: Vec<rc_proto_v777::players::Property>,
+    pub properties: Vec<rc_packets::players::Property>,
     /// Username to change (username ban).
     pub forced_name_change: bool,
     /// Skin rejected by moderation.
@@ -509,7 +509,7 @@ pub fn parse_profile(v: &serde_json::Value) -> Option<ProfileResult> {
         .into_iter()
         .flatten()
         .filter_map(|p| {
-            Some(rc_proto_v777::players::Property {
+            Some(rc_packets::players::Property {
                 name: p["name"].as_str()?.to_owned(),
                 value: p["value"].as_str()?.to_owned(),
                 signature: p["signature"].as_str().map(str::to_owned),

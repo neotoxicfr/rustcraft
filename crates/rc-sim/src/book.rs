@@ -400,7 +400,7 @@ impl Server {
             ids.dedup();
             sets.push((key.to_owned(), ids));
         }
-        let mut rec = rc_proto_v777::special::Recipes { sets, stonecutter: Vec::new() };
+        let mut rec = rc_packets::special::Recipes { sets, stonecutter: Vec::new() };
         self.station_recipe_sets(&mut rec); // S7
         let _ = self.send(Event::UpdateRecipes(Box::new(rec)));
     }

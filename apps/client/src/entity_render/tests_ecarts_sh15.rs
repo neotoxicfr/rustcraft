@@ -15,8 +15,8 @@ use crate::pack_shaders::tests::{installed, over, witness_pack, write};
 use crate::pack_shaders::uniforms::FrameValues;
 use crate::pack_shaders::vertices::Vertex;
 use crate::pack_shaders::{PackShaderSources, atlas, judged_beside, verdict_of_the_game};
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 /// The one that the kit makes our pipelines for.
 pub(super) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;

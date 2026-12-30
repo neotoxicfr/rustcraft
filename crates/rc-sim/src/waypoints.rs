@@ -16,7 +16,7 @@
 
 use hashbrown::HashMap;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::waypoint::{Waypoint, WaypointId, WaypointOp, WaypointPos};
+use rc_packets::waypoint::{Waypoint, WaypointId, WaypointOp, WaypointPos};
 
 use crate::commands::ents::E;
 use crate::commands::scores::Team;

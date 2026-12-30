@@ -13,7 +13,7 @@ use crate::mobs::species::Kind;
 fn sounds(w: &W, evs: &[Event], name: &str) -> usize {
     let id = w.p.s.sound_id(name).expect("known sound");
     evs.iter()
-        .filter(|e| matches!(e, Event::Sound(s) if matches!(s.sound, rc_proto_v777::play::SoundRef::Id(i) if i == id)))
+        .filter(|e| matches!(e, Event::Sound(s) if matches!(s.sound, rc_packets::play::SoundRef::Id(i) if i == id)))
         .count()
 }
 

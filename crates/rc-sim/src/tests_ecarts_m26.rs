@@ -431,7 +431,7 @@ fn a_cart_at_rest_burns_and_goes_out_with_the_blocks_it_touches() {
         p.take_events();
         p.s.minecarts_tick();
         assert_eq!(cart(&p, id).fire, 0, "improved: {improved}");
-        let hiss = rc_proto_v777::play::SoundRef::Id(p.s.sound_id("minecraft:entity.generic.extinguish_fire").expect("sound"));
+        let hiss = rc_packets::play::SoundRef::Id(p.s.sound_id("minecraft:entity.generic.extinguish_fire").expect("sound"));
         let heard = p.take_events().iter().filter(|e| matches!(e, Event::Sound(s) if s.sound == hiss)).count();
         assert_eq!(heard, 1, "improved: {improved}");
         finish(p, dir);
@@ -573,7 +573,7 @@ fn the_speed_rule_is_no_command_without_the_flag() {
         let level = p.s.cmd.level(4).expect("command tree");
         let sent = level.packet().expect("packet");
         let body = crate::lan::commands_body(&p.s, 4).expect("packet of the guests");
-        let guests = rc_proto_v777::commands::read_commands(&mut rc_proto::Reader::new(&body)).expect("packet");
+        let guests = rc_packets::commands::read_commands(&mut rc_proto::Reader::new(&body)).expect("packet");
         assert_eq!(sent, guests);
         let root = &sent.nodes[sent.root as usize];
         let named = |i: &&u32| sent.nodes[**i as usize].name == "gamerule";

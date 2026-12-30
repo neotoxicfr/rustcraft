@@ -4,7 +4,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::blocks::JavaRandom;
 use crate::blocks::entities::EntKind;
@@ -449,7 +449,7 @@ fn a_rabbit_on_the_ground_does_not_jump_into_another_world() {
         }
         for e in p.take_events() {
             match e {
-                Event::Sound(s) => assert_ne!(s.sound, rc_proto_v777::play::SoundRef::Id(jump), "fleeing {fleeing}"),
+                Event::Sound(s) => assert_ne!(s.sound, rc_packets::play::SoundRef::Id(jump), "fleeing {fleeing}"),
                 Event::Entity(EntityEvent::Event { id: i, event }) => {
                     assert_ne!((i, event), (id, 1), "fleeing {fleeing}")
                 }

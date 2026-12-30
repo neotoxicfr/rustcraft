@@ -1,7 +1,7 @@
 //! Camera placement and what the crosshair aims at: picking, reach, held item and block outline.
 
 use crate::grid_world::aim_shape;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use crate::{App, bed, camera, environ, hand, item_use, pick, pick_targets};
 

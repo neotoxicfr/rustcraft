@@ -192,8 +192,8 @@ fn dispenser_powder_snow_bucket_plays_its_own_sound() {
         .iter()
         .filter_map(|e| match e {
             rc_client::Event::Sound(s) => match s.sound {
-                rc_proto_v777::play::SoundRef::Id(i) => Some(i),
-                rc_proto_v777::play::SoundRef::Named(_) => None,
+                rc_packets::play::SoundRef::Id(i) => Some(i),
+                rc_packets::play::SoundRef::Named(_) => None,
             },
             _ => None,
         })

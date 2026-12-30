@@ -9,8 +9,8 @@
 //! for those who see it. An observer paired later is told every value that differs from the entity
 //! defaults, like the game's pairing, as the last packet left it: what changed since follows.
 
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::play::Attribute;
+use rc_packets::entity::Meta;
+use rc_packets::play::Attribute;
 
 /// The shared flags a player's packets change at once: shift key, sprint, gliding.
 pub(crate) const BY_PACKET: i8 = by_packet(true, true, true);

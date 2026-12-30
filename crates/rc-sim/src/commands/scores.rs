@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::scores::{NumberFormat, ScoreEvent, TeamParams};
+use rc_packets::scores::{NumberFormat, ScoreEvent, TeamParams};
 use rc_text::Component;
 
 use crate::commands::hash_order::HashOrder;
@@ -1024,7 +1024,7 @@ impl Board {
 mod tests {
     use super::{Board, Objective, Team};
     use rc_proto::nbt::Nbt;
-    use rc_proto_v777::scores::{NumberFormat, ScoreEvent};
+    use rc_packets::scores::{NumberFormat, ScoreEvent};
 
     fn obj(b: &mut Board, name: &str) {
         b.add_objective(Objective {

@@ -2,7 +2,7 @@
 //! General, Items (column sort) and Mobs lists.
 
 use hashbrown::HashMap;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::StyledChar;
 
 use crate::gui::{Blend, Gui, TextContext};

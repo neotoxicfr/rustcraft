@@ -2,7 +2,7 @@
 //! slot layout, acceptance and quick move. The rest (clicks, drag,
 //! gathering) follows the common logic of `menu.rs`.
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use crate::menu::{Accept, Menu, Rules, SlotDef};
 
@@ -52,13 +52,13 @@ pub struct Known {
     pub sets: hashbrown::HashMap<String, hashbrown::HashSet<i32>>,
     /// Stonecutter recipes: accepted items (`None` = unknown tag), displayed result.
     pub stonecutter: Vec<(Vec<i32>, Option<ItemStack>)>,
-    raw_stonecutter: Vec<(rc_proto_v777::special::Holders, Option<ItemStack>)>,
+    raw_stonecutter: Vec<(rc_packets::special::Holders, Option<ItemStack>)>,
 }
 
 pub static KNOWN: std::sync::RwLock<Option<Known>> = std::sync::RwLock::new(None);
 
 fn resolve(k: &mut Known) {
-    use rc_proto_v777::special::Holders;
+    use rc_packets::special::Holders;
     k.stonecutter = k
         .raw_stonecutter
         .iter()
@@ -75,7 +75,7 @@ fn resolve(k: &mut Known) {
         .collect();
 }
 
-pub fn set_tags(tags: &rc_proto_v777::play::Tags) {
+pub fn set_tags(tags: &rc_packets::play::Tags) {
     let named = |r: &str| {
         tags.iter().find(|(n, _)| n == r).map(|(_, l)| {
             l.iter()
@@ -102,7 +102,7 @@ pub fn pattern_tag(tag: &str) -> Vec<usize> {
         .map_or_else(Vec::new, |v| v.iter().filter_map(|&i| usize::try_from(i).ok()).collect())
 }
 
-pub fn set_recipes(r: rc_proto_v777::special::Recipes) {
+pub fn set_recipes(r: rc_packets::special::Recipes) {
     let mut g = KNOWN.write().unwrap_or_else(|p| p.into_inner());
     let k = g.get_or_insert_with(Default::default);
     k.sets = r.sets.into_iter().map(|(n, v)| (n, v.into_iter().collect())).collect();

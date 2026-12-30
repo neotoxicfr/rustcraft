@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::Component;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};

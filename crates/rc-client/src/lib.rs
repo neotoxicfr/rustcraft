@@ -34,8 +34,8 @@ pub use conn::connect;
 #[doc(hidden)]
 pub use conn::scripted;
 use rc_proto::BlockPos;
-use rc_proto_v777::chunk::ChunkPacket;
-use rc_proto_v777::config::{DimensionHeight, Login, SpawnInfo};
+use rc_packets::chunk::ChunkPacket;
+use rc_packets::config::{DimensionHeight, Login, SpawnInfo};
 
 #[derive(Debug, Clone, Default)]
 pub struct Config {
@@ -43,7 +43,7 @@ pub struct Config {
     pub port: u16,
     pub name: String,
     /// Client information sent during configuration (language, render distance, skin parts…).
-    pub info: rc_proto_v777::play::ClientInformation,
+    pub info: rc_packets::play::ClientInformation,
     /// Connection opened by a transfer: intent 3 of the handshake
     /// (`protocol-supplements.md` § 10).
     pub transfer: bool,
@@ -145,7 +145,7 @@ pub enum Event {
     LightUpdate {
         x: i32,
         z: i32,
-        light: Box<rc_proto_v777::chunk::LightData>,
+        light: Box<rc_packets::chunk::LightData>,
     },
     /// Integrated server only, never on the wire: the block changes of section `section` (world
     /// section coordinates) that follow were made after the last light computation, so the light
@@ -170,9 +170,9 @@ pub enum Event {
     /// Signed message to delete (`chat.md` § 1.5).
     DeleteChat(chat::Signature),
     /// Command tree (`commands.md` § 1), replaces the previous one.
-    Commands(Box<rc_proto_v777::commands::Commands>),
+    Commands(Box<rc_packets::commands::Commands>),
     /// Reply to a suggestions request (§ 3.2).
-    CommandSuggestions(rc_proto_v777::commands::ServerSuggestions),
+    CommandSuggestions(rc_packets::commands::ServerSuggestions),
     /// Custom chat completions (§ 3.5): action and entries.
     ChatCompletions {
         action: i32,
@@ -188,13 +188,13 @@ pub enum Event {
         param: f32,
     },
     /// Player list: additions and updates (`players.md`).
-    PlayerInfo(rc_proto_v777::players::InfoUpdate),
+    PlayerInfo(rc_packets::players::InfoUpdate),
     /// Player list: removals.
     PlayersRemoved(Vec<u128>),
     /// One-shot sound or one attached to an entity (`sounds.md` § 1.3, 1.4).
-    Sound(rc_proto_v777::play::SoundPacket),
+    Sound(rc_packets::play::SoundPacket),
     /// Particles (`particles.md` § 1.1).
-    Particles(Box<rc_proto_v777::entity::LevelParticles>),
+    Particles(Box<rc_packets::entity::LevelParticles>),
     /// World event (`sounds.md` § 1.6, `particles.md`): type, block, data, global.
     LevelEvent {
         kind: i32,
@@ -208,13 +208,13 @@ pub enum Event {
         name: Option<String>,
     },
     /// Scoreboard and teams (`scoreboard-teams.md`).
-    Score(Box<rc_proto_v777::scores::ScoreEvent>),
+    Score(Box<rc_packets::scores::ScoreEvent>),
     /// Boss bar (`hud-advanced.md` § 1).
-    Boss(rc_proto_v777::play::BossEvent),
+    Boss(rc_packets::play::BossEvent),
     /// Waypoint of the locator bar (`hud.md` § 4.8).
-    Waypoint(Box<rc_proto_v777::waypoint::Waypoint>),
+    Waypoint(Box<rc_packets::waypoint::Waypoint>),
     /// Map data (`maps.md` § 1).
-    MapData(rc_proto_v777::map::MapItemData),
+    MapData(rc_packets::map::MapItemData),
     /// Titles (§ 3): title, subtitle, durations, clear (with durations reset).
     Title(Option<rc_proto::nbt::Nbt>),
     Subtitle(Option<rc_proto::nbt::Nbt>),
@@ -222,7 +222,7 @@ pub enum Event {
     ClearTitles(bool),
     /// Header and footer of the player list.
     /// World border (`weather-border.md` § 4.1).
-    Border(rc_proto_v777::border::BorderPacket),
+    Border(rc_packets::border::BorderPacket),
     TabList {
         header: Option<rc_proto::nbt::Nbt>,
         footer: Option<rc_proto::nbt::Nbt>,
@@ -241,7 +241,7 @@ pub enum Event {
     /// Hotbar slot imposed by the server.
     HeldSlot(i32),
     /// Inventory packet (decoded stacks).
-    Inventory(rc_proto_v777::item::Inventory),
+    Inventory(rc_packets::item::Inventory),
     /// Opening of a container screen: window, type (`menu` registry), title.
     OpenScreen {
         window: i32,
@@ -251,9 +251,9 @@ pub enum Event {
     /// Close imposed by the server.
     ContainerClosed,
     /// Merchant offers (`special-screens.md` § 1.1).
-    MerchantOffers(Box<rc_proto_v777::special::MerchantOffers>),
+    MerchantOffers(Box<rc_packets::special::MerchantOffers>),
     /// Item sets of the recipes and stonecutter recipes.
-    UpdateRecipes(Box<rc_proto_v777::special::Recipes>),
+    UpdateRecipes(Box<rc_packets::special::Recipes>),
     /// Mount inventory: window, columns, entity (§ 2.1).
     MountScreen {
         window: i32,
@@ -332,7 +332,7 @@ pub enum Event {
     ViewDistance(i32),
     /// Raw server teleportation: the play thread resolves it against the player's current state
     /// (relative or absolute positions, rotations and speed) then accepts it, like the game.
-    Teleport(rc_proto_v777::play::PlayerPosition),
+    Teleport(rc_packets::play::PlayerPosition),
     Disconnected(String),
     /// Disconnection reason sent by the server (login, configuration or play), just
     /// before `Disconnected`.
@@ -347,14 +347,14 @@ pub enum Event {
         group: String,
         ticks: i32,
     },
-    Abilities(rc_proto_v777::play::Abilities),
+    Abilities(rc_packets::play::Abilities),
     /// Attributes of an entity (the local player: identifier received on entering the game).
     Attributes {
         entity: i32,
-        attributes: Vec<rc_proto_v777::play::Attribute>,
+        attributes: Vec<rc_packets::play::Attribute>,
     },
     /// Tags per registry (received in configuration and in play).
-    Tags(rc_proto_v777::play::Tags),
+    Tags(rc_packets::play::Tags),
     /// Heavy packet decoded on the pool but not yet used (keeps its rank).
     Skipped,
     /// Bundle (`bundle_delimiter`): events applied as one block, in the same frame.
@@ -473,21 +473,21 @@ pub fn registry_kept_by_app(name: &str) -> bool {
 /// Decoded entity packets (`docs/specs/entities.md` part 1).
 #[derive(Debug, Clone, PartialEq)]
 pub enum EntityEvent {
-    Add(Box<rc_proto_v777::entity::AddEntity>),
+    Add(Box<rc_packets::entity::AddEntity>),
     Remove(Vec<i32>),
-    Move(rc_proto_v777::entity::Move),
-    Teleport(rc_proto_v777::entity::TeleportEntity),
-    Sync(rc_proto_v777::entity::PositionSync),
+    Move(rc_packets::entity::Move),
+    Teleport(rc_packets::entity::TeleportEntity),
+    Sync(rc_packets::entity::PositionSync),
     Head { id: i32, yaw: f32 },
     Motion { id: i32, velocity: [f64; 3] },
-    Data { id: i32, values: Vec<(u8, rc_proto_v777::entity::Meta)> },
-    Equipment { id: i32, slots: rc_proto_v777::entity::Equipment },
+    Data { id: i32, values: Vec<(u8, rc_packets::entity::Meta)> },
+    Equipment { id: i32, slots: rc_packets::entity::Equipment },
     Event { id: i32, event: i8 },
     Swing { id: i32, hand: i32, kind: i32, duration: i32 },
     /// `hurt_animation`: shake and direction of the hit (living).
     Hurt { id: i32, yaw: f32 },
     /// `damage_event`: entity hurt, and by what.
-    Damage(rc_proto_v777::entity::DamageEvent),
+    Damage(rc_packets::entity::DamageEvent),
     Passengers { vehicle: i32, passengers: Vec<i32> },
     Effect { id: i32, effect: i32, amplifier: i32, duration: i32, flags: i8 },
     RemoveEffect { id: i32, effect: i32 },

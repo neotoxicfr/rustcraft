@@ -6,8 +6,8 @@ use hashbrown::HashMap;
 use rc_client::EntityEvent;
 use rc_client::misc::MinecartStep;
 use rc_data::java_math::wrap_degrees;
-use rc_proto_v777::entity::{Meta, PositionPath};
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::{Meta, PositionPath};
+use rc_packets::item::ItemStack;
 
 use crate::entity_render::BodyTurn;
 
@@ -1522,7 +1522,7 @@ impl Entities {
     /// Creates the local player (kind `kind` = id of the `player` type).
     pub fn spawn_me(&mut self, uuid: u128, kind: i32, pos: [f64; 3], yaw: f32) {
         let id = self.local;
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id,
             uuid,
             kind,
@@ -1752,7 +1752,7 @@ impl Entities {
         &mut self,
         ev: &EntityEvent,
         player: i32,
-    ) -> Option<rc_proto_v777::entity::TeleportEntity> {
+    ) -> Option<rc_packets::entity::TeleportEntity> {
         match ev {
             // Removals in packet order: an entity already removed carries no one any more.
             EntityEvent::Remove(ids) => {
@@ -2094,7 +2094,7 @@ impl Entities {
             }
             // Damage (`damage_event`): shake and limbs thrown, direction unchanged (the injury sound
             // of the local player is played by `entity_events.rs`).
-            EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id, .. }) => {
+            EntityEvent::Damage(rc_packets::entity::DamageEvent { id, .. }) => {
                 if let Some(e) = self.get_mut(id).filter(|e| e.class != Kind::Other) {
                     e.hurt_time = 10;
                     e.walk_speed = 1.5;
@@ -2140,7 +2140,7 @@ mod size_tests {
     /// Entity of kind `kind` (type id 0) spawned at `pos`, spawn data `data`.
     fn spawn(kind: &str, pos: [f64; 3], data: i32) -> Entity {
         let mut all = Entities { type_names: vec![format!("minecraft:{kind}")], ..Default::default() };
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: 1,
             uuid: 1,
             kind: 0,
@@ -2183,7 +2183,7 @@ mod size_tests {
         let st = |item| Some(ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() });
         for (kind, swaps) in [("player", true), ("zombie", true), ("armor_stand", true), ("item", false)] {
             let mut all = Entities { type_names: vec![format!("minecraft:{kind}")], ..Default::default() };
-            let add = rc_proto_v777::entity::AddEntity {
+            let add = rc_packets::entity::AddEntity {
                 id: 1,
                 uuid: 1,
                 kind: 0,
@@ -2236,7 +2236,7 @@ mod size_tests {
         assert_eq!(all.sound_anchor(7, [200.0, 70.0, 0.0]), Some([200.0, 70.0, 0.0]));
         all.me = Some(spawn("player", [0.0; 3], 0));
         assert_eq!(all.sound_anchor(7, [5.0, 6.0, 7.0]), Some([5.0, 6.0, 7.0]));
-        all.me.as_mut().expect("player").meta.insert(4, rc_proto_v777::entity::Meta::Bool(true));
+        all.me.as_mut().expect("player").meta.insert(4, rc_packets::entity::Meta::Bool(true));
         assert_eq!(all.sound_anchor(7, [5.0, 6.0, 7.0]), None);
         all.map.insert(3, spawn("pig", [1.0, 2.0, 3.0], 0));
         assert_eq!(all.sound_anchor(3, [5.0, 6.0, 7.0]), Some([1.0, 2.0, 3.0]));
@@ -2250,7 +2250,7 @@ mod size_tests {
         // The player (9) is the local one: a passenger the client knows.
         let mut all = Entities { type_names: vec!["minecraft:oak_boat".into()], local: 9, ..Default::default() };
         for id in [1, 2] {
-            let add = rc_proto_v777::entity::AddEntity {
+            let add = rc_packets::entity::AddEntity {
                 id,
                 uuid: id as u128,
                 kind: 0,
@@ -2265,7 +2265,7 @@ mod size_tests {
         }
         all.apply(EntityEvent::Passengers { vehicle: 1, passengers: vec![2] });
         all.apply(EntityEvent::Passengers { vehicle: 2, passengers: vec![9] });
-        let tp = rc_proto_v777::entity::TeleportEntity {
+        let tp = rc_packets::entity::TeleportEntity {
             id: 1,
             pos: [5.0, 70.0, 5.0],
             velocity: [0.0; 3],
@@ -2292,7 +2292,7 @@ mod size_tests {
     fn boats(ids: &[i32], local: i32) -> Entities {
         let mut all = Entities { type_names: vec!["minecraft:oak_boat".into()], local, ..Default::default() };
         for &id in ids {
-            let add = rc_proto_v777::entity::AddEntity {
+            let add = rc_packets::entity::AddEntity {
                 id,
                 uuid: id as u128,
                 kind: 0,
@@ -2323,7 +2323,7 @@ mod size_tests {
         all.track_player_vehicle(&unknown, 9);
         all.apply(unknown);
         assert_eq!(all.removed_vehicle, Some(1), "an unknown vehicle forgot the removed mount");
-        let tp = rc_proto_v777::entity::TeleportEntity {
+        let tp = rc_packets::entity::TeleportEntity {
             id: 1,
             pos: [5.0, 70.0, 5.0],
             velocity: [0.0; 3],
@@ -2337,7 +2337,7 @@ mod size_tests {
 
     /// A boat 3 blocks away along x, moved by a packet; one tick later it is on its way (x = 1).
     fn boat_heading_to_x3() -> Entities {
-        use rc_proto_v777::entity::{Delta, Move};
+        use rc_packets::entity::{Delta, Move};
         let mut all = boats(&[1], 9);
         let go = Move { id: 1, on_ground: false, delta: Some(Delta::Linear([12288, 0, 0])), rot: Some((90.0, 10.0)) };
         all.apply(EntityEvent::Move(go));
@@ -2352,7 +2352,7 @@ mod size_tests {
     /// still arrives at x = 3, and keeps turning towards the rotation received before.
     #[test]
     fn partial_movement_keeps_the_linear_target() {
-        use rc_proto_v777::entity::{Delta, Move};
+        use rc_packets::entity::{Delta, Move};
         let mut all = boat_heading_to_x3();
         all.apply(EntityEvent::Move(Move { id: 1, on_ground: false, delta: None, rot: Some((45.0, 0.0)) }));
         let l = all.map[&1].linear.expect("still interpolating");
@@ -2368,7 +2368,7 @@ mod size_tests {
     #[test]
     fn relative_teleport_builds_on_the_linear_target() {
         let mut all = boat_heading_to_x3();
-        let tp = rc_proto_v777::entity::TeleportEntity {
+        let tp = rc_packets::entity::TeleportEntity {
             id: 1,
             pos: [1.0, 0.0, 0.0],
             velocity: [0.0; 3],
@@ -2537,7 +2537,7 @@ mod size_tests {
             ..Default::default()
         };
         for (id, kind) in [(1, 0), (2, 1), (3, 0)] {
-            let add = rc_proto_v777::entity::AddEntity {
+            let add = rc_packets::entity::AddEntity {
                 id,
                 uuid: id as u128,
                 kind,
@@ -2580,7 +2580,7 @@ mod size_tests {
         let mut all = Entities { type_names: vec!["minecraft:zombie".into()], ..Default::default() };
         for id in 0..3000 {
             let pos = [f64::from(id % 60), 64.0, f64::from(id / 60)];
-            let add = rc_proto_v777::entity::AddEntity {
+            let add = rc_packets::entity::AddEntity {
                 id,
                 uuid: id as u128,
                 kind: 0,

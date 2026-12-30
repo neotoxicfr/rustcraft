@@ -67,7 +67,7 @@ use std::sync::Arc;
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::advancements as adv;
+use rc_packets::advancements as adv;
 use serde_json::Value;
 
 use crate::player::Stack;
@@ -846,7 +846,7 @@ impl Server {
             d.icon.get("count").and_then(Value::as_i64).unwrap_or(1) as i32,
             &d.icon["components"],
         );
-        let icon = self.net(Some(&icon_stack)).unwrap_or(rc_proto_v777::item::ItemStack {
+        let icon = self.net(Some(&icon_stack)).unwrap_or(rc_packets::item::ItemStack {
             item: 0,
             count: 1,
             added: Vec::new(),

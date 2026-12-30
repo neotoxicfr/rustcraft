@@ -6,7 +6,7 @@
 //! Also: clipping of a segment by blocks and boxes (`clip_*`), shared by mobs.
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::mob::{Ent, Mob};
 use crate::player::Stack;

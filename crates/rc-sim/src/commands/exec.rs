@@ -407,7 +407,7 @@ impl Server {
                         // To every player in game the bar shows to, only when its progress changed.
                         if b.set_value_or_max(*max, value) {
                             let progress = b.progress();
-                            self.bar_send(&self.cmd.bars[k], rc_proto_v777::play::BossOp::Progress(progress));
+                            self.bar_send(&self.cmd.bars[k], rc_packets::play::BossOp::Progress(progress));
                         }
                     }
                     self.cmd.bars_dirty |= changed;

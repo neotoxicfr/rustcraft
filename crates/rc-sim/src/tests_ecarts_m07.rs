@@ -136,7 +136,7 @@ fn every_component_is_sent_and_read_back() {
 /// position.
 #[test]
 fn item_arguments_are_refused_like_the_game() {
-    use rc_proto_v777::commands::ArgType;
+    use rc_packets::commands::ArgType;
     let (p, _dir) = crate::tests_g3f13::open("m07-arguments");
     let source = rc_commands::parse::Source { restricted: true, selectors: true };
     let mut wrong = Vec::new();
@@ -218,7 +218,7 @@ fn loot_components_take_the_game_form() {
 /// a hole in them.
 #[test]
 fn command_texts_are_checked_when_read() {
-    use rc_proto_v777::commands::ArgType;
+    use rc_packets::commands::ArgType;
     let (mut p, _dir) = crate::tests_g3f13::open("m07-texts");
     let source = rc_commands::parse::Source { restricted: true, selectors: true };
     let read = |kind: &ArgType, text: &str| {
@@ -585,7 +585,7 @@ fn client_reader_frames_every_component() {
     let (p, _dir) = crate::tests_g3f13::open("m07-client");
     let names = |registry: &str| p.s.life.items.data.registry(registry).unwrap().entries.clone();
     let components = names("minecraft:data_component_type");
-    let reader = rc_proto_v777::item::ItemCodec::new(&components, &names("minecraft:consume_effect_type"));
+    let reader = rc_packets::item::ItemCodec::new(&components, &names("minecraft:consume_effect_type"));
     let mut wrong = Vec::new();
     for c in answers().filter(|c| c[0] == "component" && c[3] == "ok") {
         let ty = components.iter().position(|n| n.strip_prefix("minecraft:") == Some(c[1])).expect("component");
@@ -861,7 +861,7 @@ fn write_by_hand(p: &mut crate::blocks::probe::Probe, at: [i32; 3]) {
     let lines = ["one".to_owned(), "two".to_owned(), String::new(), "four".to_owned()];
     let mut sent = Vec::new();
     let pos = rc_proto::BlockPos::new(at[0], at[1], at[2]);
-    rc_proto_v777::special::write_sign_update(&mut sent, pos, &lines, true);
+    rc_packets::special::write_sign_update(&mut sent, pos, &lines, true);
     let id = p.s.peer.ids().sign_update;
     assert!(p.s.solo_packet(id, &mut rc_proto::Reader::new(&sent)));
 }

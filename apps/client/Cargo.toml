@@ -39,7 +39,7 @@ rc-world.workspace = true
 rc-env.workspace = true
 rc-text.workspace = true
 rc-proto.workspace = true
-rc-proto-v777.workspace = true
+rc-packets.workspace = true
 serde_json.workspace = true
 # `naga-ir`: takes the modules made of the shaders of packs as they are.
 wgpu = { workspace = true, features = ["naga-ir"] }

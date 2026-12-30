@@ -342,7 +342,7 @@ pub struct DebugScreen {
     pub op_level: i32,
     pub simulation_distance: i32,
     /// Tags received: (registry, [(tag, ids)]).
-    pub tags: rc_proto_v777::play::Tags,
+    pub tags: rc_packets::play::Tags,
     /// Keyboard-free driving: step, elapsed ticks.
     pub test: (usize, u32),
     /// F3+C held: start, last message, messages sent.
@@ -681,7 +681,7 @@ impl DebugScreen {
     }
 
     /// Tags received: replace those of the same registries.
-    pub fn set_tags(&mut self, tags: &rc_proto_v777::play::Tags) {
+    pub fn set_tags(&mut self, tags: &rc_packets::play::Tags) {
         for (reg, list) in tags {
             match self.tags.iter_mut().find(|t| &t.0 == reg) {
                 Some(t) => t.1.clone_from(list),
@@ -1476,7 +1476,7 @@ fn fluid_state(data: &rc_data::VersionData, state: u32) -> (String, Vec<String>)
 }
 
 /// `#tag` lines of an id in a received tag registry.
-fn tag_lines(tags: &rc_proto_v777::play::Tags, registry: &str, id: i32) -> Vec<String> {
+fn tag_lines(tags: &rc_packets::play::Tags, registry: &str, id: i32) -> Vec<String> {
     let mut out = Vec::new();
     if let Some((_, list)) = tags.iter().find(|t| t.0 == registry) {
         for (name, ids) in list {

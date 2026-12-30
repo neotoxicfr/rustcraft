@@ -9,8 +9,8 @@ use crate::pick::{self, Hit};
 use crate::players::PlayerEntry;
 use rc_client::EntityEvent;
 use rc_data::Aabb;
-use rc_proto_v777::entity::{AddEntity, Meta};
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::{AddEntity, Meta};
+use rc_packets::item::ItemStack;
 
 mod ecarts_m23;
 

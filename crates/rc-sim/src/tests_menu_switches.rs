@@ -10,7 +10,7 @@
 //! stored fingerprint. Version data mandatory. Micro-benches in `bench_menus.rs`.
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::container::FingerprintedStack;
+use rc_packets::container::FingerprintedStack;
 
 use crate::blocks::Dir;
 use crate::player::Stack;

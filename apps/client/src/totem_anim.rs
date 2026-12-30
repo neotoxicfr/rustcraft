@@ -8,7 +8,7 @@
 use std::f32::consts::PI;
 
 use glam::{Mat4, Vec3};
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 /// Duration of the animation (ticks).
 pub const LENGTH: i32 = 40;

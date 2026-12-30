@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::{Component, StyledChar};
 
 use crate::advancements::Frame;

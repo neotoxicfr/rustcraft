@@ -11,7 +11,7 @@ use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
 use rc_physics::{Aabb, collide};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::TeleportEntity;
+use rc_packets::entity::TeleportEntity;
 
 use crate::blocks::entities::FALLING_SIZE;
 use crate::blocks::rules::*;

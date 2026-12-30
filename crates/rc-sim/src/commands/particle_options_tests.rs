@@ -1,7 +1,7 @@
 //! L10: options of the `trail`, `vibration` and geyser particles decoded like the game's codecs, and
 //! the messages of every particle's failed fields joined last field first.
 
-use rc_proto_v777::entity::{Particle, VibDest};
+use rc_packets::entity::{Particle, VibDest};
 
 fn decode(text: &str) -> Result<Particle, String> {
     let brace = text.find('{').unwrap_or(text.len());

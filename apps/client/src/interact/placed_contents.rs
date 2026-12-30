@@ -3,7 +3,7 @@
 
 use rc_proto::Reader;
 use rc_proto::varint::read_varint;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use super::click_blocks::HeldStack;
 use crate::block_entities::{Data, Kind, Profile, SignFace};

@@ -126,7 +126,7 @@ fn wax_sound_and_particles_reach_the_other_players() {
         .collect();
     assert!(!kinds.contains(&3003), "wax particles sent back to the guest: {kinds:?}");
     let (wax, evs) = (sound_id(&t, "minecraft:item.honeycomb.wax_on"), drain(&t));
-    let is_wax = |e: &&Event| matches!(e, Event::Sound(s) if matches!(s.sound, rc_proto_v777::play::SoundRef::Id(i) if i == wax));
+    let is_wax = |e: &&Event| matches!(e, Event::Sound(s) if matches!(s.sound, rc_packets::play::SoundRef::Id(i) if i == wax));
     let wax_particles = evs.iter().filter(|e| matches!(e, Event::LevelEvent { kind: 3003, .. })).count();
     assert_eq!((evs.iter().filter(is_wax).count(), wax_particles), (1, 1), "host near the waxed copper");
 }

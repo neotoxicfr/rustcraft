@@ -149,7 +149,7 @@ impl Icons<'_> {
             return (0, Vec::new());
         };
         let i = id as usize;
-        let stack = rc_proto_v777::item::ItemStack { item: id, count: 1, added: Vec::new(), removed: Vec::new() };
+        let stack = rc_packets::item::ItemStack { item: id, count: 1, added: Vec::new(), removed: Vec::new() };
         let view = crate::stack::StackRef {
             stack: &stack,
             info: self.infos.get(i),

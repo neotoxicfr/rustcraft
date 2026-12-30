@@ -6,8 +6,8 @@
 
 use super::tests_g2f03::{Kit, kit};
 use super::*;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 /// FNV-1a 64-bit fingerprint.
 pub(super) fn fnv(h: &mut u64, bytes: &[u8]) {
@@ -181,7 +181,7 @@ pub(super) fn scene(k: &Kit) -> Vec<Entity> {
             .iter()
             .position(|n| n.strip_prefix("minecraft:") == Some(kind))
             .unwrap_or_else(|| panic!("kind {kind} missing from the 26.3 registry"));
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: i as i32 + 1,
             uuid: 5000 + i as u128,
             kind: id as i32,
@@ -466,7 +466,7 @@ fn keyframe_scene(k: &Kit, age: u32) -> Vec<Entity> {
     let mut out = Vec::new();
     for (i, kind) in kinds.into_iter().enumerate() {
         let id = names.iter().position(|n| n.strip_prefix("minecraft:") == Some(kind)).expect("kind in the registry");
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: i as i32 + 1,
             uuid: 9000 + i as u128,
             kind: id as i32,
@@ -562,7 +562,7 @@ fn kind_table_matches_predicates() {
             }
         }
         // Real entity of this kind: skin of the families, item, table by id.
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: 1,
             uuid: 77,
             kind: i as i32,
@@ -668,7 +668,7 @@ fn meta_map_indexes_match_scan() {
     };
     let names = ["Dinnerbone", "Grumm", "jeb_", "Toast", "§cRed"];
     let mut all = crate::entities::Entities { type_names: vec!["minecraft:cow".into()], ..Default::default() };
-    let add = rc_proto_v777::entity::AddEntity {
+    let add = rc_packets::entity::AddEntity {
         id: 1,
         uuid: 1,
         kind: 0,
@@ -832,7 +832,7 @@ pub(super) fn copied_scene(base: &[Entity], n: usize) -> Vec<Entity> {
 #[ignore]
 fn bench_meta_lookups() {
     let mut all = crate::entities::Entities { type_names: vec!["minecraft:cow".into()], ..Default::default() };
-    let add = rc_proto_v777::entity::AddEntity {
+    let add = rc_packets::entity::AddEntity {
         id: 1,
         uuid: 1,
         kind: 0,

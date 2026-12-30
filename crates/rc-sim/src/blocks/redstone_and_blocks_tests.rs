@@ -103,7 +103,7 @@ fn water_poured_on_lit_candles_puts_them_out() {
     assert_eq!(name_at(&p, at), "minecraft:candle[candles=3,lit=false,waterlogged=true]");
     let put_out = p.s.data.registry_id("minecraft:sound_event", "minecraft:block.candle.extinguish").expect("sound") as i32;
     let heard = p.take_events().iter().any(|e| match e {
-        rc_client::Event::Sound(s) => s.sound == rc_proto_v777::play::SoundRef::Id(put_out),
+        rc_client::Event::Sound(s) => s.sound == rc_packets::play::SoundRef::Id(put_out),
         _ => false,
     });
     assert!(heard, "candle put-out sound");

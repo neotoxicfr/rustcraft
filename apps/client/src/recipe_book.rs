@@ -9,7 +9,7 @@ use hashbrown::{HashMap, HashSet};
 
 use rc_client::recipes::{IdsOrTag, RecipeDisplay, RecipeEntry, RecipeEvent, SlotDisplay};
 use rc_proto::varint::write_varint;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::{Component, StyledChar};
 
 use crate::creative::Received;

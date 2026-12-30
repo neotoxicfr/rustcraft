@@ -160,7 +160,7 @@ impl W {
 
     fn action(&mut self, at: [i32; 3], action: i32, test: Option<&str>) -> Vec<Event> {
         let mut w = Vec::new();
-        rc_proto_v777::special::write_test_instance_action(&mut w, BlockPos::new(at[0], at[1], at[2]), action, test, [1, 1, 1], 0, false);
+        rc_packets::special::write_test_instance_action(&mut w, BlockPos::new(at[0], at[1], at[2]), action, test, [1, 1, 1], 0, false);
         let id = self.p.s.peer.ids().test_instance_block_action;
         assert!(self.p.s.tech_packet(id, &mut Reader::new(&w)), "packet not consumed");
         self.p.take_events()

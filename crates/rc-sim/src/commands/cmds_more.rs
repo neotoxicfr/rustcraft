@@ -2,7 +2,7 @@
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::{BossEvent, BossOp};
+use rc_packets::play::{BossEvent, BossOp};
 use rc_text::Component;
 
 use super::cmds_basic::Track;

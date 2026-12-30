@@ -4,7 +4,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use super::goals::Goal;
 use super::mob::{Ent, Mob};
@@ -382,7 +382,7 @@ fn fire_reset_and_lightning() {
 /// sheared mooshroom) shows flames without any fire until its first tick.
 #[test]
 fn mob_on_fire_flag_is_set_at_the_base_tick() {
-    use rc_proto_v777::entity::Meta;
+    use rc_packets::entity::Meta;
     let Some((mut p, dir)) = probe("mob-fire-flag") else { return };
     let cow = spawn(&mut p, Kind::Cow, [216.5, -59.0, 208.5]);
     let (i, mut m) = take(&mut p, cow);
@@ -466,7 +466,7 @@ fn sheared_mooshroom_hands_over_the_conversion_state_but_not_the_hit_delay() {
     cow.temporary_invulnerability_ticks = 0;
     let _ = p.take_events();
     assert!(p.s.mob_hurt(&mut cow, "minecraft:generic", 1.0, Some(Ent::Player), None), "hit refused");
-    let hurt_sent = p.take_events().iter().any(|e| matches!(e, Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id, .. })) if *id == cow_id));
+    let hurt_sent = p.take_events().iter().any(|e| matches!(e, Event::Entity(EntityEvent::Damage(rc_packets::entity::DamageEvent { id, .. })) if *id == cow_id));
     assert!(hurt_sent, "the hit after the shearing must land in full (hurt event)");
     p.s.mobs.list.put(i, cow);
     cleanup(p, dir);
@@ -476,7 +476,7 @@ fn sheared_mooshroom_hands_over_the_conversion_state_but_not_the_hit_delay() {
 /// glowing through the flag (bit 6); ocelot: sprint and invisibility in the same byte.
 #[test]
 fn synced_flags() {
-    use rc_proto_v777::entity::Meta;
+    use rc_packets::entity::Meta;
     let mut m = Mob::new(Kind::Cow, 1, 1, [0.0; 3], 0.0, super::jrand::JRand::new(1));
     m.define_data();
     m.x.name_visible = true;

@@ -446,7 +446,7 @@ impl TechBlocks {
         }
     }
 
-    pub fn load_chunk(&mut self, cx: i32, cz: i32, list: Vec<rc_proto_v777::chunk::BlockEntity>) {
+    pub fn load_chunk(&mut self, cx: i32, cz: i32, list: Vec<rc_packets::chunk::BlockEntity>) {
         self.forget_chunk(cx, cz);
         for be in list {
             let pos = [cx * 16 + i32::from(be.x), i32::from(be.y), cz * 16 + i32::from(be.z)];
@@ -1090,7 +1090,7 @@ mod tests {
     #[test]
     fn a_column_loaded_again_has_the_list_it_is_sent() {
         let mut tech = TechBlocks { types: vec![Some(TechKind::Structure)], ..Default::default() };
-        let sent = |x: u8| rc_proto_v777::chunk::BlockEntity { x, z: 3, y: 64, kind: 0, data: None };
+        let sent = |x: u8| rc_packets::chunk::BlockEntity { x, z: 3, y: 64, kind: 0, data: None };
         let held = |t: &TechBlocks| {
             let mut all: Vec<_> = t.map.keys().copied().collect();
             all.sort_unstable();

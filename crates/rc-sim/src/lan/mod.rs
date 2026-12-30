@@ -107,8 +107,8 @@ use std::sync::atomic::Ordering;
 use crossbeam_channel::{Receiver, Sender};
 use rc_client::{ChatTag, EntityEvent, Event};
 use rc_proto::varint::write_varint;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
+use rc_packets::entity::Meta;
+use rc_packets::players::{InfoEntry, InfoUpdate, action};
 use smallvec::SmallVec;
 
 use crate::mobs::track::{PlayerPlace, PlayerTracker};
@@ -184,7 +184,7 @@ impl ChunkFlow {
 #[derive(Default)]
 pub struct GuestNet {
     /// Profile properties (signed skin); empty offline.
-    pub properties: Vec<rc_proto_v777::players::Property>,
+    pub properties: Vec<rc_packets::players::Property>,
     /// Smoothed latency (ms), like the game: (old × 3 + measurement) / 4.
     pub latency: i32,
     /// Last keep-alive send (`None`: not yet counted).
@@ -1861,7 +1861,7 @@ impl Server {
                     changed.drain(..2);
                 }
                 if !changed.is_empty() {
-                    let slots: rc_proto_v777::entity::Equipment =
+                    let slots: rc_packets::entity::Equipment =
                         changed.iter().map(|&i| (i as u8, self.net(t.equip[i]))).collect();
                     evs.push(EntityEvent::Equipment { id, slots });
                 }
@@ -1893,7 +1893,7 @@ impl Server {
     /// those went out: each one only goes out again when it changes.
     fn pair_player(&self, t: &Shown<'_>, tracker: &PlayerTracker) -> Vec<Event> {
         let (pos, yaw, pitch, head_yaw, velocity) = tracker.last_told();
-        let add = Event::Entity(EntityEvent::Add(Box::new(rc_proto_v777::entity::AddEntity {
+        let add = Event::Entity(EntityEvent::Add(Box::new(rc_packets::entity::AddEntity {
             id: t.id,
             uuid: t.uuid,
             kind: self.entity_kind_id("minecraft:player"),
@@ -1913,7 +1913,7 @@ impl Server {
         if !attributes.is_empty() {
             evs.push(Event::Attributes { entity: t.id, attributes });
         }
-        let slots: rc_proto_v777::entity::Equipment =
+        let slots: rc_packets::entity::Equipment =
             t.equip.iter().enumerate().filter_map(|(i, s)| Some((i as u8, self.net(Some((*s)?))))).collect();
         if !slots.is_empty() {
             evs.push(Event::Entity(EntityEvent::Equipment { id: t.id, slots }));
@@ -2171,7 +2171,7 @@ impl Server {
     }
 
     /// Properties of a guest's verified profile (empty offline or unknown).
-    pub(crate) fn lan_properties(&self, uuid: u128) -> Vec<rc_proto_v777::players::Property> {
+    pub(crate) fn lan_properties(&self, uuid: u128) -> Vec<rc_packets::players::Property> {
         self.lan
             .as_ref()
             .and_then(|l| l.guests.iter().find(|g| g.uuid == uuid))

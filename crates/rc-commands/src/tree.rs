@@ -2,7 +2,7 @@
 
 use hashbrown::HashMap;
 
-use rc_proto_v777::commands::{ArgType, Commands, Kind};
+use rc_packets::commands::{ArgType, Commands, Kind};
 
 pub type NodeId = u32;
 

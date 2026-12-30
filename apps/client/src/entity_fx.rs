@@ -8,7 +8,7 @@
 //! Cloud metadata: 8 = radius (3 by default), 9 = waiting, 10 = particle (white entity effect
 //! by default). Wither: 9 = health, 19 = invulnerability ticks.
 
-use rc_proto_v777::entity::{Meta, Particle};
+use rc_packets::entity::{Meta, Particle};
 
 use crate::entities::{Entities, Entity};
 use crate::level_events::WorldRandom;
@@ -1297,7 +1297,7 @@ mod creature_tests {
 
     fn spawn(kind: &str, pos: [f64; 3]) -> Entities {
         let mut all = Entities { type_names: vec![format!("minecraft:{kind}")], ..Default::default() };
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: 7,
             uuid: 1,
             kind: 0,
@@ -1388,7 +1388,7 @@ mod creature_tests {
             (6, 3, walking, true),   // sprinting horse, alone
         ];
         for (id, kind, velocity, sprinting) in cast {
-            let add = rc_proto_v777::entity::AddEntity {
+            let add = rc_packets::entity::AddEntity {
                 id,
                 uuid: id as u128,
                 kind,
@@ -1487,7 +1487,7 @@ mod creature_tests {
         let mut e = one("copper_golem", [0.0; 3]);
         let mut names = Vec::new();
         for v in 0..4 {
-            e.meta.insert(16, rc_proto_v777::entity::Meta::Variant(v, 0));
+            e.meta.insert(16, rc_packets::entity::Meta::Variant(v, 0));
             names.push(copper_spin_sound(&e));
         }
         assert_eq!(
@@ -1511,7 +1511,7 @@ mod creature_tests {
         for (below, want_particles) in [(1u32, true), (2, false)] {
             let mut all = spawn("sniffer", [0.5, 64.0, 0.5]);
             all.tick();
-            all.map.get_mut(&7).unwrap().meta.insert(18, rc_proto_v777::entity::Meta::Variant(5, 0));
+            all.map.get_mut(&7).unwrap().meta.insert(18, rc_packets::entity::Meta::Variant(5, 0));
             let state = |x: i32, y: i32, z: i32| Some(if [x, y, z] == [0, 63, 2] { below } else { 0 });
             let (mut ticks, mut sounds) = (Vec::new(), Vec::new());
             let mut start = 0;
@@ -1540,7 +1540,7 @@ mod creature_tests {
             }
         }
         let mut all = spawn("sniffer", [0.5, 64.0, 0.5]);
-        all.map.get_mut(&7).unwrap().meta.insert(18, rc_proto_v777::entity::Meta::Variant(4, 0));
+        all.map.get_mut(&7).unwrap().meta.insert(18, rc_packets::entity::Meta::Variant(4, 0));
         let mut sounds = Vec::new();
         for _ in 0..100 {
             all.tick();
@@ -1565,11 +1565,11 @@ mod creature_tests {
             n
         };
         assert_eq!(count(&e, &mut r), 0);
-        e.meta.insert(16, rc_proto_v777::entity::Meta::Bool(true));
+        e.meta.insert(16, rc_packets::entity::Meta::Bool(true));
         assert_eq!(count(&e, &mut r), 0);
         e.in_water = true;
         assert_eq!(count(&e, &mut r), 2);
-        e.meta.insert(16, rc_proto_v777::entity::Meta::Bool(false));
+        e.meta.insert(16, rc_packets::entity::Meta::Bool(false));
         let target = ([0.5, 64.0, 20.5], 1.8);
         let mut pts = Vec::new();
         guardian(&e, size, Some(target), &mut r, &mut |p| pts.push(p));
@@ -1666,7 +1666,7 @@ mod mob_tests {
     use super::*;
     use crate::entities::Entities;
     use rc_client::EntityEvent;
-    use rc_proto_v777::entity::AddEntity;
+    use rc_packets::entity::AddEntity;
 
     /// An entity `kind` (id 7) with feet at (0.5, 64, 0.5), box `dims`.
     fn spawn(kind: &str, dims: [f32; 4]) -> Entities {
@@ -1925,7 +1925,7 @@ mod tests {
     /// An entity of kind `kind` (id 7) in an empty client world.
     fn spawn(kind: &str) -> Entities {
         let mut all = Entities { type_names: vec![format!("minecraft:{kind}")], ..Default::default() };
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: 7,
             uuid: 1,
             kind: 0,
@@ -2006,7 +2006,7 @@ mod tests {
     /// counter value. Before: nothing.
     #[test]
     fn panda_sneeze_and_eating_bits() {
-        use rc_proto_v777::entity::Meta;
+        use rc_packets::entity::Meta;
         let mut r = crate::level_events::WorldRandom::default();
         let mut all = spawn("panda");
         all.tick();
@@ -2032,7 +2032,7 @@ mod tests {
         let e = all.map.get_mut(&7).unwrap();
         e.meta.insert(23, Meta::Byte(8));
         e.equipment[0] =
-            Some(rc_proto_v777::item::ItemStack { item: 42, count: 1, added: Vec::new(), removed: Vec::new() });
+            Some(rc_packets::item::ItemStack { item: 42, count: 1, added: Vec::new(), removed: Vec::new() });
         e.meta.insert(20, Meta::Int(3));
         let mut per_tick = Vec::new();
         for _ in 0..12 {
@@ -2099,7 +2099,7 @@ mod splash_state_tests {
     const KINDS: [&str; 5] = ["zombie", "player", "experience_orb", "cow", "item_frame"];
 
     fn add(all: &mut Entities, id: i32, kind: i32, y: f64) {
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id,
             uuid: 700 + id as u128,
             kind,
@@ -2117,13 +2117,13 @@ mod splash_state_tests {
         let all = Entities { type_names: KINDS.iter().map(|k| format!("minecraft:{k}")).collect(), ..Default::default() };
         let mut players = crate::players::PlayerList::default();
         // Entity 1 is a player in spectator mode: never a splash.
-        let entry = rc_proto_v777::players::InfoEntry {
+        let entry = rc_packets::players::InfoEntry {
             uuid: 701,
             profile: Some(("Ghost".into(), Vec::new())),
             game_mode: Some(3),
             ..Default::default()
         };
-        players.apply(rc_proto_v777::players::InfoUpdate { actions: 0xff, entries: vec![entry] });
+        players.apply(rc_packets::players::InfoUpdate { actions: 0xff, entries: vec![entry] });
         (all, players)
     }
 

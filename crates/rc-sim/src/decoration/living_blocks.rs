@@ -85,7 +85,7 @@ impl Server {
                 nbtio::remove(n, "TicksFrozen");
             }
         });
-        self.deco_data(self.deco.live[i].id, vec![(7, rc_proto_v777::entity::Meta::Int(v))]);
+        self.deco_data(self.deco.live[i].id, vec![(7, rc_packets::entity::Meta::Int(v))]);
     }
 
     /// Can freeze: neither kind is freeze-immune, so only a worn `#freeze_immune_wearables` piece

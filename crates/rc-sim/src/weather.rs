@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::blocks::{Dir, P, rel};
 use crate::mobs::brains::InteractSwing;

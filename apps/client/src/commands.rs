@@ -394,7 +394,7 @@ impl CommandUi {
         }
     }
 
-    pub fn set_tree(&mut self, c: &rc_proto_v777::commands::Commands) {
+    pub fn set_tree(&mut self, c: &rc_packets::commands::Commands) {
         self.tree = Tree::new(c);
         self.parsed = None;
     }
@@ -406,7 +406,7 @@ impl CommandUi {
     }
 
     /// Tags received: indices resolved in the known registries.
-    pub fn tags(&mut self, tags: &rc_proto_v777::play::Tags) {
+    pub fn tags(&mut self, tags: &rc_packets::play::Tags) {
         for (reg, list) in tags {
             // Members resolved on the registry where it is (no copy of its entries per tag list).
             let entries = self.data.registry(reg).unwrap_or(&[]);
@@ -542,7 +542,7 @@ impl CommandUi {
     }
 
     /// Server response (§ 3.2): accepted only for the pending request.
-    pub fn server_suggestions(&mut self, chat: &mut Chat, s: rc_proto_v777::commands::ServerSuggestions) {
+    pub fn server_suggestions(&mut self, chat: &mut Chat, s: rc_packets::commands::ServerSuggestions) {
         let Some(w) = &self.waiting else { return };
         if w.id != s.id {
             return;
@@ -1065,7 +1065,7 @@ fn server_range_is_counted_in_utf16_units() {
         chat.open(text);
         ui.waiting = Some(Waiting { id: 1, input: text.chars().collect(), local: Vec::new() });
         let list = vec![("time".to_owned(), None)];
-        ui.server_suggestions(&mut chat, rc_proto_v777::commands::ServerSuggestions { id: 1, start, length, list });
+        ui.server_suggestions(&mut chat, rc_packets::commands::ServerSuggestions { id: 1, start, length, list });
         assert_eq!(ui.ready.as_ref().map(|s| (s.start, s.end)), range, "{text}");
     }
 }

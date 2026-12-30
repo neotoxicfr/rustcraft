@@ -2,7 +2,7 @@
 //! no swing, pass to the item) and the local effects of each family, and the facts read from
 //! the synced values that the integrated server itself writes (one layout for both).
 
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::*;
 use crate::mobs::jrand::JRand;

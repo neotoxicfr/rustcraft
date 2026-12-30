@@ -1,6 +1,6 @@
 //! Tree walk (§ 2.2), suggestion context (§ 3.1), signable arguments (§ 2.6).
 
-use rc_proto_v777::commands::{ArgType, Kind};
+use rc_packets::commands::{ArgType, Kind};
 
 use crate::reader::Reader;
 use crate::suggest::{Builder, Suggestions};

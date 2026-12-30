@@ -760,8 +760,8 @@ impl WeatherState {
     }
 
     /// Border packet (§ 4.1).
-    pub fn on_border(&mut self, p: rc_proto_v777::border::BorderPacket) {
-        use rc_proto_v777::border::BorderPacket as P;
+    pub fn on_border(&mut self, p: rc_packets::border::BorderPacket) {
+        use rc_packets::border::BorderPacket as P;
         let b = &mut self.border;
         match p {
             P::Init { x, z, old_size, new_size, ticks, max_size, warn_blocks, warn_ticks } => {

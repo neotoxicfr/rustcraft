@@ -5,7 +5,7 @@
 
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::DKind;
 use super::tests::{decos, done, dropped, meta_of, probe, ticks};
@@ -254,7 +254,7 @@ fn dust_at_x(p: &Probe, events: &[rc_client::Event], x: f64) -> i32 {
 fn sound_count(p: &Probe, events: &[rc_client::Event], name: &str) -> usize {
     let id = p.s.sound_id(name).unwrap_or_else(|| panic!("unknown sound {name}"));
     (events.iter())
-        .filter(|e| matches!(e, rc_client::Event::Sound(s) if matches!(s.sound, rc_proto_v777::play::SoundRef::Id(i) if i == id)))
+        .filter(|e| matches!(e, rc_client::Event::Sound(s) if matches!(s.sound, rc_packets::play::SoundRef::Id(i) if i == id)))
         .count()
 }
 

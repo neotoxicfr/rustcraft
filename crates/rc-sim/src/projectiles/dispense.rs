@@ -4,7 +4,7 @@
 //! and inaccuracy 6 by default, potions and bottles ×1.25 / ×0.5. The trident is not part of it:
 //! it is thrown like an ordinary item.
 
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::{PKind, Pickup, Proj};
 use crate::player::Stack;

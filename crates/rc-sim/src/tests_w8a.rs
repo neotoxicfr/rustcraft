@@ -4,7 +4,7 @@
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use crate::tests::{fresh_copy, start_test, test_world, wait_ticks};
 
@@ -187,7 +187,7 @@ fn signs_and_books() {
     assert_eq!((pos, front), (spos, true));
     link.send_raw(link.ids.sign_update, |w| {
         let lines = ["§cHello".to_owned(), "world".to_owned(), String::new(), String::new()];
-        rc_proto_v777::special::write_sign_update(w, rc_proto::BlockPos::new(spos[0], spos[1], spos[2]), &lines, true)
+        rc_packets::special::write_sign_update(w, rc_proto::BlockPos::new(spos[0], spos[1], spos[2]), &lines, true)
     })
     .unwrap();
     // The placed sign's own (empty) update tag follows its block, like the game: the text is the
@@ -202,7 +202,7 @@ fn signs_and_books() {
     // Second send without an authorised editor: ignored.
     link.send_raw(link.ids.sign_update, |w| {
         let lines = ["pirate".to_owned(), String::new(), String::new(), String::new()];
-        rc_proto_v777::special::write_sign_update(w, rc_proto::BlockPos::new(spos[0], spos[1], spos[2]), &lines, true)
+        rc_packets::special::write_sign_update(w, rc_proto::BlockPos::new(spos[0], spos[1], spos[2]), &lines, true)
     })
     .unwrap();
     // The placement's broadcast may still bring the sign's data: only a "pirate" line would say the
@@ -217,14 +217,14 @@ fn signs_and_books() {
     // Book and quill: pages then signature.
     link.send_set_creative_slot(36, Some(&stack(&data, "minecraft:writable_book", 1))).unwrap();
     link.send_raw(link.ids.edit_book, |w| {
-        rc_proto_v777::special::write_edit_book(w, 0, &["page one".to_owned(), "page two".to_owned()], Some("Title"))
+        rc_packets::special::write_edit_book(w, 0, &["page one".to_owned(), "page two".to_owned()], Some("Title"))
     })
     .unwrap();
     let written = stack(&data, "minecraft:written_book", 1).item;
     let got = wait(
         &s,
         3,
-        |e| matches!(e, Event::Inventory(rc_proto_v777::item::Inventory::Slot { slot: 36, stack: Some(st), .. }) if st.item == written),
+        |e| matches!(e, Event::Inventory(rc_packets::item::Inventory::Slot { slot: 36, stack: Some(st), .. }) if st.item == written),
     );
     assert!(got.is_some(), "book not signed");
     link.send_use_item(0, 41, 0.0, 0.0).unwrap();

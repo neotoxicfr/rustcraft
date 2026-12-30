@@ -6,7 +6,7 @@
 
 use rc_client::Event;
 use rc_proto::varint::read_varint;
-use rc_proto_v777::waypoint::{Waypoint, WaypointId, WaypointOp, WaypointPos};
+use rc_packets::waypoint::{Waypoint, WaypointId, WaypointOp, WaypointPos};
 
 use super::tests_g3f05::{T, drain, join, open, publish};
 
@@ -24,7 +24,7 @@ pub(super) fn guest_waypoints(t: &T, from: &crossbeam_channel::Receiver<Vec<u8>>
     from.try_iter()
         .filter_map(|p| {
             let mut r = rc_proto::Reader::new(&p);
-            (read_varint(&mut r).ok()? == id).then(|| rc_proto_v777::waypoint::read_waypoint(&mut r).expect("waypoint read back"))
+            (read_varint(&mut r).ok()? == id).then(|| rc_packets::waypoint::read_waypoint(&mut r).expect("waypoint read back"))
         })
         .collect()
 }

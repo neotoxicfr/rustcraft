@@ -12,8 +12,8 @@ use rc_client::link::Move;
 use rc_data::seats;
 use rc_physics::mounts::{Controls, Kind as MountKind, Mount, Pilot};
 use rc_physics::{FallRule, World as _};
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 use crate::App;
 use crate::entities::{Entity, Kind, MountView};

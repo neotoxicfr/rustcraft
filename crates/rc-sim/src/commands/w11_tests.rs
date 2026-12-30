@@ -81,7 +81,7 @@ pub(super) fn open(tag: &str) -> Option<(Server, rc_client::Session, std::path::
         world: copy.clone(),
         name: "W11".into(),
         uuid,
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
         packs: Default::default(),
     };
@@ -286,7 +286,7 @@ fn events(session: &rc_client::Session) -> Vec<rc_client::Event> {
 /// the feet, `rotate` = rotation-only packet, resolved against the source.
 #[test]
 fn teleport_and_rotate_like_the_game() {
-    use rc_proto_v777::play::relative as r;
+    use rc_packets::play::relative as r;
     let Some((mut s, session, _)) = open("w11-tp") else { return };
     s.loaded = true;
     s.yaw = 30.0;
@@ -435,7 +435,7 @@ fn levelups(s: &Server, session: &rc_client::Session) -> usize {
         .unwrap() as i32;
     events(session)
         .into_iter()
-        .filter(|e| matches!(e, rc_client::Event::Sound(p) if p.sound == rc_proto_v777::play::SoundRef::Id(id)))
+        .filter(|e| matches!(e, rc_client::Event::Sound(p) if p.sound == rc_packets::play::SoundRef::Id(id)))
         .count()
 }
 

@@ -4,7 +4,7 @@
 //! an installed game and a GPU: skipped without them (`RUSTCRAFT_OPT_REQUIRE=1`: failure).
 
 use rc_client::ChatTag;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::Component;
 use winit::keyboard::{KeyCode, ModifiersState};
 

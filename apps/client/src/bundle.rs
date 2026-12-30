@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use rc_proto::Reader;
 use rc_proto::varint::{read_varint, write_varint};
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::{Component, StyledChar};
 
 use crate::gui::{Blend, Gui};
@@ -856,9 +856,9 @@ mod tests {
     #[test]
     fn quick_move_and_swap_unselect_bundle() {
         use super::unselect_before_click as u;
-        let st = |item| Some(rc_proto_v777::item::ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() });
+        let st = |item| Some(rc_packets::item::ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() });
         let slots = vec![st(7), None, st(3)];
-        let is_bundle = |s: &rc_proto_v777::item::ItemStack| s.item == 7;
+        let is_bundle = |s: &rc_packets::item::ItemStack| s.item == 7;
         assert_eq!(u(1, 0, &slots, is_bundle), Some(0));
         assert_eq!(u(2, 0, &slots, is_bundle), Some(0));
         for mode in [0, 3, 4, 5, 6] {

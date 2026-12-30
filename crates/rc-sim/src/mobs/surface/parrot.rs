@@ -278,8 +278,8 @@ pub fn set_on_shoulder(s: &mut Server, m: &mut Mob) -> bool {
 pub fn send_shoulders(s: &Server) {
     let v = |t: &Option<Nbt>| t.as_ref().map(|t| crate::nbtio::int(t, "Variant").map_or(0, |v| (v as i32).clamp(0, 4)));
     let values = vec![
-        (19, rc_proto_v777::entity::Meta::OptionalInt(v(&s.mobs.shoulder[0]))),
-        (20, rc_proto_v777::entity::Meta::OptionalInt(v(&s.mobs.shoulder[1]))),
+        (19, rc_packets::entity::Meta::OptionalInt(v(&s.mobs.shoulder[0]))),
+        (20, rc_packets::entity::Meta::OptionalInt(v(&s.mobs.shoulder[1]))),
     ];
     let _ = s.send(rc_client::Event::Entity(rc_client::EntityEvent::Data { id: s.player_id, values }));
 }

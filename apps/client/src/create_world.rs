@@ -510,7 +510,7 @@ impl ItemIcons {
     /// Icon of the item `name` at (x, y), nothing for an unknown item or air (an empty stack).
     fn draw(&self, gui: &mut Gui, name: &str, x: i32, y: i32) {
         let Some(&item) = self.by_name.get(name).filter(|_| name != "minecraft:air") else { return };
-        let stack = rc_proto_v777::item::ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() };
+        let stack = rc_packets::item::ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() };
         let it = crate::hud::HotbarItems {
             inv: &self.inventory,
             ids: &self.ids,

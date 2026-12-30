@@ -241,7 +241,7 @@ const DEDICATED_THREADS: usize = 2;
 /// Values of a `player_position` (position, velocity, yaw, pitch): those of the packet resolved,
 /// or the current values unchanged if the player is a passenger.
 fn player_position_values(
-    p: &rc_proto_v777::play::PlayerPosition,
+    p: &rc_packets::play::PlayerPosition,
     passenger: bool,
     (pos, vel, yaw, pitch): ([f64; 3], [f64; 3], f32, f32),
 ) -> ([f64; 3], [f64; 3], f32, f32) {
@@ -251,13 +251,13 @@ fn player_position_values(
 /// Teleport resolved like the game: relative (flags) or absolute position and rotations,
 /// velocity rotated by the rotation difference if requested, then relative or absolute per axis.
 fn resolve_teleport(
-    p: &rc_proto_v777::play::PlayerPosition,
+    p: &rc_packets::play::PlayerPosition,
     pos: [f64; 3],
     vel: [f64; 3],
     yaw: f32,
     pitch: f32,
 ) -> ([f64; 3], [f64; 3], f32, f32) {
-    use rc_proto_v777::play::relative as r;
+    use rc_packets::play::relative as r;
     let has = |f: i32| p.relative & f != 0;
     let new_pos = std::array::from_fn(|i| if has([r::X, r::Y, r::Z][i]) { pos[i] } else { 0.0 } + p.pos[i]);
     let new_yaw = if has(r::YAW) { yaw } else { 0.0 } + p.yaw;
@@ -511,7 +511,7 @@ struct App {
     /// Player settings, `options.txt` file, last client information sent.
     options: options::Options,
     options_path: std::path::PathBuf,
-    last_info: rc_proto_v777::play::ClientInformation,
+    last_info: rc_packets::play::ClientInformation,
     /// Pause menu and options screens (`option-menus.md`).
     menus: menus::Menus,
     /// Window without focus since (pause after 500 ms).
@@ -570,7 +570,7 @@ mod tests_ecarts_m33;
 #[cfg(test)]
 mod tests {
     use super::{player_position_values, resolve_teleport};
-    use rc_proto_v777::play::{PlayerPosition, relative};
+    use rc_packets::play::{PlayerPosition, relative};
 
     #[test]
     fn relative_teleport_resolves_against_current_state() {
@@ -591,7 +591,7 @@ mod tests {
     /// Passenger: `player_position` ignored, acknowledged with the current values.
     #[test]
     fn passenger_ignores_player_position() {
-        let p = rc_proto_v777::play::PlayerPosition {
+        let p = rc_packets::play::PlayerPosition {
             id: 3,
             pos: [100.0, 70.0, -5.0],
             delta: [0.0; 3],

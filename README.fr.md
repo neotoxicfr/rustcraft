@@ -218,7 +218,7 @@ aussi les paquets de développement d'ALSA et d'udev). Le script de lancement Li
 | `rc-app` ([`apps/client`](apps/client)) | le client : fenêtre, rendu, interface, boucle de jeu |
 | `rc-sim`, `rc-light` | la simulation du serveur intégré, l'éclairage |
 | `rc-worldgen` | la génération du monde |
-| `rc-net`, `rc-proto`, `rc-proto-v777`, `rc-client` | réseau, chiffrement, protocole 777 |
+| `rc-net`, `rc-proto`, `rc-packets`, `rc-client` | réseau, chiffrement, protocole 777 |
 | `rc-world`, `rc-mesh`, `rc-physics`, `rc-env` | données du monde, maillage, physique, environnement |
 | `rc-assets`, `rc-data` | ressources et données lues dans l'installation du joueur |
 | `rc-text`, `rc-audio`, `rc-commands` | texte et traductions, son, arbre des commandes |

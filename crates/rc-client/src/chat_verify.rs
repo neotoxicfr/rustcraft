@@ -13,8 +13,8 @@
 use hashbrown::HashMap;
 use std::sync::Arc;
 
-use rc_proto_v777::play::PlayerChat;
-use rc_proto_v777::players::{ChatSessionData, InfoUpdate, action};
+use rc_packets::play::PlayerChat;
+use rc_packets::players::{ChatSessionData, InfoUpdate, action};
 
 use crate::session::Refetched;
 use crate::signing::{Sig, signed_content};
@@ -327,7 +327,7 @@ mod tests {
             last_seen: Vec::new(),
             unsigned: None,
             filter: (0, Vec::new()),
-            chat_type: rc_proto_v777::play::ChatTypeRef::Registry(0),
+            chat_type: rc_packets::play::ChatTypeRef::Registry(0),
             sender_name: None,
             target_name: None,
         }
@@ -349,7 +349,7 @@ mod tests {
         let key_sig = rsa_sign(&service.private, true, &payload);
         let services = vec![rsa_from_spki(&service.spki).unwrap().to_vec()];
         let mut r = Remote::new(enforced, Arc::new(services));
-        let entry = rc_proto_v777::players::InfoEntry {
+        let entry = rc_packets::players::InfoEntry {
             uuid: player,
             chat_key: Some(ChatSessionData {
                 session: 99,
@@ -420,7 +420,7 @@ mod tests {
         let (mut r, _) = setup(true);
         r.apply(&InfoUpdate {
             actions: action::ADD_PLAYER,
-            entries: vec![rc_proto_v777::players::InfoEntry { uuid: 8, ..Default::default() }],
+            entries: vec![rc_packets::players::InfoEntry { uuid: 8, ..Default::default() }],
         })
         .unwrap();
         assert_eq!(r.validate(&chat(8, 0, "x", None), &[], 0), Verdict::Rejected);
@@ -430,7 +430,7 @@ mod tests {
         let mut open = Remote::new(true, Arc::new(Vec::new()));
         open.apply(&InfoUpdate {
             actions: action::ADD_PLAYER,
-            entries: vec![rc_proto_v777::players::InfoEntry { uuid: 8, ..Default::default() }],
+            entries: vec![rc_packets::players::InfoEntry { uuid: 8, ..Default::default() }],
         })
         .unwrap();
         assert_eq!(open.validate(&chat(8, 0, "x", None), &[], 0), Verdict::Accepted { signed: false });
@@ -448,7 +448,7 @@ mod tests {
         // Session whose key is not signed by the services: fallback (refusal, enforced).
         let (mut r, _) = setup(true);
         let pk = player_keys();
-        let entry = rc_proto_v777::players::InfoEntry {
+        let entry = rc_packets::players::InfoEntry {
             uuid: 7,
             chat_key: Some(ChatSessionData { session: 1, expires_ms: i64::MAX, key: pk.spki, signature: vec![0; 512] }),
             ..Default::default()
@@ -456,7 +456,7 @@ mod tests {
         r.apply(&InfoUpdate { actions: action::INITIALIZE_CHAT, entries: vec![entry] }).unwrap();
         assert!(matches!(r.players.get(&7), Some(Validator::RejectAll)));
         // Unreadable key: packet refused.
-        let entry = rc_proto_v777::players::InfoEntry {
+        let entry = rc_packets::players::InfoEntry {
             uuid: 7,
             chat_key: Some(ChatSessionData { key: vec![1, 2, 3], ..Default::default() }),
             ..Default::default()

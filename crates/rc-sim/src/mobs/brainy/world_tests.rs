@@ -5,8 +5,8 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::Inventory;
+use rc_packets::entity::Meta;
+use rc_packets::item::Inventory;
 
 use super::super::super::mob::Mob;
 use super::super::super::species::Kind;

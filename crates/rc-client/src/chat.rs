@@ -2,7 +2,7 @@
 //! offline server (unsigned, accepted).
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::{ChatType, ChatTypeRef, Decoration, PlayerChat};
+use rc_packets::play::{ChatType, ChatTypeRef, Decoration, PlayerChat};
 use rc_text::{Arg, Component};
 
 use crate::ChatTag;

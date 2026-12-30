@@ -5,7 +5,7 @@
 //! there is one and the client's default otherwise; those left out here are listed in the spec.
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::entities::{Entities, Entity, Kind};
 use crate::hotbars::{RAW, stack_to_nbt};

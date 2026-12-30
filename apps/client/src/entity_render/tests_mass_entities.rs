@@ -6,8 +6,8 @@
 use super::tests_c3m11::{digest, prep};
 use super::tests_g2f03::{Kit, kit};
 use super::*;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 /// The eight items of the `dropped-items` bench scene.
 const GROUND_ITEMS: [&str; 8] = [
@@ -29,7 +29,7 @@ fn spawn(k: &Kit, kind: &str, id: i32, pos: [f64; 3]) -> Entity {
         .position(|n| n.strip_prefix("minecraft:") == Some(kind))
         .unwrap_or_else(|| panic!("kind {kind} missing from the 26.3 registry"));
     let mut all = crate::entities::Entities { type_names: names, ..Default::default() };
-    let add = rc_proto_v777::entity::AddEntity {
+    let add = rc_packets::entity::AddEntity {
         id,
         uuid: 0x7000_0000 + id as u128 * 7919,
         kind: type_id as i32,

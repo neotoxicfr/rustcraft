@@ -1,7 +1,7 @@
 //! Tests of family F11: info sheets, panda genes, Manhattan traversal, bamboo search
 //! order, anger, construction (goal draws), metadata and NBT.
 
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::super::jrand::JRand;
 use super::super::mob::Mob;

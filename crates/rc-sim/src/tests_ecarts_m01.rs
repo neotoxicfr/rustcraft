@@ -3,7 +3,7 @@
 //! 26.3 data cache and the client jar are required (absent: FAILURE).
 
 use rc_client::Event;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use crate::blocks::probe::{Probe, state_string};
 use crate::minecart::{CKind, Cart};

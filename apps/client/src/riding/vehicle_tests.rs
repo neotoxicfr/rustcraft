@@ -7,7 +7,7 @@
 use super::*;
 use crate::entities::Entities;
 use rc_client::EntityEvent;
-use rc_proto_v777::entity::AddEntity;
+use rc_packets::entity::AddEntity;
 
 /// Local player (never in the entity table).
 const LOCAL: i32 = 7_777;
@@ -156,7 +156,7 @@ fn moved_passenger_leaves_its_previous_vehicle() {
 #[test]
 fn attributes_do_not_outlive_their_entity() {
     let names: Vec<String> = ["minecraft:scale", "minecraft:max_health"].map(String::from).to_vec();
-    let attr = |id: i32, base: f64| rc_proto_v777::play::Attribute { id, base, modifiers: Vec::new() };
+    let attr = |id: i32, base: f64| rc_packets::play::Attribute { id, base, modifiers: Vec::new() };
     let mut ents = world();
     add(&mut ents, 5);
     crate::app_events::store_attributes(ents.map.get_mut(&5).expect("spawned"), &[attr(0, 3.0), attr(1, 30.0)], &names);

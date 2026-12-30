@@ -1,7 +1,7 @@
 //! Player inventory on the client side (`docs/specs/hud.md` § 6): menu 0 (46 slots), cursor
 //! stack, "pop" counter of the hotbar slots; open container (`inventories.md` § 1).
 
-use rc_proto_v777::item::{Inventory, ItemStack};
+use rc_packets::item::{Inventory, ItemStack};
 
 use crate::menu::Kind;
 

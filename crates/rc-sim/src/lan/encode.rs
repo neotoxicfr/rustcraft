@@ -1,6 +1,6 @@
 //! Integrated server events → game packets of protocol 777 (LAN, S9). The in-memory link of
 //! singleplayer publishes already decoded `Event`s; a remote client receives their network form,
-//! the exact inverse of the decoders (`rc-proto-v777`, `rc-client`).
+//! the exact inverse of the decoders (`rc-packets`, `rc-client`).
 
 use rc_client::EntityEvent;
 use rc_client::Event;
@@ -8,8 +8,8 @@ use rc_client::ids::Ids;
 use rc_proto::nbt::{self, Nbt};
 use rc_proto::varint::{write_varint, write_varlong};
 use rc_proto::{BlockPos, Encode, write_str};
-use rc_proto_v777::entity::{Meta, Particle};
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::{Meta, Particle};
+use rc_packets::item::ItemStack;
 
 use crate::server::Server;
 
@@ -119,7 +119,7 @@ fn cost(w: &mut Vec<u8>, s: &ItemStack) {
 /// `merchant_offers`: window, offers (price, result, optional second price, sold out,
 /// uses, maximum, experience, special difference, multiplier, demand), level,
 /// experience, progress bar, restocking.
-pub(crate) fn merchant_offers(w: &mut Vec<u8>, m: &rc_proto_v777::special::MerchantOffers) {
+pub(crate) fn merchant_offers(w: &mut Vec<u8>, m: &rc_packets::special::MerchantOffers) {
     write_varint(w, m.window);
     write_varint(w, m.offers.len() as i32);
     for o in &m.offers {
@@ -143,7 +143,7 @@ pub(crate) fn merchant_offers(w: &mut Vec<u8>, m: &rc_proto_v777::special::Merch
 }
 
 /// `map_item_data`: map, scale, lock, optional decorations, optional rectangle.
-pub(crate) fn map_item_data(w: &mut Vec<u8>, m: &rc_proto_v777::map::MapItemData) {
+pub(crate) fn map_item_data(w: &mut Vec<u8>, m: &rc_packets::map::MapItemData) {
     write_varint(w, m.id);
     m.scale.encode(w);
     m.locked.encode(w);
@@ -211,7 +211,7 @@ fn particle_options(w: &mut Vec<u8>, opts: &str, p: &Particle) {
             None => [1, 1, 0, 0].into_iter().for_each(|v| write_varint(w, v)),
         },
         "vibration" => {
-            use rc_proto_v777::entity::VibDest;
+            use rc_packets::entity::VibDest;
             let (dest, ticks) = p.vib.unwrap_or((VibDest::Block([0, 0, 0]), 0));
             match dest {
                 VibDest::Block(b) => {
@@ -398,7 +398,7 @@ impl Server {
     }
 
     fn entity_packets(&self, ids: &Ids, e: &EntityEvent, out: &mut Vec<Vec<u8>>) {
-        use rc_proto_v777::entity::Delta;
+        use rc_packets::entity::Delta;
         match e {
             EntityEvent::Add(a) => out.push(pk(ids.add_entity, |w| {
                 write_varint(w, a.id);
@@ -562,7 +562,7 @@ impl Server {
     }
 
     /// Batch of chunks of a network connection: start, chunks, end with their count.
-    pub(crate) fn chunk_batch(&self, chunks: &[rc_proto_v777::chunk::ChunkPacket]) -> Vec<Vec<u8>> {
+    pub(crate) fn chunk_batch(&self, chunks: &[rc_packets::chunk::ChunkPacket]) -> Vec<Vec<u8>> {
         let ids = *self.peer.ids();
         let mut out = Vec::with_capacity(chunks.len() + 2);
         out.push(pk(ids.chunk_batch_start, |_| {}));
@@ -574,7 +574,7 @@ impl Server {
     }
 
     /// Chunk packet with light.
-    fn chunk_body(&self, w: &mut Vec<u8>, c: &rc_proto_v777::chunk::ChunkPacket) {
+    fn chunk_body(&self, w: &mut Vec<u8>, c: &rc_packets::chunk::ChunkPacket) {
         c.x.encode(w);
         c.z.encode(w);
         write_varint(w, c.heightmaps.len() as i32);
@@ -658,7 +658,7 @@ impl Server {
                 write_varint(w, *z);
                 light(w, l);
             })),
-            Event::Waypoint(p) => out.push(pk(ids.waypoint, |w| rc_proto_v777::waypoint::write_waypoint(w, p))),
+            Event::Waypoint(p) => out.push(pk(ids.waypoint, |w| rc_packets::waypoint::write_waypoint(w, p))),
             Event::Chat { component, .. } => out.push(pk(ids.system_chat, |w| {
                 text(w, component);
                 false.encode(w);
@@ -702,7 +702,7 @@ impl Server {
                 }
             })),
             Event::Sound(s) => {
-                use rc_proto_v777::play::SoundRef;
+                use rc_packets::play::SoundRef;
                 let sref = |w: &mut Vec<u8>| match &s.sound {
                     SoundRef::Id(i) => write_varint(w, i + 1),
                     SoundRef::Named(n) => {
@@ -764,7 +764,7 @@ impl Server {
             })),
             Event::Score(s) => score(&ids, s, out),
             Event::Boss(b) => out.push(pk(ids.boss_event, |w| {
-                use rc_proto_v777::play::BossOp;
+                use rc_packets::play::BossOp;
                 b.id.encode(w);
                 match &b.op {
                     BossOp::Add { name, progress, color, style, flags } => {
@@ -825,7 +825,7 @@ impl Server {
             })),
             Event::HeldSlot(s) => out.push(pk(ids.set_held_slot, |w| write_varint(w, *s))),
             Event::Inventory(inv) => {
-                use rc_proto_v777::item::Inventory;
+                use rc_packets::item::Inventory;
                 match inv {
                     Inventory::Content { container, state, slots, carried } => {
                         out.push(pk(ids.container_set_content, |w| {
@@ -979,8 +979,8 @@ impl Server {
                 }
                 self.particle(w, &x.particle);
                 match &x.sound {
-                    rc_proto_v777::play::SoundRef::Id(i) => write_varint(w, i + 1),
-                    rc_proto_v777::play::SoundRef::Named(n) => {
+                    rc_packets::play::SoundRef::Id(i) => write_varint(w, i + 1),
+                    rc_packets::play::SoundRef::Named(n) => {
                         write_varint(w, 0);
                         write_str(w, n);
                         false.encode(w);
@@ -1179,10 +1179,10 @@ impl Server {
     }
 
     /// Spawn information of the current player (`respawn`).
-    pub(crate) fn lan_spawn_info(&self) -> rc_proto_v777::config::SpawnInfo {
+    pub(crate) fn lan_spawn_info(&self) -> rc_packets::config::SpawnInfo {
         let t = self.dimension_type_of(&self.dim.name);
         let dt = self.regs.entries("minecraft:dimension_type").iter().position(|n| *n == t).unwrap_or(0) as i32;
-        rc_proto_v777::config::SpawnInfo {
+        rc_packets::config::SpawnInfo {
             dimension_type: dt,
             dimension: self.dim.name.clone(),
             hashed_seed: crate::server::sha256_seed(self.seed()),
@@ -1197,7 +1197,7 @@ impl Server {
     }
 }
 
-fn spawn_info(w: &mut Vec<u8>, s: &rc_proto_v777::config::SpawnInfo) {
+fn spawn_info(w: &mut Vec<u8>, s: &rc_packets::config::SpawnInfo) {
     write_varint(w, s.dimension_type);
     write_str(w, &s.dimension);
     s.hashed_seed.encode(w);
@@ -1402,7 +1402,7 @@ fn bitset(w: &mut Vec<u8>, words: &[u64]) {
     w.extend_from_slice(&bytes);
 }
 
-fn light(w: &mut Vec<u8>, l: &rc_proto_v777::chunk::LightData) {
+fn light(w: &mut Vec<u8>, l: &rc_packets::chunk::LightData) {
     let mask = |layers: &[rc_world::LightLayer]| {
         let mut m = vec![0u64; layers.len().div_ceil(64).max(1)];
         for (i, x) in layers.iter().enumerate() {
@@ -1434,7 +1434,7 @@ fn light(w: &mut Vec<u8>, l: &rc_proto_v777::chunk::LightData) {
 }
 
 /// Properties of a profile (signed skin): count, then name, value and optional signature.
-pub(crate) fn properties(w: &mut Vec<u8>, props: &[rc_proto_v777::players::Property]) {
+pub(crate) fn properties(w: &mut Vec<u8>, props: &[rc_packets::players::Property]) {
     write_varint(w, props.len() as i32);
     for p in props {
         write_str(w, &p.name);
@@ -1446,8 +1446,8 @@ pub(crate) fn properties(w: &mut Vec<u8>, props: &[rc_proto_v777::players::Prope
     }
 }
 
-fn info_update(w: &mut Vec<u8>, u: &rc_proto_v777::players::InfoUpdate) {
-    use rc_proto_v777::players::action;
+fn info_update(w: &mut Vec<u8>, u: &rc_packets::players::InfoUpdate) {
+    use rc_packets::players::action;
     w.push(u.actions);
     write_varint(w, u.entries.len() as i32);
     for e in &u.entries {
@@ -1482,8 +1482,8 @@ fn info_update(w: &mut Vec<u8>, u: &rc_proto_v777::players::InfoUpdate) {
     }
 }
 
-fn number_format(w: &mut Vec<u8>, f: &rc_proto_v777::scores::NumberFormat) {
-    use rc_proto_v777::scores::NumberFormat;
+fn number_format(w: &mut Vec<u8>, f: &rc_packets::scores::NumberFormat) {
+    use rc_packets::scores::NumberFormat;
     match f {
         NumberFormat::Blank => write_varint(w, 0),
         NumberFormat::Styled(n) => {
@@ -1497,15 +1497,15 @@ fn number_format(w: &mut Vec<u8>, f: &rc_proto_v777::scores::NumberFormat) {
     }
 }
 
-fn opt_format(w: &mut Vec<u8>, f: Option<&rc_proto_v777::scores::NumberFormat>) {
+fn opt_format(w: &mut Vec<u8>, f: Option<&rc_packets::scores::NumberFormat>) {
     f.is_some().encode(w);
     if let Some(f) = f {
         number_format(w, f);
     }
 }
 
-fn score(ids: &Ids, s: &rc_proto_v777::scores::ScoreEvent, out: &mut Vec<Vec<u8>>) {
-    use rc_proto_v777::scores::ScoreEvent;
+fn score(ids: &Ids, s: &rc_packets::scores::ScoreEvent, out: &mut Vec<Vec<u8>>) {
+    use rc_packets::scores::ScoreEvent;
     match s {
         ScoreEvent::Objective { name, mode, display, hearts, format } => out.push(pk(ids.set_objective, |w| {
             write_str(w, name);
@@ -1561,8 +1561,8 @@ fn score(ids: &Ids, s: &rc_proto_v777::scores::ScoreEvent, out: &mut Vec<Vec<u8>
     }
 }
 
-fn border(ids: &Ids, b: &rc_proto_v777::border::BorderPacket, out: &mut Vec<Vec<u8>>) {
-    use rc_proto_v777::border::BorderPacket as B;
+fn border(ids: &Ids, b: &rc_packets::border::BorderPacket, out: &mut Vec<Vec<u8>>) {
+    use rc_packets::border::BorderPacket as B;
     out.push(match *b {
         B::Init { x, z, old_size, new_size, ticks, max_size, warn_blocks, warn_ticks } => {
             pk(ids.initialize_border, |w| {
@@ -1592,7 +1592,7 @@ fn border(ids: &Ids, b: &rc_proto_v777::border::BorderPacket, out: &mut Vec<Vec<
 }
 
 /// Tags per registry (configuration and play).
-pub fn tags(w: &mut Vec<u8>, t: &rc_proto_v777::play::Tags) {
+pub fn tags(w: &mut Vec<u8>, t: &rc_packets::play::Tags) {
     write_varint(w, t.len() as i32);
     for (reg, list) in t {
         write_str(w, reg);
@@ -1623,7 +1623,7 @@ fn trail_options_round_trip() {
     let mut w = Vec::new();
     write_varint(&mut w, 0);
     particle_options(&mut w, "trail", &p);
-    let codec = rc_proto_v777::entity::MetaCodec::new(Default::default(), &["minecraft:trail".to_owned()]);
+    let codec = rc_packets::entity::MetaCodec::new(Default::default(), &["minecraft:trail".to_owned()]);
     let mut r = rc_proto::Reader::new(&w);
     assert_eq!(codec.particle(&mut r).expect("decoded"), p);
     assert!(r.is_empty());
@@ -1634,8 +1634,8 @@ fn trail_options_round_trip() {
 #[cfg(test)]
 #[test]
 fn item_options_round_trip() {
-    let items = rc_proto_v777::item::ItemCodec::new(&["minecraft:item_model".to_owned()], &[]);
-    let codec = rc_proto_v777::entity::MetaCodec::new(items, &["minecraft:item".to_owned()]);
+    let items = rc_packets::item::ItemCodec::new(&["minecraft:item_model".to_owned()], &[]);
+    let codec = rc_packets::entity::MetaCodec::new(items, &["minecraft:item".to_owned()]);
     let mut p = Particle::plain(0);
     let model = b"\x05stick".to_vec().into_boxed_slice();
     p.item = Some(Box::new(ItemStack { item: 5, count: 1, added: vec![(0, model)], removed: Vec::new() }));
@@ -1653,14 +1653,14 @@ fn item_options_round_trip() {
 #[test]
 fn geyser_and_vibration_options_round_trip() {
     let names = ["minecraft:geyser", "minecraft:geyser_base", "minecraft:vibration"].map(str::to_owned);
-    let codec = rc_proto_v777::entity::MetaCodec::new(Default::default(), &names);
+    let codec = rc_packets::entity::MetaCodec::new(Default::default(), &names);
     let mut geyser = Particle::plain(0);
     geyser.state = 7;
     let mut base = Particle::plain(1);
     base.state = 3;
     base.scale = 0.75;
     let mut vib = Particle::plain(2);
-    vib.vib = Some((rc_proto_v777::entity::VibDest::Block([-12, 64, 900]), 25));
+    vib.vib = Some((rc_packets::entity::VibDest::Block([-12, 64, 900]), 25));
     for (p, opts) in [(geyser, "geyser"), (base, "geyser_base"), (vib, "vibration")] {
         let mut w = Vec::new();
         write_varint(&mut w, p.kind);
@@ -1837,9 +1837,9 @@ pub(crate) mod container_tests {
         rc_proto::varint::write_varint(&mut w, sec.len() as i32);
         w.extend_from_slice(&sec);
         rc_proto::varint::write_varint(&mut w, 0);
-        super::light(&mut w, &rc_proto_v777::chunk::LightData::default());
-        let ctx = rc_proto_v777::chunk::ChunkContext::new(1, STATES, BIOMES);
-        let mut p = rc_proto_v777::chunk::read_chunk(&mut rc_proto::Reader::new(&w), &ctx).expect("decoding");
+        super::light(&mut w, &rc_packets::chunk::LightData::default());
+        let ctx = rc_packets::chunk::ChunkContext::new(1, STATES, BIOMES);
+        let mut p = rc_packets::chunk::read_chunk(&mut rc_proto::Reader::new(&w), &ctx).expect("decoding");
         let s = p.sections.pop().unwrap();
         (s.blocks, s.biomes)
     }

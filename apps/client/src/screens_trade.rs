@@ -1,8 +1,8 @@
 //! Trading screen (`docs/specs/special-screens.md` § 1): offers, adjusted price, prediction
 //! of the result, payment filling and `select_trade`, experience bar, scrolling.
 
-use rc_proto_v777::item::ItemStack;
-use rc_proto_v777::special::{MerchantOffers, Offer};
+use rc_packets::item::ItemStack;
+use rc_packets::special::{MerchantOffers, Offer};
 use rc_text::StyledChar;
 
 use crate::inventory::Container;
@@ -491,7 +491,7 @@ impl crate::App {
         self.inventory.sync_from_container();
         self.trade_predict();
         let link = &self.session.link;
-        let _ = link.send_raw(link.ids.select_trade, |w| rc_proto_v777::special::write_select_trade(w, index as i32));
+        let _ = link.send_raw(link.ids.select_trade, |w| rc_packets::special::write_select_trade(w, index as i32));
     }
 
     /// Any button coming up lets the scrollbar go; the release then reaches the slots.

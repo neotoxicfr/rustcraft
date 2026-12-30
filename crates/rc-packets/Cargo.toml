@@ -1,5 +1,5 @@
 [package]
-name = "rc-proto-v777"
+name = "rc-packets"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

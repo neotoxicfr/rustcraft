@@ -1684,7 +1684,7 @@ impl Server {
             }
             Goal::Beg { time, .. } => {
                 *time = reduced(40 + m.rng.next_int_bound(40));
-                m.set(super::mob::WOLF_INTERESTED, rc_proto_v777::entity::Meta::Bool(true));
+                m.set(super::mob::WOLF_INTERESTED, rc_packets::entity::Meta::Bool(true));
             }
             Goal::EndermanFreeze { .. } => m.nav.stop(),
             Goal::CatRelax { goal_pos: Some(p), .. } => {
@@ -1814,7 +1814,7 @@ impl Server {
                 m.nav.stop();
                 super::nav::set_malus(m, super::nav::PathType::Water, *old_water);
             }
-            Goal::Beg { .. } => m.set(super::mob::WOLF_INTERESTED, rc_proto_v777::entity::Meta::Bool(false)),
+            Goal::Beg { .. } => m.set(super::mob::WOLF_INTERESTED, rc_packets::entity::Meta::Bool(false)),
             Goal::OcelotAttack { target, .. } => {
                 *target = None;
                 m.nav.stop();

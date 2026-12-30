@@ -3,7 +3,7 @@
 //! if it kills; magic 5 otherwise; wither effect depending on difficulty) and the power-1 explosion
 //! (blue skull: destructible blocks of resistance 0.8 at most).
 
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::super::mob::Ent;
 use crate::player::Stack;

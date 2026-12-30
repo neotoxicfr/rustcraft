@@ -163,7 +163,7 @@ mod tests {
     use super::super::super::tests_g2f03::kit;
     use super::super::super::tests_mass_entities::tnt_heap;
     use super::*;
-    use rc_proto_v777::entity::Meta;
+    use rc_packets::entity::Meta;
 
     /// Two TNT showing different blocks, drawn one after the other every frame, each keep their
     /// pose: it is built once per state, not rebuilt (and reallocated) at every swap. Needs the

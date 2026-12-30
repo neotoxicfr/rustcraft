@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::sync::{LazyLock, Mutex};
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::StyledChar;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::KeyCode;
@@ -138,7 +138,7 @@ fn mannequin<'a>(
     let armor_stand = |name: &String| name.strip_prefix("minecraft:").unwrap_or(name) == "armor_stand";
     let kept_kind = kept.as_ref().and_then(|e| all.type_names.get(usize::try_from(e.kind_id).ok()?));
     if !kept_kind.is_some_and(armor_stand) {
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: STAND_ID,
             uuid: 0,
             kind: all.type_names.iter().position(armor_stand).map_or(-1, |i| i as i32),
@@ -153,7 +153,7 @@ fn mannequin<'a>(
         *kept = all.map.remove(&STAND_ID);
         let e = kept.as_mut()?;
         // Stand flags (index 15): 4 arms, 8 no base.
-        e.meta.insert(15, rc_proto_v777::entity::Meta::Byte(4 | 8));
+        e.meta.insert(15, rc_packets::entity::Meta::Byte(4 | 8));
         (e.body, e.body_o, e.head, e.head_o, e.yaw, e.yaw_o) = (210.0, 210.0, 210.0, 210.0, 210.0, 210.0);
     }
     let e = kept.as_mut()?;

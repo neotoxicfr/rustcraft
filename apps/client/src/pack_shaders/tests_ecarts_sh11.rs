@@ -318,7 +318,7 @@ impl World {
             let glowing = Nbt::Byte(glowing.into());
             let text = [("messages", messages), ("color", string(color)), ("has_glowing_text", glowing)];
             let sides = compound(&[("front_text", compound(&text)), ("back_text", compound(&text))]);
-            rc_proto_v777::chunk::BlockEntity { x, y: 64, z: 1, kind: sign, data: Some(sides) }
+            rc_packets::chunk::BlockEntity { x, y: 64, z: 1, kind: sign, data: Some(sides) }
         };
         let column: Vec<_> = (0..).zip(SIGNS).map(one).collect();
         let mut blocks = BlockEntities::new(data.clone());
@@ -328,7 +328,7 @@ impl World {
         let kind = rank("minecraft:entity_type", "minecraft:text_display");
         let mut entities = Entities { type_names, ..Default::default() };
         for (id, (text, width, flags)) in (0..).zip(Self::floating_texts()) {
-            let add = rc_proto_v777::entity::AddEntity {
+            let add = rc_packets::entity::AddEntity {
                 id,
                 uuid: 1 + id as u128,
                 kind,
@@ -340,7 +340,7 @@ impl World {
                 data: 0,
             };
             entities.apply(rc_client::EntityEvent::Add(Box::new(add)));
-            use rc_proto_v777::entity::Meta;
+            use rc_packets::entity::Meta;
             let values = vec![(23, Meta::Component(text)), (24, Meta::Int(width)), (27, Meta::Byte(flags))];
             entities.apply(rc_client::EntityEvent::Data { id, values });
         }
@@ -864,7 +864,7 @@ fn a_centred_text_is_centred_by_whole_units() {
 fn the_names_on_the_map_of_a_cartography_table_have_no_background() {
     use crate::gui::tests_opt;
     use crate::menu::Kind;
-    use rc_proto_v777::map::{MapDecoration, MapItemData, MapPatch};
+    use rc_packets::map::{MapDecoration, MapItemData, MapPatch};
     let Some(e) = tests_opt::env() else { return };
     let _one_at_a_time = crate::tooltips::test_fixture::world_inputs_lock();
     let world = crate::tooltips::test_fixture::TooltipWorld::new();

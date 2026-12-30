@@ -8,8 +8,8 @@
 //! item with the wanted matrix.
 
 use rc_assets::geom::Dir;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 use super::*;
 
@@ -2559,7 +2559,7 @@ mod display_tests {
     use super::*;
     use crate::entities::Entities;
     use rc_client::EntityEvent;
-    use rc_proto_v777::entity::{AddEntity, Meta};
+    use rc_packets::entity::{AddEntity, Meta};
 
     /// A block display spawned (id 7), with no data received.
     fn display() -> Entities {

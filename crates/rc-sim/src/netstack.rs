@@ -7,8 +7,8 @@ use hashbrown::HashMap;
 
 use rc_commands::component_net::{self, RegistryIds};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::container::{ComponentHasher, FingerprintedStack};
-use rc_proto_v777::item::ItemStack;
+use rc_packets::container::{ComponentHasher, FingerprintedStack};
+use rc_packets::item::ItemStack;
 
 use crate::items::Items;
 use crate::player::Stack;
@@ -110,7 +110,7 @@ mod tests {
 
     use rc_proto::Reader;
     use rc_proto::varint::write_varint as vi;
-    use rc_proto_v777::item::ItemCodec;
+    use rc_packets::item::ItemCodec;
 
     use super::*;
 

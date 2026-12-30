@@ -41,7 +41,7 @@ pub struct Shared {
     /// Known packs asked of each guest (the current selection's); replaced by a data reload.
     pub known_packs: std::sync::Mutex<Vec<String>>,
     /// Registry tags sent during configuration; replaced by a data reload.
-    pub tags: std::sync::Mutex<rc_proto_v777::play::Tags>,
+    pub tags: std::sync::Mutex<rc_packets::play::Tags>,
     pub stop: AtomicBool,
     /// World icon (`data:image/png;base64,…`, 64 × 64) for the status.
     pub icon: Option<String>,
@@ -83,10 +83,10 @@ pub struct Joined {
     pub name: String,
     pub uuid: u128,
     /// Properties of the verified profile (signed skin); empty offline.
-    pub properties: Vec<rc_proto_v777::players::Property>,
+    pub properties: Vec<rc_packets::players::Property>,
     /// Smoothed latency (ms) measured during the configuration.
     pub latency: i32,
-    pub info: rc_proto_v777::play::ClientInformation,
+    pub info: rc_packets::play::ClientInformation,
     /// Server packets (identifier + body) to the client.
     pub out: Sender<Vec<u8>>,
     /// Client packets (identifier + body); closed on disconnection.
@@ -378,7 +378,7 @@ pub(crate) fn handle(
     let mut r = Reader::new(&p);
     let _ = read_varint(&mut r);
     let name = read_str(&mut r, 16).map_err(std::io::Error::other)?.to_owned();
-    if protocol != rc_proto_v777::PROTOCOL {
+    if protocol != rc_packets::PROTOCOL {
         let msg = serde_json::json!({ "translate": wrong_version(protocol), "with": ["26.3"] }).to_string();
         io.send_with(ids.login_disconnect, |w| write_str(w, &msg))?;
         return Ok(());
@@ -444,7 +444,7 @@ pub(crate) fn handle(
     io.send_with(features, |w| write_features(w, &sh.features))?;
     let asked = sh.known_packs.lock().unwrap_or_else(|e| e.into_inner()).clone();
     io.send_with(ids.cfg_select_known_packs, |w| write_known_packs(w, &asked, &d.version))?;
-    let mut info = rc_proto_v777::play::ClientInformation::default();
+    let mut info = rc_packets::play::ClientInformation::default();
     let reply = loop {
         let p = io.next()?;
         let mut r = Reader::new(&p);
@@ -595,8 +595,8 @@ pub(crate) fn write_features(w: &mut Vec<u8>, features: &[String]) {
     }
 }
 
-fn read_info(r: &mut Reader<'_>) -> Option<rc_proto_v777::play::ClientInformation> {
-    Some(rc_proto_v777::play::ClientInformation {
+fn read_info(r: &mut Reader<'_>) -> Option<rc_packets::play::ClientInformation> {
+    Some(rc_packets::play::ClientInformation {
         language: read_str(r, 16).ok()?.to_owned(),
         view_distance: u8::decode(r).ok()?,
         chat_visibility: read_varint(r).ok()?,
@@ -657,7 +657,7 @@ pub(crate) fn status_json(sh: &Shared, version: &str, names: &[(String, u128, bo
     }
     // Fields in the game's order (description, players, version, favicon); those of the inner objects
     // are already in the alphabetical order of serde_json.
-    let version = serde_json::json!({ "name": version, "protocol": rc_proto_v777::PROTOCOL });
+    let version = serde_json::json!({ "name": version, "protocol": rc_packets::PROTOCOL });
     let icon =
         sh.icon.as_ref().map(|i| format!(",\"favicon\":{}", serde_json::Value::from(i.as_str()))).unwrap_or_default();
     format!(
@@ -743,7 +743,7 @@ mod tests {
         let (server, _) = l.accept().expect("accept");
         let mut handshake = Vec::new();
         write_varint(&mut handshake, 0);
-        write_varint(&mut handshake, rc_proto_v777::PROTOCOL);
+        write_varint(&mut handshake, rc_packets::PROTOCOL);
         write_str(&mut handshake, "localhost");
         25565u16.encode(&mut handshake);
         write_varint(&mut handshake, 2);
@@ -826,7 +826,7 @@ mod tests {
         let mut enc = FrameEncoder::new();
         let mut sent = Vec::new();
         let handshake = packet(0, |w| {
-            write_varint(w, rc_proto_v777::PROTOCOL);
+            write_varint(w, rc_packets::PROTOCOL);
             write_str(w, "localhost");
             25565u16.encode(w);
             write_varint(w, 2);

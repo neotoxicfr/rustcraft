@@ -6,7 +6,7 @@ use super::keyframes::testkit;
 use super::*;
 use crate::item_atlas::special_glint_uv;
 use rc_assets::geom::Dir;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 /// The game's projection redone step by step: position / k, half-turn around y, quarter turn
 /// backwards around x, face-specific rotation, then (−x, −y) / 128.
@@ -82,7 +82,7 @@ fn display_context_sets_glint_scale() {
 fn special_glint_scale_reaches_instances() {
     let Some(mut k) = super::tests_g2f03::kit() else { return };
     let glint = k.r.ids.of("minecraft:enchantment_glint_override").expect("glint component");
-    let compass = rc_proto_v777::item::ItemStack {
+    let compass = rc_packets::item::ItemStack {
         item: k.item("minecraft:compass"),
         count: 1,
         added: vec![(glint, Box::new([1u8]))],

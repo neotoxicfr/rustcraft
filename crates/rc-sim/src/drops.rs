@@ -8,7 +8,7 @@ use rc_physics::Aabb;
 use rc_physics::body::{Body, Follow};
 use rc_physics::{cos_t as cos, sin_t as sin};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::{AddEntity, Meta};
+use rc_packets::entity::{AddEntity, Meta};
 
 use crate::commands::ents::E;
 use crate::common_fields::Kept;
@@ -2251,7 +2251,7 @@ impl Server {
     }
 
     /// Equipment of a kept entity (`equipment`: hands, armor), by network slot.
-    fn kept_equipment(&self, e: &rc_proto::nbt::Nbt) -> rc_proto_v777::entity::Equipment {
+    fn kept_equipment(&self, e: &rc_proto::nbt::Nbt) -> rc_packets::entity::Equipment {
         let slot_of = |k: &str| match k {
             "mainhand" => Some(0u8),
             "offhand" => Some(1),

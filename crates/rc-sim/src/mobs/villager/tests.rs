@@ -243,7 +243,7 @@ fn villager_takes_composter() {
     wait_scene(&s, 40, |e| {
         if let Event::Entity(EntityEvent::Data { values, .. }) = e {
             got |= values.iter().any(|(i, v)| {
-                *i == 19 && matches!(v, rc_proto_v777::entity::Meta::Villager([_, p, _]) if *p == farmer)
+                *i == 19 && matches!(v, rc_packets::entity::Meta::Villager([_, p, _]) if *p == farmer)
             });
         }
         got
@@ -311,17 +311,17 @@ fn trade_with_farmer() {
     eprintln!("last villager movement at click {pos:?}");
     let window = window.expect("trading screen");
     assert_eq!(got_offers, Some(1));
-    s.link.send_raw(s.link.ids.select_trade, |w| rc_proto_v777::special::write_select_trade(w, 0)).unwrap();
+    s.link.send_raw(s.link.ids.select_trade, |w| rc_packets::special::write_select_trade(w, 0)).unwrap();
     let emerald = data
         .registry("minecraft:item")
         .and_then(|r| r.entries.iter().position(|e| e == "minecraft:emerald"))
         .map(|i| i as i32);
     let mut result_shown = false;
     wait_for(&s, 5, |e| {
-        if let Event::Inventory(rc_proto_v777::item::Inventory::Slot { slot: 2, stack: Some(st), .. }) = e {
+        if let Event::Inventory(rc_packets::item::Inventory::Slot { slot: 2, stack: Some(st), .. }) = e {
             result_shown |= Some(st.item) == emerald;
         }
-        if let Event::Inventory(rc_proto_v777::item::Inventory::Content { slots, .. }) = e {
+        if let Event::Inventory(rc_packets::item::Inventory::Content { slots, .. }) = e {
             result_shown |= slots.get(2).and_then(|s| s.as_ref()).is_some_and(|st| Some(st.item) == emerald);
         }
         result_shown
@@ -418,7 +418,7 @@ fn end_sounds(p: &Probe) -> (usize, usize) {
     let evs = p.take_events();
     let count = |what: &str| {
         let id = p.s.sound_id(&format!("minecraft:entity.wandering_trader.{what}")).expect("known sound");
-        let heard = |e: &&Event| matches!(e, Event::Sound(s) if matches!(s.sound, rc_proto_v777::play::SoundRef::Id(i) if i == id));
+        let heard = |e: &&Event| matches!(e, Event::Sound(s) if matches!(s.sound, rc_packets::play::SoundRef::Id(i) if i == id));
         evs.iter().filter(heard).count()
     };
     (count("disappeared"), count("reappeared"))
@@ -469,7 +469,7 @@ fn milk_stops_the_trader_effect_particles() {
         assert!(p.s.give_mob_effect(&mut m, id, 1200, 0));
     }
     let shown = |m: &Mob| match m.get(10) {
-        Some(rc_proto_v777::entity::Meta::Particles(l)) => l.len(),
+        Some(rc_packets::entity::Meta::Particles(l)) => l.len(),
         other => panic!("effect particles: {other:?}"),
     };
     assert_eq!(shown(&m), 2);

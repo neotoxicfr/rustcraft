@@ -800,7 +800,7 @@ impl Server {
         let (shown, flags) = (mannequin::shown_burning(e, fire), crate::drops::shared_flags(e, fire > 0));
         if shown != self.deco.live[i].shown_burning {
             self.deco.live[i].shown_burning = shown;
-            self.deco_data(id, vec![(0, rc_proto_v777::entity::Meta::Byte(flags))]);
+            self.deco_data(id, vec![(0, rc_packets::entity::Meta::Byte(flags))]);
         }
         self.deco_set_fire_at(i, fire);
     }

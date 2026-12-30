@@ -2,7 +2,7 @@
 //! every kind of entity. Fresh flat world, grass top at −60 (26.3 version data mandatory).
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use crate::blocks::probe::Probe;
 use crate::mobs::mob::Mob;
@@ -661,7 +661,7 @@ fn a_spawner_leaves_the_head_of_its_mobs_as_read() {
 
 use crate::lan::tests_ecarts_m09::{Told, add_guest, guest_told, host_told, open as open_lan, step};
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 /// Summons `text` at a server command: its id.
 fn summoned(p: &mut Probe, text: &str) -> i32 {

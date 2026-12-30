@@ -6,7 +6,7 @@ use rc_client::ChatTag;
 use rc_client::chat::{chat_type, decorate, player_message};
 use rc_client::chat_verify::Verdict;
 use rc_proto::Reader;
-use rc_proto_v777::play::{ChatType, read_disguised_chat, read_player_chat, read_system_chat};
+use rc_packets::play::{ChatType, read_disguised_chat, read_player_chat, read_system_chat};
 use rc_text::{Component, Lang, plain_string};
 
 use super::tests_g3f05::{G, HOST_NAME, T, body, guest_packets, id_of, ids, join, open, publish};
@@ -160,7 +160,7 @@ fn a_real_guest_reads_and_hears_its_own_message() {
         host: "127.0.0.1".into(),
         port: click_value(&component).and_then(|p| p.parse().ok()).expect("port"),
         name: "Guest".into(),
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         transfer: false,
         cookies: Default::default(),
         uuid: None,

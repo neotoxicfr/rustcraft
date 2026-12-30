@@ -3,7 +3,7 @@
 
 use rc_data::WorldEntries;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::Tags;
+use rc_packets::play::Tags;
 use serde_json::Value;
 
 use crate::RegistryEntries;

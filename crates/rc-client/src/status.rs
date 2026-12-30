@@ -567,7 +567,7 @@ pub fn query_resolved(typed: &ServerAddress, resolved: &Resolved, timeout: Durat
     let deadline = Instant::now() + timeout;
     let (mut s, status) = status_response(typed, resolved, deadline)?;
     let latency_ms = pong(&mut s, deadline).ok();
-    let compatible = status.version.as_ref().is_some_and(|v| v.protocol == rc_proto_v777::PROTOCOL);
+    let compatible = status.version.as_ref().is_some_and(|v| v.protocol == rc_packets::PROTOCOL);
     Ok(Pinged { status, latency_ms, compatible })
 }
 
@@ -580,7 +580,7 @@ fn status_response(
     let mut s = open(&resolved.addrs, deadline)?;
     arm(&s, deadline)?;
     let mut hs = Vec::new();
-    rc_proto_v777::play::write_handshake(&mut hs, rc_proto_v777::PROTOCOL, &typed.host, typed.port, 1);
+    rc_packets::play::write_handshake(&mut hs, rc_packets::PROTOCOL, &typed.host, typed.port, 1);
     send(&mut s, 0x00, &hs)?;
     send(&mut s, 0x00, &[])?;
     let (id, body) = recv(&mut s)?;

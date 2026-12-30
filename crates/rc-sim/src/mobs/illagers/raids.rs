@@ -7,7 +7,7 @@
 use rc_client::Event;
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::{BossOp, SoundPacket, SoundRef};
+use rc_packets::play::{BossOp, SoundPacket, SoundRef};
 
 use super::super::bar_viewers::BarViewers;
 use super::super::jrand::JRand;

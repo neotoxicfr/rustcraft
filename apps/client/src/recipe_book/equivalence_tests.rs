@@ -22,7 +22,7 @@ struct ServerBook {
     /// Every book entry of `/recipe give @s *`, with its flags (notification and highlight).
     entries: Vec<(RecipeEntry, u8)>,
     /// The tag packets of the join, in order.
-    tags: Vec<rc_proto_v777::play::Tags>,
+    tags: Vec<rc_packets::play::Tags>,
 }
 
 fn server_book() -> Option<&'static ServerBook> {
@@ -46,7 +46,7 @@ fn fetch_server_book() -> Option<ServerBook> {
         world: dir.clone(),
         name: name.into(),
         uuid: rc_client::offline_uuid(name),
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 2,
         packs: Default::default(),
     };

@@ -9,7 +9,7 @@ use rc_data::{BlockSet, Consumable, ItemInfo, Tool, ToolRule, VersionData};
 use rc_proto::Reader;
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::read_varint;
-use rc_proto_v777::item::{ItemCodec, ItemStack};
+use rc_packets::item::{ItemCodec, ItemStack};
 
 /// Network ids of the components read for the interactions.
 #[derive(Default, Clone)]

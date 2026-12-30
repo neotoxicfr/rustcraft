@@ -3,7 +3,7 @@
 //! (before the movement packet, the game's order) and data.
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::entity::{AddEntity, Delta, Meta, Move, PositionPath, PositionSync};
+use rc_packets::entity::{AddEntity, Delta, Meta, Move, PositionPath, PositionSync};
 
 use super::Cart;
 use crate::lan::Audience;
@@ -45,7 +45,7 @@ pub(super) fn unpack(b: i8) -> f32 {
 }
 
 fn enc(v: f64) -> i64 {
-    rc_proto_v777::entity::delta_unit(v)
+    rc_packets::entity::delta_unit(v)
 }
 
 impl CTrack {

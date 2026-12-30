@@ -8,8 +8,8 @@
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::read_varint;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 use rc_sim::click_prediction::{BlockAnswer, BlockUse, BlockUseEffect, HeldFacts};
 use rc_sim::item_on_block_prediction::{ItemAnswer, ItemEffect, ItemOnBlock, Surroundings};
 use serde_json::Value;

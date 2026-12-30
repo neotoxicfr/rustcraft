@@ -351,10 +351,10 @@ fn reference_meshes() -> Option<Vec<BlockMesh>> {
     use hashbrown::HashMap;
     use std::sync::Arc;
     let (cap, d) = (rc_testdata::reference_capture()?, rc_testdata::version_data()?);
-    let ctx = rc_proto_v777::chunk::ChunkContext::new(24, d.states.len() as u32, 67);
+    let ctx = rc_packets::chunk::ChunkContext::new(24, d.states.len() as u32, 67);
     let mut cols: HashMap<(i32, i32), Arc<rc_world::Column>> = HashMap::new();
     for p in rc_testdata::play_packets(&cap, &d, "minecraft:level_chunk_with_light") {
-        let c = rc_proto_v777::chunk::read_chunk(&mut rc_proto::Reader::new(&p), &ctx).ok()?;
+        let c = rc_packets::chunk::read_chunk(&mut rc_proto::Reader::new(&p), &ctx).ok()?;
         let col = rc_world::Column {
             x: c.x,
             z: c.z,

@@ -3,8 +3,8 @@
 //! its effects applied here (sound for the actor, held stack used or filled, a mob gone into
 //! its bucket). Only a success stops the click; anything else goes on to the item's use.
 
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 use rc_sim::entity_use_prediction::{
     self as prediction, ActingPlayer, HeldEquippable, HeldItem, LeashHolder, LocalEffect, Outcome, SeenEntity,
     SoundCategory,
@@ -502,7 +502,7 @@ mod tests {
             ..Default::default()
         };
         for (id, kind) in [(1, 0), (2, 1)] {
-            let add = rc_proto_v777::entity::AddEntity {
+            let add = rc_packets::entity::AddEntity {
                 id,
                 uuid: 0,
                 kind,

@@ -3,7 +3,7 @@
 
 use super::keyframes::testkit::{self, state, test_layer};
 use super::*;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 fn close(a: Mat4, b: Mat4) {
     assert!(a.abs_diff_eq(b, 1e-5), "{a:?}\n≠\n{b:?}");
@@ -347,7 +347,7 @@ impl Kit {
     /// An entity `kind` with id `id`, prepared by `edit`.
     pub(super) fn entity(kind: &str, id: i32, edit: impl FnOnce(&mut Entity)) -> Entity {
         let mut all = crate::entities::Entities { type_names: vec![format!("minecraft:{kind}")], ..Default::default() };
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id,
             uuid: 1000 + id as u128,
             kind: 0,
@@ -451,8 +451,8 @@ fn wiring_through_prepare() {
         ..crate::stack::HudEnv::empty()
     };
     let compass =
-        rc_proto_v777::item::ItemStack { item: k.item("minecraft:compass"), count: 1, added: vec![], removed: vec![] };
-    let mut needles = |kind: &str, put: &dyn Fn(&mut Entity, &rc_proto_v777::item::ItemStack)| {
+        rc_packets::item::ItemStack { item: k.item("minecraft:compass"), count: 1, added: vec![], removed: vec![] };
+    let mut needles = |kind: &str, put: &dyn Fn(&mut Entity, &rc_packets::item::ItemStack)| {
         let a = k.draw(&Kit::entity(kind, 7, |e| put(e, &compass))).0;
         let b = k.draw(&Kit::entity(kind, 8, |e| put(e, &compass))).0;
         assert!(!a.is_empty(), "{kind}: compass drawn");

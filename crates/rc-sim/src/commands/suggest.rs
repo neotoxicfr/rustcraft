@@ -9,7 +9,7 @@ use rc_client::Event;
 use rc_commands::Tree;
 use rc_commands::suggest::{Builder, Suggestions, Tooltip, fast_suggestions};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::commands::{ArgType, Kind};
+use rc_packets::commands::{ArgType, Kind};
 
 use super::cmds_s9a::escape_if_required;
 use crate::server::Server;
@@ -40,7 +40,7 @@ impl Server {
                 (s.text.clone(), tip)
             })
             .collect();
-        let _ = self.send(Event::CommandSuggestions(rc_proto_v777::commands::ServerSuggestions {
+        let _ = self.send(Event::CommandSuggestions(rc_packets::commands::ServerSuggestions {
             id: tx,
             start,
             length: end - start,

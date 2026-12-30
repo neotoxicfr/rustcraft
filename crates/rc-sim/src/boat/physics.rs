@@ -7,7 +7,7 @@
 
 use rc_physics::Aabb;
 use rc_physics::mounts::{BoatBody, Status};
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::riding::player_pilots;
 use super::{BUBBLE_TIME, TIME_TO_EJECT};

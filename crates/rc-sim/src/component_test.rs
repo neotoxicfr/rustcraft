@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use rc_data::VersionData;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use serde_json::Value;
 
 use crate::items::{Items, canonical, component, json_data, nbt_eq};

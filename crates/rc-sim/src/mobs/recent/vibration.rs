@@ -9,7 +9,7 @@
 use hashbrown::HashMap;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::{LevelParticles, Particle, VibDest};
+use rc_packets::entity::{LevelParticles, Particle, VibDest};
 
 use super::super::mob::{Ent, Mob};
 use super::super::species::Kind;
@@ -793,7 +793,7 @@ impl Server {
 mod listener_tests {
     use crossbeam_channel::Receiver;
     use rc_client::Event;
-    use rc_proto_v777::entity::VibDest;
+    use rc_packets::entity::VibDest;
 
     use super::{VibData, VibInfo};
     use crate::other_dimension_send_tests::{new_world, open_world};

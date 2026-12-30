@@ -289,7 +289,7 @@ pub(crate) fn run() {
         cooldowns: Default::default(),
         inventory: inventory::PlayerInventory::default(),
         component_ids: stack::ComponentIds::new(&data),
-        screens: screens::Screens::new(rc_proto_v777::container::ComponentHasher {
+        screens: screens::Screens::new(rc_packets::container::ComponentHasher {
             components: data.registry("minecraft:data_component_type").map(|r| r.entries.clone()).unwrap_or_default(),
             enchantments: Vec::new(),
             potions: data.registry("minecraft:potion").map(|r| r.entries.clone()).unwrap_or_default(),

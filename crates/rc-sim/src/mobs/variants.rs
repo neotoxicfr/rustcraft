@@ -149,7 +149,7 @@ pub fn load_extra(m: &mut Mob, e: &Nbt) {
             _ => None,
         };
         m.x.lying = bed.is_some();
-        m.set(14, rc_proto_v777::entity::Meta::BlockPos(bed));
+        m.set(14, rc_packets::entity::Meta::BlockPos(bed));
     }
     let x = &mut m.x;
     let geti = |k: &str, d: i32| int(e, k).map_or(d, |v| v as i32);
@@ -418,7 +418,7 @@ impl Server {
             if let Some(slots) = super::mob::variant_slots(m.kind) {
                 for ((i, ser), v) in slots.into_iter().zip([m.variant, m.sound_variant]) {
                     if let Some(d) = m.data.iter_mut().find(|d| d.index == i) {
-                        d.default = rc_proto_v777::entity::Meta::Variant(v, ser);
+                        d.default = rc_packets::entity::Meta::Variant(v, ser);
                         d.value = d.default.clone();
                     }
                 }
@@ -676,7 +676,7 @@ impl Server {
         n.on_ground = from.on_ground;
         // Converted in its sleep (a villager struck by lightning), it stands and walks, the bed
         // stays occupied, and a hit, its death or the end of the bed wakes it (`npc_wake`).
-        n.set(14, rc_proto_v777::entity::Meta::BlockPos(self.npc_sleeping(from)));
+        n.set(14, rc_packets::entity::Meta::BlockPos(self.npc_sleeping(from)));
         Self::copy_conversion_common(from, &mut n, keep_pickup);
         self.copy_portal_cooldown(from.id, n.id);
         let team = self.team_name_of(from.uuid);

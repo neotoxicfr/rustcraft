@@ -34,7 +34,7 @@ impl Looks {
     }
 
     /// Slot (code of `ItemInfo::equip_slot`) and look of a stack; `equippable`: id of the component.
-    pub(super) fn of(&self, stack: &rc_proto_v777::item::ItemStack, equippable: Option<u16>) -> Option<(u8, u32)> {
+    pub(super) fn of(&self, stack: &rc_packets::item::ItemStack, equippable: Option<u16>) -> Option<(u8, u32)> {
         if equippable.is_some_and(|id| stack.removed.contains(&id) || stack.component(id).is_some()) {
             let (slot, look) = crate::stack::worn_look(stack, None, equippable)?;
             return Some((slot, self.number(&look)));

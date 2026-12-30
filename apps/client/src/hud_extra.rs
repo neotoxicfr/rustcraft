@@ -72,8 +72,8 @@ impl HudExtra {
     }
 
     /// `boss_event` packet (§ 1.2); operation on an unknown id: ignored.
-    pub fn boss_event(&mut self, ev: rc_proto_v777::play::BossEvent) {
-        use rc_proto_v777::play::BossOp;
+    pub fn boss_event(&mut self, ev: rc_packets::play::BossEvent) {
+        use rc_packets::play::BossOp;
         let pos = self.bars.iter().position(|b| b.id == ev.id);
         match (ev.op, pos) {
             (BossOp::Add { name, progress, color, style, flags }, p) => {

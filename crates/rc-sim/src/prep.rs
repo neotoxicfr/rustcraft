@@ -435,7 +435,7 @@ mod tests {
             world: dir.clone(),
             name: "AgentPrep".into(),
             uuid: rc_client::offline_uuid("AgentPrep"),
-            info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+            info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
             sim_distance: 2,
             packs: Default::default(),
         };

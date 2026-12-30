@@ -61,7 +61,7 @@ fn draw_falling(k: &mut Kit, state: u32) -> (Placed, u32) {
     let names = k.r.source.registry("minecraft:entity_type").map(|r| r.entries.clone()).unwrap_or_default();
     let kind = names.iter().position(|n| n == "minecraft:falling_block").expect("falling_block") as i32;
     let mut all = crate::entities::Entities { type_names: names, ..Default::default() };
-    let add = rc_proto_v777::entity::AddEntity {
+    let add = rc_packets::entity::AddEntity {
         id: 7,
         uuid: 1007,
         kind,

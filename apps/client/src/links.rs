@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::{Arg, CharStyle, ClickEvent, Component, HoverEvent, StyledChar};
 use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 

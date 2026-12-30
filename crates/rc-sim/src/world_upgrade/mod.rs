@@ -442,7 +442,7 @@ impl Upgrade<'_> {
         let now = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as i64);
         set(&mut data, "LastPlayed", Nbt::Long(now));
         let version = Nbt::Compound(vec![
-            ("Name".into(), Nbt::String(rc_proto_v777::GAME_VERSION.into())),
+            ("Name".into(), Nbt::String(rc_packets::GAME_VERSION.into())),
             ("Id".into(), Nbt::Int(CURRENT_VERSION)),
             ("Snapshot".into(), Nbt::Byte(0)),
             ("Series".into(), Nbt::String("main".into())),

@@ -441,7 +441,7 @@ impl crate::App {
         let pos = rc_proto::BlockPos::new(s.pos[0], s.pos[1], s.pos[2]);
         let link = &self.session.link;
         let _ =
-            link.send_raw(link.ids.sign_update, |w| rc_proto_v777::special::write_sign_update(w, pos, &lines, s.front));
+            link.send_raw(link.ids.sign_update, |w| rc_packets::special::write_sign_update(w, pos, &lines, s.front));
     }
 
     /// Input: text of the world's sign updated right away.

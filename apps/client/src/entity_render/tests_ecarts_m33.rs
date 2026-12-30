@@ -6,8 +6,8 @@
 
 use rc_assets::item::EvalEnv;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 use super::tests_g2f03::Kit;
 use super::*;

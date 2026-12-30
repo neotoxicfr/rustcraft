@@ -6,8 +6,8 @@
 use crossbeam_channel::Receiver;
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::play::{PlayerPosition, SoundPacket, SoundRef};
+use rc_packets::entity::Meta;
+use rc_packets::play::{PlayerPosition, SoundPacket, SoundRef};
 
 use crate::blocks::probe::Probe;
 use crate::dims::rel;
@@ -633,7 +633,7 @@ fn told_to_host(events: Vec<Event>, me: i32) -> Vec<Told> {
 
 /// The same for the guest `me`, from its packets read back by the client's decoders.
 fn told_to_guest(p: &Probe, packets: &Receiver<Vec<u8>>, me: i32) -> Vec<Told> {
-    use rc_proto_v777::{entity, play};
+    use rc_packets::{entity, play};
     let ids = *p.s.peer.ids();
     let told = |b: Vec<u8>| {
         let mut r = rc_proto::Reader::new(&b);

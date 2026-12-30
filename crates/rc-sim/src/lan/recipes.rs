@@ -172,8 +172,8 @@ pub(crate) fn recipe_event(ids: &Ids, r: &RecipeEvent, out: &mut Vec<Vec<u8>>) {
     out.push(w);
 }
 
-pub(crate) fn update_recipes(_sv: &Server, w: &mut Vec<u8>, r: &rc_proto_v777::special::Recipes) {
-    use rc_proto_v777::special::Holders;
+pub(crate) fn update_recipes(_sv: &Server, w: &mut Vec<u8>, r: &rc_packets::special::Recipes) {
+    use rc_packets::special::Holders;
     write_varint(w, r.sets.len() as i32);
     for (k, ids) in &r.sets {
         rc_proto::write_str(w, k);

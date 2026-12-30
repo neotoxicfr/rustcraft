@@ -331,7 +331,7 @@ fn tick_projectiles(
         match fam {
             Family::Arrow { water } => {
                 let flags = match e.meta.get(&8) {
-                    Some(rc_proto_v777::entity::Meta::Byte(b)) => *b,
+                    Some(rc_packets::entity::Meta::Byte(b)) => *b,
                     _ => 0,
                 };
                 let physics = flags & 2 == 0;
@@ -358,7 +358,7 @@ fn tick_projectiles(
                     });
                     if inside {
                         b.vel = [0.0; 3];
-                        e.meta.insert(10, rc_proto_v777::entity::Meta::Bool(true));
+                        e.meta.insert(10, rc_packets::entity::Meta::Bool(true));
                     }
                 }
                 if e.meta_bool(10) && physics {
@@ -405,7 +405,7 @@ fn tick_projectiles(
                         std::array::from_fn(|i| b.pos[i] - v[i].signum() * f(0.05) * f64::from(u8::from(v[i] != 0.0)));
                     b.vel = [0.0; 3];
                     e.shake = 7;
-                    e.meta.insert(10, rc_proto_v777::entity::Meta::Bool(true));
+                    e.meta.insert(10, rc_packets::entity::Meta::Bool(true));
                 }
                 if !in_water {
                     b.vel = b.vel.map(|v| v * f(0.99));
@@ -527,7 +527,7 @@ fn tick_projectiles(
             Family::Firework => {
                 b.base_fluids(w, phys, true);
                 // Hooked to a holder: it follows the holder (rendered separately).
-                let attached = matches!(e.meta.get(&9), Some(rc_proto_v777::entity::Meta::OptionalInt(Some(_))));
+                let attached = matches!(e.meta.get(&9), Some(rc_packets::entity::Meta::OptionalInt(Some(_))));
                 if !attached {
                     let angle = e.meta_bool(10);
                     b.tick_firework(w, phys, angle);

@@ -5,8 +5,8 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::entity::Meta;
+use rc_packets::play::SoundRef;
 
 use super::super::tests::{drain_until, kind_id, prep, run_ticks, saved, server_time, wait_until};
 use crate::tests::{start_test, test_world};
@@ -88,7 +88,7 @@ fn fish_swim_flop_and_bucket() {
                     }
                 }
             }
-            Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id, .. })) if *id == salmon => hurt = true,
+            Event::Entity(EntityEvent::Damage(rc_packets::entity::DamageEvent { id, .. })) if *id == salmon => hurt = true,
             _ => {}
         }
         moves >= 5 && flops >= 3 && hurt
@@ -413,7 +413,7 @@ fn all_stay_in_pool() {
         Event::Entity(EntityEvent::Remove(l)) => {
             gone.extend(ids.iter().filter(|(_, id)| l.contains(id)).map(|(k, _)| *k));
         }
-        Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id, .. })) => {
+        Event::Entity(EntityEvent::Damage(rc_packets::entity::DamageEvent { id, .. })) => {
             hurt.extend(ids.iter().filter(|(_, i)| i == id).map(|(k, _)| *k));
         }
         _ => {}
@@ -441,7 +441,7 @@ fn summoned_with_nbt_lives() {
         match e {
             Event::Entity(EntityEvent::Add(a)) if a.kind == k => seen.push(format!("add {}", a.id)),
             Event::Entity(EntityEvent::Remove(l)) => seen.push(format!("removal {l:?}")),
-            Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id, .. })) => seen.push(format!("hit {id}")),
+            Event::Entity(EntityEvent::Damage(rc_packets::entity::DamageEvent { id, .. })) => seen.push(format!("hit {id}")),
             Event::Chat { component, .. } => seen.push(format!("chat {component:?}")),
             _ => {}
         }

@@ -2,7 +2,7 @@
 //! tree, open the inventory, craft planks; each step shows its notification
 //! after a delay and moves to the next when the player has done it. Outside survival: finished.
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::{Arg, Component};
 
 use crate::keys;

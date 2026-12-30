@@ -2,7 +2,7 @@
 //! scrollbar, search, inventory tab with trash, tooltips.
 
 use rc_data::CreativeKind;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::{Component, StyledChar};
 
 use crate::creative::{CreativeLists, Params, Received, SearchIndex};

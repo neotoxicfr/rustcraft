@@ -4,7 +4,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::tests::{inject, kind_id, mob_nbt, move_player, prep};
 use crate::tests::{start_test, test_world};

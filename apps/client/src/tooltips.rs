@@ -56,7 +56,7 @@ impl Known {
 static KNOWN: RwLock<Known> = RwLock::new(Known { order: Vec::new(), curses: Vec::new(), received: false });
 
 /// Tags of the `minecraft:enchantment` registry (`tooltip_order`, `curse`).
-pub fn set_tags(tags: &rc_proto_v777::play::Tags) {
+pub fn set_tags(tags: &rc_packets::play::Tags) {
     let Some((_, list)) = tags.iter().find(|(r, _)| r == "minecraft:enchantment") else { return };
     let find = |name: &str| {
         list.iter().find(|(n, _)| n.strip_prefix("minecraft:").unwrap_or(n) == name).map(|(_, v)| v.clone())
@@ -795,7 +795,7 @@ mod tests {
     /// Eggs in peaceful and operator warning, from the game's data.
     #[test]
     fn peaceful_and_operator_lines() {
-        use rc_proto_v777::item::ItemStack;
+        use rc_packets::item::ItemStack;
         let data = rc_testdata::version_data().expect("version data missing (extraction)");
         let ids = crate::stack::ComponentIds::new(&data);
         let reg = |r: &str, n: &str| -> usize {
@@ -866,7 +866,7 @@ mod tests {
     /// A music disc shows its song; not when the stack removes `jukebox_playable`.
     #[test]
     fn disc_description_follows_the_jukebox_component() {
-        use rc_proto_v777::item::ItemStack;
+        use rc_packets::item::ItemStack;
         let data = rc_testdata::version_data().expect("version data missing (extraction)");
         let ids = crate::stack::ComponentIds::new(&data);
         let item = data

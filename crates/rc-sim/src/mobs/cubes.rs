@@ -8,7 +8,7 @@ use hashbrown::HashSet;
 use std::sync::{Mutex, OnceLock};
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 use serde_json::Value;
 
 use super::allies::Party;

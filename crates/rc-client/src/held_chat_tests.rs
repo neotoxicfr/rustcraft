@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
+use rc_packets::players::{InfoEntry, InfoUpdate, action};
 
 use super::*;
 use crate::chat_verify::Verdict;

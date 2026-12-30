@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::{Meta, Particle};
-use rc_proto_v777::play::SoundRef;
+use rc_packets::entity::{Meta, Particle};
+use rc_packets::play::SoundRef;
 
 use crate::blocks::probe::{Probe, state_string};
 use crate::effects::Inst;
@@ -536,9 +536,9 @@ fn gliding_resistance_straw_statistics() {
 fn spectator_carries_no_effect_particles() {
     let mut w = world("spectator-swirls");
     let sent_lists = |evs: Vec<Event>| -> Vec<usize> {
-        let list_len = |values: &[(u8, rc_proto_v777::entity::Meta)]| {
+        let list_len = |values: &[(u8, rc_packets::entity::Meta)]| {
             values.iter().find_map(|(i, m)| match (i, m) {
-                (10, rc_proto_v777::entity::Meta::Particles(p)) => Some(p.len()),
+                (10, rc_packets::entity::Meta::Particles(p)) => Some(p.len()),
                 _ => None,
             })
         };

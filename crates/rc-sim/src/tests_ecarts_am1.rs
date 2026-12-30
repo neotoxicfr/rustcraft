@@ -88,7 +88,7 @@ pub(crate) fn host_turned_away(dir: &Path, data: &Arc<rc_data::VersionData>) -> 
         world: dir.to_owned(),
         name: "Host".into(),
         uuid: rc_client::offline_uuid("Host"),
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 5,
         packs: Default::default(),
     };
@@ -108,7 +108,7 @@ pub(crate) fn host_turned_away(dir: &Path, data: &Arc<rc_data::VersionData>) -> 
 pub(crate) fn guest_turned_away(p: &mut crate::blocks::probe::Probe, name: &str, told: &str) {
     let (out, from) = crossbeam_channel::unbounded();
     let (_to, inp) = crossbeam_channel::unbounded();
-    let info = rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() };
+    let info = rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() };
     let uuid = rc_client::offline_uuid(name);
     p.s.lan_join(crate::lan::conn::Joined { name: name.to_owned(), uuid, properties: Vec::new(), latency: 0, info, out, inp });
     assert!(p.s.lan.as_ref().expect("open world").guests.is_empty(), "{name}: the guest entered the world");

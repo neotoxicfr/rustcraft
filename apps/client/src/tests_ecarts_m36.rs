@@ -177,7 +177,7 @@ fn spectator_menu_presses_wait_for_the_mode() {
 #[test]
 fn spectator_sees_every_player_outlined() {
     use rc_client::EntityEvent;
-    use rc_proto_v777::entity::AddEntity;
+    use rc_packets::entity::AddEntity;
     let data = rc_testdata::version_data().expect("version data missing (extraction)");
     let names = data.registry("minecraft:entity_type").expect("type registry").entries.clone();
     let mut ents = crate::entities::Entities {
@@ -204,7 +204,7 @@ fn spectator_sees_every_player_outlined() {
         players.map.insert(id as u128, entry);
     }
     let mut scores = crate::scoreboard::Scoreboard::default();
-    let params = rc_proto_v777::scores::TeamParams {
+    let params = rc_packets::scores::TeamParams {
         display: None,
         prefix: None,
         suffix: None,
@@ -213,7 +213,7 @@ fn spectator_sees_every_player_outlined() {
         color: Some(12),
         options: 0,
     };
-    scores.apply(rc_proto_v777::scores::ScoreEvent::Team {
+    scores.apply(rc_packets::scores::ScoreEvent::Team {
         name: "red".into(),
         mode: 0,
         params: Some(params),

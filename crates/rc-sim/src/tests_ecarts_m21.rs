@@ -10,7 +10,7 @@ use std::sync::Arc;
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
 use rc_proto::{BlockPos, Reader};
-use rc_proto_v777::special::{StructureBlock, write_set_structure_block};
+use rc_packets::special::{StructureBlock, write_set_structure_block};
 
 use crate::blocks::probe::{Probe, state_string};
 use crate::commands::ents::E;

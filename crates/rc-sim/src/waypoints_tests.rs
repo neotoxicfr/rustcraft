@@ -2,7 +2,7 @@
 //! precision by distance and view, ranges, spectators, riders, first tick, the half-degree step,
 //! the game rule, the player removal quirk, `/waypoint modify` and team colours.
 
-use rc_proto_v777::waypoint::{WaypointId, WaypointOp, WaypointPos};
+use rc_packets::waypoint::{WaypointId, WaypointOp, WaypointPos};
 
 use crate::waypoints::{Body, Icon, Outgoing, Player, Snapshot, Waypoints};
 

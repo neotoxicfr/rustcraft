@@ -94,7 +94,7 @@ use rc_commands::tree::{NodeId, Tree};
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::{read_varint, write_varint};
 use rc_proto::{Reader, read_str};
-use rc_proto_v777::commands::{Commands, Kind};
+use rc_packets::commands::{Commands, Kind};
 use rc_text::Component;
 
 use crate::lan::player_message::PlayerMessage;
@@ -139,7 +139,7 @@ impl Level {
     pub fn packet(&self) -> Option<Commands> {
         match &self.decoded {
             Some(p) => Some(p.clone()),
-            None => rc_proto_v777::commands::read_commands(&mut Reader::new(&self.packet_bytes)).ok(),
+            None => rc_packets::commands::read_commands(&mut Reader::new(&self.packet_bytes)).ok(),
         }
     }
 
@@ -333,8 +333,8 @@ impl Border {
     }
 
     /// The whole border as a player entering its dimension gets it.
-    pub(crate) fn init_packet(&self) -> rc_proto_v777::border::BorderPacket {
-        rc_proto_v777::border::BorderPacket::Init {
+    pub(crate) fn init_packet(&self) -> rc_packets::border::BorderPacket {
+        rc_packets::border::BorderPacket::Init {
             x: self.center[0],
             z: self.center[1],
             old_size: self.size,
@@ -442,7 +442,7 @@ pub(crate) fn load_levels_with(path: &std::path::Path, keep_bytes_only: bool, ca
         i += 4;
         let Some(body) = bytes.get(i..i + n) else { break };
         i += n;
-        match rc_proto_v777::commands::read_commands(&mut Reader::new(body)) {
+        match rc_packets::commands::read_commands(&mut Reader::new(body)) {
             Ok(mut c) => {
                 let cut = if cart_speed { None } else { without_cart_speed(&mut c, body) };
                 out.push(Level::new(c, cut.as_deref().unwrap_or(body), keep_bytes_only));

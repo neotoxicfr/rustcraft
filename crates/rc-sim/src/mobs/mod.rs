@@ -599,7 +599,7 @@ impl Server {
         } else if id == ids.interact {
             let (Ok(e), Ok(hand)) = (read_varint(r), read_varint(r)) else { return true };
             // Point touched (relative to the entity) and sneaking.
-            let at = rc_proto_v777::entity::read_lp_vec3(r).unwrap_or_default();
+            let at = rc_packets::entity::read_lp_vec3(r).unwrap_or_default();
             let secondary = { use rc_proto::Decode; bool::decode(r).unwrap_or(false) };
             if !self.player_ready() || !self.click_in_reach(e) {
                 return true;

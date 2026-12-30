@@ -114,7 +114,7 @@ fn guest_enters(p: &mut Probe) -> (Receiver<Vec<u8>>, Sender<Vec<u8>>) {
     }
     let (out, from) = crossbeam_channel::unbounded();
     let (to, inp) = crossbeam_channel::unbounded();
-    let info = rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() };
+    let info = rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() };
     let uuid = rc_client::offline_uuid("Guest");
     p.s.lan_join(super::conn::Joined { name: "Guest".into(), uuid, properties: Vec::new(), latency: 0, info, out, inp });
     (from, to)

@@ -8,7 +8,7 @@ use hashbrown::HashMap;
 
 use rc_data::VersionData;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use crate::geyser::GeyserLaunch;
 
@@ -918,7 +918,7 @@ impl BlockEntities {
         &mut self,
         cx: i32,
         cz: i32,
-        list: &[rc_proto_v777::chunk::BlockEntity],
+        list: &[rc_packets::chunk::BlockEntity],
         state: impl Fn(i32, i32, i32) -> u32,
     ) {
         let mut map = HashMap::with_capacity(list.len());
@@ -2120,7 +2120,7 @@ mod tests {
     fn a_column_loaded_again_has_the_list_it_is_sent() {
         let d = std::sync::Arc::new(rc_data::load_cached("26.3").expect("26.3 data in cache"));
         let chest = d.blocks.iter().find(|b| b.name == "minecraft:chest").expect("chest").default_state;
-        let sent = |x: u8| rc_proto_v777::chunk::BlockEntity { x, z: 3, y: 64, kind: 0, data: None };
+        let sent = |x: u8| rc_packets::chunk::BlockEntity { x, z: 3, y: 64, kind: 0, data: None };
         let mut bes = BlockEntities::new(d);
         let held = |bes: &BlockEntities| {
             let mut all: Vec<_> = bes.chunks.values().flat_map(|c| c.keys().copied()).collect();

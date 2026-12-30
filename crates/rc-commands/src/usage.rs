@@ -1,6 +1,6 @@
 //! "Smart" usage of a node's children (§ 4.4).
 
-use rc_proto_v777::commands::Kind;
+use rc_packets::commands::Kind;
 
 use crate::parse::Source;
 use crate::tree::{NodeId, Tree};

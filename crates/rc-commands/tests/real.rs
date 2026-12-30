@@ -8,7 +8,7 @@ use rc_commands::{Data, Tree, parse};
 fn setup() -> Option<(Tree, Data)> {
     let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("rustcraft-re").join("captures");
     let body = std::fs::read(dir.join("commands-op.bin")).ok()?;
-    let c = rc_proto_v777::commands::read_commands(&mut rc_proto::Reader::new(&body)).ok()?;
+    let c = rc_packets::commands::read_commands(&mut rc_proto::Reader::new(&body)).ok()?;
     let v = rc_testdata::version_data()?;
     let mut d = Data::from_version(&v);
     d.players = vec!["AgentCommands".into(), "Alex".into()];

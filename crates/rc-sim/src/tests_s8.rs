@@ -3,7 +3,7 @@
 //! `tick step 1`). Absent: tests skipped.
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::item::Inventory;
+use rc_packets::item::Inventory;
 
 use crate::tests::{fresh_copy, start_test, test_world, wait_ticks};
 

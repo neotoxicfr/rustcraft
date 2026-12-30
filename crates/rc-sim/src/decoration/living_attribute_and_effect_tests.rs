@@ -5,7 +5,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use super::{DKind, kind_of, set_dbl};
 use crate::blocks::probe::Probe;
@@ -265,7 +265,7 @@ fn a_fire_longer_than_its_saved_short_burns_on() {
         }
         _ => None,
     });
-    assert_eq!(flags, Some(rc_proto_v777::entity::Meta::Byte(1)), "announced burning");
+    assert_eq!(flags, Some(rc_packets::entity::Meta::Byte(1)), "announced burning");
     // Lava: 15 s times 256, past what an unsigned short holds.
     p.s.deco_ignite_at(i, 300);
     ticks(&mut p, 2);

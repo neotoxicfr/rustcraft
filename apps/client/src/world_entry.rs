@@ -2,7 +2,7 @@
 //! window and the GPU (`App::apply`): another world starts empty, the same one is kept.
 
 use rc_audio::AudioEngine;
-use rc_proto_v777::config::{DimensionHeight, SpawnInfo};
+use rc_packets::config::{DimensionHeight, SpawnInfo};
 
 /// The parts of the client that belong to its world or to its player, for one spawn packet.
 pub(crate) struct WorldEntry<'a> {

@@ -4,7 +4,7 @@
 use std::f32::consts::PI;
 
 use glam::{Mat4, Vec3};
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use crate::entities::Entity;
 

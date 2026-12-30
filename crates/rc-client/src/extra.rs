@@ -3,9 +3,9 @@
 
 use rc_proto::varint::{read_varint, write_varint};
 use rc_proto::{Decode, Encode, Reader};
-use rc_proto_v777::chunk::ChunkContext;
-use rc_proto_v777::entity::{MetaCodec, Particle};
-use rc_proto_v777::play::{SoundRef, read_sound_ref};
+use rc_packets::chunk::ChunkContext;
+use rc_packets::entity::{MetaCodec, Particle};
+use rc_packets::play::{SoundRef, read_sound_ref};
 use rc_text::Component;
 
 use crate::link::Link;
@@ -362,7 +362,7 @@ pub(crate) fn play(
         PlayExtraPacket::ClearDialog => Event::ClearDialog,
         PlayExtraPacket::Biomes => {
             let Some(ctx) = ctx else { return Ok(Handled::Done) };
-            Event::ChunkBiomes(rc_proto_v777::chunk::read_chunks_biomes(r, ctx)?)
+            Event::ChunkBiomes(rc_packets::chunk::read_chunks_biomes(r, ctx)?)
         }
         PlayExtraPacket::Simulation => Event::SimulationDistance(read_varint(r)?),
         PlayExtraPacket::Difficulty => {

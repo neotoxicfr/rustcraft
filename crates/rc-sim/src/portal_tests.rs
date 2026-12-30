@@ -339,7 +339,7 @@ pub(crate) fn open_world_session(dir: &std::path::Path, data: Arc<rc_data::Versi
         world: dir.to_owned(),
         name: "AgentS6".into(),
         uuid,
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
         packs: Default::default(),
     };
@@ -356,7 +356,7 @@ fn sounds_heard(s: &Server, session: &rc_client::Session, name: &str) -> usize {
         .events
         .try_iter()
         .filter(|e| {
-            matches!(e, rc_client::Event::Sound(p) if matches!(p.sound, rc_proto_v777::play::SoundRef::Id(i) if i == id))
+            matches!(e, rc_client::Event::Sound(p) if matches!(p.sound, rc_packets::play::SoundRef::Id(i) if i == id))
         })
         .count()
 }

@@ -28,7 +28,7 @@ pub enum OpAction {
 pub enum OpPacket {
     CommandBlock { pos: BlockPos, command: String, mode: i32, flags: u8 },
     Minecart { entity: i32, command: String, track: bool },
-    Structure { pos: BlockPos, s: Box<rc_proto_v777::special::StructureBlock> },
+    Structure { pos: BlockPos, s: Box<rc_packets::special::StructureBlock> },
     Jigsaw { pos: BlockPos, fields: [String; 5], selection: i32, placement: i32 },
     JigsawGenerate { pos: BlockPos, levels: i32, keep: bool },
     TestBlock { pos: BlockPos, mode: i32, message: String },
@@ -741,7 +741,7 @@ impl OpScreen {
             | u8::from(s.strict) << 3;
         OpPacket::Structure {
             pos: self.block_pos(),
-            s: Box::new(rc_proto_v777::special::StructureBlock {
+            s: Box::new(rc_packets::special::StructureBlock {
                 action,
                 mode: s.mode,
                 name: self.value(1),
@@ -1370,7 +1370,7 @@ impl crate::App {
             return false;
         }
         let Some(e) = self.entities.map.get(&id) else { return false };
-        use rc_proto_v777::entity::Meta;
+        use rc_packets::entity::Meta;
         let command = match e.meta.get(&13) {
             Some(Meta::String(s)) => s.clone(),
             _ => String::new(),
@@ -1453,7 +1453,7 @@ impl crate::App {
 
     fn op_send(&mut self, p: OpPacket) {
         let link = &self.session.link;
-        use rc_proto_v777::special as sp;
+        use rc_packets::special as sp;
         let _ = match p {
             OpPacket::CommandBlock { pos, command, mode, flags } => link
                 .send_raw(link.ids.set_command_block, |w| sp::write_set_command_block(w, pos, &command, mode, flags)),
@@ -1598,7 +1598,7 @@ impl crate::App {
     }
 
     /// Suggestion reply: to the command editor if it is open, otherwise to the chat.
-    pub(crate) fn op_suggestions(&mut self, s: rc_proto_v777::commands::ServerSuggestions) {
+    pub(crate) fn op_suggestions(&mut self, s: rc_packets::commands::ServerSuggestions) {
         if let Some(crate::special::Overlay::Op(op)) = &mut self.special.overlay
             && let Some(chat) = &mut op.chat
         {

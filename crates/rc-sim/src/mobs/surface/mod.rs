@@ -16,7 +16,7 @@ mod tests;
 mod world_tests;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::goals::{Food, Goal, Melee, TBase, Who};
 use super::mob::Mob;

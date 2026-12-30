@@ -4,7 +4,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
-use rc_proto_v777::entity::{AddEntity, Meta};
+use rc_packets::entity::{AddEntity, Meta};
 
 use super::physics::{BlockHit, Hit, Target};
 use super::{DEG, PKind, Proj, ProjectilePaths, lerp_rotation};
@@ -404,9 +404,9 @@ impl Server {
                 let velocity = crate::mobs::track::lp_quantize(p.vel);
                 self.tell_holders(p.track.observers, Event::Entity(EntityEvent::Motion { id: p.id, velocity }));
             }
-            let s = rc_proto_v777::entity::PositionSync {
+            let s = rc_packets::entity::PositionSync {
                 id: p.id,
-                path: rc_proto_v777::entity::PositionPath { linear: true, steps: vec![(p.pos, 0)] },
+                path: rc_packets::entity::PositionPath { linear: true, steps: vec![(p.pos, 0)] },
                 yaw: p.yaw,
                 pitch: p.pitch,
                 on_ground: p.on_ground,

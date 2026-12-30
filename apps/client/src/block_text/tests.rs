@@ -453,7 +453,7 @@ fn replaced_sign_is_laid_out_again() {
         let messages = Nbt::List(vec![Nbt::String(line.into()); 4]);
         let front = Nbt::Compound(vec![("messages".into(), messages)]);
         let data = Nbt::Compound(vec![("front_text".into(), front)]);
-        vec![rc_proto_v777::chunk::BlockEntity { x: 1, y: 64, z: 1, kind: sign_type, data: Some(data) }]
+        vec![rc_packets::chunk::BlockEntity { x: 1, y: 64, z: 1, kind: sign_type, data: Some(data) }]
     };
     let mut bes = BlockEntities::new(d.clone());
     let pos = [1, 64, 1];

@@ -304,7 +304,7 @@ impl Server {
 mod removal_tests {
     use rc_client::Event;
     use rc_proto::nbt::Nbt;
-    use rc_proto_v777::play::SoundRef;
+    use rc_packets::play::SoundRef;
 
     use crate::other_dimension_send_tests::{new_world, run};
 

@@ -5,7 +5,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::physics::{BlockHit, EntityHit, FACES, Hit, Target};
 use super::{PKind, Pickup, Proj};

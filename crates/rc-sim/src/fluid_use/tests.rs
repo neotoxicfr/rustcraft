@@ -159,7 +159,7 @@ fn use_item_packet_fills_bucket() {
     let (mut filled, mut removed) = (false, false);
     let mut seen = Vec::new();
     let done = crate::tests::wait_game(&s, 120, |e| {
-        filled |= matches!(e, Event::Inventory(rc_proto_v777::item::Inventory::Slot { slot: 36, stack: Some(st), .. })
+        filled |= matches!(e, Event::Inventory(rc_packets::item::Inventory::Slot { slot: 36, stack: Some(st), .. })
             if Some(st.item as usize) == full);
         removed |= match e {
             Event::BlockUpdate { pos, state } => [pos.x, pos.y, pos.z] == target && *state == air,

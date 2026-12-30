@@ -4,7 +4,7 @@
 //! containers, player steps (supporting block, swimming), attached sounds, sound variants.
 
 use rc_client::Event;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use super::super::mob::Ent;
 use super::super::species::Kind;

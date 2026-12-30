@@ -1010,7 +1010,7 @@ impl Server {
         } else {
             crate::nbtio::set(&mut c.nbt, "TicksFrozen", rc_proto::nbt::Nbt::Int(t));
         }
-        c.set_meta(7, rc_proto_v777::entity::Meta::Int(t));
+        c.set_meta(7, rc_packets::entity::Meta::Int(t));
     }
 
     /// Fluids: water (fall reset, splash, current), lava. Water puts a fire out with the other blocks

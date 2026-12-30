@@ -5,7 +5,7 @@
 use glam::{Mat4, Vec3};
 use rc_client::EntityEvent;
 use rc_client::misc::MinecartStep;
-use rc_proto_v777::entity::AddEntity;
+use rc_packets::entity::AddEntity;
 
 use crate::entities::{Entities, Interp};
 use crate::entity_render::improved_minecart_pose;

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use rc_client::Event;
 use rc_physics::FallRule;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use crate::blocks::probe::Probe;
 use crate::mobs::species::Kind;

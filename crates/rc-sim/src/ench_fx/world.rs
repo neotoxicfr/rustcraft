@@ -5,7 +5,7 @@
 //! (`hit_block`).
 
 use rc_client::Event;
-use rc_proto_v777::entity::LevelParticles;
+use rc_packets::entity::LevelParticles;
 use serde_json::Value;
 
 use super::{Hit, Role, Side, enchanted, sample};

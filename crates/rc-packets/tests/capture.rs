@@ -4,8 +4,8 @@
 use rc_data::{Bound, Phase, flags};
 use rc_proto::Reader;
 use rc_proto::varint::read_varint;
-use rc_proto_v777::chunk::{ChunkContext, read_chunk};
-use rc_proto_v777::config::{DimensionHeight, read_login, read_registry_data, read_spawn_info};
+use rc_packets::chunk::{ChunkContext, read_chunk};
+use rc_packets::config::{DimensionHeight, read_login, read_registry_data, read_spawn_info};
 use rc_testdata::{records, reference_capture, version_data as data};
 
 #[test]
@@ -92,7 +92,7 @@ fn every_chunk_of_the_reference_capture_decodes_exactly() {
 
 #[test]
 fn abilities_attributes_and_tags_decode_exactly() {
-    use rc_proto_v777::play::{read_abilities, read_update_attributes, read_update_tags};
+    use rc_packets::play::{read_abilities, read_update_attributes, read_update_tags};
     let (Some(cap), Some(d)) = (reference_capture(), data()) else { return };
     let (mut attrs, mut abilities, mut tags) = (0, 0, 0);
     let id = |p, n| d.packet_id(p, Bound::ToClient, n);

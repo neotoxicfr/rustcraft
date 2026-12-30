@@ -3,7 +3,7 @@
 use std::mem::size_of;
 use std::time::Instant;
 
-use rc_proto_v777::entity::{Delta, Move};
+use rc_packets::entity::{Delta, Move};
 
 use crate::{EntityEvent, Event};
 
@@ -21,7 +21,7 @@ fn event_stays_small() {
 fn frequent_payloads_stay_inline() {
     // The frequent events must fit without a box: these are the sizes the limit was chosen from.
     assert!(size_of::<EntityEvent>() <= 80, "EntityEvent is {} bytes", size_of::<EntityEvent>());
-    assert!(size_of::<rc_proto_v777::play::SoundPacket>() <= 88);
+    assert!(size_of::<rc_packets::play::SoundPacket>() <= 88);
     assert!(size_of::<crate::misc::Misc>() <= 48, "Misc is {} bytes", size_of::<crate::misc::Misc>());
 }
 
@@ -82,8 +82,8 @@ fn channel_slot_size_bench() {
         }
     }
     // What boxing the particles costs per particle event: one allocation and one free.
-    let particle = rc_proto_v777::entity::LevelParticles {
-        particle: rc_proto_v777::entity::Particle::plain(1),
+    let particle = rc_packets::entity::LevelParticles {
+        particle: rc_packets::entity::Particle::plain(1),
         force: false,
         always_visible: false,
         pos: [0.5; 3],
@@ -94,7 +94,7 @@ fn channel_slot_size_bench() {
     };
     let start = Instant::now();
     for i in 0..COUNT {
-        let event = rc_proto_v777::entity::LevelParticles { count: i as i32, ..particle.clone() };
+        let event = rc_packets::entity::LevelParticles { count: i as i32, ..particle.clone() };
         drop(std::hint::black_box(Box::new(event)));
     }
     println!("box + free of a particle event: {:.1} ns", start.elapsed().as_nanos() as f64 / COUNT as f64);

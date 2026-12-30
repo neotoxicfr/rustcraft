@@ -4,7 +4,7 @@
 
 use super::tests_g2f03::{Kit, kit};
 use super::*;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 fn baby(e: &mut Entity) {
     e.meta.insert(16, Meta::Bool(true));
@@ -26,7 +26,7 @@ fn entity(k: &Kit, kind: &str, id: i32, edit: fn(&mut Entity)) -> Entity {
     let names = k.r.source.registry("minecraft:entity_type").expect("types").entries.clone();
     let type_id = names.iter().position(|n| n.strip_prefix("minecraft:") == Some(kind)).expect(kind);
     let mut all = crate::entities::Entities { type_names: names, ..Default::default() };
-    let add = rc_proto_v777::entity::AddEntity {
+    let add = rc_packets::entity::AddEntity {
         id,
         uuid: 1000 + id as u128,
         kind: type_id as i32,

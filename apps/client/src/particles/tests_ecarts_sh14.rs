@@ -110,7 +110,7 @@ fn the_kinds_that_blend_are_the_game_s() {
         totem_of_undying end_rod flash sculk_charge sculk_charge_pop shriek vault_connection trial_omen raid_omen firefly \
         firework squid_ink glow_squid_ink soul sculk_soul infested noxious_gas vibration";
     let blend: Vec<&str> = blend.split_whitespace().collect();
-    let target = rc_proto_v777::entity::VibDest::Block([0; 3]);
+    let target = rc_packets::entity::VibDest::Block([0; 3]);
     let options =
         Options { state: 1, item: 0, vib: Some((target, 9)), trail: Some(([0.0; 3], 5)), ..Default::default() };
     let mut p = engine(&rc_data::VersionData::default());

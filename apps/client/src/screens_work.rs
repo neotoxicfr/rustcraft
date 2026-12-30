@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 use rc_text::StyledChar;
 use winit::keyboard::{KeyCode, ModifiersState};
 
@@ -1421,7 +1421,7 @@ impl crate::App {
         let link = &self.session.link;
         let w = c.window;
         let _ = link
-            .send_raw(link.ids.container_button_click, |b| rc_proto_v777::special::write_button_click(b, w, button));
+            .send_raw(link.ids.container_button_click, |b| rc_packets::special::write_button_click(b, w, button));
     }
 
     pub(crate) fn work_press(&mut self, s: Sp, m: (f32, f32), b: u8) -> bool {
@@ -1453,7 +1453,7 @@ impl crate::App {
         self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
         if i == BEACON_CONFIRM {
             let link = &self.session.link;
-            let _ = link.send_raw(link.ids.set_beacon, |b| rc_proto_v777::special::write_set_beacon(b, p, s));
+            let _ = link.send_raw(link.ids.set_beacon, |b| rc_packets::special::write_set_beacon(b, p, s));
         }
         if i == BEACON_CONFIRM || i == BEACON_CANCEL {
             self.close_screen();
@@ -1717,7 +1717,7 @@ pub(crate) fn anvil_watch_first_slot(
 }
 
 fn send_anvil_rename(link: &rc_client::link::Link, name: &str) {
-    let _ = link.send_raw(link.ids.rename_item, |w| rc_proto_v777::special::write_rename_item(w, name));
+    let _ = link.send_raw(link.ids.rename_item, |w| rc_packets::special::write_rename_item(w, name));
 }
 
 /// Longest anvil name the menu accepts, in UTF-16 units like the game's string length.
@@ -1761,7 +1761,7 @@ pub(crate) fn crafter_switch_cell(
     c.props[i] = i32::from(!disabled);
     let window = c.window;
     let _ = link.send_raw(link.ids.container_slot_state_changed, |w| {
-        rc_proto_v777::special::write_slot_state(w, i as i32, window, disabled)
+        rc_packets::special::write_slot_state(w, i as i32, window, disabled)
     });
     Some(if disabled { 1.0 } else { 0.75 })
 }
@@ -1876,7 +1876,7 @@ mod tests {
         inv.carried = Some(ItemStack { item: sword, count: 1, added: Vec::new(), removed: Vec::new() });
         let components = data.registry("minecraft:data_component_type").map(|r| r.entries.clone()).unwrap_or_default();
         let hasher =
-            rc_proto_v777::container::ComponentHasher { components, enchantments: Vec::new(), potions: Vec::new() };
+            rc_packets::container::ComponentHasher { components, enchantments: Vec::new(), potions: Vec::new() };
         let mut screens = crate::screens::Screens::new(hasher);
         let put_in_slot_zero = crate::screens::Click { slot: 0, button: 0, mode: 0 };
         screens.perform(&mut inv, &rules, false, link, put_in_slot_zero, &mut watch);

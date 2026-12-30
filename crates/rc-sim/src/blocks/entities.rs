@@ -298,8 +298,8 @@ impl SimEntity {
 
     /// Data its pairing carries, defaults left out: the common fields, then for a primed TNT the
     /// fuse last sent (80) and the block it shows (the TNT block).
-    fn announced_data(&self) -> Vec<(u8, rc_proto_v777::entity::Meta)> {
-        use rc_proto_v777::entity::Meta;
+    fn announced_data(&self) -> Vec<(u8, rc_packets::entity::Meta)> {
+        use rc_packets::entity::Meta;
         let mut values = self.kept.announced_data(self.shared_flags());
         if matches!(self.kind, EntKind::Tnt(_)) {
             if self.sent_fuse != 80 {
@@ -531,7 +531,7 @@ impl Server {
     /// Announces `e` as last sent, a TNT with its fuse.
     fn sim_pair(&self, e: &SimEntity) {
         let (pos, velocity) = e.track.announce_state(e.pos, e.vel);
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: e.id,
             uuid: e.uuid,
             kind: self.entity_type(e.type_name()),
@@ -666,7 +666,7 @@ impl Server {
     /// The falling block or TNT of slot `i` read back from the compound of a `/data` change: the
     /// values that changed are sent (the fuse and the shown block of a TNT included).
     pub(crate) fn sim_entity_modified(&mut self, i: usize, n: &Nbt) {
-        use rc_proto_v777::entity::Meta;
+        use rc_packets::entity::Meta;
         let was = self.bs.entities.list[i].clone();
         let mut e = was.clone();
         if e.own_tick.is_on() {
@@ -751,7 +751,7 @@ impl Server {
             self.to_audience(crate::lan::Audience::of(e.observers), || {
                 self.track_turned(&mut e.track, e.id, e.pos, e.vel, e.on_ground, interval, e.rot, false, exact);
                 if burnt {
-                    let values = vec![(8, rc_proto_v777::entity::Meta::Int(e.sent_fuse))];
+                    let values = vec![(8, rc_packets::entity::Meta::Int(e.sent_fuse))];
                     let _ = self.send(Event::Entity(EntityEvent::Data { id: e.id, values }));
                 }
             });

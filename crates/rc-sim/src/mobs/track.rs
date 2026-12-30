@@ -3,7 +3,7 @@
 //! (1/4096 of a block) or full sync, rotation, head, velocity, data.
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::entity::{AddEntity, Delta, Move, PositionPath, PositionSync};
+use rc_packets::entity::{AddEntity, Delta, Move, PositionPath, PositionSync};
 
 use super::mob::{Mob, Passenger};
 use super::mth::pack_degrees;
@@ -758,7 +758,7 @@ pub(crate) fn unpack(b: i8) -> f32 {
 }
 
 fn enc(v: f64) -> i64 {
-    rc_proto_v777::entity::delta_unit(v)
+    rc_packets::entity::delta_unit(v)
 }
 
 /// The tracking sends a velocity `new` after `sent` if they differ beyond 1e-7 squared, or at
@@ -884,7 +884,7 @@ impl Server {
         if !values.is_empty() {
             let _ = self.send(Event::Entity(EntityEvent::Data { id: m.id, values }));
         }
-        let slots: rc_proto_v777::entity::Equipment =
+        let slots: rc_packets::entity::Equipment =
             m.equipment.iter().enumerate().filter_map(|(i, s)| Some((i as u8, self.net(Some(s.as_ref()?))))).collect();
         if !slots.is_empty() {
             let _ = self.send(Event::Entity(EntityEvent::Equipment { id: m.id, slots }));
@@ -925,7 +925,7 @@ impl Server {
         if !values.is_empty() {
             let _ = self.send(Event::Entity(EntityEvent::Data { id: m.id, values }));
         }
-        let slots: rc_proto_v777::entity::Equipment =
+        let slots: rc_packets::entity::Equipment =
             m.equipment.iter().enumerate().filter_map(|(i, s)| Some((i as u8, self.net(Some(s.as_ref()?))))).collect();
         if !slots.is_empty() {
             let _ = self.send(Event::Entity(EntityEvent::Equipment { id: m.id, slots }));

@@ -261,7 +261,7 @@ impl Server {
     /// Entity data of the effects: particles (10), ambient (11); invisibility and
     /// glowing go through the flags copied into `sync_data`.
     pub(crate) fn mob_effect_data(&self, m: &mut Mob) {
-        use rc_proto_v777::entity::Meta;
+        use rc_packets::entity::Meta;
         let (parts, ambient) = self.effect_particles(&m.x.effects);
         m.set(10, Meta::Particles(parts));
         // Like the game, a mob left without effects only has its list emptied: the ambient flag

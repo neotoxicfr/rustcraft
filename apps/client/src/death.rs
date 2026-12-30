@@ -300,8 +300,8 @@ impl crate::App {
         }
         for (i, v) in values {
             match (i, v) {
-                (17, rc_proto_v777::entity::Meta::Float(a)) => self.hud.absorption = *a,
-                (18, rc_proto_v777::entity::Meta::Int(s)) => self.hud.score = *s,
+                (17, rc_packets::entity::Meta::Float(a)) => self.hud.absorption = *a,
+                (18, rc_packets::entity::Meta::Int(s)) => self.hud.score = *s,
                 _ => {}
             }
         }

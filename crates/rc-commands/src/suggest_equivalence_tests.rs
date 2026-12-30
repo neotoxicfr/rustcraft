@@ -210,7 +210,7 @@ pub(crate) fn try_real_trees_and_version() -> Option<(Vec<Tree>, std::sync::Arc<
     while at + 4 <= bytes.len() {
         let len = u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize;
         let body = &bytes[at + 4..at + 4 + len];
-        let packet = rc_proto_v777::commands::read_commands(&mut rc_proto::Reader::new(body)).expect("command tree");
+        let packet = rc_packets::commands::read_commands(&mut rc_proto::Reader::new(body)).expect("command tree");
         trees.push(Tree::new(&packet));
         at += 4 + len;
     }

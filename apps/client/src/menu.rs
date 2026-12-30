@@ -1,7 +1,7 @@
 //! Container menus on the client side (`docs/specs/inventories.md` § 2, § 5): slot
 //! layout, acceptance rules and local prediction of clicks (same logic as the server).
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 /// Menu type (`menu` registry, § 1.1) reduced to the handled screens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

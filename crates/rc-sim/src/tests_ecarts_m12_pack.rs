@@ -4,7 +4,7 @@
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 use serde_json::{Value, json};
 
 use crate::blocks::probe::Probe;

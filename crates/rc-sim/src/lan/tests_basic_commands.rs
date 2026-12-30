@@ -51,7 +51,7 @@ fn open(tag: &str) -> T {
         world: dir.clone(),
         name: HOST_NAME.into(),
         uuid,
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
         packs: Default::default(),
     };
@@ -125,7 +125,7 @@ struct Guest {
 fn join(t: &mut T, name: &str) -> Guest {
     let (out, from) = crossbeam_channel::unbounded();
     let (to, inp) = crossbeam_channel::unbounded();
-    let info = rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() };
+    let info = rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() };
     let j = super::conn::Joined {
         name: name.into(),
         uuid: rc_client::offline_uuid(name),
@@ -227,7 +227,7 @@ fn playsound_direct_sound() {
         _ => None,
     });
     assert!(
-        matches!(named, Some(rc_proto_v777::play::SoundRef::Named(ref n)) if n == "minecraft:block.note_block.harp"),
+        matches!(named, Some(rc_packets::play::SoundRef::Named(ref n)) if n == "minecraft:block.note_block.harp"),
         "{named:?}"
     );
     assert!(!run(&mut t, "execute in minecraft:the_nether run playsound minecraft:block.note_block.harp master @s").0);

@@ -3,7 +3,7 @@
 //! of the mouth (without the sound, which comes from the server). The local player has its own
 //! count (`interact.rs`), with the same rules.
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use crate::entities::{Entity, Kind as Class};
 use crate::entity_events::rot_xy;
@@ -135,7 +135,7 @@ mod tests {
     use super::*;
     use crate::entities::Entities;
     use rc_client::EntityEvent;
-    use rc_proto_v777::entity::{AddEntity, Meta};
+    use rc_packets::entity::{AddEntity, Meta};
 
     fn stack(item: i32) -> ItemStack {
         ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() }

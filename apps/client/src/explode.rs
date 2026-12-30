@@ -2,8 +2,8 @@
 //! particles on the next tick (512 at most), knockback of the local player.
 
 use rc_client::extra::Explosion;
-use rc_proto_v777::entity::{LevelParticles, Particle};
-use rc_proto_v777::play::SoundPacket;
+use rc_packets::entity::{LevelParticles, Particle};
+use rc_packets::play::SoundPacket;
 
 use crate::App;
 

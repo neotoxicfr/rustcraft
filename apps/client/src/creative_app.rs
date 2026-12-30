@@ -5,7 +5,7 @@ use rc_data::CreativeKind;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::KeyCode;
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use crate::App;
 use crate::creative::{Params, Received};
@@ -901,7 +901,7 @@ mod tests {
     #[test]
     fn creative_click_unselects_the_bundle() {
         use crate::bundle::{CREATIVE_GRID as G, selected, set_selected};
-        use rc_proto_v777::item::ItemStack;
+        use rc_packets::item::ItemStack;
         let st = |item| Some(ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() });
         // 90 grid stacks scrolled one row down: slot 3 shows the bundle at place 12.
         let mut ui = crate::creative_screen::CreativeScreen::default();

@@ -405,7 +405,7 @@ fn away_during(p: &mut Probe, trace: &mut Vec<String>, tick: fn(&mut Probe)) {
 /// The sabotage leaves the slot as before the tick: for it only the trace must differ. On every
 /// other path the arrow must still be there (lost on two paths alike, the traces would agree).
 fn check_hit_kept(arrow: Option<&Proj>, place: &str, trace: &mut Vec<String>) {
-    use rc_proto_v777::entity::Meta;
+    use rc_packets::entity::Meta;
     let sabotaged = ProjectilePaths::current().sabotage != Sabotage::None;
     let Some(arrow) = arrow else {
         assert!(sabotaged, "{place}: the arrow that hit the target is gone");

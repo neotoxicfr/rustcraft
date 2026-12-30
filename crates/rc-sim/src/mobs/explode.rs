@@ -3,8 +3,8 @@
 //! loot (decay according to the rule), explosion packet to the player.
 
 use rc_client::Event;
-use rc_proto_v777::entity::Particle;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::entity::Particle;
+use rc_packets::play::SoundRef;
 
 use super::allies::Party;
 use super::blast_rays::{self, BlastPaths, CellEffect, ExplosionRules};

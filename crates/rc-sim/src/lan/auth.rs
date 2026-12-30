@@ -7,7 +7,7 @@
 
 use std::sync::atomic::AtomicBool;
 
-use rc_proto_v777::players::Property;
+use rc_packets::players::Property;
 
 /// Authentication required from guests (and checked with the services). Disabled only for
 /// trials with clients without an account (tests, `RUSTCRAFT_LAN_AUTH=0`): the encryption

@@ -11,7 +11,7 @@ use hashbrown::HashMap;
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::map::{MapDecoration, MapItemData, MapPatch};
+use rc_packets::map::{MapDecoration, MapItemData, MapPatch};
 use smallvec::SmallVec;
 
 use crate::commands::snbt::{java_order_in, java_table_grown};

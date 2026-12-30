@@ -277,7 +277,7 @@ impl Server {
         };
         if shown {
             let rot = rot.map(|a| crate::mobs::track::unpack(crate::mobs::mth::pack_degrees(a)));
-            let turn = rc_proto_v777::entity::Move { id, on_ground: false, delta: None, rot: Some((rot[0], rot[1])) };
+            let turn = rc_packets::entity::Move { id, on_ground: false, delta: None, rot: Some((rot[0], rot[1])) };
             self.send_to_holders(id, Event::Entity(EntityEvent::Move(turn)));
         }
     }
@@ -643,7 +643,7 @@ impl Server {
         let bent = |n: &Nbt| n.get("pose").and_then(Nbt::as_str).is_some_and(|p| p != "standing");
         if self.deco_nbt(id).is_some_and(bent) {
             self.deco_edit(id, |n| nbtio::set(n, "pose", Nbt::String("standing".into())));
-            let values = vec![(6, rc_proto_v777::entity::Meta::Pose(0))];
+            let values = vec![(6, rc_packets::entity::Meta::Pose(0))];
             self.send_to_holders(id, Event::Entity(EntityEvent::Data { id, values }));
         }
     }
@@ -897,7 +897,7 @@ impl Server {
             // No tracking of its own: told where it is at once.
             Some(_) => {
                 let [yaw, pitch] = self.ent_rot(E::Other(id));
-                let there = Event::Entity(EntityEvent::Teleport(rc_proto_v777::entity::TeleportEntity {
+                let there = Event::Entity(EntityEvent::Teleport(rc_packets::entity::TeleportEntity {
                     id,
                     pos: to.unwrap_or(now),
                     velocity: [0.0; 3],

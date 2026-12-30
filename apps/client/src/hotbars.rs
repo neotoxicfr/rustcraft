@@ -19,7 +19,7 @@ use rc_data::{Registry, VersionData};
 use rc_proto::Reader;
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::{read_varint, write_varint};
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 /// Data version of 26.3.
 const DATA_VERSION: i32 = 5023;

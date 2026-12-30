@@ -1,7 +1,7 @@
 //! Style of a locator bar icon written without its namespace in the data of an entity.
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::waypoint::{WaypointId, WaypointOp};
+use rc_packets::waypoint::{WaypointId, WaypointOp};
 
 use super::tests_g3f05::open;
 use super::tests_waypoints::{host_waypoints, run};

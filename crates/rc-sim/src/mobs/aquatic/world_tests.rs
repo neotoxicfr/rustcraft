@@ -484,7 +484,7 @@ fn announced_glint(p: &Probe) -> bool {
     assert_eq!(created, 1, "one projectile announced");
     events.iter().any(|e| {
         matches!(e, Event::Entity(EntityEvent::Data { values, .. })
-            if values.contains(&(12, rc_proto_v777::entity::Meta::Bool(true))))
+            if values.contains(&(12, rc_packets::entity::Meta::Bool(true))))
     })
 }
 

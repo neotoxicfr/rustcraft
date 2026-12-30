@@ -656,7 +656,7 @@ impl Server {
                     return Err(Fail(tr!("commands.worldborder.set.failed.far", "2.9999984E7")));
                 }
                 b.center = [x, z];
-                let _ = self.send(Event::Border(rc_proto_v777::border::BorderPacket::Center { x, z }));
+                let _ = self.send(Event::Border(rc_packets::border::BorderPacket::Center { x, z }));
                 self.ok_with(s, |_| tr!("commands.worldborder.center.success", f2(x), f2(z)));
                 0
             }
@@ -686,7 +686,7 @@ impl Server {
                         return Err(Fail(tr!("commands.worldborder.warning.time.failed")));
                     }
                     b.warn_time = t;
-                    let _ = self.send(Event::Border(rc_proto_v777::border::BorderPacket::WarningDelay(t)));
+                    let _ = self.send(Event::Border(rc_packets::border::BorderPacket::WarningDelay(t)));
                     self.ok_with(s, |_| tr!("commands.worldborder.warning.time.success", secs(t)));
                     t
                 } else {
@@ -695,7 +695,7 @@ impl Server {
                         return Err(Fail(tr!("commands.worldborder.warning.distance.failed")));
                     }
                     b.warn_blocks = d;
-                    let _ = self.send(Event::Border(rc_proto_v777::border::BorderPacket::WarningDistance(d)));
+                    let _ = self.send(Event::Border(rc_packets::border::BorderPacket::WarningDistance(d)));
                     self.ok_with(s, |_| tr!("commands.worldborder.warning.distance.success", d));
                     d
                 }
@@ -728,7 +728,7 @@ impl Server {
                 }
                 let dist = text::fixed(target, 1);
                 if t > 0 {
-                    let _ = self.send(Event::Border(rc_proto_v777::border::BorderPacket::Lerp {
+                    let _ = self.send(Event::Border(rc_packets::border::BorderPacket::Lerp {
                         old_size: old,
                         new_size: target,
                         ticks: i64::from(t),
@@ -737,7 +737,7 @@ impl Server {
                         if target > old { "commands.worldborder.set.grow" } else { "commands.worldborder.set.shrink" };
                     self.ok_with(s, |_| tr!(k, dist, secs(t)));
                 } else {
-                    let _ = self.send(Event::Border(rc_proto_v777::border::BorderPacket::Size(target)));
+                    let _ = self.send(Event::Border(rc_packets::border::BorderPacket::Size(target)));
                     self.ok_with(s, |_| tr!("commands.worldborder.set.immediate", dist));
                 }
                 (target - old) as i32

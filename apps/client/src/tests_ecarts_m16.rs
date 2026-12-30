@@ -2,7 +2,7 @@
 //! world nor a window.
 
 use rc_client::EntityEvent;
-use rc_proto_v777::entity::{AddEntity, Meta};
+use rc_packets::entity::{AddEntity, Meta};
 
 use crate::entities::{Entities, Entity};
 use crate::riding::{collision_size, passenger_point, rider_attach};

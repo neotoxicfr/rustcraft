@@ -204,7 +204,7 @@ pub(super) fn skin(r: &EntityRenderer, e: &Entity) -> Option<u32> {
         "happy_ghast" => {
             let harness = r.look_key(e, 6);
             // The ropes follow the item, not its look.
-            let is_harness = |s: &rc_proto_v777::item::ItemStack| {
+            let is_harness = |s: &rc_packets::item::ItemStack| {
                 crate::menu_special::in_tag("harnesses", s.item).unwrap_or_else(|| {
                     items_in(&r.source, r.item_idx())
                         .and_then(|names| names.get(usize::try_from(s.item).ok()?))
@@ -349,7 +349,7 @@ pub(super) fn animate(p: &mut Pose<'_>, e: &Entity, s: &AnimState, pt: f32) -> b
         "enderman" => {
             humanoid(p, s);
             let carried =
-                matches!(e.meta.get(&16), Some(rc_proto_v777::entity::Meta::BlockState(Some(st))) if *st != 0);
+                matches!(e.meta.get(&16), Some(rc_packets::entity::Meta::BlockState(Some(st))) if *st != 0);
             for n in ["right_arm", "left_arm", "right_leg", "left_leg"] {
                 p.set(n, |x| x[3] = (x[3] * 0.5).clamp(-0.4, 0.4));
             }
@@ -399,7 +399,7 @@ pub(super) fn animate(p: &mut Pose<'_>, e: &Entity, s: &AnimState, pt: f32) -> b
                 h[3] = s.pitch;
                 h[4] = s.yaw;
             });
-            if !matches!(e.meta.get(&16), Some(rc_proto_v777::entity::Meta::Bool(false)))
+            if !matches!(e.meta.get(&16), Some(rc_packets::entity::Meta::Bool(false)))
                 && let Some(a) = keyframes::get("creaking.walk")
             {
                 keyframes::apply_walk(p, a, s, 1.0, 1.0);
@@ -1571,7 +1571,7 @@ fn tick_cube(e: &mut Entity) {
 mod tests {
     use super::super::keyframes::testkit::*;
     use super::*;
-    use rc_proto_v777::entity::Meta;
+    use rc_packets::entity::Meta;
 
     /// Elder guardian curse: alpha 0.05 at the start, 0.55 at mid-life, and the game's byte wrap
     /// (fully opaque) at the very end of its last tick; the model 1.5 blocks ahead of the camera

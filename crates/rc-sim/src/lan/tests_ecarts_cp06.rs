@@ -3,8 +3,8 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::Reader;
-use rc_proto_v777::entity::{DamageEvent, Delta, Meta, Move};
-use rc_proto_v777::waypoint::{WaypointOp, WaypointPos};
+use rc_packets::entity::{DamageEvent, Delta, Meta, Move};
+use rc_packets::waypoint::{WaypointOp, WaypointPos};
 
 use super::tests_g3f05::{
     FLOOR, G, T, body, drain, guest_packets, host_sound_ids, id_of, ids, join, motion_bodies, motion_body, open, publish, server_tick,
@@ -99,7 +99,7 @@ fn a_guest_arrives_with_the_packets_of_the_game_in_its_order() {
 fn player_lists(t: &T, packets: &[Vec<u8>]) -> Vec<(u8, Vec<String>)> {
     let players = ids(t).player_info_update;
     let read = |p: &Vec<u8>| {
-        let list = rc_proto_v777::players::read_info_update(&mut Reader::new(body(p))).expect("player list read back");
+        let list = rc_packets::players::read_info_update(&mut Reader::new(body(p))).expect("player list read back");
         (list.actions, list.entries.into_iter().filter_map(|e| Some(e.profile?.0)).collect())
     };
     packets.iter().filter(|p| id_of(p) == players).map(read).collect()
@@ -170,7 +170,7 @@ fn a_new_player_is_told_its_first_attributes_and_no_absorption() {
 fn attributes(t: &T, packets: &[Vec<u8>], of: i32) -> Vec<Vec<(i32, usize)>> {
     let told = packets.iter().filter(|p| id_of(p) == ids(t).update_attributes);
     let read =
-        |p: &Vec<u8>| rc_proto_v777::play::read_update_attributes(&mut Reader::new(body(p))).expect("attributes");
+        |p: &Vec<u8>| rc_packets::play::read_update_attributes(&mut Reader::new(body(p))).expect("attributes");
     told.map(read)
         .filter(|(entity, _)| *entity == of)
         .map(|(_, all)| all.iter().map(|a| (a.id, a.modifiers.len())).collect())
@@ -360,10 +360,10 @@ fn a_guest_follows_the_walk_of_the_host() {
         for p in guest_packets(&g) {
             let r = &mut Reader::new(body(&p));
             if id_of(&p) == i.add_entity {
-                let add = rc_proto_v777::entity::read_add_entity(r).expect("add read back");
+                let add = rc_packets::entity::read_add_entity(r).expect("add read back");
                 held = (add.id == t.s.player_id).then_some(add.pos).or(held);
             } else if id_of(&p) == i.move_entity_pos {
-                let step = rc_proto_v777::entity::read_move_pos(r, false).expect("move read back");
+                let step = rc_packets::entity::read_move_pos(r, false).expect("move read back");
                 assert_eq!(step.id, t.s.player_id);
                 let path = step.delta.expect("a step").path(held.expect("the host known first"));
                 held = Some(path.end());
@@ -521,7 +521,7 @@ fn a_guest_who_bounces_on_slime_is_told_as_the_game_does() {
 }
 
 /// The ways told of entity `id` in `ticks` ticks, from `base`: the tick and the steps.
-fn ways(t: &mut T, id: i32, mut base: [f64; 3], ticks: usize) -> Vec<(usize, rc_proto_v777::entity::PositionPath)> {
+fn ways(t: &mut T, id: i32, mut base: [f64; 3], ticks: usize) -> Vec<(usize, rc_packets::entity::PositionPath)> {
     let mut ways = Vec::new();
     for tick in 0..ticks {
         server_tick(t);
@@ -1335,7 +1335,7 @@ fn hurts(events: &[Event]) -> (Vec<DamageEvent>, Vec<(i32, f32)>) {
 
 /// The same told to a guest.
 fn guest_hurts(t: &T, packets: &[Vec<u8>]) -> (Vec<DamageEvent>, Vec<(i32, f32)>) {
-    use rc_proto_v777::entity::{read_damage_event, read_hurt_animation};
+    use rc_packets::entity::{read_damage_event, read_hurt_animation};
     let i = ids(t);
     let of = |id: i32| packets.iter().filter(move |p| id_of(p) == id).map(|p| Reader::new(body(p)));
     (

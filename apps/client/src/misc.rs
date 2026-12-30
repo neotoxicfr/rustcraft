@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use rc_client::misc::{Misc as Packet, MinecartStep};
 use rc_mesh::wire::Sections;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 use rc_text::Component;
 
 use crate::App;

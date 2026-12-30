@@ -6,7 +6,7 @@
 use super::*;
 use crate::entities::KindFacts;
 use rc_client::EntityEvent;
-use rc_proto_v777::entity::{AddEntity, Meta};
+use rc_packets::entity::{AddEntity, Meta};
 
 /// Fixed generator (xorshift 64).
 struct Rng(u64);

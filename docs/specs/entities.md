@@ -2,7 +2,7 @@
 
 Written in a clean room from the decompiled client, in three parts: network and
 client-side state (1), entity models and rendering (2), per-entity renders and animations (3).
-Network decoder: `crates/rc-proto-v777/src/entity.rs`.
+Network decoder: `crates/rc-packets/src/entity.rs`.
 
 ## Entities — network and client-side state (26.3, protocol 777)
 

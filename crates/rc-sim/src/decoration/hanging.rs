@@ -3,7 +3,7 @@
 
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::{
     DKind, Use, base_fields, block_pos_of, dbl, dir_2d, dir_3d, flag, floor_pos, frame_box, kind_of, named,

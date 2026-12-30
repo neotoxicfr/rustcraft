@@ -3,7 +3,7 @@
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::effects::Effect;
 use super::goals::surface_goals::SGoal;
@@ -307,7 +307,7 @@ fn trampled_egg_with_particles() {
     p.take_events();
     p.s.egg_eat(&mut zm, [216, -59, 216], true, 1);
     let ev = p.take_events();
-    let of_egg = |p: &rc_proto_v777::entity::Particle| {
+    let of_egg = |p: &rc_packets::entity::Particle| {
         p.kind == item_kind && p.item.as_ref().is_some_and(|s| s.item == egg)
     };
     let crumbs: Vec<_> = ev

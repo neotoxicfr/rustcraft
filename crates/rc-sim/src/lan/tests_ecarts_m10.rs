@@ -2,7 +2,7 @@
 //! waypoints of every world.
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::waypoint::{WaypointOp, WaypointPos};
+use rc_packets::waypoint::{WaypointOp, WaypointPos};
 
 use super::rights::{HostState, Lan, WorldOptions};
 use super::tests_g3f05::{FLOOR, G, T, drain, guest_packets, id_of, ids, join, open, publish};

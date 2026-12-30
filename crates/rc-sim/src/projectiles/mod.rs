@@ -36,7 +36,7 @@ mod weapon_tests;
 use paths::{ProjectilePaths, Sabotage};
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::entity::{AddEntity, Delta, Meta, Move, PositionPath, PositionSync};
+use rc_packets::entity::{AddEntity, Delta, Meta, Move, PositionPath, PositionSync};
 
 use crate::mobs::jrand::JRand;
 use crate::mobs::mob::Ent;
@@ -584,7 +584,7 @@ fn unpack(b: i8) -> f32 {
 }
 
 fn enc(v: f64) -> i64 {
-    rc_proto_v777::entity::delta_unit(v)
+    rc_packets::entity::delta_unit(v)
 }
 
 impl Proj {

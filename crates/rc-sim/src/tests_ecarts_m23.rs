@@ -5,7 +5,7 @@
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use crate::bench_kit::cmd;
 use crate::blocks::probe::{Probe, state_string};

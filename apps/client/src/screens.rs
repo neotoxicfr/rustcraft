@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use hashbrown::HashMap;
-use rc_proto_v777::container::ComponentHasher;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::container::ComponentHasher;
+use rc_packets::item::ItemStack;
 use rc_text::{Component, StyledChar};
 use winit::event::MouseButton;
 
@@ -1255,7 +1255,7 @@ mod tooltip_tests {
     #[test]
     fn furnace_fuel_from_component() {
         use crate::menu::Rules;
-        use rc_proto_v777::item::ItemStack;
+        use rc_packets::item::ItemStack;
         let data = rc_testdata::version_data().expect("version data missing (extraction)");
         let names = data.registry("minecraft:item").expect("item registry").entries.clone();
         let ids = crate::stack::ComponentIds::new(&data);
@@ -1279,7 +1279,7 @@ mod tooltip_tests {
     #[test]
     fn a_new_tick_keeps_the_memoised_stack() {
         use super::{Cached, reused};
-        use rc_proto_v777::item::ItemStack;
+        use rc_packets::item::ItemStack;
         let stack = |count| ItemStack { item: 1, count, added: vec![(1, vec![7u8; 16].into())], removed: Vec::new() };
         let (copy, layers, mut identity) = reused(None, &stack(3));
         let components = copy.added[0].1.as_ptr();

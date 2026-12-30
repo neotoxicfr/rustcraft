@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use hashbrown::HashMap;
-use rc_proto_v777::commands::{ArgType, Bounds};
+use rc_packets::commands::{ArgType, Bounds};
 
 use crate::component_value::tag_of;
 use crate::parse::Source;

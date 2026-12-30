@@ -3,8 +3,8 @@
 //! the player; player hits (attack strength, crit, sweep).
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::entity::{LevelParticles, Particle};
-use rc_proto_v777::play::{SoundPacket, SoundRef};
+use rc_packets::entity::{LevelParticles, Particle};
+use rc_packets::play::{SoundPacket, SoundRef};
 
 use super::mob::{Ent, Hit, Mob};
 use super::mth::{DEG, cos, sin};
@@ -252,7 +252,7 @@ impl Server {
                 kind: kind as i32,
                 color: 0,
                 state: 0,
-                item: Some(Box::new(rc_proto_v777::item::ItemStack {
+                item: Some(Box::new(rc_packets::item::ItemStack {
                     item: item as i32,
                     count: 1,
                     added: Vec::new(),
@@ -1395,7 +1395,7 @@ impl Server {
         ty: &str,
         by: Option<i32>,
         from: Option<[f64; 3]>,
-    ) -> Option<rc_proto_v777::entity::DamageEvent> {
+    ) -> Option<rc_packets::entity::DamageEvent> {
         let source = self.regs.entries("minecraft:damage_type").iter().position(|e| e == ty)? as i32;
         let through = self.proj.hitting;
         let (cause, direct, pos) = self.proj.command_source.take().unwrap_or_else(|| match ty {
@@ -1418,7 +1418,7 @@ impl Server {
             "minecraft:bad_respawn_point" => (None, None, from),
             _ => (by, by, None),
         });
-        Some(rc_proto_v777::entity::DamageEvent { id, source, cause, direct, pos })
+        Some(rc_packets::entity::DamageEvent { id, source, cause, direct, pos })
     }
 
     /// Takes back onto the mob `m` what the retaliation of a parried hit changed on it.

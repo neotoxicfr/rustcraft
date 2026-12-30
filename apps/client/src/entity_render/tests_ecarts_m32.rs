@@ -2,8 +2,8 @@
 //! words. Everything is driven tick by tick; nothing depends on the machine's load.
 
 use rc_client::EntityEvent;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 use super::animals::{BodyTurn, body_turn_at, camel_postures};
 use super::keyframes::State;
@@ -19,7 +19,7 @@ fn world(kinds: &[&str]) -> Entities {
     let names = kinds.iter().map(|k| format!("minecraft:{k}")).collect();
     let mut all = Entities { type_names: names, ..Default::default() };
     for i in 0..kinds.len() as i32 {
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: i + 1,
             uuid: 100 + i as u128,
             kind: i,
@@ -385,7 +385,7 @@ fn a_floating_boat_keeps_its_riders_dry() {
     let names = &data.registry("minecraft:entity_type").expect("type registry").entries;
     let mut all = Entities { type_names: names.clone(), ..Default::default() };
     for (id, kind, y) in [(1, "minecraft:oak_boat", 63.5), (2, "minecraft:frog", 63.6)] {
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id,
             uuid: id as u128,
             kind: names.iter().position(|n| n == kind).expect("kind") as i32,

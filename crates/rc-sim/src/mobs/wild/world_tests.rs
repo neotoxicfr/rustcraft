@@ -4,8 +4,8 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::entity::Meta;
+use rc_packets::play::SoundRef;
 
 use super::super::tests::{drain_until, kind_id, prep, run_ticks};
 use crate::tests::{copy_dir, start_test, test_world};

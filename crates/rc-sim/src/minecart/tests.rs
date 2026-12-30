@@ -477,7 +477,7 @@ fn furnace_fuel_and_push() {
     step(&mut s, 1);
     let c = s.cart_ref(id).unwrap();
     assert_eq!(c.fuel, 3599);
-    assert_eq!(c.meta(13), Some(&rc_proto_v777::entity::Meta::Bool(true)), "lit");
+    assert_eq!(c.meta(13), Some(&rc_packets::entity::Meta::Bool(true)), "lit");
     assert!(c.vel[0] > 0.0, "pushed eastward");
 }
 

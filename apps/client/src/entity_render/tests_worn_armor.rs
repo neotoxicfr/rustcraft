@@ -4,8 +4,8 @@
 
 use super::tests_g2f03::{Kit, kit};
 use super::*;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 /// The matrices the instance of `layer` drew with, by part name (zero for a hidden part); `None`
 /// when the layer was not drawn.

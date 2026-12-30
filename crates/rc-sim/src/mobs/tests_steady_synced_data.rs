@@ -4,7 +4,7 @@
 //! taking a position and rotation sync along with it (outside the tracking interval).
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::mob::Mob;
 use super::species::Kind;

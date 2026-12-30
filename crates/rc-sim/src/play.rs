@@ -830,10 +830,10 @@ impl Server {
     /// Player raised by `dy`: fully relative teleport (position,
     /// rotation, momentum kept), the expected position is the absolute one.
     pub(crate) fn teleport_up(&mut self, dy: f64) {
-        use rc_proto_v777::play::relative as r;
+        use rc_packets::play::relative as r;
         let all = r::X | r::Y | r::Z | r::YAW | r::PITCH | r::DELTA_X | r::DELTA_Y | r::DELTA_Z | r::ROTATE_DELTA;
         self.begin_teleport([self.pos[0], self.pos[1] + dy, self.pos[2]], all);
-        let _ = self.send(Event::Teleport(rc_proto_v777::play::PlayerPosition {
+        let _ = self.send(Event::Teleport(rc_packets::play::PlayerPosition {
             id: self.teleport_id,
             pos: [0.0, dy, 0.0],
             delta: [0.0; 3],
@@ -1372,7 +1372,7 @@ impl Server {
     /// Health (data 9), main arm (15) and skin parts (16) of the player's entity that its clients
     /// do not hold yet: at entry, and for the new entity of a respawn.
     pub(crate) fn send_model_data(&self) {
-        use rc_proto_v777::entity::Meta;
+        use rc_packets::entity::Meta;
         let (skin_parts, main_hand) = self.model;
         let values: Vec<(u8, Meta)> = {
             let held = self.entity_data.borrow();
@@ -1390,7 +1390,7 @@ impl Server {
     /// `client_information`: skin parts (metadata 16) and main arm (15) sent
     /// when they change; hat changed: player list updated for everyone.
     pub(crate) fn set_model(&mut self, skin_parts: u8, main_hand: i32) {
-        use rc_proto_v777::entity::Meta;
+        use rc_packets::entity::Meta;
         let (old_skin, old_hand) = self.model;
         self.model = (skin_parts, main_hand);
         let mut values = Vec::new();
@@ -1404,7 +1404,7 @@ impl Server {
             let _ = self.send(Event::Entity(rc_client::EntityEvent::Data { id: self.player_id, values }));
         }
         if (skin_parts ^ old_skin) & HAT != 0 {
-            use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
+            use rc_packets::players::{InfoEntry, InfoUpdate, action};
             let entries =
                 vec![InfoEntry { uuid: self.uuid, show_hat: Some(skin_parts & HAT != 0), ..Default::default() }];
             let _ = self.send(Event::PlayerInfo(InfoUpdate { actions: action::UPDATE_HAT, entries }));
@@ -1633,7 +1633,7 @@ impl Server {
 
     /// `light_update` of a column, sent with the next broadcast of the changed blocks. A parked
     /// world has no player to receive it.
-    fn queue_light_update(&mut self, x: i32, z: i32, light: Box<rc_proto_v777::chunk::LightData>) {
+    fn queue_light_update(&mut self, x: i32, z: i32, light: Box<rc_packets::chunk::LightData>) {
         if self.muted {
             return;
         }

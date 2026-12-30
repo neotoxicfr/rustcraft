@@ -11,8 +11,8 @@ use hashbrown::HashMap;
 
 use rc_audio::{Category, SoundHandle};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 use crate::particles::{Kind as PKind, Options as POptions};
 

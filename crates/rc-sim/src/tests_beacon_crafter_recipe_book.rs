@@ -57,7 +57,7 @@ impl W {
         let id = self.p.s.sound_id(name).expect("known sound");
         evs.iter()
             .filter(
-                |e| matches!(e, Event::Sound(s) if matches!(s.sound, rc_proto_v777::play::SoundRef::Id(i) if i == id)),
+                |e| matches!(e, Event::Sound(s) if matches!(s.sound, rc_packets::play::SoundRef::Id(i) if i == id)),
             )
             .count()
     }
@@ -417,7 +417,7 @@ impl crate::menus::Env for Env<'_> {
     fn can_smelt(&self, _s: &Stack, _kind: u8) -> bool {
         false
     }
-    fn hashed(&self, _s: Option<&Stack>) -> Option<rc_proto_v777::container::FingerprintedStack> {
+    fn hashed(&self, _s: Option<&Stack>) -> Option<rc_packets::container::FingerprintedStack> {
         None
     }
 }

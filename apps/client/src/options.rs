@@ -6,7 +6,7 @@ use hashbrown::HashMap;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use rc_proto_v777::play::ClientInformation;
+use rc_packets::play::ClientInformation;
 use winit::keyboard::KeyCode;
 
 /// Data version written at the head of the file (26.3).

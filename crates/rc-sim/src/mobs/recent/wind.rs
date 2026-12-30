@@ -9,7 +9,7 @@
 
 use rc_client::Event;
 use rc_data::PropKey;
-use rc_proto_v777::play::{SoundPacket, SoundRef};
+use rc_packets::play::{SoundPacket, SoundRef};
 
 use super::super::blast_rays::BlastPaths;
 use super::super::mob::Ent;

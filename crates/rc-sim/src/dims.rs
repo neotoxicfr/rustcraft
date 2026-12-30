@@ -1487,7 +1487,7 @@ impl Server {
     /// Height and flags of the active dimension type (`login`/`respawn` packets). The shading is
     /// read like the height, from the pack stack's file of the type (none named there: the default
     /// one), from the version's types only without such a file.
-    pub(crate) fn current_height(&self) -> rc_proto_v777::config::DimensionHeight {
+    pub(crate) fn current_height(&self) -> rc_packets::config::DimensionHeight {
         let nether_light = match self.dim_type_json(&self.dim.name) {
             Some(t) => t.get("cardinal_light").and_then(|v| v.as_str()) == Some("nether"),
             None => {
@@ -1495,7 +1495,7 @@ impl Server {
                 self.data.dimension_types.iter().any(|d| d.name == t && d.nether_light)
             }
         };
-        rc_proto_v777::config::DimensionHeight {
+        rc_packets::config::DimensionHeight {
             min_y: self.dim.height.min_y,
             height: self.dim.height.sections as i32 * 16,
             nether_light,
@@ -1582,8 +1582,8 @@ impl Server {
         }
         bars.extend(self.untrack_installed_player().1);
         for bar in bars {
-            let remove = rc_proto_v777::play::BossOp::Remove;
-            self.send_personal(Event::Boss(rc_proto_v777::play::BossEvent { id: bar, op: remove }));
+            let remove = rc_packets::play::BossOp::Remove;
+            self.send_personal(Event::Boss(rc_packets::play::BossEvent { id: bar, op: remove }));
         }
     }
 
@@ -1613,7 +1613,7 @@ impl Server {
         }
         self.yaw = ayaw;
         self.pitch = apitch;
-        let _ = self.send(Event::Teleport(rc_proto_v777::play::PlayerPosition {
+        let _ = self.send(Event::Teleport(rc_packets::play::PlayerPosition {
             id: self.teleport_id,
             pos,
             delta: [0.0; 3],

@@ -32,7 +32,7 @@ use hashbrown::HashSet;
 use rc_client::{EntityEvent, Event};
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::blocks::{Dir, P};
 use crate::mobs::brains::InteractSwing;
@@ -755,7 +755,7 @@ impl Server {
             pos = block_pos_of(e).map(f64::from);
             data = 0;
         }
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id,
             uuid: nbtio::uuid(e.get("UUID")).unwrap_or(0),
             kind: kind as i32,
@@ -876,8 +876,8 @@ impl Server {
         else {
             return;
         };
-        let p = rc_proto_v777::entity::LevelParticles {
-            particle: rc_proto_v777::entity::Particle {
+        let p = rc_packets::entity::LevelParticles {
+            particle: rc_packets::entity::Particle {
                 kind: kind as i32,
                 color: 0,
                 state: state as i32,

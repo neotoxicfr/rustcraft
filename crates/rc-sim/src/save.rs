@@ -526,7 +526,7 @@ pub(crate) fn write_level_version(d: &mut Nbt, brand: Option<&str>) {
             ("Snapshot".into(), Nbt::Byte(0)),
             ("Series".into(), text("main")),
             ("Id".into(), Nbt::Int(current)),
-            ("Name".into(), text(rc_proto_v777::GAME_VERSION)),
+            ("Name".into(), text(rc_packets::GAME_VERSION)),
         ]),
     );
     set(d, "DataVersion", Nbt::Int(current));

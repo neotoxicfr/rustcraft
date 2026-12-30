@@ -3,7 +3,7 @@
 //! settles the switch; the rules stored at spawn (`size_rules.rs`) must give the same bits
 //! (`tests_size_rules.rs`).
 
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::{Entity, Kind, Size};
 

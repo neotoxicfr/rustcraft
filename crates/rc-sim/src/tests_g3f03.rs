@@ -44,7 +44,7 @@ fn open_with(tag: &str, prepare: impl FnOnce(&std::path::Path)) -> T {
         world: dir.clone(),
         name: "G3F03".into(),
         uuid,
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
         packs: Default::default(),
     };

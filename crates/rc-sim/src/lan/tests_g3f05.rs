@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use crossbeam_channel::{Receiver, Sender};
 use rc_client::{EntityEvent, Event};
 use rc_proto::varint::{read_varint, write_varint};
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::effects::Inst;
 use crate::server::Server;
@@ -46,7 +46,7 @@ pub(super) fn open(tag: &str) -> T {
         world: dir.clone(),
         name: HOST_NAME.into(),
         uuid,
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
         packs: Default::default(),
     };
@@ -109,7 +109,7 @@ pub(super) struct G {
 pub(super) fn join(t: &mut T, name: &str, view: u8) -> G {
     let (out, from) = crossbeam_channel::unbounded();
     let (to, inp) = crossbeam_channel::unbounded();
-    let info = rc_proto_v777::play::ClientInformation { view_distance: view, ..Default::default() };
+    let info = rc_packets::play::ClientInformation { view_distance: view, ..Default::default() };
     let j = super::conn::Joined { name: name.into(), uuid: rc_client::offline_uuid(name), properties: Vec::new(), latency: 0, info, out, inp };
     t.s.lan_join(j);
     let l = t.s.lan.as_ref().unwrap();
@@ -367,7 +367,7 @@ pub(super) enum Told {
 /// client's decoder.
 pub(super) fn guest_told(t: &T, g: &G, entity: i32) -> Vec<Told> {
     let particle_names = &t.s.data.registry("minecraft:particle_type").expect("particle registry").entries;
-    let codec = rc_proto_v777::entity::MetaCodec::new(Default::default(), particle_names);
+    let codec = rc_packets::entity::MetaCodec::new(Default::default(), particle_names);
     let ids = ids(t);
     let mut told = Vec::new();
     for p in guest_packets(g) {
@@ -375,7 +375,7 @@ pub(super) fn guest_told(t: &T, g: &G, entity: i32) -> Vec<Told> {
         if packet == ids.add_entity && varint_at(body) == entity {
             told.push(Told::Added);
         } else if packet == ids.remove_entities
-            && rc_proto_v777::entity::read_remove_entities(&mut rc_proto::Reader::new(body))
+            && rc_packets::entity::read_remove_entities(&mut rc_proto::Reader::new(body))
                 .expect("removal read back")
                 .contains(&entity)
         {
@@ -1457,8 +1457,8 @@ pub(super) fn sound_ids(events: &[Event]) -> Vec<i32> {
         .iter()
         .filter_map(|e| match e {
             Event::Sound(s) => match s.sound {
-                rc_proto_v777::play::SoundRef::Id(i) => Some(i),
-                rc_proto_v777::play::SoundRef::Named(_) => None,
+                rc_packets::play::SoundRef::Id(i) => Some(i),
+                rc_packets::play::SoundRef::Named(_) => None,
             },
             _ => None,
         })

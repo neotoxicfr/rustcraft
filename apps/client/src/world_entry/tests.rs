@@ -82,7 +82,7 @@ impl Client {
 
     /// A cow with a lead, and a column.
     fn fill(&mut self) {
-        let add = rc_proto_v777::entity::AddEntity {
+        let add = rc_packets::entity::AddEntity {
             id: COW,
             uuid: 1,
             kind: 0,

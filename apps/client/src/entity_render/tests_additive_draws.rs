@@ -3,7 +3,7 @@
 //! reach. Energy swirl of a charged creeper (measured), lightning and death rays of the dragon
 //! (not measured); nothing for an entity without such a layer.
 
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::tests_g2f03::{Kit, kit};
 use super::*;

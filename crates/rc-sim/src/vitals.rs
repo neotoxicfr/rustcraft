@@ -4,7 +4,7 @@
 use rc_client::{EntityEvent, Event};
 use rc_physics::FallRule;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::{SoundPacket, SoundRef};
+use rc_packets::play::{SoundPacket, SoundRef};
 
 use crate::blocks::rules::*;
 use crate::mobs::recent::shrieker::Tracker;
@@ -1255,7 +1255,7 @@ impl Server {
     /// The entity's health (data 9), told at the tracking pass: the other players see a dead player
     /// fall over, a guest is told its own too. Not the host: its client has the packet of its health.
     fn note_health(&mut self) {
-        self.note_own_entity_value(9, rc_proto_v777::entity::Meta::Float(self.life.vit.health));
+        self.note_own_entity_value(9, rc_packets::entity::Meta::Float(self.life.vit.health));
     }
 
     pub(crate) fn send_health(&mut self) {
@@ -1672,7 +1672,7 @@ impl Server {
         if self.life.vit.sent_frozen != Some(t) && (self.life.vit.sent_frozen.is_some() || t != 0) {
             let _ = self.send(Event::Entity(EntityEvent::Data {
                 id: self.player_id,
-                values: vec![(7, rc_proto_v777::entity::Meta::Int(t))],
+                values: vec![(7, rc_packets::entity::Meta::Int(t))],
             }));
         }
         self.life.vit.sent_frozen = Some(t);
@@ -1686,7 +1686,7 @@ impl Server {
         if self.life.vit.sent_air != Some(a) && (self.life.vit.sent_air.is_some() || a != 300) {
             let _ = self.send(Event::Entity(EntityEvent::Data {
                 id: self.player_id,
-                values: vec![(1, rc_proto_v777::entity::Meta::Int(a))],
+                values: vec![(1, rc_packets::entity::Meta::Int(a))],
             }));
         }
         self.life.vit.sent_air = Some(a);
@@ -1699,7 +1699,7 @@ impl Server {
         if self.life.vit.sent_score != Some(sc) && (self.life.vit.sent_score.is_some() || sc != 0) {
             let _ = self.send(Event::Entity(EntityEvent::Data {
                 id: self.player_id,
-                values: vec![(18, rc_proto_v777::entity::Meta::Int(sc))],
+                values: vec![(18, rc_packets::entity::Meta::Int(sc))],
             }));
         }
         self.life.vit.sent_score = Some(sc);
@@ -2386,7 +2386,7 @@ impl Server {
         };
         // Told before the mode, then again after it.
         let _ = self.send(Event::Abilities(self.abilities()));
-        use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
+        use rc_packets::players::{InfoEntry, InfoUpdate, action};
         let _ = self.send(Event::PlayerInfo(InfoUpdate {
             actions: action::UPDATE_GAME_MODE,
             entries: vec![InfoEntry { uuid: self.uuid, game_mode: Some(mode), ..Default::default() }],

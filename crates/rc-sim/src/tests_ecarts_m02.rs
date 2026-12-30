@@ -12,7 +12,7 @@ use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::write_varint;
 use rc_proto::{BlockPos, Encode};
-use rc_proto_v777::play::{SoundPacket, SoundRef};
+use rc_packets::play::{SoundPacket, SoundRef};
 use serde_json::{Value, json};
 
 use crate::blocks::probe::{Probe, state_string};

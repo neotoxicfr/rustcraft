@@ -7,8 +7,8 @@
 //! given a transmit range shows on the locator bar like any living entity.
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::entity::{Delta, Meta, PositionPath, delta_unit};
-use rc_proto_v777::waypoint::{WaypointId, WaypointOp, WaypointPos};
+use rc_packets::entity::{Delta, Meta, PositionPath, delta_unit};
+use rc_packets::waypoint::{WaypointId, WaypointOp, WaypointPos};
 
 use super::tests_g3f05::{
     G, T, Told, body, drain, guest_packets, guest_told, host_told, id_of, ids, join, open, publish, server_tick,
@@ -456,7 +456,7 @@ fn attribute_packets(t: &T, g: &G, entity: i32, name: &str) -> Vec<Option<f64>> 
     guest_packets(g)
         .iter()
         .filter(|p| id_of(p) == packet_id)
-        .filter_map(|p| rc_proto_v777::play::read_update_attributes(&mut rc_proto::Reader::new(body(p))).ok())
+        .filter_map(|p| rc_packets::play::read_update_attributes(&mut rc_proto::Reader::new(body(p))).ok())
         .filter(|(id, _)| *id == entity)
         .map(|(_, attributes)| attributes.iter().find(|a| a.id == wanted).map(|a| a.base))
         .collect()
@@ -652,7 +652,7 @@ fn block_updates(t: &T, ps: &[Vec<u8>]) -> Vec<([i32; 3], u32)> {
     ps.iter()
         .filter(|p| id_of(p) == id)
         .map(|p| {
-            let (pos, state) = rc_proto_v777::play::read_block_update(&mut rc_proto::Reader::new(body(p)))
+            let (pos, state) = rc_packets::play::read_block_update(&mut rc_proto::Reader::new(body(p)))
                 .expect("block update read back");
             ([pos.x, pos.y, pos.z], state)
         })
@@ -701,7 +701,7 @@ fn host_position_steps(events: &[Event], entity: i32) -> Vec<PositionStep> {
 
 /// The position steps about `entity` among a guest's packets, read back by the client's decoders.
 fn guest_position_steps(t: &T, packets: &[Vec<u8>], entity: i32) -> Vec<PositionStep> {
-    use rc_proto_v777::entity::{read_add_entity, read_move_pos, read_position_sync, read_remove_entities};
+    use rc_packets::entity::{read_add_entity, read_move_pos, read_position_sync, read_remove_entities};
     let ids = ids(t);
     let step = |p: &Vec<u8>| {
         let (packet, r) = (id_of(p), &mut rc_proto::Reader::new(body(p)));

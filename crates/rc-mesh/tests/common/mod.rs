@@ -12,7 +12,7 @@ use std::sync::{Arc, OnceLock};
 use rc_mesh::blocks::{BiomePalette, BlockMesh, Tables};
 use rc_mesh::wire::MeshJob;
 use rc_proto::Reader;
-use rc_proto_v777::chunk::{ChunkContext, read_chunk};
+use rc_packets::chunk::{ChunkContext, read_chunk};
 use rc_world::Column;
 
 pub type Cols = HashMap<(i32, i32), Arc<Column>>;

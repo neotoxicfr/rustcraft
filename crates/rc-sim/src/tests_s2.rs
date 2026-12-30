@@ -3,8 +3,8 @@
 //! cooking furnace. Absent: tests ignored.
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::container::FingerprintedStack;
-use rc_proto_v777::item::{Inventory, ItemStack};
+use rc_packets::container::FingerprintedStack;
+use rc_packets::item::{Inventory, ItemStack};
 
 use crate::tests::{fresh_copy, start_test, test_world, wait_ticks};
 
@@ -386,7 +386,7 @@ fn thrown_pair(world: &std::path::Path, data: &std::sync::Arc<rc_data::VersionDa
             }
             Event::Entity(EntityEvent::Data { id, values }) if counts.contains_key(id) => {
                 for (k, v) in values {
-                    if let (8, rc_proto_v777::entity::Meta::Item(Some(st))) = (k, v)
+                    if let (8, rc_packets::entity::Meta::Item(Some(st))) = (k, v)
                         && st.item == dirt
                     {
                         counts.insert(*id, st.count);

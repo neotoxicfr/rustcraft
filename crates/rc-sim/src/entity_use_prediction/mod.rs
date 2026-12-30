@@ -13,7 +13,7 @@ mod mounts;
 #[cfg(test)]
 mod tests;
 
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::mobs::species::Kind;
 

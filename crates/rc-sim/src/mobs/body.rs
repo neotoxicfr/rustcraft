@@ -2093,7 +2093,7 @@ impl Server {
         let room = PoseRoom { headroom, last, before: last };
         let pose = PlayerPose::resolve(self.pose_wish(), room);
         self.life.vit.pose_room = PoseRoom { last: pose, ..room };
-        self.note_own_entity_value(6, rc_proto_v777::entity::Meta::Pose(pose.network_id()));
+        self.note_own_entity_value(6, rc_packets::entity::Meta::Pose(pose.network_id()));
     }
 
     /// A player who starts riding (a mob, a minecart, a cushion, by command, or carried over to a

@@ -143,7 +143,7 @@ impl Reply<'_> {
     /// The answer as the query threads hand it to the screen.
     fn answer(&self, latency_ms: u64) -> Result<PingOutcome, StatusError> {
         let status = status::parse_status_json(&self.json());
-        let compatible = self.protocol == rc_proto_v777::PROTOCOL;
+        let compatible = self.protocol == rc_packets::PROTOCOL;
         Ok(PingOutcome::Modern(status::Pinged { status, latency_ms: Some(latency_ms), compatible }))
     }
 }
@@ -431,7 +431,7 @@ fn kept_row_texts_are_the_texts_built_every_frame() {
 fn status_without_a_pong_keeps_the_row_in_progress() {
     let lang = rc_text::Lang::default();
     let icon = png_icon(64, 4);
-    for protocol in [rc_proto_v777::PROTOCOL, 47] {
+    for protocol in [rc_packets::PROTOCOL, 47] {
         let reply = Reply {
             motd: "Hello".into(),
             players: Some((7, 20, &["Zoé"])),

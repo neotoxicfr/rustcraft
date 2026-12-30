@@ -20,7 +20,7 @@ memstats = []
 [dev-dependencies]
 rc-testdata.workspace = true
 rc-proto.workspace = true
-rc-proto-v777.workspace = true
+rc-packets.workspace = true
 criterion.workspace = true
 mimalloc.workspace = true
 

@@ -1688,7 +1688,7 @@ impl World {
     }
 
     /// Tags of the dialog registry: those of the pause menu (`pause_screen_additions`).
-    pub fn set_tags(&mut self, tags: &rc_proto_v777::play::Tags) {
+    pub fn set_tags(&mut self, tags: &rc_packets::play::Tags) {
         if let Some((_, list)) = tags.iter().find(|(r, _)| r == "minecraft:dialog" || r == "dialog") {
             self.pause_tag = list
                 .iter()

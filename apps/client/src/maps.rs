@@ -9,8 +9,8 @@ use hashbrown::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use rc_assets::texture::Image;
-use rc_proto_v777::item::ItemStack;
-use rc_proto_v777::map::{MapDecoration, MapItemData};
+use rc_packets::item::ItemStack;
+use rc_packets::map::{MapDecoration, MapItemData};
 
 /// Side of a map in pixels.
 pub const SIZE: usize = 128;
@@ -299,7 +299,7 @@ impl MapTextures {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rc_proto_v777::map::MapPatch;
+    use rc_packets::map::MapPatch;
 
     fn packet(id: i32, scale: i8, locked: bool, patch: Option<MapPatch>) -> MapItemData {
         MapItemData { id, scale, locked, decorations: None, patch }

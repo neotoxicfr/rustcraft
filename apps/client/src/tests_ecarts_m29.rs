@@ -3,8 +3,8 @@
 //! textures dumped, command recreating an entity from the client's data.
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::{AddEntity, Meta};
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::{AddEntity, Meta};
+use rc_packets::item::ItemStack;
 
 use crate::debug_options::{Toggle, toggle};
 use crate::debug_screen::{

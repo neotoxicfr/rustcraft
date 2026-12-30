@@ -103,7 +103,7 @@ fn lan_registry_data_carries_pack_contents() {
         let mut w = Vec::new();
         write_registry_data(&mut w, name, entries, &p.s.regs.contents, r, known);
         let mut rd = rc_proto::Reader::new(&w);
-        let data = rc_proto_v777::config::read_registry_data(&mut rd).expect("registry data read back");
+        let data = rc_packets::config::read_registry_data(&mut rd).expect("registry data read back");
         assert!(rd.is_empty(), "nothing left after the entries");
         data.entries
     };

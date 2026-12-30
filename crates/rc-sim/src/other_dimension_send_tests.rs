@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::border::BorderPacket;
-use rc_proto_v777::play::{BossOp, SoundRef};
+use rc_packets::border::BorderPacket;
+use rc_packets::play::{BossOp, SoundRef};
 
 use crate::blocks::probe::Probe;
 use crate::dims::{NETHER, OVERWORLD};
@@ -173,7 +173,7 @@ fn on_the_ground(p: &Probe, id: &str) -> (i32, i32) {
 
 /// The packet that makes the player's own client flash and tilt the camera on a hit.
 fn is_hurt_packet_of(e: &Event, player: i32) -> bool {
-    matches!(e, Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id, .. })) if *id == player)
+    matches!(e, Event::Entity(EntityEvent::Damage(rc_packets::entity::DamageEvent { id, .. })) if *id == player)
 }
 
 /// `kill` run from the Nether kills the player in their own world, like the game: the inventory

@@ -17,8 +17,8 @@ use rc_proto::nbt::Nbt;
 /// nested over thousands of levels, like the game whose queue has no depth
 /// limit (W11, `commands::exec::MAX_NESTING`).
 pub const SOLO_STACK: usize = 1 << 30;
-use rc_proto_v777::chunk::{BlockEntity, ChunkPacket, LightData};
-use rc_proto_v777::config::{Login, SpawnInfo};
+use rc_packets::chunk::{BlockEntity, ChunkPacket, LightData};
+use rc_packets::config::{Login, SpawnInfo};
 use rc_world::LightLayer;
 
 use crate::Error;
@@ -44,7 +44,7 @@ pub struct Options {
     pub name: String,
     /// Profile UUID: who the host is in every world, whoever's file it takes over there.
     pub uuid: u128,
-    pub info: rc_proto_v777::play::ClientInformation,
+    pub info: rc_packets::play::ClientInformation,
     /// Client simulation distance (`simulationDistance` setting), at least 2.
     pub sim_distance: i32,
     pub packs: crate::packs::OpenRules,
@@ -344,7 +344,7 @@ pub struct Server {
     pub(crate) name: String,
     /// Host profile properties (signed skin of the launcher's account), like the game's
     /// singleplayer profile.
-    pub(crate) host_properties: (u128, Vec<rc_proto_v777::players::Property>),
+    pub(crate) host_properties: (u128, Vec<rc_packets::players::Property>),
     pub(crate) pdata: PlayerData,
     pub(crate) pos: [f64; 3],
     pub(crate) yaw: f32,
@@ -936,10 +936,10 @@ impl Server {
     }
 
     /// Abilities by mode (creative: flight and instant break; spectator: flight).
-    pub(crate) fn abilities(&self) -> rc_proto_v777::play::Abilities {
+    pub(crate) fn abilities(&self) -> rc_packets::play::Abilities {
         let creative = self.game_mode == 1;
         let spectator = self.game_mode == 3;
-        rc_proto_v777::play::Abilities {
+        rc_packets::play::Abilities {
             invulnerable: creative || spectator,
             flying: self.flying && (creative || spectator),
             may_fly: creative || spectator,
@@ -1081,7 +1081,7 @@ impl Server {
         } else {
             // Its own client is told with its first tick, after the advancements; the others see it
             // at the height of its health from the start.
-            self.note_own_entity_value(9, rc_proto_v777::entity::Meta::Float(self.life.vit.health));
+            self.note_own_entity_value(9, rc_packets::entity::Meta::Float(self.life.vit.health));
         }
         self.joined_tick = self.tick;
         self.entity_born_tick = self.tick;
@@ -1108,7 +1108,7 @@ impl Server {
     /// pass does not sweep the path). Its velocity restarts from the movement its client last made,
     /// on the axes `relative` keeps, from zero on the others.
     pub(crate) fn begin_teleport(&mut self, pos: [f64; 3], relative: i32) {
-        let (known, x) = (self.proj_player.known_move, rc_proto_v777::play::relative::DELTA_X);
+        let (known, x) = (self.proj_player.known_move, rc_packets::play::relative::DELTA_X);
         self.mobs.player_vel = std::array::from_fn(|k| if relative & (x << k) != 0 { known[k] } else { 0.0 });
         self.teleport_id = if self.teleport_id == i32::MAX { 0 } else { self.teleport_id + 1 };
         self.pos = pos;
@@ -1130,7 +1130,7 @@ impl Server {
 
     pub(crate) fn send_teleport(&self) {
         let Some((id, pos, _)) = self.teleport else { return };
-        let _ = self.send(Event::Teleport(rc_proto_v777::play::PlayerPosition {
+        let _ = self.send(Event::Teleport(rc_packets::play::PlayerPosition {
             id,
             pos,
             delta: [0.0; 3],
@@ -1236,7 +1236,7 @@ impl Server {
         // forgets the pairings, and in the same world the client keeps what it was not told is gone.
         let (held, bars) = self.untrack_installed_player();
         for id in bars {
-            self.send_personal(Event::Boss(rc_proto_v777::play::BossEvent { id, op: rc_proto_v777::play::BossOp::Remove }));
+            self.send_personal(Event::Boss(rc_packets::play::BossEvent { id, op: rc_packets::play::BossOp::Remove }));
         }
         if !held.is_empty() {
             let _ = self.send_to_current(Event::Entity(EntityEvent::Remove(held)));
@@ -2012,7 +2012,7 @@ impl Server {
 
     /// Properties of the profile of a player of the game: the account's for the host, none
     /// for the others (LAN guests, without session verification).
-    pub(crate) fn profile_properties(&self, uuid: u128) -> Vec<rc_proto_v777::players::Property> {
+    pub(crate) fn profile_properties(&self, uuid: u128) -> Vec<rc_packets::players::Property> {
         // LAN guests: properties of their verified profile (`lan/auth.rs`).
         if uuid == self.host_properties.0 { self.host_properties.1.clone() } else { self.lan_properties(uuid) }
     }
@@ -2070,14 +2070,14 @@ impl Server {
 
 /// Singleplayer profile, like the game: the account profile read by the services at startup, kept
 /// if the requested nickname is its own (case-insensitive); it carries the player's signed skin.
-fn host_properties(name: &str) -> Vec<rc_proto_v777::players::Property> {
+fn host_properties(name: &str) -> Vec<rc_packets::players::Property> {
     host_properties_of(rc_client::session::own_profile().as_ref(), name)
 }
 
 fn host_properties_of(
     profile: Option<&rc_client::session::ProfileResult>,
     name: &str,
-) -> Vec<rc_proto_v777::players::Property> {
+) -> Vec<rc_packets::players::Property> {
     profile.filter(|p| p.name.eq_ignore_ascii_case(name)).map(|p| p.properties.clone()).unwrap_or_default()
 }
 
@@ -2446,7 +2446,7 @@ mod profile_tests {
 
     #[test]
     fn solo_profile_carries_the_account_skin_only_for_its_name() {
-        let skin = rc_proto_v777::players::Property {
+        let skin = rc_packets::players::Property {
             name: "textures".into(),
             value: "e30=".into(),
             signature: Some("c2ln".into()),

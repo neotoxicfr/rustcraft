@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use super::*;
 

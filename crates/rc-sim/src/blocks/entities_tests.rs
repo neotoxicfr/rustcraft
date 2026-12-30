@@ -116,7 +116,7 @@ fn chained_tnt_sends_its_short_fuse() {
         .into_iter()
         .filter_map(|e| match e {
             Event::Entity(EntityEvent::Data { values, .. }) => values.into_iter().find_map(|(i, m)| match m {
-                rc_proto_v777::entity::Meta::Int(v) if i == 8 => Some(v),
+                rc_packets::entity::Meta::Int(v) if i == 8 => Some(v),
                 _ => None,
             }),
             _ => None,

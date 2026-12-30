@@ -7,7 +7,7 @@ use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use rc_proto::Reader;
-use rc_proto_v777::chunk::{ChunkContext, read_chunk};
+use rc_packets::chunk::{ChunkContext, read_chunk};
 
 fn chunk_packets() -> Option<(Vec<Vec<u8>>, usize)> {
     let (cap, d) = (rc_testdata::reference_capture()?, rc_testdata::version_data()?);

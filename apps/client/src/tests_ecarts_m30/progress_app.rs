@@ -1,13 +1,13 @@
 //! The advancements screen under a server dialog.
 
 use super::*;
-use rc_proto_v777::advancements::{Added, Display, UpdateAdvancements};
+use rc_packets::advancements::{Added, Display, UpdateAdvancements};
 
 fn root(id: &str) -> Added {
     let display = Display {
         title: None,
         description: None,
-        icon: rc_proto_v777::item::ItemStack { item: 1, count: 1, added: Vec::new(), removed: Vec::new() },
+        icon: rc_packets::item::ItemStack { item: 1, count: 1, added: Vec::new(), removed: Vec::new() },
         frame: 0,
         background: Some("minecraft:gui/advancements/backgrounds/stone".into()),
         toast: false,

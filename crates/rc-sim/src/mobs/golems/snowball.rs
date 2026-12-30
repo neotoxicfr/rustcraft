@@ -2,7 +2,7 @@
 //! common projectile engine (`projectiles/`, S8: gravity 0.03, friction 0.99 / 0.8 in water, zero
 //! damage, 3 on a blaze, break particles then disappearance, network tracking, save).
 
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::player::Stack;
 use crate::projectiles::{PKind, Proj};

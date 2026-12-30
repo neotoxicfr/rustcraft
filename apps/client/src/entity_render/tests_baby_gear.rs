@@ -3,7 +3,7 @@
 
 use super::keyframes::testkit::{self, state, test_layer};
 use super::*;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 /// Pitch of the right arm of a zombified piglin, baby or not, holding something or not.
 fn zombified_piglin_right_arm_pitch(baby: bool, armed: bool) -> f32 {

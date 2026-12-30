@@ -102,9 +102,9 @@ fn piglin_metadata_and_nbt_round_trip() {
         b.mem.pig.angry_at.set_exp(42, 600);
     }
     m.sync_data();
-    assert_eq!(m.get(16), Some(&rc_proto_v777::entity::Meta::Bool(true)));
-    assert_eq!(m.get(17), Some(&rc_proto_v777::entity::Meta::Bool(true)));
-    assert_eq!(m.get(19), Some(&rc_proto_v777::entity::Meta::Bool(true)));
+    assert_eq!(m.get(16), Some(&rc_packets::entity::Meta::Bool(true)));
+    assert_eq!(m.get(17), Some(&rc_packets::entity::Meta::Bool(true)));
+    assert_eq!(m.get(19), Some(&rc_packets::entity::Meta::Bool(true)));
     let e = m.save();
     let mut n = Mob::new(Kind::Piglin, 2, 2, [0.0; 3], 0.0, test_rng());
     on_new(&mut n);

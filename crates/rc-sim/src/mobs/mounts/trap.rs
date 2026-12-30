@@ -6,7 +6,7 @@
 use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::AddEntity;
+use rc_packets::entity::AddEntity;
 
 use super::super::jrand::JRand;
 use super::super::mob::Mob;
@@ -1074,7 +1074,7 @@ mod w9_tests {
             world: dir.clone(),
             name: "AgentW9".into(),
             uuid: rc_client::offline_uuid("AgentW9"),
-            info: rc_proto_v777::play::ClientInformation { view_distance: 6, ..Default::default() },
+            info: rc_packets::play::ClientInformation { view_distance: 6, ..Default::default() },
             sim_distance: 12,
             packs: Default::default(),
         };

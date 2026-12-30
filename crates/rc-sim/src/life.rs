@@ -10,7 +10,7 @@ use rc_client::Event;
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::read_varint;
 use rc_proto::{Decode, Reader};
-use rc_proto_v777::container::FingerprintedStack;
+use rc_packets::container::FingerprintedStack;
 
 use crate::datapack::DataPack;
 use crate::items::Items;
@@ -528,7 +528,7 @@ impl Server {
         for _ in 0..n_rem {
             removed.push(read_varint(r).ok()? as u16);
         }
-        let s = rc_proto_v777::item::ItemStack { item, count, added, removed };
+        let s = rc_packets::item::ItemStack { item, count, added, removed };
         self.life.codec.from_net(&self.life.items, &s)
     }
 
@@ -661,19 +661,19 @@ impl Server {
         for (window, list) in outs {
             for o in list {
                 let ev = match o {
-                    Out::Slot { state, slot, stack } => rc_proto_v777::item::Inventory::Slot {
+                    Out::Slot { state, slot, stack } => rc_packets::item::Inventory::Slot {
                         container: window,
                         state,
                         slot,
                         stack: self.net(stack.as_ref()),
                     },
-                    Out::Content { state, slots, carried } => rc_proto_v777::item::Inventory::Content {
+                    Out::Content { state, slots, carried } => rc_packets::item::Inventory::Content {
                         container: window,
                         state,
                         slots: slots.iter().map(|s| self.net(s.as_ref())).collect(),
                         carried: self.net(carried.as_ref()),
                     },
-                    Out::Cursor(s) => rc_proto_v777::item::Inventory::Cursor(self.net(s.as_ref())),
+                    Out::Cursor(s) => rc_packets::item::Inventory::Cursor(self.net(s.as_ref())),
                     Out::Data { prop, value } => {
                         let _ = self.send(Event::ContainerData { window, prop, value });
                         continue;
@@ -708,15 +708,15 @@ impl Server {
         for o in packets.drain(..) {
             let ev = match o {
                 Out::Slot { state, slot, stack } => {
-                    rc_proto_v777::item::Inventory::Slot { container: window, state, slot, stack: self.net(stack.as_ref()) }
+                    rc_packets::item::Inventory::Slot { container: window, state, slot, stack: self.net(stack.as_ref()) }
                 }
-                Out::Content { state, slots, carried } => rc_proto_v777::item::Inventory::Content {
+                Out::Content { state, slots, carried } => rc_packets::item::Inventory::Content {
                     container: window,
                     state,
                     slots: slots.iter().map(|s| self.net(s.as_ref())).collect(),
                     carried: self.net(carried.as_ref()),
                 },
-                Out::Cursor(s) => rc_proto_v777::item::Inventory::Cursor(self.net(s.as_ref())),
+                Out::Cursor(s) => rc_packets::item::Inventory::Cursor(self.net(s.as_ref())),
                 Out::Data { prop, value } => {
                     let _ = self.send(Event::ContainerData { window, prop, value });
                     continue;
@@ -726,7 +726,7 @@ impl Server {
         }
     }
 
-    pub(crate) fn net(&self, s: Option<&Stack>) -> Option<rc_proto_v777::item::ItemStack> {
+    pub(crate) fn net(&self, s: Option<&Stack>) -> Option<rc_packets::item::ItemStack> {
         s.and_then(|s| self.life.codec.to_net(&self.life.items, s))
     }
 

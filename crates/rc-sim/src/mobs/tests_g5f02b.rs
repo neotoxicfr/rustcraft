@@ -4,7 +4,7 @@
 //! world's random source.
 
 use rc_client::Event;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use super::mob::{Ent, Mob};
 use super::recent::vibration::Src;

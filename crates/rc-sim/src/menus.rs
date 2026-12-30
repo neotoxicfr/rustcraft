@@ -3,7 +3,7 @@
 //! swap, clone, throw, drag, gather), remote copy per slot and state number.
 //! The menu only knows the rest of the server through `Env` (recipes, thrown items, experience).
 
-use rc_proto_v777::container::FingerprintedStack;
+use rc_packets::container::FingerprintedStack;
 
 use crate::items::{Items, matches, same};
 use crate::player::Stack;

@@ -6,7 +6,7 @@
 use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::super::species::Kind;
 use super::super::tests::{
@@ -168,7 +168,7 @@ fn parrot_tamed_then_cookie() {
 /// Survival: bowl → mushroom stew; shears → a cow appears, five red mushrooms on the ground.
 #[test]
 fn mooshroom_stew_and_shear() {
-    use rc_proto_v777::item::Inventory;
+    use rc_packets::item::Inventory;
     let (mut p, dir) = scene("mooshroom");
     hotbar(&mut p, &[("mooshroom_spawn_egg", 1), ("bowl", 1), ("shears", 1)]);
     let id = use_egg(&mut p, 2, 0, "minecraft:mooshroom");

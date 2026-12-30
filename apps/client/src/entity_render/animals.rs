@@ -15,7 +15,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::keyframes::State;
 use super::*;
@@ -2438,7 +2438,7 @@ mod tests {
         let meals = |gene: i8| {
             let mut all = spawn("panda");
             let e = all.map.get_mut(&7).unwrap();
-            e.equipment[0] = Some(rc_proto_v777::item::ItemStack { item: 1, count: 1, added: vec![], removed: vec![] });
+            e.equipment[0] = Some(rc_packets::item::ItemStack { item: 1, count: 1, added: vec![], removed: vec![] });
             e.meta.insert(21, Meta::Byte(gene));
             e.meta.insert(23, Meta::Byte(8));
             (0..2_000)

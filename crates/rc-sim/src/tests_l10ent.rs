@@ -6,8 +6,8 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Delta;
-use rc_proto_v777::play::{BossEvent, BossOp};
+use rc_packets::entity::Delta;
+use rc_packets::play::{BossEvent, BossOp};
 
 use crate::blocks::probe::Probe;
 use crate::commands::ents::E;

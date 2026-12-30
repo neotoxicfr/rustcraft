@@ -5,7 +5,7 @@
 
 use rc_data::flags;
 use rc_physics::ray::{FACES, Fluids, RayHit, RayWorld, item_clip};
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use super::UseRes;
 

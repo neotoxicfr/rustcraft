@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use rc_client::misc::Misc;
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 use serde_json::json;
 
 use crate::blocks::probe::Probe;

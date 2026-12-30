@@ -4,7 +4,7 @@
 //! damage rules, Nether star, wither rose from victims.
 
 use rc_client::Event;
-use rc_proto_v777::play::{BossEvent, BossOp};
+use rc_packets::play::{BossEvent, BossOp};
 
 use super::super::jrand::JRand;
 use super::super::mob::{Ent, Mob};

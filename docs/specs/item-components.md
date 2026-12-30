@@ -3,7 +3,7 @@
 Written in a clean room from the decompiled game, in three parts (order of the ids of the
 `minecraft:data_component_type` registry, checked against the official report: 122 types). A network
 stack has no length prefix: each component is read according to its encoding.
-Decoder: `crates/rc-proto-v777/src/item.rs`.
+Decoder: `crates/rc-packets/src/item.rs`.
 
 Glossary: `varint`, `bool`, `f32`… ; `id(registry)` = raw varint; `ref(registry)` = varint,
 0 = direct value inline, otherwise id + 1; `set(registry)` = varint n, 0 = tag

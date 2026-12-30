@@ -589,7 +589,7 @@ impl Server {
     }
 
     fn send_player_stingers(&self, n: i32) {
-        let values = vec![(13, rc_proto_v777::entity::Meta::Int(n))];
+        let values = vec![(13, rc_packets::entity::Meta::Int(n))];
         let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Data { id: self.player_id, values }));
     }
 }

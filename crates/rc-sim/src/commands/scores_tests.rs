@@ -21,7 +21,7 @@ fn open(tag: &str) -> Option<(Server, rc_client::Session)> {
         world: copy,
         name: "Sc".into(),
         uuid,
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
         packs: Default::default(),
     };
@@ -137,7 +137,7 @@ fn auto_update_and_feedback_names() {
 
 /// Events received by the client, summarized: scoreboard packets and chat lines.
 fn events(session: &rc_client::Session) -> Vec<String> {
-    use rc_proto_v777::scores::ScoreEvent;
+    use rc_packets::scores::ScoreEvent;
     let mut out = Vec::new();
     while let Ok(e) = session.events.try_recv() {
         let score = match e {

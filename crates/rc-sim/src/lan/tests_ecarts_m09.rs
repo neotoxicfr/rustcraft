@@ -108,10 +108,10 @@ pub(crate) fn guest_told(p: &Probe, g: &Guest) -> Vec<Told> {
         let mut r = rc_proto::Reader::new(&packet);
         let id = read_varint(&mut r).expect("packet identifier");
         if id == ids.add_entity {
-            let add = rc_proto_v777::entity::read_add_entity(&mut r).expect("entity read back");
+            let add = rc_packets::entity::read_add_entity(&mut r).expect("entity read back");
             out.push(Told::Added(add.id, add.pos));
         } else if id == ids.remove_entities {
-            let gone = rc_proto_v777::entity::read_remove_entities(&mut r).expect("removal read back");
+            let gone = rc_packets::entity::read_remove_entities(&mut r).expect("removal read back");
             out.extend(gone.into_iter().map(Told::Removed));
         }
     }
@@ -128,7 +128,7 @@ fn guest_blocks(p: &Probe, g: &Guest) -> Vec<([i32; 3], u32)> {
         .iter()
         .map(|b| {
             let (at, state) =
-                rc_proto_v777::play::read_block_update(&mut rc_proto::Reader::new(b)).expect("block read back");
+                rc_packets::play::read_block_update(&mut rc_proto::Reader::new(b)).expect("block read back");
             ([at.x, at.y, at.z], state)
         })
         .collect()
@@ -434,7 +434,7 @@ fn hold_map(p: &mut Probe, seat: usize, map: i32, pumpkin: bool) {
 /// Colour squares the guest received since the last call: their width and height.
 fn map_squares(p: &Probe, g: &Guest) -> Vec<(u8, u8)> {
     let read = |b: &Vec<u8>| {
-        let data = rc_proto_v777::map::read_map_item_data(&mut rc_proto::Reader::new(b)).expect("map read back");
+        let data = rc_packets::map::read_map_item_data(&mut rc_proto::Reader::new(b)).expect("map read back");
         data.patch.map(|square| (square.width, square.height))
     };
     bodies(g, p.s.peer.ids().map_item_data).iter().filter_map(read).collect()

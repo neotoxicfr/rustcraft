@@ -380,7 +380,7 @@ pub struct Options {
     /// End colour of `dust_color_transition` (`rgb` = start colour).
     pub rgb2: [f32; 3],
     /// `vibration`: destination and duration of the trip (ticks).
-    pub vib: Option<(rc_proto_v777::entity::VibDest, i32)>,
+    pub vib: Option<(rc_packets::entity::VibDest, i32)>,
     /// `trail`: target point and duration of the trip (ticks); colour in `argb`.
     pub trail: Option<([f64; 3], i32)>,
 }
@@ -428,7 +428,7 @@ impl Options {
     }
 
     /// Options of a protocol particle (`level_particles` packet, entity metadata).
-    pub fn from_net(p: &rc_proto_v777::entity::Particle, force: bool) -> Options {
+    pub fn from_net(p: &rc_packets::entity::Particle, force: bool) -> Options {
         let c = p.color;
         Options {
             state: p.state.max(0) as u32,
@@ -2717,13 +2717,13 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
             q.translucent = true;
             q.sprite = a.set(kind).first().copied().unwrap_or(0);
             match dest {
-                rc_proto_v777::entity::VibDest::Block(b) => {
+                rc_packets::entity::VibDest::Block(b) => {
                     q.start = [f64::from(b[0]) + 0.5, f64::from(b[1]) + 0.5, f64::from(b[2]) + 0.5];
                     q.face_target();
                     q.old_roll = q.roll;
                     q.param[1] = q.param[0];
                 }
-                rc_proto_v777::entity::VibDest::Entity { id, y_offset } => {
+                rc_packets::entity::VibDest::Entity { id, y_offset } => {
                     q.start = pos;
                     q.vib_target = Some((id, y_offset));
                 }
@@ -3446,7 +3446,7 @@ impl Particles {
 
     /// [`Options::item`] of the shards of `stack`: its item, or the sprites of the model its
     /// components give (evaluated like an item on the ground without carrier).
-    pub fn item_sprites(&mut self, stack: &rc_proto_v777::item::ItemStack, look: &ItemLook<'_>) -> i32 {
+    pub fn item_sprites(&mut self, stack: &rc_packets::item::ItemStack, look: &ItemLook<'_>) -> i32 {
         let ItemLook { models: Some(models), data, ids } = look else { return stack.item };
         if stack.added.is_empty() && stack.removed.is_empty() {
             return stack.item;
@@ -3544,7 +3544,7 @@ impl Particles {
     }
 
     pub fn spawn_ex(&mut self, kind: Kind, o: &Options, pos: [f64; 3], vel: [f64; 3], always: bool) -> bool {
-        if kind == K::Vibration && matches!(o.vib, Some((rc_proto_v777::entity::VibDest::Entity { .. }, _))) {
+        if kind == K::Vibration && matches!(o.vib, Some((rc_packets::entity::VibDest::Entity { .. }, _))) {
             self.vib_tracking = true;
         }
         let forced = o.force || kind.forced();
@@ -5348,7 +5348,7 @@ pub(crate) mod tests {
     /// `dust_color_transition` received: end colour and scale of the packet.
     #[test]
     fn transition_target_from_network() {
-        let net = rc_proto_v777::entity::Particle {
+        let net = rc_packets::entity::Particle {
             kind: 0,
             color: 0x00ff_0000,
             state: 0,
@@ -5447,7 +5447,7 @@ pub(crate) mod tests {
     /// pitch towards the target; animated strip cut by the common clock; angles quantised to within 1e-4.
     #[test]
     fn vibration_signal_flies_to_its_block() {
-        use rc_proto_v777::entity::VibDest;
+        use rc_packets::entity::VibDest;
         let mut a = assets();
         // Strip of 4 frames of 16 × 16.
         a.rects = vec![[0.0, 0.0, 16.0, 64.0]];
@@ -5500,8 +5500,8 @@ pub(crate) mod tests {
     /// The packet carries the destination down to the particle's options.
     #[test]
     fn vibration_destination_reaches_options() {
-        use rc_proto_v777::entity::VibDest;
-        let net = rc_proto_v777::entity::Particle {
+        use rc_packets::entity::VibDest;
+        let net = rc_packets::entity::Particle {
             kind: 0,
             color: 0,
             state: 0,
@@ -5524,10 +5524,10 @@ pub(crate) mod tests {
         let m = plain(&a);
         let mut spell = Rng(1);
         assert!(create(K::Trail, &Options::default(), [0.0; 3], [0.0; 3], Rng(2), &mut spell, &m).is_none());
-        let net = rc_proto_v777::entity::Particle {
+        let net = rc_packets::entity::Particle {
             color: 0xFC_7812,
             trail: Some(([2.5, 3.0, 0.5], 4)),
-            ..rc_proto_v777::entity::Particle::plain(0)
+            ..rc_packets::entity::Particle::plain(0)
         };
         let o = Options::from_net(&net, false);
         assert_eq!(o.trail, net.trail);
@@ -5558,7 +5558,7 @@ pub(crate) mod tests {
     /// panics in a build with overflow checks; the release profile of the tests wraps instead).
     #[test]
     fn homing_particle_with_a_negative_duration_ends_at_its_first_tick() {
-        use rc_proto_v777::entity::VibDest;
+        use rc_packets::entity::VibDest;
         let a = assets();
         let m = plain(&a);
         let mut spell = Rng(1);
@@ -5709,7 +5709,7 @@ pub(crate) mod tests {
     /// signal and stopped the following, so the signal never left its start).
     #[test]
     fn vibration_signal_follows_its_entity_from_the_waiting_queue() {
-        use rc_proto_v777::entity::VibDest;
+        use rc_packets::entity::VibDest;
         let data = rc_data::VersionData::default();
         let mut p = engine(&data);
         let grid = ChunkGrid::new(2);

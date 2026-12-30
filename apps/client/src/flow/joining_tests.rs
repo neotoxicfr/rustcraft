@@ -40,7 +40,7 @@ fn a_new_configuration_forgets_the_old_server() {
 /// List holding one player, whose profile carries an appearance.
 fn list_with(uuid: u128) -> crate::players::PlayerList {
     let textures =
-        rc_proto_v777::players::Property { name: "textures".into(), value: "same skin".into(), signature: None };
+        rc_packets::players::Property { name: "textures".into(), value: "same skin".into(), signature: None };
     let mut players = crate::players::PlayerList::default();
     players.map.insert(uuid, crate::players::PlayerEntry { properties: vec![textures], ..Default::default() });
     players

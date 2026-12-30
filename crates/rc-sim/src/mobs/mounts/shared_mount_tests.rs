@@ -4,7 +4,7 @@
 //! client jar are required (absent: FAILURE).
 
 use rc_client::Event;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::play::SoundRef;
 
 use super::super::jrand::JRand;
 use super::super::leash::{Anchor, Holder, Leash};

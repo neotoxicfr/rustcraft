@@ -18,8 +18,8 @@ use crate::pack_shaders::tests::{installed, witness_pack, write};
 use crate::pack_shaders::uniforms::FrameValues;
 use crate::pack_shaders::vertices::Vertex;
 use rc_assets::item::ItemModels;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::entity::Meta;
+use rc_packets::item::ItemStack;
 
 const SHINING: (&str, &[u8]) = ("minecraft:enchantment_glint_override", &[1]);
 

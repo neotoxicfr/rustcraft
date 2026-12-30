@@ -618,7 +618,7 @@ middle), right-click repeat, continuous mining.
    whose `damage` component changes during mining (rare case: damage from another source)
    restarts the mining from zero. Reproduced as read.
 3. The **packet numbers** of the server-bound packets (`attack`, `punch`, `interact`, `use_item_on`…) are
-   not collected here: take them from the protocol 777 registry (`rc-proto-v777`).
+   not collected here: take them from the protocol 777 registry (`rc-packets`).
 4. **Cracks on block entities** (chests, signs, beds…): passed to the block-entity
    rendering with the highest stage; the detail (same projected UVs on the parts of the
    entity model) is not described here.

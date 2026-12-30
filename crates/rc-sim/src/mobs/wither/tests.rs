@@ -1,7 +1,7 @@
 //! Unit tests of the wither (F16): sheet, metadata, NBT, bar, heads, flight.
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use super::super::mob::{Mob, MoveOp};
 use super::super::species::Kind;

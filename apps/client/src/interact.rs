@@ -8,7 +8,7 @@
 use hashbrown::HashMap;
 
 use rc_data::flags;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 use crate::crack::CrackedBlock;
 use crate::gaze::Aim;

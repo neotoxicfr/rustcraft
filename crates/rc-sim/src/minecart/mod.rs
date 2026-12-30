@@ -21,7 +21,7 @@ mod variants;
 mod tests;
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::Meta;
+use rc_packets::entity::Meta;
 
 use crate::mobs::jrand::JRand;
 use crate::mobs::mob::Passenger;

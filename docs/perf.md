@@ -4863,7 +4863,7 @@ executable, clean build time) and `scenes.py` title, 3 passes (startup, adapter
 enumeration; expected neutral or better: the instance no longer loads the OpenGL backend).
 
 - criterion: declared once in `[workspace.dependencies]`, `criterion.workspace = true` in the 6
-  crates with benches (rc-data, rc-light, rc-mesh, rc-net, rc-proto-v777, rc-world). Same version
+  crates with benches (rc-data, rc-light, rc-mesh, rc-net, rc-packets, rc-world). Same version
   and features as the 6 old lines, so cargo already built it once: maintenance gain only (one
   line to bump), no build time.
 - Duplicate crates (`cargo tree -d`, Windows): bit-set 0.8/0.10 and bit-vec 0.8/0.9
@@ -9118,7 +9118,7 @@ to spread over threads or the GPU.
   order becomes observable. No bench gain expected (the collision index is read only with team
   rules). `clippy.toml` now rejects `std::collections::HashMap`, `HashSet`, `std::hash::RandomState`
   and `DefaultHasher` (the type, so `::new()` too), each with its replacement in the reason. Test
-  sites were moved to hashbrown (or a `BTreeSet` in rc-proto-v777, which has no hashbrown);
+  sites were moved to hashbrown (or a `BTreeSet` in rc-packets, which has no hashbrown);
   explicit allows remain for the three test fingerprints that compare runs with one fixed SipHash
   (`generation_tests`, `tests_solo_relight_cut`, `generator_sharing_tests`), the old-path SipHash of
   `cache_key`, and the capture tool (`tools/rc-capture`). Sabotage: a standard `HashMap` put back
@@ -12918,7 +12918,7 @@ Component ids, three leads, micro-bench `bench_component_id_lookup` (42 names, r
 - `RUSTCRAFT_OPT_COMPONENT_ID_INDEX` (on; `=0`: the walk). `of` looks up `minecraft:` + path
   through rc-data's name index (`NameIndex::position_with`, made public), over the registry's
   shared name list (`Registry::shared`): `ComponentIds` no longer copies the names, and the stack
-  decoder of rc-proto-v777 no longer keeps a copy either (its `component_id`, only called when the
+  decoder of rc-packets no longer keeps a copy either (its `component_id`, only called when the
   ids were built, is gone). The walk ignored the namespace on both sides; the lookup by full name
   answers the same only when every registry name starts with `minecraft:` (always, for the game's
   registry), so the ids check it once and fall back to the walk otherwise. The recipe book's
@@ -14967,7 +14967,7 @@ machine loaded by the other agents, 7 alternated passes, median:
   mob given a range by `/attribute`, refused before; `/waypoint list` sees host, guest and mob;
   icons saved in the mob's data and the player's file;
   a guest's view taken in an earlier tick never used), and the writer of the packet
-  (`rc-proto-v777` round trip). Each fails on the code before and on its own sabotage (listed in
+  (`rc-packets` round trip). Each fails on the code before and on its own sabotage (listed in
   the tests).
 - Review follow-up (12/11, loaded machine). The pair-once lead was not exact: a pair left broken by
   its first refresh (a direction told while the transmitter's chunk is in view, a chunk updated

@@ -167,7 +167,7 @@ pub(crate) fn tick(ents: &mut Entities, w: &dyn rc_physics::World, t: &rc_physic
             "tnt" => {
                 let mut fuse = fuse0;
                 let alive = body.tick_tnt(w, t, &mut fuse);
-                e.meta.insert(8, rc_proto_v777::entity::Meta::Int(fuse));
+                e.meta.insert(8, rc_packets::entity::Meta::Int(fuse));
                 if alive {
                     // Burning fuse: one smoke per tick above the center.
                     let at = [body.pos[0], body.pos[1] + 0.5, body.pos[2]];
@@ -282,7 +282,7 @@ impl Drop for Colliders {
 mod tests {
     use super::*;
     use rc_client::EntityEvent;
-    use rc_proto_v777::entity::{AddEntity, Meta};
+    use rc_packets::entity::{AddEntity, Meta};
 
     /// Empty world (air everywhere).
     struct Air;

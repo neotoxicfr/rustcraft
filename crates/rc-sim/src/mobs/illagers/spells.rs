@@ -4,7 +4,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::entity::AddEntity;
+use rc_packets::entity::AddEntity;
 
 use super::super::allies::Party;
 use super::super::mob::{Ent, Mob};

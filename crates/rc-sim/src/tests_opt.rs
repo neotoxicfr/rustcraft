@@ -1251,7 +1251,7 @@ mod loading {
             world: dir.to_owned(),
             name: "AgentI02".into(),
             uuid,
-            info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+            info: rc_packets::play::ClientInformation { view_distance: 2, ..Default::default() },
             sim_distance: 12,
             packs: Default::default(),
         };

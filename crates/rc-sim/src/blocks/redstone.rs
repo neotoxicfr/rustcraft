@@ -985,23 +985,23 @@ impl Server {
             "custom_head" => {
                 let custom = self.be_get(above(p)).and_then(|b| b.get("note_block_sound")?.as_str().map(str::to_owned));
                 let Some(id) = custom else { return false };
-                (rc_proto_v777::play::SoundRef::Named(id), 1.0)
+                (rc_packets::play::SoundRef::Named(id), 1.0)
             }
             "zombie" | "skeleton" | "creeper" | "dragon" | "wither_skeleton" | "piglin" => {
                 let mob = if inst == "dragon" { "ender_dragon" } else { inst };
                 let Some(id) = self.sound_id(&format!("minecraft:block.note_block.imitate.{mob}")) else { return false };
-                (rc_proto_v777::play::SoundRef::Id(id), 1.0)
+                (rc_packets::play::SoundRef::Id(id), 1.0)
             }
             _ => {
                 let note = v.get_int(s, PropKey::Note);
                 let pitch = 2f64.powf(f64::from(note - 12) / 12.0) as f32;
                 let Some(id) = self.sound_id(&format!("minecraft:block.note_block.{inst}")) else { return false };
-                (rc_proto_v777::play::SoundRef::Id(id), pitch)
+                (rc_packets::play::SoundRef::Id(id), pitch)
             }
         };
         let seed = self.mobs.rng.next_long();
         let pos = [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
-        let _ = self.send(rc_client::Event::Sound(rc_proto_v777::play::SoundPacket {
+        let _ = self.send(rc_client::Event::Sound(rc_packets::play::SoundPacket {
             sound,
             category: 2,
             pos: Some(pos),

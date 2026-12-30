@@ -272,13 +272,13 @@ impl Link {
 
     /// Creative flight toggle reported to the server.
     pub fn send_abilities(&self, flying: bool) -> std::io::Result<()> {
-        self.send(self.ids.abilities_out, |w| rc_proto_v777::play::write_abilities(w, flying))
+        self.send(self.ids.abilities_out, |w| rc_packets::play::write_abilities(w, flying))
     }
 
     /// Teleport acknowledgement with the player's final position and rotation.
     pub fn send_accept_teleport(&self, id: i32, pos: [f64; 3], yaw: f32, pitch: f32) -> std::io::Result<()> {
         self.send(self.ids.accept_teleportation, |w| {
-            rc_proto_v777::play::write_accept_teleportation(w, id, pos, yaw, pitch)
+            rc_packets::play::write_accept_teleportation(w, id, pos, yaw, pitch)
         })
     }
 
@@ -344,7 +344,7 @@ impl Link {
 
     /// Player message received: last seen decompacted by the cache (returned for the
     /// signature verification), then the cache updated with them and the signature.
-    pub(crate) fn chat_unpack(&self, m: &rc_proto_v777::play::PlayerChat) -> Result<Vec<crate::signing::Sig>, String> {
+    pub(crate) fn chat_unpack(&self, m: &rc_packets::play::PlayerChat) -> Result<Vec<crate::signing::Sig>, String> {
         let mut chat = self.chat.lock().unwrap_or_else(|p| p.into_inner());
         let mut list = Vec::with_capacity(m.last_seen.len() + 1);
         for e in &m.last_seen {
@@ -390,7 +390,7 @@ impl Link {
     /// Command tree received at `rank` (the packet's place in the received stream). A tree decoded
     /// on the pool can finish after a later one read inline: the most recently received one is
     /// kept, an older one finishing late is dropped.
-    pub(crate) fn set_commands(&self, rank: u64, c: &rc_proto_v777::commands::Commands) {
+    pub(crate) fn set_commands(&self, rank: u64, c: &rc_packets::commands::Commands) {
         let tree = std::sync::Arc::new(rc_commands::Tree::new(c));
         let mut chat = self.chat.lock().unwrap_or_else(|p| p.into_inner());
         if rank < self.commands_rank.load(Ordering::Relaxed) {
@@ -436,12 +436,12 @@ impl Link {
 
     /// Suggestions request to the server (`commands.md` § 3.2).
     pub fn send_command_suggestion(&self, id: i32, text: &str) -> std::io::Result<()> {
-        self.send(self.ids.command_suggestion_out, |w| rc_proto_v777::commands::write_command_suggestion(w, id, text))
+        self.send(self.ids.command_suggestion_out, |w| rc_packets::commands::write_command_suggestion(w, id, text))
     }
 
     /// Client information in game (settings changed, `option-menus.md` § 4.4).
-    pub fn send_client_information(&self, info: &rc_proto_v777::play::ClientInformation) -> std::io::Result<()> {
-        self.send(self.ids.client_information_out, |w| rc_proto_v777::play::write_client_information(w, info))
+    pub fn send_client_information(&self, info: &rc_packets::play::ClientInformation) -> std::io::Result<()> {
+        self.send(self.ids.client_information_out, |w| rc_packets::play::write_client_information(w, info))
     }
 
     /// Held hotbar slot (`hud.md` § 6.2).
@@ -464,12 +464,12 @@ impl Link {
 
     /// Progress (`advancements-stats.md` § 1.4): `Some(root)` tab open, `None` screen closed.
     pub fn send_seen_advancements(&self, tab: Option<&str>) -> std::io::Result<()> {
-        self.send(self.ids.seen_advancements_out, |w| rc_proto_v777::advancements::write_seen_advancements(w, tab))
+        self.send(self.ids.seen_advancements_out, |w| rc_packets::advancements::write_seen_advancements(w, tab))
     }
 
     /// Closing of the container screen (`inventories.md` § 1.2).
     pub fn send_container_close(&self, window: i32) -> std::io::Result<()> {
-        self.send(self.ids.container_close_out, |w| rc_proto_v777::container::write_container_close(w, window))
+        self.send(self.ids.container_close_out, |w| rc_packets::container::write_container_close(w, window))
     }
 
     /// Placing of a slot of menu 0 (1 to 45) or throw (−1) in creative (`creative-inventory.md` § 7.1):
@@ -477,7 +477,7 @@ impl Link {
     pub fn send_set_creative_slot(
         &self,
         slot: i16,
-        stack: Option<&rc_proto_v777::item::ItemStack>,
+        stack: Option<&rc_packets::item::ItemStack>,
     ) -> std::io::Result<()> {
         self.send(self.ids.set_creative_mode_slot, |w| {
             slot.encode(w);
@@ -534,11 +534,11 @@ impl Link {
         slot: i16,
         button: i8,
         mode: i32,
-        changed: &[(i16, Option<rc_proto_v777::container::FingerprintedStack>)],
-        carried: Option<&rc_proto_v777::container::FingerprintedStack>,
+        changed: &[(i16, Option<rc_packets::container::FingerprintedStack>)],
+        carried: Option<&rc_packets::container::FingerprintedStack>,
     ) -> std::io::Result<()> {
         self.send(self.ids.container_click_out, |w| {
-            rc_proto_v777::container::write_container_click(w, window, state, slot, button, mode, changed, carried)
+            rc_packets::container::write_container_click(w, window, state, slot, button, mode, changed, carried)
         })
     }
 
@@ -565,18 +565,18 @@ impl Link {
         seq: i32,
     ) -> std::io::Result<()> {
         self.send(self.ids.use_item_on, |w| {
-            rc_proto_v777::container::write_use_item_on(w, hand, pos, face, at, inside, seq)
+            rc_packets::container::write_use_item_on(w, hand, pos, face, at, inside, seq)
         })
     }
 
     /// `use_item` (§ 3.3): hand, sequence, current rotation.
     pub fn send_use_item(&self, hand: i32, seq: i32, yaw: f32, pitch: f32) -> std::io::Result<()> {
-        self.send(self.ids.use_item, |w| rc_proto_v777::interact::write_use_item(w, hand, seq, yaw, pitch))
+        self.send(self.ids.use_item, |w| rc_packets::interact::write_use_item(w, hand, seq, yaw, pitch))
     }
 
     /// `player_action` (§ 0): action, block, face, sequence.
     pub fn send_player_action(&self, action: i32, pos: [i32; 3], face: u8, seq: i32) -> std::io::Result<()> {
-        self.send(self.ids.player_action, |w| rc_proto_v777::interact::write_player_action(w, action, pos, face, seq))
+        self.send(self.ids.player_action, |w| rc_packets::interact::write_player_action(w, action, pos, face, seq))
     }
 
     /// Attack on an entity (§ 4.1).
@@ -586,7 +586,7 @@ impl Link {
 
     /// Interaction with an entity (§ 4.2): point relative to the feet.
     pub fn send_interact(&self, entity: i32, hand: i32, at: [f64; 3], sneaking: bool) -> std::io::Result<()> {
-        self.send(self.ids.interact, |w| rc_proto_v777::interact::write_interact(w, entity, hand, at, sneaking))
+        self.send(self.ids.interact, |w| rc_packets::interact::write_interact(w, entity, hand, at, sneaking))
     }
 
     /// Left click (swing seen by others, attack cooldown reset).
@@ -596,17 +596,17 @@ impl Link {
 
     /// Spectator left click (§ 1.7).
     pub fn send_spectator_action(&self, entity: Option<i32>) -> std::io::Result<()> {
-        self.send(self.ids.spectator_action, |w| rc_proto_v777::interact::write_spectator_action(w, entity))
+        self.send(self.ids.spectator_action, |w| rc_packets::interact::write_spectator_action(w, entity))
     }
 
     /// Middle click on a block (§ 6).
     pub fn send_pick_block(&self, pos: [i32; 3], with_data: bool) -> std::io::Result<()> {
-        self.send(self.ids.pick_item_from_block, |w| rc_proto_v777::interact::write_pick_block(w, pos, with_data))
+        self.send(self.ids.pick_item_from_block, |w| rc_packets::interact::write_pick_block(w, pos, with_data))
     }
 
     /// Middle click on an entity (§ 6).
     pub fn send_pick_entity(&self, entity: i32, with_data: bool) -> std::io::Result<()> {
-        self.send(self.ids.pick_item_from_entity, |w| rc_proto_v777::interact::write_pick_entity(w, entity, with_data))
+        self.send(self.ids.pick_item_from_entity, |w| rc_packets::interact::write_pick_entity(w, entity, with_data))
     }
 
     /// Position of the driven vehicle (`protocol-supplements.md` § 7).
@@ -846,7 +846,7 @@ mod tests {
         let Some(data) = rc_testdata::version_data() else { return };
         let ids = Ids::resolve(&data).expect("packet identifiers");
         let link = Link::new(None, ids, crate::protolog::Names::new(&data), Default::default());
-        let tree = rc_proto_v777::commands::read_commands(&mut rc_proto::Reader::new(&[1, 0, 0, 0])).expect("tree");
+        let tree = rc_packets::commands::read_commands(&mut rc_proto::Reader::new(&[1, 0, 0, 0])).expect("tree");
         let held = || link.chat.lock().expect("chat").commands.as_ref().map(std::sync::Arc::as_ptr);
         link.set_commands(7, &tree);
         let newest = held().expect("tree held");

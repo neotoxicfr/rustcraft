@@ -8,7 +8,7 @@ use hashbrown::{DefaultHashBuilder, HashMap, HashTable};
 
 use rc_data::{CreativeEntry, CreativeKind, CreativeStack, VersionData};
 use rc_proto::varint::write_varint;
-use rc_proto_v777::item::ItemStack;
+use rc_packets::item::ItemStack;
 
 /// Dynamic registries and tags received from the server, useful for the lists.
 #[derive(Default)]
@@ -63,7 +63,7 @@ impl Received {
     }
 
     /// `update_tags`: replaces the tags of the received registries.
-    pub fn tags(&mut self, tags: &rc_proto_v777::play::Tags) {
+    pub fn tags(&mut self, tags: &rc_packets::play::Tags) {
         for (reg, list) in tags {
             self.tags.insert(reg.clone(), list.clone());
         }

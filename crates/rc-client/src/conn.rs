@@ -14,9 +14,9 @@ use rc_data::VersionData;
 use rc_net::{FrameDecoder, Next};
 use rc_proto::varint::{read_varint, write_varint};
 use rc_proto::{Decode, Encode, Reader};
-use rc_proto_v777::chunk::{ChunkContext, read_chunk};
-use rc_proto_v777::config::{DimensionHeight, Login, SpawnInfo, read_login, read_registry_data, read_spawn_info};
-use rc_proto_v777::play::{self, ChunkBatchRate};
+use rc_packets::chunk::{ChunkContext, read_chunk};
+use rc_packets::config::{DimensionHeight, Login, SpawnInfo, read_login, read_registry_data, read_spawn_info};
+use rc_packets::play::{self, ChunkBatchRate};
 
 use crate::dispatch::{
     BorderPacket, ChatPacket, ConfigurationPacket, ContainerPacket, Dispatch, EntityPacket, HudPacket, LoginPacket,
@@ -246,7 +246,7 @@ struct Connection<'a> {
     dims: Vec<Option<DimensionHeight>>,
     biome_names: Vec<String>,
     clock_names: Vec<String>,
-    chat_types: Vec<rc_proto_v777::play::ChatType>,
+    chat_types: Vec<rc_packets::play::ChatType>,
     chat_index: i32,
     /// Chat lines waiting for the account's block list, oldest first (`chat_line`).
     held_chat: VecDeque<ChatLine>,
@@ -255,10 +255,10 @@ struct Connection<'a> {
     blocklist_settled: fn() -> bool,
     /// Known players and validation of their signed messages (`chat_verify.rs`).
     remote: crate::chat_verify::Remote,
-    items: rc_proto_v777::item::ItemCodec,
-    meta: rc_proto_v777::entity::MetaCodec,
+    items: rc_packets::item::ItemCodec,
+    meta: rc_packets::entity::MetaCodec,
     /// Item codec handed to the pool's decodings.
-    heavy_items: Arc<rc_proto_v777::item::ItemCodec>,
+    heavy_items: Arc<rc_packets::item::ItemCodec>,
     /// Inflates the first bytes of a large packet to learn its kind (`large_packet`).
     peek: flate2::Decompress,
     ctx: Option<ChunkContext>,
@@ -282,11 +282,11 @@ impl<'a> Connection<'a> {
         services_keys: fn() -> Arc<Vec<Vec<u8>>>,
     ) -> Self {
         let names = |r: &str| data.registry(r).map(|r| r.entries.clone()).unwrap_or_default();
-        let items = rc_proto_v777::item::ItemCodec::new(
+        let items = rc_packets::item::ItemCodec::new(
             &names("minecraft:data_component_type"),
             &names("minecraft:consume_effect_type"),
         );
-        let meta = rc_proto_v777::entity::MetaCodec::new(items.clone(), &names("minecraft:particle_type"));
+        let meta = rc_packets::entity::MetaCodec::new(items.clone(), &names("minecraft:particle_type"));
         Connection {
             cfg,
             link,
@@ -323,7 +323,7 @@ impl<'a> Connection<'a> {
         // Intent 3 for a connection opened by a transfer (§ 10).
         let intent = if cfg.transfer { 3 } else { 2 };
         link.send(link.ids.intention, |w| {
-            play::write_handshake(w, rc_proto_v777::PROTOCOL, &cfg.host, cfg.port, intent)
+            play::write_handshake(w, rc_packets::PROTOCOL, &cfg.host, cfg.port, intent)
         })?;
         link.names.set_phase(rc_data::Phase::Login);
         link.send(link.ids.hello, |w| play::write_hello(w, &cfg.name, self.uuid))?;
@@ -910,7 +910,7 @@ impl<'a> Connection<'a> {
                 let c = self.ctx.ok_or_else(|| invalid("light before entering the game"))?;
                 let x = read_varint(r)?;
                 let z = read_varint(r)?;
-                let light = rc_proto_v777::chunk::read_light(r, c.sections)?;
+                let light = rc_packets::chunk::read_light(r, c.sections)?;
                 Event::LightUpdate { x, z, light: Box::new(light) }
             }
             W::GameEvent => {
@@ -923,7 +923,7 @@ impl<'a> Connection<'a> {
             W::LevelParticles => Event::Particles(Box::new(self.meta.read_level_particles(r)?)),
             W::BlockChangedAck => Event::BlockChangedAck(read_varint(r)?),
             W::BlockDestruction => {
-                let (id, pos, stage) = rc_proto_v777::interact::read_block_destruction(r)?;
+                let (id, pos, stage) = rc_packets::interact::read_block_destruction(r)?;
                 Event::BlockDestruction { id, pos, stage }
             }
             W::LevelEvent => {
@@ -934,7 +934,7 @@ impl<'a> Connection<'a> {
                 let (category, name) = play::read_stop_sound(r)?;
                 Event::StopSound { category, name }
             }
-            W::MapData => Event::MapData(rc_proto_v777::map::read_map_item_data(r)?),
+            W::MapData => Event::MapData(rc_packets::map::read_map_item_data(r)?),
             W::SpawnPosition => {
                 let (dimension, pos, _, _) = play::read_spawn_position(r)?;
                 Event::SpawnPosition { dimension, pos: [pos.x, pos.y, pos.z] }
@@ -980,10 +980,10 @@ impl<'a> Connection<'a> {
                 }
             },
             ChatPacket::CommandSuggestions => {
-                out.push(Event::CommandSuggestions(rc_proto_v777::commands::read_command_suggestions(r)?))
+                out.push(Event::CommandSuggestions(rc_packets::commands::read_command_suggestions(r)?))
             }
             ChatPacket::ChatCompletions => {
-                let (action, entries) = rc_proto_v777::commands::read_chat_completions(r)?;
+                let (action, entries) = rc_packets::commands::read_chat_completions(r)?;
                 out.push(Event::ChatCompletions { action, entries });
             }
             ChatPacket::DisguisedChat => {
@@ -1100,10 +1100,10 @@ impl<'a> Connection<'a> {
 
     fn hud_packet(&mut self, packet: HudPacket, r: &mut Reader<'_>, out: &mut Emit<'_>) -> Result<(), Error> {
         use HudPacket as H;
-        use rc_proto_v777::scores;
+        use rc_packets::scores;
         let event = match packet {
             H::PlayerInfoUpdate => {
-                let u = rc_proto_v777::players::read_info_update(r)?;
+                let u = rc_packets::players::read_info_update(r)?;
                 self.remote.apply(&u).map_err(invalid)?;
                 for e in &u.entries {
                     if let Some((name, _)) = &e.profile {
@@ -1118,7 +1118,7 @@ impl<'a> Connection<'a> {
             H::ResetScore => Event::Score(Box::new(scores::read_reset_score(r)?)),
             H::PlayerTeam => Event::Score(Box::new(scores::read_player_team(r)?)),
             H::BossEvent => Event::Boss(play::read_boss_event(r)?),
-            H::Waypoint => Event::Waypoint(Box::new(rc_proto_v777::waypoint::read_waypoint(r)?)),
+            H::Waypoint => Event::Waypoint(Box::new(rc_packets::waypoint::read_waypoint(r)?)),
             H::TitleText => Event::Title(rc_proto::nbt::read(r)?),
             H::SubtitleText => Event::Subtitle(rc_proto::nbt::read(r)?),
             H::TitlesAnimation => Event::TitleTimes(play::read_titles_animation(r)?),
@@ -1128,7 +1128,7 @@ impl<'a> Connection<'a> {
                 Event::TabList { header, footer }
             }
             H::PlayerInfoRemove => {
-                let gone = rc_proto_v777::players::read_info_remove(r)?;
+                let gone = rc_packets::players::read_info_remove(r)?;
                 self.remote.remove(&gone);
                 Event::PlayersRemoved(gone)
             }
@@ -1185,21 +1185,21 @@ impl<'a> Connection<'a> {
                 Event::Recipes(ev)
             }
             K::OpenScreen => {
-                let (window, kind, title) = rc_proto_v777::container::read_open_screen(r)?;
+                let (window, kind, title) = rc_packets::container::read_open_screen(r)?;
                 let title = title.as_ref().and_then(rc_text::from_nbt).map(Box::new);
                 Event::OpenScreen { window, kind, title }
             }
             K::MerchantOffers => {
-                Event::MerchantOffers(Box::new(rc_proto_v777::special::read_merchant_offers(items, r)?))
+                Event::MerchantOffers(Box::new(rc_packets::special::read_merchant_offers(items, r)?))
             }
-            K::UpdateRecipes => Event::UpdateRecipes(Box::new(rc_proto_v777::special::read_update_recipes(items, r)?)),
+            K::UpdateRecipes => Event::UpdateRecipes(Box::new(rc_packets::special::read_update_recipes(items, r)?)),
             K::MountScreenOpen => {
-                let (window, columns, entity) = rc_proto_v777::special::read_mount_screen_open(r)?;
+                let (window, columns, entity) = rc_packets::special::read_mount_screen_open(r)?;
                 Event::MountScreen { window, columns, entity }
             }
             K::OpenBook => Event::OpenBook(read_varint(r)?),
             K::OpenSignEditor => {
-                let (p, front) = rc_proto_v777::special::read_open_sign_editor(r)?;
+                let (p, front) = rc_packets::special::read_open_sign_editor(r)?;
                 Event::OpenSignEditor { pos: [p.x, p.y, p.z], front }
             }
             K::TagQuery => {
@@ -1219,7 +1219,7 @@ impl<'a> Connection<'a> {
                 Event::ContainerClosed
             }
             K::SetData => {
-                let (window, prop, value) = rc_proto_v777::container::read_set_data(r)?;
+                let (window, prop, value) = rc_packets::container::read_set_data(r)?;
                 Event::ContainerData { window, prop, value }
             }
         };
@@ -1231,11 +1231,11 @@ impl<'a> Connection<'a> {
 /// Entity packets (`entities.md` part 1).
 fn entity_packet(
     packet: EntityPacket,
-    meta: &rc_proto_v777::entity::MetaCodec,
+    meta: &rc_packets::entity::MetaCodec,
     r: &mut Reader<'_>,
 ) -> rc_proto::Result<crate::EntityEvent> {
     use crate::EntityEvent as E;
-    use rc_proto_v777::entity as en;
+    use rc_packets::entity as en;
     Ok(match packet {
         EntityPacket::Add => E::Add(Box::new(en::read_add_entity(r)?)),
         EntityPacket::Remove => E::Remove(en::read_remove_entities(r)?),
@@ -1291,8 +1291,8 @@ fn entity_packet(
 }
 
 /// One of the six world border packets.
-fn read_border(packet: BorderPacket, r: &mut Reader<'_>) -> rc_proto::Result<rc_proto_v777::border::BorderPacket> {
-    use rc_proto_v777::border as b;
+fn read_border(packet: BorderPacket, r: &mut Reader<'_>) -> rc_proto::Result<rc_packets::border::BorderPacket> {
+    use rc_packets::border as b;
     match packet {
         BorderPacket::Initialize => b::read_init(r),
         BorderPacket::Center => b::read_center(r),
@@ -1350,7 +1350,7 @@ fn commands_event(r: &mut Reader<'_>) -> Event {
     if let Some(path) = rc_data::env_os!("RUSTCRAFT_CMDDUMP") {
         let _ = std::fs::write(path, r.rest());
     }
-    match rc_proto_v777::commands::read_commands(r) {
+    match rc_packets::commands::read_commands(r) {
         Ok(t) => Event::Commands(Box::new(t)),
         Err(_) => Event::Disconnected(crate::reason::decode_failed("minecraft:commands")),
     }
@@ -1371,7 +1371,7 @@ fn decode_heavy(
     raw: &[u8],
     (chunk_id, light_id, commands_id, map_id, recipe_id): (i32, i32, i32, i32, i32),
     ctx: &ChunkContext,
-    items: &rc_proto_v777::item::ItemCodec,
+    items: &rc_packets::item::ItemCodec,
 ) -> Event {
     let mut r = Reader::new(raw);
     match read_varint(&mut r) {
@@ -1390,7 +1390,7 @@ fn decode_heavy(
             let light = (|| -> rc_proto::Result<Event> {
                 let x = read_varint(&mut r)?;
                 let z = read_varint(&mut r)?;
-                let light = rc_proto_v777::chunk::read_light(&mut r, ctx.sections)?;
+                let light = rc_packets::chunk::read_light(&mut r, ctx.sections)?;
                 Ok(Event::LightUpdate { x, z, light: Box::new(light) })
             })();
             light.unwrap_or_else(|_| Event::Disconnected(crate::reason::decode_failed("minecraft:light_update")))
@@ -1398,7 +1398,7 @@ fn decode_heavy(
         // Command tree of an operator (often more than 16 KiB compressed).
         Ok(id) if id == commands_id => commands_event(&mut r),
         // Full map (128 × 128 bytes: more than 16 KiB).
-        Ok(id) if id == map_id => rc_proto_v777::map::read_map_item_data(&mut r).map_or_else(
+        Ok(id) if id == map_id => rc_packets::map::read_map_item_data(&mut r).map_or_else(
             |_| Event::Disconnected(crate::reason::decode_failed("minecraft:map_item_data")),
             Event::MapData,
         ),

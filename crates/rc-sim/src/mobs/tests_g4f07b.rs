@@ -3,8 +3,8 @@
 //! llama through the stretched and inflated box, smoothed rotation).
 
 use rc_client::Event;
-use rc_proto_v777::entity::Meta;
-use rc_proto_v777::play::SoundRef;
+use rc_packets::entity::Meta;
+use rc_packets::play::SoundRef;
 
 use super::mob::{Ent, Mob};
 use super::mounts::SADDLE;
