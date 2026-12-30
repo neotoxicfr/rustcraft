@@ -265,6 +265,43 @@ fn an_undeclared_clock_refuses_the_world() {
     drop(w.open());
 }
 
+/// A block sound set the game cannot read refuses the world, on the screen that asks first as at the
+/// opening. The limits themselves, and an unknown sound described in place, do not.
+#[test]
+fn an_invalid_block_sound_set_refuses_the_world() {
+    let w = World::new("sound-sets", Preset::Flat, &[]);
+    let path = "data/t/block_sound_set/mine.json";
+    let screen = || {
+        let mut jar = crate::registries::Jar::read(&crate::registries::client_jar(&w.data).expect("jar")).expect("jar read");
+        let level = crate::nbtio::read_dat(&w.dir.join("level.dat")).expect("level.dat");
+        crate::packs::open(&mut jar, &w.dir, level.get("Data"), Default::default());
+        crate::pack_types::check(&jar, &w.data).map_err(|e| e.to_string())
+    };
+    for text in [
+        r#"{"volume":10.001}"#,
+        r#"{"volume":0}"#,
+        r#"{"volume":"1"}"#,
+        r#"{"pitch":2.001}"#,
+        r#"{"pitch":0.000001}"#,
+        r#"{"step_sound":"t:unknown"}"#,
+        r#"{"hit_sound":{"range":3}}"#,
+        "[]",
+    ] {
+        w.write(path, text.as_bytes());
+        for why in [w.refusal(), screen().expect_err(text)] {
+            assert!(why.contains("t:mine"), "{text}: {why}");
+        }
+    }
+    for text in [
+        r#"{"volume":10,"pitch":2}"#,
+        r#"{"volume":0.00001,"pitch":0.00001,"hit_sound":{"sound_id":"t:unknown"},"step_sound":"block.wool.step"}"#,
+    ] {
+        w.write(path, text.as_bytes());
+        assert_eq!(screen(), Ok(()), "{text}");
+        drop(w.open());
+    }
+}
+
 /// What the active world makes of the hour 21,500: creakings awake, eggs hatching at once, bees at
 /// home, dark outside, bright outside.
 fn at_night(p: &mut Probe, world: &str) -> [bool; 5] {
