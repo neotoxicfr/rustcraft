@@ -109,10 +109,12 @@ pub enum TKind {
         warm: bool,
         integrity: f32,
     },
-    /// Igloo: top (trapdoor), offset of the part.
+    /// Igloo: top (trapdoor), offset of the part, how far it went up or down to the ground once placed
+    /// (its box follows, its position does not).
     Igloo {
         top: bool,
         offset: [i32; 3],
+        rise: std::sync::OnceLock<i32>,
     },
     /// Nether fossil: placed whole as soon as a chunk touches it, desiccated ghast.
     NetherFossil,
@@ -626,10 +628,11 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, tp: &TemplPiece, rng: &mut DecoRng
         }
     }
     let mut pos = *tp.pos.lock().expect("position");
-    if let TKind::Igloo { offset, .. } = &tp.kind {
+    if let TKind::Igloo { offset, rise, .. } = &tp.kind {
         let e = transform([3 - offset[0], 0, -offset[2]], tp.mirror, tp.rot, tp.pivot);
         let h = cx.r.height_at(Hm::WorldSurfaceWg, pos[0] + e[0], pos[2] + e[2]);
         pos[1] += h - 90 - 1;
+        let _ = rise.set(h - 90 - 1);
     }
     let s = Placing {
         mirror: tp.mirror,

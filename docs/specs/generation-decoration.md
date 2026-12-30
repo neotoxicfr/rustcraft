@@ -1934,7 +1934,8 @@ next_float() < 0.5: go down, stone-or-magma. Replaceable = neither air, nor obsi
 
 ### 8.4 Igloo, shipwreck, underwater ruins, Nether fossil
 
-**Igloo** ("on the centre", `WORLD_SURFACE_WG`, with check): P = (16cx, 90, 16cz); rot drawn.
+**Igloo** ("on the centre", `WORLD_SURFACE_WG`, with check): P = (16cx, 90, 16cz); rot drawn. Once placed, the
+recorded box of a piece is where it went down to, its recorded position stays at 90 (minus its depth).
 If next_double() < 0.5: n = next_int(8) + 4; piece `igloo/bottom` at depth 3n; for i <
 n−1: `igloo/middle` at depth 3i; then `igloo/top` (depth 0). Pivots: top (3,5,5),
 middle (1,3,1), bottom (3,6,7); offsets: top 0, middle (2,−3,4), bottom (0,−3,−2);

@@ -339,7 +339,7 @@ fn template_piece(sg: &StructureGen, b: &Blocks, id: &str, p: Saved) -> Option<P
         "iglu" => {
             let location = full_id(name);
             let (pivot, offset) = crate::structure_scattered::known_igloo_part(&location)?;
-            let kind = TKind::Igloo { top: location == crate::structure_scattered::IGLOO_TOP, offset };
+            let kind = TKind::Igloo { top: location == crate::structure_scattered::IGLOO_TOP, offset, rise: Default::default() };
             ("igloo", piece(location, Mirror::None, p.rotation("Rot")?, pivot, vec![ignore(b, false)], kind))
         }
         "nefos" => {

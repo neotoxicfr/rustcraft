@@ -31,6 +31,15 @@ fn offspring_stays_in_range_and_reflects() {
     }
 }
 
+/// A camel is saved as tamed, wild as it is; a horse is not.
+#[test]
+fn a_camel_is_saved_as_tamed() {
+    for (kind, tame) in [(Kind::Camel, 1), (Kind::CamelHusk, 1), (Kind::Horse, 0)] {
+        let m = super::super::mob::Mob::new(kind, 1, 0, [0.0; 3], 0.0, JRand::new(1));
+        assert_eq!(m.save().get("Tame"), Some(&Nbt::Byte(tame)), "{kind:?}");
+    }
+}
+
 #[test]
 fn every_kind_has_its_info() {
     for k in Kind::ALL.into_iter().filter(|k| handles(*k)) {
