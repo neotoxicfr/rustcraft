@@ -215,6 +215,9 @@ pub struct Mobs {
     pub player_vel: [f64; 3],
     /// Entity chunks whose mobs have already been read.
     pub adopted: hashbrown::HashSet<(i32, i32)>,
+    /// Block a falling mob comes to stand on, as it was before the mob acted on it: (mob, position,
+    /// cell, state). Its landing, right after, looks at that one.
+    pub landing: Option<(i32, [f64; 3], [i32; 3], u32)>,
     /// Charged creeper exploding (identifier, head already dropped): only one victim
     /// drops its head (table `charged_creeper/root`).
     pub charged_skull: Option<(i32, bool)>,
@@ -307,6 +310,7 @@ impl Default for Mobs {
             last_main_hand: None,
             player_vel: [0.0; 3],
             adopted: hashbrown::HashSet::new(),
+            landing: None,
             charged_skull: None,
             killer: None,
             phantom_next: 0,

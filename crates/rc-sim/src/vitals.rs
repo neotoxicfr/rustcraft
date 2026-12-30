@@ -1312,9 +1312,9 @@ impl Server {
     /// Landing dust of a living entity at `at` on the effect block `on`: power = integer part of
     /// the fall beyond the safe distance; 150 × min(0.2 + p/15, 2.5) block shards, speed 0.15,
     /// brought back to the block edge when the entity is not above it.
-    pub(crate) fn fall_dust(&self, at: [f64; 3], on: [i32; 3], dist: f64, safe: f64) {
+    pub(crate) fn fall_dust(&self, at: [f64; 3], on: [i32; 3], state: u32, dist: f64, safe: f64) {
         let power = f64::from((dist + 1.0e-6 - safe).floor().max(0.0) as i32);
-        if power <= 0.0 || self.is_air(on) {
+        if power <= 0.0 || self.view().is_air(state) {
             return;
         }
         let (mut x, y, mut z) = (at[0], at[1], at[2]);
@@ -1325,7 +1325,7 @@ impl Server {
             z = f64::from(on[2]) + 0.5 + dz / m * 0.5;
         }
         let scale = (f64::from(0.2f32) + power / 15.0).min(2.5);
-        self.block_particles(self.st(on), [x, y, z], [0.0; 3], 0.15, (150.0 * scale) as i32);
+        self.block_particles(state, [x, y, z], [0.0; 3], 0.15, (150.0 * scale) as i32);
     }
 
     /// Fall sound of the block 0.2 below `at` (volume ½, pitch ¾ of its sound group); nothing
@@ -1849,7 +1849,7 @@ impl Server {
             }
             if fall > 0.0 {
                 // Landing dust, before the block's rule.
-                self.fall_dust(self.pos, effect, fall, self.safe_fall_distance());
+                self.fall_dust(self.pos, effect, self.st(effect), fall, self.safe_fall_distance());
                 // Honey block: the player's own client plays the slide sound, the others hear it
                 // from here; event 54 (jump particles) goes out to everyone, player included.
                 let honey = self.phys.is_honey(effect_st);

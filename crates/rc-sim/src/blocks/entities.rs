@@ -1325,6 +1325,12 @@ impl Server {
         fall = rc_physics::fall_after(fall, pos[1] - from[1], water || b.was_in_water(), b.in_lava());
         if on_ground && fall > 0.0 {
             let below = b.below(&self.phys, &self.world(), 0.2);
+            // An anvil hurts what it is pushed onto, and wears down, like at the end of its own fall.
+            let mut landed = self.bs.entities.list[i].clone();
+            landed.fall = fall;
+            self.falling_fall_on(&mut landed);
+            let e = &mut self.bs.entities.list[i];
+            (e.kind, e.cancel_drop) = (landed.kind, landed.cancel_drop);
             self.landing_effects(pos, below, b.support(), Src::Other, silent);
         }
         let e = &mut self.bs.entities.list[i];

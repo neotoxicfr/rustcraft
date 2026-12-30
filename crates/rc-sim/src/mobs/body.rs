@@ -774,10 +774,15 @@ impl Server {
             return;
         }
         if m.fall_distance > 0.0 {
-            let effect_pos = self.mob_below(m, 0.2);
+            let (effect_pos, on) = match self.mobs.landing.take() {
+                Some((id, pos, cell, state)) if id == m.id && pos == m.pos() => (cell, state),
+                _ => {
+                    let cell = self.mob_below(m, 0.2);
+                    (cell, self.st(cell))
+                }
+            };
             // Landing dust: before the block's rule.
-            self.fall_dust(m.pos(), effect_pos, m.fall_distance, m.attrs.safe_fall.value());
-            let on = self.st(effect_pos);
+            self.fall_dust(m.pos(), effect_pos, on, m.fall_distance, m.attrs.safe_fall.value());
             let (w, h) = m.dims_wh();
             // Once trampled, the mob is raised onto the dirt before its damage (fall sound
             // and landing at the new height).
@@ -785,7 +790,7 @@ impl Server {
             self.turtle_egg_fall_on(effect_pos, Some(m.kind)); // turtle eggs crack before the damage
             self.fall_on(m, on, m.fall_distance);
             // Landing: state of the main supporting block, otherwise of the block at 0.2.
-            let st = self.st(m.support.unwrap_or(effect_pos));
+            let st = m.support.map_or(on, |p| self.st(p));
             self.mob_body_event(m, "minecraft:hit_ground", Some(st));
         }
         m.fall_distance = 0.0;
@@ -1252,6 +1257,9 @@ impl Server {
             }
             _ => self.mob_below(m, 0.2),
         };
+        if m.fall_distance > 0.0 || m.pos()[1] < m.old[1] {
+            self.mobs.landing = Some((m.id, m.pos(), p, self.st(p)));
+        }
         let careful = m.steps_carefully();
         // A slime block holds back the sideways speed of a mob walking on it.
         let vy = m.vel[1].abs();

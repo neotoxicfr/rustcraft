@@ -552,7 +552,7 @@ impl Server {
         let on = self.on_pos(pos, support, 0.2);
         let on_state = self.st(on);
         let safe = self.living_attribute(&e, ty, "minecraft:safe_fall_distance", 3.0);
-        self.fall_dust(pos, on, fall, safe);
+        self.fall_dust(pos, on, on_state, fall, safe);
         // Turtle eggs crack before the damage (a living entity that is no player: the rule).
         self.turtle_egg_crush_by_living(on, 3);
         if let rc_physics::FallRule::Damage(dist, mult, dmg_ty) = self.phys.fall_rule(on_state, fall, false) {

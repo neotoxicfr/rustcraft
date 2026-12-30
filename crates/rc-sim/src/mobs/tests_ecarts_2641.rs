@@ -568,3 +568,68 @@ fn equipment_worn_to_its_end_is_lost() {
         assert_eq!(p.s.life.drops.len() - before, usize::from(dropped), "damage {damage}");
     }
 }
+
+/// The dust of a landing is that of the block as it was before the mob stepped on it: ore still
+/// unlit.
+#[test]
+fn landing_dust_shows_the_block_before_it_reacts() {
+    let Some(mut p) = world("2641-landing") else { return };
+    cmd(&mut p, "fill 215 -60 215 217 -60 217 minecraft:redstone_ore");
+    let unlit = p.s.get([216, -60, 216]);
+    let mut m = mob(&mut p, Kind::Zombie, [216.5, -52.0, 216.5]);
+    m.on_ground = false;
+    let _ = p.take_events();
+    for _ in 0..40 {
+        p.s.tick_mob(&mut m);
+    }
+    assert!(m.on_ground, "never landed");
+    assert_ne!(p.s.get([216, -60, 216]), unlit, "the ore lights up");
+    let dust = |e| if let Event::Particles(d) = e { Some(d.particle.state) } else { None };
+    let dust: Vec<i32> = p.take_events().into_iter().filter_map(dust).filter(|s| *s > 0).collect();
+    assert_eq!(dust, [unlit as i32]);
+}
+
+/// An entity that only turns tells it, in the steps of its interval; one that stands still tells
+/// nothing.
+#[test]
+fn an_entity_that_only_turns_tells_it() {
+    let Some(p) = world("2641-turn") else { return };
+    let mut t = super::track::Tracker::default();
+    let at = [216.5, -59.0, 216.5];
+    let mut told = |yaw: f32, x: f64| {
+        let pos = [at[0] + x, at[1], at[2]];
+        p.s.track_turned(&mut t, 900_700, pos, [0.0; 3], true, 1, [yaw, 0.0], false, super::track::Exact::Never);
+        let moves = |e| if let Event::Entity(EntityEvent::Move(m)) = e { Some((m.delta.is_some(), m.rot)) } else { None };
+        p.take_events().into_iter().filter_map(moves).collect::<Vec<_>>()
+    };
+    told(0.0, 0.0);
+    assert_eq!(told(0.0, 0.0), []);
+    assert_eq!(told(90.0, 0.0), [(false, Some((90.0, 0.0)))]);
+    assert_eq!(told(90.0, 0.0), []);
+    assert_eq!(told(180.0, 1.0), [(true, Some((-180.0, 0.0)))]);
+    assert_eq!(told(180.0, 2.0), [(true, None)]);
+}
+
+/// A pearl that goes through an End gateway counts for its thrower: they entered the gateway and
+/// their fall is forgotten.
+#[test]
+fn a_pearl_in_a_gateway_counts_for_its_thrower() {
+    let Some(mut p) = world("2641-pearl-gateway") else { return };
+    let gateway = serde_json::json!({ "block": "minecraft:end_gateway" });
+    let criterion = serde_json::json!({ "trigger": "minecraft:enter_block", "conditions": gateway });
+    let raw = std::collections::BTreeMap::from([(
+        "test:gateway".to_owned(),
+        serde_json::json!({ "criteria": { "enter": criterion } }),
+    )]);
+    p.s.prog.reload(std::sync::Arc::new(crate::progress::Tree::build(raw)));
+    cmd(&mut p, "setblock 216 -55 216 minecraft:end_gateway");
+    for (kind, counts) in [(PKind::Snowball, false), (PKind::EnderPearl, true)] {
+        p.s.life.vit.fall = 7.0;
+        let mut pearl = thing(kind, [216.5, -54.5, 216.5]);
+        pearl.owner = Some(p.s.uuid);
+        p.s.proj_blocks_effects_from(&mut pearl, [216.5, -54.5, 214.0]);
+        assert_eq!(p.s.life.vit.fall == 0.0, counts, "{kind:?}");
+        let gateway = p.s.prog.tree.index["test:gateway"];
+        assert_eq!(p.s.prog.done(gateway), counts, "{kind:?}");
+    }
+}

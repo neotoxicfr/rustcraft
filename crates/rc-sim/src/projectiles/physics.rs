@@ -725,7 +725,21 @@ impl Server {
         let y = p.bbox().min[1];
         let from = [from[0], from[1] + y - p.pos[1], from[2]];
         let touched = self.portals_touched_swept(from, [p.pos[0], y, p.pos[2]], w, h, straight);
+        if p.kind == PKind::EnderPearl && touched.iter().any(|t| t.kind == crate::dims::PortalKind::Gateway) {
+            self.pearl_owner_enters_gateway(p);
+        }
         self.entity_portal_mark(p.id, &touched, crate::portal::PROJECTILE_COOLDOWN);
+    }
+
+    /// A pearl in a gateway: its player, wherever they are, counts as having entered that block
+    /// and forgets their fall.
+    fn pearl_owner_enters_gateway(&mut self, p: &Proj) {
+        let Some(seat) = p.owner.and_then(|owner| self.seat_of_uuid(owner)) else { return };
+        let gateway = self.view().default_state(self.bs.t.id.end_gateway);
+        self.as_player(seat, |s| {
+            s.life.vit.fall = 0.0;
+            s.trig_enter_block(gateway);
+        });
     }
 
     /// The block stepped on, then those crossed from `from` to its position, portals left aside (the
