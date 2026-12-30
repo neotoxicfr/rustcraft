@@ -156,8 +156,8 @@ All vertices: normal (0, 1, 0), no damage overlay texture.
 3. If f.x == 0 and f.z == 0 (zero flow): **still** texture, UVs:
    NW = (u0, v0), SW = (u0, v1), SE = (u1, v1), NE = (u1, v0).
 4. Otherwise: **flowing** texture, angle a = atan2(f.z, f.x) − π/2 (angle converted to float),
-   s = sin(a) × 0.25, c = cos(a) × 0.25 (sine/cosine from a 65536-entry table, index = (long)(a × 10430.378350470453) & 65535,
-   cos = same table with +16384 before the mask), then:
+   s = sin(a) × 0.25, c = cos(a) × 0.25 (sine/cosine from the 65536-entry table of
+   `movement.md`), then:
    - NW: sprite(0.5 + (−c − s), 0.5 + (−c + s))
    - SW: sprite(0.5 + (−c + s), 0.5 + (c + s))
    - SE: sprite(0.5 + (c + s),  0.5 + (c − s))

@@ -952,23 +952,11 @@ fn update_shape(b: &Blocks, s: State, p: [i32; 3], get: &dyn Fn([i32; 3]) -> Sta
 
 /// Post-processing at the pass to `full` (marked positions, in order): a full source
 /// of water becomes a bubble column above soul sand (rising) or magma
-/// (falling), and the column goes up as long as it finds sources. The marks left in
+/// (falling), and the column goes up as long as it finds sources; a mushroom whose support does not
+/// hold its centre becomes air. The marks left in
 /// `c.post_process`, in the same order, are what this pass does not settle: every fluid (it flows
 /// on the server, once the neighbours are there) and the blocks of other families.
 pub fn post_process_full(c: &mut DecoChunk, b: &Blocks, outside: &dyn Fn([i32; 3]) -> State) {
-    post_process_full_lit(c, b, outside, None);
-}
-
-/// Like [`post_process_full`], with the raw light level of the lit chunk (max of sky and
-/// blocks): a marked mushroom that no longer holds (light level 13 or more without a block that lifts
-/// the requirement, or non-full support) becomes air, like the game's shape update at the
-/// pass to an active chunk.
-pub fn post_process_full_lit(
-    c: &mut DecoChunk,
-    b: &Blocks,
-    outside: &dyn Fn([i32; 3]) -> State,
-    bright: Option<&dyn Fn([i32; 3]) -> u8>,
-) {
     let (Some(up), Some(down)) = (
         b.state_from_str("minecraft:bubble_column[drag=false]"),
         b.state_from_str("minecraft:bubble_column[drag=true]"),
@@ -1000,12 +988,9 @@ pub fn post_process_full_lit(
                 if q[0] >> 4 == c.cx && q[2] >> 4 == c.cz { c.blocks[c.index(q[0], q[1], q[2])] } else { outside(q) }
             };
             let block = b.block(s);
-            if let Some(light) = bright
-                && (block == b.k.brown_mushroom || block == b.k.red_mushroom)
-            {
-                let below = get([p[0], p[1] - 1, p[2]]);
-                let lifted = b.in_tag(below, b.rules.overrides_mushroom_light);
-                if !lifted && (light(*p) >= 13 || !b.solid_render(below)) {
+            if block == b.k.brown_mushroom || block == b.k.red_mushroom {
+                // The light no longer counts since 26.4.1: the block below holds it or not.
+                if !b.facts(get([p[0], p[1] - 1, p[2]])).center_up() {
                     let i = c.index(x, y, z);
                     c.blocks[i] = b.default_state(b.k.air);
                     maps_stale = true;
@@ -1152,8 +1137,39 @@ mod tests {
         let at = |y: i32| [5, y, 9];
         c.post_process = [43, 20, 40, 30, 41, 20, 42, 21, 44].map(at).into();
         post_process_full(&mut c, b, &|_| b.default_state(b.k.air));
-        assert_eq!(c.post_process, [43, 20, 30, 20, 42, 21, 44].map(at));
+        assert_eq!(c.post_process, [43, 20, 30, 20, 42, 21].map(at));
+        assert_eq!(c.blocks[c.index(5, 44, 9)], b.default_state(b.k.air), "a flower holds no mushroom");
         assert_eq!(b.block_name(b.block(c.blocks[c.index(5, 30, 9)])), "bubble_column");
+    }
+
+    /// A mushroom stays on any block that holds its centre, in full light too: up to 26.3 the support had
+    /// to be full and opaque, and the light under 13.
+    #[test]
+    fn a_marked_mushroom_stays_where_its_support_holds() {
+        let Some(w) = crate::structure::tests::world_data() else { return };
+        let b = &*w.blocks;
+        let state = |s: &str| b.state_from_str(&format!("minecraft:{s}")).unwrap_or_else(|| panic!("{s}"));
+        for mushroom in ["brown_mushroom", "red_mushroom"].map(state) {
+            for (below, stays) in [
+                ("stone", true),
+                ("mycelium", true),
+                ("glass", true),
+                ("oak_fence", true),
+                ("oak_slab[type=top]", true),
+                ("oak_slab[type=bottom]", false),
+                ("poppy", false),
+                ("air", false),
+            ] {
+                let mut c = DecoChunk::new(0, 0, -64, 384);
+                c.blocks.fill(b.default_state(b.k.air));
+                let (i, under) = (c.index(5, 70, 9), c.index(5, 69, 9));
+                (c.blocks[i], c.blocks[under]) = (mushroom, state(below));
+                c.post_process = vec![[5, 70, 9]];
+                post_process_full(&mut c, b, &|_| b.default_state(b.k.air));
+                assert_eq!(c.blocks[i] == mushroom, stays, "on {below}");
+                assert!(c.post_process.is_empty());
+            }
+        }
     }
 
     /// The one-walk priming skips every slice above the highest one that holds anything but plain

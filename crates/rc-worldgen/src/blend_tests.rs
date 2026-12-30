@@ -218,3 +218,26 @@ fn edges_are_read_from_the_blocks() {
         assert_eq!(OldChunk::read(saved, &c, N, true, b, &blocks).heights, [70.0; 16]);
     }
 }
+
+/// Biomes of the sides of an old chunk: a full one gives those of its blocks, two further on each
+/// axis, and past its side those of the other side; an unfinished one those of its cells.
+#[test]
+fn the_sides_of_an_old_chunk_give_their_biomes() {
+    let Some(w) = world_data() else { return };
+    let b = &*w.blocks;
+    let blocks = EdgeBlocks::new(b);
+    let mut c = DecoChunk::new(0, 0, 0, 16);
+    for (i, biome) in c.biomes.iter_mut().enumerate() {
+        *biome = 100 + (i % 4) as u16;
+    }
+    // The biome of a block is its x, plus 20 per layer.
+    let each = (0..4096).map(|i| (i & 15) as u16 + 20 * (i >> 8) as u16).collect();
+    c.block_biomes = vec![Some(crate::biome::SectionBiomes::Each(each))];
+    let terrain = OldTerrain { min_section: 0, max_section: 1, heights: Some([4.0; 16]) };
+    for (finished, near, far) in [(true, [42, 122, 202, 282], [41, 121, 201, 281]), (false, [100; 4], [103; 4])] {
+        let old = OldChunk::read(terrain.clone(), &c, W, finished, b, &blocks);
+        assert_eq!(*old.edges[4].as_ref().expect("west side").biomes, near, "west, finished {finished}");
+        let old = OldChunk::read(terrain.clone(), &c, E, finished, b, &blocks);
+        assert_eq!(*old.edges[12].as_ref().expect("east side").biomes, far, "east, finished {finished}");
+    }
+}

@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use rc_worldgen::biome::SectionBiomes;
 use rc_worldgen::decor::Decorator;
 use rc_worldgen::decor_blocks::Blocks;
 use rc_worldgen::decor_data::DecorData;
@@ -61,13 +62,8 @@ impl Rd<'_> {
 fn read_case(path: &Path, source_index: &BTreeMap<String, u16>) -> Case {
     let data = std::fs::read(path).unwrap();
     let mut r = Rd { b: &data, i: 0 };
-    let magic = r.take(4).to_vec();
-    let dim = if magic == b"DEC2" {
-        [r.be_i32(), r.be_i32(), r.be_i32(), r.be_i32(), r.be_i32()]
-    } else {
-        assert_eq!(magic, b"DEC1");
-        [MIN_Y, HEIGHT, 63, MIN_Y, HEIGHT]
-    };
+    assert_eq!(r.take(4), b"DEC3", "{}: written by another probe", path.display());
+    let dim = [r.be_i32(), r.be_i32(), r.be_i32(), r.be_i32(), r.be_i32()];
     let size = 256 * dim[1] as usize;
     let seed = r.be_i64();
     let cx = r.be_i32();
@@ -90,6 +86,12 @@ fn read_case(path: &Path, source_index: &BTreeMap<String, u16>) -> Case {
         c.heights[Hm::OceanFloorWg as usize].copy_from_slice(&wg[256..]);
         before_final.push(r.le_i16s(1024));
         c.biomes = r.take(size / 64).iter().map(|&i| map[i as usize]).collect();
+        c.block_biomes = (r.take(size).chunks(4096))
+            .map(|section| match section.iter().all(|&i| i == section[0]) {
+                true => Some(SectionBiomes::One(map[section[0] as usize])),
+                false => Some(SectionBiomes::Each(section.iter().map(|&i| map[i as usize]).collect())),
+            })
+            .collect();
         before.push(c);
     }
     let mut after = Vec::new();
@@ -382,6 +384,8 @@ fn check_all(prefix: &str, force: bool) {
 #[test]
 fn missing_captures_fail_when_required() {
     let refs = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-decor-no-captures-{}", std::process::id())));
+    std::fs::create_dir_all(&refs).expect("reference folder");
+    std::fs::write(refs.join("version.txt"), rc_data::game::VERSION).expect("version of the references");
     let passes = |required: &str| {
         let out = std::process::Command::new(std::env::current_exe().expect("test program"))
             .args(["--exact", "decoration_matches_reference"])
@@ -567,9 +571,10 @@ fn forced_features_match_reference() {
 /// Capture the geodes are forced on; [`GEODE_FNV`] holds for it alone, whatever `DECOR_CASE` says.
 const GEODE_CASE: &str = "decor_-6214586474519478921_-3_-48.bin";
 
-/// Expected fingerprint of the forced geodes on [`GEODE_CASE`], taken on the old path
+/// Expected fingerprint of the forced geodes on [`GEODE_CASE`]; the geodes the game forces on the same
+/// chunk are compared block by block in [`forced_features_match_reference`]. Taken on the old path
 /// (`RUSTCRAFT_OPT_GEODE_REUSE=0 RUSTCRAFT_OPT_GEODE_ROWSKIP=0`).
-const GEODE_FNV: u64 = 0x7b6e_a576_0aef_99b0;
+const GEODE_FNV: u64 = 0x55a9_b6fe_2310_94af;
 
 /// Forced geodes (480 attempts of the placed feature on a game case): blocks identical to the old
 /// path, stored fingerprint.

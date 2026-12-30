@@ -26,7 +26,6 @@ struct EPiece {
     overwrite: bool,
     depth: i32,
     bbox: BBox,
-    size: [i32; 3],
 }
 
 struct City<'a, 'g> {
@@ -38,12 +37,11 @@ struct City<'a, 'g> {
 impl City<'_, '_> {
     fn make(&mut self, name: &'static str, pos: [i32; 3], rot: Rot, overwrite: bool) -> usize {
         let t = rc_data::ids::with_key(&["minecraft:end_city/", name], |k| self.g.sg.templates.get(k, self.g.b));
-        let size = t.as_ref().map(|t| t.size).unwrap_or([1, 1, 1]);
         let bbox = match &t {
             Some(t) => t.bbox(pos, &Settings { mirror: Mirror::None, rot, pivot: [0, 0, 0] }),
             None => BBox::new(pos, pos),
         };
-        self.arena.push(EPiece { name, pos, rot, overwrite, depth: 0, bbox, size });
+        self.arena.push(EPiece { name, pos, rot, overwrite, depth: 0, bbox });
         self.arena.len() - 1
     }
 
@@ -260,7 +258,7 @@ pub fn end_city(g: &mut GenStart) -> Option<([i32; 3], Vec<Piece>)> {
         list.into_iter()
             .map(|i| {
                 let e = &c.arena[i];
-                (e.name, e.pos, e.rot, e.overwrite, e.bbox, e.size)
+                (e.name, e.pos, e.rot, e.overwrite, e.bbox, e.depth)
             })
             .collect::<Vec<_>>()
     };
@@ -268,7 +266,7 @@ pub fn end_city(g: &mut GenStart) -> Option<([i32; 3], Vec<Piece>)> {
     let b = g.b;
     let pieces = order
         .into_iter()
-        .map(|(name, pos, rot, ow, bbox, _)| {
+        .map(|(name, pos, rot, ow, bbox, depth)| {
             let mut ign: Vec<u16> = b.block_id("minecraft:structure_block").into_iter().collect();
             if !ow {
                 ign.extend(b.block_id("minecraft:air"));
@@ -280,7 +278,7 @@ pub fn end_city(g: &mut GenStart) -> Option<([i32; 3], Vec<Piece>)> {
                 rot,
                 pivot: [0, 0, 0],
                 procs: Arc::new(vec![Proc::Ignore(ign)]),
-                kind: TKind::EndCity,
+                kind: TKind::EndCity { depth },
             };
             Piece::Coded { id: "end_city", bbox, data: Arc::new(CodedPiece::Template(Arc::new(tp))) }
         })

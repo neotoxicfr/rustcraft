@@ -359,7 +359,7 @@ impl Ticks {
             "chorus_flower" => Ticks::ChorusFlower,
             "big_dripleaf_stem" => Ticks::DripleafStem,
             "pale_hanging_moss" => Ticks::HangingMoss,
-            "pointed_dripstone" | "sulfur_spike" => Ticks::Speleothem,
+            "pointed_dripstone" | "sulfur_spike" | "icicle" => Ticks::Speleothem,
             "ladder" | "sea_pickle" => Ticks::GoesDry,
             // Goes at once.
             "bamboo_sapling" => Ticks::None,

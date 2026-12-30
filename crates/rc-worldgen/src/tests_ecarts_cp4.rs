@@ -135,6 +135,7 @@ fn what_a_template_unsettles_ticks_at_its_own_pace() {
         ("pointed_dripstone[vertical_direction=down]", &[], east, "stone", None),
         ("sulfur_spike[vertical_direction=up]", &[], down, "cobweb", Some(1)),
         ("sulfur_spike[vertical_direction=up]", &[], down, "sulfur_spike[vertical_direction=up]", None),
+        ("icicle[vertical_direction=down]", &[], up, "cobweb", Some(2)),
         ("twisting_vines", &[], down, "cobweb", Some(1)),
         ("twisting_vines_plant", &[], down, "stone", None),
         ("weeping_vines", &[], up, "cobweb", Some(1)),
@@ -394,10 +395,12 @@ fn an_ocean_ruin_saves_where_it_was_placed() {
     assert!((20..63).contains(&after.0), "on the sea floor: {after:?}");
 }
 
-/// Two biomes at the same distance: the game keeps that of the search before, on the same thread, so the
-/// biome of this cell depends on the chunk made just before. The scene `987654321-nether` differs there, and only there.
+/// Up to 26.3 the cell (32, 32) lay at the same distance from two biomes, and the game kept that of
+/// the search before, on the same thread. Since 26.4.1 the distance above an interval counts one more:
+/// halfway between two points of the list, the upper one is nearer, and nothing depends on the order
+/// of the searches there any more. Not one cell of the square is tied.
 #[test]
-fn a_cell_of_the_nether_lies_between_two_biomes() {
+fn no_cell_of_the_nether_lies_between_two_biomes_any_more() {
     let Some(w) = world_data() else { return };
     let spec = GenSpec::Noise {
         settings: "minecraft:nether".into(),
@@ -406,8 +409,10 @@ fn a_cell_of_the_nether_lies_between_two_biomes() {
     let dg = DimGen::new(w, &spec, "minecraft:the_nether", 987654321).expect("generator");
     let t = dg.structure_terrain().expect("noise");
     let crate::biome::BiomeSource::MultiNoise(list) = &t.source else { panic!("a list of climates") };
-    let climate =
-        |x, z| crate::biome::BiomeSource::climate_at(&t.g, &mut crate::sampler::Ctx::cached(), x >> 2, 0, z >> 2);
-    assert_eq!(list.tied_biomes(climate(32, 32)), 2);
-    assert_eq!(list.tied_biomes(climate(36, 32)), 1);
+    let mut ctx = crate::sampler::Ctx::cached();
+    let mut tied = |x, z| list.tied_biomes(crate::biome::BiomeSource::climate_at(&t.g, &mut ctx, x, 0, z));
+    assert_eq!(tied(8, 8), 1, "the cell (32, 32)");
+    for (x, z) in (0..64 * 64).map(|i| (i & 63, i >> 6)) {
+        assert_eq!(tied(x, z), 1, "the cell ({}, {})", x * 4, z * 4);
+    }
 }

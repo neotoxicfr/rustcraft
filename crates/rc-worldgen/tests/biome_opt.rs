@@ -1,5 +1,5 @@
-//! Equivalence of the optimised paths of the biome tree (`TreePaths`) and of the memoised zoom
-//! (`ZoomMemo`) against the old code, and micro-benches
+//! Equivalence of the optimised paths of the biome tree (`TreePaths`) against the old code, and
+//! micro-benches
 //! (`cargo test --release -p rc-worldgen --test biome_opt -- --ignored --nocapture`).
 //! Each checker is also run on a sabotaged version, which must fail.
 
@@ -9,8 +9,8 @@ use std::time::Instant;
 
 use rayon::prelude::*;
 use rc_worldgen::biome::{
-    BiomeSource, ClimateList, ColumnClimates, ColumnPaths, ColumnSabotage, Searcher, SplitPaths, TreePaths, ZoomMemo,
-    quantize, zoom,
+    BiomeSource, ClimateList, ColumnClimates, ColumnPaths, ColumnSabotage, Searcher, SplitPaths, TreePaths,
+    quantize,
 };
 use rc_worldgen::{Ctx, Generator, Volume};
 
@@ -157,6 +157,24 @@ fn lists() -> Vec<(String, ClimateList)> {
     out
 }
 
+/// `list` with a copy of every box under another biome. The upper bound of a box is outside it, so
+/// the boxes of the game no longer share an edge and its lists give no tie: the sabotages of the
+/// tie rules need these.
+fn with_copies(list: &ClimateList) -> ClimateList {
+    let entry = |(s, b): &([(i64, i64); 7], u16)| (*s, list.names[usize::from(*b)].clone());
+    let copies = list.entries.iter().map(|e| (e.0, format!("copy of {}", entry(e).1)));
+    ClimateList::new(list.entries.iter().map(entry).chain(copies).collect())
+}
+
+/// [`lists`], each with ties.
+fn lists_with_ties() -> Vec<(String, ClimateList)> {
+    let mut out = lists();
+    for (_, list) in out.iter_mut().filter(|(name, _)| !name.starts_with("synthetic")) {
+        *list = with_copies(list);
+    }
+    out
+}
+
 #[test]
 fn tree_paths_match_old() {
     for (name, list) in lists() {
@@ -168,7 +186,7 @@ fn tree_paths_match_old() {
 
 #[test]
 fn tree_checker_detects_sabotage() {
-    for (name, list) in lists() {
+    for (name, list) in lists_with_ties() {
         let ts = targets(&list, &mut Mix(name.len() as u64 + 1), 200_000);
         for p in all_paths().into_iter().filter(|p| !p.memo) {
             let diff = check_paths(&list, &ts, &[p], |l, t, s, p| l.find_entry_sabotaged(t, s, p));
@@ -302,13 +320,17 @@ fn split_matches_chained_on_real_chunks() {
     assert_eq!(ts.len(), 1_572_864);
     let diff = check_split(&list, &ts, |l, ts, s, h, p| l.find_entries_split(ts, s, h, p));
     assert!(diff.is_none(), "{}", diff.unwrap());
+    // The same climates among tied boxes.
+    let list = with_copies(&list);
+    let diff = check_split(&list, &ts, |l, ts, s, h, p| l.find_entries_split(ts, s, h, p));
+    assert!(diff.is_none(), "with copies: {}", diff.unwrap());
     let diff = check_split(&list, &ts, |l, ts, s, h, p| l.find_entries_split_sabotaged(ts, s, h, p, 1));
     assert!(diff.is_some(), "sabotage (≥) not detected on the real climates");
 }
 
 #[test]
 fn split_checker_detects_sabotage() {
-    for (name, list) in lists() {
+    for (name, list) in lists_with_ties() {
         let ts = targets(&list, &mut Mix(name.len() as u64 + 8), 200_000);
         let diff = check_split(&list, &ts, |l, ts, s, h, p| l.find_entries_split_sabotaged(ts, s, h, p, 1));
         assert!(diff.is_some(), "{name}: sabotage (≥) of the stateless phase not detected");
@@ -341,8 +363,9 @@ fn split_keeps_last_leaf_on_ties() {
 const COLUMN_SABOTAGES: [ColumnSabotage; 3] =
     [ColumnSabotage::LaterLeafWinsTies, ColumnSabotage::LaterGroupWinsTies, ColumnSabotage::LastLeafIgnored];
 
-/// Depth intervals of the synthetic column lists: the four of the overworld and one more.
-const SYNTHETIC_DEPTHS: [(i64, i64); 5] = [(0, 0), (10_000, 10_000), (2_000, 9_000), (11_000, 11_000), (-3_000, 1_000)];
+/// Depth intervals of the synthetic column lists, close to the four of the overworld, and one more.
+/// A depth is as far from two of them when their facing bounds have an odd sum.
+const SYNTHETIC_DEPTHS: [(i64, i64); 5] = [(0, 0), (10_001, 10_001), (2_001, 9_000), (11_000, 11_000), (-3_000, 1_000)];
 
 /// Synthetic list for the column search: few depth intervals like the overworld, boxes often copied
 /// at another depth (ties between depth groups at mid-depth) or under another biome (ties inside a
@@ -527,9 +550,10 @@ fn column_search_keeps_the_ties_of_the_chained_search() {
     surface[6] = (0, 0);
     let (mut deep, mut cave) = (surface, surface);
     surface[4] = (0, 0);
-    deep[4] = (10_000, 10_000);
+    // Facing bounds of odd sum: 5,000 is as far from 0 as from 10,001, 150 from 100 as from 201.
+    deep[4] = (10_001, 10_001);
     cave[4] = (2_000, 9_000);
-    cave[0] = (200, 300);
+    cave[0] = (201, 300);
     let mut detected = [false; 3];
     for order in [[surface, deep, cave], [deep, surface, cave], [cave, deep, surface]] {
         let list = ClimateList::new(order.iter().enumerate().map(|(i, s)| (*s, format!("b{i}"))).collect());
@@ -563,9 +587,12 @@ fn column_search_matches_chained_on_real_chunks() {
     assert_eq!(constant, chunks.len() * 16, "real columns whose five parameters change with height");
     let diff = check_columns(&list, &chunks, &by_columns);
     assert!(diff.is_none(), "{}", diff.unwrap());
-    // Ties inside a depth group and with the last leaf do happen on real climates (box edges); a tie
-    // between two depth groups did not (measured on 12/11: it needs a depth exactly halfway), the
-    // synthetic tests catch that sabotage.
+    // The same climates among tied boxes: ties inside a depth group and with the last leaf. The
+    // synthetic tests catch the sabotage of the ties between two depth groups.
+    let list = with_copies(&list);
+    assert!(list.column_search_ready(), "overworld list with copies: column search not ready");
+    let diff = check_columns(&list, &chunks, &by_columns);
+    assert!(diff.is_none(), "with copies: {}", diff.unwrap());
     for sabotage in [ColumnSabotage::LaterLeafWinsTies, ColumnSabotage::LastLeafIgnored] {
         let f = sabotaged_columns(sabotage);
         assert!(check_columns(&list, &chunks, &f).is_some(), "real climates: sabotage {sabotage:?} not detected");
@@ -779,85 +806,6 @@ fn locate_split_matches_serial_stateless_sources() {
             }
         });
     }
-}
-
-// ---------------------------------------------------------------------------------------------
-// zoom
-
-/// Positions: columns walked from top to bottom, positions scattered around a chunk,
-/// neighbourhood of i32::MIN / MAX, arbitrary values.
-fn zoom_positions(r: &mut Mix, n: usize) -> Vec<(i32, i32, i32)> {
-    let mut out = Vec::with_capacity(n);
-    let edge = |r: &mut Mix| {
-        let k = r.range(0, 40) as i32;
-        if r.below(2) == 0 { i32::MIN.wrapping_add(k) } else { i32::MAX.wrapping_sub(k) }
-    };
-    while out.len() < n {
-        match r.below(4) {
-            0 => {
-                let (x, z) = (r.range(-3000, 3000) as i32, r.range(-3000, 3000) as i32);
-                for y in (-64..320).rev() {
-                    out.push((x, y, z));
-                }
-            }
-            1 => {
-                let (cx, cz) = (r.range(-200, 200) as i32 * 16, r.range(-200, 200) as i32 * 16);
-                for _ in 0..200 {
-                    out.push((cx + r.range(-16, 32) as i32, r.range(-64, 320) as i32, cz + r.range(-16, 32) as i32));
-                }
-            }
-            2 => {
-                let mut c = [0; 3].map(|_| r.range(-100, 100) as i32);
-                c[r.below(3) as usize] = edge(r);
-                if r.below(2) == 0 {
-                    c[r.below(3) as usize] = edge(r);
-                }
-                for y in 0..8 {
-                    out.push((c[0], c[1].wrapping_sub(y), c[2]));
-                }
-            }
-            _ => out.push((r.next() as i32, r.next() as i32, r.next() as i32)),
-        }
-    }
-    out
-}
-
-fn check_zoom(seed: i64, ps: &[(i32, i32, i32)], sabotaged: bool) -> Option<String> {
-    let mut m = ZoomMemo::new(seed);
-    ps.iter().find_map(|&(x, y, z)| {
-        let got = if sabotaged { m.zoom_sabotaged(x, y, z) } else { m.zoom(x, y, z) };
-        let want = zoom(seed, x, y, z);
-        (got != want).then(|| format!("seed {seed} block {x},{y},{z}: {got:?} instead of {want:?}"))
-    })
-}
-
-#[test]
-fn zoom_memo_matches_direct() {
-    let mut r = Mix(5);
-    let ps = zoom_positions(&mut r, 1_000_000);
-    for seed in [0i64, -6_214_586_474_519_478_921, i64::MIN, i64::MAX] {
-        let d = check_zoom(seed, &ps, false);
-        assert!(d.is_none(), "{}", d.unwrap());
-        assert!(check_zoom(seed, &ps, true).is_some(), "seed {seed}: sabotaged memo not detected");
-    }
-}
-
-/// Memoised zoom against the Java probe (reference outside the repository).
-#[test]
-fn zoom_memo_matches_game() {
-    let Some(lines) = common::read_lines("zoom.txt") else { return };
-    let mut memo: Option<Box<ZoomMemo>> = None;
-    for l in &lines {
-        let v: Vec<i64> = l.split(' ').map(|s| s.parse().unwrap()).collect();
-        let seed = rc_worldgen::rng::biome_zoom_seed(v[0]);
-        let m = match &mut memo {
-            Some(m) if m.seed() == seed => m,
-            _ => memo.insert(ZoomMemo::new(seed)),
-        };
-        let q = m.zoom(v[1] as i32, v[2] as i32, v[3] as i32);
-        assert_eq!((i64::from(q.0), i64::from(q.1), i64::from(q.2)), (v[4], v[5], v[6]), "{l}");
-    }
-    assert!(lines.len() > 4000);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1120,57 +1068,11 @@ fn bench_chunk_biomes() {
     let g = Generator::new(&pack, "overworld", 0).unwrap();
     let (src, _) = BiomeSource::from_preset(&pack, "normal", "overworld").unwrap();
     let chunks: Vec<(i32, i32)> = (0..32).flat_map(|x| (0..32).map(move |z| (x * 3 - 32, z * 3 - 32))).collect();
-    eprintln!("paths: {:?}, zoom memo {}", TreePaths::current(), rc_worldgen::opt::zoom_memo());
+    eprintln!("paths: {:?}", TreePaths::current());
     time("chunk 1,024 chunks, 1 thread", 3, || {
         chunks.iter().map(|&(x, z)| src.chunk(&g, x, z, &mut Searcher::default()).data[0]).sum::<u16>()
     });
     time("chunk 1,024 chunks, all threads", 3, || {
         chunks.par_iter().map(|&(x, z)| src.chunk(&g, x, z, &mut Searcher::default()).data[0]).sum::<u16>()
     });
-}
-
-/// Zoom: columns of 384 blocks walked from top to bottom (materials) and positions scattered
-/// around a chunk (decoration), direct against memoised.
-#[test]
-#[ignore = "benchmark"]
-fn bench_zoom() {
-    let seed = rc_worldgen::rng::biome_zoom_seed(0);
-    let mut r = Mix(9);
-    let cols: Vec<(i32, i32)> = (0..4096).map(|_| (r.range(-5000, 5000) as i32, r.range(-5000, 5000) as i32)).collect();
-    let scattered: Vec<(i32, i32, i32)> = (0..1_572_864i32)
-        .map(|i| {
-            let (cx, cz) = (i / 4096 * 16, i / 4096 * 32);
-            (cx + r.range(-8, 24) as i32, r.range(-64, 320) as i32, cz + r.range(-8, 24) as i32)
-        })
-        .collect();
-    let n = cols.len() * 384;
-    let sum = |q: (i32, i32, i32)| q.0 ^ q.1 ^ q.2;
-    let a = time("columns, direct", 5, || {
-        cols.iter().map(|&(x, z)| (-64..320).rev().map(|y| sum(zoom(seed, x, y, z))).fold(0, i32::wrapping_add)).fold(0, i32::wrapping_add)
-    });
-    let b = time("columns, memo", 5, || {
-        let mut m = ZoomMemo::new(seed);
-        cols.iter().map(|&(x, z)| (-64..320).rev().map(|y| sum(m.zoom(x, y, z))).fold(0, i32::wrapping_add)).fold(0, i32::wrapping_add)
-    });
-    let b2 = time("columns, thread memo", 5, || {
-        cols.iter()
-            .map(|&(x, z)| (-64..320).rev().map(|y| sum(rc_worldgen::biome::zoom_cached(seed, x, y, z))).fold(0, i32::wrapping_add))
-            .fold(0, i32::wrapping_add)
-    });
-    eprintln!(
-        "   columns: {:.1} → {:.1} ns / zoom (thread memo {:.1})",
-        a * 1e9 / n as f64,
-        b * 1e9 / n as f64,
-        b2 * 1e9 / n as f64
-    );
-    let c = time("scattered, direct", 5, || scattered.iter().map(|&(x, y, z)| sum(zoom(seed, x, y, z))).fold(0, i32::wrapping_add));
-    let d = time("scattered, memo", 5, || {
-        let mut m = ZoomMemo::new(seed);
-        scattered.iter().map(|&(x, y, z)| sum(m.zoom(x, y, z))).fold(0, i32::wrapping_add)
-    });
-    let e = time("scattered, thread memo", 5, || {
-        scattered.iter().map(|&(x, y, z)| sum(rc_worldgen::biome::zoom_cached(seed, x, y, z))).fold(0, i32::wrapping_add)
-    });
-    let k = scattered.len() as f64;
-    eprintln!("   scattered: {:.1} → {:.1} ns / zoom (thread memo {:.1})", c * 1e9 / k, d * 1e9 / k, e * 1e9 / k);
 }

@@ -88,11 +88,11 @@ twice is taken twice), the state read once. A state holding a fluid runs that fl
 liquid block then starts its bubble column; any other block receives the
 shape update from its six neighbours. The chunk's saved ticks join the queue right after, their
 delay counted from there. Ours: the generation settles the shapes of the structures' blocks, the
-mushrooms and the bubble columns (`post_process_full_lit`); every fluid and the other blocks stay in
+mushrooms and the bubble columns (`post_process_full`); every fluid and the other blocks stay in
 the list saved with the chunk and the server takes them up (`blocks/wake.rs`). A mushroom (brown, red) only stays if the block
-below lifts the light requirement (tag `overrides_mushroom_light_requirement`) or if the
-raw brightness (max of sky and blocks) is below 13 and the block below is full for rendering; otherwise
-it becomes air. The singleplayer therefore lights first the chunks that have marked mushrooms.
+below holds the centre of its upper face; otherwise it becomes air. Its light no longer counts since
+26.4.1 (up to 26.3: raw brightness below 13 on a full block, unless the tag
+`overrides_mushroom_light_requirement` lifted it).
 
 ### 1.1 Secondary generators
 
@@ -310,7 +310,7 @@ find_layer(x, y0, z, c): we go down from y = y0 to min_y+1 comparing the block a
 ```
 
 **`cuboid`**: draws h = `y_size`, then l = `xz_size` (x width), then L = `xz_size`
-(z length). Iterates x = 0..l, y = 0..h, z = 0..L (INCLUSIVE bounds, nested loops
+(z length), each less 1 (since 26.4.1 a size counts blocks). Iterates x = 0..l, y = 0..h, z = 0..L (INCLUSIVE bounds, nested loops
 x then y then z) and outputs p + (x, y, z) if:
 - `include_edges` or the point is on no edge (an edge = two coordinates
   simultaneously at one of their bounds: (x∈{0,l} and y∈{0,h}), (z∈{0,L} and y∈{0,h}),
@@ -714,20 +714,17 @@ north = `[east, south, west]`, and the position must have air to the SOUTH of it
 #### 5.1.7 Leaf recomputation
 
 Box = bounding box of all the positions (roots, logs, leaves, decorations). Voxel shape
-F (bits) over the box: mark decorations and roots. Distance buckets 0..6; bucket 0 =
-all the logs. While a non-empty bucket of smallest index d < 7 remains: remove one
-element p (bucket order = hash set); if p is in the box: if d ≠ 0, re-place the block
-at p with `distance = d`; mark F; for each direction (down, up, north, south, west, east)
-: neighbour q in the box and not marked: if q has a `distance` property (leaves): nd =
-min(current distance, d+1); if nd < 7: add q to bucket nd. Then, for each face of F
+F (bits) over the box: mark logs, decorations and roots. Then the leaves, one distance after the other
+from the logs (26.4.1): for d = 1..6, each unmarked neighbour in the box of a cell at d − 1 (the logs:
+0) that has a `distance` property not already smaller, and is not in the tag `prevents_leaf_decay`, is
+placed again with `distance = d`, marked, and serves the next distance. The leaves out of reach are
+marked at the end. Then, for each face of F
 facing an unmarked cell, shape update of the two blocks (like a neighbour update, flag 2)
 — this is what connects vines, fences, etc. The result is independent of the bucket order.
 
 #### 5.1.8 Utilities
 
-- `sin`/`cos` "table": table of 65536 single-precision floats `sin(i·2π/65536)`; sin(x) =
-  T[(long)(x·10430.378350470453) AND 65535]; cos(x) = T[(long)(x·10430.378… + 16384) AND
-  65535]. Not to be confused with the exact double sine used by the fancy trunk.
+- `sin`/`cos` "table": `generation-terrain.md`, Conventions. Not to be confused with the exact double sine used by the fancy trunk.
 - List shuffle (`shuffle`): for i = size down to 2: swap [i−1] and
   [next_int(i)]. Order of the 6 directions before shuffling: down, up, north, south, west, east.
 
@@ -747,10 +744,10 @@ if check OK: sideways logs (axis of d) at s + i·d, i < L, each "placed and upda
 always returns true
 ```
 
-## 6. Features: complete list of the 26.3 types
+## 6. Features: complete list of the types
 
-Type registry (59): `bamboo`, `block_blob`, `block_column`, `block_pile`, `blue_ice`,
-`bonus_chest`, `chorus_plant`, `coral_claw`, `coral_tree`, `delta_feature`, `disk`,
+Type registry (60): `bamboo`, `block_blob`, `block_column`, `block_pile`, `blue_ice`,
+`bonus_chest`, `chorus_plant`, `coral_claw`, `coral_tree`, `crevasse`, `delta_feature`, `disk`,
 `end_gateway`, `end_island`, `end_platform`, `end_podium`, `end_spike`, `fallen_tree`,
 `fill_layer`, `fossil`, `freeze_top_layer`, `geode`, `huge_brown_mushroom`, `huge_fungus`,
 `huge_red_mushroom`, `iceberg`, `lake`, `large_speleothem`, `monster_room`,
@@ -1201,6 +1198,38 @@ true
 ```
 (The edge test only calls `next_float()` for the edge points.)
 
+**`crevasse`** (26.4.1, ice caves) — `max_width`, `max_length`, `min_footprint`,
+`cursor_surface_search_range`, `column_surface_search_range`, `twistiness`, `tapering`, `turn_factor`,
+`carve_depth`, `fill_depth` (integers drawn), `surface_block`, `fill_block` (optional states),
+`carvable_blocks`, `acceptable_barrier` (predicates).
+```
+D = carve_depth ; if p.y ≤ min_y + D → false
+yaw = next_float()·2π ; F = fill_depth
+branch(yaw) ; branch(yaw + π)
+keep the columns reached from p by horizontal steps, none of them steep (steep: one of its 4
+     neighbour columns has its top more than 1 higher or lower)
+if fewer than min_footprint are left → false
+level = min(p.y − F, lowest top − 1)
+for each column, x then z growing : carve
+true
+
+branch(yaw) : N = max_length / 2 ; (x, z) = p ; s = p.y ; turn = 0
+    for i < N : x += cos(yaw) ; z += sin(yaw)      (exact, in double)
+        turn = turn·0.5 + (float)next_gaussian()·next_float()·twistiness ; yaw += turn·turn_factor
+        s' = surface(⌊x⌋, s, ⌊z⌋, cursor range) ; none → next step ; s = s'
+        taper = 1 − i/N·tapering ; r = max(max_width·0.5·taper, 0.5) ; d = max((int)(D·taper), 1)
+        for each column at distance ≤ r of (⌊x⌋, ⌊z⌋) not yet taken : top = surface(its x, s, its z, column
+            range), none → not taken ; bottom = the lowest of the at most d carvable blocks under top, top
+            included ; its block = the one at top
+surface(x, y, z, range) : from y + range/2 down over range + 1 blocks, first carvable block under air
+carve(column) : for y from top down to bottom :
+    f = fill_block if y ≤ level ; without f, a fluid in one of the 4 horizontal neighbours → stop
+    each horizontal neighbour that is not an acceptable barrier and that no column carves at y : the block of
+        the column there, unless it is already the block placed
+    place f, or air ; with f at the bottom, the block below is sealed the same way
+  if something was carved : surface_block at top
+```
+
 ### 6.7 Nether and End
 
 **`delta_feature`** — `contents`, `rim`, `size` (0..16), `rim_size` (0..16). Placements =
@@ -1306,7 +1335,7 @@ L = (next_float() < taller and p + dir empty or water) ? 2 : 1
 grow(p, dir, L, no merge) ; true
 ```
 
-**`speleothem_cluster`** — `base_block`, `pointed_block`, `replaceable_blocks`,
+**`speleothem_cluster`** — `placement_options` (26.4.1, below), `base_block`, `pointed_block`, `replaceable_blocks`,
 `floor_to_ceiling_search_range`, `height`, `radius`, `max_stalagmite_stalactite_height_diff`,
 `height_deviation`, `speleothem_block_layer_thickness`, `density`, `wetness` (floats),
 `chance_of_speleothem_at_max_distance_from_center`,
@@ -1347,6 +1376,13 @@ height(dx, dz, dens, max) : if next_float() > dens → 0 ;
 pool_possible(s) : the block is neither water, nor base, nor tip ; no water above ; the 4 horizontal
     neighbours and the one below are base stone (`base_stone_overworld`) or water
 ```
+`placement_options`: `placement_mode` (`floor_and_ceiling`, `floor_only`, `ceiling_only`),
+`base_block_transformer` (`none`, `set_attached`), `allow_water_placement`. A single side forgets the other
+one after the sweep, and its columns stay shorter than the height between both: H = min(H, ceiling − floor −
+1) when both exist. `set_attached`: the base cell that holds a column gets `attached = true`. Without
+water the sweep stops at it, and a column only grows in air. A column is cut at the first cell it cannot
+take. No draw changes.
+
 "Known column height" = ceiling and floor' present; height = ceiling − floor' − 1.
 `clamped_map(v, a, b, c, d)` = c + (d − c)·clamp((v − a)/(b − a), 0, 1).
 

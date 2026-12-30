@@ -17865,3 +17865,15 @@ A cost, not a gain.
   When the simulation distance is shorter than the view, the ring beyond the view is read as well, which
   nothing else asks for. Switch: `RUSTCRAFT_OPT_LOADED_SQUARE=0` (it also takes away the loaded square). To
   be measured: longest tick as a guest arrives in a saved world, view 12, simulation 12 then 5.
+
+## Generation of 26.4.1: what the single walk per column removed
+
+The caves are opened by the walk of the surface, the biome of a block is written once per chunk, and an
+ore vein is a list of spans per column. The switches that chose between two ways of doing work that is
+gone went with it: `ZOOM_MEMO`, `ORE_COL`, `CAVE_TOP_COLUMN_MEMO`, `CAVE_TOP_FROM_CHUNK_BIOMES` and the
+paths of the caves' top material. The measures above that name them are history. No allocation per
+block was added; the new code was not measured on a quiet machine yet.
+
+The light of the marked mushrooms (`generation_mushroom_light.rs`, `MUSHROOM_LIGHT_DECISION`,
+`MUSHROOM_LIGHT_NEARBY_SEARCH`) is gone too: since 26.4.1 the game no longer reads it, so the
+post-processing of a chunk lights nothing. `rc_light::raw_light_at_least` has no caller left.

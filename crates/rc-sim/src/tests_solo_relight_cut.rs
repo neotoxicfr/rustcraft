@@ -279,7 +279,10 @@ fn run_here() -> Option<(Vec<Mirror>, usize)> {
     }
     s.loaded = true;
     s.teleport = None;
-    s.queue = (-1..=3).flat_map(|x| (-1..=3).map(move |z| (x, z))).collect();
+    // Every chunk loaded is sent: a client relights with the emitters it knows. With a border left out,
+    // the glow lichen of a chunk never sent, two blocks past it, lit a cell of the server which the
+    // clients darkened as soon as water flowed beside it (terrain of 26.4.1).
+    s.queue.clone_from(&list);
     s.send_chunks();
     let mut mirrors: Vec<Mirror> = [
         (Mode::Old, false),

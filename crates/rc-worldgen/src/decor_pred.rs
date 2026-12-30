@@ -1041,7 +1041,12 @@ impl Provider {
             Provider::RandomizedInt { source, prop, pp, values } => {
                 let s = source.get(r, rng, p);
                 match if crate::opt::decor_ids() { *pp } else { b.prop(prop) } {
-                    Some(pp) if b.get_int(s, pp).is_some() => {
+                    // Nothing is drawn when the property lacks one of the values.
+                    Some(pp)
+                        if [values.min_value(), values.max_value()]
+                            .iter()
+                            .all(|v| b.get_int(b.with_int(s, pp, *v), pp) == Some(*v)) =>
+                    {
                         let v = values.sample(rng);
                         b.with_int(s, pp, v)
                     }

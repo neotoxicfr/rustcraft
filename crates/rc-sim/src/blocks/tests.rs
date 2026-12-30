@@ -196,20 +196,24 @@ fn placement_two_block_and_connections() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// The gaze order reads the game's tabulated sine: facing exactly along an axis (yaw -90) or
-/// halfway between two (yaw 45), the C library's sine and cosine break the tie between the
-/// horizontal axes the other way, and a piston or an observer is placed facing another side.
+/// The gaze order reads the game's tabulated sine: facing exactly along an axis, the C library's sine and
+/// cosine break the tie between the two others the other way, and a piston or an observer is placed
+/// facing another side. The orders are those the game 26.4.1 gives, whose table holds an exact 0 there;
+/// the two last cases tell its table from the one of before.
 #[test]
 fn gaze_order_reads_the_game_sine_table() {
     const RAD: f32 = (std::f64::consts::PI / 180.0) as f32;
     let cases = [
-        (-90.0, -40.0, [Dir::East, Dir::Up, Dir::South, Dir::North, Dir::Down, Dir::West]),
-        (45.0, -90.0, [Dir::Up, Dir::West, Dir::South, Dir::North, Dir::East, Dir::Down]),
+        (180.0, -40.0, [Dir::North, Dir::Up, Dir::West, Dir::East, Dir::Down, Dir::South], true),
+        (-90.0, 0.0, [Dir::East, Dir::Down, Dir::North, Dir::South, Dir::Up, Dir::West], true),
+        (90.0, 0.0, [Dir::West, Dir::Down, Dir::North, Dir::South, Dir::Up, Dir::East], true),
+        (-90.0, -40.0, [Dir::East, Dir::Up, Dir::North, Dir::South, Dir::Down, Dir::West], false),
+        (45.0, -90.0, [Dir::Up, Dir::South, Dir::West, Dir::East, Dir::North, Dir::Down], false),
     ];
-    for (yaw, pitch, expected) in cases {
+    for (yaw, pitch, expected, library_differs) in cases {
         let (p, y): (f32, f32) = (pitch * RAD, -yaw * RAD);
         let libm = placement::order_by_trig(p.sin(), p.cos(), y.sin(), y.cos());
-        assert_ne!(libm, expected, "yaw {yaw} pitch {pitch}: the case no longer tells the two sines apart");
+        assert_eq!(libm != expected, library_differs, "yaw {yaw} pitch {pitch}: the two sines, told apart or not");
         assert_eq!(placement::directions_by_gaze(yaw, pitch), expected, "yaw {yaw} pitch {pitch}");
     }
 }

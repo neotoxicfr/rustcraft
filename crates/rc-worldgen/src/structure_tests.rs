@@ -100,11 +100,13 @@ fn sweep(sg: &StructureGen, set: usize, t: &TerrainGenerator, lazy: bool) -> Vec
 /// (seed or None = flat, fingerprint of the 128 positions, count, fingerprint of the sweep, count).
 /// The flat world's values were taken again when its single biome stopped walking the square
 /// (a block of the square drawn, like the game; before: 0x7ed58547ac941c28, 0x6b6dae48738ef09d, 6).
+/// Those of the four seeds were taken again for the biomes of 26.4.1; `tests/structure_ref.rs`
+/// compares the rings of three other seeds with the game.
 const EXPECTED: [(Option<i64>, u64, usize, u64, usize); 5] = [
-    (Some(20261011), 0x2dbe9552a6e8b65a, 128, 0x91ea81ba946fc2ec, 6),
-    (Some(1), 0xcda75a78bc3c58c5, 128, 0xb59540c4cfa18305, 6),
-    (Some(42), 0x615091db1c9ded44, 128, 0x080d62c958389bb5, 7),
-    (Some(-4172144997902289642), 0xc866e471e7b178e7, 128, 0x03566e31b15e62b9, 7),
+    (Some(20261011), 0x9ffe21171fac7ac4, 128, 0x91ea81ba946fc2ec, 6),
+    (Some(1), 0x3df2f612ae1e5383, 128, 0xb59540c4cfa18305, 6),
+    (Some(42), 0x03536a2e1420e23c, 128, 0x080d62c958389bb5, 7),
+    (Some(-4172144997902289642), 0x21131285356095e5, 128, 0xf5624379775ed726, 7),
     (None, 0x9c933a126905fa4f, 128, 0x5c36aa0b9e056a7e, 7),
 ];
 
@@ -417,6 +419,21 @@ pub(crate) fn without_official_reader_fields(n: &rc_proto::nbt::Nbt) -> rc_proto
     }
 }
 
+/// Start as it was saved up to 26.3: its structure repeated in an `id`; and, a mistake of ours, a name
+/// of its own for the first piece of a fortress.
+fn former_start(name: &str, start: &mut rc_proto::nbt::Nbt) {
+    use rc_proto::nbt::Nbt;
+    let Nbt::Compound(fields) = start else { return };
+    if name == "minecraft:fortress"
+        && let Some((_, Nbt::List(pieces))) = fields.iter_mut().find(|(k, _)| k == "Children")
+        && let Some(Nbt::Compound(first)) = pieces.first_mut()
+        && let Some((_, id)) = first.iter_mut().find(|(k, _)| k == "id")
+    {
+        *id = Nbt::String("minecraft:nestart".into());
+    }
+    fields.insert(0, ("id".into(), Nbt::String(name.to_owned())));
+}
+
 /// Piece compound (it holds a box) seen without the fields of [`ADDED_FOR_OFFICIAL_READER`], and with
 /// those the comparison with the game's own files corrected as they were: no depth for a mineshaft, the
 /// direction of its crossing an integer, no facing for a template, the default liquid setting written.
@@ -424,7 +441,11 @@ fn legacy_piece_fields(f: &[(String, rc_proto::nbt::Nbt)]) -> Vec<(String, rc_pr
     use rc_proto::nbt::Nbt;
     let get = |key: &str| f.iter().find(|(k, _)| k == key).map(|(_, v)| v);
     if get("BB").is_none() {
-        return f.to_vec();
+        let mut f = f.to_vec();
+        if let Some((_, Nbt::Compound(starts))) = f.iter_mut().find(|(k, _)| k == "starts") {
+            starts.iter_mut().for_each(|(name, start)| former_start(name, start));
+        }
+        return f;
     }
     let id = get("id").and_then(Nbt::as_str).unwrap_or_default().trim_start_matches("minecraft:");
     let of_template = get("Template").is_some();
@@ -517,12 +538,12 @@ const EXPECTED_STARTS: [(i64, u64, usize, u64, usize); 3] = [
 
 /// Same fingerprints, full disk compound (fields of the scattered and jigsaw pieces of G6-F19,
 /// fields the game reads back from the template, stronghold and fortress pieces). Retaken when
-/// those fields were added, then when the comparison with the game's own files corrected some; the
-/// old view above, unchanged, proves nothing else moved.
+/// those fields were added, then when the comparison with the game's own files corrected some, then when
+/// 26.4.1 dropped the `id` of the starts; the old view above, unchanged, proves nothing else moved.
 const EXPECTED_STARTS_NBT: [(i64, u64, usize, u64, usize); 3] = [
-    (20261011, 0xf55143cdc6aa100d, 139, 0x38631a83da084414, 462),
-    (1, 0xda82410b47abd712, 152, 0x94eeb605c78cbc66, 552),
-    (-4172144997902289642, 0xab17e6752c590ffd, 169, 0xdfcceb76c9c896c0, 369),
+    (20261011, 0xb9285b77f1fdea7e, 139, 0x211595e88f9d0715, 462),
+    (1, 0x6d8a5001e4452939, 152, 0xeddcb4bc72a49487, 552),
+    (-4172144997902289642, 0x8eea95e5225e3dec, 169, 0x59db2ca8d83ec5ab, 369),
 ];
 
 /// Starts of a 2,000-block square, main world and Nether = values of the old code

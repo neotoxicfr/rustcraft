@@ -166,7 +166,10 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// with the former ones), the chest minecarts of a mineshaft with `HasTicked` (2b28868a…725c without), the
 /// damage of rabbits, goats, slimes and magma cubes (f3da9ec6…4616 without), and no empty count of tickets
 /// (ec03fa13…f77c with it). All undone d49a0149…b8c6, 714 comes back (measured).
-const EXPECTED_NEW: (&str, usize) = ("782e872f51c2dac0813b0d4ab6c537ec463730e64803d449d9e03ce9167d7959", 715);
+/// Then 26.4.1: the data of the game (the version written in every file with it) and its generation,
+/// terrain, decoration and structures, each compared with the game by the references of `rc-worldgen`;
+/// the chunks no longer hold the same creatures, water and lava. No part was measured alone.
+const EXPECTED_NEW: (&str, usize) = ("5ac0ae41778b4340515f25fb27b6343a6dda4c6167f5f4ca448291b4d9b06e70", 724);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -381,7 +384,9 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// Then ECART-CP-04 (see `EXPECTED_NEW`): the first animals (with them back on the world's generator
 /// 41f22083…87ae, 376), the ticks of the shape updates, the pieces and the chest minecarts; all undone
 /// cab928e6…7026, 376 comes back (measured).
-const EXPECTED_MECH: (&str, usize) = ("5b7d866b55185c531b54d2dd811dfddb8e5825656cee08bd36466468feff6b43", 380);
+/// Then 26.4.1, its data and its generation (see `EXPECTED_NEW`). The changed chunks of `poi/`, two at once here,
+/// were written in the order of a set, another one in each process: sorted.
+const EXPECTED_MECH: (&str, usize) = ("a039d55c6351af9575e03cc1007b1ee8a40257aa56e5e43d1365dd026b3751d3", 390);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
@@ -606,7 +611,10 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// named in full (2eebf7e7…6810 otherwise) and no seed for a container without a loot table (4f7388b5…9640
 /// with it). The first animals alone change the number of chunks: 020295fb…f605, 1245 with them back on the
 /// world's generator. All undone 93c1f23f…b6ae, 1245 comes back (measured).
-const EXPECTED_REGIONS: (&str, usize) = ("599156c1a33ecaeb1ef5c4614560f38dd1f1b7563cc0d9243504b27d7ea987ed", 1242);
+/// Then 26.4.1 (see `EXPECTED_NEW`), the same under the six variants: its data on the terrain of before
+/// gave 9259417a, 1244; the generation gives the value below, where the mushrooms which hold without the
+/// light and the icicles are the last to count (faa95a0f, 1244 before them).
+const EXPECTED_REGIONS: (&str, usize) = ("86a2b9ffe64de8f241219f89b5519b21030bec810d1ef0fabca02fe199077f90", 1244);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and

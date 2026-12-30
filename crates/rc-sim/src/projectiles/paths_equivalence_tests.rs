@@ -142,6 +142,9 @@ fn first_difference(a: &[String], b: &[String]) -> Option<usize> {
 /// stored before come back (measured): archers 0x17ff_edf5_fdae_01a7, dimension changes
 /// 0x5bf6_879e_7457_2110 and 0x9b7b_5ed8_f829_ff49 (bare walk), fishing 0x27d9_c6e7_4ab6_46f4.
 ///
+/// The sine of 26.4.1 (nearest entry of the table) moves the archers and the fishing: with the former one
+/// 0xf544_55f2_91eb_1c75 and 0x2c40_2e63_f737_429c come back (measured).
+///
 /// Every path of `paths` gives the trace of the first; the first's fingerprint is `stored`
 /// (Windows only: the libc's sine and cosine differ elsewhere, as for the other fingerprints).
 /// Every sabotage of `faults` must change the trace.
@@ -333,7 +336,7 @@ fn archers_trace_is_the_same_on_every_path() {
     // registries anew and changes fields of some packets: with every number written as its name and
     // those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
     // (measured).
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0xf544_55f2_91eb_1c75);
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x0310_1e59_48c4_e96c);
 }
 
 // ---------- Dimension change during a projectile's tick ----------
@@ -777,7 +780,7 @@ fn fishing_is_the_same_on_every_path() {
     // registries anew and changes fields of some packets: with every number written as its name and
     // those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
     // (measured).
-    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x2c40_2e63_f737_429c);
+    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0xd445_0cf4_49a4_c458);
 }
 
 // ---------- Mace smash of a mob ----------

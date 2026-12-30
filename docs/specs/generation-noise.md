@@ -478,7 +478,9 @@ number or `[min, max]` (f32 in `[−2; 2]`, `offset` in `[0; 1]`), quantized as 
   `crimson_forest` temperature 0.4; `warped_forest` humidity 0.5, offset 0.375; `basalt_deltas`
   temperature −0.5, offset 0.175.
 
-Distance from an interval to `t`: `t > max ⇒ t − max`; otherwise `max(min − t, 0)`. Distance of a node:
+Distance from an interval to `t`: `t ≥ max ⇒ t − max + 1`; otherwise `max(min − t, 0)`: the upper bound
+is outside the interval (up to 26.3 it was inside, and a target on the bound of two boxes was a tie; the
+tables of the game share all their bounds, so ties are now rare). Distance of a node:
 sum of squares over the 7 dimensions (i64).
 
 ### 5.3 Search tree and tie rule
@@ -549,12 +551,15 @@ named sub-functions. Seeds: 0, a negative one, a large one; presets normal, `lar
 `amplified`; Nether and End.
 
 **Done (X19)**: `python -I tools/extractor/reference/probe.py` makes them all again, those of the decoration
-(`DecorationProbe.java`) included, in `%LOCALAPPDATA%\rustcraft-re\26.3\worldgen-ref`; read by the tests in
+(`DecorationProbe.java`) included, in `%LOCALAPPDATA%\rustcraft-re\<version>\worldgen-ref`, with the version of the game that wrote them
+(`version.txt`: the tests refuse the values of another one); read by the tests in
 `crates/rc-worldgen/tests/*_ref.rs` (folder overridden by `RUSTCRAFT_WORLDGEN_REF`, tests skipped if
 missing). Whole chunks, structures and mobs included, are compared by `tools/compare/scenes/worldgen`. 0 differences on: randomness, all normal noises (point and volume), all named functions
 (point, block volume, cell volume, ranges, axes), 59 synthetic functions covering the
 rare types and the caches, the final density of 23 chunks (5 presets, x up to 3.2 M) and of
-isolated columns, the climate and biome of 48,640 quarts, 4,410 zoomed blocks.
+isolated columns, the climate and biome of 48,640 quarts, 4,410 zoomed blocks. `tests/structure_ref.rs` compares what each
+chunk starts around the origin (six squares in three dimensions, rings of the strongholds included) with
+the start the game would save, piece by piece: 0 differences.
 
 ### 6.2 End to end against the official server
 

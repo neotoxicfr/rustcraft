@@ -189,7 +189,7 @@ At `sector · 4096`: `u32 length` (= bytes of the compressed stream **+ 1**), `u
 | `block_entities` | list | § 4.6 |
 | `block_ticks`, `fluid_ticks` | lists | § 4.7 |
 | `PostProcessing` | list of lists of `short` | one list per section (index 0 = lowest section); each `short` = packed local position `x | y << 4 | z << 8` of a block taken up once the chunk and its 8 neighbours are `full` (a fluid flows, another block recomputes its shape), in the list's order, duplicates included. Filled in a `full` chunk whose neighbours were never all there (edge of the explored area), empty lists afterwards |
-| `structures` | compound | `starts` (structure starts, by id; read back: `generation-terrain.md` § 11.6) and `References` (by id, long array = packed chunks, `x` low bits / `z` high bits, containing the start) |
+| `structures` | compound | `starts` (structure starts, by id, which a start no longer repeats in its own `id` since 26.4.1; read back: `generation-terrain.md` § 11.6) and `References` (by id, long array = packed chunks, `x` low bits / `z` high bits, containing the start) |
 | `entities` | list | **only** in non-`full` chunks (entities waiting for generation) and in the chunks of a world of 1.16.5 or older (§ 4.8) |
 | `UpgradeData` | compound | optional, blocks the conversion of an old world marked for a shape update (below) |
 | `blending_data`, `retrogen` | compounds | optional, old worlds or generation blending |
