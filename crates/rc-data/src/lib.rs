@@ -20,6 +20,7 @@ pub mod rules;
 pub mod seats;
 pub mod shader_table;
 pub mod symlinks;
+pub mod tls;
 mod world_types;
 #[cfg(test)]
 mod world_types_tests;

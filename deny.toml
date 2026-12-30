@@ -1,0 +1,41 @@
+# cargo-deny: what the dependency tree may hold (`.github/workflows/audit.yml`).
+# Locally: cargo deny --all-features check
+
+[graph]
+# The systems we publish for, and macOS, planned.
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
+
+# Known vulnerabilities, unsound or abandoned crates (RustSec), versions withdrawn by their author.
+[advisories]
+yanked = "deny"
+
+# Permissive licences only: the executable is published under MIT OR Apache-2.0.
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Zlib",
+]
+
+# Two versions of a crate are the choice of our dependencies, not ours: not reported.
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    # Writes the paths of the build machine into the executable (`rc_data::tls`).
+    { crate = "aws-lc-sys", reason = "use ring" },
+]
+
+# crates.io only.
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

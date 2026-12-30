@@ -99,7 +99,7 @@ The code references **no id** hard-coded. Special behaviours go through the **ta
 6. Per-section visibility graph (which faces communicate) for cave culling.
 7. Upload into one **big sub-allocated GPU buffer** through a staging ring; no GPU allocation per section.
 
-## 8. Rendering (wgpu 30)
+## 8. Rendering (wgpu 31)
 
 - **Vulkan** backend by default (required by dlss_wgpu, the most advanced mesh shaders and ray query), DX12 as a fallback: each API is tried alone, in that order, and the first that offers a hardware adapter wins (`gpu_backend.rs`). DX12 compiles its shaders with FXC. Differences measured against Vulkan: `docs/dx12-rendering.md`.
 - Terrain: a single set of pipelines, **multi draw indirect**; a culling compute (frustum + Hi-Z occlusion from the previous frame) fills the commands. Mesh shader variant if the extension is stable.

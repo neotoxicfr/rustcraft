@@ -289,6 +289,7 @@ pub(crate) fn render_sized(e: &Env, g: &mut Gui, up: &mut Uploader, (width, heig
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let depth = d.create_texture(&wgpu::TextureDescriptor {
         label: None,
@@ -299,6 +300,7 @@ pub(crate) fn render_sized(e: &Env, g: &mut Gui, up: &mut Uploader, (width, heig
         format: wgpu::TextureFormat::Depth32Float,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let (view, dview) = (target.create_view(&Default::default()), depth.create_view(&Default::default()));
     let junk = d.create_buffer(&wgpu::BufferDescriptor {

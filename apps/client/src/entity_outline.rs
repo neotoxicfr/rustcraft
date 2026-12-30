@@ -153,6 +153,7 @@ impl EntityOutline {
             format: TARGET_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         Target { view: texture.create_view(&Default::default()), _texture: texture }
     }

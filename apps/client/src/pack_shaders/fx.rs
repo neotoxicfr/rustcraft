@@ -96,6 +96,7 @@ impl CloudImage {
             format: wgpu::TextureFormat::R8Sint,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         };
         let texture = device.create_texture_with_data(queue, &desc, Default::default(), bytemuck::cast_slice(&bytes));
         CloudImage { of: (map.clone(), key), faces, view: texture.create_view(&Default::default()) }
