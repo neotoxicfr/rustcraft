@@ -2382,13 +2382,14 @@ impl Server {
         if n == "magma_block" {
             return kind.info().fire_immune;
         }
-        if n == "ice" || n == "frosted_ice" {
+        if matches!(n, "ice" | "frosted_ice" | "brittle_ice") {
             return kind == Kind::PolarBear;
         }
         if n.ends_with("_leaves") {
             return matches!(kind, Kind::Ocelot | Kind::Parrot);
         }
-        const NEVER: [&str; 8] = [
+        const NEVER: [&str; 9] = [
+            "honey_block",
             "bedrock",
             "glass",
             "tinted_glass",

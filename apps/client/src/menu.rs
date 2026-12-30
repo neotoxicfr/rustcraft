@@ -32,12 +32,14 @@ impl Kind {
         match id {
             0..=5 => Kind::Chest(id as u8 + 1),
             6 => Kind::Dispenser,
-            10 => Kind::Furnace(1),
-            11 => Kind::Brewing,
-            12 => Kind::Crafting,
-            14 => Kind::Furnace(0),
-            16 => Kind::Hopper,
-            22 => Kind::Furnace(2),
+            // Chest above a jukebox.
+            8 => Kind::Chest(3),
+            11 => Kind::Furnace(1),
+            12 => Kind::Brewing,
+            13 => Kind::Crafting,
+            15 => Kind::Furnace(0),
+            17 => Kind::Hopper,
+            23 => Kind::Furnace(2),
             _ => Kind::Generic,
         }
     }
@@ -844,6 +846,42 @@ mod tests {
         // Left click on the same stack: everything merges.
         run(Kind::Player, &mut slots, &mut carried, 10, 0, 0);
         assert_eq!((carried.clone(), slots[10].as_ref().unwrap().count), (None, 6));
+    }
+
+    /// Each number of the game's menu registry gives its screen (`jukebox`, new in 26.4.1, came in at
+    /// 8 and moved the following ones by one).
+    #[test]
+    fn menus_follow_the_registry_of_the_game() {
+        use crate::menu_special::Sp;
+        let Some(data) = rc_testdata::version_data() else { return };
+        let menus = &data.registry("minecraft:menu").expect("menus").entries;
+        for (name, kind) in [
+            ("generic_9x1", Kind::Chest(1)),
+            ("generic_9x6", Kind::Chest(6)),
+            ("generic_3x3", Kind::Dispenser),
+            ("crafter_3x3", Kind::Special(Sp::Crafter)),
+            ("jukebox", Kind::Chest(3)),
+            ("anvil", Kind::Special(Sp::Anvil)),
+            ("beacon", Kind::Special(Sp::Beacon)),
+            ("blast_furnace", Kind::Furnace(1)),
+            ("brewing_stand", Kind::Brewing),
+            ("crafting", Kind::Crafting),
+            ("enchantment", Kind::Special(Sp::Enchant)),
+            ("furnace", Kind::Furnace(0)),
+            ("grindstone", Kind::Special(Sp::Grindstone)),
+            ("hopper", Kind::Hopper),
+            ("lectern", Kind::Special(Sp::Lectern)),
+            ("loom", Kind::Special(Sp::Loom)),
+            ("merchant", Kind::Special(Sp::Merchant)),
+            ("shulker_box", Kind::Special(Sp::Shulker)),
+            ("smithing", Kind::Special(Sp::Smithing)),
+            ("smoker", Kind::Furnace(2)),
+            ("cartography_table", Kind::Special(Sp::Cartography)),
+            ("stonecutter", Kind::Special(Sp::Stonecutter)),
+        ] {
+            let id = menus.iter().position(|n| n.strip_prefix("minecraft:") == Some(name)).expect(name);
+            assert_eq!(Kind::from_registry(id as i32), kind, "{name}");
+        }
     }
 
     #[test]

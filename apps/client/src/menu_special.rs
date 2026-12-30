@@ -134,17 +134,17 @@ pub fn stonecutter_for(item: i32) -> Vec<Option<ItemStack>> {
 pub fn from_registry(id: i32) -> Option<Sp> {
     Some(match id {
         7 => Sp::Crafter,
-        8 => Sp::Anvil,
-        9 => Sp::Beacon,
-        13 => Sp::Enchant,
-        15 => Sp::Grindstone,
-        17 => Sp::Lectern,
-        18 => Sp::Loom,
-        19 => Sp::Merchant,
-        20 => Sp::Shulker,
-        21 => Sp::Smithing,
-        23 => Sp::Cartography,
-        24 => Sp::Stonecutter,
+        9 => Sp::Anvil,
+        10 => Sp::Beacon,
+        14 => Sp::Enchant,
+        16 => Sp::Grindstone,
+        18 => Sp::Lectern,
+        19 => Sp::Loom,
+        20 => Sp::Merchant,
+        21 => Sp::Shulker,
+        22 => Sp::Smithing,
+        24 => Sp::Cartography,
+        25 => Sp::Stonecutter,
         _ => return None,
     })
 }
