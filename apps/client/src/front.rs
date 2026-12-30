@@ -17,7 +17,7 @@ use crate::servers::ServerEntry;
 use crate::widgets::{self, Event, Kind, Panel, Widget, chars, tr};
 
 /// Version shown at the bottom left of the title screen.
-pub const VERSION_NAME: &str = "26.3";
+pub const VERSION_NAME: &str = rc_data::game::VERSION;
 
 /// Key of the mode in the window title: private singleplayer, singleplayer open to the LAN, server;
 /// `lan_guest`: server joined from the local network part of the list.

@@ -899,7 +899,7 @@ mod tests {
     fn a_recipe_named_twice_is_learned_once() {
         let Some(data) = rc_testdata::version_data().map(Arc::new) else { return };
         if crate::registries::client_jar(&data).is_none() {
-            eprintln!("missing data: 26.3 client jar, test skipped");
+            eprintln!("missing data: client jar, test skipped");
             return;
         }
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-life-recipe-twice-{}", std::process::id())));

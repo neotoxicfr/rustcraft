@@ -23,10 +23,10 @@ fn required() -> bool {
 
 /// Resources of the installed game and identifiers of all its item definitions.
 fn jar() -> Option<(Assets, Vec<String>)> {
-    let found = rc_data::locate("26.3").ok().and_then(|i| Assets::for_install(&i.client_jar, &[], None).ok());
+    let found = rc_data::locate(rc_data::game::VERSION).ok().and_then(|i| Assets::for_install(&i.client_jar, &[], None).ok());
     let Some(a) = found else {
-        assert!(!required(), "game 26.3 not found (RUSTCRAFT_OPT_REQUIRE=1)");
-        eprintln!("game 26.3 not found: test skipped");
+        assert!(!required(), "game not found (RUSTCRAFT_OPT_REQUIRE=1)");
+        eprintln!("game not found: test skipped");
         return None;
     };
     let ids: Vec<String> = a
@@ -528,7 +528,7 @@ fn evaluation_of_all_the_game_definitions() {
     let fp = fp.0;
     eprintln!("jar: {} definitions, {evals} evaluations, {layers} identical layers, fingerprint {fp:016x}", ids.len());
     if cfg!(windows) {
-        assert_eq!(fp, FP_EVAL_JAR, "layers of jar 26.3 changed: {fp:016x}");
+        assert_eq!(fp, FP_EVAL_JAR, "layers of the game's jar changed: {fp:016x}");
     }
     assert!(!m.swap.is_empty(), "no particular swap animation in the jar");
 }
@@ -613,7 +613,7 @@ fn environment_flag_bench() {
 /// instead of re-reading the shape of the previous session.
 #[test]
 fn cache_key_follows_the_item_shape() {
-    let key = |o: Opt| with_opt(o, || crate::cache::sections_key_text("26.3", &[]));
+    let key = |o: Opt| with_opt(o, || crate::cache::sections_key_text(rc_data::game::VERSION, &[]));
     let base = key(ON);
     assert_ne!(base, key(Opt { quad_col: false, ..ON }), "columns absent from the key");
     assert_ne!(base, key(Opt { quad_pack: false, ..ON }), "pixels absent from the key");
@@ -621,7 +621,7 @@ fn cache_key_follows_the_item_shape() {
     assert_ne!(base, key(OFF));
     // Evaluation and flag do not change what is written: same file.
     assert_eq!(base, key(Opt { eval: false, env_flag: false, ..ON }));
-    assert!(base.starts_with(&crate::cache::key_text("26.3", &[])));
+    assert!(base.starts_with(&crate::cache::key_text(rc_data::game::VERSION, &[])));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -850,7 +850,7 @@ fn game_quads_identical_in_each_shape() {
     // Recorded on Windows: the display rotations go through the C library's sin/cos, whose last
     // bits differ on Linux (the three shapes above still match each other there).
     if cfg!(windows) {
-        assert_eq!(fp.0, FP_QUADS_JAR, "quads of jar 26.3 changed: {:016x}", fp.0);
+        assert_eq!(fp.0, FP_QUADS_JAR, "quads of the game's jar changed: {:016x}", fp.0);
     }
     // Cache: each shape read back (with and without unfolding on re-read) gives the same quads and
     // is rewritten identically.

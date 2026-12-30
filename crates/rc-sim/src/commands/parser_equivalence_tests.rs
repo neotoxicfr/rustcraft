@@ -52,7 +52,7 @@ const CORPUS: &[&str] = &[
 ];
 
 fn levels() -> (Vec<Level>, rc_commands::Data) {
-    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let data = rc_testdata::version_data().expect("version data missing");
     let lv = load_levels(&rc_data::commands_path(&data.version));
     assert_eq!(lv.len(), 5, "command tree missing: redo the data preparation");
     (lv, rc_commands::Data::from_version(&data))

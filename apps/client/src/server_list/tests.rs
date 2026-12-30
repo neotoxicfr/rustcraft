@@ -289,8 +289,8 @@ fn icon_decoded_on_change_shows_what_decoding_every_frame_shows() {
                     let reply = Reply {
                         motd: "m".into(),
                         players: None,
-                        version: "26.3",
-                        protocol: 777,
+                        version: rc_data::game::VERSION,
+                        protocol: rc_packets::PROTOCOL,
                         favicon: Some(&answered_icon),
                     };
                     assert!(path.rows[1].take_answer(reply.answer(10)));
@@ -300,8 +300,8 @@ fn icon_decoded_on_change_shows_what_decoding_every_frame_shows() {
                     let reply = Reply {
                         motd: "m".into(),
                         players: None,
-                        version: "26.3",
-                        protocol: 777,
+                        version: rc_data::game::VERSION,
+                        protocol: rc_packets::PROTOCOL,
                         favicon: Some(&wrong_size_icon),
                     };
                     assert!(path.rows[5].take_answer(reply.answer(10)));
@@ -362,13 +362,13 @@ fn kept_row_texts_are_the_texts_built_every_frame() {
                     let players = Reply {
                         motd: long_motd.clone(),
                         players: Some((7, 20, &["Zoé"])),
-                        version: "26.3",
-                        protocol: 777,
+                        version: rc_data::game::VERSION,
+                        protocol: rc_packets::PROTOCOL,
                         favicon: None,
                     };
                     rows[0].take_answer(players.answer(30));
                     let no_players =
-                        Reply { motd: "§aShort".into(), players: None, version: "26.3", protocol: 777, favicon: None };
+                        Reply { motd: "§aShort".into(), players: None, version: rc_data::game::VERSION, protocol: rc_packets::PROTOCOL, favicon: None };
                     rows[1].take_answer(no_players.answer(30));
                     let incompatible = Reply {
                         motd: "Old".into(),
@@ -476,7 +476,7 @@ fn icons_of_one_frame_are_written_once() {
         let (mut screen, _unanswered) = silent_screen(&dir, switches);
         query_all_rows(&mut screen);
         for (k, icon) in icons.iter().enumerate() {
-            let reply = Reply { motd: "m".into(), players: None, version: "26.3", protocol: 777, favicon: Some(icon) };
+            let reply = Reply { motd: "m".into(), players: None, version: rc_data::game::VERSION, protocol: rc_packets::PROTOCOL, favicon: Some(icon) };
             deliver(&screen, k as u64 + 1, reply.answer(20));
         }
         let saves = crate::servers::tests::saves();
@@ -589,7 +589,7 @@ impl Drop for FakeStatusServer {
 }
 
 fn motd_reply(motd: &str) -> String {
-    Reply { motd: motd.into(), players: Some((1, 20, &["Zoé"])), version: "26.3", protocol: 777, favicon: None }.json()
+    Reply { motd: motd.into(), players: Some((1, 20, &["Zoé"])), version: rc_data::game::VERSION, protocol: rc_packets::PROTOCOL, favicon: None }.json()
 }
 
 fn motd_of(answer: &PingResult) -> String {
@@ -775,13 +775,13 @@ fn screen_draws_identical_layers() {
         let full = Reply {
             motd: two_line_motd(),
             players: Some((12, 100, &["Zoé", "Anonymous Player"])),
-            version: "26.3",
-            protocol: 777,
+            version: rc_data::game::VERSION,
+            protocol: rc_packets::PROTOCOL,
             favicon: Some(&icon_a),
         };
         deliver(screen, 1, full.answer(42));
         let quiet =
-            Reply { motd: "§cQuiet".into(), players: None, version: "26.3", protocol: 777, favicon: Some(&icon_b) };
+            Reply { motd: "§cQuiet".into(), players: None, version: rc_data::game::VERSION, protocol: rc_packets::PROTOCOL, favicon: Some(&icon_b) };
         deliver(screen, 2, quiet.answer(700));
         deliver(screen, 3, Err(StatusError::Io(std::io::ErrorKind::ConnectionRefused.into())));
         let old = Reply {
@@ -827,8 +827,8 @@ fn screen_draws_identical_layers() {
                     let again = Reply {
                         motd: "Back".into(),
                         players: Some((1, 2, &["Épée"])),
-                        version: "26.3",
-                        protocol: 777,
+                        version: rc_data::game::VERSION,
+                        protocol: rc_packets::PROTOCOL,
                         favicon: Some(&icon_c),
                     };
                     deliver(screen, 5, again.answer(1200));
@@ -973,8 +973,8 @@ fn bench_server_row() {
     let reply = Reply {
         motd: two_line_motd(),
         players: Some((12, 100, &["Zoé"])),
-        version: "26.3",
-        protocol: 777,
+        version: rc_data::game::VERSION,
+        protocol: rc_packets::PROTOCOL,
         favicon: None,
     };
     // A regular picture (small PNG) and noise (largest PNG): a real icon lies between the two.
@@ -1074,8 +1074,8 @@ fn bench_server_list_frame() {
             let reply = Reply {
                 motd: two_line_motd(),
                 players: Some((12, 100, &["Zoé"])),
-                version: "26.3",
-                protocol: 777,
+                version: rc_data::game::VERSION,
+                protocol: rc_packets::PROTOCOL,
                 favicon: Some(icon),
             };
             deliver(&screen, k as u64 + 1, reply.answer(42));
@@ -1122,7 +1122,7 @@ fn bench_server_list_writes() {
                 query_all_rows(&mut screen);
                 for (k, icon) in icons.iter().enumerate() {
                     let reply =
-                        Reply { motd: "m".into(), players: None, version: "26.3", protocol: 777, favicon: Some(icon) };
+                        Reply { motd: "m".into(), players: None, version: rc_data::game::VERSION, protocol: rc_packets::PROTOCOL, favicon: Some(icon) };
                     deliver(&screen, k as u64 + 1, reply.answer(20));
                 }
                 let start = Instant::now();

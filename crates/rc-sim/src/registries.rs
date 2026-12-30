@@ -409,8 +409,8 @@ mod tag_bench {
     /// `cargo test --release -p rc-sim --lib synced_registries_on_the_jar -- --nocapture`.
     #[test]
     fn synced_registries_on_the_jar() {
-        let data = rc_testdata::version_data().expect("26.3 data cache missing");
-        let jar = Jar::read(&client_jar(&data).expect("26.3 client jar missing")).expect("jar");
+        let data = rc_testdata::version_data().expect("game data cache missing");
+        let jar = Jar::read(&client_jar(&data).expect("client jar missing")).expect("jar");
         let before = || -> Vec<(String, Vec<String>)> {
             SYNCED
                 .iter()

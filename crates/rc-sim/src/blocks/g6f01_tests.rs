@@ -25,9 +25,9 @@ pub(super) struct W {
 pub(super) const Y: i32 = -60;
 
 pub(super) fn world(tag: &str) -> W {
-    let data = rc_testdata::version_data().expect("click blocks: 26.3 data cache missing");
+    let data = rc_testdata::version_data().expect("click blocks: game data cache missing");
     let data = Arc::new(data);
-    assert!(crate::registries::client_jar(&data).is_some(), "click blocks: 26.3 client jar missing");
+    assert!(crate::registries::client_jar(&data).is_some(), "click blocks: client jar missing");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-click-blocks-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new(tag);
     w.seed = 7;

@@ -301,7 +301,7 @@ mod tests {
     /// beside it stays. Before: the client only moved the opening.
     #[test]
     fn opening_shulker_lifts_the_local_player_and_bodies() {
-        let d = rc_data::load_or_prepare("26.3", |_| {}).expect("26.3 data missing");
+        let d = rc_data::load_or_prepare(rc_data::game::VERSION, |_| {}).expect("game data missing");
         let t = rc_physics::Tables::new(&d);
         let mut ents = Entities {
             type_names: vec!["minecraft:shulker".into(), "minecraft:item".into()],
@@ -376,7 +376,7 @@ mod tests {
     /// per tick, even without any orb), and an orb still finds the local player in it.
     #[test]
     fn tick_keeps_the_player_list_for_orbs() {
-        let d = rc_data::load_or_prepare("26.3", |_| {}).expect("26.3 data missing");
+        let d = rc_data::load_or_prepare(rc_data::game::VERSION, |_| {}).expect("game data missing");
         let t = rc_physics::Tables::new(&d);
         let mut ents = Entities { type_names: vec!["minecraft:experience_orb".into()], ..Default::default() };
         let add = AddEntity { id: 7, uuid: 7, kind: 0, pos: [0.5, 66.0, 0.5], velocity: [0.0; 3], pitch: 0.0, yaw: 0.0, head_yaw: 0.0, data: 0 };

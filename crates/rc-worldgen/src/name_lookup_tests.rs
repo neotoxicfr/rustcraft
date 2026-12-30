@@ -10,8 +10,8 @@ use crate::decor_region::{DecoChunk, Region, add};
 
 fn blocks(prop_idx: bool) -> Option<Blocks> {
     let jar = rc_testdata::need(
-        rc_data::locate("26.3").ok().map(|i| i.client_jar).filter(|p| p.is_file()),
-        "jar client 26.3",
+        rc_data::locate(rc_data::game::VERSION).ok().map(|i| i.client_jar).filter(|p| p.is_file()),
+        "client jar",
     )?;
     let v = rc_testdata::version_data()?;
     let data = DecorData::from_jar(&jar).expect("decoration data");

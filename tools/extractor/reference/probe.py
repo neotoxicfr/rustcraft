@@ -3,7 +3,7 @@
 
     python -I tools/extractor/reference/probe.py [FOLDER] [--only terrain|decoration]
 
-FOLDER: that the tests read, `RUSTCRAFT_WORLDGEN_REF`, or `%LOCALAPPDATA%/rustcraft-re/26.3/worldgen-ref` without it.
+FOLDER: that the tests read, `RUSTCRAFT_WORLDGEN_REF`, or `%LOCALAPPDATA%/rustcraft-re/<version>/worldgen-ref` without it.
 Nothing of it enters the repository. The game is used as `tools/compare/reference.py` does: installed, never
 downloaded, one start at a time.
 """
@@ -64,7 +64,7 @@ def starts(out: Path, only: str | None):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    default = os.environ.get("RUSTCRAFT_WORLDGEN_REF") or Path(os.environ.get("LOCALAPPDATA", "."), "rustcraft-re/26.3/worldgen-ref")
+    default = os.environ.get("RUSTCRAFT_WORLDGEN_REF") or Path(os.environ.get("LOCALAPPDATA", "."), "rustcraft-re", reference.oracle.game_version(), "worldgen-ref")
     parser.add_argument("folder", type=Path, nargs="?", default=default)
     parser.add_argument("--only", choices=["terrain", "decoration"])
     a = parser.parse_args()

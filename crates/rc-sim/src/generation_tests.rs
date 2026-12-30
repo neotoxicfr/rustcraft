@@ -163,7 +163,7 @@ pub(super) fn worker_of(
 /// the first chunk.
 #[test]
 fn neighbour_light_leaves_before_the_new_chunks() {
-    let (data, template, biomes) = template(2).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(2).expect("game data missing (rc-data cache and client jar)");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-send-order-{}", std::process::id())));
     let (mut w, rx) = worker_in(&data, &template, &biomes, &dir);
     w.process(&[(0, 0)]);
@@ -404,7 +404,7 @@ fn packed_blocks_round_trip() {
 /// a cap of 16 chunks with each writer, and without cap with save, protos written
 /// at each batch then lazily: everything must coincide.
 fn same_everywhere(batches: &[Vec<(i32, i32)>], min: usize) {
-    let (data, template, biomes) = template(batches.len()).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(batches.len()).expect("game data missing (rc-data cache and client jar)");
     let reference = run(&data, &template, &biomes, usize::MAX, Disk::Slow, false, batches);
     assert!(reference.len() > min, "walk too short: {}", reference.len());
     assert!(reference.values().any(|v| v.1 != 0), "no proto-chunk stayed proto: nothing is compared");
@@ -441,7 +441,7 @@ fn evicted_chunks_survive_slow_writer() {
 fn batch_timing_changes_nothing() {
     // Six batches: `run` names its folders after the batch count, no other test walks six.
     let walk = batches()[..6].to_vec();
-    let (data, template, biomes) = template(walk.len()).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(walk.len()).expect("game data missing (rc-data cache and client jar)");
     for (keep, disk, lazy) in [(usize::MAX, Disk::Slow, false), (16, Disk::Save, true)] {
         let untimed = run(&data, &template, &biomes, keep, disk, lazy, &walk);
         TIMED.set(true);
@@ -465,7 +465,7 @@ fn batch_timing_changes_nothing() {
 /// relit or sent, under a small cap with saves, a late writer, or no cap.
 #[test]
 fn copies_and_eviction_paths_change_nothing() {
-    let (data, template, biomes) = template(100).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(100).expect("game data missing (rc-data cache and client jar)");
     let mut surrounded = 0;
     for walk in [batches(), surrounding_batches()] {
         for (keep, disk, lazy) in [(16, Disk::Save, true), (16, Disk::Slow, false), (usize::MAX, Disk::Fast, true)] {
@@ -499,7 +499,7 @@ fn relight_rereads_written_neighbour() {
 #[test]
 fn server_changes_wait_for_their_chunk_unless_saved() {
     use std::sync::atomic::Ordering;
-    let (data, template, biomes) = template(11).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(11).expect("game data missing (rc-data cache and client jar)");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-server-changes-{}", std::process::id())));
     let (mut w, rx) = worker_in(&data, &template, &biomes, &dir);
     w.process(&[(0, 0)]);
@@ -537,7 +537,7 @@ fn server_changes_wait_for_their_chunk_unless_saved() {
 #[test]
 fn save_ack_follows_chunk_writes() {
     let Some((mut s, dir)) = crate::portal_tests::open_new_world("gen-ack", 20_261_022) else {
-        panic!("26.3 data missing (rc-data cache and client jar)");
+        panic!("game data missing (rc-data cache and client jar)");
     };
     s.load_now(&[(0, 0), (1, 0)]);
     // Wait for the first batch (a fixed wait is not enough when the suite loads the machine;
@@ -690,7 +690,7 @@ fn mushroom_worlds() -> [(&'static str, crate::newworld::Preset, &'static str); 
 fn mushroom_light_settled_from_blocks_changes_nothing() {
     let mut met = super::MushroomLightCounts::default();
     for (tag, preset, dim) in mushroom_worlds() {
-        let world = template_of(preset, tag).expect("26.3 data missing (rc-data cache and client jar)");
+        let world = template_of(preset, tag).expect("game data missing (rc-data cache and client jar)");
         let walks = MUSHROOM_PATHS.map(|path| mushroom_walk(&world, dim, path, true, &two_small_batches()));
         let [lit, settled, searched] = &walks;
         eprintln!(
@@ -726,7 +726,7 @@ fn bench_mushroom_light_decision() {
     let chunks = (batches.len() * batches[0].len()) as f64;
     let one = rayon::ThreadPoolBuilder::new().num_threads(1).build().expect("thread");
     for (tag, preset, dim) in mushroom_worlds() {
-        let world = template_of(preset, tag).expect("26.3 data missing");
+        let world = template_of(preset, tag).expect("game data missing");
         for pass in 0..2 {
             for (threads, single) in [("all cores", false), ("1 thread", true)] {
                 for path in MUSHROOM_PATHS {
@@ -755,7 +755,7 @@ fn bench_mushroom_light_decision() {
 fn long_flight_memory() {
     let rows = 40;
     let batches: Vec<Vec<(i32, i32)>> = (0..rows).map(|z| (-4..=4).map(|x| (x, z)).collect()).collect();
-    let (data, template, biomes) = template(batches.len()).expect("26.3 data missing");
+    let (data, template, biomes) = template(batches.len()).expect("game data missing");
     run(&data, &template, &biomes, 64, Disk::Slow, true, &batches);
     let _ = std::fs::remove_dir_all(&template);
 }
@@ -770,7 +770,7 @@ fn long_flight_memory() {
 fn bench_batch_phases_by_threads() {
     use crate::generation_timing::PHASES;
     let batches: Vec<Vec<(i32, i32)>> = (0..12).map(|z| (-12..12).map(|x| (x, 2 * z)).collect()).collect();
-    let (data, template, biomes) = template(batches.len()).expect("26.3 data missing");
+    let (data, template, biomes) = template(batches.len()).expect("game data missing");
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let counts: Vec<usize> =
         std::iter::successors(Some(1), |n| Some(n * 2)).take_while(|&n| n < cores).chain([cores]).collect();
@@ -811,7 +811,7 @@ fn bench_batch_phases_by_threads() {
 fn bench_copies_and_eviction() {
     use crate::generation_timing::Phase;
     let batches: Vec<Vec<(i32, i32)>> = (0..120).map(|z| (-4..=4).map(|x| (x, z)).collect()).collect();
-    let (data, template, biomes) = template(batches.len()).expect("26.3 data missing");
+    let (data, template, biomes) = template(batches.len()).expect("game data missing");
     let one = rayon::ThreadPoolBuilder::new().num_threads(1).build().expect("thread");
     let combinations = [
         ("old paths", NewPaths::OLD),
@@ -858,7 +858,7 @@ fn bench_copies_and_eviction() {
 fn flight_proto_writes() {
     let rows = 40;
     let batches: Vec<Vec<(i32, i32)>> = (0..rows).map(|z| (-4..=4).map(|x| (x, z)).collect()).collect();
-    let (data, template, biomes) = template(batches.len()).expect("26.3 data missing");
+    let (data, template, biomes) = template(batches.len()).expect("game data missing");
     let one = rayon::ThreadPoolBuilder::new().num_threads(1).build().expect("thread");
     for pass in 0..2 {
         for lazy in [false, true] {
@@ -875,8 +875,8 @@ fn flight_proto_writes() {
 /// other's settings. Fails on the code before (one folder per tag: the second call emptied it).
 #[test]
 fn templates_with_the_same_tag_have_their_own_folders() {
-    let (_, first, _) = template(7).expect("26.3 data missing (rc-data cache and client jar)");
-    let (_, second, _) = template(7).expect("26.3 data missing (rc-data cache and client jar)");
+    let (_, first, _) = template(7).expect("game data missing (rc-data cache and client jar)");
+    let (_, second, _) = template(7).expect("game data missing (rc-data cache and client jar)");
     assert_ne!(first, second, "one folder per call");
     let settings = ["data", "minecraft", "world_gen_settings.dat"].iter().collect::<PathBuf>();
     assert!(first.join(&settings).is_file() && second.join(&settings).is_file(), "both settings kept");
@@ -888,7 +888,7 @@ fn templates_with_the_same_tag_have_their_own_folders() {
 /// the types, then the terrain made at the surface's height went shifted into the Nether's).
 #[test]
 fn a_data_pack_dimension_is_generated_at_its_types_height() {
-    let (data, template, biomes) = template(43).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(43).expect("game data missing (rc-data cache and client jar)");
     let settings = template.join("data").join("minecraft").join("world_gen_settings.dat");
     let mut root = crate::nbtio::read_dat(&settings).expect("settings");
     let dims = crate::nbtio::get_mut(&mut root, "data")
@@ -922,7 +922,7 @@ fn a_data_pack_dimension_is_generated_at_its_types_height() {
 #[test]
 fn a_converted_finished_chunk_is_evicted_under_the_cap() {
     use rc_proto::nbt::Nbt;
-    let (data, template, biomes) = template(44).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(44).expect("game data missing (rc-data cache and client jar)");
     let source = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-converted-src-{}", std::process::id())));
     let (mut w, rx) = worker_in(&data, &template, &biomes, &source);
     w.process(&[(1, 0)]);

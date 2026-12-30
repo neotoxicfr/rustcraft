@@ -5409,7 +5409,7 @@ pub(crate) mod tests {
     /// water body, each attempt gives a gas; under a stone lid, none.
     #[test]
     fn noxious_gas_cloud_emits_over_water() {
-        let d = rc_data::load_cached("26.3").expect("26.3 data in cache (prepare, or RUSTCRAFT_CACHE)");
+        let d = rc_data::load_cached(rc_data::game::VERSION).expect("game data in cache (prepare, or RUSTCRAFT_CACHE)");
         let id = |n: &str| d.blocks.iter().find(|b| b.name == n).expect(n).default_state;
         let (water, stone) = (id("minecraft:water"), id("minecraft:stone"));
         let phys = rc_physics::Tables::new(&d);

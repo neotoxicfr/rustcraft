@@ -10,7 +10,7 @@ use super::{Progress, ProgressPaths, Tree};
 
 fn base_tree() -> Option<Arc<Tree>> {
     let data = rc_testdata::version_data()?;
-    let jar = rc_testdata::need(crate::registries::client_jar(&data), "26.3 client jar")?;
+    let jar = rc_testdata::need(crate::registries::client_jar(&data), "client jar")?;
     let jar = crate::registries::Jar::read(&jar).expect("jar");
     Some(Arc::new(Tree::load(&jar)))
 }
@@ -133,7 +133,7 @@ fn both_readings_take_the_advancements_by_date() {
 #[test]
 fn parallel_tree_matches_the_sequential_one() {
     let Some(data) = rc_testdata::version_data() else { return };
-    let Some(jar) = rc_testdata::need(crate::registries::client_jar(&data), "26.3 client jar") else { return };
+    let Some(jar) = rc_testdata::need(crate::registries::client_jar(&data), "client jar") else { return };
     let jar = crate::registries::Jar::read(&jar).expect("jar");
     let summary = |t: &Tree| -> Vec<String> {
         let mut v: Vec<String> = t

@@ -1,4 +1,4 @@
-//! Real out-of-repository data for tests and benches: 26.3 version cache and reference
+//! Real out-of-repository data for tests and benches: version cache and reference
 //! capture of the official client. Everything returns `None` if they are absent: the tests
 //! depending on them are then skipped, except under `RUSTCRAFT_OPT_REQUIRE=1` (integration bench,
 //! equivalence proofs) where missing data is an explicit failure.
@@ -9,9 +9,9 @@ use rc_data::{Bound, Phase, VersionData};
 use rc_proto::Reader;
 use rc_proto::varint::{peek_varint, read_varint};
 
-pub const VERSION: &str = "26.3";
+pub use rc_data::game::VERSION;
 /// Protocol number of [`VERSION`]: the only captures whose packet identifiers mean anything here.
-const PROTOCOL: i32 = 777;
+use rc_data::game::PROTOCOL;
 
 /// `RUSTCRAFT_OPT_REQUIRE=1`: out-of-repository data is required.
 pub fn required() -> bool {
@@ -77,7 +77,7 @@ pub fn scratch(dir: PathBuf) -> PathBuf {
 
 /// Version data from the local cache (without preparation).
 pub fn version_data() -> Option<VersionData> {
-    need(rc_data::load_cached(VERSION), "26.3 data cache")
+    need(rc_data::load_cached(VERSION), "game data cache")
 }
 
 /// A recorded packet (format `docs/specs/capture.md`).

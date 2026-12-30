@@ -35,7 +35,7 @@ struct World {
 
 impl World {
     fn new() -> Option<World> {
-        let data = Arc::new(need(rc_data::load_or_prepare(VERSION, |_| {}).ok(), "26.3 data")?);
+        let data = Arc::new(need(rc_data::load_or_prepare(VERSION, |_| {}).ok(), "game data")?);
         let lang = crate::resources::LanguageToLoad { code: "en_us", in_use: None };
         let atlases = super::super::atlas::settings(&Default::default(), 8192);
         let options = crate::resources::LoadOptions { lang, atlases };

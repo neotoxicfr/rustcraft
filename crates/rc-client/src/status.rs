@@ -909,7 +909,8 @@ mod tests {
             recv(&mut s).unwrap();
             recv(&mut s).unwrap();
             let mut body = Vec::new();
-            rc_proto::write_str(&mut body, r#"{"description":"modern","version":{"name":"26.3","protocol":777}}"#);
+            let version = format!(r#"{{"name":"{}","protocol":{}}}"#, rc_data::game::VERSION, rc_packets::PROTOCOL);
+            rc_proto::write_str(&mut body, &format!(r#"{{"description":"modern","version":{version}}}"#));
             for response in 0..responses {
                 send(&mut s, 0x00, &body).unwrap();
                 if response == 0 {

@@ -156,7 +156,7 @@ fn loading(pass: usize) {
     // The tree: parsed in order, then on 2, 4… helper threads up to every core; then the same with
     // every thread of the global pool busy, as at world opening when the generator started just
     // before fills it.
-    let jar = crate::registries::client_jar(&p.s.data).expect("26.3 client jar");
+    let jar = crate::registries::client_jar(&p.s.data).expect("client jar");
     let jar = crate::registries::Jar::read(&jar).expect("jar");
     let cores = crate::helper_pool::logical_cores();
     for busy in [false, true] {

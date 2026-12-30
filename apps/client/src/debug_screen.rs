@@ -572,7 +572,7 @@ impl DebugScreen {
                 m.insert("custom".into(), c.into());
             }
         }
-        m.insert("DataVersion".into(), 5023.into());
+        m.insert("DataVersion".into(), rc_data::game::DATA_VERSION.into());
         serde_json::Value::Object(m).to_string()
     }
 
@@ -1532,7 +1532,7 @@ mod tests {
     #[test]
     fn profile_json_round_trip() {
         let mut d = DebugScreen::new(None);
-        assert_eq!(d.to_json(), r#"{"DataVersion":5023,"profile":"default"}"#);
+        assert_eq!(d.to_json(), format!(r#"{{"DataVersion":{},"profile":"default"}}"#, rc_data::game::DATA_VERSION));
         d.set_status(index("fps").unwrap(), Status::AlwaysOn);
         let j = d.to_json();
         let mut e = DebugScreen::new(None);

@@ -87,7 +87,7 @@ fn data() -> std::sync::Arc<rc_data::VersionData> {
 
 fn type_id(names: &[String], kind: &str) -> i32 {
     let at = names.iter().position(|n| n.strip_prefix("minecraft:") == Some(kind));
-    at.unwrap_or_else(|| panic!("kind {kind} missing from the 26.3 registry")) as i32
+    at.unwrap_or_else(|| panic!("kind {kind} missing from the registry")) as i32
 }
 
 /// Scene: entities around the camera, players (some in spectator), solid blocks.

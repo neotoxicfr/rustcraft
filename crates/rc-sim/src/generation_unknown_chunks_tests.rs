@@ -44,7 +44,7 @@ fn generate(w: &mut super::Worker, rx: &crossbeam_channel::Receiver<Out>, target
 /// proto-chunk was made there and written over the player's.
 #[test]
 fn chunks_in_an_unknown_compression_are_never_generated_over() {
-    let (data, template, biomes) = template(43).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(43).expect("game data missing (rc-data cache and client jar)");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-unknown-chunks-{}", std::process::id())));
     let (mut w, rx) = worker_in(&data, &template, &biomes, &dir);
     let region = region_folder(&dir).join(region_name(1, 0));
@@ -83,7 +83,7 @@ fn stream(root: &Nbt) -> Vec<u8> {
 /// They were taken as absent.
 #[test]
 fn chunks_the_disk_failed_to_give_are_never_generated_over() {
-    let (data, template, biomes) = template(44).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(44).expect("game data missing (rc-data cache and client jar)");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-failed-chunks-{}", std::process::id())));
     let (mut w, rx) = worker_in(&data, &template, &biomes, &dir);
     let folder = region_folder(&dir);
@@ -114,7 +114,7 @@ fn chunks_the_disk_failed_to_give_are_never_generated_over() {
 /// sections or its status are unknown; one whose generation had not begun is made again.
 #[test]
 fn unreadable_chunks_of_a_newer_version_are_never_generated_over() {
-    let (data, template, biomes) = template(45).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(45).expect("game data missing (rc-data cache and client jar)");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-newer-chunks-{}", std::process::id())));
     let (mut w, rx) = worker_in(&data, &template, &biomes, &dir);
     let saved = [((1, 0), "minecraft:full"), ((13, 0), "minecraft:polished"), ((25, 0), "minecraft:biomes")];
@@ -135,7 +135,7 @@ fn unreadable_chunks_of_a_newer_version_are_never_generated_over() {
 /// player's.
 #[test]
 fn a_chunk_with_unknown_blocks_or_biomes_is_kept() {
-    let (data, template, biomes) = template(46).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(46).expect("game data missing (rc-data cache and client jar)");
     let source =
         rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-foreign-source-{}", std::process::id())));
     let (mut w, rx) = worker_in(&data, &template, &biomes, &source);

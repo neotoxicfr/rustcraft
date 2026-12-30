@@ -2862,7 +2862,7 @@ mod tests {
                 (
                     "Version".into(),
                     Nbt::Compound(vec![
-                        ("Name".into(), Nbt::String("26.3".into())),
+                        ("Name".into(), Nbt::String(rc_data::game::VERSION.into())),
                         ("Id".into(), Nbt::Int(version)),
                     ]),
                 ),

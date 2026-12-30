@@ -117,7 +117,7 @@ fn run(data: &Arc<rc_data::VersionData>, authenticate: bool) {
 }
 
 fn main() {
-    let data = Arc::new(rc_data::load_or_prepare("26.3", |s| eprintln!("{s}")).expect("data"));
+    let data = Arc::new(rc_data::load_or_prepare(rc_data::game::VERSION, |s| eprintln!("{s}")).expect("data"));
     // `serve <port> [auth]`: a single external client (the game), to see the refusal screen.
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let [cmd, port, rest @ ..] = args.as_slice()

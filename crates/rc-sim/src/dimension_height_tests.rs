@@ -19,7 +19,7 @@ const PACK_META: &str = r#"{"pack":{"description":"dimension height tests","min_
 
 /// Fresh flat world of its own folder, not opened yet.
 fn flat_world(tag: &str) -> (Arc<rc_data::VersionData>, PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("dimension height tests: 26.3 data cache missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("dimension height tests: game data cache missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-dim-height-{tag}-{}", std::process::id())));
     let mut w = NewWorld::new(tag);
     w.seed = 1;

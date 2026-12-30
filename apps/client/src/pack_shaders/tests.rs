@@ -139,7 +139,7 @@ fn packs_without_shaders_are_not_judged() {
 
 /// The installed game, if its compiler is there too.
 pub(crate) fn installed() -> Option<Install> {
-    let install = need(rc_data::locate(VERSION).ok(), "26.3 installation")?;
+    let install = need(rc_data::locate(VERSION).ok(), "game installation")?;
     need(Judge::open(&install), "compiler of the installed game")?;
     Some(install)
 }
@@ -198,7 +198,7 @@ fn a_fault_under_improved_transparency_fails_the_load() {
     assert!(!expected.is_empty());
     assert_eq!(verdict.refused.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), expected);
 
-    let data = Arc::new(rc_data::load_or_prepare(VERSION, |_| {}).expect("26.3 data"));
+    let data = Arc::new(rc_data::load_or_prepare(VERSION, |_| {}).expect("game data"));
     let options = crate::resources::LoadOptions {
         lang: crate::resources::LanguageToLoad { code: "en_us", in_use: None },
         atlases: super::atlas::settings(&Default::default(), 16384),

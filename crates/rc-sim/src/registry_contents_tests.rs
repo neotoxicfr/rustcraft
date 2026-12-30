@@ -26,8 +26,8 @@ fn write_pack_file(world: &Path, path: &str, text: &str) {
 
 /// Fresh flat world whose data pack adds painting `p:big` (4 × 3) and widens `kebab` to 2 × 1.
 fn world_with_paintings(tag: &str) -> (Probe, PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("registry contents tests: 26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "registry contents tests: 26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("registry contents tests: game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "registry contents tests: client jar missing");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-registry-contents-{tag}-{}", std::process::id())));
     let mut w = NewWorld::new(tag);
     w.seed = 1;
@@ -95,9 +95,9 @@ fn lan_registry_data_carries_pack_contents() {
     let (r, big) = painting(&p, "p:big");
     let (_, alban) = painting(&p, "minecraft:alban");
     let asked = vec!["core".to_owned(), "trade_rebalance".to_owned()];
-    let same = [("minecraft".into(), "core".into(), "26.3".into()), ("minecraft".into(), "trade_rebalance".into(), "26.3".into())];
-    assert_eq!(negotiated_known_packs(&asked, "26.3", &same), asked.as_slice());
-    assert!(negotiated_known_packs(&asked, "26.3", &same[..1]).is_empty(), "a partial answer agrees on nothing");
+    let same = [("minecraft".into(), "core".into(), rc_data::game::VERSION.into()), ("minecraft".into(), "trade_rebalance".into(), rc_data::game::VERSION.into())];
+    assert_eq!(negotiated_known_packs(&asked, rc_data::game::VERSION, &same), asked.as_slice());
+    assert!(negotiated_known_packs(&asked, rc_data::game::VERSION, &same[..1]).is_empty(), "a partial answer agrees on nothing");
     let read = |known: &[String]| {
         let (name, entries) = &p.s.regs.synced[r];
         let mut w = Vec::new();

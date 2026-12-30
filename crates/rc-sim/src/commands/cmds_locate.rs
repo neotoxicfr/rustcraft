@@ -787,7 +787,7 @@ mod tests {
     /// the corner `(-r, -r)`).
     #[test]
     fn search_trusts_the_starts_chunks_recorded() {
-        let (mut s, _dir) = crate::portal_tests::open_new_world("recorded-starts", 20_261_018).expect("26.3 data cache missing");
+        let (mut s, _dir) = crate::portal_tests::open_new_world("recorded-starts", 20_261_018).expect("game data cache missing");
         let wanted = vec!["minecraft:buried_treasure".to_owned()];
         let chunk_of = |p: [i32; 3]| (p[0] >> 4, p[2] >> 4);
         let seeded = chunk_of(s.structure_search(&wanted, [0, 64, 0], 100).expect("a treasure by the seed").0);

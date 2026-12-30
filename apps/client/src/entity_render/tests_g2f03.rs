@@ -310,10 +310,10 @@ pub(super) fn kit() -> Option<Kit> {
 /// [`kit`] with resource packs over the game, and what the app received from the server.
 pub(super) fn kit_with(packs: &[std::path::PathBuf], received: crate::stack::Received) -> Option<Kit> {
     let data = rc_testdata::version_data()?;
-    let install = rc_testdata::need(rc_data::locate("26.3").ok(), "game 26.3 installed")?;
+    let install = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "game installed")?;
     let assets = rc_testdata::need(
         rc_assets::source::Assets::for_install(&install.client_jar, packs, None).ok(),
-        "resources of the 26.3 jar",
+        "resources of the game's jar",
     )?;
     let assets = Arc::new(assets);
     crate::render::upload::tests::gpu_serial();

@@ -19,12 +19,12 @@ pub(crate) fn world_data() -> Option<&'static WorldData> {
     static W: OnceLock<Option<WorldData>> = OnceLock::new();
     let w = W
         .get_or_init(|| {
-            let jar = rc_data::locate("26.3").ok()?.client_jar;
+            let jar = rc_data::locate(rc_data::game::VERSION).ok()?.client_jar;
             if !jar.is_file() {
                 return None;
             }
-            let v = rc_data::load_cached("26.3")?;
-            let reports = rc_data::cache_root().join("26.3").join("generated").join("reports");
+            let v = rc_data::load_cached(rc_data::game::VERSION)?;
+            let reports = rc_data::cache_root().join(rc_data::game::VERSION).join("generated").join("reports");
             WorldData::load(&jar, Some(&reports), &v).ok()
         })
         .as_ref();

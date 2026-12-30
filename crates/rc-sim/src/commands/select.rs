@@ -789,7 +789,7 @@ mod tests {
 
     /// Flat world with a pig 3 blocks east of the player and test predicates in the pack.
     fn world_with_predicates() -> crate::blocks::probe::Probe {
-        let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data missing"));
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-select-pred-{}", std::process::id())));
         let mut w = crate::newworld::NewWorld::new("select-pred");
         w.preset = crate::newworld::Preset::Flat;

@@ -2118,7 +2118,7 @@ mod tests {
     /// doubled nor left with a block entity that is no longer sent.
     #[test]
     fn a_column_loaded_again_has_the_list_it_is_sent() {
-        let d = std::sync::Arc::new(rc_data::load_cached("26.3").expect("26.3 data in cache"));
+        let d = std::sync::Arc::new(rc_data::load_cached(rc_data::game::VERSION).expect("game data in cache"));
         let chest = d.blocks.iter().find(|b| b.name == "minecraft:chest").expect("chest").default_state;
         let sent = |x: u8| rc_packets::chunk::BlockEntity { x, z: 3, y: 64, kind: 0, data: None };
         let mut bes = BlockEntities::new(d);
@@ -2139,7 +2139,7 @@ mod tests {
     /// of the water, every 20 ticks; dry: nothing.
     #[test]
     fn potent_sulfur_emits_gas_cloud() {
-        let d = std::sync::Arc::new(rc_data::load_cached("26.3").expect("26.3 data in cache"));
+        let d = std::sync::Arc::new(rc_data::load_cached(rc_data::game::VERSION).expect("game data in cache"));
         assert_eq!(carrier("potent_sulfur").map(|c| c.kind), Some(Kind::PotentSulfur));
         let block = |n: &str| d.blocks.iter().find(|b| b.name == n).expect(n).clone();
         let sulfur = block("minecraft:potent_sulfur");
@@ -2225,7 +2225,7 @@ mod tests {
     /// sound); wet sulfur, no eruption.
     #[test]
     fn erupting_potent_sulfur_spouts_a_geyser() {
-        let d = std::sync::Arc::new(rc_data::load_cached("26.3").expect("26.3 data in cache"));
+        let d = std::sync::Arc::new(rc_data::load_cached(rc_data::game::VERSION).expect("game data in cache"));
         let block = |n: &str| d.blocks.iter().find(|b| b.name == n).expect(n).clone();
         let sulfur = block("minecraft:potent_sulfur");
         let water = block("minecraft:water").default_state;

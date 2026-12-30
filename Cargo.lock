@@ -2370,6 +2370,7 @@ dependencies = [
 name = "rc-capture"
 version = "0.1.0"
 dependencies = [
+ "rc-data",
  "rc-net",
  "rc-proto",
  "rc-testdata",

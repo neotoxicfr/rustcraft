@@ -22,7 +22,7 @@ use rc_proto::varint::{read_varint, write_varint};
 use rc_packets::item::ItemStack;
 
 /// Data version of 26.3.
-const DATA_VERSION: i32 = 5023;
+use rc_data::game::DATA_VERSION;
 pub(crate) const RAW: &str = "rustcraft:network/";
 
 pub type Row = [Option<ItemStack>; 9];

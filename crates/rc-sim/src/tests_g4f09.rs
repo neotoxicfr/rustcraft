@@ -32,9 +32,9 @@ impl Drop for W {
 const Y: i32 = -60;
 
 fn world(tag: &str) -> W {
-    let data = rc_testdata::version_data().expect("G4-F09: 26.3 data cache missing");
+    let data = rc_testdata::version_data().expect("G4-F09: game data cache missing");
     let data = Arc::new(data);
-    assert!(crate::registries::client_jar(&data).is_some(), "G4-F09: 26.3 client jar missing");
+    assert!(crate::registries::client_jar(&data).is_some(), "G4-F09: client jar missing");
     let dir = std::env::temp_dir().join(format!("rc-g4f09-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut w = crate::newworld::NewWorld::new(tag);

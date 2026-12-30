@@ -122,7 +122,7 @@ class Table(unittest.TestCase):
                       os.path.join("generated", "reports", "biome_parameters", "minecraft", "overworld.json")):
                 open(os.path.join(src, f), "w").close()
             scenes.seed_cache(dest, src)
-            d = os.path.join(dest, "26.3")
+            d = os.path.join(dest, scenes.VERSION)
             self.assertTrue(os.path.isfile(os.path.join(d, "generated", "reports", "biome_parameters", "minecraft", "overworld.json")))
             self.assertTrue(os.path.isfile(os.path.join(d, "data.bin")))
             self.assertFalse(os.path.exists(os.path.join(d, "assets-0123.bin")))

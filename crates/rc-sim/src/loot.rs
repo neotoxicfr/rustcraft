@@ -1925,7 +1925,7 @@ mod tests {
     /// `type_specific/fishing_hook` without `in_open_water` is true for any entity (old: false).
     #[test]
     fn raider_and_hook_entity_conditions_defaults() {
-        let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data missing"));
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-loot-g1f07-{}", std::process::id())));
         let mut w = crate::newworld::NewWorld::new("g1f07");
         w.preset = crate::newworld::Preset::Flat;

@@ -215,9 +215,9 @@ fn team_colours_of_the_holders() {
 /// of the world eases it), and a half of a double chest has its own shape.
 #[test]
 fn chest_model_of_a_pack_opens() {
-    let installed = rc_data::locate("26.3").ok();
+    let installed = rc_data::locate(rc_data::game::VERSION).ok();
     let installed = installed.and_then(|i| rc_assets::Assets::for_install(&i.client_jar, &[], None).ok());
-    let (assets, data) = (rc_testdata::need(installed, "installed game 26.3"), rc_testdata::version_data());
+    let (assets, data) = (rc_testdata::need(installed, "installed game"), rc_testdata::version_data());
     let (Some(assets), Some(data)) = (assets, data) else { return };
     let special = crate::item_special::SpecialAssets::load(&assets, &data);
     let chest = |data: &[u32]| {

@@ -14,7 +14,7 @@ use crate::newworld::{NewWorld, Preset, create_world};
 const MINE: &str = "x:mine";
 
 fn open_with_the_mine(tag: &str) -> Probe {
-    let data = Arc::new(rc_testdata::version_data().expect("M39 tests: 26.3 data cache missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("M39 tests: game data cache missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-m39-{tag}-{}", std::process::id())));
     let mut w = NewWorld::new(tag);
     w.seed = 1;

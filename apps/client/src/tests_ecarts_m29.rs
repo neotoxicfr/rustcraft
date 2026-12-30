@@ -188,8 +188,8 @@ fn profile_file_edge_cases() {
     let effects =
         |version: i32| format!(r#"{{"DataVersion":{version},"custom":{{"minecraft:post_effect":"alwaysOn"}}}}"#);
     assert_eq!(status(&effects(4950), "post_effects"), Status::AlwaysOn);
-    assert_eq!(status(&effects(5023), "post_effects"), Status::Never, "today the old name is unknown");
-    let kept = read(&effects(5023)).expect("accepted").to_json();
+    assert_eq!(status(&effects(rc_data::game::DATA_VERSION), "post_effects"), Status::Never, "today the old name is unknown");
+    let kept = read(&effects(rc_data::game::DATA_VERSION)).expect("accepted").to_json();
     assert!(kept.contains(r#""minecraft:post_effect":"alwaysOn""#), "{kept}");
     assert_eq!(status(r#"{"custom":{"fps":"alwaysOn"}}"#, "fps"), Status::AlwaysOn, "default namespace");
 }

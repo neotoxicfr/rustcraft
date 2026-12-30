@@ -1707,8 +1707,8 @@ mod tests {
     use std::sync::Arc;
 
     fn vanilla() -> (Jar, Arc<rc_data::VersionData>) {
-        let data = Arc::new(rc_testdata::version_data().expect("26.3 data cache missing"));
-        let jar = crate::registries::client_jar(&data).expect("26.3 client jar missing");
+        let data = Arc::new(rc_testdata::version_data().expect("game data cache missing"));
+        let jar = crate::registries::client_jar(&data).expect("client jar missing");
         (Jar::read(&jar).expect("jar"), data)
     }
 

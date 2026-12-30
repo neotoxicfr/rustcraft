@@ -19,7 +19,7 @@ fn enchantment(slots: &str, effects: &str) -> String {
 }
 
 fn open(tag: &str) -> (Probe, std::path::PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-ench-def-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new("ench-def");
     w.preset = crate::newworld::Preset::Flat;

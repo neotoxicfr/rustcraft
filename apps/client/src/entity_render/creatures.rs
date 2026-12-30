@@ -1836,7 +1836,7 @@ mod tests {
     /// applied, unknown value ignored.
     #[test]
     fn swallowed_block_state() {
-        let data = rc_data::load_cached("26.3").expect("26.3 data in cache (rc_data::load_cached)");
+        let data = rc_data::load_cached(rc_data::game::VERSION).expect("game data in cache (rc_data::load_cached)");
         let items = data.registry("minecraft:item").expect("item registry");
         let item = items.entries.iter().position(|n| n == "minecraft:oak_log").expect("oak_log") as i32;
         let block = data.blocks.iter().find(|b| b.name == "minecraft:oak_log").expect("oak_log block");

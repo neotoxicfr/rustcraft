@@ -911,7 +911,8 @@ pub fn refresh_level(
     let version = level.data_version;
     if rc_datafix::requires_file_fixing(version) {
         return Err(Error::Refused(format!(
-            "world with data version {version}: open it first with the official game 26.3"
+            "world with data version {version}: open it first with the official game {}",
+            rc_data::game::VERSION
         )));
     }
     let jar = data.and_then(crate::registries::client_jar).and_then(|j| crate::registries::Jar::read(&j).ok());

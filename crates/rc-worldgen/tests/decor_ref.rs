@@ -135,7 +135,7 @@ fn world() -> Option<World> {
     let pack = common::data_pack()?;
     let jar = common::client_jar()?;
     let data = DecorData::from_jar(&jar).expect("decoration data");
-    let v = rc_data::load_or_prepare("26.3", |m| eprintln!("rc-data : {m}")).expect("rc-data");
+    let v = rc_data::load_or_prepare(rc_data::game::VERSION, |m| eprintln!("rc-data : {m}")).expect("rc-data");
     let blocks = Blocks::new(&v, &data).expect("blocks");
     let (src, _) = rc_worldgen::biome::BiomeSource::from_preset(&pack, "normal", "overworld").unwrap();
     let (nether, _) = rc_worldgen::biome::BiomeSource::from_preset(&pack, "normal", "the_nether").unwrap();
@@ -482,9 +482,9 @@ fn pipeline_check(prefix: &str, settings: &str, dimension: &str) {
         return;
     }
     let Some(w) = world() else { return };
-    let jar = rc_data::locate("26.3").expect("installed game 26.3").client_jar;
-    let v = rc_data::load_or_prepare("26.3", |m| eprintln!("rc-data : {m}")).expect("rc-data");
-    let reports = rc_data::cache_root().join("26.3").join("generated").join("reports");
+    let jar = rc_data::locate(rc_data::game::VERSION).expect("installed game").client_jar;
+    let v = rc_data::load_or_prepare(rc_data::game::VERSION, |m| eprintln!("rc-data : {m}")).expect("rc-data");
+    let reports = rc_data::cache_root().join(rc_data::game::VERSION).join("generated").join("reports");
     let wd = rc_worldgen::chunkgen::WorldData::load(&jar, Some(&reports), &v).unwrap();
     let names = if prefix == "nether_" { &w.nether_names } else { &w.end_names };
     let source_index: BTreeMap<String, u16> =

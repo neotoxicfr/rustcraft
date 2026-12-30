@@ -313,7 +313,7 @@ fn bench_particle_options() {
         crate::tests_g3f13::finish(p, dir);
     }
     // The lookups alone: a walk of the registry entries (former) against the name index.
-    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let data = rc_testdata::version_data().expect("version data missing");
     let names = ["minecraft:dust", "minecraft:flame", "minecraft:witch"];
     let items = ["minecraft:stone", "minecraft:diamond_sword", "minecraft:mace"];
     for (variant, indexed) in [("walk", false), ("index", true)] {

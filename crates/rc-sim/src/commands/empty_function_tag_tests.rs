@@ -14,8 +14,8 @@ const PACK_META: &str = r#"{"pack":{"description":"empty tag","min_format":121,"
 /// `<scratch>/saves/world`: `debug function` writes its trace in the game folder, the world's
 /// grandparent, here inside the scratch folder.
 fn new_world(tag: &str) -> Probe {
-    let data = Arc::new(rc_testdata::version_data().expect("empty function tag tests: 26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "empty function tag tests: 26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("empty function tag tests: game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "empty function tag tests: client jar missing");
     let game = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-empty-tag-{tag}-{}", std::process::id())));
     let world = game.join("saves").join("world");
     let mut w = NewWorld::new(tag);

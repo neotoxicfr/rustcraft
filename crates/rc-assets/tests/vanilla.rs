@@ -4,8 +4,8 @@
 fn setup() -> Option<(rc_data::VersionData, rc_assets::Assets)> {
     let data = rc_testdata::version_data()?;
     // Only an absent jar skips the check: one that is there but cannot be opened is a failure.
-    let install = rc_data::locate("26.3").ok().filter(|i| i.client_jar.is_file())?;
-    let assets = rc_assets::Assets::for_install(&install.client_jar, &[], None).expect("jar 26.3 unreadable");
+    let install = rc_data::locate(rc_data::game::VERSION).ok().filter(|i| i.client_jar.is_file())?;
+    let assets = rc_assets::Assets::for_install(&install.client_jar, &[], None).expect("client jar unreadable");
     Some((data, assets))
 }
 
@@ -19,7 +19,7 @@ fn state(data: &rc_data::VersionData, block: &str, props: &[(&str, &str)]) -> u3
 #[test]
 fn vanilla_particles_come_from_each_state_model() {
     let Some((data, assets)) = setup() else {
-        eprintln!("jar 26.3 missing: check skipped");
+        eprintln!("client jar missing: check skipped");
         return;
     };
     let m = rc_assets::build(&assets, &data);

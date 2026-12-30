@@ -25,7 +25,7 @@ const THE_END: &str = "minecraft:the_end";
 
 /// A new flat world.
 fn flat_world(tag: &str) -> (PathBuf, Arc<VersionData>) {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = scratch(&format!("am2-{tag}"));
     let mut w = NewWorld::new(tag);
     (w.seed, w.preset) = (1, Preset::Flat);

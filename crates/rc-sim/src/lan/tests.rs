@@ -263,10 +263,14 @@ fn status_like_the_game() {
     };
     let names: Vec<(String, u128, bool)> = (0..14).map(|i| (format!("J{i}"), i as u128 + 1, i != 3)).collect();
     let mut rng = super::conn::Rng(0x1234_5678_9abc_def1);
-    let json = super::conn::status_json(&sh, "26.3", &names, &mut rng);
+    let json = super::conn::status_json(&sh, rc_data::game::VERSION, &names, &mut rng);
     assert!(json.starts_with("{\"description\":\"Agent - World\",\"players\":{\"max\":8,\"online\":14,\"sample\":["));
     assert!(
-        json.ends_with(",\"version\":{\"name\":\"26.3\",\"protocol\":777},\"favicon\":\"data:image/png;base64,AA==\"}")
+        json.ends_with(&format!(
+            r#","version":{{"name":"{}","protocol":{}}},"favicon":"data:image/png;base64,AA=="}}"#,
+            rc_data::game::VERSION,
+            rc_data::game::PROTOCOL
+        ))
     );
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     let sample = v["players"]["sample"].as_array().unwrap();
@@ -286,7 +290,7 @@ fn status_like_the_game() {
     );
     assert!(!order.contains(&"J3"), "real name of a hidden player");
     assert!(!sample.iter().any(|p| p["id"] == crate::nbtio::uuid_text(4).as_str()), "real UUID of a hidden player");
-    let json = super::conn::status_json(&sh, "26.3", &[], &mut rng);
+    let json = super::conn::status_json(&sh, rc_data::game::VERSION, &[], &mut rng);
     assert!(!json.contains("sample"));
 }
 

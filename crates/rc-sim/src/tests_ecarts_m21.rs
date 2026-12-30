@@ -25,8 +25,8 @@ struct W {
 }
 
 fn data() -> Arc<rc_data::VersionData> {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "client jar missing");
     data
 }
 

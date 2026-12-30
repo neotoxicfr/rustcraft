@@ -2350,7 +2350,7 @@ mod gateway_tick_tests {
     /// was built every tick while one of them waited outside tick range).
     #[test]
     fn frozen_gateway_keeps_its_cooldown_without_allocating() {
-        let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gateway-tick-{}", std::process::id())));
         let mut w = crate::newworld::NewWorld::new("gateways");
         w.preset = crate::newworld::Preset::Flat;

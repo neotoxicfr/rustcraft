@@ -1114,7 +1114,7 @@ mod tests {
     /// away, a swimmer passes under a portal the standing player touches. Before: 0.6 × 1.8 for all.
     #[test]
     fn the_portal_effect_takes_the_box_of_the_pose_and_scale() {
-        let data = rc_testdata::version_data().expect("26.3 version data missing");
+        let data = rc_testdata::version_data().expect("version data missing");
         let block = |n: &str| data.blocks.iter().find(|b| b.name == n).map(|b| b.default_state).expect("block");
         let (air, portal) = (block("minecraft:air"), block("minecraft:nether_portal"));
         let state_at = |x: i32, y: i32, z: i32| if (x, y, z) == (0, 65, 0) { portal } else { air };

@@ -13,10 +13,10 @@ struct Game {
 
 fn game() -> Option<Game> {
     let data = rc_testdata::version_data()?;
-    let install = rc_testdata::need(rc_data::locate("26.3").ok(), "game 26.3 installed")?;
+    let install = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "game installed")?;
     let assets = rc_testdata::need(
         rc_assets::Assets::for_install(&install.client_jar, &[], None).ok(),
-        "resources of the 26.3 jar",
+        "resources of the game's jar",
     )?;
     let items = rc_assets::item::ItemModels::load(&assets, data.items.iter().map(|i| i.model.as_str()));
     let blocks = rc_assets::build(&assets, &data);

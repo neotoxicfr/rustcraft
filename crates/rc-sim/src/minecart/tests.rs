@@ -1002,7 +1002,7 @@ fn unseen_minecart_forgets_its_changes_like_the_dropped_copy() {
 /// New flat world (no test world needed), the chunks around the origin loaded and known to the
 /// client. The 26.3 data cache and the client jar are required (absent: FAILURE).
 fn flat(tag: &str) -> Probe {
-    let data = std::sync::Arc::new(rc_testdata::version_data().expect("26.3 data cache missing"));
+    let data = std::sync::Arc::new(rc_testdata::version_data().expect("game data cache missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new(tag);
     (w.seed, w.preset, w.generate_structures) = (1, crate::newworld::Preset::Flat, false);

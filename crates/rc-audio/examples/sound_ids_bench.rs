@@ -62,7 +62,7 @@ const MIX: [&str; 12] = [
 const TICKS: u32 = 2000;
 
 fn main() {
-    let install = rc_data::locate("26.3").expect("installation 26.3");
+    let install = rc_data::locate(rc_data::game::VERSION).expect("game installation");
     let index = install.asset_index();
     let assets = rc_assets::Assets::for_install(
         &install.client_jar,

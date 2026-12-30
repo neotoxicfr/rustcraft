@@ -471,7 +471,7 @@ mod tests {
     /// still outside; a test lifts that limit for the preparations made on its thread only.
     #[test]
     fn tracking_stops_after_600_ticks_unless_lifted() {
-        let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-prep-limit-{}", std::process::id())));
         let mut w = crate::newworld::NewWorld::new("prep-limit");
         w.preset = crate::newworld::Preset::Flat;

@@ -85,7 +85,7 @@ fn assert_verdict(name: &str, found: Result<(), String>, expected: &str) {
 
 /// The installed game under a pack that has all its shaders, with one comment more in each.
 pub(crate) fn game_under_a_copy(test: &str) -> Option<(ShaderTable, Replaced)> {
-    let install = need(rc_data::locate(VERSION).ok(), "26.3 installation")?;
+    let install = need(rc_data::locate(VERSION).ok(), "game installation")?;
     let table = need(rc_data::shader_table(VERSION).ok(), "pipelines of the installed game")?;
     let game = Assets::for_install(&install.client_jar, &[], None).expect("game");
     let pack = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-shaders-copy-{test}")));
@@ -457,7 +457,7 @@ fn only_the_library_of_the_game_is_taken() {
     assert!(library::extract(&other, &cache).is_err(), "another processor");
     std::fs::write(&other.version_json, "{").expect("list");
     let error = library::extract(&other, &cache).expect_err("list unreadable");
-    assert_eq!(error, "nothing for this system in the launcher's list of 26.3");
+    assert_eq!(error, format!("nothing for this system in the launcher's list of {VERSION}"));
 }
 
 /// SPIR-V written by hand: header, then instructions (number, words).

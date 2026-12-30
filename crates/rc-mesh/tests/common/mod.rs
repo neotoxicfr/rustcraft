@@ -69,7 +69,7 @@ pub fn load() -> Option<(rc_data::VersionData, Cols, Tables, BiomePalette)> {
         );
     }
     assert!(!cols.is_empty(), "capture without chunks");
-    let install = rc_testdata::need(rc_data::locate("26.3").ok(), "installed 26.3 game")?;
+    let install = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "installed game")?;
     let assets =
         rc_testdata::need(rc_assets::Assets::for_install(&install.client_jar, &[], None).ok(), "client jar")?;
     let models = Arc::new(rc_assets::build(&assets, &d));

@@ -240,5 +240,5 @@ fn every_name_of_a_clock_or_a_timeline_is_declared() {
 
 /// Data of the target version, absent from a machine without the game.
 fn rc_testdata_version() -> Option<VersionData> {
-    crate::load_cached("26.3")
+    crate::load_cached(crate::game::VERSION)
 }

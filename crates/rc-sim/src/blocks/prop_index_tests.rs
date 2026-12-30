@@ -24,7 +24,7 @@ const BOTH: PropSwitches = PropSwitches { by_index: true, packed_properties: tru
 const BY_NAME_FINGERPRINT: u64 = 0xf2be_375a_272e_59bd;
 
 fn data() -> Option<VersionData> {
-    rc_testdata::need(rc_testdata::version_data(), "26.3 data cache")
+    rc_testdata::need(rc_testdata::version_data(), "game data cache")
 }
 
 /// FNV-1a 64, to fold the results into one stored number.

@@ -48,7 +48,7 @@ fn written(outs: &[Out]) -> Vec<(i32, i32)> {
 /// wrote the proto-chunk over the player's.
 #[test]
 fn chunks_too_old_to_convert_are_never_generated_over() {
-    let (data, template, biomes) = template(41).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(41).expect("game data missing (rc-data cache and client jar)");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-old-chunks-{}", std::process::id())));
     let (mut w, rx) = worker_in(&data, &template, &biomes, &dir);
     let old_full = Nbt::Compound(vec![
@@ -90,7 +90,7 @@ fn chunks_too_old_to_convert_are_never_generated_over() {
 /// terrain there and wrote it as a proto-chunk over the player's.
 #[test]
 fn convertible_old_chunk_is_kept_not_generated_again() {
-    let (data, template, biomes) = template(42).expect("26.3 data missing (rc-data cache and client jar)");
+    let (data, template, biomes) = template(42).expect("game data missing (rc-data cache and client jar)");
     // A real finished chunk, made by the generation itself, then written back as 26.2 would.
     let source = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-old-source-{}", std::process::id())));
     let (mut w, rx) = worker_in(&data, &template, &biomes, &source);

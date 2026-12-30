@@ -153,7 +153,7 @@ fn asset_index_is_decoded_once() {
     let install = rc_data::Install {
         client_jar: mc_dir.join("26.3.jar"),
         version_json: version,
-        version: "26.3".into(),
+        version: rc_data::game::VERSION.into(),
         mc_dir: mc_dir.clone(),
         java: None,
     };

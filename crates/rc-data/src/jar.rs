@@ -349,9 +349,9 @@ mod tests {
 
     /// Client jar of the target version; absent: test ignored, except with `RUSTCRAFT_OPT_REQUIRE=1`.
     fn jar() -> Option<PathBuf> {
-        let p = crate::locate("26.3").ok().map(|i| i.client_jar).filter(|p| p.is_file());
+        let p = crate::locate(crate::game::VERSION).ok().map(|i| i.client_jar).filter(|p| p.is_file());
         if p.is_none() && crate::env_str!("RUSTCRAFT_OPT_REQUIRE") == Some("1") {
-            panic!("26.3 client jar not found (RUSTCRAFT_OPT_REQUIRE=1)");
+            panic!("client jar not found (RUSTCRAFT_OPT_REQUIRE=1)");
         }
         p
     }

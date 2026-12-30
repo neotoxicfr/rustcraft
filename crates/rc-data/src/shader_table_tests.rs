@@ -3,9 +3,8 @@
 use std::cell::Cell;
 
 use super::*;
+use crate::game::VERSION;
 use crate::symlinks::tests::Gone;
-
-const VERSION: &str = "26.3";
 
 /// The extractor's side of the format (`PipelineExtractor.java`), for tables made here.
 struct Writer(Vec<u8>);
@@ -178,8 +177,8 @@ fn reads_back_what_is_written() {
         assert!(decode(&bytes[..end], VERSION).is_err(), "cut at byte {end}");
     }
     assert!(decode(&[&bytes[..], &[0]].concat(), VERSION).is_err(), "data left over");
-    let other = decode(&bytes, "26.4").unwrap_err().to_string();
-    assert!(other.contains("26.3") && other.contains("26.4"), "{other}");
+    let other = decode(&bytes, "another").unwrap_err().to_string();
+    assert!(other.contains(VERSION) && other.contains("another"), "{other}");
 }
 
 /// A constant this version of the reader does not know (packed format, new blend…) is named in the
@@ -234,7 +233,7 @@ fn asks_the_game_only_when_the_cache_does_not_answer() {
 #[test]
 fn table_of_the_installed_game() {
     let Some(install) = locate(VERSION).ok().filter(|i| i.java.is_some() && client_classpath(i).is_some()) else {
-        eprintln!("26.3 installation or its Java not found: test skipped");
+        eprintln!("game installation or its Java not found: test skipped");
         return;
     };
     let (dir, _gone) = folder("game");

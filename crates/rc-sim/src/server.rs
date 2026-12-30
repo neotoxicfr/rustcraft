@@ -590,7 +590,8 @@ impl Server {
         // files are still to be moved (`ready_to_open`) is refused.
         let version = level.data_version;
         if rc_datafix::requires_file_fixing(version) {
-            let e = Error::Refused(format!("world with data version {version}: open it first with the official game 26.3"));
+            let game = rc_data::game::VERSION;
+            let e = Error::Refused(format!("world with data version {version}: open it first with the official game {game}"));
             return fail(peer, e);
         }
         let Some(jar) = crate::registries::client_jar(&data) else {

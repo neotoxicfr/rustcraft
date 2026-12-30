@@ -354,7 +354,7 @@ impl Pencils<'_> {
 }
 
 pub(super) fn table() -> Option<ShaderTable> {
-    rc_data::shader_table("26.3").map(complete).map_err(|e| eprintln!("shaders of packs: {e}")).ok()
+    rc_data::shader_table(rc_data::game::VERSION).map(complete).map_err(|e| eprintln!("shaders of packs: {e}")).ok()
 }
 
 /// Adds the pipelines of the items that the table lacks. The game gives the same name to two or three of them and only

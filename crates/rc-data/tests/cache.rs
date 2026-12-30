@@ -4,7 +4,7 @@
 use rc_data::{Bound, Phase, VersionData, flags};
 
 fn cache() -> Option<(Vec<u8>, u64, std::path::PathBuf)> {
-    let dir = rc_data::cache_root().join("26.3");
+    let dir = rc_data::cache_root().join(rc_data::game::VERSION);
     let bytes = std::fs::read(dir.join("data.bin")).ok()?;
     let tag = u64::from_le_bytes(bytes[12..20].try_into().unwrap());
     Some((bytes, tag, dir))
@@ -44,7 +44,7 @@ fn cache_matches_fresh_compilation() {
 /// preparation files). Explicit failure if the 26.3 cache is missing.
 #[test]
 fn name_index_matches_linear_search() {
-    let (bytes, tag, dir) = cache().expect("26.3 cache absent (data.bin): run the preparation");
+    let (bytes, tag, dir) = cache().expect("game cache absent (data.bin): run the preparation");
     let decoded = rc_data::decode(&bytes, tag).unwrap();
     let compiled =
         rc_data::compile(&dir.join("facts.json"), &dir.join("generated").join("reports"), decoded.protocol).unwrap();
@@ -102,7 +102,7 @@ fn rejects_corruption_and_stale_cache() {
 #[test]
 fn known_facts() {
     let Some(d) = data() else { return };
-    assert_eq!(d.protocol, 777);
+    assert_eq!(d.protocol, rc_data::game::PROTOCOL);
     assert_eq!(d.state_bits(), 16);
     let by_name = |n: &str| d.blocks.iter().find(|b| b.name == n).unwrap();
 

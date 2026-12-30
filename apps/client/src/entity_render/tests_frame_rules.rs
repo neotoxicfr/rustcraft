@@ -169,7 +169,7 @@ fn cutout_and_translucent_faces_of_one_tint_stay_apart() {
         std::fs::create_dir_all(file.parent().expect("parent")).expect("folder");
         std::fs::write(file, body).expect("write");
     }
-    let jar = rc_data::locate("26.3").expect("the kit found the game").client_jar;
+    let jar = rc_data::locate(rc_data::game::VERSION).expect("the kit found the game").client_jar;
     let assets = rc_assets::source::Assets::for_install(&jar, std::slice::from_ref(&root), None).expect("resources");
     let models = rc_assets::item::ItemModels::load(&assets, ["minecraft:stick"]);
     let mixed = (0..10_000u32).find(|&m| {

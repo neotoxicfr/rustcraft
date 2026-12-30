@@ -583,7 +583,7 @@ fn bench_mob_body_reads() {
 #[ignore = "measurement bench"]
 fn bench_crowd_1000() {
     let Some(model) = rc_testdata::need(crate::tests_opt::model_dir(), "bench model world") else { return };
-    let Some(data) = rc_testdata::need(rc_testdata::version_data(), "26.3 data cache") else { return };
+    let Some(data) = rc_testdata::need(rc_testdata::version_data(), "game data cache") else { return };
     crate::mobs::index::set_verify(false);
     let data = Arc::new(data);
     let dir = crate::tests::plain_copy(&model, "c6m05crowd");

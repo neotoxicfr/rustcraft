@@ -231,7 +231,7 @@ fn parse_corpus() -> Vec<String> {
 }
 
 fn parse_case(no_alloc: bool) {
-    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let data = rc_testdata::version_data().expect("version data missing");
     let levels = crate::commands::load_levels(&rc_data::commands_path(&data.version));
     let d = rc_commands::Data::from_version(&data);
     let corpus = parse_corpus();
@@ -283,7 +283,7 @@ fn the_distinct_function_repeats_no_line() {
 /// ([`big_function_lines`]).
 fn memory_case(variant: &str, paths: CommandPaths, distinct: bool) {
     use crate::commands::functions::{ReadyLine, SharedLines, compile_with};
-    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let data = rc_testdata::version_data().expect("version data missing");
     let levels = crate::commands::load_levels(&rc_data::commands_path(&data.version));
     let d = rc_commands::Data::from_version(&data);
     let owned = big_function_lines(distinct);

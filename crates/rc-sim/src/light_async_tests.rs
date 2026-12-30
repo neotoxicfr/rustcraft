@@ -23,8 +23,8 @@ use crate::server::Server;
 use crate::tickrate::Schedule;
 
 fn version_data() -> Arc<rc_data::VersionData> {
-    let data = Arc::new(rc_testdata::version_data().expect("light thread tests: 26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "light thread tests: 26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("light thread tests: game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "light thread tests: client jar missing");
     data
 }
 
@@ -509,11 +509,11 @@ fn run_until_lots(s: &mut Side, n: usize) {
 fn bench_light_async() {
     use std::sync::atomic::Ordering::Relaxed;
     let Some(model) = need(crate::tests_opt::model_dir(), "bench model world") else { return };
-    let Some(data) = need(rc_testdata::version_data(), "26.3 data cache") else { return };
+    let Some(data) = need(rc_testdata::version_data(), "game data cache") else { return };
     crate::mobs::index::set_verify(false);
     crate::mobs::mob::cross_checks::turn_off_for_a_bench();
     let data = Arc::new(data);
-    if need(crate::registries::client_jar(&data), "jar client 26.3").is_none() {
+    if need(crate::registries::client_jar(&data), "client jar").is_none() {
         return;
     }
     type Spot<'a> = (&'a str, f64, f64, f64, &'a [&'a str]);

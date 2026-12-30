@@ -17,8 +17,8 @@ use crate::newworld::{NewWorld, Preset, create_world};
 use crate::player::Stack;
 
 fn version_data() -> Arc<rc_data::VersionData> {
-    let data = Arc::new(rc_testdata::version_data().expect("living entity rule tests: 26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "living entity rule tests: 26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("living entity rule tests: game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "living entity rule tests: client jar missing");
     data
 }
 

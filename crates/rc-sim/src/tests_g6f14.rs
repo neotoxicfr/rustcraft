@@ -23,8 +23,8 @@ struct W {
 }
 
 fn world(tag: &str) -> W {
-    let data = Arc::new(rc_testdata::version_data().expect("G6-F14: 26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "G6-F14: 26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("G6-F14: game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "G6-F14: client jar missing");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-g6f14-{tag}-{}", std::process::id())));
     let mut nw = crate::newworld::NewWorld::new(tag);
     nw.seed = 7;

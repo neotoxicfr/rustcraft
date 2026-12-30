@@ -20,7 +20,7 @@ const BLOCK: [i32; 3] = [4, -61, 4];
 const TOP: [f32; 3] = [0.5, 1.0, 0.5];
 
 fn open(tag: &str) -> (Probe, PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-weapons-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new("weapons");
     w.preset = crate::newworld::Preset::Flat;

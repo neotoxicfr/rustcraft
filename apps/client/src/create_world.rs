@@ -243,7 +243,7 @@ pub(crate) fn default_packs() -> Packs {
 /// Data packs as the pack screen shows them. Only `vanilla` has an icon among the game's own (that
 /// of its jar), and none of them is required.
 fn shown_packs(read: &[DataPack], selected: &[String]) -> PackStack {
-    let own_files = |p: &DataPack| match rc_data::locate("26.3") {
+    let own_files = |p: &DataPack| match rc_data::locate(rc_data::game::VERSION) {
         Ok(install) if p.id == VANILLA => install.client_jar,
         _ => PathBuf::new(),
     };

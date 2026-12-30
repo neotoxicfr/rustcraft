@@ -71,8 +71,8 @@ fn biomes(s: &Server) -> Vec<String> {
 
 /// New flat world without structures (quick to generate), its generator held; view distance 2.
 fn held_world(tag: &str) -> (Server, std::path::PathBuf, Release) {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 data missing (rc-data cache and client jar)"));
-    crate::registries::client_jar(&data).expect("26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("game data missing (rc-data cache and client jar)"));
+    crate::registries::client_jar(&data).expect("client jar missing");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gen-requests-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new(tag);
     w.seed = 20_261_222;

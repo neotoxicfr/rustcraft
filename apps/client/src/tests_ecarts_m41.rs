@@ -589,7 +589,7 @@ fn a_world_says_its_name_its_date_and_its_details() {
         hardcore: false,
         commands: false,
         experimental: false,
-        version_name: Some("26.3".into()),
+        version_name: Some(rc_data::game::VERSION.into()),
         series: "main".into(),
         data_version: 0,
         played_version: 0,

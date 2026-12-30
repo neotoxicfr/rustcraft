@@ -2905,8 +2905,8 @@ mod tests {
                 "ground"
             }
         }
-        let jar = rc_data::locate("26.3").expect("installed game 26.3").client_jar;
-        let assets = crate::Assets::for_install(&jar, &[], None).expect("installed game 26.3 jar");
+        let jar = rc_data::locate(rc_data::game::VERSION).expect("installed game").client_jar;
+        let assets = crate::Assets::for_install(&jar, &[], None).expect("installed game jar");
         let want = [
             ("minecraft:enchanted_golden_apple", "minecraft:item/golden_apple"),
             ("minecraft:shield", "minecraft:block/dark_oak_planks"),

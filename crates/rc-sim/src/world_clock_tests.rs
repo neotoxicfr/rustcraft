@@ -17,8 +17,8 @@ const OVERWORLD: &str = "minecraft:overworld";
 const THE_END: &str = "minecraft:the_end";
 
 fn version_data() -> Arc<rc_data::VersionData> {
-    let data = Arc::new(rc_testdata::version_data().expect("world clock tests: 26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "world clock tests: 26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("world clock tests: game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "world clock tests: client jar missing");
     data
 }
 

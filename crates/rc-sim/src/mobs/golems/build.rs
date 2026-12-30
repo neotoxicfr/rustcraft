@@ -332,8 +332,8 @@ mod tests {
 
     /// Flat world whose pack makes `minecraft:copper` hold the exposed copper block alone.
     fn world_with_narrowed_copper_tag(tag: &str) -> Probe {
-        let data = Arc::new(rc_testdata::version_data().expect("copper tag tests: 26.3 data cache missing"));
-        assert!(crate::registries::client_jar(&data).is_some(), "copper tag tests: 26.3 client jar missing");
+        let data = Arc::new(rc_testdata::version_data().expect("copper tag tests: game data cache missing"));
+        assert!(crate::registries::client_jar(&data).is_some(), "copper tag tests: client jar missing");
         let name = format!("rc-copper-tag-{tag}-{}", std::process::id());
         let dir = rc_testdata::scratch(std::env::temp_dir().join(name));
         let mut w = NewWorld::new(tag);

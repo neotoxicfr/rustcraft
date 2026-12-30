@@ -96,10 +96,10 @@ fn world() -> Option<&'static WorldData> {
     static WORLD: OnceLock<Option<WorldData>> = OnceLock::new();
     WORLD
         .get_or_init(|| {
-            let jar = rc_data::locate("26.3").ok().map(|i| i.client_jar).filter(|j| j.is_file());
-            let jar = rc_testdata::need(jar, "jar client 26.3")?;
-            let version = rc_testdata::need(rc_data::load_cached("26.3"), "rc-data cache 26.3")?;
-            let reports = rc_data::cache_root().join("26.3").join("generated").join("reports");
+            let jar = rc_data::locate(rc_data::game::VERSION).ok().map(|i| i.client_jar).filter(|j| j.is_file());
+            let jar = rc_testdata::need(jar, "client jar")?;
+            let version = rc_testdata::need(rc_data::load_cached(rc_data::game::VERSION), "rc-data cache")?;
+            let reports = rc_data::cache_root().join(rc_data::game::VERSION).join("generated").join("reports");
             let mut w = WorldData::load(&jar, Some(&reports), &version).expect("world data");
             let overworld =
                 w.pack.raw("noise_settings", "minecraft:overworld").expect("main world settings").to_owned();

@@ -1066,8 +1066,8 @@ fn decorated_name(adv: &Adv) -> rc_text::Component {
     out
 }
 
-/// Data pack format of 26.3 (`pack.mcmeta` of `datapack create`).
-pub const DATA_PACK_FORMAT: i32 = 121;
+/// Major data pack format (`pack.mcmeta` of `datapack create`).
+pub const DATA_PACK_FORMAT: i32 = rc_data::game::DATA_PACK.0;
 
 /// JSON text component → NBT (plain string if simple text).
 pub fn text_nbt(v: &Value) -> Nbt {

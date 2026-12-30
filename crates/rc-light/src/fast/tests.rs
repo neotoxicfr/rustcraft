@@ -497,7 +497,7 @@ fn sabotages_are_caught() {
 #[test]
 fn real_tables_match_old() {
     let Some(d) = rc_testdata::version_data() else {
-        eprintln!("26.3 data absent: test ignored");
+        eprintln!("game data absent: test ignored");
         return;
     };
     let t = LightTables::new(&d);

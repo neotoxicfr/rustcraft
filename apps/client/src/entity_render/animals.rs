@@ -2506,7 +2506,7 @@ mod tests {
     #[test]
     #[ignore]
     fn bench_water_and_cat_track() {
-        let data = rc_data::load_cached("26.3").expect("26.3 data in cache");
+        let data = rc_data::load_cached(rc_data::game::VERSION).expect("game data in cache");
         let water = data
             .states
             .iter()

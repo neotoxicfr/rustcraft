@@ -22,8 +22,8 @@ const Y: i32 = -60;
 const SETTLE_TICKS: usize = 20;
 
 fn version_data() -> Arc<rc_data::VersionData> {
-    let data = Arc::new(rc_testdata::version_data().expect("block change order tests: 26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "block change order tests: 26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("block change order tests: game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "block change order tests: client jar missing");
     data
 }
 

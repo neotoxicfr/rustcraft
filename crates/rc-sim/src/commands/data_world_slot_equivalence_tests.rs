@@ -569,7 +569,7 @@ fn an_unchanged_boss_bar_marks_nothing_to_save() {
 /// first position of the walk, on both lookup paths of `RUSTCRAFT_OPT_NAMEINDEX`.
 #[test]
 fn registry_lookups_give_the_first_position_of_the_walk() {
-    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let data = rc_testdata::version_data().expect("version data missing");
     let known = [
         ("minecraft:item", data.items()),
         ("minecraft:entity_type", data.entity_types()),

@@ -31,8 +31,8 @@ struct World {
 impl World {
     /// World created with the pack `file/t` holding `files` chosen on the creation screen.
     fn new(tag: &str, preset: Preset, files: &[(&str, &str)]) -> World {
-        let data = Arc::new(rc_testdata::version_data().expect("pack world tests: 26.3 data cache missing"));
-        assert!(crate::registries::client_jar(&data).is_some(), "26.3 client jar missing");
+        let data = Arc::new(rc_testdata::version_data().expect("pack world tests: game data cache missing"));
+        assert!(crate::registries::client_jar(&data).is_some(), "client jar missing");
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-worlds-{tag}-{}", std::process::id())));
         let world = World { data, dir };
         world.write("pack.mcmeta", PACK_META.as_bytes());
@@ -97,7 +97,7 @@ fn overworld_settings(data: &rc_data::VersionData) -> String {
 /// it, from its creation on.
 #[test]
 fn a_pack_noise_setting_changes_the_ground() {
-    let data = rc_testdata::version_data().expect("26.3 data cache missing");
+    let data = rc_testdata::version_data().expect("game data cache missing");
     let settings = overworld_settings(&data).replacen("minecraft:stone", "minecraft:sandstone", 1);
     let w = World::new("ground", Preset::Normal, &[("data/minecraft/worldgen/noise_settings/overworld.json", &settings)]);
     let mut p = w.open();
@@ -459,7 +459,7 @@ fn a_nether_spawn_is_looked_for_from_64() {
 /// The folder of a world whose creation failed under its packs says why.
 #[test]
 fn an_unreadable_generator_refuses_the_creation() {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 data cache missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("game data cache missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-worlds-refused-{}", std::process::id())));
     let write = |path: &Path, text: &str| {
         std::fs::create_dir_all(path.parent().expect("folder")).expect("folder made");
@@ -545,7 +545,7 @@ fn lava_and_water_follow_the_type_and_the_place() {
 /// numbers arrive as written, and the ground is the one the named settings make.
 #[test]
 fn a_pack_dimension_with_settings_in_place_has_the_exact_ground() {
-    let data = rc_testdata::version_data().expect("26.3 data cache missing");
+    let data = rc_testdata::version_data().expect("game data cache missing");
     let settings = overworld_settings(&data);
     let dimension = |settings: &str| {
         format!(
@@ -724,7 +724,7 @@ fn a_reload_only_leaves_a_wrong_tag_out() {
 /// The game's own packs, all chosen, have every tag they need.
 #[test]
 fn the_games_packs_have_all_their_tags() {
-    let data = rc_testdata::version_data().expect("26.3 data cache missing");
+    let data = rc_testdata::version_data().expect("game data cache missing");
     let mut jar = crate::registries::Jar::read(&crate::registries::client_jar(&data).expect("client jar")).expect("jar read");
     let packs = crate::packs::builtin(&jar);
     assert!(packs.len() > 1, "no feature pack in the jar");

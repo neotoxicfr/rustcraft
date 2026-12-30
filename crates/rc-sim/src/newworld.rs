@@ -383,7 +383,7 @@ fn level_dat(w: &NewWorld, spawn: [i32; 3], debug: bool) -> Nbt {
                 ("Snapshot".into(), Nbt::Byte(0)),
                 ("Series".into(), s("main")),
                 ("Id".into(), Nbt::Int(DATA_VERSION)),
-                ("Name".into(), s("26.3")),
+                ("Name".into(), s(rc_data::game::VERSION)),
             ]),
         ),
         ("LevelName".into(), s(&w.name)),

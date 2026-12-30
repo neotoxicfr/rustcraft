@@ -107,7 +107,7 @@ fn main() {
         eprintln!("usage: pack_mock <port> <scenario> <url> <sha1>");
         std::process::exit(2);
     };
-    let data = rc_data::load_or_prepare("26.3", |s| eprintln!("{s}")).expect("data");
+    let data = rc_data::load_or_prepare(rc_data::game::VERSION, |s| eprintln!("{s}")).expect("data");
     let ids = Ids::resolve(&data).expect("identifiers");
     let listener = TcpListener::bind(("127.0.0.1", port.parse::<u16>().expect("port"))).expect("listen");
     println!("server: listening on {port}, scenario {scenario}");

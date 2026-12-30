@@ -96,8 +96,8 @@ fn run(opts: LightOpts, sabotage: u8) -> Option<Outcome> {
 }
 
 fn run_here(opts: LightOpts, sabotage: u8) -> Option<Outcome> {
-    let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
-    need(crate::registries::client_jar(&data), "26.3 client jar")?;
+    let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
+    need(crate::registries::client_jar(&data), "client jar")?;
     let dir = std::env::temp_dir().join(format!("rc-sim-m04-{}-{:?}", std::process::id(), std::thread::current().id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _guard = Scratch(dir.clone());
@@ -335,7 +335,7 @@ fn sabotages_seen() {
 
 #[test]
 fn dimension_type_read() {
-    let Some(data) = need(rc_testdata::version_data(), "26.3 data cache") else { return };
+    let Some(data) = need(rc_testdata::version_data(), "game data cache") else { return };
     for t in &data.dimension_types {
         let k = crate::world::DimKind::of(&data, &t.name);
         let first = data.dimension_types.iter().find(|d| d.name == t.name).unwrap();

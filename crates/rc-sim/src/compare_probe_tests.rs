@@ -16,7 +16,7 @@ struct World {
 }
 
 fn flat(tag: &str) -> World {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-compare-{tag}-{}", std::process::id())));
     let mut w = NewWorld::new(tag);
     (w.seed, w.preset, w.generate_structures) = (1, Preset::Flat, false);

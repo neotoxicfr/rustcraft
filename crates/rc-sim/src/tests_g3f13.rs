@@ -14,8 +14,8 @@ use crate::player::Stack;
 
 /// Flat world, player standing at (0.5, -60, 0.5), chunks -2..=9 × -2..=2 loaded.
 pub(crate) fn open(tag: &str) -> (Probe, PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "client jar missing");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-g3f13-{tag}-{}", std::process::id())));
     let mut w = NewWorld::new(tag);
     w.seed = 1;

@@ -131,7 +131,7 @@ pub enum UpgradeError {
     Unexpected(String),
     /// Not in the game: what the conversion of data from before 1.13 reads in the installed game is
     /// not to be had.
-    #[error("{0}: open the world first with the official game 26.3")]
+    #[error("{0}: open the world first with the official game {game}", game = rc_data::game::VERSION)]
     Unsupported(String),
 }
 
@@ -442,7 +442,7 @@ impl Upgrade<'_> {
         let now = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as i64);
         set(&mut data, "LastPlayed", Nbt::Long(now));
         let version = Nbt::Compound(vec![
-            ("Name".into(), Nbt::String(rc_packets::GAME_VERSION.into())),
+            ("Name".into(), Nbt::String(rc_data::game::VERSION.into())),
             ("Id".into(), Nbt::Int(CURRENT_VERSION)),
             ("Snapshot".into(), Nbt::Byte(0)),
             ("Series".into(), Nbt::String("main".into())),

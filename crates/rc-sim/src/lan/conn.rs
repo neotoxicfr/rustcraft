@@ -379,7 +379,7 @@ pub(crate) fn handle(
     let _ = read_varint(&mut r);
     let name = read_str(&mut r, 16).map_err(std::io::Error::other)?.to_owned();
     if protocol != rc_packets::PROTOCOL {
-        let msg = serde_json::json!({ "translate": wrong_version(protocol), "with": ["26.3"] }).to_string();
+        let msg = serde_json::json!({ "translate": wrong_version(protocol), "with": [rc_data::game::VERSION] }).to_string();
         io.send_with(ids.login_disconnect, |w| write_str(w, &msg))?;
         return Ok(());
     }

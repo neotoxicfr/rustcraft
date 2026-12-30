@@ -18,8 +18,7 @@ def main() -> None:
     base = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(base)
     mc = base.game_dir()
-    version = os.environ.get("RUSTCRAFT_ORACLE_VERSION", "26.3")
-    cp = os.pathsep.join(base.classpath(mc, version))
+    cp = os.pathsep.join(base.classpath(mc, base.game_version()))
     cmd = [base.java(mc), "-Xmx1g", "-cp", cp, str(HERE / "ItemOracle.java"), *sys.argv[1:]]
     sys.exit(subprocess.run(cmd, stdin=subprocess.DEVNULL).returncode)
 

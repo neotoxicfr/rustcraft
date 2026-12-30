@@ -365,7 +365,7 @@ fn reference_meshes() -> Option<Vec<BlockMesh>> {
         };
         cols.insert((c.x, c.z), Arc::new(col));
     }
-    let install = rc_data::locate("26.3").ok()?;
+    let install = rc_data::locate(rc_data::game::VERSION).ok()?;
     let assets = rc_assets::Assets::for_install(&install.client_jar, &[], None).ok()?;
     let models = Arc::new(rc_assets::build(&assets, &d));
     let maps = rc_assets::texture::Colormaps::load(&assets);

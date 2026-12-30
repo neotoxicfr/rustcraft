@@ -7,7 +7,7 @@ use crate::particles::Kind as P;
 const AT: [i32; 3] = [5, 70, 5];
 
 fn data() -> std::sync::Arc<VersionData> {
-    std::sync::Arc::new(rc_data::load_cached("26.3").expect("26.3 data in cache"))
+    std::sync::Arc::new(rc_data::load_cached(rc_data::game::VERSION).expect("game data in cache"))
 }
 
 fn default_state(d: &VersionData, name: &str) -> u32 {

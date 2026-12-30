@@ -38,7 +38,7 @@ mod charge_alloc_tests {
     /// every tick).
     #[test]
     fn charge_tick_with_nothing_in_reach_allocates_nothing() {
-        let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-spear-alloc-{}", std::process::id())));
         let mut w = crate::newworld::NewWorld::new("spear");
         w.preset = crate::newworld::Preset::Flat;

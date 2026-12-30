@@ -10,7 +10,7 @@ use rc_packets::play::ClientInformation;
 use winit::keyboard::KeyCode;
 
 /// Data version written at the head of the file (26.3).
-pub const DATA_VERSION: i32 = 5023;
+pub use rc_data::game::DATA_VERSION;
 
 /// Type of an option and its form in the file.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -939,7 +939,7 @@ preferredGraphicsBackend:vulkan
         let o = Options::default();
         let t = o.to_text();
         let lines: Vec<&str> = t.lines().collect();
-        assert_eq!(lines[0], "version:5023");
+        assert_eq!(lines[0], format!("version:{DATA_VERSION}"));
         assert_eq!(lines[1], "ao:true");
         assert!(lines.contains(&"fov:0.0"));
         assert!(lines.contains(&"graphicsPreset:\"fancy\""));

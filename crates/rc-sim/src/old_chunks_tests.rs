@@ -24,7 +24,7 @@ struct World {
 
 impl World {
     fn new(tag: usize) -> World {
-        let (data, template, biomes) = template(tag).expect("26.3 data missing (rc-data cache and client jar)");
+        let (data, template, biomes) = template(tag).expect("game data missing (rc-data cache and client jar)");
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-am3-old-{tag}-{}", std::process::id())));
         World { data, template, biomes, dir, first: true }
     }

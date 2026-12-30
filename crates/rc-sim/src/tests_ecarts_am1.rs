@@ -134,7 +134,7 @@ pub(crate) fn assert_told(why: &rc_text::Component, told: &str, tag: &str) {
 /// wrote that over it at the first save.
 #[test]
 fn a_host_whose_file_is_not_converted_does_not_enter() {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     for (tag, file, told) in unconverted_players() {
         let dir = scratch(&format!("host-{tag}"));
         let mut w = crate::newworld::NewWorld::new(tag);

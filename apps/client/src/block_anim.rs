@@ -1682,8 +1682,8 @@ pub(crate) mod tests {
     /// that sounds does not allocate it again (it was handed over whole before).
     #[test]
     fn taken_sounds_keep_the_buffer_room() {
-        let Ok(d) = rc_data::load_or_prepare("26.3", |_| {}) else {
-            eprintln!("26.3 data missing: test skipped");
+        let Ok(d) = rc_data::load_or_prepare(rc_data::game::VERSION, |_| {}) else {
+            eprintln!("game data missing: test skipped");
             return;
         };
         let mut a = BlockAnim::new(&d);
@@ -1723,11 +1723,11 @@ pub(crate) mod tests {
 
     #[test]
     fn stalactite_reads_fluid_above_root() {
-        let Ok(d) = rc_data::load_or_prepare("26.3", |_| {}) else {
-            eprintln!("26.3 data missing: test skipped");
+        let Ok(d) = rc_data::load_or_prepare(rc_data::game::VERSION, |_| {}) else {
+            eprintln!("game data missing: test skipped");
             return;
         };
-        eprintln!("26.3 data: {} blocks", d.blocks.len());
+        eprintln!("game data: {} blocks", d.blocks.len());
         let phys = rc_physics::Tables::new(&d);
         let tip = state_of(&d, "minecraft:pointed_dripstone", &[("vertical_direction", "down"), ("thickness", "tip")]);
         let base =

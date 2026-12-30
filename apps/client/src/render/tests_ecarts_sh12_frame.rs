@@ -262,7 +262,7 @@ struct Stage {
 
 impl Stage {
     fn new(window: Arc<winit::window::Window>, gpu: crate::gpu_backend::GpuContext, folder: &Path) -> (Stage, OfAPack) {
-        let data = Arc::new(rc_data::load_or_prepare("26.3", |_| {}).expect("26.3 data"));
+        let data = Arc::new(rc_data::load_or_prepare(rc_data::game::VERSION, |_| {}).expect("game data"));
         let lang = crate::resources::LanguageToLoad { code: "en_us", in_use: None };
         let packs = [folder.to_owned()];
         let atlases = crate::pack_shaders::atlas::settings(&Default::default(), 8192);

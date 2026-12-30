@@ -1373,8 +1373,8 @@ mod summon_and_trace_tests {
     /// Flat world opened from `<game>/saves/world` (the trace goes to `<game>/debug`), with the
     /// function `t:f` that sets `#ran` on the objective `t`. Returns the game folder too.
     fn open(tag: &str) -> (Probe, std::path::PathBuf) {
-        let data = Arc::new(rc_testdata::version_data().expect("summon and trace tests: 26.3 data cache missing"));
-        assert!(crate::registries::client_jar(&data).is_some(), "summon and trace tests: 26.3 client jar missing");
+        let data = Arc::new(rc_testdata::version_data().expect("summon and trace tests: game data cache missing"));
+        assert!(crate::registries::client_jar(&data).is_some(), "summon and trace tests: client jar missing");
         let game =
             rc_testdata::scratch(std::env::temp_dir().join(format!("rc-summon-trace-{tag}-{}", std::process::id())));
         let world = game.join("saves").join("world");

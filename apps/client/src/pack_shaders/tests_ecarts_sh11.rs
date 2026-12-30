@@ -91,7 +91,7 @@ fn whole_game(install: &rc_data::Install) -> Assets {
     let providers = r#"{"providers":[{"type":"ttf","file":"minecraft:triangle.ttf","size":8.0}]}"#;
     write(&font, &[("assets/minecraft/font/default.json", providers)]);
     std::fs::write(font.join("assets/minecraft/font/triangle.ttf"), triangle_font()).expect("font");
-    let index = need(install.asset_index(), "26.3 asset index (fonts)").expect("asset index");
+    let index = need(install.asset_index(), "asset index (fonts)").expect("asset index");
     let index = Some((index.0.as_path(), index.1.as_path()));
     Assets::for_install(&install.client_jar, &[font], index).expect("game")
 }

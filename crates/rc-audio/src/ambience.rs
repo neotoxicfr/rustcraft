@@ -291,11 +291,11 @@ mod tests {
     /// Engine without a device on the real resources; `None` without a 26.3 installation and its
     /// sound files (asset index: the music never starts without them, the loops below would not end).
     fn engine() -> Option<AudioEngine> {
-        let install = rc_testdata::need(rc_data::locate("26.3").ok(), "installed 26.3 game")?;
-        let (index, objects) = rc_testdata::need(install.asset_index(), "26.3 sound files (asset index)")?;
+        let install = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "installed game")?;
+        let (index, objects) = rc_testdata::need(install.asset_index(), "game sound files (asset index)")?;
         let assets = rc_testdata::need(
             rc_assets::Assets::for_install(&install.client_jar, &[], Some((index.as_path(), objects.as_path()))).ok(),
-            "26.3 game resources",
+            "game resources",
         )?;
         let table = crate::SoundTable::load(&[&assets]);
         Some(AudioEngine::headless(std::sync::Arc::new(assets), table, 48_000).0)

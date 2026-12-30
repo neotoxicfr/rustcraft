@@ -71,10 +71,11 @@ import sys
 import time
 import uuid as uuidlib
 
-sys.path.insert(0, os.path.dirname(__file__))
+sys.path[:0] = [os.path.dirname(__file__), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import fixtures  # noqa: E402
 import nbt  # noqa: E402
 import waits  # noqa: E402
+from game_version import DATA_VERSION, VERSION  # noqa: E402
 # The `perf` data pack (one function per staged scene) and the map data.
 from perf_pack import pack_functions, write_maps, write_pack  # noqa: E402
 
@@ -1082,7 +1083,7 @@ def stage(run_dir, view, rd, extra_opts=None, fresh_world=False, model=None, sur
     pdir = os.path.join(world, "players", "data")
     os.makedirs(pdir, exist_ok=True)
     player = {
-        "DataVersion": (nbt.INT, 5023),
+        "DataVersion": (nbt.INT, DATA_VERSION),
         "Pos": nbt.List(nbt.DOUBLE, [(nbt.DOUBLE, float(v)) for v in view["pos"]]),
         "Rotation": nbt.List(nbt.FLOAT, [(nbt.FLOAT, float(v)) for v in view["rot"]]),
         "Motion": nbt.List(nbt.DOUBLE, [(nbt.DOUBLE, 0.0)] * 3),
@@ -1414,13 +1415,13 @@ def cache_source(a):
     """Version data to copy: `--cache-source`, otherwise the player's cache."""
     root = (getattr(a, "cache_source", None) or os.environ.get("RUSTCRAFT_CACHE")
             or os.path.join(os.environ.get("LOCALAPPDATA", ""), "rustcraft", "cache"))
-    return os.path.join(root, "26.3")
+    return os.path.join(root, VERSION)
 
 
 def seed_cache(dest, src):
     """`RUSTCRAFT_CACHE` folder filled with the version data (data.bin, commands, extractions),
     without the baked-resource caches (`assets-*.bin`, specific to each exe)."""
-    d = os.path.join(dest, "26.3")
+    d = os.path.join(dest, VERSION)
     os.makedirs(d, exist_ok=True)
     if not os.path.exists(os.path.join(src, "data.bin")):
         raise SystemExit(f"version data missing from {src}: start the client once or pass --cache-source")

@@ -27,7 +27,7 @@ fn spawn(k: &Kit, kind: &str, id: i32, pos: [f64; 3]) -> Entity {
     let type_id = names
         .iter()
         .position(|n| n.strip_prefix("minecraft:") == Some(kind))
-        .unwrap_or_else(|| panic!("kind {kind} missing from the 26.3 registry"));
+        .unwrap_or_else(|| panic!("kind {kind} missing from the registry"));
     let mut all = crate::entities::Entities { type_names: names, ..Default::default() };
     let add = rc_packets::entity::AddEntity {
         id,

@@ -1530,8 +1530,8 @@ mod dimension_and_return_tests {
     /// Flat world with pack `rr`: functions that give their frame up with `return run`, then stop
     /// on an error (a tag holding no function, an unknown dimension) or call one another.
     fn world_with_pack(tag: &str) -> Probe {
-        let data = Arc::new(rc_testdata::version_data().expect("return run tests: 26.3 data cache missing"));
-        assert!(crate::registries::client_jar(&data).is_some(), "return run tests: 26.3 client jar missing");
+        let data = Arc::new(rc_testdata::version_data().expect("return run tests: game data cache missing"));
+        assert!(crate::registries::client_jar(&data).is_some(), "return run tests: client jar missing");
         let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-return-run-{tag}-{}", std::process::id())));
         let mut w = NewWorld::new(tag);
         w.seed = 1;

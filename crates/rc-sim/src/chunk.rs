@@ -13,7 +13,7 @@ use crate::nbtio::{int, list};
 use crate::states::States;
 
 /// Data version of 26.3.
-pub const DATA_VERSION: i32 = 5023;
+pub use rc_data::game::DATA_VERSION;
 
 /// Height maps: disk name ↔ network identifier.
 pub const HEIGHTMAPS: [(&str, i32); 6] = [

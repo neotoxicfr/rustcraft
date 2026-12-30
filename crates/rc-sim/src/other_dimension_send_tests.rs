@@ -15,8 +15,8 @@ use crate::dims::{NETHER, OVERWORLD};
 use crate::newworld::{NewWorld, Preset, create_world};
 
 fn version_data() -> Arc<rc_data::VersionData> {
-    let data = Arc::new(rc_testdata::version_data().expect("other dimension send tests: 26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "other dimension send tests: 26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("other dimension send tests: game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "other dimension send tests: client jar missing");
     data
 }
 

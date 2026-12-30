@@ -17,7 +17,7 @@ fn main() {
     let secs = args.next().and_then(|s| s.parse().ok()).unwrap_or(5u64);
     let name = args.next().unwrap_or_else(|| "Rustcraft".into());
     let t0 = Instant::now();
-    let data = Arc::new(rc_data::load_or_prepare("26.3", |s| eprintln!("{s}")).expect("data"));
+    let data = Arc::new(rc_data::load_or_prepare(rc_data::game::VERSION, |s| eprintln!("{s}")).expect("data"));
     let cfg = Config { host, port, name, ..Default::default() };
     let session = rc_client::connect(cfg, data).expect("connection");
     let (mut chunks, mut sections, mut first_chunk, mut joined) = (0usize, 0usize, None, None);

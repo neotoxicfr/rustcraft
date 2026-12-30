@@ -22,7 +22,7 @@ use crate::player::Stack;
 /// `RUSTCRAFT_OPT_REQUIRE=1`) without the 26.3 data cache or client jar.
 fn open(tag: &str) -> Option<(Probe, PathBuf)> {
     let data = Arc::new(rc_testdata::version_data()?);
-    rc_testdata::need(crate::registries::client_jar(&data), "26.3 client jar")?;
+    rc_testdata::need(crate::registries::client_jar(&data), "client jar")?;
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-projimpact-{tag}-{}", std::process::id())));
     let mut w = NewWorld::new(tag);
     w.seed = 1;

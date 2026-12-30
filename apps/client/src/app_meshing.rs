@@ -751,7 +751,7 @@ mod tests {
     #[test]
     fn light_touching_changes_keep_the_old_positions() {
         let Some(d) = rc_testdata::version_data() else {
-            eprintln!("26.3 data absent: test ignored");
+            eprintln!("game data absent: test ignored");
             return;
         };
         let t = light_engine::LightTables::new(&d);

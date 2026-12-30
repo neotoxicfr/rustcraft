@@ -625,7 +625,7 @@ fn saved_lightning_bolt_is_ignored_when_read() {
     p.s.life.drop_chunks.insert((0, 0));
     p.s.save(true);
     drop(p);
-    let data = std::sync::Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
+    let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data missing"));
     let mut p = reopen(&dir, data);
     let bolts = |p: &Probe| {
         p.s.entities.values().flatten().filter(|(_, n)| crate::mobs::mounts::trap::is_lightning_bolt(n)).count()

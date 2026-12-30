@@ -295,8 +295,8 @@ impl Drop for Scratch {
 
 /// New world (fixed seed): two sites of the normal world then the Nether.
 fn run_new() -> Option<Vec<(String, String)>> {
-    let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
-    need(crate::registries::client_jar(&data), "26.3 client jar")?;
+    let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
+    need(crate::registries::client_jar(&data), "client jar")?;
     let dir = std::env::temp_dir().join(format!("rc-sim-optnew-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _guard = Scratch(dir.clone());
@@ -473,8 +473,8 @@ fn mechanisms(y: i32) -> Vec<String> {
 /// "Mechanisms" site of the new world: rig placed, 401 ticks, fingerprint taken at ticks 397
 /// and 401 (coprime, outside the phase of the 2- and 4-tick clocks).
 fn run_mech() -> Option<Vec<(String, String)>> {
-    let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
-    need(crate::registries::client_jar(&data), "26.3 client jar")?;
+    let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
+    need(crate::registries::client_jar(&data), "client jar")?;
     let dir =
         std::env::temp_dir().join(format!("rc-sim-optmech-{}-{:?}", std::process::id(), std::thread::current().id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -654,8 +654,8 @@ fn regions_digest(root: &Path) -> Vec<(String, String)> {
 /// batch's neighbours and its new chunks (the server takes them in two polls). The result must
 /// depend on none of them.
 fn run_regions(keep: usize, delay_ms: u64, lazy: Option<bool>, pause_ms: u64) -> Option<Vec<(String, String)>> {
-    let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
-    need(crate::registries::client_jar(&data), "26.3 client jar")?;
+    let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
+    need(crate::registries::client_jar(&data), "client jar")?;
     crate::generation::TEST_KEEP.with(|k| k.set(keep));
     crate::generation::TEST_PROTO_LAZY.with(|k| k.set(lazy));
     crate::generation::TEST_PAUSE_BETWEEN_LIGHT_AND_CHUNKS.with(|p| p.set(std::time::Duration::from_millis(pause_ms)));
@@ -816,8 +816,8 @@ fn save_writes_protos(autosave: bool, no_wait: Option<bool>) {
         // to flush).
         crate::generation::TEST_PROTO_LAZY.with(|k| k.set(Some(true)));
         crate::generation::TEST_PROTO_FLUSH_ASYNC.with(|k| k.set(no_wait));
-        let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
-        need(crate::registries::client_jar(&data), "26.3 client jar")?;
+        let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
+        need(crate::registries::client_jar(&data), "client jar")?;
         let dir = std::env::temp_dir().join(format!("rc-sim-optsave-{}-{autosave}-{no_wait:?}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let _guard = Scratch(dir.clone());
@@ -908,8 +908,8 @@ fn input_digest(root: &Path) -> String {
 
 /// Bench model world (already generated areas): plains and crowd site, then Nether.
 fn run_model(model: &Path) -> Option<Vec<(String, String)>> {
-    let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
-    need(crate::registries::client_jar(&data), "26.3 client jar")?;
+    let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
+    need(crate::registries::client_jar(&data), "client jar")?;
     let dir = crate::tests::plain_copy(model, "opt");
     let mut s = crate::portal_tests::open_world(&dir, data);
     setup(&mut s);
@@ -1012,10 +1012,10 @@ fn fingerprint_bench_world() {
 fn bench_crowd() {
     use crate::mobs::species::Kind;
     let Some(model) = need(model_dir(), "bench model world") else { return };
-    let Some(data) = need(rc_testdata::version_data(), "26.3 data cache") else { return };
+    let Some(data) = need(rc_testdata::version_data(), "game data cache") else { return };
     crate::mobs::index::set_verify(false);
     let data = Arc::new(data);
-    if need(crate::registries::client_jar(&data), "26.3 client jar").is_none() {
+    if need(crate::registries::client_jar(&data), "client jar").is_none() {
         return;
     }
     for n in [100usize, 400, 1600] {
@@ -1101,11 +1101,11 @@ fn bench_crowd() {
 #[ignore = "measurement bench"]
 fn bench_ticks() {
     let Some(model) = need(model_dir(), "bench model world") else { return };
-    let Some(data) = need(rc_testdata::version_data(), "26.3 data cache") else { return };
+    let Some(data) = need(rc_testdata::version_data(), "game data cache") else { return };
     // Measurement: no comparison with the sweep at every lookup (proof of the other tests).
     crate::mobs::index::set_verify(false);
     let data = Arc::new(data);
-    if need(crate::registries::client_jar(&data), "26.3 client jar").is_none() {
+    if need(crate::registries::client_jar(&data), "client jar").is_none() {
         return;
     }
     let dir = crate::tests::plain_copy(&model, "optbench");
@@ -1418,8 +1418,8 @@ mod loading {
 
     fn inputs() -> Option<(PathBuf, Arc<rc_data::VersionData>)> {
         let model = need(model_dir(), "bench model world (RUSTCRAFT_OPT_WORLD or target/perf/model)")?;
-        let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
-        need(crate::registries::client_jar(&data), "26.3 client jar")?;
+        let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
+        need(crate::registries::client_jar(&data), "client jar")?;
         Some((model, data))
     }
 

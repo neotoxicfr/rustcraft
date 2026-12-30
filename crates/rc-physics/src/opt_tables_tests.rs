@@ -11,7 +11,7 @@ use crate::collide::{
 };
 
 fn data() -> Option<VersionData> {
-    rc_testdata::need(rc_testdata::version_data(), "26.3 data cache")
+    rc_testdata::need(rc_testdata::version_data(), "game data cache")
 }
 
 /// Fixed randomness of the proofs (splitmix64).
@@ -45,7 +45,7 @@ fn fence_gate_keeps_its_support_without_tag() {
     let Some(d) = data() else { return };
     let mut t = Tables::new(&d);
     let gates: Vec<u32> = d.blocks.iter().filter(|b| is_fence_gate(&b.name)).map(|b| b.default_state).collect();
-    assert_eq!(gates.len(), 13, "fence gates of the 26.3 game (wood, bamboo, Nether)");
+    assert_eq!(gates.len(), 13, "fence gates of the game (wood, bamboo, Nether)");
     let fence = d.blocks.iter().position(|b| b.name == "minecraft:oak_fence").expect("fence");
     let wall = d.blocks.iter().position(|b| b.name == "minecraft:cobblestone_wall").expect("wall");
     let below = |t: &Tables, s: u32, h: f32| below_of(Some([0, 5, 0]), [0.5, 5.5, 0.5], t, &One(s), h);

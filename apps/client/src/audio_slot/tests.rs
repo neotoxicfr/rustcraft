@@ -180,9 +180,9 @@ fn ms(t: std::time::Instant) -> f64 {
 /// at startup and on pack reload, old and new path in the same
 /// process. `cargo test --release -p rc-app --bin rustcraft bench_audio_main_thread -- --ignored --nocapture`
 #[test]
-#[ignore = "micro-bench: real 26.3 installation and audio output"]
+#[ignore = "micro-bench: real game installation and audio output"]
 fn bench_audio_main_thread() {
-    let install = rc_data::locate("26.3").expect("26.3 installation");
+    let install = rc_data::locate(rc_data::game::VERSION).expect("game installation");
     let index = install.asset_index();
     let idx = index.as_ref().map(|(i, o)| (i.as_path(), o.as_path()));
     let assets = Arc::new(Assets::for_install(&install.client_jar, &[], idx).expect("resources"));
@@ -445,9 +445,9 @@ fn abandoned_engine_freed_without_join_milestone() {
 /// fonts on this thread in both cases (contention on resource reads). No audio
 /// output. `cargo test --release -p rc-app --bin rustcraft bench_audio_early -- --ignored --nocapture`
 #[test]
-#[ignore = "micro-bench: 26.3 installation"]
+#[ignore = "micro-bench: game installation"]
 fn bench_audio_early() {
-    let install = rc_data::locate("26.3").expect("26.3 installation");
+    let install = rc_data::locate(rc_data::game::VERSION).expect("game installation");
     let index = install.asset_index();
     let idx = index.as_ref().map(|(i, o)| (i.as_path(), o.as_path()));
     let assets = Arc::new(Assets::for_install(&install.client_jar, &[], idx).expect("resources"));

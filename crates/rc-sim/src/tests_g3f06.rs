@@ -94,8 +94,8 @@ fn write_pack(world: &std::path::Path) {
 }
 
 fn world(tag: &str) -> W {
-    let data = Arc::new(rc_testdata::version_data().expect("G3-F06: 26.3 data cache missing"));
-    assert!(crate::registries::client_jar(&data).is_some(), "G3-F06: 26.3 client jar missing");
+    let data = Arc::new(rc_testdata::version_data().expect("G3-F06: game data cache missing"));
+    assert!(crate::registries::client_jar(&data).is_some(), "G3-F06: client jar missing");
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-g3f06-{tag}-{}", std::process::id())));
     let mut nw = crate::newworld::NewWorld::new(tag);
     nw.seed = 7;

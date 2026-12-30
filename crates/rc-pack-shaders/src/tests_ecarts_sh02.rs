@@ -385,7 +385,7 @@ fn effects_the_game_refuses() {
 /// here another way (none of the game's includes asks for it), and all the effects are readable.
 #[test]
 fn a_fog_include_over_the_installed_game() {
-    let Some(install) = rc_testdata::need(rc_data::locate("26.3").ok(), "26.3 installation") else { return };
+    let Some(install) = rc_testdata::need(rc_data::locate(rc_data::game::VERSION).ok(), "game installation") else { return };
     let game = Assets::for_install(&install.client_jar, &[], None).expect("game");
     let fog = "assets/minecraft/shaders/include/fog.glsl";
     let read = |path: &str| String::from_utf8(game.read(path).expect("file of the game")).expect("text");

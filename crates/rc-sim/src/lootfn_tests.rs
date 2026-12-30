@@ -19,7 +19,7 @@ use crate::player::Stack;
 use crate::progress::pred::{Ctx as PCtx, Who};
 
 fn world(tag: &str) -> crate::blocks::probe::Probe {
-    let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-g6f17-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new(tag);
     w.preset = crate::newworld::Preset::Flat;

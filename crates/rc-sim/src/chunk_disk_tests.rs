@@ -707,7 +707,7 @@ fn save_again(
 #[ignore = "micro-bench"]
 fn bench_kept_compound() {
     use std::hint::black_box;
-    let data = rc_testdata::version_data().expect("26.3 data");
+    let data = rc_testdata::version_data().expect("game data");
     let states = server_states(&data).expect("registries");
     let model = rc_data::env_os!("RUSTCRAFT_OPT_WORLD").map(std::path::PathBuf::from).expect("RUSTCRAFT_OPT_WORLD");
     let h = crate::dimension_height(&data, crate::dims::OVERWORLD);

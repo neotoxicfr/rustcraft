@@ -10,7 +10,7 @@ WALK="${2:-0}"
 # Before the `cd`: a relative path starts from the caller's folder.
 LINES_TO_SEND=$(grep -v '^\s*\(#\|$\)' "$SCEN") || { echo "no command read from '$SCEN'" >&2; exit 1; }
 mapfile -t CMDS <<< "$LINES_TO_SEND"
-T="$LOCALAPPDATA/rustcraft-re/26.3/server-test"
+T="$LOCALAPPDATA/rustcraft-re/$(python -I "$(dirname "$0")/../game_version.py")/server-test"
 OUT="${TMPDIR:-/tmp}/rustcraft-scenario"
 mkdir -p "$OUT"
 rm -f "$OUT/trace.txt"  # never the trace of an earlier run

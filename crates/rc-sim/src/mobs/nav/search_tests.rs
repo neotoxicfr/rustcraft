@@ -63,8 +63,8 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
 /// Server on a copy of the village part of the model world (level, data, packs and the one region
 /// file), chunks within 7 of the village loaded from that file (none generated).
 pub(crate) fn village_server(tag: &str) -> Option<Server> {
-    let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
-    need(crate::registries::client_jar(&data), "jar client 26.3")?;
+    let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
+    need(crate::registries::client_jar(&data), "client jar")?;
     let model = need(model_dir(), "bench model world (RUSTCRAFT_OPT_WORLD or target/perf/model)")?;
     let region = model.join("dimensions/minecraft/overworld/region").join(VILLAGE_REGION);
     let region = need(region.is_file().then_some(region), "village region file of the model world")?;

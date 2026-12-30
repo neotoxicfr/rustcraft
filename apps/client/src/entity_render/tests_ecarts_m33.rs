@@ -16,7 +16,7 @@ use crate::block_entities::{BlockEntities, Data};
 /// The common test kit, with the special item models (shield, chest, head) the game loads.
 fn kit() -> Option<Kit> {
     let mut k = super::tests_g2f03::kit()?;
-    let install = rc_data::locate("26.3").expect("installed game");
+    let install = rc_data::locate(rc_data::game::VERSION).expect("installed game");
     let assets = rc_assets::source::Assets::for_install(&install.client_jar, &[], None).expect("resources");
     k.r.special = crate::item_special::SpecialAssets::load(&assets, &k.r.source).geometry_only();
     Some(k)

@@ -261,7 +261,7 @@ fn closing_the_world_frees_the_hosts_bed() {
     p.s.close();
     assert_woken(&p, "closing");
     drop(p);
-    let mut p = Probe::open(&dir, Arc::new(rc_testdata::version_data().expect("26.3 version data missing")));
+    let mut p = Probe::open(&dir, Arc::new(rc_testdata::version_data().expect("version data missing")));
     assert_eq!((p.s.life.vit.sleeping, p.s.pos), (None, stand));
     p.s.load_now(&[(0, 0)]);
     assert!(!occupied(&p));
@@ -278,7 +278,7 @@ fn a_player_saved_asleep_comes_back_up_and_its_bed_free() {
     let pillow = p.s.pos;
     p.s.save(true);
     drop(p);
-    let mut p = Probe::open(&dir, Arc::new(rc_testdata::version_data().expect("26.3 version data missing")));
+    let mut p = Probe::open(&dir, Arc::new(rc_testdata::version_data().expect("version data missing")));
     assert_eq!((p.s.life.vit.sleeping, p.s.life.vit.sleep_timer, p.s.pos), (Some(HEAD), 57, pillow), "as saved");
     p.s.join();
     assert_woken(&p, "entering the game");
@@ -294,7 +294,7 @@ fn the_sleep_counter_is_saved() {
     p.s.life.vit.sleep_timer = 104;
     p.s.save(true);
     drop(p);
-    let p = Probe::open(&dir, Arc::new(rc_testdata::version_data().expect("26.3 version data missing")));
+    let p = Probe::open(&dir, Arc::new(rc_testdata::version_data().expect("version data missing")));
     assert_eq!(p.s.life.vit.sleep_timer, 104);
 }
 

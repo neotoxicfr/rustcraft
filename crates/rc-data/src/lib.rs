@@ -5,6 +5,7 @@ mod bin;
 mod compile;
 pub mod cpu;
 pub mod env_flags;
+pub mod game;
 pub mod ids;
 pub mod jar;
 pub mod java_math;

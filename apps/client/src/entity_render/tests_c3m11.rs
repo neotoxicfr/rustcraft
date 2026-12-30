@@ -180,7 +180,7 @@ pub(super) fn scene(k: &Kit) -> Vec<Entity> {
         let id = names
             .iter()
             .position(|n| n.strip_prefix("minecraft:") == Some(kind))
-            .unwrap_or_else(|| panic!("kind {kind} missing from the 26.3 registry"));
+            .unwrap_or_else(|| panic!("kind {kind} missing from the registry"));
         let add = rc_packets::entity::AddEntity {
             id: i as i32 + 1,
             uuid: 5000 + i as u128,

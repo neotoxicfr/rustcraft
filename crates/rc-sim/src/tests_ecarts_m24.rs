@@ -149,7 +149,7 @@ fn chunks_compressed_with_lz4_are_read() {
         assert_eq!(nbtio::parse_root(&root).expect("compound"), want);
         assert!(matches!(r.read(1, 1, 0), Err(Unreadable::Inflate(_))));
     }
-    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let data = rc_testdata::version_data().expect("version data missing");
     let mut dim = crate::world::Dimension::new(&dir, crate::dims::OVERWORLD, crate::dimension_height(&data, crate::dims::OVERWORLD));
     dim.dir = dir.clone();
     // Its position, left out, is written in.
@@ -981,7 +981,7 @@ fn chunks_of_another_world_are_read_again_too() {
 /// stays as it is on the disk. An unfinished chunk holding the structure alone was written over it.
 #[test]
 fn a_map_never_writes_over_a_chunk_that_cannot_be_read() {
-    let (mut s, dir) = crate::portal_tests::open_new_world("m24-map", 20_261_018).expect("26.3 data");
+    let (mut s, dir) = crate::portal_tests::open_new_world("m24-map", 20_261_018).expect("game data");
     let wanted = vec!["minecraft:buried_treasure".to_owned()];
     let search = |s: &mut crate::server::Server, mark| s.structure_search_ref(&wanted, [0, 64, 0], 100, mark).expect("treasure").0;
     let at = search(&mut s, false);

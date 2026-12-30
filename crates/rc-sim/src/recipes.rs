@@ -676,7 +676,7 @@ mod repair_tests {
     /// ordinary enchantment named `..._curse` is dropped (the suffix decided before).
     #[test]
     fn repair_keeps_the_curse_tag() {
-        let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data missing"));
         let items = Items::new(data, &Vec::new());
         let pack = DataPack::from_files(&[
             ("recipe/repair_item", r#"{"type":"minecraft:crafting_special_repairitem"}"#),

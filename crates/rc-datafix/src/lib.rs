@@ -20,8 +20,8 @@ use rc_proto::nbt::Nbt;
 
 pub use kind::Kind;
 
-/// Data version written by the game this crate converts to (26.3).
-pub const CURRENT_VERSION: i32 = 5023;
+/// Data version written by the game this crate converts to.
+pub const CURRENT_VERSION: i32 = rc_data::game::DATA_VERSION;
 
 /// Last version of the game's world file moves: a world whose `level.dat` is older needs its
 /// files reorganised before its data can be converted ("upgrade and play"), a newer one opens

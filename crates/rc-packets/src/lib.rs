@@ -1,4 +1,4 @@
-//! Protocol 777 (Java Edition 26.3). The numeric packet identifiers are not
+//! Packets of the protocol the game version of `rc_data::game` speaks. The numeric packet identifiers are not
 //! written here: they are resolved at startup from the official report (`rc-data`), by
 //! name. This crate only contains the field layout.
 
@@ -18,5 +18,4 @@ pub mod scores;
 pub mod special;
 pub mod waypoint;
 
-pub const PROTOCOL: i32 = 777;
-pub const GAME_VERSION: &str = "26.3";
+pub use rc_data::game::PROTOCOL;

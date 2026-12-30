@@ -210,7 +210,7 @@ fn packs_that_cannot_load_are_chosen_again() {
 /// refuses the whole choice.
 #[test]
 fn a_broken_pack_is_refused_by_the_loading() {
-    let data = rc_testdata::version_data().expect("26.3 data cache missing");
+    let data = rc_testdata::version_data().expect("game data cache missing");
     let folder = root("test-m31-broken");
     for (name, text) in [("fine", "{}"), ("broken", "{")] {
         pack(&folder, name, "");
@@ -242,7 +242,7 @@ fn no_pack_at_all_creates_with_vanilla() {
     pack(&folder, "alpha", "");
     pack(&folder, "gone", "");
     let mut c = creation(&folder);
-    c.data = Arc::new(rc_testdata::version_data().expect("26.3 data cache missing"));
+    c.data = Arc::new(rc_testdata::version_data().expect("game data cache missing"));
     let lang = rc_text::Lang::default();
     let wait = |c: &mut CreateWorld| {
         assert!(matches!(c.sub.last(), Some(Sub::Validating(_))), "loading expected");

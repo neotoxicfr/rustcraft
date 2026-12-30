@@ -1214,7 +1214,7 @@ mod view_bench {
     #[test]
     #[ignore = "measurement bench"]
     fn bench_block_view() {
-        let Some(data) = rc_testdata::need(rc_testdata::version_data(), "26.3 data cache") else { return };
+        let Some(data) = rc_testdata::need(rc_testdata::version_data(), "game data cache") else { return };
         let table = Arc::new(Table::new(&data));
         let data = Arc::new(data);
         let states = data.states.len() as u32;
@@ -1356,7 +1356,7 @@ mod view_bench {
     #[ignore = "measurement bench"]
     fn bench_property_paths() {
         use super::PropSwitches;
-        let Some(data) = rc_testdata::need(rc_testdata::version_data(), "26.3 data cache") else { return };
+        let Some(data) = rc_testdata::need(rc_testdata::version_data(), "game data cache") else { return };
         let cores = rc_data::env_str!("RUSTCRAFT_THREADS")
             .and_then(|v| v.parse().ok())
             .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, std::num::NonZero::get));

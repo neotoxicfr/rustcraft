@@ -196,7 +196,7 @@ pub(crate) fn with_players_and_target(d: &mut Data) {
 
 /// The five permission levels of the real tree and the version data they were read with.
 pub(crate) fn real_trees_and_version() -> (Vec<Tree>, std::sync::Arc<rc_data::VersionData>) {
-    try_real_trees_and_version().expect("26.3 version data or command tree missing")
+    try_real_trees_and_version().expect("version data or command tree missing")
 }
 
 /// [`real_trees_and_version`], `None` when the data cache or its command tree is missing (the

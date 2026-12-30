@@ -60,7 +60,7 @@ fn block_tables_read_the_block_like_before() {
 }
 
 fn block_tables_fingerprint(form: PropsForm) -> u64 {
-    let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-lootblocks-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new("lootblocks");
     w.preset = crate::newworld::Preset::Flat;
@@ -146,7 +146,7 @@ fn table_bonus_chance_in_place_matches_the_listed_one() {
 /// table with the same generators.
 #[test]
 fn split_while_running_matches_split_after() {
-    let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-lootsplit-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new("lootsplit");
     w.preset = crate::newworld::Preset::Flat;

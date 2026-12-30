@@ -85,7 +85,7 @@ fn fnv(h: u64, bytes: &[u8]) -> u64 {
 
 /// A new flat world on the base pack (its folder removed when the test ends).
 fn flat_world(name: &str) -> crate::blocks::probe::Probe {
-    let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-lootbench-{name}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new("lootbench");
     w.preset = crate::newworld::Preset::Flat;

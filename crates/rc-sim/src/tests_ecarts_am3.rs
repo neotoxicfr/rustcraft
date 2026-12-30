@@ -18,7 +18,7 @@ use crate::{nbtio, storage};
 
 /// A flat world (ground at -61) in a folder of its own.
 fn flat_world(tag: &str) -> (Server, PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-am3-{tag}-{}", std::process::id())));
     let mut w = NewWorld::new(tag);
     w.seed = 3;

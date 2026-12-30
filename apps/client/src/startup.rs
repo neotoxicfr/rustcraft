@@ -109,7 +109,7 @@ pub(crate) fn run() {
     boot::mark("entering main");
     // Driver, adapter and device opened while the resources load (`gpu_backend/early_open.rs`).
     let early_gpu = gpu_backend::EarlyGpuOpen::start();
-    let data = Arc::new(rc_data::load_or_prepare("26.3", |s| eprintln!("data: {s}")).unwrap_or_else(|e| {
+    let data = Arc::new(rc_data::load_or_prepare(rc_data::game::VERSION, |s| eprintln!("data: {s}")).unwrap_or_else(|e| {
         eprintln!("version data: {e}");
         std::process::exit(1);
     }));

@@ -32,7 +32,7 @@ fn server_book() -> Option<&'static ServerBook> {
 
 fn fetch_server_book() -> Option<ServerBook> {
     let data = Arc::new(rc_testdata::version_data()?);
-    rc_testdata::need(rc_sim::registries::client_jar(&data), "26.3 client jar")?;
+    rc_testdata::need(rc_sim::registries::client_jar(&data), "client jar")?;
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-app-recipe-book-{}", std::process::id())));
     let mut world = rc_sim::newworld::NewWorld::new("Recipe book");
     // Fixed seed: written to level.dat and fed to the spawn search, the fixture must not vary by run.

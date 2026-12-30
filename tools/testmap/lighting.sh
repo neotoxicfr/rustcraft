@@ -8,8 +8,8 @@
 # starts from an empty folder: never the readouts of an earlier run.
 set -e
 S="${TMPDIR:-/tmp}/rustcraft-light"; rm -rf "$S"; mkdir -p "$S"
-B="$LOCALAPPDATA/rustcraft-re/26.3/server"
-cd /d/Rustcraft
+cd "$(dirname "$0")/../.."
+B="$LOCALAPPDATA/rustcraft-re/$(python -I tools/game_version.py)/server"
 R() { python tools/testmap/rcon.py "$B" "$@" > /dev/null; }
 # run <name> <capture second> [VAR=value ...]
 run() { env "${@:3}" RUSTCRAFT_LIGHTDUMP="$S/$1.bin" RUSTCRAFT_CAPTURE="$S/$1.bmp;$2" ./target/release/rustcraft.exe 127.0.0.1 25565 Bench > "$S/$1.log" 2>&1; }

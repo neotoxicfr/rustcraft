@@ -11,9 +11,9 @@ use rc_worldgen::decor_region::DecoChunk;
 #[test]
 #[ignore = "benchmark"]
 fn decorate_7x7_timing() {
-    let jar = rc_data::locate("26.3").expect("installed game 26.3").client_jar;
-    let v = rc_data::load_cached("26.3").expect("cache rc-data 26.3");
-    let reports = rc_data::cache_root().join("26.3").join("generated").join("reports");
+    let jar = rc_data::locate(rc_data::game::VERSION).expect("installed game").client_jar;
+    let v = rc_data::load_cached(rc_data::game::VERSION).expect("rc-data cache");
+    let reports = rc_data::cache_root().join(rc_data::game::VERSION).join("generated").join("reports");
     let w = WorldData::load(&jar, Some(&reports), &v).expect("world data");
     let spec = GenSpec::Noise {
         settings: "minecraft:overworld".into(),

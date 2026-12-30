@@ -20,9 +20,9 @@ struct W {
 const Y: i32 = -60;
 
 fn world(tag: &str) -> W {
-    let data = rc_testdata::version_data().expect("26.3 data cache missing");
+    let data = rc_testdata::version_data().expect("game data cache missing");
     let data = Arc::new(data);
-    assert!(crate::registries::client_jar(&data).is_some(), "26.3 client jar missing");
+    assert!(crate::registries::client_jar(&data).is_some(), "client jar missing");
     let name = format!("rc-beacon-crafter-{tag}-{}", std::process::id());
     let dir = rc_testdata::scratch(std::env::temp_dir().join(name));
     let mut w = crate::newworld::NewWorld::new(tag);

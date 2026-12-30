@@ -93,7 +93,8 @@ pub(crate) fn current_json(kind: FileKind, path: &Path, text: Vec<u8>) -> Result
         }
         Outcome::TooOld(version) => Err(Error::Refused(format!(
             "player with statistics or advancements of data version {version}: enter the world first with the \
-             official game 26.3"
+             official game {}",
+            rc_data::game::VERSION
         ))),
     }
 }

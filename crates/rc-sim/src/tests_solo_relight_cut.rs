@@ -256,8 +256,8 @@ fn run(sky_sabotage: bool) -> Option<(Vec<Mirror>, usize)> {
 }
 
 fn run_here() -> Option<(Vec<Mirror>, usize)> {
-    let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
-    need(crate::registries::client_jar(&data), "26.3 client jar")?;
+    let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
+    need(crate::registries::client_jar(&data), "client jar")?;
     let dir = std::env::temp_dir().join(format!("rc-sim-m05-{}-{:?}", std::process::id(), std::thread::current().id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _guard = Scratch(dir.clone());

@@ -77,7 +77,7 @@ fn the_wake_of_a_dolphin_does_not_blend() {
 fn the_images_are_found_by_their_names() {
     let Some(install) = installed() else { return };
     let folder = witness_pack(&install, "particle-names");
-    let data = std::sync::Arc::new(rc_data::load_or_prepare("26.3", |_| {}).expect("26.3 data"));
+    let data = std::sync::Arc::new(rc_data::load_or_prepare(rc_data::game::VERSION, |_| {}).expect("game data"));
     let load = |packs: &[std::path::PathBuf]| {
         let lang = crate::resources::LanguageToLoad { code: "en_us", in_use: None };
         let atlases = crate::pack_shaders::atlas::settings(&Default::default(), 8192);

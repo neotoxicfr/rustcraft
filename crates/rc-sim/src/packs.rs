@@ -29,7 +29,7 @@ pub const FLAGS: [&str; 4] =
 /// Folder of the feature packs in the jar.
 pub(crate) const BUILTIN_DIR: &str = "data/minecraft/datapacks/";
 /// Current format (major, minor) of the data packs.
-const FORMAT: pack_format::Format = (crate::progress::DATA_PACK_FORMAT, 0);
+const FORMAT: pack_format::Format = rc_data::game::DATA_PACK;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {

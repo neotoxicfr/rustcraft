@@ -440,7 +440,7 @@ fn isolated_chunk_vs_reference() {
 fn area_in_known_order_matches_probe() {
     let dir = std::env::var_os("RUSTCRAFT_WORLDGEN_REF")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("rustcraft-re/26.3/worldgen-ref")))
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("rustcraft-re").join(rc_data::game::VERSION).join("worldgen-ref")))
         .map(|d| d.join("decor"));
     let files: Vec<PathBuf> = dir
         .as_deref()

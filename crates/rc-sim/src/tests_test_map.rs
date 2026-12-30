@@ -15,7 +15,7 @@ use crate::newworld::{NewWorld, Preset, create_world};
 /// World of the test server (flat, grass at y = -60, no structure) with the pack installed, its
 /// load function still to run (first tick). Player at the map's spawn point.
 fn open(tag: &str, difficulty: &str) -> (Probe, PathBuf) {
-    let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing"));
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-test-map-{tag}-{}", std::process::id())));
     let layer = |block: &str, height: i32| {
         Nbt::Compound(vec![

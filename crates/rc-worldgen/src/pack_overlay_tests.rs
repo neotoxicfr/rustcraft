@@ -17,9 +17,9 @@ const SETTINGS: &str = "data/minecraft/worldgen/noise_settings/overworld.json";
 
 /// The game's generation data under `packs`.
 fn under(packs: PackOverlay) -> Arc<WorldData> {
-    let v = rc_data::load_cached("26.3").expect("26.3 data");
-    let jar = rc_data::locate("26.3").expect("26.3 install").client_jar;
-    let reports = rc_data::cache_root().join("26.3").join("generated").join("reports");
+    let v = rc_data::load_cached(rc_data::game::VERSION).expect("game data");
+    let jar = rc_data::locate(rc_data::game::VERSION).expect("game installation").client_jar;
+    let reports = rc_data::cache_root().join(rc_data::game::VERSION).join("generated").join("reports");
     WorldData::shared(&jar, Some(&reports), &v, &Arc::new(packs)).expect("generation data")
 }
 

@@ -100,7 +100,7 @@ fn each_family_has_its_case() {
 /// The programs and the effects known here are exactly those the installed game draws with.
 #[test]
 fn the_programs_are_those_of_the_game() {
-    let Some(install) = need(rc_data::locate(VERSION).ok(), "26.3 installation") else { return };
+    let Some(install) = need(rc_data::locate(VERSION).ok(), "game installation") else { return };
     let table = rc_data::shader_table(VERSION).expect("pipelines");
     let used: BTreeSet<&str> = table.pipelines.iter().flat_map(|p| [&*p.vertex, &*p.fragment]).collect();
     let game = Assets::for_install(&install.client_jar, &[], None).expect("game");
@@ -123,7 +123,7 @@ fn the_programs_are_those_of_the_game() {
 /// What the packs screen finds in the files of a pack, over the installed game.
 #[test]
 fn a_pack_is_looked_at_alone() {
-    let Some(install) = need(rc_data::locate(VERSION).ok(), "26.3 installation") else { return };
+    let Some(install) = need(rc_data::locate(VERSION).ok(), "game installation") else { return };
     if need(rc_pack_shaders::Judge::open(&install), "compiler of the installed game").is_none() {
         return;
     }
@@ -237,11 +237,11 @@ fn the_sentences_follow_the_language() {
         ),
         (
             "Shaders ignorés",
-            "Compilateur de shaders du jeu introuvable. Lance une fois Minecraft 26.3 avec le lanceur officiel, puis \
+            "Compilateur de shaders du jeu introuvable. Lance une fois Minecraft {VERSION} avec le lanceur officiel, puis \
              recharge les packs.",
         ),
     ]
-    .map(|(title, message)| (title, message.to_owned())));
+    .map(|(title, message)| (title, message.replace("{VERSION}", VERSION))));
     let english = all(&mine, "en_us");
     assert_eq!(english, [
         ("Pack with shaders", "Mine replaces some of the game's shaders: rendering may be slower while it is on."),
@@ -252,11 +252,11 @@ fn the_sentences_follow_the_language() {
         ),
         (
             "Shaders ignored",
-            "The game's shader compiler was not found. Run Minecraft 26.3 once from the official launcher, then reload \
+            "The game's shader compiler was not found. Run Minecraft {VERSION} once from the official launcher, then reload \
              the packs.",
         ),
     ]
-    .map(|(title, message)| (title, message.to_owned())));
+    .map(|(title, message)| (title, message.replace("{VERSION}", VERSION))));
     assert_eq!((all(&mine, "fr_ca"), all(&mine, "fra_de")), (french, english));
 
     let ignored = |owner, lang| text(Case::PartlyIgnored, &owner, lang).1;

@@ -7,10 +7,10 @@ use serde_json::Value;
 
 pub use rc_data::pack_filter::{Filter, filter};
 pub use rc_data::pack_format::{Compat, meta_json};
-use rc_data::pack_format::{Format, LAST_RESOURCES, compat, pack_range};
+use rc_data::pack_format::{LAST_RESOURCES, compat, pack_range};
 
 /// Resource format of 26.3 (major, minor).
-pub const RESOURCE_FORMAT: Format = (97, 1);
+pub use rc_data::game::RESOURCE_PACK as RESOURCE_FORMAT;
 
 /// Useful content of `pack.mcmeta`.
 #[derive(Debug, Clone, PartialEq)]
