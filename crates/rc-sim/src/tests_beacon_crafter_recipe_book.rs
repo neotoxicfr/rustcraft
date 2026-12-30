@@ -125,7 +125,7 @@ fn beacon_tick_menu_effects() {
     w.tick(&mut evs);
     assert!(w.p.s.use_block_or_bed(b), "beacon: click not handled");
     let m = w.p.s.life.menu.as_ref().expect("beacon menu open");
-    assert_eq!((m.kind, m.menu_type(), m.len()), (Kind::Beacon, 9, 37));
+    assert_eq!((m.kind, m.menu_type(), m.len()), (Kind::Beacon, 10, 37));
     assert_eq!(m.data, vec![0, 0, 0]);
     // Multiple of 80: one tier, activation, advancement.
     w.until_pulse(&mut evs);

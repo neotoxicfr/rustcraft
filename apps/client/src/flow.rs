@@ -1024,6 +1024,7 @@ impl App {
         self.last_death = None;
         self.biome_names.clear();
         self.pending_registries.clear();
+        self.restore_block_sounds();
         self.relight.clear();
         self.relight_sky.clear();
         self.light_recv.clear();

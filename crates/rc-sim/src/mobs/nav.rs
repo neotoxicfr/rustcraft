@@ -669,39 +669,33 @@ impl<'a> NodeEvaluator<'a> {
         self.type_of_state(st)
     }
 
-    /// Path type of state `st`: rules of the state (from the table, or applied now), then the tags.
+    /// Path type of state `st`: its `pathfinding/*` tags, then the rules of the state (from the
+    /// table, or applied now), the fence and wall tags last.
     fn type_of_state(&self, st: u32) -> PathType {
         let s = self.s;
+        let block = s.data.state(st).map_or(u32::MAX, |i| u32::from(i.block));
+        let tagged = if self.opts.type_rules == TypeRules::Table {
+            s.tag_bits.path_type(block)
+        } else {
+            path_states::tagged_type(|tag| s.tag_id_u32(tag, block, self.tag_mode))
+        };
+        if let Some(t) = tagged {
+            return t;
+        }
         let table = if self.opts.type_rules == TypeRules::Table { s.mob_states.path_rules.get(st) } else { None };
         let rule = table.unwrap_or_else(|| {
             path_states::state_rule(&s.data, &s.bs.t.fluid_mob, st, |st| s.land_ok(st, super::env::mob_states_on()))
         });
-        let block = s.data.state(st).map_or(u32::MAX, |i| u32::from(i.block));
         rule.resolve(|tag| s.tag_id_u32(tag, block, self.tag_mode))
     }
 
     /// Old rules: block names compared, the block read again for each fact.
     fn type_from_state_by_name(&self, p: [i32; 3]) -> PathType {
         let s = self.s;
-        if s.is_air(p) {
-            return PathType::Open;
+        if let Some(t) = path_states::tagged_type(|tag| s.btag_id(p, tag)) {
+            return t;
         }
         let name = s.bname(p).trim_start_matches("minecraft:");
-        if name.ends_with("_trapdoor") || name == "lily_pad" || name == "big_dripleaf" {
-            return PathType::Trapdoor;
-        }
-        match name {
-            "powder_snow" => return PathType::PowderSnow,
-            "cactus" | "sweet_berry_bush" => return PathType::Damaging,
-            "honey_block" => return PathType::StickyHoney,
-            "cocoa" => return PathType::Cocoa,
-            "wither_rose" => return PathType::DamageCautious,
-            _ => {}
-        }
-        // Stalactites and sulfur spikes (speleothem tag).
-        if s.btag_id(p, crate::tag_bits::TagId::Speleothems) {
-            return PathType::DamageCautious;
-        }
         let fluid = s.mob_fluid(p);
         if fluid == Fluid::Lava {
             return PathType::Lava;
@@ -725,12 +719,6 @@ impl<'a> NodeEvaluator<'a> {
             } else {
                 PathType::DoorWoodClosed
             };
-        }
-        if name.ends_with("rail") {
-            return PathType::Rail;
-        }
-        if name.ends_with("_leaves") {
-            return PathType::Leaves;
         }
         let gate_closed =
             name.ends_with("_fence_gate") && !s.view().get_bool(s.st(p), PropKey::Open);

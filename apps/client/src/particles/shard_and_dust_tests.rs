@@ -26,7 +26,7 @@ fn game() -> Option<Game> {
 
 /// A stack whose components change its model breaks into bits of that model, not of its item's
 /// default one; the blocks drawn by a block entity (chest, sign) give falling dust, those that
-/// draw nothing do not; the light block gives fragments, the barrier none.
+/// draw nothing do not; the light block gives fragments, the barrier and fire none.
 #[test]
 fn shards_and_dust_follow_the_model_of_the_game() {
     let Some(Game { data, items, particles: a }) = game() else { return };
@@ -45,6 +45,8 @@ fn shards_and_dust_follow_the_model_of_the_game() {
     let light = data.blocks.iter().find(|b| b.name == "minecraft:light").expect("light").default_state;
     assert!(data.shape(data.state(light).expect("light").outline).is_empty());
     assert!(part("minecraft:barrier").none && part("minecraft:structure_void").none);
+    // Since 26.4.1 fire breaks like any block, with its sound, and still shows no piece.
+    assert!(part("minecraft:fire").none && part("minecraft:soul_fire").none && !part("minecraft:campfire").none);
 
     let id = |registry: &str, name: &str| {
         let names = &data.registry(registry).expect("registry").entries;

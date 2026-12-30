@@ -1,5 +1,5 @@
 //! Sounds the acting player's own client plays (landing on honey or powder snow, axe, wax,
-//! flint and steel, clicks on mobs, eating): the server sends them to the other LAN players only.
+//! clicks on mobs, eating): the server sends them to the other LAN players only.
 
 use rc_client::Event;
 
@@ -131,15 +131,31 @@ fn wax_sound_and_particles_reach_the_other_players() {
     assert_eq!((evs.iter().filter(is_wax).count(), wax_particles), (1, 1), "host near the waxed copper");
 }
 
-/// Flint and steel lighting a fire on the floor: the acting player's own client plays its sound.
+/// Flint and steel lighting a fire on the floor, then a TNT: everyone hears it, the player who
+/// acts included (up to 26.3 that player's own client played the first and nobody the second).
 #[test]
-fn flint_and_steel_sound_reaches_the_other_players() {
-    let (mut t, g) = host_beside_acting_guest("flintsound", &[]);
+fn flint_and_steel_is_heard_by_everyone() {
+    let tnt = [1, FLOOR + 1, 3];
+    let (mut t, g) = host_beside_acting_guest("flintsound", &[(tnt, "minecraft:tnt")]);
     t.s.as_guest(0, |sv| {
         let slot = hold_one(sv, "minecraft:flint_and_steel");
         assert!(sv.use_igniter(slot, "minecraft:flint_and_steel", [0, FLOOR, 5], crate::blocks::Dir::Up));
     });
-    heard_by_the_host_only(&t, &g, "minecraft:item.flintandsteel.use");
+    let flint = sound_id(&t, "minecraft:item.flintandsteel.use");
+    assert_eq!((host_sound_ids(&t), guest_sound_ids(&t, &g)), (vec![flint], vec![flint]), "fire");
+    for (lighter, sound) in [
+        ("minecraft:flint_and_steel", "minecraft:item.flintandsteel.use"),
+        ("minecraft:fire_charge", "minecraft:item.firecharge.use"),
+    ] {
+        t.s.as_guest(0, |sv| {
+            let block = sv.default_state("minecraft:tnt");
+            sv.set_block(tnt, block, 2);
+            let slot = hold_one(sv, lighter);
+            sv.block_use_item_on(slot, tnt, block, crate::blocks::Dir::North, [0.5; 3]);
+        });
+        let heard = vec![sound_id(&t, "minecraft:entity.tnt.primed"), sound_id(&t, sound)];
+        assert_eq!((host_sound_ids(&t), guest_sound_ids(&t, &g)), (heard.clone(), heard), "TNT, {lighter}");
+    }
 }
 
 /// Right clicks on mobs whose sound the clicking player's own client plays: a cow, a mooshroom

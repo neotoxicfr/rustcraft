@@ -415,8 +415,6 @@ fn minecart_use(kind: &str, sneak: bool, occupied: bool) -> UseRes {
     }
 }
 
-/// Break with sound and pieces (event 2001): every block except fire and soul fire, which go
-/// out without a break effect (the server only sends the extinguish sound).
 /// Entity that keeps a block from being placed where it stands, by its type name (old path of
 /// `App::entity_blocks`, test reference of `KindFacts::blocks_building`).
 pub(crate) fn blocks_building_by_name(e: &crate::entities::Entity) -> bool {
@@ -426,10 +424,6 @@ pub(crate) fn blocks_building_by_name(e: &crate::entities::Entity) -> bool {
         || k.ends_with("raft")
         || k.ends_with("minecart")
         || matches!(k, "falling_block" | "tnt" | "end_crystal")
-}
-
-fn break_shows_effect(name: &str) -> bool {
-    !matches!(name, "minecraft:fire" | "minecraft:soul_fire")
 }
 
 /// "Game master" blocks: broken only by an operator.
@@ -833,14 +827,12 @@ impl crate::App {
         if self.is_air(state) || self.data.block_of(state).is_some_and(|b| game_master_refused(&b.name, may_use)) {
             return false;
         }
-        // Event 2001 played locally: "broken" sound and block pieces (nothing for fire).
-        if self.data.block_of(state).is_none_or(|b| break_shows_effect(&b.name)) {
-            if let Some(a) = self.audio.get() {
-                let r = &mut self.world_random;
-                crate::world_sounds::level_event(a, &self.data, r, 2001, pos, state as i32, false, self.eye, state);
-            }
-            self.break_particles(pos, state);
+        // Event 2001 played locally: "broken" sound and block pieces.
+        if let Some(a) = self.audio.get() {
+            let r = &mut self.world_random;
+            crate::world_sounds::level_event(a, &self.data, r, 2001, pos, state as i32, false, self.eye, state);
         }
+        self.break_particles(pos, state);
         // The block becomes its fluid alone (air, or source water if it was waterlogged).
         let fluid = self.fluid_only(state);
         self.act_set_block(pos, fluid);
@@ -1393,9 +1385,8 @@ impl crate::App {
 
     /// Flint and steel or fire charge on a block, as the game's client runs it: an unlit campfire,
     /// candle or candle cake out of water is lit; otherwise a fire goes against the clicked face
-    /// where it can hold, or where an empty Nether portal frame allows it. The sound of flint and
-    /// steel plays here (pitch 0.8 to 1.2; the server sends it to the others); a fire charge is
-    /// used up, and its sound comes from the server.
+    /// where it can hold, or where an empty Nether portal frame allows it. A fire charge is used
+    /// up. Their sounds come from the server.
     fn light_with(&mut self, hand: usize, charge: bool, pos: [i32; 3], face: u8, clicked: u32) -> UseRes {
         let name = self.data.block_of(clicked).map_or("", |b| b.name.as_str());
         let lightable = (name.ends_with("campfire") || name.ends_with("candle") || name.ends_with("candle_cake"))
@@ -1403,27 +1394,20 @@ impl crate::App {
             && self.state_prop(clicked, "waterlogged").as_deref() != Some("true");
         let [x, y, z] = FACES[usize::from(face.min(5))];
         let beside = [pos[0] + x, pos[1] + y, pos[2] + z];
-        let at = if lightable {
+        if lightable {
             if let Some(lit) = self.with_prop(clicked, "lit", "true") {
                 self.act_set_block(pos, lit);
             }
-            pos
         } else if self.can_light_fire_at(beside) {
             let rules = self.act.placement_rules.as_ref();
             if let Some(fire) = rules.map(|r| r.fire_at(&self.data, &ClientWorld(self), beside)) {
                 self.act_set_block(beside, fire);
             }
-            beside
         } else {
             return UseRes::Fail;
-        };
+        }
         if charge {
             self.use_one_held(hand);
-            return UseRes::Success { swing: true };
-        }
-        if let Some(a) = self.audio.get() {
-            let pitch = self.act.rand() as f32 * 0.4 + 0.8;
-            a.play("minecraft:item.flintandsteel.use", rc_audio::Category::Block, Some(at.map(|v| f64::from(v) + 0.5)), 1.0, pitch, None);
         }
         UseRes::Success { swing: true }
     }
@@ -1436,6 +1420,7 @@ impl crate::App {
             tags: &self.act.tags,
             state_at: |q| self.act_state(q),
             min_y: self.world.min_y,
+            height: self.world.height,
         };
         let portal_dimension = matches!(self.dimension.as_str(), "minecraft:overworld" | "minecraft:the_nether");
         world.can_light_fire_at(p, self.yaw, portal_dimension)
@@ -2421,15 +2406,6 @@ mod game_master_tests {
         assert!(first_hit_attacks_block(false, 0.0));
         assert!(!first_hit_attacks_block(true, 0.0), "air");
         assert!(!first_hit_attacks_block(false, 0.35), "progress carried over from another block");
-    }
-
-    /// Fire put out by hand: no break sound and no pieces; every other block has them.
-    #[test]
-    fn fire_breaks_without_effect() {
-        assert!(!break_shows_effect("minecraft:fire"));
-        assert!(!break_shows_effect("minecraft:soul_fire"));
-        assert!(break_shows_effect("minecraft:stone"));
-        assert!(break_shows_effect("minecraft:campfire"));
     }
 
     /// Adventure mode: a hoe on grass its `can_place_on` does not accept does nothing, not even

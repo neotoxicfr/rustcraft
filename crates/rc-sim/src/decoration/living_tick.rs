@@ -664,6 +664,7 @@ impl Server {
                         || block == ids.redstone_ore
                         || block == ids.deepslate_redstone_ore
                         || block == ids.turtle_egg
+                        || block == ids.brittle_ice
                         || vib.contains_key(&[x, y, z])
                 })
             })

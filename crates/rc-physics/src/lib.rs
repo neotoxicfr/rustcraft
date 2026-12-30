@@ -452,7 +452,7 @@ const FALL_ORDINARY: u8 = 0;
 const FALL_FIFTH: u8 = 1;
 /// Beds and shelf fungus: half the distance.
 const FALL_HALF: u8 = 2;
-/// Tip of an upward pointed dripstone.
+/// Tip of an upward pointed dripstone or icicle.
 const FALL_TIP: u8 = 3;
 const FALL_SLIME: u8 = 4;
 const FALL_SNOW: u8 = 5;
@@ -463,7 +463,7 @@ fn fall_kind<'a>(name: &str, prop: impl Fn(&str) -> Option<&'a str>) -> u8 {
         "powder_snow" => FALL_SNOW,
         "slime_block" => FALL_SLIME,
         "hay_block" | "honey_block" => FALL_FIFTH,
-        "pointed_dripstone" if prop("vertical_direction") == Some("up") && prop("thickness") == Some("tip") => FALL_TIP,
+        "pointed_dripstone" | "icicle" if prop("vertical_direction") == Some("up") && prop("thickness") == Some("tip") => FALL_TIP,
         "shelf_mushroom" => FALL_HALF,
         _ if name.ends_with("_bed") => FALL_HALF,
         _ => FALL_ORDINARY,

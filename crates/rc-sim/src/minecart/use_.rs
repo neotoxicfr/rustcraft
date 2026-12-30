@@ -303,7 +303,7 @@ impl Server {
             self.life.counter
         };
         // A chest of three rows, or the hopper's five slots.
-        let menu_type = if c.kind.has_chest() { 2 } else { 16 };
+        let menu_type = if c.kind.has_chest() { 2 } else { 17 };
         let mut m = Menu::container(window, menu_type, c.items.clone(), false);
         m.cart = Some(c.id);
         let title = self.cart_display(c);

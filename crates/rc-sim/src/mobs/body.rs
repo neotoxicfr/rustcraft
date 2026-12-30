@@ -1194,14 +1194,19 @@ impl Server {
     /// Entity on the ground on the effect block `p` (0.2 below the feet), every tick after the
     /// movement; `careful`: careful step (sneaking); `by`: the mob's species (`None`: the
     /// player). True if the block burns the feet (magma); a redstone ore lights up; turtle eggs
-    /// may lose one.
+    /// may lose one; brittle ice cracks.
     pub(crate) fn step_on_block(&mut self, p: [i32; 3], careful: bool, by: Option<Kind>) -> bool {
-        if careful {
-            return false;
-        }
         let s = self.st(p);
         let b = self.view().block(s);
         let ids = &self.bs.t.id;
+        if b == ids.brittle_ice {
+            // However careful the step.
+            self.brittle_ice_step_on(p, s, by.map_or("minecraft:player", |k| k.info().name));
+            return false;
+        }
+        if careful {
+            return false;
+        }
         if b == ids.magma {
             return true;
         }

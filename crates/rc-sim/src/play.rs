@@ -1019,7 +1019,8 @@ impl Server {
     }
 
     /// Mining tick (§ 6.1): the deferred break goes first; otherwise the hit in progress emits
-    /// every tick event 2019 (pieces on the face), 2020 every 4 ticks (with the sound).
+    /// every tick event 2019 (pieces on the face), 2020 every 4 ticks (with the sound), as long as
+    /// the block should not have broken yet.
     pub(crate) fn tick_mining(&mut self) {
         self.mine_ticks += 1;
         let Some(mut m) = self.mining else { return };
@@ -1027,10 +1028,8 @@ impl Server {
             if self.is_air_at(pos) {
                 m.delayed = None;
             } else {
-                // Quirk of 26.3: the START tick is passed as the hit's duration; the
-                // progress no longer grows, the break falls on the next tick or never.
                 let state = self.state_at(pos).unwrap_or(0);
-                if self.destroy_stage(&mut m, state, pos, start) >= 1.0 {
+                if self.destroy_stage(&mut m, state, pos, self.mine_ticks - start) >= 1.0 {
                     m.delayed = None;
                     self.mining = Some(m);
                     self.player_destroy_block(pos);
@@ -1047,8 +1046,9 @@ impl Server {
                 let event = if spent % 4 == 0 { 2020 } else { 2019 };
                 let state = self.state_at(m.pos).unwrap_or(0);
                 let at = m.pos;
-                self.destroy_stage(&mut m, state, at, spent);
-                self.level_event(event, m.pos, i32::from(m.face));
+                if (0.0..=1.0).contains(&self.destroy_stage(&mut m, state, at, spent)) {
+                    self.level_event(event, m.pos, i32::from(m.face));
+                }
             }
         }
         self.mining = Some(m);

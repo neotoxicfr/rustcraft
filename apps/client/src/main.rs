@@ -426,6 +426,8 @@ struct App {
     /// Playback position of each texture animation (`models.animations`).
     clocks: Vec<rc_assets::AnimationClock>,
     data: Arc<rc_data::VersionData>,
+    /// The game's own data while the world's data packs replace block sound sets in `data`.
+    own_data: Option<Arc<rc_data::VersionData>>,
     colormaps: rc_assets::texture::Colormaps,
     palette: Arc<blocks::BiomePalette>,
     /// Visual environment: attributes, clocks, weather, fog.

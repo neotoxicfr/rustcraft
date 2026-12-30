@@ -229,14 +229,14 @@ pub fn brew_output(b: &Brew) -> Stack {
 
 pub fn menu_type(st: St) -> i32 {
     match st {
-        St::Anvil => 8,
-        St::Brewing => 11,
-        St::Enchanting => 13,
-        St::Grindstone => 15,
-        St::Smithing => 21,
-        St::Stonecutter => 24,
-        St::Loom => 18,
-        St::Cartography => 23,
+        St::Anvil => 9,
+        St::Brewing => 12,
+        St::Enchanting => 14,
+        St::Grindstone => 16,
+        St::Smithing => 22,
+        St::Stonecutter => 25,
+        St::Loom => 19,
+        St::Cartography => 24,
     }
 }
 

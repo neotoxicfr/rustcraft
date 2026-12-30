@@ -310,7 +310,16 @@ impl Server {
                         (m, pair_title)
                     }
                     None => {
-                        (Menu::container(window, 2, self.container_items(pos, 27), false), title("container.chest"))
+                        // Above a jukebox: the same slots, and the place of the disc played last.
+                        let below = crate::blocks::below(pos);
+                        let on_jukebox = self.view().kind(self.get(below)) == crate::blocks::table::Kind::Jukebox
+                            && self.block_entity(below).is_some();
+                        let menu_type = if on_jukebox { crate::blocks::jukebox::MENU_TYPE } else { 2 };
+                        let mut m = Menu::container(window, menu_type, self.container_items(pos, 27), false);
+                        if on_jukebox {
+                            m.set_data(vec![self.jukebox_playlist_position(below)]);
+                        }
+                        (m, title("container.chest"))
                     }
                 }
             }
@@ -323,13 +332,13 @@ impl Server {
                 (m, title("container.enderchest"))
             }
             s if s.ends_with("shulker_box") => {
-                (Menu::container(window, 20, self.container_items(pos, 27), true), title("container.shulkerBox"))
+                (Menu::container(window, 21, self.container_items(pos, 27), true), title("container.shulkerBox"))
             }
             "dispenser" => {
                 (Menu::container(window, 6, self.container_items(pos, 9), false), title("container.dispenser"))
             }
             "dropper" => (Menu::container(window, 6, self.container_items(pos, 9), false), title("container.dropper")),
-            "hopper" => (Menu::container(window, 16, self.container_items(pos, 5), false), title("container.hopper")),
+            "hopper" => (Menu::container(window, 17, self.container_items(pos, 5), false), title("container.hopper")),
             "furnace" | "blast_furnace" | "smoker" => {
                 let kind = furnace_kind(&name).unwrap_or(0);
                 self.ensure_furnace(pos, kind);
@@ -788,6 +797,15 @@ impl Server {
             Kind::Station(crate::stations::St::Brewing) => {
                 if let Some(b) = self.life.brewers.get(&p) {
                     m.data = b.data().to_vec();
+                }
+            }
+            Kind::Container { menu_type: crate::blocks::jukebox::MENU_TYPE, .. } => {
+                let below = crate::blocks::below(p);
+                if self.view().kind(self.get(below)) == crate::blocks::table::Kind::Jukebox {
+                    let at = self.jukebox_playlist_position(below);
+                    if let Some(m) = &mut self.life.menu {
+                        m.data[0] = at;
+                    }
                 }
             }
             _ => {}

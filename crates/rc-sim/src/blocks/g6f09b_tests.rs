@@ -101,8 +101,8 @@ fn impact_break_needs_tag_rule_and_adventure_rights() {
     assert!(!broken(proj(&w, PKind::EnderPearl, "minecraft:ender_pearl"), &mut w, pot), "pearl outside the tag");
     assert!(!broken(proj(&w, PKind::SplashPotion, "minecraft:splash_potion"), &mut w, pot), "potion outside the tag");
     assert!(!broken(proj(&w, PKind::ShulkerBullet, "minecraft:air"), &mut w, chorus), "bullet outside the tag");
-    // Fast trident (> 0.6 block per tick): both speleothems break, a slow trident does not.
-    for spike in ["minecraft:pointed_dripstone", "minecraft:sulfur_spike"] {
+    // Fast trident (> 0.6 block per tick): the speleothems break, a slow trident does not.
+    for spike in ["minecraft:pointed_dripstone", "minecraft:sulfur_spike", "minecraft:icicle"] {
         let mut t = proj(&w, PKind::Trident, "minecraft:trident");
         t.vel = [0.0, -2.5, 0.0];
         assert!(broken(t, &mut w, spike), "fast trident: {spike} broken");

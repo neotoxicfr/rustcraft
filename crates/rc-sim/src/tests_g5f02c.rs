@@ -199,6 +199,8 @@ fn fall_rules_per_block() {
     assert_eq!(rule(&w, honey, false), FallRule::Damage(10.0, f64::from(0.2f32), "minecraft:fall"));
     let tip = st(&mut w, "minecraft:pointed_dripstone[vertical_direction=up,thickness=tip]");
     assert_eq!(rule(&w, tip, false), FallRule::Damage(12.5, 2.0, "minecraft:stalagmite"));
+    let icicle = st(&mut w, "minecraft:icicle[vertical_direction=up,thickness=tip]");
+    assert_eq!(rule(&w, icicle, false), FallRule::Damage(12.5, 2.0, "minecraft:stalagmite"));
     let down = st(&mut w, "minecraft:pointed_dripstone[vertical_direction=down,thickness=tip]");
     assert_eq!(rule(&w, down, false), FallRule::Damage(10.0, 1.0, "minecraft:fall"));
     let frustum = st(&mut w, "minecraft:pointed_dripstone[vertical_direction=up,thickness=frustum]");

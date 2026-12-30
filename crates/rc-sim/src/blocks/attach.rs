@@ -93,8 +93,9 @@ pub(crate) fn kind_of(n: &str) -> Option<Kind> {
         "sea_pickle" => return Some(Kind::Support(SeaPickle)),
         "hanging_roots" => return Some(Kind::Support(HangingRoots)),
         "spore_blossom" => return Some(Kind::Support(SporeBlossom)),
-        // Bracket fungus: holds on the full face behind it, like amethysts.
-        "amethyst_cluster" | "large_amethyst_bud" | "medium_amethyst_bud" | "small_amethyst_bud" | "shelf_mushroom" => {
+        // Bracket fungus: holds on the full face behind it, like amethysts and ice crystals.
+        "amethyst_cluster" | "large_amethyst_bud" | "medium_amethyst_bud" | "small_amethyst_bud" | "ice_crystal"
+        | "shelf_mushroom" => {
             return Some(Kind::Support(FacingSturdy));
         }
         _ => {}

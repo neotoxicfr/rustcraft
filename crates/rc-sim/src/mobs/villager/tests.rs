@@ -300,7 +300,7 @@ fn trade_with_farmer() {
         s.link.send_interact(vid, 0, [0.0, 1.0, 0.0], false).unwrap();
         wait_for(&s, 1, |e| {
             match e {
-                Event::OpenScreen { window: w, kind: 19, .. } => window = Some(*w),
+                Event::OpenScreen { window: w, kind: 20, .. } => window = Some(*w),
                 Event::MerchantOffers(o) => got_offers = Some(o.offers.len()),
                 Event::Entity(EntityEvent::Move(mv)) if mv.id == vid && mv.delta.is_some() => pos = Some(click),
                 _ => {}
