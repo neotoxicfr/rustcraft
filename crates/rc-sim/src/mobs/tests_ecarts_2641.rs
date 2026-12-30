@@ -551,3 +551,20 @@ fn a_mob_jumps_in_any_fluid_deep_enough() {
     assert!(lava_leap > swims);
     assert_eq!(up(Kind::MagmaCube, true, 0.1, 0.9), swims, "so low, any water counts");
 }
+
+/// What a mob wears comes off worn: worn to its very end, it is lost instead of dropped.
+#[test]
+fn equipment_worn_to_its_end_is_lost() {
+    let Some(mut p) = world("2641-broken") else { return };
+    let with = |damage: i32| Stack {
+        components: Some(Nbt::Compound(vec![("minecraft:damage".into(), Nbt::Int(damage))])),
+        ..stack("minecraft:iron_sword")
+    };
+    let max = p.s.life.items.max_damage(&stack("minecraft:iron_sword"));
+    let m = mob(&mut p, Kind::Zombie, [216.5, -59.0, 216.5]);
+    for (damage, dropped) in [(max - 1, true), (max, false)] {
+        let before = p.s.life.drops.len();
+        assert_eq!(p.s.drop_mob_item(&m, with(damage)), dropped, "damage {damage}");
+        assert_eq!(p.s.life.drops.len() - before, usize::from(dropped), "damage {damage}");
+    }
+}

@@ -960,7 +960,11 @@ impl Server {
         r
     }
 
-    fn drop_mob_item(&mut self, m: &Mob, s: Stack) {
+    /// Drops `s`; false for a stack worn to its end, which is lost.
+    pub(super) fn drop_mob_item(&mut self, m: &Mob, s: Stack) -> bool {
+        if self.life.items.broken(&s) {
+            return false;
+        }
         // At the position, raised by 0, random velocity.
         let pos = [m.pos()[0], m.pos()[1], m.pos()[2]];
         let r = &mut self.mobs.rng;
@@ -970,6 +974,7 @@ impl Server {
         #[cfg(test)]
         crate::compare_probe::own_draws_end(false);
         self.spawn_item(pos, v, s, 10);
+        true
     }
 
     fn drop_loot(&mut self, m: &mut Mob, ty: &str, by: Option<Ent>, player_killed: bool) {
@@ -989,8 +994,9 @@ impl Server {
             return;
         }
         for d in self.entity_loot(m, ty, by, false, "minecraft:charged_creeper/root") {
-            self.drop_mob_item(m, d);
-            self.mobs.charged_skull = Some((cid, true));
+            if self.drop_mob_item(m, d) {
+                self.mobs.charged_skull = Some((cid, true));
+            }
         }
     }
 
@@ -1998,12 +2004,6 @@ impl Server {
         !self.rule("minecraft:pvp", true) || self.cmd.scores.team_of(victim).is_some_and(team_spares)
     }
 
-    /// G5-F04: second hurt sound of a full hit of thorns, at the hurt entity, category players (7)
-    /// for the player and hostile (5) for any mob, whatever it is.
-    pub(crate) fn thorns_hit_sound(&mut self, ty: &str, category: i32, pos: [f64; 3]) {
-        if ty == "minecraft:thorns" {
-            self.world_sound("minecraft:enchant.thorns.hit", category, pos, 1.0, 1.0);
-        }
     /// The sound of thorns on a mob, muted when it is silent.
     fn mob_thorns_sound(&mut self, m: &Mob, ty: &str) {
         if !m.x.silent {
@@ -2011,6 +2011,12 @@ impl Server {
         }
     }
 
+    /// G5-F04: second hurt sound of a full hit of thorns, at the hurt entity, category players (7)
+    /// for the player and hostile (5) for any mob, whatever it is.
+    pub(crate) fn thorns_hit_sound(&mut self, ty: &str, category: i32, pos: [f64; 3]) {
+        if ty == "minecraft:thorns" {
+            self.world_sound("minecraft:enchant.thorns.hit", category, pos, 1.0, 1.0);
+        }
     }
 
     /// G5-F04: wear of a hit with a weapon: its `weapon` component (the stack's or the item's),
