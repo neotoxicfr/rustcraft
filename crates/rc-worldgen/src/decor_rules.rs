@@ -43,6 +43,9 @@ pub enum Kind {
     Vine,
     CactusFlower,
     Crop,
+    Chest,
+    /// Whatever its oxidation, waxed or not: they all join.
+    CopperChest,
 }
 
 pub fn kind_for(name: &str) -> Kind {
@@ -84,6 +87,8 @@ pub fn kind_for(name: &str) -> Kind {
         "vine" => Vine,
         "cactus_flower" => CactusFlower,
         "wheat" | "carrots" | "potatoes" | "beetroots" | "torchflower_crop" => Crop,
+        "chest" | "trapped_chest" => Chest,
+        _ if name.ends_with("copper_chest") => CopperChest,
         _ => Any,
     }
 }
@@ -280,7 +285,7 @@ pub fn can_survive(r: &Region, s: State, p: [i32; 3]) -> bool {
     let bl = b.block(s);
     let veg = |q: State| tag(b, q, t.supports_vegetation);
     match b.kind(bl) {
-        Kind::Any => true,
+        Kind::Any | Kind::Chest | Kind::CopperChest => true,
         // A crop asks for light, and a chunk being generated has none: that of a village goes when a tree
         // puts leaves or litter next to it. In the live world, a template or a tree keeps it.
         Kind::Crop => r.live_log.is_some(),
@@ -575,6 +580,7 @@ pub fn update_shape(r: &Region, s: State, p: [i32; 3], d: Dir, n: State) -> Stat
             let u = crate::feature_veg::mossy_updated(r, s, p, false);
             if can_survive(r, s, p) && crate::feature_veg::mossy_has_faces(b, u) { u } else { air }
         }
+        Kind::Chest | Kind::CopperChest => chest_joined(b, s, d, n),
         Kind::Multiface => {
             if !Dir::ALL.iter().any(|dd| multiface_has(b, s, *dd)) {
                 return air;
@@ -621,7 +627,35 @@ pub fn shape_inert(b: &Blocks, bl: BlockId) -> bool {
             | Kind::Crop
             | Kind::MangrovePropagule
             | Kind::Multiface
+            | Kind::Chest
+            | Kind::CopperChest
     )
+}
+
+/// Chest `s` whose neighbour in direction `d` is `n`: alone once its other half is not a chest (the halves of a
+/// mirrored template turn their back to each other), joined to a half which waits for it.
+fn chest_joined(b: &Blocks, s: State, d: Dir, n: State) -> State {
+    let Some(ty) = b.prop("type") else { return s };
+    let half = |s: State| b.get_str(s, ty).unwrap_or("single");
+    let towards = |s: State| b.get_dir(s, b.p.facing).map(|f| if half(s) == "left" { f.cw() } else { f.ccw() });
+    let copper = b.kind(b.block(s)) == Kind::CopperChest;
+    let joins = b.is(n, b.block(s)) || copper && b.kind(b.block(n)) == Kind::CopperChest;
+    if !joins {
+        return if half(s) != "single" && towards(s) == Some(d) { b.with_str(s, ty, "single") } else { s };
+    }
+    let mut s = s;
+    if half(s) == "single"
+        && half(n) != "single"
+        && b.get_dir(s, b.p.facing) == b.get_dir(n, b.p.facing)
+        && towards(n) == Some(d.opposite())
+    {
+        s = b.with_str(s, ty, if half(n) == "left" { "right" } else { "left" });
+    }
+    if copper && half(s) != "single" && towards(s) == Some(d) {
+        // It takes the oxidation of the other: same properties, so same rank among the states of the block.
+        return b.default_state(b.block(n)) + s - b.default_state(b.block(s));
+    }
+    s
 }
 
 #[allow(dead_code)]
@@ -653,6 +687,29 @@ mod tests {
         assert_eq!(update_shape(&r, north, p, Dir::North, air), air, "last face gone");
         let two = face(north, Dir::Up);
         assert_eq!(update_shape(&r, two, p, Dir::North, air), face(lichen, Dir::Up), "the other face stays");
+    }
+
+    /// Two halves of a chest stay joined, those back to back come apart, a lone one joins the half which waits.
+    #[test]
+    fn chest_halves_join_and_come_apart() {
+        let Some(w) = crate::structure::tests::world_data() else { return };
+        let b = &*w.blocks;
+        let state = |n: &str| b.state_from_str(n).expect("state");
+        for block in ["chest", "trapped_chest", "copper_chest"] {
+            let half = |ty: &str| state(&format!("minecraft:{block}[facing=west,type={ty}]"));
+            let [single, left, right] = ["single", "left", "right"].map(half);
+            let (joined, planks) = (|s, d, n| super::chest_joined(b, s, d, n), state("minecraft:oak_planks"));
+            // Facing west, the left half has its other half north of it.
+            assert_eq!([joined(left, Dir::North, right), joined(right, Dir::South, left)], [left, right]);
+            assert_eq!([joined(left, Dir::North, planks), joined(right, Dir::South, planks)], [single, single]);
+            assert_eq!([joined(left, Dir::South, planks), joined(left, Dir::South, right)], [left, left]);
+            assert_eq!([joined(single, Dir::North, right), joined(single, Dir::South, left)], [left, right]);
+            assert_eq!([joined(single, Dir::South, right), joined(single, Dir::North, single)], [single, single]);
+        }
+        let waxed = |ty: &str| state(&format!("minecraft:waxed_oxidized_copper_chest[facing=west,type={ty}]"));
+        let copper = state("minecraft:copper_chest[facing=west,type=left]");
+        assert_eq!(super::chest_joined(b, copper, Dir::North, waxed("right")), waxed("left"));
+        assert_eq!(super::chest_joined(b, copper, Dir::South, waxed("right")), copper);
     }
 
     /// A crop next to which a tree drops its litter is gone while the chunk is generated: there is no light
