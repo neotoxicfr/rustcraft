@@ -628,7 +628,7 @@ fn a_push_the_clients_make_too_moves_the_steps_kept() {
     }
 }
 
-/// What is not alive is told straight away, in the very tick after it bounced instead of its next interval: the
+/// What is not alive is told straight away, in the very tick it bounced instead of its next interval: the
 /// ticks of the game's packets, for the same falls; the minecart's by its rule. Fails on the code before (steps for the TNT, the bounces
 /// told up to twenty ticks late).
 #[test]
@@ -640,10 +640,10 @@ fn a_bounce_of_a_thing_is_told_at_once() {
     // The orbs do not come to it.
     t.s.game_mode = 3;
     for (thing, first_bounce) in [
-        (format!("item {{{still},PickupDelay:32767,Item:{{id:\"minecraft:stone\",count:1}}}}"), 12),
-        (format!("experience_orb {{{still},Value:1}}"), 13),
-        (format!("tnt {{{still},fuse:200}}"), 12),
-        (format!("minecart {{{still}}}"), 12),
+        (format!("item {{{still},PickupDelay:32767,Item:{{id:\"minecraft:stone\",count:1}}}}"), 11),
+        (format!("experience_orb {{{still},Value:1}}"), 12),
+        (format!("tnt {{{still},fuse:200}}"), 11),
+        (format!("minecart {{{still}}}"), 11),
     ] {
         let (id, base) = above_the_slime(&mut t, &thing);
         let ways = ways(&mut t, id, base, 40);
@@ -653,7 +653,7 @@ fn a_bounce_of_a_thing_is_told_at_once() {
         if thing.starts_with("minecart") {
             // Its second bounce is not on the beat of three ticks, which starts again there.
             let looks: Vec<_> = ways.iter().map(|(tick, _)| *tick).collect();
-            assert_eq!(looks[..9], [0, 3, 6, 9, 12, 15, 18, 20, 23], "{ways:?}");
+            assert_eq!(looks[..9], [0, 3, 6, 9, 11, 14, 17, 19, 22], "{ways:?}");
         }
         assert!(t.s.perform(t.s.server_source(), "kill @e[type=!player]").0);
     }

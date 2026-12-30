@@ -1758,14 +1758,21 @@ impl Server {
         }
         self.stage_log.lap(TickStage::Blocks);
         self.bs.handling_tick = false;
-        // The entity tracking of the players, before anything moves this tick, after their own tick of
-        // the last one: steps, data and attributes, then the velocities their hurts asked for.
-        self.lan_broadcast_players();
-        self.send_requested_velocities();
+        // The entity tracking of the players: who sees whom before anything moves this tick, what
+        // changed once the world has ticked, before their own tick: steps, data and attributes, then
+        // the velocities their hurts asked for.
+        self.lan_show_players();
         // Entity walk (`walk.rs`): every entity of the world in the order it joined the
         // world's list, every kind together, the player's world part at its rank (mining, demo,
         // menu broadcast, advancements sent); then the player's health, pushes and pickups.
-        self.tick_entities_with(!self.player_left_the_ticking_world());
+        let mut told = false;
+        self.tick_entities_with(!self.player_left_the_ticking_world(), |s| {
+            // Hidden from the world it left: told once it is back where it went.
+            if !s.player_left_the_ticking_world() {
+                s.tell_players_changes();
+                told = true;
+            }
+        });
         self.stage_log.lap(TickStage::Entities);
         // Block entities after all the entities, like the game: a piston pushes an entity
         // after its own movement of the tick (slime momentum consumed on the next tick); one
@@ -1774,6 +1781,9 @@ impl Server {
             self.tick_block_entities();
         }
         self.end_world_tick();
+        if !told {
+            self.tell_players_changes();
+        }
         self.stage_log.lap(TickStage::BlockEntities);
         self.maps_tick(); // S8: held maps
         self.frame_maps_tick(); // maps held in frames, every 10 ticks of each frame

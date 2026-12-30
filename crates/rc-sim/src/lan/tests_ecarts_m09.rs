@@ -251,6 +251,7 @@ fn a_second_observer_is_given_the_place_the_first_one_knows() {
     c.pos[0] += 0.75;
     let g = add_guest(&mut p, "Guest", [1.5, -60.0, 1.5]);
     let _ = p.take_events();
+    p.s.carts_show();
     p.s.carts_track();
     assert_eq!(guest_told(&p, &g), [Told::Added(cart, [3.5, -60.0, 3.5])], "at the base the host holds");
     assert_eq!(host_told(&p), [], "nothing again for the host");

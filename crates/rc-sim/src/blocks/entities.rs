@@ -728,17 +728,33 @@ impl Server {
     #[cfg(test)]
     pub(crate) fn tick_sim_entities(&mut self) {
         crate::server::phase("falling");
-        self.walk_alone(crate::walk::bit(crate::walk::Fam::Sim), Self::sim_track, Self::sim_post);
+        let after = |s: &mut Self| {
+            s.sim_post();
+            s.sim_track();
+        };
+        self.walk_alone(crate::walk::bit(crate::walk::Fam::Sim), Self::sim_show_all, after);
     }
 
-    /// Official server tracking, before the walk: who sees each, then the falling block every 20
-    /// ticks (the client simulates the rest with the same physics), and the primed TNT on every
-    /// tick its fuse burns, sent with it. In full when their last move hit something.
+    /// Before the walk: who sees each falling block and primed TNT.
+    pub(crate) fn sim_show_all(&mut self) {
+        let mut list = std::mem::take(&mut self.bs.entities.list);
+        for e in list.iter_mut().filter(|e| !e.removed) {
+            self.sim_show(e);
+            e.track.begin(e.pos, e.vel, e.on_ground);
+        }
+        self.bs.entities.list = list;
+    }
+
+    /// Official server tracking, once the world has ticked: those born since shown, then the falling
+    /// block every 20 ticks (the client simulates the rest with the same physics), and the primed TNT
+    /// on every tick its fuse burns, sent with it. In full when their last move hit something.
     pub(crate) fn sim_track(&mut self) {
         use crate::mobs::track::Exact;
         let mut list = std::mem::take(&mut self.bs.entities.list);
         for e in list.iter_mut().filter(|e| !e.removed) {
-            self.sim_show(e);
+            if !e.track.seen() {
+                self.sim_show(e);
+            }
             let burnt = matches!(e.kind, EntKind::Tnt(fuse) if fuse != std::mem::replace(&mut e.sent_fuse, fuse));
             e.track.needs_sync |= burnt;
             let hit = e.body.as_ref().is_some_and(|b| b.horizontal_collision || b.vertical_collision);
@@ -1219,6 +1235,7 @@ impl Server {
                 let owner = self.living_owner(e.owner);
                 self.blast_direct_next(owner, e.id, |s| s.sim_entity_nbt(e)); // L10-COMBAT
                 self.proj.blast_name_next = owner.is_none().then(|| self.loose_display(Loose::Sim(e)));
+                self.proj.blast_silent_next = e.kept.silent;
                 // In water: state at the end of the previous tick, like the game.
                 self.tnt_explode(e.id, c, e.power, owner, wet, e.used_portal);
                 if seat.is_some() {

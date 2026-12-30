@@ -1202,15 +1202,28 @@ impl Server {
     pub(crate) fn drops_tick(&mut self) {
         crate::server::phase("items");
         use crate::walk::{Fam, bit};
-        self.walk_alone(bit(Fam::Item) | bit(Fam::Orb), Self::drops_track, Self::drops_post);
+        let after = |s: &mut Self| {
+            s.drops_post();
+            s.drops_track();
+        };
+        self.walk_alone(bit(Fam::Item) | bit(Fam::Orb), Self::drops_begin, after);
     }
 
-    /// Network tracking of the items and orbs BEFORE the walk, like the official server (the
-    /// client receives the state of the previous tick then does the current tick itself).
+    /// Before the walk: the clients hold the items and orbs where they are, none has ticked.
+    pub(crate) fn drops_begin(&mut self) {
+        for d in &mut self.life.drops {
+            d.ticked = false;
+            d.track.begin(d.pos, d.vel, d.on_ground);
+        }
+        for o in &mut self.life.orbs {
+            o.track.begin(o.pos, o.vel, o.on_ground);
+        }
+    }
+
+    /// Network tracking of the items and orbs once the world has ticked, like the official server.
     pub(crate) fn drops_track(&mut self) {
         let mut drops = std::mem::take(&mut self.life.drops);
         for d in drops.iter_mut() {
-            d.ticked = false;
             if !d.removed {
                 let (horizontal, vertical) = (d.body.horizontal_collision, d.body.vertical_collision);
                 let hit = crate::mobs::track::Exact::HitItem { horizontal, vertical };

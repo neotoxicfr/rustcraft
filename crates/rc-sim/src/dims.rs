@@ -1253,7 +1253,7 @@ impl Server {
             self.broadcast_changed_blocks();
         }
         self.bs.handling_tick = false;
-        self.tick_entities_with(with_player && !self.player_left_the_ticking_world());
+        self.tick_entities_with(with_player && !self.player_left_the_ticking_world(), |_| {});
         if runs {
             self.tick_block_entities();
         }
