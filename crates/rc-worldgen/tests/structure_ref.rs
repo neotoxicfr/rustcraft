@@ -53,7 +53,7 @@ fn check(w: &WorldData, dimension: &str, seed: i64, radius: i32) -> usize {
     }
     let Some(Nbt::List(listed)) = game.get("chunks") else { panic!("chunks") };
     let mut compared = 0;
-    let of_game: std::collections::HashMap<(i32, i32), Nbt> = listed
+    let of_game: std::collections::BTreeMap<(i32, i32), Nbt> = listed
         .iter()
         .map(|c| {
             let Nbt::Compound(fields) = c else { panic!("chunk") };

@@ -103,7 +103,7 @@ fn frozen_table_equals_every_old_formula() {
         ("i * pi * 2 / 65536", old_entry_pi_times_two),
     ];
     for (name, formula) in formulas {
-        let formula = |i: usize| if i % 0x4000 == 0 { FROZEN_SIN_TABLE[i] } else { formula(i) };
+        let formula = |i: usize| if i.is_multiple_of(0x4000) { FROZEN_SIN_TABLE[i] } else { formula(i) };
         let differences = (0..SIN_TABLE_LEN).filter(|&i| FROZEN_SIN_TABLE[i].to_bits() != formula(i).to_bits()).count();
         if cfg!(windows) {
             assert_eq!(first_difference(&FROZEN_SIN_TABLE, formula), None, "{name}");
