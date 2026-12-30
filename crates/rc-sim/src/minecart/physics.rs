@@ -919,11 +919,9 @@ impl Server {
                 c.fire = c.fire.min(0);
             }
             let freezing = thaws && crate::nbtio::int(&c.nbt, "TicksFrozen").unwrap_or(0) > 0;
-            if (was_on_fire && c.fire <= 0) || (was_freezing && !freezing) {
-                if self.may_hiss(c.id, c.silent) {
-                    let pitch = 1.6 + (c.rng.next_float() - c.rng.next_float()) * 0.4;
-                    self.world_sound("minecraft:entity.generic.extinguish_fire", 6, c.pos, 0.7, pitch);
-                }
+            if ((was_on_fire && c.fire <= 0) || (was_freezing && !freezing)) && self.may_hiss(c.id, c.silent) {
+                let pitch = 1.6 + (c.rng.next_float() - c.rng.next_float()) * 0.4;
+                self.world_sound("minecraft:entity.generic.extinguish_fire", 6, c.pos, 0.7, pitch);
             }
             if c.fire <= 0 && c.fire <= before {
                 c.fire = 0;
