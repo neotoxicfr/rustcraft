@@ -1084,10 +1084,10 @@ impl TerrainGenerator {
     }
 
     /// "Base" height (first free y) of a column without decoration or surface: non-air
-    /// (`WORLD_SURFACE_WG`) or blocking movement (`OCEAN_FLOOR_WG`); world bottom if nothing.
+    /// (`WORLD_SURFACE_WG`) or solid (`OCEAN_FLOOR_WG`); world bottom if nothing.
     pub fn base_height(&self, x: i32, z: i32, ocean_floor: bool) -> i32 {
         let b = &self.blocks;
-        let pred = |id: BlockId| if ocean_floor { b.blocks_motion(id) } else { !b.is_air(id) };
+        let pred = |id: BlockId| if ocean_floor { b.is_ground(id) } else { !b.is_air(id) };
         if let Some(layers) = &self.flat {
             return match layers.iter().rposition(|&id| pred(id)) {
                 Some(i) => self.world_min_y + i as i32 + 1,

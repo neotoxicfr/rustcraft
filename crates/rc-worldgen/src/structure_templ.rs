@@ -307,7 +307,7 @@ fn portal_y(g: &mut GenStart, p: VPlace, air_pocket: bool, surface: i32, span: i
         let mut n = 0;
         for col in &cols {
             let id = col.get((py - g.t.world_min_y) as usize).copied().unwrap_or(0);
-            if if ocean { tb.blocks_motion(id) } else { !tb.is_air(id) } {
+            if if ocean { tb.is_ground(id) } else { !tb.is_air(id) } {
                 n += 1;
                 if n == 3 {
                     return py;
@@ -328,16 +328,10 @@ pub fn nether_fossil(g: &mut GenStart, height: &crate::decor_pred::HeightP) -> O
     let mut y = height.sample(&mut g.rng, g.hctx);
     let col = g.t.base_column(x, z);
     let tb = &g.t.blocks;
-    let b = g.b;
-    let at = |y: i32| -> State {
-        let id = col.get((y - g.t.world_min_y) as usize).copied().unwrap_or(0);
-        b.state_from_str(tb.name(id)).unwrap_or(0)
-    };
+    let at = |y: i32| col.get((y - g.t.world_min_y) as usize).copied().unwrap_or(0);
     while y > sea {
-        let cur = at(y);
         y -= 1;
-        let below = at(y);
-        if b.is_air(cur) && (b.block_id("soul_sand") == Some(b.block(below)) || b.sturdy(below, Dir::Up)) {
+        if tb.is_air(at(y + 1)) && tb.is_ground(at(y)) {
             break;
         }
     }

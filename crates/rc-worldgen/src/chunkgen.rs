@@ -266,7 +266,7 @@ pub fn debug_state_at(x: i32, z: i32, state_count: usize, air: State) -> State {
     let width = ceil(n.sqrt());
     let height = ceil(n / width as f32);
     let (gx, gz) = (x / 2, z / 2);
-    if gx > width || gz > height {
+    if gx >= width || gz >= height {
         return air;
     }
     let index = (gx * width + gz).unsigned_abs() as usize;
@@ -1594,6 +1594,9 @@ mod tests {
         assert_eq!(debug_state_at(2, 3, n, air), air);
         assert_eq!(debug_state_at(-1, 3, n, air), air);
         assert_eq!(debug_state_at(0, 3, n, air), air);
+        // One row of cells per row of the grid: 173 rows of 174 states.
+        assert_eq!(debug_state_at(1, 2 * 172 + 1, n, air), 172);
+        assert_eq!(debug_state_at(1, 2 * 173 + 1, n, air), air);
         // Last partial row: indices outside the list = air.
         let last = (n as i32 - 1) / width;
         assert_eq!(debug_state_at(last * 2 + 1, (n as i32 - 1 - last * width) * 2 + 1, n, air), (n - 1) as State);

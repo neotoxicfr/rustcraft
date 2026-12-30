@@ -149,6 +149,13 @@ impl BlockTable {
         self.flags[id as usize] & (FLAG_AIR | FLAG_FLUID) == 0
     }
 
+    /// Solid cell of a column a structure is laid on: neither air nor a fluid of its own (a
+    /// waterlogged block is solid).
+    #[inline]
+    pub fn is_ground(&self, id: BlockId) -> bool {
+        self.flags[id as usize] & (FLAG_AIR | FLAG_WATER | FLAG_LAVA) == 0
+    }
+
     /// A solid the surface rules can overwrite in place: not air, no fluid, and it blocks motion
     /// (so it already counts in both generation height maps).
     #[inline]

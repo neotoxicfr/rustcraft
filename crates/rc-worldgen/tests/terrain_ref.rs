@@ -102,6 +102,34 @@ fn compare_biomes(label: &str, t: &TerrainGenerator, c: &ProtoTerrain, base: &st
     bad.len()
 }
 
+/// Columns a structure is laid on, against the probe (`.col`: position, bottom, highest block, highest
+/// solid, then S solid, W fluid, L lava, '.' air from the bottom up): the number of differences.
+fn compare_columns(label: &str, t: &TerrainGenerator, base: &str) -> usize {
+    let text = common::read_lines(&format!("{base}.col")).expect("columns");
+    let mut bad = 0;
+    for l in &text {
+        let p: Vec<&str> = l.split(' ').collect();
+        let [x, z, min_y, top, solid] = [0, 1, 2, 3, 4].map(|i| p[i].parse::<i32>().expect("column"));
+        let ours = t.base_column(x, z);
+        let kind = |id: u16| match () {
+            () if t.blocks.is_air(id) => '.',
+            () if t.blocks.is_lava(id) => 'L',
+            () if t.blocks.has_fluid(id) => 'W',
+            () => 'S',
+        };
+        let from = (min_y - t.world_min_y) as usize;
+        let column: String = ours[from..].iter().take(p[5].len()).map(|&id| kind(id)).collect();
+        let heights = (t.base_height(x, z, false) - 1, t.base_height(x, z, true) - 1);
+        // Without any block, the height is that of the bottom of the world.
+        let expected = (top.max(t.world_min_y - 1), solid.max(t.world_min_y - 1));
+        if column != p[5] || heights != expected {
+            eprintln!("{label}: column ({x}, {z}) {heights:?}, java {expected:?}\n  {column}\n  {}", p[5]);
+            bad += 1;
+        }
+    }
+    bad
+}
+
 #[test]
 fn terrain_matches_game() {
     let Some(lines) = common::read_lines("terrain_list.txt") else { return };
@@ -123,7 +151,7 @@ fn terrain_matches_game() {
         // is not worth tiles); prepared with the chunks next to it, it reads the shared tiles.
         let with_neighbours = [(cx, cz), (cx - 1, cz), (cx + 1, cz), (cx, cz - 1), (cx, cz + 1)];
         let base = format!("terrain_{dim}_{seed}_{cx}_{cz}");
-        let mut errs = 0;
+        let mut errs = compare_columns(l, t, &base);
         for (batch, prepared) in [(&with_neighbours[..1], "alone"), (&with_neighbours[..], "with its neighbours")] {
             let mut cache = BiomeCache::default();
             t.prepare_biomes(&mut cache, batch);
