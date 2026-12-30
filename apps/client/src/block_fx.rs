@@ -87,6 +87,7 @@ fn texture(device: &wgpu::Device, queue: &wgpu::Queue, img: &Image) -> wgpu::Tex
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let white = [255u8; 4];
     let data: &[u8] = if img.rgba.len() >= (size.width * size.height * 4) as usize { &img.rgba } else { &white };

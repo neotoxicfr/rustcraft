@@ -212,6 +212,7 @@ pub fn http_config() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope>
     static PROXY: OnceLock<Option<ureq::Proxy>> = OnceLock::new();
     let proxy = PROXY.get_or_init(|| config().proxy.proxy()).clone();
     ureq::Agent::config_builder()
+        .tls_config(rc_data::tls::config())
         .proxy(proxy)
         .user_agent(USER_AGENT)
         .accept(ACCEPT)

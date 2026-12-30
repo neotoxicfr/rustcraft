@@ -39,7 +39,7 @@ fn written(module: &naga::Module, dx12: bool) -> Result<(), String> {
     let options =
         hlsl::Options { shader_model: hlsl::ShaderModel::V5_1, fake_missing_bindings: true, ..Default::default() };
     let mut text = String::new();
-    let mut writer = hlsl::Writer::new(&mut text, &options, &hlsl::PipelineOptions { entry_point: None });
+    let mut writer = hlsl::Writer::new(&mut text, &options, &hlsl::PipelineOptions { entry_point: None, multisampled: false });
     writer.write(module, &info, None).map(|_| ()).map_err(|e| format!("DX12: {e}"))
 }
 
@@ -226,6 +226,7 @@ fn draw(
             format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         };
         device.create_texture_with_data(queue, &desc, Default::default(), bytes).create_view(&Default::default())
     };
@@ -360,6 +361,7 @@ fn draw(
                 format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         })
         .collect();

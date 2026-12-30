@@ -325,6 +325,7 @@ impl Rig {
                 format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let color = texture(FORMAT, wgpu::TextureUsages::COPY_SRC);
@@ -568,6 +569,7 @@ fn camera_bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, camera: &w
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
             .create_view(&wgpu::TextureViewDescriptor { dimension: Some(dimension), ..Default::default() })
     };

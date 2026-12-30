@@ -55,7 +55,6 @@ mod op {
     pub const NEGATE: u32 = 127;
     pub const INT_SUBTRACT: u32 = 130;
     pub const SUBTRACT: u32 = 131;
-    pub const DIVIDE: u32 = 136;
     pub const SHIFT_RIGHT: u32 = 195;
     pub const AND: u32 = 199;
     /// Vertical derivatives: plain, fine, coarse.
@@ -117,8 +116,7 @@ pub(crate) struct Links<'a> {
     pub height: u32,
     /// The target starts from its top row, and so do these resources; `None`: every image starts from the bottom one.
     pub screen: Option<&'a [&'a str]>,
-    /// DX12 has no size of points, and gives `w` where the program expects `1 / w` (naga 31 knows, naga 30 does not:
-    /// the test that draws the position fails when this one is no longer needed).
+    /// DX12 has no size of points.
     pub dx12: bool,
     /// How the fragment program reads each location.
     pub interpolation: HashMap<u32, Vec<u32>>,
@@ -411,7 +409,7 @@ impl<'a> Rewriter<'a> {
         let is_coord = |&&(id, _, storage): &&(u32, u32, u32)| {
             storage == STORAGE_INPUT && program.decoration(id, BUILTIN) == Some(FRAG_COORD)
         };
-        if (links.screen.is_some() || links.dx12)
+        if links.screen.is_some()
             && let Some(&(id, ty, _)) = program.variables.iter().find(is_coord)
         {
             let input = self.id();
@@ -469,12 +467,6 @@ impl<'a> Rewriter<'a> {
                 let y = self.value(op::EXTRACT, float, &[coord, 1]);
                 let y = self.value(op::SUBTRACT, float, &[height, y]);
                 coord = self.value(op::INSERT, four, &[y, coord, 1]);
-            }
-            if self.links.dx12 {
-                let one = self.global(op::CONSTANT, &[float, 1.0f32.to_bits()]);
-                let w = self.value(op::EXTRACT, float, &[coord, 3]);
-                let w = self.value(op::DIVIDE, float, &[one, w]);
-                coord = self.value(op::INSERT, four, &[w, coord, 3]);
             }
             put(&mut self.body, op::STORE, &[private, coord]);
         }

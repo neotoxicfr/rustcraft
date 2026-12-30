@@ -854,6 +854,7 @@ fn file(device: &wgpu::Device, queue: &wgpu::Queue, assets: &Assets, location: &
         format: FORMAT,
         usage: wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     };
     Image::new(device.create_texture_with_data(queue, &desc, Default::default(), &pixels.rgba))
 }

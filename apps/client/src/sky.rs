@@ -405,6 +405,7 @@ impl Sky {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         for (layer, img) in assets.celestial.iter().enumerate() {
             let img = if img.width == size && img.height == size { img.clone() } else { img.resized(size) };
@@ -439,6 +440,7 @@ impl Sky {
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             },
             wgpu::util::TextureDataOrder::LayerMajor,
             &end_img.rgba,
@@ -1522,6 +1524,7 @@ fn t_unif() {
                 format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let color = target(format, wgpu::TextureUsages::COPY_SRC);

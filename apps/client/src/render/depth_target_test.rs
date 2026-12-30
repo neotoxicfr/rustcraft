@@ -91,6 +91,7 @@ fn frame(device: &wgpu::Device, queue: &wgpu::Queue, store: wgpu::StoreOp, reade
         format: FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let color_view = color.create_view(&Default::default());
     let mut enc = device.create_command_encoder(&Default::default());
@@ -220,6 +221,7 @@ fn depth_store_cost() {
             format: FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
         .create_view(&Default::default());
     let forms = [

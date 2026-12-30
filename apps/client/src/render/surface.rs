@@ -33,7 +33,7 @@ pub(super) fn configure_surface(
         .formats
         .iter()
         .copied()
-        .find(|f| !f.is_srgb() && f.remove_srgb_suffix() == config.format.remove_srgb_suffix())
+        .find(|f| !f.has_srgb_suffix() && f.remove_srgb_suffix() == config.format.remove_srgb_suffix())
     {
         config.format = f;
     }
@@ -69,6 +69,7 @@ pub(super) fn depth_view(device: &wgpu::Device, w: u32, h: u32, sampled: bool) -
             format: wgpu::TextureFormat::Depth32Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | sampling,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
         .create_view(&wgpu::TextureViewDescriptor::default())
 }

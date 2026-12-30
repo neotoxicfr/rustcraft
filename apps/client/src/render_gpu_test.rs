@@ -212,6 +212,7 @@ fn render_timed(
             format: wgpu::TextureFormat::Rgba32Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     };
     let targets = [target("a"), target("b")];
@@ -453,6 +454,7 @@ fn resources(g: &Gpu, t: &rc_mesh::blocks::Tables, col: (i32, i32)) -> Res {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         },
         wgpu::util::TextureDataOrder::LayerMajor,
         &lightmap_bytes,

@@ -274,6 +274,7 @@ fn image_of(format: wgpu::TextureFormat) -> wgpu::TextureDescriptor<'static> {
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | drawn_and_read,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     }
 }
 

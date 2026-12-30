@@ -602,7 +602,7 @@ fn packed_shader_constants_gpu_bench() {
                 lines[form].draw(&mut target.pass(&mut enc, true), Layer::Depth);
                 let t = std::time::Instant::now();
                 let submitted = queue.submit([enc.finish()]);
-                let wait = wgpu::PollType::Wait { submission_index: Some(submitted), timeout: None };
+                let wait = wgpu::PollType::Wait { submission_index: submitted, timeout: None };
                 device.poll(wait).expect("GPU wait");
                 best[form] = best[form].min(t.elapsed().as_secs_f64() * 1e3);
             }
@@ -672,7 +672,7 @@ fn small_layer_writes_bench() {
                     let submitted = frame_uploader.submit(&queue, empty_frame());
                     times.push(t.elapsed().as_secs_f64() * 1e6);
                     if n % FRAMES_PER_TURN == FRAMES_PER_TURN - 1 {
-                        let wait = wgpu::PollType::Wait { submission_index: Some(submitted), timeout: None };
+                        let wait = wgpu::PollType::Wait { submission_index: submitted, timeout: None };
                         device.poll(wait).expect("GPU wait");
                     }
                 }

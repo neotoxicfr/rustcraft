@@ -441,7 +441,8 @@ fn ensure_server_jar(install: &Install, path: &Path, progress: &mut impl FnMut(&
         return Ok(());
     }
     progress("downloading the official server jar");
-    let mut resp = ureq::get(url).call().map_err(|e| Error::Download(format!("{url} : {e}")))?;
+    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(crate::tls::config()).build().into();
+    let mut resp = agent.get(url).call().map_err(|e| Error::Download(format!("{url} : {e}")))?;
     let mut bytes = Vec::new();
     resp.body_mut()
         .as_reader()

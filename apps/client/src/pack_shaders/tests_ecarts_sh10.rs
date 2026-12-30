@@ -228,6 +228,7 @@ fn picture(
             format,
             usage,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     };
     let drawn = wgpu::TextureUsages::RENDER_ATTACHMENT;
@@ -642,6 +643,7 @@ fn overlays_are_drawn_like_ours_in_their_place() {
             format: FORMAT,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let sheet = sheet.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -741,6 +743,7 @@ fn the_veil_of_the_portal_follows_its_file() {
             format: FORMAT,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = sheet.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),

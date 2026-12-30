@@ -593,6 +593,7 @@ fn icons_of_a_frame(
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let values = FrameValues { size: (64, 64), glint_strength: atlas.glint.1, ..Default::default() };
         packs.begin(&values, None);
