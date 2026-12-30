@@ -91,7 +91,6 @@ pub fn kind_for(name: &str) -> Kind {
 pub struct RuleTags {
     pub supports_vegetation: u16,
     pub supports_dry_vegetation: u16,
-    pub overrides_mushroom_light: u16,
     pub supports_lily_pad: u16,
     pub cannot_support_seagrass: u16,
     pub supports_sugar_cane: u16,
@@ -147,7 +146,6 @@ impl RuleTags {
         RuleTags {
             supports_vegetation: m,
             supports_dry_vegetation: m,
-            overrides_mushroom_light: m,
             supports_lily_pad: m,
             cannot_support_seagrass: m,
             supports_sugar_cane: m,
@@ -203,7 +201,6 @@ impl RuleTags {
         RuleTags {
             supports_vegetation: t("supports_vegetation"),
             supports_dry_vegetation: t("supports_dry_vegetation"),
-            overrides_mushroom_light: t("overrides_mushroom_light_requirement"),
             supports_lily_pad: t("supports_lily_pad"),
             cannot_support_seagrass: t("cannot_support_seagrass"),
             supports_sugar_cane: t("supports_sugar_cane"),
@@ -292,11 +289,7 @@ pub fn can_survive(r: &Region, s: State, p: [i32; 3]) -> bool {
             }
         }
         Kind::DryVegetation => tag(b, r.get_p(below(p)), t.supports_dry_vegetation),
-        Kind::Mushroom => {
-            let d = r.get_p(below(p));
-            // Zero light during generation: the light condition is always true.
-            tag(b, d, t.overrides_mushroom_light) || b.solid_render(d)
-        }
+        Kind::Mushroom => b.facts(r.get_p(below(p))).center_up(),
         Kind::LeafLitter => b.sturdy(r.get_p(below(p)), Dir::Up),
         Kind::Carpet => !b.is_air(r.get_p(below(p))),
         Kind::MossyCarpet => {

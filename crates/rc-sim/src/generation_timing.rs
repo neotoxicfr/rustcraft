@@ -13,8 +13,6 @@
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use crate::generation::MushroomLightCounts;
-
 /// Origin of the `[t s]` dates of the generation lines.
 static LOG_ORIGIN: OnceLock<Instant> = OnceLock::new();
 
@@ -46,7 +44,7 @@ pub(crate) enum Phase {
     Bookkeeping,
     /// Decoration, class by class (each class in parallel).
     Decoration,
-    /// Post-processing of the targets, single-threaded (light of the chunks with mushrooms included).
+    /// Post-processing of the targets, single-threaded.
     PostProcessing,
     /// Column scans, light and conversion to a full chunk of the targets (parallel).
     LightAndConversion,
@@ -112,10 +110,6 @@ pub(crate) struct BatchTiming {
     /// Light work counted by `rc_light::stats` during each phase (CPU time summed over the threads;
     /// the counter is process-wide, so another generator running at the same time adds to it).
     pub(crate) light: [rc_light::stats::Totals; PHASES.len()],
-    /// Targets whose post-processing needed their light (marked mushrooms).
-    pub(crate) mushroom_chunks: usize,
-    /// Marked mushrooms per way their light was settled (`generation_mushroom_light.rs`).
-    pub(crate) mushrooms_settled: MushroomLightCounts,
 }
 
 impl BatchTiming {
@@ -140,21 +134,14 @@ impl BatchTiming {
         format!(
             "[perf] [{at_seconds:>6.1} s] generation batch {batch}: {chunks} chunks, {:.2} ms, {threads} threads; \
              phases ms: {}; single-threaded {:.2} ms; decoration ms/regions: {}; light CPU ms: \
-             post-processing {} with {} mushroom chunks, new {}, relit {}; marked mushrooms settled by \
-             support {}, open sky {}, dark {}, nearby search {}, full light {}",
+             post-processing {}, new {}, relit {}",
             ms(self.total),
             phases.join(", "),
             ms(self.single_threaded()),
             groups.join(" "),
             light(Phase::PostProcessing),
-            self.mushroom_chunks,
             light(Phase::LightAndConversion),
             light(Phase::Relight),
-            self.mushrooms_settled.support_decides,
-            self.mushrooms_settled.open_sky,
-            self.mushrooms_settled.dark,
-            self.mushrooms_settled.nearby_search,
-            self.mushrooms_settled.needs_full_light,
         )
     }
 }
@@ -208,19 +195,6 @@ impl BatchClock {
         }
     }
 
-    pub(crate) fn mushroom_chunk(&mut self) {
-        if let Some(r) = &mut self.running {
-            r.timing.mushroom_chunks += 1;
-        }
-    }
-
-    /// Marked mushrooms of a target, per way their light was settled (`generation_mushroom_light.rs`).
-    pub(crate) fn mushrooms_settled(&mut self, counts: &MushroomLightCounts) {
-        if let Some(r) = &mut self.running {
-            r.timing.mushrooms_settled.add(counts);
-        }
-    }
-
     /// Ends the batch at its last lap; `None` when off.
     pub(crate) fn finish(self) -> Option<(BatchTiming, f64)> {
         let mut r = self.running?;
@@ -265,12 +239,11 @@ mod tests {
         }
         let g = c.now();
         c.decoration_group(g, 3);
-        c.mushroom_chunk();
         let (t, _) = c.finish().expect("clock on");
         let sum: Duration = t.phases.iter().sum();
         assert_eq!(sum, t.total, "phases must add up to the batch");
         assert!(t.phases.iter().all(|d| *d >= Duration::from_micros(200)), "{:?}", t.phases);
-        assert_eq!((t.decoration_groups.len(), t.decoration_groups[0].1, t.mushroom_chunks), (1, 3, 1));
+        assert_eq!((t.decoration_groups.len(), t.decoration_groups[0].1), (1, 3));
         assert!(t.single_threaded() < t.total);
     }
 
@@ -280,7 +253,6 @@ mod tests {
         c.lap(Phase::Terrain);
         assert!(c.now().is_none());
         c.decoration_group(Some(Instant::now()), 1);
-        c.mushroom_chunk();
         assert!(c.finish().is_none());
     }
 
@@ -320,6 +292,6 @@ mod tests {
         t.decoration_groups = vec![(Duration::from_micros(250), 4)];
         let l = t.line(12.34, 7, 24, 32);
         assert!(l.starts_with("[perf] [  12.3 s] generation batch 7: 24 chunks, 3.50 ms, 32 threads; phases ms: load 0.00, biomes 0.00, terrain 2.00, "), "{l}");
-        assert!(l.contains("eviction 0.00; single-threaded 1.50 ms; decoration ms/regions: 0.25/4; light CPU ms: post-processing 0.00 (0 chunks) with 0 mushroom chunks"), "{l}");
+        assert!(l.contains("eviction 0.00; single-threaded 1.50 ms; decoration ms/regions: 0.25/4; light CPU ms: post-processing 0.00 (0 chunks), new "), "{l}");
     }
 }

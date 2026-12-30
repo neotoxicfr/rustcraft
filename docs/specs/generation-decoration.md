@@ -88,11 +88,11 @@ twice is taken twice), the state read once. A state holding a fluid runs that fl
 liquid block then starts its bubble column; any other block receives the
 shape update from its six neighbours. The chunk's saved ticks join the queue right after, their
 delay counted from there. Ours: the generation settles the shapes of the structures' blocks, the
-mushrooms and the bubble columns (`post_process_full_lit`); every fluid and the other blocks stay in
+mushrooms and the bubble columns (`post_process_full`); every fluid and the other blocks stay in
 the list saved with the chunk and the server takes them up (`blocks/wake.rs`). A mushroom (brown, red) only stays if the block
-below lifts the light requirement (tag `overrides_mushroom_light_requirement`) or if the
-raw brightness (max of sky and blocks) is below 13 and the block below is full for rendering; otherwise
-it becomes air. The singleplayer therefore lights first the chunks that have marked mushrooms.
+below holds the centre of its upper face; otherwise it becomes air. Its light no longer counts since
+26.4.1 (up to 26.3: raw brightness below 13 on a full block, unless the tag
+`overrides_mushroom_light_requirement` lifted it).
 
 ### 1.1 Secondary generators
 

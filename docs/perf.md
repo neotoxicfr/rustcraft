@@ -17873,3 +17873,7 @@ ore vein is a list of spans per column. The switches that chose between two ways
 gone went with it: `ZOOM_MEMO`, `ORE_COL`, `CAVE_TOP_COLUMN_MEMO`, `CAVE_TOP_FROM_CHUNK_BIOMES` and the
 paths of the caves' top material. The measures above that name them are history. No allocation per
 block was added; the new code was not measured on a quiet machine yet.
+
+The light of the marked mushrooms (`generation_mushroom_light.rs`, `MUSHROOM_LIGHT_DECISION`,
+`MUSHROOM_LIGHT_NEARBY_SEARCH`) is gone too: since 26.4.1 the game no longer reads it, so the
+post-processing of a chunk lights nothing. `rc_light::raw_light_at_least` has no caller left.
