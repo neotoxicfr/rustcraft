@@ -67,7 +67,7 @@ pub enum Layer {
 }
 
 /// Segment lists: opaque depth, translucent depth, opaque front, translucent
-/// front, crosshair, then fishing lines and opaque points, both of the depth.
+/// front, crosshair, then fishing lines and opaque points, both of the depth: the points read it and do not write it.
 const OPAQUE: usize = 0;
 const TRANSLUCENT: usize = 1;
 const FRONT_OPAQUE: usize = 2;
@@ -496,7 +496,7 @@ impl DebugLines {
         }
         by_packs(Family::WorldText, Place::Last, pass);
         if !by_packs(Family::Debug, Place::Traces, pass) {
-            self.draw_segments(pass, POINTS, 0);
+            self.draw_segments(pass, POINTS, 1);
         }
         if !(lines && self.packs_may_draw_cubes()) {
             self.show_air.draw(pass, &self.bind);
@@ -939,7 +939,7 @@ impl DebugLines {
             texts(pass);
         }
         if !by_packs(Family::Debug, Place::Traces, pass) {
-            self.draw_segments(pass, POINTS, 0);
+            self.draw_segments(pass, POINTS, 1);
         }
         if !self.opaque_faces {
             faces(pass);
