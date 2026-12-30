@@ -108,7 +108,8 @@ fn listener_slot_never_torn() {
     let slot = Arc::new(ListenerSlot::default());
     slot.store(Listener { pos: [0.0; 3], forward: [0.0; 3], up: [0.0; 3] });
     let stop = Arc::new(AtomicBool::new(false));
-    let (s, st) = (slot.clone(), stop.clone());
+    let read = Arc::new(AtomicU32::new(0));
+    let (s, st, r) = (slot.clone(), stop.clone(), read.clone());
     let w = std::thread::spawn(move || {
         let mut i = 0u32;
         while !st.load(Ordering::Relaxed) {
@@ -116,6 +117,11 @@ fn listener_slot_never_torn() {
             let f = i as f32;
             s.store(Listener { pos: [v, v, v], forward: [f, f, f], up: [f, f, f] });
             i = i.wrapping_add(1);
+            // Bursts, each waiting for one read: a writer that never stops can keep the reader out for good.
+            let before = r.load(Ordering::Relaxed);
+            while i.is_multiple_of(64) && r.load(Ordering::Relaxed) == before && !st.load(Ordering::Relaxed) {
+                std::thread::yield_now();
+            }
         }
     });
     // A fixed number of complete reads while the writer has written as many values, whatever
@@ -132,6 +138,7 @@ fn listener_slot_never_torn() {
                 assert!(l.forward.iter().chain(&l.up).all(|&x| x == f), "{l:?}");
                 assert!((f64::from(f) - v).abs() <= v * 1e-6, "{l:?}");
                 seen += 1;
+                read.store(seen, Ordering::Relaxed);
             }
             None => skipped += 1,
         }
