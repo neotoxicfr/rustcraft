@@ -325,7 +325,7 @@ impl Server {
         facing: LoadedFacing,
         riders: &mut Vec<Mob>,
     ) -> Mob {
-        let mut m = self.new_mob(kind, pos, 0.0);
+        let mut m = self.new_mob_facing_south(kind, pos);
         let mut full = n.clone();
         let passengers = crate::mobs::mounts::riding::take_passengers(&mut full);
         crate::nbtio::set(&mut full, "id", Nbt::String(ty.to_owned()));

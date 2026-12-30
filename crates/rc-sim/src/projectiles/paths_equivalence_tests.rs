@@ -314,11 +314,12 @@ fn shoot_at_player(p: &mut Probe, id: i32) {
 /// ECART-M16: an item stopped by a block is sent at its full place when the encoded step would not
 /// land there; with that rule alone turned off 0x0b07_f227_166a_731b comes back (measured). And a
 /// summoned mob faces exactly south, so the skeleton whose arrow sends the fireball back aims it south
-/// (ECART-M43), and draws nothing for it; with the draw put back and the rule above turned off
-/// 0x1555_0b8f_fa54_7bdb comes back (measured).
+/// (ECART-M43): 0xeca5_a59f_2243_c034 with nothing drawn for it (measured).
+/// ECART-CP-02R: the angle that mob is made with is drawn all the same, then lost; without that draw
+/// alone the value just above comes back (measured).
 #[test]
 fn archers_trace_is_the_same_on_every_path() {
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0xeca5_a59f_2243_c034);
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x06df_856a_7671_f071);
 }
 
 // ---------- Dimension change during a projectile's tick ----------
@@ -736,10 +737,12 @@ fn fishing(p: &mut Probe, trace: &mut Vec<String>) {
 /// 0xb47d_6464_d92f_c9ea comes back, the value of the code before (measured).
 /// ECART-M16: a bobber is only told to those who hold its chunk, which the scene now sends; without
 /// the light and the blocks of the roof told with it 0x500b_34f8_48a8_c7e5 comes back (measured).
+/// ECART-CP-02R: with nothing around, a movement under 1e-7 is made, like the game's; with it
+/// refused again 0x570a_f290_9895_21d9 comes back (measured).
 #[test]
 fn fishing_is_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x570a_f290_9895_21d9);
+    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x53a4_a6be_3e3d_afce);
 }
 
 // ---------- Mace smash of a mob ----------

@@ -307,9 +307,12 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// And a mob appears with its head and its body to the south whatever its yaw, which is no longer
 /// brought back between -180 and 180; with both put back b5064fcb…daae, 337,243 comes back
 /// (measured).
+/// Then ECART-CP-02R: the cubes start with a direction of their own (alone d2ff7fbe…4715, 339,873)
+/// and the rabbits towards the origin of the world (alone 12bfc5c7…1c48, 336,102); without either
+/// cd792151…c26c, 337,204 comes back (measured).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("cd7921515088001a8b4b36f6694538422feae434dadc5987df524157ff2dc26c", 337_204);
+    ("99bf28eea6b23c3ea70708d429cd01e21f3c610c03a5fa71f2f3e95b851c521e", 346_407);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).

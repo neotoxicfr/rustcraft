@@ -276,21 +276,22 @@ fn run_scenes(tag: &str, before: impl FnOnce() + Send + 'static) -> Option<Vec<(
 
 /// Digests of the code before the shared walker (recorded on Windows, on `main` 2e768c2f), then with
 /// the size and the drag of TNT in single precision (all of them the former ones again without it,
-/// measured).
+/// measured). Then ECART-CP-02R: a blown-up TNT draws its angle before its fuse, like the game; with
+/// the former order alone put back all of them are the former ones again, from 3b0354af9d506a88 for
+/// the primed TNT to 8034538fd1394bb7 for the blocks (measured). A mob summoned to face south
+/// (ECART-M16) still draws the angle it is made with; without that draw all of them change, from
+/// b8fb847f4b10124d for the primed TNT to 65b84ccfacc05286 for the blocks (measured).
 const FROZEN: &[(&str, &str)] = &[
-    ("primed tnt", "3b0354af9d506a88"),
-    // ECART-M16: a summoned mob faces exactly south, like the game's, and draws nothing for it; with
-    // the former draw put back 2af87e7b2ea293f0, 805529d2f9557a75 and e171a3bd019b21db again, and
-    // 8034538fd1394bb7 for the blocks below (measured).
-    ("cells", "7779fa4e588d8e35"),
-    ("items", "2016e96b2b272cc8"),
-    ("mobs", "e61936f9839672f2"),
-    ("decorations", "eb3c7dd8ef42a80d"),
+    ("primed tnt", "71d0ed00fe626d29"),
+    ("cells", "9ff0d4b8d980291b"),
+    ("items", "b28e68409da75abe"),
+    ("mobs", "97fa0c229fa834fd"),
+    ("decorations", "56b1b1d4c660cd67"),
     // Player boxes in single precision; with the former double sizes c57c813a84dd981a again. Then
     // ECART-M12: the player's velocity on the server is simulated at each tick; with the former
     // damping and sending alone put back 7dc2629fbc8f8e6f again (measured).
-    ("player", "5f8fd7391320a3c4"),
-    ("blocks", "611d981c1ebeaa06"),
+    ("player", "7cdc9992dc49e114"),
+    ("blocks", "a5233ee5c37ef9bd"),
 ];
 
 /// Median of 3 timings of `n` calls of `f`, in microseconds per call.

@@ -399,8 +399,10 @@ fn run_pen(tag: &str) -> PenRun {
 /// with the spit's former seed alone put back 0x225b_68bd_6eef_88c6 … 0x3895_df3f_ee70_a0fa come
 /// back (checked). Then ECART-M16: the two jockeys sit where the game puts them, lower on the spider,
 /// behind the middle of the chicken; both on top of the box again, 0x8d5e_51b3_db81_abf8 …
-/// 0x0b38_5016_de53_7180 come back (checked). The old and the new search paths give the values below
-/// alike.
+/// 0x0b38_5016_de53_7180 come back (checked). Then ECART-CP-02R: a rabbit starts towards the origin
+/// of the world, no longer towards its own place; with that place alone put back the last two are
+/// 0x6222_410c_176d_6014 and 0x8daf_3984_21f0_b175 again (checked). The old and the new search paths
+/// give the values below alike.
 const PEN_CHECKPOINTS: [u64; 8] = [
     0x61e7_d7f1_455f_335c,
     0x1b2f_772d_2b75_a52e,
@@ -408,8 +410,8 @@ const PEN_CHECKPOINTS: [u64; 8] = [
     0x0435_66c2_36e7_9831,
     0x371d_65ca_5d5c_a9d2,
     0x4029_262e_a8ff_c60a,
-    0x6222_410c_176d_6014,
-    0x8daf_3984_21f0_b175,
+    0xe745_4359_96ab_ed15,
+    0x6ca6_6834_cb67_c63c,
 ];
 
 fn check_pen(run: &PenRun, what: &str) {

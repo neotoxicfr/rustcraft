@@ -3408,7 +3408,6 @@ server and an instrumented reference model.
   tool = key), key consumed (not in creative), player rewarded (128 at most), unlocking
   (sound, 14 ticks), then ejection of one item every 20 ticks (event 3017, sound pitch
   according to progress). Wrong key or already rewarded player: refusal sound (15-tick gap).
-- Differences: ominous thrower not saved (life of 6 s at most); chunks never unloaded
-  (only the cap counting takes it into account); natural groups drawn around the host only
-  (the per-player local caps count every player, but only show there); the trial spawner
-  spawns mobs only.
+- Differences: chunks never unloaded (only the cap counting takes it into account); natural
+  groups drawn around the host only (the per-player local caps count every player, but only
+  show there); the trial spawner spawns mobs only.
