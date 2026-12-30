@@ -458,7 +458,8 @@ pub type RegistryEntries = Vec<(String, Option<rc_proto::nbt::Nbt>)>;
 /// Synchronised registries handed to the application as [`Event::Registry`], from a server
 /// (network) as from the integrated one: animal variants (network order, optional contents),
 /// enchantments (tooltips, click fingerprints), dialogs (`show_dialog` by identifier), banner
-/// patterns, trims, instruments, jukebox songs, damage types (hurt sounds), block sound sets, test
+/// patterns, trims, instruments, jukebox songs, damage types (hurt sounds), block sound sets, block
+/// transformers (what an axe, a hoe or a shovel makes of a block, guessed on the click), test
 /// instances.
 pub fn registry_kept_by_app(name: &str) -> bool {
     name.ends_with("_variant")
@@ -473,6 +474,7 @@ pub fn registry_kept_by_app(name: &str) -> bool {
                 | "minecraft:jukebox_song"
                 | "minecraft:damage_type"
                 | "minecraft:block_sound_set"
+                | "minecraft:block_transformer"
                 | "minecraft:test_instance"
         )
 }
@@ -569,6 +571,25 @@ mod tests {
     fn offline_uuid_matches_reference() {
         // Reference value computed by the official server for "Banc" (usercache.json).
         assert_eq!(format!("{:032x}", super::offline_uuid("Banc")), REFERENCE.replace('-', ""),);
+    }
+
+    /// The application reads these registries by name when they arrive: one that the filter stops
+    /// leaves its table empty for the whole game, without a word.
+    #[test]
+    fn the_registries_the_application_reads_are_handed_over() {
+        for name in [
+            "block_sound_set",
+            "block_transformer",
+            "damage_type",
+            "enchantment",
+            "instrument",
+            "banner_pattern",
+            "jukebox_song",
+            "test_instance",
+        ] {
+            assert!(super::registry_kept_by_app(&format!("minecraft:{name}")), "{name}");
+        }
+        assert!(!super::registry_kept_by_app("minecraft:worldgen/biome"));
     }
 
     const REFERENCE: &str = "6c36f763-6526-3b48-9820-8f008743cbeb";
