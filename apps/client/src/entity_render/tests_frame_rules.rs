@@ -290,6 +290,7 @@ fn pass_over<'a, D: FnOnce(&wgpu::BindGroup, &mut wgpu::RenderPass<'_>)>(
             format,
             usage,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     };
     let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;

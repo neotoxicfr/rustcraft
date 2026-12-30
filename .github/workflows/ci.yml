@@ -51,9 +51,9 @@ jobs:
           fi
           files=$(git diff --name-only "$base" HEAD)
           echo "$files"
-          # Read by no build and no test: root Markdown and licences, docs, release packaging and
+          # Read by no build and no test: root Markdown and licences, the dependency rules, docs, release packaging and
           # the repository and review settings other than this workflow.
-          not_rust='^([^/]+\.md|LICENSE-[^/]+|\.gitignore|docs/.*|packaging/.*|\.github/(ISSUE_TEMPLATE/.*|[^/]+|workflows/(audit|release|reproducibility|automerge)\.yml))$'
+          not_rust='^([^/]+\.md|LICENSE-[^/]+|deny\.toml|\.gitignore|docs/.*|packaging/.*|\.github/(ISSUE_TEMPLATE/.*|[^/]+|workflows/(audit|release|reproducibility|automerge)\.yml))$'
           # Read by the Python tool tests: the tools, what they package (packaging, licences), the
           # release recipe they check (release and reproducibility workflows, its doc, the cargo
           # settings, Cargo.lock) and the Rust sources whose variables and menus the scenes drive.

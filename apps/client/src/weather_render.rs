@@ -469,6 +469,7 @@ impl Wall {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         for (i, l) in levels.iter().enumerate() {
             queue.write_texture(
@@ -546,6 +547,7 @@ pub fn upload_texture(device: &wgpu::Device, queue: &wgpu::Queue, img: &Image) -
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     queue.write_texture(
         tex.as_image_copy(),

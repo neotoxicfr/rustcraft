@@ -288,6 +288,7 @@ impl Rig {
                 format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let color = texture(FORMAT, wgpu::TextureUsages::COPY_SRC);

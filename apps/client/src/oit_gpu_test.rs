@@ -249,6 +249,7 @@ impl<'a> Run<'a> {
                 format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let color = target(FORMAT, wgpu::TextureUsages::empty());

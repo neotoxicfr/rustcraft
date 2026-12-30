@@ -253,7 +253,7 @@ impl Uploader {
     }
 
     /// Submits `cmd` preceded by the transit of the pending writes.
-    pub fn submit(&mut self, queue: &wgpu::Queue, cmd: wgpu::CommandBuffer) -> wgpu::SubmissionIndex {
+    pub fn submit(&mut self, queue: &wgpu::Queue, cmd: wgpu::CommandBuffer) -> Option<wgpu::SubmissionIndex> {
         let index = match self.finish() {
             Some(transit) => {
                 self.stats.command_buffers += 2;

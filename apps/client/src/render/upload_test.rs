@@ -649,6 +649,7 @@ fn proof_textures(device: &wgpu::Device) -> [wgpu::Texture; 3] {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     };
     [texture(16, 16, 1, 1), texture(7, 5, 3, 1), texture(64, 64, 2, 2)]
@@ -802,6 +803,7 @@ fn a_large_texture_write_ending_off_a_word_arrives_whole() {
         format: wgpu::TextureFormat::R8Unorm,
         usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let (row, rows) = (u64::from(size.width), u64::from(size.height));
     let padded = row.next_multiple_of(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
@@ -898,7 +900,7 @@ fn bench_run(
         let idx = up.submit(queue, enc.finish());
         submit_ns += ts.elapsed().as_nanos();
         if f % 3 == 2 {
-            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(idx), timeout: None });
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: idx, timeout: None });
         }
     }
     let us = |ns: u128| ns as f64 / 1e3 / f64::from(frames);

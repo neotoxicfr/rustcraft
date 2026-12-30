@@ -142,6 +142,7 @@ fn record(
         format: FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let grid = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("texture dump"),
@@ -264,6 +265,7 @@ mod tests {
             format: FORMAT,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         };
         let order = wgpu::util::TextureDataOrder::LayerMajor;
         let texture = device.create_texture_with_data(&queue, &descriptor, order, &data);

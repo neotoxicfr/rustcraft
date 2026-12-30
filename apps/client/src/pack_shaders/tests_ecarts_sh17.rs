@@ -339,6 +339,7 @@ fn the_water_goes_to_the_stages_and_back() {
                 format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let levels = image(wgpu::TextureFormat::Rgba8Unorm);
@@ -395,6 +396,7 @@ fn an_outline_in_high_contrast_is_not_gathered() {
                 format: wgpu::TextureFormat::Rgba16Float,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             image.create_view(&Default::default())
         };
