@@ -214,7 +214,7 @@ public class AtlasOracle {
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-        net.minecraft.client.renderer.texture.atlas.SpriteSources.bootstrap();
+        net.minecraft.client.core.registries.BuiltInClientRegistries.bootStrap();
         List<String> rest = List.of(args).subList(2, args.length);
         StringBuilder out = new StringBuilder();
         switch (args[0]) {

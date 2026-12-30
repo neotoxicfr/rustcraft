@@ -332,6 +332,8 @@ mod tests_g6f11;
 #[cfg(test)]
 mod tests_g3f11;
 #[cfg(test)]
+mod tests_every_block; // every block and item of the installed game placed, used and ticked
+#[cfg(test)]
 mod tests_g3f13;
 #[cfg(test)]
 mod tests_chunk_tickets; // pearl and fight tickets, state kept with its dimension

@@ -297,8 +297,11 @@ fn crowd_on_course(n: usize, ticks: i32) -> (String, usize) {
 /// 24,863 comes back (checked). Then by ECART-CP-11: items splash in the course's water; without
 /// their splash "f9a71bcd…69ff", 24,822 comes back (checked). Then by ECART-CP-06: the voice of a hurt
 /// player draws no pitch; with its two draws put back "fc1a90ca…3cde", 24,826 comes back (checked).
+/// Then by 26.4.1: the undead no longer freeze and a block without a fall sound sends none. With those
+/// two rules put in the 26.3 code, its trace is this one line by line, the numbers written as names, the
+/// ice of the course naming its own sounds (measured); "f2d72b63…21b1", 24,801 before.
 const CROWD_ON_COURSE: (&str, usize) =
-    ("f2d72b6323f860e4aea5c1f28afcfdcd262fae768874a16060b13b648fca21b1", 24_801);
+    ("988ee49aa37167d8c5c881ec78af41c0bd1ed712480e4a48c323f07c2217ef43", 24_968);
 
 /// 1,000 mobs, 400 ticks on the course: same bodies and sounds as the stored fingerprint, in a
 /// fresh thread (the per-thread test seed restarts there).
