@@ -336,6 +336,7 @@ pub(super) fn object_kind(k: &str) -> bool {
     matches!(
         k,
         "snowball"
+            | "ice_ball"
             | "egg"
             | "ender_pearl"
             | "eye_of_ender"
@@ -419,6 +420,7 @@ pub(super) fn shadow(k: &str) -> Option<(f32, f32)> {
         | "glow_item_frame"
         | "leash_knot"
         | "snowball"
+        | "ice_ball"
         | "egg"
         | "ender_pearl"
         | "eye_of_ender"
@@ -702,7 +704,7 @@ impl EntityRenderer {
         let t = Mat4::from_translation(Vec3::from(rel));
         let age = e.age as f32 + pt;
         Some(match k {
-            "snowball" | "egg" | "ender_pearl" | "eye_of_ender" | "splash_potion" | "lingering_potion"
+            "snowball" | "ice_ball" | "egg" | "ender_pearl" | "eye_of_ender" | "splash_potion" | "lingering_potion"
             | "experience_bottle" | "fireball" | "small_fireball" => {
                 // Hidden at the start: not stuck to the shooter's screen.
                 let d2: f64 = (0..3).map(|i| (p[i] - cam[i]).powi(2)).sum();
@@ -714,6 +716,7 @@ impl EntityRenderer {
                     "fireball" => ("minecraft:fire_charge", 3.0, true),
                     "small_fireball" => ("minecraft:fire_charge", 0.75, true),
                     "snowball" => ("minecraft:snowball", 1.0, false),
+                    "ice_ball" => ("minecraft:ice_ball", 1.0, false),
                     "egg" => ("minecraft:egg", 1.0, false),
                     "ender_pearl" => ("minecraft:ender_pearl", 1.0, false),
                     "splash_potion" => ("minecraft:splash_potion", 1.0, false),

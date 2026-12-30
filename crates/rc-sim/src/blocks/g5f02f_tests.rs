@@ -42,25 +42,20 @@ fn consume(w: &mut W, id: &str) -> Vec<Event> {
     evs
 }
 
-/// Finishing a food item: the consumable's sound (neutral category, volume 1, pitch 1 ± 0.4) just
-/// before the burp; the component's own sound replaces the default one (honey bottle).
+/// Finishing a food item: the client of the eater plays its sound and the burp, the server sends it
+/// neither.
 #[test]
-fn food_finish_plays_consumable_sound_before_burp() {
+fn the_eater_plays_the_end_of_its_meal_by_itself() {
     let mut w = world("g5f02f-eat");
     for (item, sound) in [
         ("minecraft:bread", "minecraft:entity.generic.eat"),
         ("minecraft:honey_bottle", "minecraft:item.honey_bottle.drink"),
     ] {
         let evs = consume(&mut w, item);
-        let eat = sounds(&w, &evs, sound);
-        let burp = sounds(&w, &evs, "minecraft:entity.player.burp");
-        assert_eq!(eat.len(), 1, "{item}: one finish sound");
-        assert_eq!(burp.len(), 1, "{item}: one burp");
-        let (i, s) = eat[0];
-        assert!(i < burp[0].0, "{item}: sound before the burp");
-        assert_eq!((s.category, s.volume), (6, 1.0), "{item}: neutral, volume 1");
-        assert!((0.6..=1.4).contains(&s.pitch), "{item}: pitch {}", s.pitch);
-        assert_eq!(s.pos, Some(w.p.s.pos), "{item}: at the player's position");
+        assert!(evs.iter().any(|e| matches!(e, Event::Entity(rc_client::EntityEvent::Event { event: 9, .. }))), "{item}");
+        for name in [sound, "minecraft:entity.player.burp"] {
+            assert!(sounds(&w, &evs, name).is_empty(), "{item}: {name} sent back");
+        }
     }
 }
 

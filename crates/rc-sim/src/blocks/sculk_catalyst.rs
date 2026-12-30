@@ -214,10 +214,9 @@ impl Server {
         if charged { CatalystHeard::BloomedWithCharges } else { CatalystHeard::Bloomed }
     }
 
-    /// The installed player's death heard at `at` (its own death, or a decoration's attributed
-    /// to it): its reward (level x 7, at most 100; nothing when the inventory is kept or in
-    /// spectator mode) is taken once. After that, no orb drops at its death and no catalyst
-    /// reacts to it any more, until it respawns.
+    /// The installed player's death heard at `at`: its reward (level x 7, at most 100; nothing when
+    /// the inventory is kept or in spectator mode) is taken once. After that, no orb drops at its
+    /// death and no catalyst reacts to it any more, until it respawns.
     pub(crate) fn catalyst_takes_player_experience(&mut self, at: [f64; 3]) -> CatalystHeard {
         if self.life.vit.experience_taken {
             return CatalystHeard::Nothing;
@@ -229,9 +228,8 @@ impl Server {
         heard
     }
 
-    /// Mob `m`'s death heard at `at` (its own, or a decoration's attributed to it), taken once
-    /// like the player's. With charges, the player who hurt it last earns
-    /// `kill_mob_near_sculk_catalyst` with the blow `ty` from `by`.
+    /// Mob `m`'s death heard at `at`, taken once like the player's. With charges, the player who hurt
+    /// it last earns `kill_mob_near_sculk_catalyst` with the blow `ty` from `by`.
     pub(crate) fn catalyst_takes_mob_experience(
         &mut self,
         m: &mut crate::mobs::mob::Mob,
@@ -251,36 +249,10 @@ impl Server {
         heard
     }
 
-    /// A decoration died at `at`. The game names as the dead whoever the death is attributed
-    /// to (the player who broke it, the author of the blast), so the catalysts take that one's
-    /// experience. Without an author an armor stand is its own dead (`living`: it blooms a
-    /// catalyst, with nothing to give) and something hung on a block is not heard at all.
-    pub(crate) fn catalyst_hears_decoration_death(&mut self, at: [f64; 3], author: Option<Ent>, living: bool) {
-        match author {
-            Some(Ent::Player) => {
-                self.catalyst_takes_player_experience(at);
-            }
-            Some(Ent::Mob(id)) => self.catalyst_takes_author_mob_experience(id, at),
-            None if living => {
-                self.catalyst_takes_death(at, true, |_| 0);
-            }
-            None => {}
-        }
-    }
-
-    /// The experience of mob `id`, author of a decoration's death. A mob held out of the list
-    /// for its own tick (a creeper exploding) is only seen as a copy: its draw and the taken
-    /// mark are lost with the copy, which is harmless since it is removed right after.
-    fn catalyst_takes_author_mob_experience(&mut self, id: i32, at: [f64; 3]) {
-        // Without the mob's last damage source, the player's attack stands for it.
-        let (ty, by) = ("minecraft:player_attack", Some(Ent::Player));
-        if let Some(i) = self.mob_index(id) {
-            let mut m = self.mobs.list.take(i).expect("mob");
-            self.catalyst_takes_mob_experience(&mut m, at, ty, by);
-            self.mobs.list.put(i, m);
-        } else if let Some(mut copy) = self.mob_ref(id).cloned() {
-            self.catalyst_takes_mob_experience(&mut copy, at, ty, by);
-        }
+    /// An armor stand died at `at`: it blooms a catalyst, with nothing to give (something hung on a
+    /// block is not living: not heard at all).
+    pub(crate) fn catalyst_hears_stand_death(&mut self, at: [f64; 3]) {
+        self.catalyst_takes_death(at, true, |_| 0);
     }
 
     /// The catalyst that hears a death at `at` first: the closest block centre within the

@@ -108,8 +108,8 @@ fn category(kind: &str, e: Option<&crate::entities::Entity>) -> Category {
         // Killer bunny (variant 99, data 18).
         "rabbit" if e.and_then(|e| e.meta_int(18)) == Some(99) => Category::Hostile,
         "blaze" | "bogged" | "breeze" | "cave_spider" | "creaking" | "creeper" | "drowned" | "elder_guardian"
-        | "enderman" | "endermite" | "ender_dragon" | "evoker" | "ghast" | "giant" | "guardian" | "hoglin" | "husk"
-        | "illusioner" | "magma_cube" | "parched" | "phantom" | "piglin" | "piglin_brute" | "pillager" | "ravager"
+        | "enderman" | "endermite" | "ender_dragon" | "evoker" | "frostbite" | "ghast" | "giant" | "guardian" | "hoglin"
+        | "husk" | "illusioner" | "magma_cube" | "parched" | "phantom" | "piglin" | "piglin_brute" | "pillager" | "ravager"
         | "shulker" | "silverfish" | "skeleton" | "slime" | "spider" | "stray" | "vex" | "vindicator" | "warden"
         | "witch" | "wither" | "wither_skeleton" | "zoglin" | "zombie" | "zombie_villager" | "zombified_piglin" => {
             Category::Hostile
@@ -290,7 +290,9 @@ impl crate::App {
             // Totem: following emitter of 30 ticks, sound, full-screen animation of the local player.
             (_, 35) => {
                 self.fx_emitter(id, PKind::TotemOfUndying, 30);
-                self.ev_sound("minecraft:item.totem.use", b.category, b.pos, 1.0, 1.0);
+                if !b.silent {
+                    self.ev_sound("minecraft:item.totem.use", b.category, b.pos, 1.0, 1.0);
+                }
                 if id == self.player_id {
                     let found = [self.ev_equipment(id, 0), self.ev_equipment(id, 1)]
                         .into_iter()
@@ -311,9 +313,13 @@ impl crate::App {
                 let pitch = ((self.ev_r() - self.ev_r()) * 0.2 + 1.0) as f32;
                 self.ev_sound("minecraft:entity.player.death", Category::Player, b.pos, 1.0, pitch);
             }
-            // Snowball, egg: 8 shards of the carried item (data 8, otherwise default item).
-            ("snowball" | "egg", 3) => {
-                let default = if k == "snowball" { "minecraft:snowball" } else { "minecraft:egg" };
+            // Snowball, ice ball, egg: 8 shards of the carried item (data 8, otherwise default item).
+            ("snowball" | "ice_ball" | "egg", 3) => {
+                let default = match k {
+                    "snowball" => "minecraft:snowball",
+                    "ice_ball" => "minecraft:ice_ball",
+                    _ => "minecraft:egg",
+                };
                 let item = match self.entities.map.get(&id).and_then(|e| e.meta.get(&8)) {
                     Some(Meta::Item(Some(s))) if s.count > 0 => {
                         let s = s.clone();
@@ -325,7 +331,6 @@ impl crate::App {
                 for _ in 0..8 {
                     let (kind, o) = match item {
                         Some(item) => (PKind::Item, POptions { item, ..Default::default() }),
-                        None if k == "snowball" => (PKind::ItemSnowball, POptions::default()),
                         None => break,
                     };
                     let v = if k == "egg" {
@@ -489,12 +494,12 @@ impl crate::App {
             // Mob spawn (spawner, egg…) and death: smoke cloud.
             (_, 20) if mob => self.ev_poof(&b),
             (_, 60) if living => self.ev_poof(&b),
-            // Drowning: 8 bubbles that follow the velocity.
+            // Drowning: 8 bubbles around the eyes, that follow the velocity.
             (_, 67) if living => {
                 let v = self.entities.map.get(&id).map_or(self.player.vel, |e| e.velocity);
                 for _ in 0..8 {
                     let o = [self.ev_tri(), self.ev_tri(), self.ev_tri()];
-                    let p = [b.pos[0] + o[0], b.pos[1] + o[1], b.pos[2] + o[2]];
+                    let p = [b.pos[0] + o[0], b.pos[1] + b.eye + o[1], b.pos[2] + o[2]];
                     self.ev_spawn(PKind::Bubble, &POptions::default(), p, v);
                 }
             }

@@ -46,6 +46,13 @@ pub struct Extra {
     pub afflict: i32,
     /// Conversion in progress (drowning → drowned / zombie, freezing → stray): remaining ticks, −1 otherwise.
     pub conv_time: i32,
+    /// Zombie: the same two counters for the powder snow, which run beside those of the water.
+    pub frost_afflict: i32,
+    pub frost_conv: i32,
+    /// Its last pass over the crossed blocks found powder snow.
+    pub in_powder_snow: bool,
+    /// Frostbite: throwing its ice balls rather than hitting.
+    pub ranged: bool,
     /// Zombie villager: cure (remaining ticks, −1 otherwise), initiating player.
     pub cure_time: i32,
     pub cure_starter: Option<u128>,
@@ -90,6 +97,10 @@ impl Default for Extra {
         Extra {
             afflict: 0,
             conv_time: -1,
+            frost_afflict: 0,
+            frost_conv: -1,
+            in_powder_snow: false,
+            ranged: false,
             cure_time: -1,
             cure_starter: None,
             vdata_final: false,
@@ -161,9 +172,13 @@ pub fn load_extra(m: &mut Mob, e: &Nbt) {
     if m.kind.ageable() {
         x.forced_age = geti("ForcedAge", 0);
     }
-    if m.kind.zombie_like() {
+    if converts_in_water(m.kind) {
         x.afflict = geti("InWaterTime", 0);
         x.conv_time = geti("DrownedConversionTime", -1);
+    }
+    if zombie_freezes_to(m.kind).is_some() {
+        x.frost_afflict = geti("FreezingTime", 0);
+        x.frost_conv = geti("FrostbiteConversionTime", -1);
     }
     if m.kind == Kind::Skeleton {
         x.afflict = geti("FreezingTime", 0);
@@ -241,12 +256,21 @@ pub fn save_extra(m: &Mob, e: &mut Nbt) {
     }
     if m.kind.zombie_like() {
         set(e, "CanBreakDoors", Nbt::Byte(i8::from(m.can_break_doors)));
-        set(e, "DrownedConversionTime", Nbt::Int(if x.conv_time >= 0 { x.conv_time } else { -1 }));
+    }
+    // Each conversion is only written by the species that go through it; an affliction that is not
+    // going on is written −1.
+    if converts_in_water(m.kind) {
+        set(e, "DrownedConversionTime", Nbt::Int(x.conv_time.max(-1)));
         set(e, "InWaterTime", Nbt::Int(if m.eyes_in_water { x.afflict } else { -1 }));
     }
+    let freezing = |afflict: i32| Nbt::Int(if freezes_over(m) { afflict } else { -1 });
+    if zombie_freezes_to(m.kind).is_some() {
+        set(e, "FrostbiteConversionTime", Nbt::Int(x.frost_conv.max(-1)));
+        set(e, "FreezingTime", freezing(x.frost_afflict));
+    }
     if m.kind == Kind::Skeleton {
-        set(e, "StrayConversionTime", Nbt::Int(if x.conv_time >= 0 { x.conv_time } else { -1 }));
-        set(e, "FreezingTime", Nbt::Int(x.afflict));
+        set(e, "StrayConversionTime", Nbt::Int(x.conv_time.max(-1)));
+        set(e, "FreezingTime", freezing(x.afflict));
     }
     if matches!(m.kind, Kind::ZombieVillager | Kind::Villager) {
         let [t, p, l] = m.villager;
@@ -289,6 +313,27 @@ pub fn save_extra(m: &Mob, e: &mut Nbt) {
     }
 }
 
+/// Zombies that drown into another species.
+fn converts_in_water(k: Kind) -> bool {
+    matches!(k, Kind::Zombie | Kind::Husk | Kind::Frostbite)
+}
+
+/// What a zombie turns into in powder snow, and the event that tells it.
+fn zombie_freezes_to(k: Kind) -> Option<(Kind, i32)> {
+    match k {
+        Kind::Zombie => Some((Kind::Frostbite, 1056)),
+        Kind::Husk => Some((Kind::Zombie, 1041)),
+        Kind::Drowned => Some((Kind::Zombie, 1058)),
+        _ => None,
+    }
+}
+
+/// Freezing over: in powder snow without a piece of freeze-immune armour (`Extra::in_powder_snow`
+/// already takes the armour into account).
+fn freezes_over(m: &Mob) -> bool {
+    m.x.in_powder_snow
+}
+
 /// Effect of arrows shot by the species: (effect, duration in ticks).
 pub fn arrow_effect(kind: Kind) -> Option<(&'static str, i32)> {
     match kind {
@@ -326,6 +371,8 @@ pub enum Xg {
     PhantomTarget {
         next_scan: i32,
     },
+    /// Frostbite: ice balls from afar (`frostbite.rs`).
+    FrostbiteThrow(super::frostbite::Throw),
 }
 
 impl Xg {
@@ -333,7 +380,12 @@ impl Xg {
         match self {
             Xg::SilverfishWake | Xg::PhantomStrategy { .. } | Xg::PhantomTarget { .. } => 0,
             Xg::SilverfishMerge { .. } | Xg::PhantomSweep { .. } | Xg::PhantomCircle { .. } => MOVE,
+            Xg::FrostbiteThrow(_) => MOVE | super::goals::LOOK,
         }
+    }
+
+    pub fn every_tick(&self) -> bool {
+        matches!(self, Xg::FrostbiteThrow(_))
     }
 }
 
@@ -549,7 +601,12 @@ impl Server {
     pub(crate) fn variant_sky_rule(&self, kind: Kind, p: [i32; 3]) -> bool {
         match kind {
             Kind::Husk | Kind::Parched | Kind::CamelHusk => self.can_see_sky(p),
-            Kind::Stray => {
+            // Cold variants: anywhere in the biomes that shelter them, elsewhere under the sky, seen
+            // through the powder snow above.
+            Kind::Stray | Kind::Frostbite => {
+                if self.biome_tag(p, "minecraft:spawns_cold_variants_underground") {
+                    return true;
+                }
                 let mut c = p;
                 loop {
                     c[1] += 1;
@@ -583,7 +640,7 @@ impl Server {
         match m.kind {
             Kind::Skeleton => {
                 // Freezing in powder snow: 140 ticks then 300 before becoming a stray.
-                let snow = self.in_powder_snow(m);
+                let snow = freezes_over(m);
                 if self.conversion_tracker(m, snow, 140) {
                     self.convert_drowned_like(m, Kind::Stray, 1048);
                     return true;
@@ -609,16 +666,21 @@ impl Server {
             return;
         }
         match m.kind {
-            Kind::Zombie | Kind::Husk => {
+            Kind::Zombie | Kind::Husk | Kind::Frostbite | Kind::Drowned => {
                 let eyes = m.eyes_in_water;
-                if self.conversion_tracker(m, eyes, 600) {
-                    let (to, ev) = if m.kind == Kind::Husk { (Kind::Zombie, 1041) } else { (Kind::Zombie, 1040) };
-                    // Zombie → drowned (family F08): species not simulated here, conversion pending.
-                    match (m.kind, Kind::from_name("minecraft:drowned")) {
-                        (Kind::Zombie, Some(d)) => self.convert_drowned_like(m, d, ev),
-                        (Kind::Zombie, None) => {}
-                        _ => self.convert_drowned_like(m, to, ev),
-                    }
+                if converts_in_water(m.kind) && self.conversion_tracker(m, eyes, 600) {
+                    let (to, ev) = match m.kind {
+                        Kind::Husk => (Kind::Zombie, 1041),
+                        Kind::Frostbite => (Kind::Zombie, 1057),
+                        _ => (Kind::Drowned, 1040),
+                    };
+                    self.convert_drowned_like(m, to, ev);
+                }
+                // Then the powder snow, unless the water has just changed it.
+                if let Some((to, ev)) = zombie_freezes_to(m.kind).filter(|_| !m.removed)
+                    && freeze_tracker_step(m)
+                {
+                    self.convert_drowned_like(m, to, ev);
                 }
             }
             Kind::Endermite => {
@@ -635,22 +697,6 @@ impl Server {
 
     fn conversion_tracker(&self, m: &mut Mob, afflicted: bool, total: i32) -> bool {
         tracker_step(m, afflicted, total)
-    }
-
-    fn in_powder_snow(&self, m: &Mob) -> bool {
-        let b = m.bbox();
-        let lo = b.min.map(|v| (v + 1.0e-5).floor() as i32);
-        let hi = b.max.map(|v| (v - 1.0e-5).floor() as i32);
-        for x in lo[0]..=hi[0] {
-            for y in lo[1]..=hi[1] {
-                for z in lo[2]..=hi[2] {
-                    if self.bname([x, y, z]) == "minecraft:powder_snow" {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
     }
 
     /// New mob resulting from a "simple" conversion (position, velocity, equipment…).
@@ -1024,6 +1070,9 @@ impl Server {
                 self.effect_on(m, t, "minecraft:hunger", dur, 0);
             }
         }
+        if m.kind == Kind::Frostbite {
+            self.effect_on(m, t, "minecraft:freezing", 60, 0);
+        }
         if m.kind == Kind::CaveSpider {
             let secs = match self.level.difficulty_id() {
                 2 => 7,
@@ -1112,6 +1161,7 @@ impl Server {
             Xg::PhantomSweep { .. } => m.target.is_some() && m.x.swoop,
             Xg::PhantomCircle { .. } => m.target.is_none() || !m.x.swoop,
             Xg::PhantomTarget { next_scan } => self.phantom_target_can_use(m, next_scan),
+            Xg::FrostbiteThrow(g) => self.frostbite_can_throw(g, m),
         }
     }
 
@@ -1144,6 +1194,10 @@ impl Server {
                 *cw = if m.rng.next_bool() { 1.0 } else { -1.0 };
                 self.phantom_select_next(m, angle, *dist, *height, *cw);
             }
+            Xg::FrostbiteThrow(_) => {
+                m.aggressive = true;
+                m.x.ranged = true;
+            }
             _ => {}
         }
     }
@@ -1156,6 +1210,11 @@ impl Server {
                 m.target = None;
                 m.x.swoop = false;
             }
+            Xg::FrostbiteThrow(g) => {
+                *g = super::frostbite::Throw::default();
+                m.aggressive = false;
+                m.x.ranged = false;
+            }
             _ => {}
         }
     }
@@ -1167,6 +1226,7 @@ impl Server {
             Xg::PhantomStrategy { next_sweep } => self.phantom_strategy_tick(m, next_sweep),
             Xg::PhantomSweep { .. } => self.phantom_sweep_tick(m),
             Xg::PhantomCircle { angle, dist, height, cw } => self.phantom_circle_tick(m, angle, dist, height, cw),
+            Xg::FrostbiteThrow(g) => self.frostbite_throw_tick(g, m),
             _ => {}
         }
     }
@@ -1175,25 +1235,30 @@ impl Server {
 /// Follow-up of a mob conversion; true when the conversion must happen (300 ticks after
 /// `total` ticks of affliction).
 pub fn tracker_step(m: &mut Mob, afflicted: bool, total: i32) -> bool {
-    if !m.alive() || m.no_ai {
-        return false;
-    }
-    if afflicted {
-        if m.x.conv_time >= 0 {
-            m.x.conv_time -= 1;
-            if m.x.conv_time < 0 {
-                return true;
-            }
-        } else {
-            m.x.afflict += 1;
-            if m.x.afflict >= total {
-                m.x.conv_time = 300;
-            }
-        }
-    } else {
+    let runs = m.alive() && !m.no_ai;
+    runs && affliction_step(&mut m.x.afflict, &mut m.x.conv_time, afflicted, total)
+}
+
+/// The same for a zombie in powder snow, 140 ticks of freezing.
+fn freeze_tracker_step(m: &mut Mob) -> bool {
+    let afflicted = freezes_over(m);
+    let runs = m.alive() && !m.no_ai;
+    runs && affliction_step(&mut m.x.frost_afflict, &mut m.x.frost_conv, afflicted, 140)
+}
+
+fn affliction_step(afflict: &mut i32, conv: &mut i32, afflicted: bool, total: i32) -> bool {
+    if !afflicted {
         // Outside affliction: counter at −1 (it will take `total` + 1 ticks next time).
-        m.x.afflict = -1;
-        m.x.conv_time = -1;
+        *afflict = -1;
+        *conv = -1;
+    } else if *conv >= 0 {
+        *conv -= 1;
+        return *conv < 0;
+    } else {
+        *afflict += 1;
+        if *afflict >= total {
+            *conv = 300;
+        }
     }
     false
 }

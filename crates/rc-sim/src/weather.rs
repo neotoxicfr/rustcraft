@@ -624,6 +624,7 @@ fn rest_breaker(k: crate::mobs::species::Kind) -> bool {
         k,
         Zombie
             | Husk
+            | Frostbite
             | Drowned
             | ZombieVillager
             | Giant

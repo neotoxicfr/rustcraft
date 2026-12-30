@@ -801,9 +801,6 @@ impl Server {
             let was = self.on_ground;
             // Sent back, the player still lands if it said it was on the ground.
             if on_ground {
-                if self.life.vit.fall != 0.0 && self.player_move_resets_fall(start, m) {
-                    self.life.vit.fall = 0.0;
-                }
                 self.on_ground = true;
                 self.fall_after_move(0.0);
             }
@@ -915,7 +912,7 @@ impl Server {
         self.state_at(p).is_none_or(|s| self.view().is_air(s))
     }
 
-    /// Mining `player_action` (§ 6.1), 26.3 network numbering: 0 start, 1 face
+    /// Mining `player_action` (§ 6.1), network numbering: 0 start, 1 face
     /// change, 2 abort, 3 finish.
     pub(crate) fn on_action(&mut self, action: i32, pos: [i32; 3], face: u8, seq: i32) {
         if !(0..=3).contains(&action) {
@@ -1242,13 +1239,15 @@ impl Server {
         }
     }
 
-    /// The stack of `hand` puts a block or a liquid into the world, and is not cooling down. The
+    /// The stack of `hand` puts a block, a liquid or a fire into the world, and is not cooling down. The
     /// sulfur cube bucket holds no liquid: it does not count.
     fn block_in_hand(&self, hand: i32) -> bool {
         let Some(held) = &self.slots[self.hand_slot(hand)] else { return false };
         let bucket = matches!(held.id.as_str(), "minecraft:water_bucket" | "minecraft:lava_bucket")
             || crate::mobs::sealife::fish::bucket_kind(&held.id).is_some();
-        (bucket || self.bs.t.block_id(rc_data::rules::placed_block(&held.id)) != u16::MAX) && !self.on_cooldown(held)
+        let lighter = matches!(held.id.as_str(), "minecraft:flint_and_steel" | "minecraft:fire_charge");
+        let block = self.bs.t.block_id(rc_data::rules::placed_block(&held.id)) != u16::MAX;
+        (bucket || lighter || block) && !self.on_cooldown(held)
     }
 
     /// Height limit message (action bar, red): ceiling or floor.

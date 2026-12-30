@@ -24,8 +24,8 @@ pub fn placed_block(item: &str) -> &str {
     }
 }
 
-/// Entity types forbidden in peaceful difficulty (recorded from game 26.3 code, sorted).
-pub const NOT_IN_PEACEFUL: [&str; 38] = [
+/// Entity types forbidden in peaceful difficulty (recorded from the game, sorted).
+pub const NOT_IN_PEACEFUL: [&str; 39] = [
     "minecraft:blaze",
     "minecraft:bogged",
     "minecraft:breeze",
@@ -37,6 +37,7 @@ pub const NOT_IN_PEACEFUL: [&str; 38] = [
     "minecraft:enderman",
     "minecraft:endermite",
     "minecraft:evoker",
+    "minecraft:frostbite",
     "minecraft:ghast",
     "minecraft:giant",
     "minecraft:guardian",

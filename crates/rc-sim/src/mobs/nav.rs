@@ -135,6 +135,7 @@ pub fn malus(kind: Kind, t: PathType) -> f32 {
         (k, t) if super::brainy::malus(k, t).is_some() => super::brainy::malus(k, t).unwrap_or(0.0),
         (Kind::Chicken, Water) => 0.0,
         (Kind::Wolf, PowderSnow | OnTopOfPowderSnow) => -1.0,
+        (Kind::Frostbite, PowderSnow | OnTopOfPowderSnow) => 0.0,
         (Kind::Enderman, Water) => -1.0,
         // Turtle: water costs nothing, no passable door.
         (Kind::Turtle, Water) => 0.0,
@@ -1754,11 +1755,12 @@ impl Server {
         if !same {
             m.nav.path = Some(p);
         }
-        self.start_current_path(m, speed)
+        self.start_current_path(m, speed, !same)
     }
 
-    /// Movement along the current path (just set, or kept).
-    fn start_current_path(&self, m: &mut super::mob::Mob, speed: f64) -> bool {
+    /// Movement along the current path, just set (`changed`) or kept: only a new one gives the mob
+    /// its time to move again.
+    fn start_current_path(&self, m: &mut super::mob::Mob, speed: f64, changed: bool) -> bool {
         if m.nav.is_done() {
             return false;
         }
@@ -1767,14 +1769,21 @@ impl Server {
             return false;
         }
         m.nav.speed_mod = speed;
+        if changed {
+            self.moves_on(m);
+        }
+        true
+    }
+
+    /// The mob has 100 ticks from now, and from here, to move.
+    fn moves_on(&self, m: &mut super::mob::Mob) {
         m.nav.last_stuck_check = m.nav.tick;
         m.nav.last_stuck_pos = self.walker_temp_pos(self.path_walker(m), &m.nav);
-        true
     }
 
     pub(crate) fn move_to_pos(&self, m: &mut super::mob::Mob, p: [f64; 3], speed: f64) -> bool {
         match self.plan_path_for_move(m, super::mth::block_of(p), 1) {
-            PathPlan::KeepCurrent => self.start_current_path(m, speed),
+            PathPlan::KeepCurrent => self.start_current_path(m, speed, false),
             PathPlan::New(path) => self.move_to_path(m, path, speed),
         }
     }
@@ -1782,7 +1791,7 @@ impl Server {
     pub(crate) fn move_to_entity(&self, m: &mut super::mob::Mob, target: [f64; 3], speed: f64) -> bool {
         let reach = if m.nav.climber { 0 } else { 1 };
         match self.plan_path_for_move(m, super::mth::block_of(target), reach) {
-            PathPlan::KeepCurrent => self.start_current_path(m, speed),
+            PathPlan::KeepCurrent => self.start_current_path(m, speed, false),
             PathPlan::New(Some(p)) => self.move_to_path(m, Some(p), speed),
             PathPlan::New(None) if m.nav.climber => {
                 m.nav.path_to = Some(super::mth::block_of(target));
@@ -1895,6 +1904,7 @@ impl Server {
             let np = p.entity_pos_at(w, p.next);
             if mp[1] > np[1] && !ground && mp[0].floor() == np[0].floor() && mp[2].floor() == np[2].floor() {
                 p.next += 1;
+                self.moves_on(m);
             }
         }
         if let Some(p) = &m.nav.path
@@ -1942,6 +1952,7 @@ impl Server {
             && let Some(p) = m.nav.path.as_mut()
         {
             p.next += 1;
+            self.moves_on(m);
         }
         self.stuck_detection(m, mob_pos);
     }

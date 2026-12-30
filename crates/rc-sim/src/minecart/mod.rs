@@ -164,6 +164,8 @@ pub struct Cart {
     pub fire: i32,
     pub in_water: bool,
     pub in_lava: bool,
+    /// Its movements went through water since its fluids were last read: its fall is forgotten.
+    pub crossed_water: bool,
     /// Main supporting block (on the ground), distance travelled and next step (events).
     pub support: Option<[i32; 3]>,
     pub move_dist: f32,
@@ -321,6 +323,7 @@ impl Cart {
             fire: 0,
             in_water: false,
             in_lava: false,
+            crossed_water: false,
             support: None,
             move_dist: 0.0,
             next_step: 1.0,

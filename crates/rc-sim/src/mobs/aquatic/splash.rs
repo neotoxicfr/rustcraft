@@ -172,9 +172,10 @@ mod tests {
     /// and the dolphin had the generic splash.
     #[test]
     fn splash_and_swim_sounds_of_every_species() {
-        const HOSTILE: [Kind; 35] = [
+        const HOSTILE: [Kind; 36] = [
             Kind::Zombie,
             Kind::Husk,
+            Kind::Frostbite,
             Kind::Drowned,
             Kind::ZombieVillager,
             Kind::ZombifiedPiglin,

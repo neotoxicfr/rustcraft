@@ -97,6 +97,7 @@ pub fn log_tick(ents: &Entities) {
         "spectral_arrow",
         "trident",
         "snowball",
+        "ice_ball",
         "egg",
         "ender_pearl",
         "splash_potion",

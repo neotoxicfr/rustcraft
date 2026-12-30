@@ -22,7 +22,7 @@ pub(crate) fn set_custom_name(m: &mut Mob, name: &rc_proto::nbt::Nbt) {
 /// Makes the mob a baby if its species allows it; true if it became one.
 pub(crate) fn set_baby(m: &mut Mob) -> bool {
     match m.kind {
-        Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned | Kind::ZombifiedPiglin => {
+        k if k.zombie_like() => {
             m.baby = true;
             m.attrs.speed.remove_mod("minecraft:baby");
             m.attrs.speed.set_mod("minecraft:baby", 0.5, 1);
@@ -208,7 +208,7 @@ impl Server {
         Self::apply_stack_name_and_data(&mut baby, egg);
         match m.kind {
             // Zombie family: pickup drawn on the parent's random.
-            Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned | Kind::ZombifiedPiglin => {
+            k if k.zombie_like() => {
                 let (_, special) = self.local_difficulty(baby.block_pos());
                 baby.can_pickup = m.rng.next_float() < 0.55 * special;
             }
@@ -284,20 +284,16 @@ impl Server {
         baby
     }
 
-    /// Item used on the mob when it did nothing: sheep dye.
-    pub(crate) fn item_on_mob(&mut self, m: &mut Mob, slot: usize) -> bool {
-        let Some(held) = self.slots[slot].clone() else { return false };
-        if m.kind != Kind::Sheep || !m.alive() || m.sheared || !held.id.ends_with("_dye") {
-            return false;
-        }
-        let Some(c) = self.dye_index(&held) else { return false };
-        if c == m.wool & 15 {
-            return false;
-        }
+    /// Dye on an unshorn sheep: another colour dyes it, its own one spends the click without a swing.
+    pub(crate) fn sheep_dye(&mut self, m: &mut Mob, slot: usize) {
+        let dye = self.slots[slot].as_ref().and_then(|h| self.dye_index(h));
+        let Some(c) = dye.filter(|&c| c != m.wool & 15) else {
+            self.mobs.interaction_swing = super::brains::InteractSwing::None;
+            return;
+        };
         self.entity_sound_for_others(m.id, "minecraft:item.dye.use", 7, m.pos(), 1.0, 1.0);
         m.wool = c;
         self.consume_held(slot);
-        true
     }
 
     /// Animal food (love, baby that grows up and keeps its progress), then golden dandelion.
@@ -392,6 +388,8 @@ impl Server {
                         if let Some(c) = held.as_ref().and_then(|h| self.dye_index(h))
                             && i32::from(c) != m.collar
                         {
+                            // The client does not play it itself for a cat, unlike a wolf or a sheep.
+                            self.entity_sound(m.id, "minecraft:item.dye.use", 7, 1.0, 1.0);
                             m.collar = i32::from(c);
                             self.consume_held(slot);
                             m.persistent = true;
@@ -454,23 +452,18 @@ impl Server {
                     self.set_body_armor(m, Some(armor));
                     return true;
                 }
-                let r = self.animal_food_interact(m, slot, &item);
-                if !r && owned {
-                    m.ordered_to_sit = !m.ordered_to_sit;
-                    m.jumping = false;
-                    m.nav.stop();
-                    m.target = None;
-                    return true;
-                }
-                return r;
+                return self.wolf_eats_or_sits(m, slot, &item, owned);
             }
             if let Some(c) = held.as_ref().and_then(|h| self.dye_index(h))
                 && i32::from(c) != m.collar
             {
+                self.entity_sound_for_others(m.id, "minecraft:item.dye.use", 7, m.pos(), 1.0, 1.0);
                 m.collar = i32::from(c);
                 self.consume_held(slot);
                 return true;
             }
+            // Its own colour already: sits or stands, like with any other item.
+            return self.wolf_eats_or_sits(m, slot, &item, true);
         } else if item == "minecraft:bone" && !m.is_angry(self.time) {
             self.consume_held(slot);
             self.try_tame(m);
@@ -478,6 +471,20 @@ impl Server {
             return true;
         }
         self.animal_food_interact(m, slot, &item)
+    }
+
+    /// Tamed wolf given `item` it has no other use for: animal food, otherwise its owner makes it sit
+    /// or stand.
+    fn wolf_eats_or_sits(&mut self, m: &mut Mob, slot: usize, item: &str, owned: bool) -> bool {
+        let r = self.animal_food_interact(m, slot, item);
+        if !r && owned {
+            m.ordered_to_sit = !m.ordered_to_sit;
+            m.jumping = false;
+            m.nav.stop();
+            m.target = None;
+            return true;
+        }
+        r
     }
 
     /// Wolf armour replaced without a placement sound (wear, repair): equipment sent.

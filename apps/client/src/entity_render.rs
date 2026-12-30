@@ -2002,7 +2002,7 @@ fn spear_mob(k: &str) -> bool {
     is_skeleton(k)
         || matches!(
             k,
-            "zombie" | "husk" | "zombie_villager" | "drowned" | "zombified_piglin" | "piglin" | "piglin_brute"
+            "zombie" | "husk" | "zombie_villager" | "drowned" | "frostbite" | "zombified_piglin" | "piglin" | "piglin_brute"
         )
 }
 
@@ -4105,7 +4105,7 @@ impl EntityRenderer {
             ),
             "spectral_arrow" => culled("minecraft:arrow#main", "entity/projectiles/arrow_spectral"),
             // Humanoids and illagers (`entities-humanoids.md`).
-            "husk" | "drowned" => {
+            "husk" | "drowned" | "frostbite" => {
                 let (m, t) = if baby {
                     (format!("minecraft:{k}_baby#main"), format!("entity/zombie/{k}_baby"))
                 } else {
@@ -4868,7 +4868,7 @@ impl EntityRenderer {
                 _ => 0,
             },
             "villager" | "zombie_villager" => {
-                let i = if e.kind == "villager" { 19 } else { 20 };
+                let i = if e.kind == "villager" { 19 } else { 21 };
                 match e.meta.get(&i) {
                     Some(rc_packets::entity::Meta::Villager([t, p, l])) => {
                         (*t.clamp(&0, &63) as u32) | (*p.clamp(&0, &63) as u32) << 6 | (*l.clamp(&1, &5) as u32) << 12
@@ -4968,15 +4968,15 @@ impl EntityRenderer {
         touches_water(&self.source, &self.dims, e, None, w.state, mask)
     }
 
-    /// Shaking: full freeze (value 7 ≥ 140); conversions (zombie and drowned 18, zombie
-    /// villager 19, skeleton 16); piglins and hoglins where they turn into zombified ones, if they
+    /// Shaking: full freeze (value 7 ≥ 140); conversions (zombies 18 in water and 19 in powder
+    /// snow, cure of the zombie villager 20, skeleton 16); piglins and hoglins where they turn into zombified ones, if they
     /// are neither immune nor without AI; suffocating strider (19).
     fn shaking(&self, e: &Entity, env: &PoseEnv) -> bool {
         let frozen = e.meta_int(7).unwrap_or(0) >= 140;
         let zombify = |immune: u8| !e.meta_bool(immune) && e.meta_byte(15) & 1 == 0 && env.zombifies;
         match e.kind.as_str() {
-            "zombie" | "husk" | "drowned" => frozen || e.meta_bool(18),
-            "zombie_villager" => frozen || e.meta_bool(19),
+            "zombie" | "husk" | "drowned" | "frostbite" => frozen || e.meta_bool(18) || e.meta_bool(19),
+            "zombie_villager" => frozen || e.meta_bool(20),
             "skeleton" => e.meta_bool(16),
             "stray" | "bogged" | "parched" | "wither_skeleton" => frozen,
             "piglin" | "piglin_brute" => frozen || zombify(16),
@@ -5834,6 +5834,7 @@ impl EntityRenderer {
                 | "armor_stand"
                 | "zombie"
                 | "husk"
+                | "frostbite"
                 | "drowned"
                 | "zombie_villager"
                 | "skeleton"
@@ -6377,6 +6378,7 @@ impl EntityRenderer {
                 | "armor_stand"
                 | "zombie"
                 | "husk"
+                | "frostbite"
                 | "drowned"
                 | "zombie_villager"
                 | "skeleton"
@@ -7638,7 +7640,7 @@ fn animate(pose: &mut Pose<'_>, e: &Entity, state: &AnimState, pt: f32, living: 
             }
         }
         "spider" | "cave_spider" => spider(pose, state),
-        "husk" | "zombie_villager" => {
+        "husk" | "frostbite" | "zombie_villager" => {
             humanoid(pose, state);
             zombie_arms(pose, state, e.meta_byte(15) & 4 != 0, !state.baby || e.equipment[0].is_none());
         }

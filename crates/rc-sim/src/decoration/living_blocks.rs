@@ -18,7 +18,7 @@ pub(crate) fn decoration_sound_rng() -> JRand {
 }
 
 /// An effect among the saved active effects of a compound.
-fn has_effect(e: &Nbt, id: &str) -> bool {
+pub(super) fn has_effect(e: &Nbt, id: &str) -> bool {
     nbtio::list(e.get("active_effects")).iter().any(|x| x.get("id").and_then(Nbt::as_str) == Some(id))
 }
 
@@ -88,9 +88,12 @@ impl Server {
         self.deco_data(self.deco.live[i].id, vec![(7, rc_packets::entity::Meta::Int(v))]);
     }
 
-    /// Can freeze: neither kind is freeze-immune, so only a worn `#freeze_immune_wearables` piece
-    /// (feet, legs, chest, head, body) protects it.
+    /// Can freeze: neither kind is freeze-immune, so only its fire or a worn
+    /// `#freeze_immune_wearables` piece (feet, legs, chest, head, body) protects it.
     pub(crate) fn deco_can_freeze_at(&self, i: usize) -> bool {
+        if self.deco_fire_at(i) > 0 {
+            return false;
+        }
         let Some(e) = self.live_nbt(i) else { return false };
         let Some(Nbt::Compound(slots)) = e.get("equipment") else { return true };
         !slots.iter().any(|(slot, s)| {
@@ -116,6 +119,11 @@ impl Server {
             self.deco_set_fire_at(i, t);
         }
         self.deco_set_frozen_at(i, 0);
+    }
+
+    /// Network id of the decoration, and whether it is silent.
+    pub(crate) fn deco_id_and_silence(&self, i: usize) -> Option<(i32, bool)> {
+        Some((self.deco.live.get(i)?.id, flag(self.live_nbt(i)?, "Silent")))
     }
 
     /// Sound of the decoration at its place; `unmuted`: played even when it is silent.

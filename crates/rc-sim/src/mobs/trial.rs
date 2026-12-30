@@ -1439,22 +1439,25 @@ impl Server {
     fn ominous_item_release(&mut self, o: &OminousItem, stack: Stack) {
         let bp = block_of(o.pos);
         let shot = match stack.id.trim_start_matches("minecraft:") {
-            "arrow" | "tipped_arrow" => Some((PKind::Arrow, 1.1f32, 6.0f32, None)),
-            "spectral_arrow" => Some((PKind::SpectralArrow, 1.1, 6.0, None)),
-            "snowball" => Some((PKind::Snowball, 1.1, 6.0, None)),
-            "egg" | "blue_egg" | "brown_egg" => Some((PKind::Egg, 1.1, 6.0, None)),
-            "splash_potion" => Some((PKind::SplashPotion, 1.1 * 1.25, 6.0 * 0.5, None)),
-            "lingering_potion" => Some((PKind::LingeringPotion, 1.1 * 1.25, 6.0 * 0.5, None)),
-            "experience_bottle" => Some((PKind::XpBottle, 1.1 * 1.25, 6.0 * 0.5, None)),
-            "trident" => Some((PKind::Trident, 1.1, 6.0, None)),
-            "firework_rocket" => Some((PKind::Firework, 0.5, 1.0, Some(1004))),
-            "fire_charge" => Some((PKind::SmallFireball, 1.0, 6.666_666_5, Some(1018))),
-            "wind_charge" => Some((PKind::WindCharge, 1.0, 6.666_666_5, Some(1051))),
+            "arrow" | "tipped_arrow" => Some((PKind::Arrow, 1.1f32, 6.0f32)),
+            "spectral_arrow" => Some((PKind::SpectralArrow, 1.1, 6.0)),
+            "snowball" => Some((PKind::Snowball, 1.1, 6.0)),
+            "ice_ball" => Some((PKind::IceBall, 1.1, 6.0)),
+            "egg" | "blue_egg" | "brown_egg" => Some((PKind::Egg, 1.1, 6.0)),
+            "splash_potion" => Some((PKind::SplashPotion, 1.1 * 1.25, 6.0 * 0.5)),
+            "lingering_potion" => Some((PKind::LingeringPotion, 1.1 * 1.25, 6.0 * 0.5)),
+            "experience_bottle" => Some((PKind::XpBottle, 1.1 * 1.25, 6.0 * 0.5)),
+            "trident" => Some((PKind::Trident, 1.1, 6.0)),
+            "firework_rocket" => Some((PKind::Firework, 0.5, 1.0)),
+            "fire_charge" => Some((PKind::SmallFireball, 1.0, 6.666_666_5)),
+            "wind_charge" => Some((PKind::WindCharge, 1.0, 6.666_666_5)),
             _ => None,
         };
-        if let Some((kind, pow, unc, ev)) = shot {
-            if let Some(e) = ev {
-                self.level_event(e, bp, 0);
+        if let Some((kind, pow, unc)) = shot {
+            let rng = &mut self.mobs.rng;
+            let short = stack.id.trim_start_matches("minecraft:");
+            if let Some((name, volume, pitch)) = crate::projectiles::dispense::shot_sound(short, || rng.next_float()) {
+                self.play_sound(name, 6, o.pos, volume, pitch);
             }
             let one = Stack { count: 1, ..stack };
             let mut pr = match kind {

@@ -71,6 +71,8 @@ impl Mover {
 
 /// Simulation state of the blocks of a world.
 pub(crate) struct Sim {
+    /// Entities whose fire went out less than 20 ticks ago (id, tick): they do not hiss again yet.
+    pub hissed: Vec<(i32, i64)>,
     pub t: Arc<Table>,
     pub block_ticks: TickQueue,
     pub fluid_ticks: TickQueue,
@@ -181,6 +183,7 @@ impl Sim {
         let mut rng = JavaRandom::new(seed);
         let lcg = rng.next_int();
         Sim {
+            hissed: Vec::new(),
             t: Table::shared(data),
             block_ticks: TickQueue::default(),
             fluid_ticks: TickQueue::default(),

@@ -63,6 +63,7 @@ pub(crate) mod persistent_anger; // anger kept by UUID: iron golem, wolf, polar 
 pub(crate) mod piglins; // F13: piglins and hoglins
 pub(crate) mod player_velocity; // the player's velocity on the server's side and its sending
 mod phantom;
+mod frostbite;
 pub(crate) mod sealife;
 mod shearing; // what can be sheared, by hand or by a dispenser
 pub(crate) mod recent; // F14: warden, breeze, creaking, happy ghast
@@ -123,6 +124,10 @@ mod tests_explosion_rays;
 mod tests_visible_part;
 #[cfg(test)]
 mod tests_ai_rules;
+#[cfg(test)]
+mod tests_frostbite;
+#[cfg(test)]
+mod tests_ecarts_2641;
 #[cfg(test)]
 mod tests_g4f03;
 #[cfg(test)]
@@ -582,7 +587,7 @@ impl Server {
             // F12: hit on a fireball (deflecting the ghast's big fireball).
             // F15: dragon part, crystal, shulker bullet.
             // G5-F06: minecart. Paintings, frames, armor stands, cushions.
-            // A piercing weapon stabs instead (`player_action` 8), and an item short of its
+            // A piercing weapon stabs instead (`player_action` 9), and an item short of its
             // minimum attack charge does not attack: the packet is then ignored.
             if self.player_ready()
                 && self.hit_in_reach(e)
@@ -607,6 +612,10 @@ impl Server {
             // G5-F06: minecart; decorations. G5-F05: interaction entity. They swing only where a
             // click that worked says so.
             let in_hand = self.slots[self.hand_slot(hand)].clone();
+            // Nothing happens with a cooling item in hand.
+            if self.game_mode != 3 && in_hand.as_ref().is_some_and(|s| self.on_cooldown(s)) {
+                return true;
+            }
             self.mobs.interaction_swing = brains::InteractSwing::None;
             if self.cart_interact(e, hand)
                 || self.deco_interact(e, hand, at, secondary)

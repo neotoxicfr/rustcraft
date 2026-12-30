@@ -10,7 +10,7 @@ use super::super::mth;
 use super::super::species::Kind;
 use crate::server::Server;
 
-/// Imitated sounds (order of the game's table; the game's real iteration order depends on the hash).
+/// Imitated sounds, in the order of the game's table (drawn by position).
 pub const IMITATED: [(&str, &str); 42] = [
     ("minecraft:blaze", "blaze"),
     ("minecraft:bogged", "bogged"),
@@ -24,8 +24,8 @@ pub const IMITATED: [(&str, &str); 42] = [
     ("minecraft:ender_dragon", "ender_dragon"),
     ("minecraft:endermite", "endermite"),
     ("minecraft:evoker", "evoker"),
+    ("minecraft:frostbite", "frostbite"),
     ("minecraft:ghast", "ghast"),
-    ("minecraft:happy_ghast", ""),
     ("minecraft:guardian", "guardian"),
     ("minecraft:hoglin", "hoglin"),
     ("minecraft:husk", "husk"),
@@ -58,7 +58,7 @@ pub const IMITATED: [(&str, &str); 42] = [
 
 fn imitated_sound(entity: &str) -> Option<String> {
     let (_, s) = IMITATED.iter().find(|(e, _)| *e == entity)?;
-    Some(if s.is_empty() { String::new() } else { format!("minecraft:entity.parrot.imitate.{s}") })
+    Some(format!("minecraft:entity.parrot.imitate.{s}"))
 }
 
 pub fn register(m: &mut Mob) {
@@ -98,29 +98,25 @@ pub struct Imitator {
 }
 
 /// The imitation of nearby mobs (world random) around a box; true if a sound was
-/// played. Nothing (without a draw) for a dead or silent imitator; a randomly drawn
-/// silent mob does nothing (false).
+/// played. Nothing (without a draw) for a dead or silent imitator; silent mobs are not imitated.
 pub fn imitate_nearby(s: &mut Server, who: &Imitator) -> bool {
     if !who.alive || who.silent || s.mobs.rng.next_int_bound(2) != 0 {
         return false;
     }
     let bbox = who.bbox;
     let area = rc_physics::Aabb { min: bbox.min.map(|v| v - 20.0), max: bbox.max.map(|v| v + 20.0) };
-    let imitated = |o: &&Mob| IMITATED.iter().any(|(e, _)| *e == o.kind.info().name) && o.touches(&area);
+    let imitated = |o: &&Mob| {
+        !super::super::end::silent(o) && IMITATED.iter().any(|(e, _)| *e == o.kind.info().name) && o.touches(&area)
+    };
     let n = s.mobs.list.iter().filter(imitated).count();
     if n == 0 {
         return false;
     }
     let k = s.mobs.rng.next_int_bound(n as i32) as usize;
     let Some(o) = s.mobs.list.iter().filter(imitated).nth(k) else { return false };
-    if super::super::end::silent(o) {
-        return false;
-    }
     let snd = imitated_sound(o.kind.info().name).unwrap_or_default();
     let p = pitch(&mut s.mobs.rng);
-    if !snd.is_empty() {
-        s.world_sound(&snd, who.source, who.center, 0.7, p);
-    }
+    s.world_sound(&snd, who.source, who.center, 0.7, p);
     true
 }
 

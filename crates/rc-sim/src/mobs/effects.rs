@@ -44,29 +44,16 @@ pub fn can_affect(kind: Kind, id: &str) -> bool {
     if super::wither::refuses_effects(kind) {
         return false;
     }
-    // F12: the wither skeleton is immune to the wither effect.
-    if super::nether::refuses_effect(kind, id) {
-        return false;
+    match id {
+        "minecraft:infested" => kind != Kind::Silverfish,
+        "minecraft:freezing" => !kind.freeze_immune(),
+        "minecraft:oozing" => kind != Kind::Slime,
+        "minecraft:regeneration" => !kind.undead(),
+        "minecraft:poison" => !kind.immune_to_poison(),
+        "minecraft:wither" => !kind.immune_to_wither(),
+        "minecraft:weakness" => kind != Kind::Parched,
+        _ => true,
     }
-    // The silverfish is immune to "infested": poison tag test skipped (like the game).
-    if kind == Kind::Silverfish {
-        return id != "minecraft:infested";
-    }
-    if matches!(kind, Kind::Spider | Kind::CaveSpider) && id == "minecraft:poison" {
-        return false;
-    }
-    if kind == Kind::Parched && id == "minecraft:weakness" {
-        return false;
-    }
-    // Slime: immune to "oozing" (game tag, without the magma cube).
-    if kind == Kind::Slime {
-        return id != "minecraft:oozing";
-    }
-    // F09: nautiluses are never poisoned.
-    if super::sealife::is_nautilus(kind) && id == "minecraft:poison" {
-        return false;
-    }
-    !(kind.undead() && (id == "minecraft:poison" || id == "minecraft:regeneration"))
 }
 
 /// Mob attribute touched by an effect modifier; `None` for an attribute the mob does not hold
@@ -339,6 +326,9 @@ impl Server {
             }
             // Over as soon as its reserve is used up.
             "minecraft:absorption" => return m.x.absorption > 0.0,
+            "minecraft:freezing" if self.mob_can_freeze(m) => {
+                m.ticks_frozen = (m.ticks_frozen + 1).min(crate::inside_blocks::FREEZE_REQUIRED);
+            }
             _ => {}
         }
         true

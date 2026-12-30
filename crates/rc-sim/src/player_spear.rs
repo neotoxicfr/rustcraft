@@ -1,5 +1,5 @@
 //! The player's spear on the integrated server, after game 26.3: the stab of a left click
-//! (`player_action` 8, `piercing_weapon` component), the charge while the use is held
+//! (`player_action` 9, `piercing_weapon` component), the charge while the use is held
 //! (`kinetic_weapon` component), and the weapon's enchantment effects after a piercing attack
 //! (Lunge, `ench_fx::player_post_piercing_attack`). Both find their targets along the weapon's
 //! reach like the spears of mobs (`mobs::piglins::spear`).
@@ -535,7 +535,7 @@ impl Server {
 
     // ---------- Stab ----------
 
-    /// Stab of a left click (`player_action` 8): nothing for a spectator, nor with an item that
+    /// Stab of a left click (`player_action` 9): nothing for a spectator, nor with an item that
     /// cannot attack yet or carries no piercing weapon. Otherwise every target along the weapon's
     /// reach is stabbed with the player's attack damage; then the attack charge restarts, whether or
     /// not the arm is free to swing, the weapon's after-stab enchantment effects run (Lunge), the

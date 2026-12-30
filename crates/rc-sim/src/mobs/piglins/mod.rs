@@ -200,11 +200,12 @@ pub fn define_data(m: &mut Mob) {
             m.define(19, Meta::Bool(false));
         }
         Kind::PiglinBrute => m.define(16, Meta::Bool(false)),
-        // `Zombie`: baby, special type, conversion to drowned.
+        // `Zombie`: baby, special type, conversion in water, conversion in powder snow.
         Kind::ZombifiedPiglin => {
             m.define(16, Meta::Bool(false));
             m.define(17, Meta::Int(0));
             m.define(18, Meta::Bool(false));
+            m.define(19, Meta::Bool(false));
         }
         // The "growing mob" layer (baby, locked age) then immunity.
         Kind::Hoglin => {

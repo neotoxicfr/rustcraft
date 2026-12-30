@@ -246,7 +246,7 @@ fn nobody_picks_up_what_an_ominous_item_spawner_shot() {
 fn an_ominous_item_spawner_shoots_one_of_each_projectile() {
     use crate::projectiles::PKind;
     let (mut p, dir) = open("cp02r-ominous-shot");
-    for (id, kind, event) in [
+    for (id, kind, sound) in [
         ("arrow", PKind::Arrow, None),
         ("tipped_arrow", PKind::Arrow, None),
         ("spectral_arrow", PKind::SpectralArrow, None),
@@ -258,20 +258,31 @@ fn an_ominous_item_spawner_shoots_one_of_each_projectile() {
         ("lingering_potion", PKind::LingeringPotion, None),
         ("experience_bottle", PKind::XpBottle, None),
         ("trident", PKind::Trident, None),
-        ("firework_rocket", PKind::Firework, Some(1004)),
-        ("fire_charge", PKind::SmallFireball, Some(1018)),
-        ("wind_charge", PKind::WindCharge, Some(1051)),
+        ("firework_rocket", PKind::Firework, Some(("minecraft:entity.firework_rocket.shoot", 1.0, 1.2..=1.2))),
+        ("fire_charge", PKind::SmallFireball, Some(("minecraft:entity.blaze.shoot", 2.0, 0.8..=1.2))),
+        ("wind_charge", PKind::WindCharge, Some(("minecraft:entity.wind_charge.throw", 0.5, 0.333..=0.5))),
     ] {
         let _ = p.take_events();
         let count = if ["trident", "splash_potion", "lingering_potion"].contains(&id) { 1 } else { 5 };
         release(&mut p, &format!("{{id:\"minecraft:{id}\",count:{count}}}"));
-        let sounds: Vec<i32> = p
-            .take_events()
+        let all = p.take_events();
+        assert!(!all.iter().any(|e| matches!(e, Event::LevelEvent { kind: 1000..1100, .. })), "{id}: events");
+        let heard: Vec<_> = all
             .into_iter()
-            .filter_map(|e| if let Event::LevelEvent { kind, .. } = e { Some(kind) } else { None })
-            .filter(|k| (1000..1100).contains(k))
+            .filter_map(|e| if let Event::Sound(s) = e { Some(s) } else { None })
+            .filter(|s| {
+                let is = |name: &str| s.sound == rc_packets::play::SoundRef::Id(p.s.sound_id(name).unwrap());
+                sound.as_ref().is_some_and(|w| is(w.0))
+            })
             .collect();
-        assert_eq!(sounds, Vec::from_iter(event), "{id}: events");
+        match &sound {
+            None => {}
+            Some((name, volume, pitch)) => {
+                let [s] = &heard[..] else { panic!("{id}: {} times {name}", heard.len()) };
+                assert_eq!((s.category, s.volume), (6, *volume), "{id}");
+                assert!(pitch.contains(&s.pitch), "{id}: pitch {}", s.pitch);
+            }
+        }
         assert!(p.s.life.drops.is_empty(), "{id}: dropped");
         let [shot] = &p.s.proj.list[..] else { panic!("{id}: {} projectiles", p.s.proj.list.len()) };
         assert_eq!((shot.kind, shot.item.count), (kind, 1), "{id}");

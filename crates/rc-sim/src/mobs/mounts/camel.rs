@@ -236,8 +236,7 @@ pub fn post_tick(s: &mut Server, m: &mut Mob) {
             } else {
                 "minecraft:entity.camel_husk.dash_ready"
             };
-            let p = m.block_pos().map(|v| f64::from(v) + 0.5);
-            s.world_sound(snd, 6, p, 1.0, 1.0);
+            s.mob_sound(m, snd, 1.0, 1.0);
         }
     }
     if refuse_to_move(s, m) {

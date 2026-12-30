@@ -243,6 +243,7 @@ impl Server {
         let exploding = source.map(|m| m.uuid).or(by_next);
         let outer_by = std::mem::replace(&mut self.proj.blast_by, exploding);
         let name = self.proj.blast_name_next.take();
+        let silent = std::mem::take(&mut self.proj.blast_silent_next) || source.is_some_and(|m| m.x.silent);
         let outer_name = std::mem::replace(&mut self.proj.blast_name, name);
         // Direct source in water: the exploding mob, otherwise the value
         // set by the caller (TNT, projectile), consumed here.
@@ -386,7 +387,7 @@ impl Server {
             particle: Some(
                 self.blast_particle(if small { "minecraft:explosion" } else { "minecraft:explosion_emitter" }, indexed),
             ),
-            sound: Some(SoundRef::Id(self.sound_event_id("minecraft:entity.generic.explode", indexed))),
+            sound: (!silent).then(|| SoundRef::Id(self.sound_event_id("minecraft:entity.generic.explode", indexed))),
             block_particles: vec![
                 (self.blast_particle("minecraft:poof", indexed), 0.5, 1.0, 1),
                 (self.blast_particle("minecraft:smoke", indexed), 1.0, 1.0, 1),
@@ -493,8 +494,42 @@ impl Server {
         // Knockback power, then along the direction; reduced by the explosion
         // knockback resistance (Blast Protection), like the game.
         let knockback = (1.0 - dist) * f64::from(exposure) * (1.0 - o.attrs.explosion_kb_resistance.value());
-        o.vel = [o.vel[0] + dir[0] * knockback, o.vel[1] + dir[1] * knockback, o.vel[2] + dir[2] * knockback];
+        self.blast_pushes_mob(o, dir.map(|v| v * knockback));
+    }
+
+    /// An explosion's push on mob `o`: none for a passenger; the player who pilots it is told, and
+    /// moves it.
+    pub(crate) fn blast_pushes_mob(&self, o: &mut Mob, push: [f64; 3]) {
+        if o.mount.vehicle.is_some() {
+            return;
+        }
+        if Self::player_controls(o) {
+            self.tell_pilot_push(o.id, o.mount.passengers.first(), push);
+            return;
+        }
+        o.vel = std::array::from_fn(|i| o.vel[i] + push[i]);
         o.needs_sync = true;
+    }
+
+    /// An explosion's push on minecart or boat `c`, as on a mob.
+    pub(crate) fn blast_pushes_cart(&self, c: &mut crate::minecart::Cart, push: [f64; 3]) {
+        if self.rides.vehicle_of(c.id).is_some() {
+            return;
+        }
+        if crate::boat::riding::player_pilots(c) {
+            self.tell_pilot_push(c.id, c.passengers.first(), push);
+            return;
+        }
+        c.vel = std::array::from_fn(|i| c.vel[i] + push[i]);
+        c.needs_sync = true;
+    }
+
+    /// Tells the player `pilot` what an explosion adds to the velocity of its vehicle `id`.
+    fn tell_pilot_push(&self, id: i32, pilot: Option<&super::mob::Passenger>, push: [f64; 3]) {
+        if let Some(super::mob::Passenger::Player(player)) = pilot {
+            let impulse = super::track::lp_quantize(push);
+            self.send_to_player_entity(*player, Event::Entity(rc_client::EntityEvent::Push { id, impulse }));
+        }
     }
 
     /// Team without friendly fire of the exploding entity, whose members it does not hurt.
@@ -640,8 +675,8 @@ impl Server {
     /// The explosion reaching the installed player (spectators excluded, and a player standing in
     /// another world than the explosion's, `execute in`): impact point and cause
     /// (`fall_after_explosion`), impulse grace cancelled, damage (from its author when a mob is
-    /// behind it), then its knockback added to its server velocity; returned for its packet
-    /// unless it flies in creative mode. `double`: twice the radius. A player `author` is refused
+    /// behind it), then its knockback added to its server velocity and returned for its packet, unless
+    /// explosions do not push it. `double`: twice the radius. A player `author` is refused
     /// by the `pvp` rule or a common team without friendly fire (the push stays; the same when it
     /// is the exploding entity that shares such a team with the player), otherwise named
     /// as the attacker (death message, `killed_by`); then also returned: the hurt report if the
@@ -715,17 +750,21 @@ impl Server {
         self.prog.expl_impact = Some((at, cause.map(str::to_owned)));
         // Ordinary explosion: the grace of an impulse in progress is cancelled.
         self.life.vit.impulse_from_explosion(false, at);
-        if self.game_mode == 3 {
-            return (None, hit);
-        }
         // W8a: explosion knockback resistance (Blast Protection). Power computed from one block
         // then applied directionally, like the game.
         let r = self.player_attribute("minecraft:explosion_knockback_resistance");
         let power = (1.0 - dist) * f64::from(exposure) * (1.0 - r);
+        if !self.pushed_by_explosions() {
+            return (None, hit);
+        }
         let kb = dir.map(|v| v * power);
-        // Flying in creative: pushed on the server, nothing in its packet.
         self.player_push(kb);
-        ((!(self.game_mode == 1 && self.flying)).then_some(kb), hit)
+        (Some(kb), hit)
+    }
+
+    /// Explosions push the installed player: not one flying in creative mode, nor a passenger.
+    pub(crate) fn pushed_by_explosions(&self) -> bool {
+        self.game_mode != 3 && !(self.game_mode == 1 && self.flying) && !self.player_riding_any()
     }
 
     /// Player `e` (the installed one or another) as the author of a hit; `None` for any other

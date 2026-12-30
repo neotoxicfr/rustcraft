@@ -121,6 +121,11 @@ pub static DEFS: &[Def] = &[
     Def { particle: Some("minecraft:item_slime"), ..d("minecraft:oozing", Bad, 10092451) },
     Def { particle: Some("minecraft:infested"), ..d("minecraft:infested", Bad, 9214860) },
     d("minecraft:breath_of_the_nautilus", Good, 65518),
+    Def {
+        sound: Some("minecraft:event.mob_effect.freezing"),
+        particle: Some("minecraft:freezing"),
+        ..d("minecraft:freezing", Bad, 10415854)
+    },
 ];
 
 pub fn def(id: &str) -> Option<&'static Def> {
@@ -739,6 +744,10 @@ impl Server {
                 self.life.vit.exhaust(0.005 * (amp + 1) as f32, invul);
             }
             "minecraft:absorption" => return self.life.fx.absorption > 0.0,
+            "minecraft:freezing" if self.player_can_freeze() => {
+                let v = &mut self.life.vit;
+                v.ticks_frozen = (v.ticks_frozen + 1).min(crate::inside_blocks::FREEZE_REQUIRED);
+            }
             // F07: omens (raid at the village).
             "minecraft:bad_omen" => return self.bad_omen_tick(amp),
             "minecraft:raid_omen" => return self.raid_omen_tick(),
@@ -767,7 +776,7 @@ impl Server {
             "minecraft:regeneration" => every(50),
             "minecraft:poison" => every(25),
             "minecraft:wither" => every(40),
-            "minecraft:hunger" | "minecraft:absorption" | "minecraft:bad_omen" => true,
+            "minecraft:hunger" | "minecraft:absorption" | "minecraft:bad_omen" | "minecraft:freezing" => true,
             // F07: the raid omen acts on the last tick.
             "minecraft:raid_omen" => tick_count == 1,
             "minecraft:instant_health" | "minecraft:instant_damage" | "minecraft:saturation" => tick_count >= 1,

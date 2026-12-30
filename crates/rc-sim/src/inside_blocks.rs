@@ -310,6 +310,21 @@ impl Move {
         Move { from, to, wanted: None }
     }
 
+    /// An accepted movement for the movement `wanted`.
+    pub(crate) fn wanted(from: [f64; 3], to: [f64; 3], wanted: [f64; 3]) -> Move {
+        Move { from, to, wanted: Some(wanted) }
+    }
+
+    /// The same movement for the shared physics.
+    pub(crate) fn parts(&self) -> rc_physics::body::Move {
+        (self.from, self.to, self.wanted)
+    }
+
+    /// Height gained over the movements `moves`.
+    pub(crate) fn rise(moves: &[Move]) -> f64 {
+        moves.iter().map(|m| m.to[1] - m.from[1]).sum()
+    }
+
     /// Cells crossed by a box (half-width `half`, height `h`) that makes this movement, in the order of
     /// the traversal, once per segment (one per axis, or the straight line).
     pub(crate) fn cells(&self, half: f64, h: f64, out: &mut Vec<Crossed>) {
@@ -625,6 +640,7 @@ impl Server {
     fn inside_blocks_skip(&mut self, who: &mut Who, skip: bool) -> Outcome {
         // Decided before taking the buffers out (nothing copied for an inert item).
         if skip && self.inert_object(who) {
+            self.who_falls(who, &[]);
             return Outcome::default();
         }
         let mut sc = std::mem::take(&mut self.mobs.inside);
@@ -761,6 +777,7 @@ impl Server {
             }
             self.late_effect(who, e, &mut out);
         }
+        self.who_falls(who, &sc.moves);
         if self.who_fire(who) > 0 && self.who_in_rain(who) {
             self.who_clear_fire(who);
         }
@@ -773,6 +790,35 @@ impl Server {
             self.who_set_fire(who, rest);
         }
         out
+    }
+
+    /// The fall of `who` after the blocks its movements `moves` crossed (a body's: its own), then its
+    /// landing. A player's own client tells its fall: only what forgets it counts here.
+    fn who_falls(&mut self, who: &mut Who, moves: &[Move]) {
+        match who {
+            Who::Player => self.player_crossed_by_fall(moves),
+            Who::Mob(m) => self.mob_falls_along(m, moves),
+            Who::Item(d) => {
+                let (fall, _) = d.body.fall_along(d.body.fall, false, &self.world(), &self.phys);
+                d.body.fall = if d.on_ground { 0.0 } else { fall };
+                if d.on_ground && fall > 0.0 {
+                    let (below, support) = (d.body.below(&self.phys, &self.world(), 0.2), d.body.support());
+                    let src = self.item_src(d);
+                    self.landing_effects(d.pos, below, support, src, d.kept.silent);
+                }
+            }
+            Who::Orb(o) => {
+                let (fall, _) = o.body.fall_along(o.body.fall, false, &self.world(), &self.phys);
+                o.body.fall = if o.on_ground { 0.0 } else { fall };
+                if o.on_ground && fall > 0.0 {
+                    let (below, support) = (o.body.below(&self.phys, &self.world(), 0.2), o.body.support());
+                    self.landing_effects(o.pos, below, support, crate::mobs::recent::vibration::Src::Other, o.kept.silent);
+                }
+            }
+            Who::Deco(d) => self.deco_falls(d),
+            // The fall of a projectile is not counted.
+            Who::Proj(..) => {}
+        }
     }
 
     /// G5-F05, skip the empty: an item or orb that does not burn can only be acted on by fire,
@@ -1188,9 +1234,35 @@ impl Server {
         let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Event { id, event: 53 }));
     }
 
-    /// Extinguish sound (fire or freezing that stops) at the entity's position, even if silent.
+    /// The fire of entity `id` goes out: whether it may be heard, not within 20 ticks of the last time
+    /// (which counts even for a silent entity, that is not heard).
+    pub(crate) fn may_hiss(&mut self, id: i32, silent: bool) -> bool {
+        let now = self.time;
+        self.bs.hissed.retain(|&(_, at)| (now - 19..=now).contains(&at));
+        if self.bs.hissed.iter().any(|h| h.0 == id) {
+            return false;
+        }
+        self.bs.hissed.push((id, now));
+        !silent
+    }
+
+    /// Extinguish sound (fire or freezing that stops) at the entity's position.
     fn extinguish_sound(&mut self, who: &mut Who) {
         const NAME: &str = "minecraft:entity.generic.extinguish_fire";
+        let (id, silent) = match who {
+            Who::Player => (self.player_id, false),
+            Who::Mob(m) => (m.id, m.x.silent),
+            Who::Item(d) => (d.id, d.kept.silent),
+            Who::Orb(o) => (o.id, o.kept.silent),
+            Who::Deco(d) => {
+                let Some(told) = self.deco_id_and_silence(d.index) else { return };
+                told
+            }
+            Who::Proj(p, _) => (p.id, p.kept.silent),
+        };
+        if !self.may_hiss(id, silent) {
+            return;
+        }
         match who {
             Who::Player => {
                 let r = &mut self.life.rng;
@@ -1261,6 +1333,8 @@ impl Server {
         let slowed = [f64::from(0.9f32), 1.5, f64::from(0.9f32)];
         match who {
             Who::Player => self.player_sticks(),
+            // The frostbite walks through it at full speed.
+            Who::Mob(m) if m.kind == crate::mobs::species::Kind::Frostbite => {}
             Who::Mob(m) => crate::contact::mob_sticks(m, slowed, false),
             Who::Deco(d) => self.deco_stick(d.index, slowed),
             Who::Proj(q, _) => q.stuck = slowed,

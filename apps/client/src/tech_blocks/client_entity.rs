@@ -224,7 +224,7 @@ const GROWING: &[&str] = &[
 /// the side, and whether it is held there.
 fn age(e: &Entity, out: &mut Fields) {
     match e.kind.as_str() {
-        "zombie" | "husk" | "drowned" | "zombie_villager" | "zombified_piglin" | "piglin" | "zoglin" => {
+        "zombie" | "husk" | "drowned" | "frostbite" | "zombie_villager" | "zombified_piglin" | "piglin" | "zoglin" => {
             out.bool("IsBaby", e.baby());
         }
         kind if GROWING.contains(&kind) => {

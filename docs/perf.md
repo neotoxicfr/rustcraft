@@ -10829,6 +10829,7 @@ every landing also compares the shared support with the walk (`body.rs`, off in 
   when the mob is in snow or frozen; `RUSTCRAFT_OPT_FREEZESHARE`: the cell 0.2 under the feet of
   this tick's movement reused for the same position and support. The removal of the modifier
   stays (it has to run before the new one).
+  Both removed since: 26.4.1 slows whoever is frozen, whatever is under its feet.
 - Dimension flags (`RUSTCRAFT_OPT_DIMFLAGS`, removed since): the day cycle of the dimension (time
   standing still, day timeline, weather) read from its type once, at first use (sky darkening; for
   C6-M08: goals and brains). It is now read with the other flags of the type (`DimKind`,

@@ -71,7 +71,7 @@ fn stack(id: &str, count: i32) -> Option<Stack> {
     Some(Stack { id: id.into(), count, components: None })
 }
 
-/// Saddle fitted (pig sound), mount, carrot in hand: the player steers; boost of 140 to 980
+/// Saddle fitted (pig sound), mount, carrot in hand: the player steers; boost of 140 to 700
 /// ticks (index 18), stick worn by 7; second use during the boost: no boost, "used"
 /// statistic. Without the carrot, the pig is no longer steered.
 #[test]
@@ -98,7 +98,7 @@ fn saddled_pig_steered_with_carrot() {
 
     p.s.on_use_item(0);
     let total = mob(&p, pig).neth.boost_total;
-    assert!((140..=980).contains(&total), "no boost: {total}");
+    assert!((140..=700).contains(&total), "no boost: {total}");
     let st = p.s.slots[slot].clone().expect("stick");
     assert_eq!(p.s.life.items.damage(&st), 7, "carrot on a stick wear");
     let mut m = p.s.mob_ref(pig).cloned().expect("pig");

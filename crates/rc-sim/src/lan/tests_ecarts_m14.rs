@@ -192,7 +192,7 @@ fn others_see_the_arm_that_throws_an_item() {
     let slot = t.s.hand_slot(0);
     t.s.slots[slot] = Some(stack("minecraft:iron_sword", 1));
     t.s.mobs.attack_ticker = 50;
-    t.s.on_hand_action(4);
+    t.s.on_hand_action(5);
     assert_eq!(t.s.mobs.attack_ticker, 0, "charge kept");
     assert_eq!(seen(&t, &g), (vec![[0, 1, 6]], 0), "drop key");
     for s in 5..46 {

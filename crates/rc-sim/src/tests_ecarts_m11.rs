@@ -307,10 +307,10 @@ fn the_swap_key_sounds_a_shield_reaching_the_off_hand() {
     p.s.slots[36] = shield();
     p.s.held = 0;
     let _ = p.take_events();
-    p.s.on_hand_action(6);
+    p.s.on_hand_action(8);
     assert_eq!((&p.s.slots[36], &p.s.slots[45]), (&None, &shield()));
     assert_eq!(equip_sounds(&p), 1, "shield in the off hand");
-    p.s.on_hand_action(6);
+    p.s.on_hand_action(8);
     assert_eq!((&p.s.slots[36], &p.s.slots[45]), (&shield(), &None));
     assert_eq!(equip_sounds(&p), 0, "shield back in the main hand");
 

@@ -770,14 +770,18 @@ fn portals_forget_a_fast_fall() {
     let (from, d) = ([5.5, G + 1.5, 5.5], [0.0, -1.5, 0.0]);
     let forgets = |p: &mut Probe, block: &str| {
         set(p, [5, Y, 5], block);
-        p.s.player_move_resets_fall(from, d)
+        p.s.life.vit.fall = 10.0;
+        p.s.pos = [from[0] + d[0], from[1] + d[1], from[2] + d[2]];
+        let way = crate::inside_blocks::Move::straight(from, p.s.pos);
+        p.s.player_crossed_by_fall(&[way]);
+        p.s.life.vit.fall == 0.0
     };
     assert!(forgets(&mut p, "minecraft:end_portal"));
     assert!(forgets(&mut p, "minecraft:end_gateway"));
     assert!(!forgets(&mut p, "minecraft:air"));
     assert!(!forgets(&mut p, "minecraft:nether_portal"));
     run(&mut p, "gamerule players_nether_portal_default_delay 0");
-    assert!(p.s.player_move_resets_fall(from, d));
+    assert!(forgets(&mut p, "minecraft:nether_portal"));
 }
 
 /// No critical hit from a trapdoor that serves as a ladder, nor blinded; one while gliding through
