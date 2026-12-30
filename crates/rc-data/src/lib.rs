@@ -28,7 +28,7 @@ mod world_types;
 mod world_types_tests;
 
 pub use bin::{FORMAT, decode, decode_with, encode};
-pub use block_sounds::replaced_block_sounds;
+pub use block_sounds::{check_block_sounds, replaced_block_sounds};
 pub use prop_index::{PropIndex, PropKey};
 pub use compile::compile;
 pub use model::*;

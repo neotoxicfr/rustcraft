@@ -152,16 +152,45 @@ impl Server {
         self.be_get(p).and_then(|b| crate::nbtio::int(b, "playlist_position")).map_or(-1, |i| i as i32)
     }
 
+    /// Slots of the container at `p` that hold a disc, one bit each. The saved stacks are read in
+    /// place; only one with its own `jukebox_playable` is decoded.
+    fn discs_of(&self, p: P, size: usize) -> u64 {
+        let is_disc = |st: &Stack| self.jukebox_song_of(st).is_some();
+        let Some(Nbt::List(items)) = self.be_get(p).and_then(|b| b.get("Items")).filter(|_| self.live_items(p).is_none())
+        else {
+            let slots = self.container_slots_as_read(p, size);
+            return (0..size).filter(|&i| slots[i].as_ref().is_some_and(is_disc)).fold(0, |discs, i| discs | 1 << i);
+        };
+        let mut discs = 0u64;
+        for it in items {
+            let slot = crate::nbtio::int(it, "Slot").filter(|i| (0..size as i64).contains(i));
+            let Some(slot) = slot.filter(|_| Stack::readable(it)) else { continue };
+            let own = matches!(it.get("components"), Some(Nbt::Compound(c)) if c.iter().any(|(k, _)| k.contains("jukebox_playable")));
+            let disc = if own {
+                Stack::from_nbt(it).as_ref().is_some_and(is_disc)
+            } else {
+                let id = it.get("id").and_then(Nbt::as_str).unwrap_or_default();
+                !self.life.items.defaults(id)["minecraft:jukebox_playable"].is_null()
+            };
+            // The last entry of a slot wins.
+            discs = discs & !(1 << slot) | u64::from(disc) << slot;
+        }
+        discs
+    }
+
     /// Next disc of the container above, exchanged with the jukebox's; without any, the current
     /// one starts over if `replay`.
     fn jukebox_advance(&mut self, p: P, replay: bool) {
         let up = above(p);
         let Some(size) = self.container_size(self.get(up)).filter(|_| self.be_get(up).is_some()) else { return };
         self.unseal_for_access(up);
-        let slots = self.container_slots_as_read(up, size);
-        let is_disc = |i: usize| slots[i].as_ref().is_some_and(|it| self.jukebox_song_of(it).is_some());
-        let next = next_disc(self.jukebox_playlist_position(p), size, is_disc);
-        if let Some(be) = self.be_get_mut(p) {
+        let discs = self.discs_of(up, size);
+        let next = next_disc(self.jukebox_playlist_position(p), size, |i| discs & (1 << i) != 0);
+        // An empty jukebox looks at every tick: its chunk is only to be saved when the place moves.
+        let position = self.be_get(p).and_then(|b| crate::nbtio::int(b, "playlist_position"));
+        if position != next.map(|i| i as i64)
+            && let Some(be) = self.be_get_mut(p)
+        {
             match next {
                 Some(i) => crate::nbtio::set(be, "playlist_position", Nbt::Int(i as i32)),
                 None => crate::nbtio::remove(be, "playlist_position"),
@@ -169,8 +198,9 @@ impl Server {
         }
         let current = self.jukebox_item(p);
         if let Some(i) = next {
+            let disc = self.container_item(up, i, size);
             self.container_set_item(up, i, size, current);
-            self.jukebox_set_item(p, slots[i].clone(), self.get(p));
+            self.jukebox_set_item(p, disc, self.get(p));
         } else if replay {
             self.jukebox_set_item(p, current, self.get(p));
         }

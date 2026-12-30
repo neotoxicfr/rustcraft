@@ -730,6 +730,11 @@ impl<'a> Connection<'a> {
                 self.chat_types = reg.entries.iter().map(|(n, nbt)| crate::chat::chat_type(n, nbt.as_ref())).collect();
             }
             name if crate::registry_kept_by_app(name) => {
+                // One set the game cannot read ends the connection.
+                if name == "minecraft:block_sound_set" {
+                    let sets = crate::world_types::block_sounds(&reg.entries);
+                    rc_data::check_block_sounds(&sets, self.data).map_err(|e| Error::Registry(e.to_string()))?;
+                }
                 out.push(Event::Registry { name: name.to_owned(), entries: reg.entries });
             }
             _ => {}
