@@ -14,7 +14,6 @@ use crate::blur::tests::{TestFrame, difference, test_image};
 use crate::blur::{Blur, work_texture};
 use crate::debug_render::{DebugLines, Layer};
 use crate::entity_outline::{EntityOutline, TARGET_FORMAT};
-use crate::oit::{CopiesOfPacks, Oit};
 use crate::post_fx::Effect;
 use crate::render::upload::Uploader;
 
@@ -634,68 +633,45 @@ fn the_hour_is_nought_out_of_a_world() {
 fn the_copies_of_improved_transparency_are_drawn_by_the_pack() {
     let (Some(install), Some(mut rig)) = (installed(), Rig::new()) else { return };
     let transparency = Moments { transparency: Some(Mat4::IDENTITY), ..Default::default() };
-    let depths = rig.depth(&[([3, 5, 20, 11], 0.75), ([40, 30, 9, 18], 0.125)]);
-    let expected = rig.depths(&depths);
-    let mut witness = effects_of(over(&install, &witness_pack(&install, "sh08-copies")));
-    assert!(witness.copies.of_transparency());
-    rig.prepare(&mut witness, &mut Vec::new(), transparency);
-    rig.send();
-
+    let half = "#version 450
+layout(input_attachment_index = 0) uniform subpassInput DepthBoundsSampler;
+layout(location = 0) out vec4 bounds;
+void main() { bounds = subpassLoad(DepthBoundsSampler) * 0.5; }
+";
+    let file = [("assets/minecraft/shaders/core/blit_depth_bounds.fsh", half)];
+    let witness = effects_of(over(&install, &witness_pack(&install, "sh08-copies")));
     // Four numbers a texel, some of them negative or beyond 1.
-    let numbers: Vec<f32> = (0..SIZE.0 * SIZE.1 * 4).map(|i| (i as f32 - 5000.0) * 0.37).collect();
+    let numbers: Vec<f32> = (0..SIZE.0 * SIZE.1 * 4).map(|i| (i as f32 - 5000.0) * 0.375).collect();
     let desc = image_of(wgpu::TextureFormat::Rgba32Float);
     let given =
         rig.device.create_texture_with_data(&rig.queue, &desc, Default::default(), bytemuck::cast_slice(&numbers));
-    let copied = rig.device.create_texture(&desc);
-    let (given, view) = (given.create_view(&Default::default()), copied.create_view(&Default::default()));
-    let clouds = rig.depth(&[]);
-    let mut enc = rig.device.create_command_encoder(&Default::default());
-    for (copy, image) in [(FullScreen::Bounds, &given), (FullScreen::CloudDepth, &depths)] {
-        let mut pass = frame_pass(&mut enc, &view, Some(&clouds));
-        assert!(witness.copies.draw(copy, &rig.device, &mut pass, image), "{copy:?}");
-    }
-    let row = SIZE.0 * 16;
-    let buffer = rig.device.create_buffer(&wgpu::BufferDescriptor {
-        label: None,
-        size: u64::from(row * SIZE.1),
-        usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None };
-    let to = wgpu::TexelCopyBufferInfo { buffer: &buffer, layout };
-    enc.copy_texture_to_buffer(copied.as_image_copy(), to, copied.size());
-    rig.queue.submit([enc.finish()]);
-    let read = crate::render::upload::tests::read(&rig.device, &rig.queue, &buffer);
-    let numbers: &[u8] = bytemuck::cast_slice(&numbers);
-    assert!(read == numbers, "bounds, which the copy of the depth leaves alone");
-    assert!(rig.depths(&clouds) == expected, "depth for the clouds");
-
-    let half = "#version 450
-uniform sampler2D InSampler;
-void main() {
-    float depth = texelFetch(InSampler, ivec2(gl_FragCoord.xy), 0).r;
-    gl_FragDepth = gl_FragCoord.y < 10.0 ? 1.0 : depth * 0.5;
-}
-";
-    let mut halves = effects_from(&install, "copies", &[("assets/minecraft/shaders/core/blit_depth.fsh", half)]);
-    rig.prepare(&mut halves, &mut Vec::new(), transparency);
-    rig.send();
-    let mut oit = Oit::new(&rig.device, FORMAT);
-    oit.ensure(&rig.device, SIZE, &depths);
-    for (name, packs) in [("ours", None), ("game's", Some(&witness)), ("halves", Some(&halves))] {
-        let water_depth = packs.and_then(|p| p.copies.bound(FullScreen::WaterDepth, &rig.device, &depths));
-        assert_eq!(water_depth.is_some(), packs.is_some(), "{name}");
-        oit.copies_of_packs = CopiesOfPacks { water_depth, ..Default::default() };
+    let given = given.create_view(&Default::default());
+    for (mut packs, part) in [(witness, 1.0), (effects_from(&install, "copies", &file), 0.5)] {
+        assert!(packs.copies.of_transparency());
+        rig.prepare(&mut packs, &mut Vec::new(), transparency);
+        rig.send();
+        let copied = rig.device.create_texture(&desc);
+        let view = copied.create_view(&Default::default());
+        let untouched = rig.depth(&[]);
         let mut enc = rig.device.create_command_encoder(&Default::default());
-        drop(oit.begin_water_mask(&mut enc, None));
-        rig.queue.submit([enc.finish()]);
-        let got = rig.depths(oit.terrain_depth());
-        if name == "halves" {
-            let found = [(5, 7), (42, 32), (42, 40), (5, 47)].map(|(x, y)| got[(y * SIZE.0 + x) as usize]);
-            assert_eq!(found, [0.375, 0.0625, 1.0, 1.0]);
-        } else {
-            assert!(got == expected, "{name}");
+        {
+            let mut pass = frame_pass(&mut enc, &view, Some(&untouched));
+            assert!(packs.copies.draw(FullScreen::Bounds, &rig.device, &mut pass, &given));
         }
+        let row = SIZE.0 * 16;
+        let buffer = rig.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(row * SIZE.1),
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None };
+        let to = wgpu::TexelCopyBufferInfo { buffer: &buffer, layout };
+        enc.copy_texture_to_buffer(copied.as_image_copy(), to, copied.size());
+        rig.queue.submit([enc.finish()]);
+        let read = crate::render::upload::tests::read(&rig.device, &rig.queue, &buffer);
+        let expected: Vec<f32> = numbers.iter().map(|number| number * part).collect();
+        assert!(read == bytemuck::cast_slice::<_, u8>(&expected), "{part} of the bounds");
     }
 }
 

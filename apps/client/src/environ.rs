@@ -672,6 +672,8 @@ impl EnvState {
             cloud_end: fog.cloud_end,
             flat,
         });
+        let occluder =
+            (dome && get(Attr::HasSkyOccluder)[0] != 0.0).then(|| sky_occluder(eye[1] < f64::from(w.min_y), kind));
         let flash = self.flash.at(pt);
         let end = (self.skybox == 2 && !matches!(kind, FogKind::Lava | FogKind::PowderSnow) && !sky_blocked)
             .then_some((flash, self.flash.angle_x, self.flash.angle_y));
@@ -692,11 +694,22 @@ impl EnvState {
             sky,
             dome,
             disc: dome && kind != FogKind::Water && eye[1] - horizon < 0.0,
+            occluder,
             bodies,
             far,
             render_distance: render_chunks,
             fluid: matches!(kind, FogKind::Water | FogKind::Lava),
         }
+    }
+}
+
+/// Angles over the horizon, in degrees, where what hides the bottom of the sky starts and ends. `under`: the eye is under
+/// the world.
+fn sky_occluder(under: bool, fog: FogKind) -> [f32; 2] {
+    match (under, fog) {
+        (true, _) => [15.0, 10.0],
+        (false, FogKind::Water) => [40.0, 20.0],
+        _ => [-1.0, -8.0],
     }
 }
 

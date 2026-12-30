@@ -1253,10 +1253,12 @@ impl Server {
             self.broadcast_changed_blocks();
         }
         self.bs.handling_tick = false;
-        self.tick_entities_with(with_player && !self.player_left_the_ticking_world(), |_| {});
-        if runs {
-            self.tick_block_entities();
-        }
+        self.tick_entities_with(with_player && !self.player_left_the_ticking_world(), |s| {
+            if runs {
+                s.tick_block_entities();
+            }
+            s.tell_players_changes();
+        });
         if !portals_already_ticked {
             let others_tick = runs || self.others_carry_player();
             if others_tick {

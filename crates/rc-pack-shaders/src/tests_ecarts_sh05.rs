@@ -52,11 +52,11 @@ fn both(translated: &Translated, dx12: bool) -> Result<(), String> {
 #[test]
 fn the_shaders_of_the_game_are_translated() {
     let (Some(judge), Some((table, copy))) = (translator("game"), game_under_a_copy("translate")) else { return };
-    let images = ["DepthBoundsSampler", "Coeff0", "Coeff1", "Coeff2", "Coeff3", "InSampler"];
+    let images = ["InSampler", "InDepthSampler", "WaterMaskSampler"];
     let core: Vec<&Pipeline> = table.pipelines.iter().collect();
     let effects: Vec<Pipeline> = copy.sources.chains.iter().flat_map(|(id, chain)| passes(id, chain)).collect();
     let effects: Vec<&Pipeline> = effects.iter().collect();
-    assert_eq!((core.len(), effects.len()), (192, 24));
+    assert_eq!((core.len(), effects.len()), (286, 24));
     // The compiler drops the inputs that a program does not use: a name twice in a row, where the second place depends on
     // the first, could not be told from what is left.
     for buffers in core.iter().map(|pipeline| &pipeline.vertex_buffers) {
@@ -88,6 +88,13 @@ fn the_shaders_of_the_game_are_translated() {
                         assert_eq!(cube, name.ends_with("panorama"), "{name}");
                     }
                     (Some(ResourceKind::Texture), SlotKind::Sampler { comparison: false }) => {}
+                    (
+                        Some(ResourceKind::InputAttachment),
+                        SlotKind::Image { cube: false, content: Content::Float },
+                    ) => {}
+                    (Some(ResourceKind::TexelBuffer(format)), SlotKind::Storage) => {
+                        assert_eq!((format.component, format.count), (Component::Uint32, 4));
+                    }
                     (Some(ResourceKind::TexelBuffer(format)), SlotKind::Texels(found)) => assert_eq!(format, found),
                     (None, SlotKind::TargetHeight) => {
                         assert!(matches!(orientation, Orientation::Screen { .. }), "{name}");
@@ -103,7 +110,7 @@ fn the_shaders_of_the_game_are_translated() {
         }
         // The compiler is not asked again for the other directions.
         let now = std::fs::read_dir(&judge.cache).expect("cache").count();
-        if pipelines.len() == 192 {
+        if pipelines.len() == core.len() {
             assert!(files == 0 || files == now, "{files} files, then {now}");
             files = now;
         }
@@ -194,6 +201,7 @@ enum Given {
     /// Width, texels.
     Image(u32, Pixels),
     Texels(Vec<i32>),
+    Wide(Vec<[u32; 4]>),
 }
 
 /// Corners of the target: two triangles, front faces of the game (counterclockwise with `y` up).
@@ -276,6 +284,12 @@ fn draw(
                 let bytes: Vec<u8> = texels.iter().map(|v| *v as u8).collect();
                 let view = texture(TEXELS_PER_ROW, height, wgpu::TextureFormat::R8Sint, &bytes);
                 (image(wgpu::TextureSampleType::Sint), Held::View(view))
+            }
+            (SlotKind::Storage, Some(Given::Wide(texels))) => {
+                let bytes: Vec<u8> = texels.as_flattened().iter().flat_map(|v| v.to_le_bytes()).collect();
+                let ty = wgpu::BufferBindingType::Storage { read_only: true };
+                let ty = wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None };
+                (ty, Held::Buffer(buffer(&bytes, wgpu::BufferUsages::STORAGE)))
             }
             (kind, given) => panic!("{name}: {kind:?}, given: {}", given.is_some()),
         };
@@ -520,6 +534,7 @@ fn assert_constant(judge: &Judge, vertex: &str, fragment: &str, given: &[(&str, 
             Given::Block(_) => format!("B{name}"),
             Given::Image(..) => format!("T{name}"),
             Given::Texels(_) => format!("X{name}"),
+            Given::Wide(_) => format!("U{name}"),
         })
         .collect();
     let pipeline = pipeline(POS, &resources.iter().map(String::as_str).collect::<Vec<_>>());
@@ -560,6 +575,54 @@ fn a_buffer_of_texels_is_read_at_any_index() {
         ),
     );
     assert_constant(&judge, &vertex, &fragment, &[("Texels", Given::Texels(texels))], &[at.map(value)]);
+}
+
+/// Whole texels of four numbers, read from the two programs: numbers that no float holds.
+#[test]
+fn a_buffer_of_wide_texels_is_read_as_it_is() {
+    let Some(judge) = translator("wide") else { return };
+    let texels: Vec<[u32; 4]> = (0..5000).map(|i| [i, 0xffff_0000 | i, 0x8000_0001, 7 * i]).collect();
+    let vertex = "#version 330\n#extension GL_ARB_separate_shader_objects : require\nin layout(location = 0) vec2 Pos;\n\
+         out layout(location = 0) vec2 uv;\nuniform usamplerBuffer Wide;\nvoid main() {\n\
+         uvec4 at = texelFetch(Wide, 4999 + gl_VertexIndex / 9);\n\
+         gl_Position = vec4(Pos, 0, 1); uv = vec2(at.y & 0xffffu, at.w); }";
+    let fragment = fills(
+        "uniform usamplerBuffer Wide;",
+        "uvec4 at = texelFetch(Wide, 42 + int(gl_FragCoord.z)); o = vec4(uv, at.x, at.z == 0x80000001u ? 1 : 0);",
+    );
+    let expected = [4999.0, 34993.0, 42.0, 1.0];
+    assert_constant(&judge, vertex, &fragment, &[("Wide", Given::Wide(texels))], &[expected]);
+}
+
+/// An attachment gives what the pass holds at the pixel of the fragment, whether the program asks for its place or not.
+#[test]
+fn an_attachment_is_read_at_the_pixel() {
+    let Some(judge) = translator("attachment") else { return };
+    let pipeline = pipeline(POS, &["IDrawn"]);
+    let head = "layout(input_attachment_index = 2) uniform subpassInput Drawn;";
+    for gpu in gpus() {
+        for orientation in [SCREEN, Orientation::Game] {
+            let turned = matches!(orientation, Orientation::Screen { .. });
+            let texel = |i: u32| {
+                let row = i / WIDTH;
+                [(i % WIDTH) as f32, if turned { HEIGHT - 1 - row } else { row } as f32, 7.0, 1.0]
+            };
+            let given = [("Drawn", Given::Image(WIDTH, (0..WIDTH * HEIGHT).map(texel).collect()))];
+            for (body, column) in [
+                ("o = subpassLoad(Drawn);", 0.0),
+                ("o = subpassLoad(Drawn) + vec4(floor(gl_FragCoord.xy), 0, 0);", 1.0),
+            ] {
+                let sources = sources(TO_THE_CORNERS, &fills(head, body), &[]);
+                let translated = one(&judge, &pipeline, &sources, orientation, gpu.dx12()).expect("translated");
+                let found = draw(&gpu, &pipeline, &translated, orientation, &FRONT, &given).remove(0);
+                let expected = |x: u32, y: u32| [x as f32, y as f32].map(|at| at * (1.0 + column));
+                assert_image(&format!("{:?}, {body}", gpu.backend), orientation, &found, |x, y| {
+                    let [x, y] = expected(x, y);
+                    [x, y, 7.0, 1.0]
+                });
+            }
+        }
+    }
 }
 
 /// Functions that naga lacks, in the plain words of `ADDITIONS`: values computed by the card.

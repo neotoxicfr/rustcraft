@@ -86,7 +86,7 @@ impl Load {
         match self {
             Load::Absent | Load::Skipped(Skip::NotFull(_) | Skip::Corrupt(_)) => true,
             Load::Unreadable(e) => !e.may_be_sound(),
-            Load::Skipped(Skip::OldVersion(_)) | Load::Loaded(_) => false,
+            Load::Skipped(Skip::OldVersion(_) | Skip::BesideUnread(_)) | Load::Loaded(_) => false,
         }
     }
 }
@@ -484,7 +484,7 @@ impl Dimension {
         let read = |at: (i32, i32), root: Option<rc_proto::nbt::Nbt>| {
             let Some(mut root) = root else { return Load::Absent };
             if let Err(why) = self.upgrade_chunk(at, &mut root) {
-                return Load::Skipped(why);
+                return not_converted(why);
             }
             crate::nbtio::set(&mut root, "status", rc_proto::nbt::Nbt::String("minecraft:full".into()));
             chunk::parse(root, data, states, self.height).map_or_else(Load::Skipped, |c| Load::Loaded(Box::new(c)))
@@ -629,6 +629,14 @@ fn read_raw_shared(
     f.read_then(local_index(x, z), x, z, plan, crate::nbtio::parse_root)
 }
 
+/// A chunk whose conversion lacks what the disk did not give goes the way of one it did not give.
+fn not_converted(why: Skip) -> Load {
+    match why {
+        Skip::BesideUnread(e) => Load::Unreadable(e),
+        why => Load::Skipped(why),
+    }
+}
+
 fn chunk_of(
     root: Result<rc_proto::nbt::Nbt, crate::Error>,
     x: i32,
@@ -643,7 +651,7 @@ fn chunk_of(
     };
     let converted = match dim.upgrade_chunk((x, z), &mut root) {
         Ok(converted) => converted,
-        Err(s) => return Load::Skipped(s),
+        Err(s) => return not_converted(s),
     };
     if let Some(stored) = chunk::settle_at(&mut root, (x, z)) {
         dim.failed_reads.note_misplaced(dim.region_path("region", (x, z)), (x, z), Some(stored));

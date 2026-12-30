@@ -127,6 +127,34 @@ fn near_plane_follows_the_fov_option() {
     }
 }
 
+/// What hides the bottom of the sky, in the dimensions that ask for it: just under the horizon, over it in water and
+/// under the world, nothing in lava, where there is no sky.
+#[test]
+fn the_bottom_of_the_sky_is_hidden_by_where_the_eye_is() {
+    let Some(d) = rc_testdata::version_data() else { return };
+    let t = rc_physics::Tables::new(&d);
+    let s = states(&d);
+    let mut grid = ChunkGrid::new(4);
+    for cx in 0..=1 {
+        for cz in 0..=1 {
+            grid.insert(column(&s, cx, cz, 0));
+        }
+    }
+    let w = WorldView { grid: &grid, min_y: MIN_Y, height: HEIGHT };
+    let angles = |dimension: &str, eye: [f64; 3]| {
+        let mut e = EnvState::default();
+        let rank = d.dimension_types.iter().position(|t| t.name == dimension).expect("dimension type") as i32;
+        e.join(&d, &d.world_types(), rank, dimension, &["minecraft:plains".to_owned()], false);
+        e.frame(&w, &t, &d, eye, 0.0, 0.0, 16.0 / 9.0, 0.0, 0.016, 12, false).occluder
+    };
+    let overworld = "minecraft:overworld";
+    assert_eq!(angles(overworld, [10.5, 90.0, 10.5]), Some([-1.0, -8.0]));
+    assert_eq!(angles(overworld, [3.5, 64.2, 3.5]), Some([40.0, 20.0]));
+    assert_eq!(angles(overworld, [10.5, -70.0, 10.5]), Some([15.0, 10.0]));
+    assert_eq!(angles(overworld, [16.5, 63.3, 16.5]), None);
+    assert_eq!(angles("minecraft:the_end", [10.5, 90.0, 10.5]), None);
+}
+
 /// Micro-bench (loaded machine): `cargo test --release -p rc-app --bin rustcraft bench_near_half --
 /// --ignored --nocapture`. Half-height recomputed per frame, read from a table of the 81 option
 /// angles (30..=110), and kept between frames.

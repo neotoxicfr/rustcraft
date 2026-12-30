@@ -809,7 +809,7 @@ nearest) and floating text facing the camera (interface glyphs, `scale / 16` blo
 0.32 by default, centred, descending from its point, full light, no background). Depth-tested
 unless stated otherwise, drawn with the block outlines, **before** the translucent terrain
 (water in front tints them). Ordering by colour opacity: opaque strokes (alpha 255)
-write depth, then translucent ones pass without writing it (≤ test) — this is what makes the
+write depth (points never do since 26.4.1), then translucent ones pass without writing it (≤ test) — this is what makes the
 edges of the current chunk purplish where 50 % red overlays blue. Order of the kinds:
 each at its first appearance in "opaque faces, opaque lines, opaque texts, faces,
 translucent lines, texts". Lines shrunk towards the camera by (1 − 1/256)(1 − 1/4096), faces

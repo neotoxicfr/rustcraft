@@ -1761,14 +1761,20 @@ impl Server {
         }
     }
 
-    /// The changes of the players since the last tick, then the velocities their hurts asked for.
+    /// End of the tick of the world the server works in, before the own tick of its players: their
+    /// changes since its last one, then the velocities their hurts asked for. Those of the players of the
+    /// other worlds wait for the end of theirs.
     pub(crate) fn tell_players_changes(&mut self) {
+        // The guest a world away from the host's ticks with is told of like the others, from its seat.
+        let seat = self.installed_seat();
+        self.switch_installed_player(None);
         self.lan_tell_players_moves();
         self.send_requested_velocities();
+        self.switch_installed_player(seat);
     }
 
-    /// Changes of the players since the last tick, to those who see them. An observer paired at the head
-    /// of the tick was given the state last told to the others: it hears of them too.
+    /// Changes of the players of this world since its last tick, to those who see them. An observer
+    /// paired at the head of the tick was given the state last told to the others: it hears of them too.
     fn lan_tell_players_moves(&mut self) {
         let Some(mut trackers) = self.lan.as_mut().map(|l| std::mem::take(&mut l.trackers)) else { return };
         let Some(l) = &self.lan else { return };
@@ -1785,7 +1791,15 @@ impl Server {
         let mut out: Vec<(Option<usize>, Event)> = Vec::new();
         // One removed from the world after its death is tracked no more, not even for itself.
         let mut told: SmallVec<[i32; 1 + GUEST_SEATS]> = SmallVec::new();
-        for t in list.iter().filter(|t| !t.removed) {
+        // Those of this world, and those who left it during its tick.
+        let mut gone_by: SmallVec<[i32; 1 + GUEST_SEATS]> = SmallVec::new();
+        let world = self.dim.name.as_str();
+        for t in &list {
+            if t.world == world || trackers.get(&t.id).is_some_and(|tracker| tracker.world() == world) {
+                gone_by.push(t.id);
+            }
+        }
+        for t in list.iter().filter(|t| !t.removed && t.world == world) {
             let id = t.id;
             // Gone to another world since: its tracking begins there at the end of the players' ticks.
             let Some(tracker) = trackers.get_mut(&id).filter(|tracker| tracker.world() == t.world) else { continue };
@@ -1820,11 +1834,15 @@ impl Server {
             }
         }
         drop(list);
-        self.life.attrs.motion.tracked(told.contains(&self.player_id));
+        if gone_by.contains(&self.player_id) {
+            self.life.attrs.motion.tracked(told.contains(&self.player_id));
+        }
         if let Some(l) = &mut self.lan {
             l.trackers = trackers;
             for c in l.guests.iter_mut().filter_map(|g| g.ctx.as_deref_mut()) {
-                c.attrs.motion.tracked(told.contains(&c.player_id));
+                if gone_by.contains(&c.player_id) {
+                    c.attrs.motion.tracked(told.contains(&c.player_id));
+                }
             }
         }
         for (who, e) in out {

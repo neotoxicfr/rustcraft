@@ -81,7 +81,7 @@ fn the_images_are_found_by_their_names() {
     let load = |packs: &[std::path::PathBuf]| {
         let lang = crate::resources::LanguageToLoad { code: "en_us", in_use: None };
         let atlases = crate::pack_shaders::atlas::settings(&Default::default(), 8192);
-        let options = crate::resources::LoadOptions { lang, atlases };
+        let options = crate::resources::LoadOptions { lang, atlases, reload: crate::pack_shaders::USUAL };
         crate::resources::load(&data, packs, &options, &Default::default(), &mut |_| {}).expect("resources")
     };
     assert_eq!(load(&[]).particle_assets.names.capacity(), 0);

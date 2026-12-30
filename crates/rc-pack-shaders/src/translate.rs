@@ -68,6 +68,8 @@ pub enum SlotKind {
     Sampler { comparison: bool },
     /// Buffer of texels, given as an image of two dimensions, [`TEXELS_PER_ROW`](crate::TEXELS_PER_ROW) wide.
     Texels(Format),
+    /// Buffer of texels of four whole 32-bit numbers, given as it is: a storage buffer that is only read.
+    Storage,
     /// Block of our own: the height of the target in pixels, a 32-bit float.
     TargetHeight,
 }
@@ -297,8 +299,12 @@ fn module(words: Vec<u32>, orientation: Orientation<'_>) -> Result<(naga::Module
 
 /// `resource`: `None` for our own block.
 fn slot_kind(resource: Option<ResourceKind>, inner: &TypeInner) -> Option<SlotKind> {
+    let wide = Format { component: Component::Uint32, count: 4 };
     Some(match (resource, inner) {
         (None, _) => SlotKind::TargetHeight,
+        (Some(ResourceKind::TexelBuffer(format)), TypeInner::Struct { .. }) => {
+            return (format == wide).then_some(SlotKind::Storage);
+        }
         (_, TypeInner::Struct { span, .. }) => SlotKind::Block { size: *span },
         (_, TypeInner::Sampler { comparison }) => SlotKind::Sampler { comparison: *comparison },
         (Some(resource), TypeInner::Image { dim, arrayed: false, class }) => {
@@ -311,7 +317,7 @@ fn slot_kind(resource: Option<ResourceKind>, inner: &TypeInner) -> Option<SlotKi
             };
             match (resource, dim) {
                 (ResourceKind::TexelBuffer(format), _) if content == content_of(format) => SlotKind::Texels(format),
-                (ResourceKind::Texture, ImageDimension::D2) => SlotKind::Image { cube: false, content },
+                (ResourceKind::Texture | ResourceKind::InputAttachment, ImageDimension::D2) => SlotKind::Image { cube: false, content },
                 (ResourceKind::Texture, ImageDimension::Cube) => SlotKind::Image { cube: true, content },
                 _ => return None,
             }

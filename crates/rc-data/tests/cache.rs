@@ -163,6 +163,12 @@ fn environment_attributes_and_timelines() {
     let end = d.dimension_types.iter().find(|t| t.name == "minecraft:the_end").unwrap();
     assert_eq!((ow.ambient_light, nether.ambient_light, end.ambient_light), (0.0, 0.1, 0.25));
     assert_eq!(nether.skybox, 0);
+    let occluded = d
+        .dimension_types
+        .iter()
+        .filter(|t| t.attributes.iter().any(|e| e.attr == "visual/has_sky_occluder" && e.arg[0] == 1.0));
+    let occluded: Vec<_> = occluded.map(|t| t.name.as_str()).collect();
+    assert_eq!(occluded, ["minecraft:overworld", "minecraft:overworld_caves"]);
     let day = d.timelines.iter().find(|t| t.name == "minecraft:day").unwrap();
     assert_eq!((day.clock.as_str(), day.period), ("minecraft:overworld", 24000));
     let sky = day.tracks.iter().find(|t| t.attr == "visual/sky_color").unwrap();

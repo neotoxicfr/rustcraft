@@ -2388,6 +2388,11 @@ fn read_for_generation(conv: &Conv<'_>, dim: &Dimension, pos: (i32, i32), raw: c
             }
         }
         Err(crate::chunk::Skip::Corrupt(why)) => read.failed = Some(why),
+        Err(crate::chunk::Skip::BesideUnread(why)) => {
+            read.too_old = Some(why.may_pass());
+            read.failed = Some(why.to_string());
+            return read;
+        }
         Err(_) => {
             read.too_old = Some(false);
             return read;

@@ -15,7 +15,7 @@ use rc_worldgen::biome::SectionBiomes;
 use crate::chunk::{self, Height, Skip, Words};
 use crate::generation_nbt::{RANK_FEATURES, RANK_TERRAIN, is_below_zero, status_name, status_rank};
 use crate::nbtio::{get_mut, int, list, set};
-use crate::region::{ReadPlan, local_index};
+use crate::region::{ReadPlan, Unreadable, local_index};
 use crate::world::Dimension;
 
 /// Ranks of the step that is run here and of the one before it.
@@ -168,13 +168,14 @@ impl Dimension {
         if own {
             rerun.keep(at, &cells);
         }
-        let around: [Cells; 9] = std::array::from_fn(|i| {
+        let mut around: [Cells; 9] = std::array::from_fn(|_| cells.clone());
+        for (i, around) in around.iter_mut().enumerate() {
             let (dx, dz) = (i as i32 % 3 - 1, i as i32 / 3 - 1);
-            if (dx, dz) == (0, 0) {
-                return cells.clone();
+            if (dx, dz) != (0, 0) {
+                let read = self.cells_at((at.0 + dx, at.1 + dz)).map_err(Skip::BesideUnread)?;
+                *around = read.unwrap_or_else(|| beside(&cells, (dx, dz)));
             }
-            self.cells_at((at.0 + dx, at.1 + dz)).unwrap_or_else(|| beside(&cells, (dx, dz)))
-        });
+        }
         let around = std::array::from_fn(|i| &around[i][..]);
         let of_blocks =
             rc_worldgen::biome::block_biomes(rerun.zoom_seed, at, h.min_y >> 2, h.sections as i32 * 4, around);
@@ -227,22 +228,38 @@ impl Dimension {
         }
     }
 
-    /// The cells of a neighbour, as the disk has it. `None`: it has none, or cannot be read.
-    fn cells_at(&self, (x, z): (i32, i32)) -> Option<Cells> {
+    /// The cells of a neighbour, as the disk has it: `None` if it has none, or none that can ever be read.
+    /// An error when the disk failed: what is made here is saved, so a neighbour that is only late must
+    /// not be taken for one that is not there.
+    fn cells_at(&self, (x, z): (i32, i32)) -> Result<Option<Cells>, Unreadable> {
         let rerun = &*self.biome_rerun;
         if let Some(cells) = rerun.known().chunks.get(&(x, z)) {
-            return Some(cells.clone());
+            return Ok(Some(cells.clone()));
         }
-        let file = self.region_files.get(&self.region_path("region", (x, z))).ok()??;
-        let read = file.read_then(local_index(x, z), x, z, ReadPlan::from_switches(), crate::nbtio::parse_root);
-        let mut root = read.ok()??.ok()?;
-        chunk::upgrade(&mut root, &self.name, self.generator.as_deref()).ok()?;
-        let (cells, own) = rerun.cells(&mut root, self.height).ok()??;
+        let path = self.region_path("region", (x, z));
+        let read = self.region_files.get(&path).and_then(|file| match file {
+            Some(file) => file.read_then(local_index(x, z), x, z, ReadPlan::from_switches(), crate::nbtio::parse_root),
+            None => Ok(None),
+        });
+        let root = match read {
+            Ok(root) => root,
+            Err(why) if why.may_pass() => {
+                // Kept open on a drive that went away, it would stay dead once the drive is back.
+                self.region_files.forget(&path);
+                return Err(why);
+            }
+            Err(_) => None,
+        };
+        let Some(Ok(mut root)) = root else { return Ok(None) };
+        if chunk::upgrade(&mut root, &self.name, self.generator.as_deref()).is_err() {
+            return Ok(None);
+        }
+        let Ok(Some((cells, own))) = rerun.cells(&mut root, self.height) else { return Ok(None) };
         // Those of a chunk past the step may still change.
         if own {
             rerun.keep((x, z), &cells);
         }
-        Some(cells)
+        Ok(Some(cells))
     }
 }
 

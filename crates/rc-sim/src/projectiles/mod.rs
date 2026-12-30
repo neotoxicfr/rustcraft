@@ -1132,8 +1132,8 @@ impl Server {
         });
     }
 
-    /// Before the entity walk: network tracking, like the official server (the client receives
-    /// the state of the previous tick then does the current tick itself), then the chunks ahead
+    /// Before the entity walk: who sees each projectile (what it changes goes after the walk,
+    /// `proj_track`), then the chunks ahead
     /// of the players' flying pearls. The player's own projectile state (cooldowns, stuck arrows,
     /// gliding, item in use) ticks after the walk (`proj_post`).
     pub(crate) fn proj_pre(&mut self, runs: bool) {

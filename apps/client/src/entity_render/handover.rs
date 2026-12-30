@@ -678,7 +678,7 @@ impl EntityRenderer {
         ours(Half::Blended, pass);
         replay(Family::Items, Stage::Translucent, pass);
         if part == WORLD {
-            replay(Family::Entities, Stage::Last, pass);
+            packs.hide_water(pass);
         }
         ours(Half::Last, pass);
     }
@@ -867,6 +867,10 @@ fn record(kept: &Handover, packs: &mut PackShaders, place: Place<'_>, Faces { ve
     let same = |a: &Piece, b: &Piece| a.key == b.key && (a.order == b.order || a.key.material.stage() == Stage::Solid);
     for alike in pieces.chunk_by(same) {
         let Key { material, image, mask, moved } = alike[0].key;
+        // There is only water in the world.
+        if material == Material::WaterMask && part != WORLD {
+            continue;
+        }
         let Some(image) = made(image) else { continue };
         together.clear();
         alike.iter().for_each(|piece| together.extend_from_slice(&vertices[piece.vertices.clone()]));

@@ -623,9 +623,10 @@ impl Server {
     /// merged walk, then the phases after it. Frozen (`tick freeze`), only the player and what
     /// carries it tick; the player's own phases still run. `with_player` false for a world the
     /// installed player is absent from (only force-loaded chunks tick there, or the player left
-    /// it during its tick): the player has none of its own phases there. `players_told`, between the
-    /// world's tick and the installed player's own: the tracking of the players.
-    pub(crate) fn tick_entities_with(&mut self, with_player: bool, players_told: impl FnOnce(&mut Server)) {
+    /// it during its tick): the player has none of its own phases there. `end_of_world`, between the
+    /// walk and the installed player's own tick: the block entities, then the tracking of the players.
+    /// What the walk removed is still in the lists there, marked, as it is for what ticks after it.
+    pub(crate) fn tick_entities_with(&mut self, with_player: bool, end_of_world: impl FnOnce(&mut Server)) {
         #[cfg(test)]
         crate::server::phase("entities");
         let runs = self.cmd.ticking.runs();
@@ -657,7 +658,7 @@ impl Server {
         if others_tick {
             self.tick_riders_of_still_vehicles();
         }
-        players_told(self);
+        end_of_world(self);
         self.sim_post();
         self.drops_post();
         self.forget_taken_modifiers();

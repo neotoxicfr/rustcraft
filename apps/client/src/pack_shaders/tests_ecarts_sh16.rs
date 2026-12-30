@@ -1,9 +1,9 @@
-//! Pipelines of the items that the table of the game does not have: two of its names each stand for several of them.
+//! Pipelines of the items: each way to draw one has its own in the table of the game.
 
 use rc_data::shader_table::{Pipeline, ShaderTable};
 use rc_testdata::{VERSION, need};
 
-use super::pipelines::{Family, complete, family};
+use super::pipelines::{Family, family};
 
 fn table() -> Option<ShaderTable> {
     crate::pack_shaders::tests::installed()?;
@@ -15,9 +15,6 @@ fn table() -> Option<ShaderTable> {
 #[test]
 fn every_way_to_draw_an_item_has_its_pipeline() {
     let Some(table) = table() else { return };
-    let before = table.pipelines.len();
-    let table = complete(table);
-    assert_eq!(table.pipelines.len(), before + 3);
     let glint: &[&str] = &["ALPHA_CUTOUT", "GLINT"];
     let special: &[&str] = &["ALPHA_CUTOUT", "GLINT", "GLINT_SPECIAL"];
     for (name, defines, stride, blends) in [
@@ -40,8 +37,6 @@ fn every_way_to_draw_an_item_has_its_pipeline() {
         assert_eq!(pipeline.targets[0].expect("an image").blend.is_some(), blends, "{name}");
         let reads_the_glint = pipeline.resources.iter().any(|r| r.name == "GlintSampler");
         assert_eq!(reads_the_glint, defines.len() > 1, "{name}");
-        assert!(pipeline.required && pipeline.cull, "{name}");
+        assert!(pipeline.cull, "{name}");
     }
-    // Once: a table that already has them all stays as it is.
-    assert_eq!(complete(table.clone()), table);
 }

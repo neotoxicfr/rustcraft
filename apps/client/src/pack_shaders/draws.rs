@@ -26,8 +26,11 @@ pub(crate) enum Layer {
     OnModels,
     /// After the translucent terrain; just before it for the cracks of what blends.
     Translucent,
-    /// After what [`Layer::Translucent`] draws and our own translucent items: what only hides the water.
+    /// What hides the water, in an image of its own before the world (`targets.rs`); then, among the traces, the texts
+    /// of the debug displays.
     Last,
+    /// Clouds of improved transparency, in an image of their own before its stages (`targets.rs`).
+    Apart,
     /// Over the world, whatever hides it.
     Front,
     /// Over [`Layer::Front`]: what the debug displays show on top.
@@ -157,6 +160,7 @@ struct Bound(wgpu::BindGroupLayout, Vec<Resource>);
 enum Resource {
     Image(wgpu::TextureView),
     Sampler(wgpu::Sampler),
+    Buffer(wgpu::Buffer),
 }
 
 /// A pipeline of the frame and what it reads.
@@ -213,6 +217,10 @@ impl Draws {
             groups: Vec::new(),
             kept: HashMap::new(),
         }
+    }
+
+    pub(super) fn device(&self) -> &wgpu::Device {
+        &self.device
     }
 
     /// Forgets the frame before. `stages`: with improved transparency.
@@ -318,7 +326,7 @@ impl Draws {
         let in_stages = Stage::ALL.map(Layer::Stage).into_iter().zip(instead.into_iter().flatten());
         for (layer, pipeline) in in_stages.chain(instead.is_none().then_some((layer, pipeline))) {
             debug_assert_eq!(pipeline.vertices, *layout, "{family:?}: vertices of {layer:?}");
-            let Some(held) = self.hold(pipeline, textures) else { continue };
+            let Some(held) = self.hold(pipeline, textures, None) else { continue };
             let draw = Draw { held, target, scissor, vertices: place, first, count, sorted };
             self.lists.entry((family, layer)).or_default().push(draw);
         }
@@ -330,9 +338,15 @@ impl Draws {
     }
 
     /// `pipeline` with the blocks in use and these images, for draws whose vertices are not kept here: see
-    /// [`Draws::bind`]. Before [`Draws::upload`], and for this frame only.
-    pub fn hold(&mut self, pipeline: &Arc<PackPipeline>, textures: &[Texture<'_>]) -> Option<Held> {
-        let Some((offsets, resources)) = self.read_by(pipeline, textures) else {
+    /// [`Draws::bind`]. `buffer`: the one it reads the faces in, if it does. Before [`Draws::upload`], and for this frame
+    /// only.
+    pub fn hold(
+        &mut self,
+        pipeline: &Arc<PackPipeline>,
+        textures: &[Texture<'_>],
+        buffer: Option<&wgpu::Buffer>,
+    ) -> Option<Held> {
+        let Some((offsets, resources)) = self.read_by(pipeline, textures, buffer) else {
             debug_assert!(false, "something is not given to a pipeline that reads {:?}", pipeline.given);
             return None;
         };
@@ -350,8 +364,13 @@ impl Draws {
         pass.set_bind_group(0, &self.groups[held.group], &held.offsets);
     }
 
-    /// Places of the blocks, then images and samplers, in the order of the bindings of `pipeline`.
-    fn read_by(&mut self, pipeline: &PackPipeline, textures: &[Texture<'_>]) -> Option<(Vec<u32>, Vec<Resource>)> {
+    /// Places of the blocks, then images, samplers and buffer, in the order of the bindings of `pipeline`.
+    fn read_by(
+        &mut self,
+        pipeline: &PackPipeline,
+        textures: &[Texture<'_>],
+        buffer: Option<&wgpu::Buffer>,
+    ) -> Option<(Vec<u32>, Vec<Resource>)> {
         let (mut offsets, mut resources) = (Vec::new(), Vec::new());
         for (_, given) in &pipeline.given {
             // Those of the stages are read texel by texel.
@@ -362,6 +381,7 @@ impl Draws {
             };
             match given {
                 Given::Block { name, .. } => offsets.push(*self.current.get(name.as_str())?),
+                Given::Buffer => resources.push(Resource::Buffer(buffer?.clone())),
                 Given::Image(name) => resources.push(Resource::Image(texture(name)?.0.clone())),
                 Given::Sampler(name) => {
                     let sampling = texture(name)?.1;
@@ -413,7 +433,8 @@ impl Draws {
                     offset: 0,
                     size: wgpu::BufferSize::new((*size).into()),
                 }),
-                Given::Image(_) | Given::Sampler(_) => match resources.next()? {
+                Given::Image(_) | Given::Sampler(_) | Given::Buffer => match resources.next()? {
+                    Resource::Buffer(buffer) => buffer.as_entire_binding(),
                     Resource::Image(view) => wgpu::BindingResource::TextureView(view),
                     Resource::Sampler(sampler) => wgpu::BindingResource::Sampler(sampler),
                 },

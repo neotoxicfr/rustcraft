@@ -28,7 +28,7 @@ const UNHURT: u32 = 10 << 16;
 pub(super) fn accepted(pack: &std::path::Path) -> Option<(Arc<PackShaderSources>, rc_assets::Assets)> {
     let install = installed()?;
     let assets = over(&install, pack);
-    let judge = |replaced: &_| verdict_of_the_game(&install, replaced);
+    let judge = |replaced: &_| verdict_of_the_game(&install, replaced, crate::pack_shaders::USUAL);
     let (shaders, ()) = judged_beside(&assets, judge, || Some(())).expect("accepted");
     Some((shaders.expect("shaders of the pack"), assets))
 }
@@ -82,6 +82,8 @@ pub(super) fn view() -> View<'static> {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Part {
     World,
+    /// Its two halves the wrong way round: what hides the water hides the inside of the boat.
+    Backwards,
     Hand,
     Screen,
     Silhouettes,
@@ -108,12 +110,19 @@ pub(super) fn by_the_packs(
         let views = [Some(view()), hand, None, screen];
         k.r.record_for_packs((&device, &queue), packs, lightmap, views, |_, _, _| {});
         packs.draws.upload(&queue, &mut crate::render::upload::Uploader::new(&device, false));
+        let mut before = device.create_command_encoder(&Default::default());
+        packs.encode_apart(&mut before);
+        queue.submit([before.finish()]);
         let (r, packs) = (&k.r, &*packs);
         move |camera: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| match part {
             // Like the frame, which draws the cracks of the models between the two.
             Part::World => {
                 r.draw_with_packs(packs, (0, Half::Solid), camera, pass);
                 r.draw_with_packs(packs, (0, Half::Blended), camera, pass);
+            }
+            Part::Backwards => {
+                r.draw_with_packs(packs, (0, Half::Blended), camera, pass);
+                r.draw_with_packs(packs, (0, Half::Solid), camera, pass);
             }
             Part::Hand => r.draw_with_packs(packs, (1, Half::Both), camera, pass),
             Part::Screen => r.draw_with_packs(packs, (3, Half::Both), camera, pass),
@@ -132,6 +141,7 @@ pub(super) fn by_us(k: &mut Kit, format: wgpu::TextureFormat, part: Part) -> Vec
         let r = &k.r;
         move |_: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| match part {
             Part::World => r.draw(pass, Half::Both),
+            Part::Backwards => [Half::Blended, Half::Solid].iter().for_each(|half| r.draw(pass, *half)),
             Part::Hand => r.draw_hand(pass),
             Part::Screen => r.draw_gui(pass),
             Part::Silhouettes => r.draw_glow(pass),

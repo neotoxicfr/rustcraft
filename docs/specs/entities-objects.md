@@ -701,7 +701,8 @@ widened (0.98 becomes 0.98000001907…).
 
 Server schedule: within a tick, who sees whom is settled BEFORE the tick of the entities; what they
 changed (positions, velocities, data) goes out once the world has ticked (entities, then block
-entities), before the players' own ticks: a change reaches the clients in the tick that made it. An
+entities), before the players' own ticks: a change reaches the clients in the tick that made it. Each
+world sends its own at the end of its own tick, those of its players included. An
 entity added between two ticks (command, use of an item) is announced immediately, and its first
 position send (forced at counter 0) ends its first tick. The singleplayer server (`rc-sim`) follows the same order for items,
 orbs, TNT, falling blocks, projectiles and the bobber.
