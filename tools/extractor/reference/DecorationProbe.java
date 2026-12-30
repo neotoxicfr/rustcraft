@@ -108,7 +108,6 @@ public class DecorationProbe {
         final ChunkPos center;
         final long seed;
         final RandomSource random;
-        final BiomeManager biomeManager;
         final BiomeSource source;
         final RandomState rs;
         final WorldGenTickAccess<Block> blockTicks;
@@ -126,7 +125,6 @@ public class DecorationProbe {
             this.source = source;
             this.random = rs.getOrCreateRandomFactory(Identifier.withDefaultNamespace("worldgen_region_random")).at(center.getWorldPosition());
             this.self = (WorldGenLevel) Proxy.newProxyInstance(DecorationProbe.class.getClassLoader(), new Class<?>[]{WorldGenLevel.class}, this);
-            this.biomeManager = new BiomeManager(self, BiomeManager.obfuscateSeed(seed));
             this.blockTicks = new WorldGenTickAccess<>(p -> chunk(p).getBlockTicks());
             this.fluidTicks = new WorldGenTickAccess<>(p -> chunk(p).getFluidTicks());
         }
@@ -162,8 +160,7 @@ public class DecorationProbe {
                 case "toString": return "Region" + center;
                 case "getSeed": return seed;
                 case "getRandom": return random;
-                case "getBiomeManager": return biomeManager;
-                case "getUncachedNoiseBiome": return source.createUncachedResolver(rs).getNoiseBiome((int) a[0], (int) a[1], (int) a[2]);
+                case "getUncachedBiome": return new BiomeManager(source.createUncachedResolver(rs), BiomeManager.obfuscateSeed(seed)).getBiome((int) a[0], (int) a[1], (int) a[2]);
                 case "getLightEngine": return LevelLightEngine.EMPTY;
                 case "getSkyDarken": return 0;
                 case "isClientSide": return false;
@@ -266,7 +263,37 @@ public class DecorationProbe {
         int qx0 = c.getPos().x() * 4, qz0 = c.getPos().z() * 4;
         for (int qy = MIN_Y >> 2; qy < (MIN_Y + HEIGHT) >> 2; qy++)
             for (int qz = 0; qz < 4; qz++)
-                for (int qx = 0; qx < 4; qx++) o.writeByte(biomeIndex.get(c.getNoiseBiome(qx0 + qx, qy, qz0 + qz)));
+                for (int qx = 0; qx < 4; qx++) o.writeByte(biomeIndex.get(c.getNoiseBiomeChunk().getNoiseBiome(qx0 + qx, qy, qz0 + qz)));
+        byte[] each = new byte[SIZE];
+        int i = 0;
+        for (int y = MIN_Y; y < MIN_Y + HEIGHT; y++)
+            for (int z = 0; z < 16; z++)
+                for (int x = 0; x < 16; x++) each[i++] = (byte) (int) biomeIndex.get(c.getBiome(qx0 * 4 + x, y, qz0 * 4 + z));
+        o.write(each);
+    }
+
+    /// Biomes, then terrain, of the chunks given; the biomes of the chunks around count for their edges.
+    static void terrain(NoiseBasedChunkGenerator gen, RandomState rs, StructureManager sm, Collection<ProtoChunk> chunks) {
+        Map<Long, NoiseBiomeChunk> noise = new HashMap<>();
+        NoiseBiomeResolver around = (qx, qy, qz) -> noise.computeIfAbsent(ChunkPos.pack(qx >> 2, qz >> 2), k -> {
+            ProtoChunk c = newChunk(new ChunkPos(qx >> 2, qz >> 2));
+            gen.createNoiseBiomes(rs, Blender.empty(), c, factory).join();
+            return c.getNoiseBiomeChunk();
+        }).getNoiseBiome(qx, qy, qz);
+        for (ProtoChunk c : chunks) {
+            c.setPersistedStatus(ChunkStatus.STRUCTURE_REFERENCES);
+            gen.createNoiseBiomes(rs, Blender.empty(), c, factory).join();
+            noise.put(c.getPos().pack(), c.getNoiseBiomeChunk());
+            c.setPersistedStatus(ChunkStatus.NOISE_BIOMES);
+        }
+        for (ProtoChunk c : chunks) {
+            gen.createBiomes(around, rs, c).join();
+            c.setPersistedStatus(ChunkStatus.BIOMES);
+            gen.buildTerrain(c, Blender.empty(), rs, sm, null, c.collectBiomesInPalette(new HashSet<>())).join();
+            c.setPersistedStatus(ChunkStatus.TERRAIN);
+            Heightmap.primeHeightmaps(c, EnumSet.of(Heightmap.Types.MOTION_BLOCKING, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.WORLD_SURFACE,
+                Heightmap.Types.OCEAN_FLOOR_WG, Heightmap.Types.WORLD_SURFACE_WG));
+        }
     }
 
     static int[][] snapshot(Region r) {
@@ -290,43 +317,25 @@ public class DecorationProbe {
     }
 
     static void decorate(Path out, NoiseBasedChunkGenerator gen, BiomeSource src, long seed, int cx, int cz) throws Exception {
-        RandomState rs = RandomState.create(lookup.lookupOrThrow(Registries.NOISE), seed, gen.generatorSettings().value());
+        RandomState rs = RandomState.createForGenerator(lookup.lookupOrThrow(Registries.NOISE), seed, gen, LevelHeightAccessor.create(MIN_Y, HEIGHT));
         Map<Long, ProtoChunk> chunks = new LinkedHashMap<>();
         ChunkPos center = new ChunkPos(cx, cz);
         Region region = new Region(chunks, center, seed, rs, src);
         StructureManager sm = new StructureManager(region.self, new WorldOptions(seed, false, false), null);
-        BiomeResolver res = src.createUncachedResolver(rs);
-        BiomeManager terrainBiomes = new BiomeManager((qx, qy, qz) -> res.getNoiseBiome(qx, qy, qz), BiomeManager.obfuscateSeed(seed));
         for (int dz = -1; dz <= 1; dz++)
             for (int dx = -1; dx <= 1; dx++) {
                 ProtoChunk c = newChunk(new ChunkPos(cx + dx, cz + dz));
                 chunks.put(c.getPos().pack(), c);
             }
-        for (ProtoChunk c : chunks.values()) {
-            c.setPersistedStatus(ChunkStatus.STRUCTURE_REFERENCES);
-            gen.createBiomes(rs, Blender.empty(), sm, c).join();
-            c.setPersistedStatus(ChunkStatus.BIOMES);
-        }
-        for (ProtoChunk c : chunks.values()) {
-            Set<Holder<Biome>> possible = new HashSet<>();
-            int px = c.getPos().x(), pz = c.getPos().z();
-            for (int qx = (px - 1) * 4; qx < (px + 2) * 4; qx++)
-                for (int qz = (pz - 1) * 4; qz < (pz + 2) * 4; qz++)
-                    for (int qy = MIN_Y >> 2; qy < (MIN_Y + HEIGHT) >> 2; qy++) possible.add(res.getNoiseBiome(qx, qy, qz));
-            gen.buildTerrain(c, Blender.empty(), rs, sm, terrainBiomes, null, possible).join();
-            c.setPersistedStatus(ChunkStatus.TERRAIN);
-            Heightmap.primeHeightmaps(c, EnumSet.of(Heightmap.Types.MOTION_BLOCKING, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.WORLD_SURFACE));
-        }
+        terrain(gen, rs, sm, chunks.values());
         String stem = (FORCE != null ? "force_" + FORCE.substring(FORCE.indexOf(':') + 1) + "_" : NETHER ? "nether_" : END ? "end_" : "decor_") + seed + "_" + cx + "_" + cz;
         try (DataOutputStream o = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(out.resolve(stem + ".bin"))))) {
-            if (NETHER || END) {
-                o.writeBytes("DEC2");
-                o.writeInt(MIN_Y);
-                o.writeInt(HEIGHT);
-                o.writeInt(SEA);
-                o.writeInt(gen.getMinY());
-                o.writeInt(gen.getGenDepth());
-            } else o.writeBytes("DEC1");
+            o.writeBytes("DEC3");
+            o.writeInt(MIN_Y);
+            o.writeInt(HEIGHT);
+            o.writeInt(SEA);
+            o.writeInt(gen.getMinY());
+            o.writeInt(gen.getGenDepth());
             o.writeLong(seed);
             o.writeInt(cx);
             o.writeInt(cz);
@@ -374,38 +383,22 @@ public class DecorationProbe {
                 writeHeights(o, c, FINAL);
             }
             Files.write(out.resolve(stem + ".trace"), trace);
-            System.out.println(stem + " " + name(res.getNoiseBiome(cx * 4 + 2, 16, cz * 4 + 2)) + " " + (t1 - t0) / 1000 + " us");
+            System.out.println(stem + " " + name(chunks.get(center.pack()).getBiome(cx * 16 + 8, 64, cz * 16 + 8)) + " " + (t1 - t0) / 1000 + " us");
         }
     }
 
     // ---- Chunks decorated in a known order ----
     static void area(Path out, NoiseBasedChunkGenerator gen, BiomeSource src, long seed, int x0, int z0, int x1, int z1) throws Exception {
-        RandomState rs = RandomState.create(lookup.lookupOrThrow(Registries.NOISE), seed, gen.generatorSettings().value());
+        RandomState rs = RandomState.createForGenerator(lookup.lookupOrThrow(Registries.NOISE), seed, gen, LevelHeightAccessor.create(MIN_Y, HEIGHT));
         Map<Long, ProtoChunk> chunks = new LinkedHashMap<>();
         Region first = new Region(chunks, new ChunkPos(x0, z0), seed, rs, src);
         StructureManager sm = new StructureManager(first.self, new WorldOptions(seed, false, false), null);
-        BiomeResolver res = src.createUncachedResolver(rs);
-        BiomeManager terrainBiomes = new BiomeManager((qx, qy, qz) -> res.getNoiseBiome(qx, qy, qz), BiomeManager.obfuscateSeed(seed));
         for (int cz = z0 - 1; cz <= z1 + 1; cz++)
             for (int cx = x0 - 1; cx <= x1 + 1; cx++) {
                 ProtoChunk c = newChunk(new ChunkPos(cx, cz));
                 chunks.put(c.getPos().pack(), c);
             }
-        for (ProtoChunk c : chunks.values()) {
-            c.setPersistedStatus(ChunkStatus.STRUCTURE_REFERENCES);
-            gen.createBiomes(rs, Blender.empty(), sm, c).join();
-            c.setPersistedStatus(ChunkStatus.BIOMES);
-        }
-        for (ProtoChunk c : chunks.values()) {
-            Set<Holder<Biome>> possible = new HashSet<>();
-            int px = c.getPos().x(), pz = c.getPos().z();
-            for (int qx = (px - 1) * 4; qx < (px + 2) * 4; qx++)
-                for (int qz = (pz - 1) * 4; qz < (pz + 2) * 4; qz++)
-                    for (int qy = MIN_Y >> 2; qy < (MIN_Y + HEIGHT) >> 2; qy++) possible.add(res.getNoiseBiome(qx, qy, qz));
-            gen.buildTerrain(c, Blender.empty(), rs, sm, terrainBiomes, null, possible).join();
-            c.setPersistedStatus(ChunkStatus.TERRAIN);
-            Heightmap.primeHeightmaps(c, EnumSet.of(Heightmap.Types.MOTION_BLOCKING, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.WORLD_SURFACE));
-        }
+        terrain(gen, rs, sm, chunks.values());
         for (int cz = z0; cz <= z1; cz++)
             for (int cx = x0; cx <= x1; cx++) {
                 Region r = new Region(chunks, new ChunkPos(cx, cz), seed, rs, src);
@@ -447,7 +440,7 @@ public class DecorationProbe {
             ids.add(e);
         });
         Strategy<BlockState> bs = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
-        factory = new PalettedContainerFactory(bs, Blocks.AIR.defaultBlockState(), null, Strategy.createForBiomes(ids), biomes.getOrThrow(Biomes.PLAINS), null);
+        factory = new PalettedContainerFactory(bs, Blocks.AIR.defaultBlockState(), null, biomes.getOrThrow(Biomes.PLAINS), Strategy.createForNoiseBiomes(ids), null, Strategy.createForBiomes(ids), null);
         overworldType = lookup.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(END ? BuiltinDimensionTypes.END : NETHER ? BuiltinDimensionTypes.NETHER : BuiltinDimensionTypes.OVERWORLD).value();
         MappedRegistry<Structure> structures = new MappedRegistry<>(Registries.STRUCTURE, Lifecycle.stable());
         structures.freeze();

@@ -1,12 +1,12 @@
 // The terrain as the installed game computes it, for the bit-exact tests of rc-worldgen: draws, noises,
-// densities, climates, biomes, then the blocks of a chunk after each step before its decoration.
+// densities, climates, biomes, then the blocks of a chunk before its decoration, without and with its caves.
 // It only calls the game, as a mod would. Run by probe.py.
 //
 //     TerrainProbe FOLDER               draws, noises, densities, biomes
 //     TerrainProbe FOLDER densities     synthetic.jsonl of the folder, a density a line
 //     TerrainProbe FOLDER column        the density of whole columns
 //     TerrainProbe FOLDER zoom          the biome cell taken for a block
-//     TerrainProbe FOLDER terrain       whole chunks, step by step
+//     TerrainProbe FOLDER terrain       whole chunks, without and with their caves
 
 import java.io.*;
 import java.nio.*;
@@ -50,6 +50,18 @@ public class TerrainProbe {
         Files.write(out.resolve(name), b.array());
     }
 
+    /** Values of a volume in the order of the files: along y, then x, then z. */
+    static float[] values(DensityBuffer b, DensityVolume v) {
+        float[] f = new float[v.size()];
+        int i = 0;
+        for (int z = 0; z < v.sizeZ(); z++) for (int x = 0; x < v.sizeX(); x++) for (int y = 0; y < v.sizeY(); y++) f[i++] = b.get(v.indexUnchecked(x, y, z));
+        return f;
+    }
+
+    static void append(StringBuilder sb, DensityBuffer b, DensityVolume v) {
+        for (float f : values(b, v)) sb.append(' ').append(h(f));
+    }
+
     static void rng() throws IOException {
         try (PrintWriter w = pw("rng.txt")) {
             for (long seed : SEEDS) {
@@ -85,7 +97,7 @@ public class TerrainProbe {
 
     static RandomState state(ResourceKey<NoiseGeneratorSettings> key, long seed) {
         NoiseGeneratorSettings s = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(key).value();
-        return RandomState.create(lookup.lookupOrThrow(Registries.NOISE), seed, s);
+        return RandomState.createForTesting(lookup.lookupOrThrow(Registries.NOISE), seed, s);
     }
 
     static String presetName(ResourceKey<NoiseGeneratorSettings> k) { return k.identifier().getPath(); }
@@ -109,7 +121,7 @@ public class TerrainProbe {
                 b.fill(0.0F);
                 n.addToVolume(b, v, 0.6666666666666666, 1.0, 1.0F);
                 sb.append(" vol");
-                for (int i = 0; i < v.size(); i++) sb.append(' ').append(h(b.get(i)));
+                append(sb, b, v);
                 w.println(sb);
             });
         }
@@ -140,7 +152,7 @@ public class TerrainProbe {
                     DensityBuffer b = DensityBuffer.createUnpooled(v.size());
                     s.sampleVolume(SamplerContext.EMPTY_UNCACHED, b, v);
                     sb.append(" vol");
-                    for (int i = 0; i < v.size(); i++) sb.append(' ').append(h(b.get(i)));
+                    append(sb, b, v);
                 }
                 w.println(sb);
             });
@@ -167,13 +179,13 @@ public class TerrainProbe {
                     DensityBuffer b = DensityBuffer.createUnpooled(v.size());
                     s.sampleVolume(SamplerContext.EMPTY_UNCACHED, b, v);
                     sb.append(" vol");
-                    for (int i = 0; i < v.size(); i++) sb.append(' ').append(h(b.get(i)));
+                    append(sb, b, v);
                 }
                 SamplerContext ctx = SamplerContext.builder().enableCaches().build();
                 DensityBuffer b = DensityBuffer.createUnpooled(vols[0].size());
                 s.sampleVolume(ctx, b, vols[0]);
                 sb.append(" cvol");
-                for (int i = 0; i < vols[0].size(); i++) sb.append(' ').append(h(b.get(i)));
+                append(sb, b, vols[0]);
                 sb.append(" cpts");
                 for (int[] p : inner) sb.append(' ').append(h(s.sampleValue(ctx, p[0], p[1], p[2])));
                 w.println(sb);
@@ -193,9 +205,7 @@ public class TerrainProbe {
             long t0 = System.nanoTime();
             fd.sampleVolume(ctx, b, v);
             long t1 = System.nanoTime();
-            float[] f = new float[v.size()];
-            for (int i = 0; i < f.length; i++) f[i] = b.get(i);
-            bin("final_" + presetName(key) + "_" + seed + "_" + c[0] + "_" + c[1] + ".bin", f);
+            bin("final_" + presetName(key) + "_" + seed + "_" + c[0] + "_" + c[1] + ".bin", values(b, v));
             System.out.println("final " + presetName(key) + " " + seed + " " + c[0] + "," + c[1] + " " + (t1 - t0) / 1000 + " us");
         }
     }
@@ -228,7 +238,7 @@ public class TerrainProbe {
             for (int[] c : chunks) {
                 Climate.Sampler sampler = rs.createClimateSampler(SamplerContext.builder().enableCaches().build());
                 int qx = c[0] * 4, qz = c[1] * 4, qy = minY >> 2;
-                BiomeResolver res = src.createResolverForChunk(sampler, qx, qy, qz, 4, h >> 2, 4);
+                NoiseBiomeResolver res = src.createResolverForChunk(sampler, qx, qy, qz, 4, h >> 2, 4);
                 StringBuilder sb = new StringBuilder("chunk " + c[0] + " " + c[1]);
                 for (int sy = minY >> 4; sy < (minY + h) >> 4; sy++) {
                     for (int x = 0; x < 4; x++) for (int y = 0; y < 4; y++) for (int z = 0; z < 4; z++)
@@ -261,8 +271,9 @@ public class TerrainProbe {
             Holder<Biome> plains = lookup.lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS);
             pcf = new net.minecraft.world.level.chunk.PalettedContainerFactory(
                 net.minecraft.world.level.chunk.Strategy.createForBlockStates(net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY),
-                net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), null,
-                net.minecraft.world.level.chunk.Strategy.createForBiomes(ids), plains, null);
+                net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), null, plains,
+                net.minecraft.world.level.chunk.Strategy.createForNoiseBiomes(ids), null,
+                net.minecraft.world.level.chunk.Strategy.createForBiomes(ids), null);
         }
         return pcf;
     }
@@ -310,24 +321,20 @@ public class TerrainProbe {
             return c;
         }
 
-        net.minecraft.world.level.chunk.ProtoChunk withBiomes(int cx, int cz) {
-            return biomeChunks.computeIfAbsent(net.minecraft.world.level.ChunkPos.pack(cx, cz), k -> {
-                net.minecraft.world.level.chunk.ProtoChunk c = fresh(cx, cz);
-                gen.createBiomes(rs, net.minecraft.world.level.levelgen.blending.Blender.empty(), NO_STRUCTURES, c).join();
-                return c;
-            });
-        }
-
-        BiomeManager biomeManager(int cx, int cz) {
-            net.minecraft.world.level.chunk.ProtoChunk[] n = new net.minecraft.world.level.chunk.ProtoChunk[9];
-            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) n[(dx + 1) * 3 + dz + 1] = withBiomes(cx + dx, cz + dz);
-            return new BiomeManager((qx, qy, qz) -> n[((qx >> 2) - cx + 1) * 3 + (qz >> 2) - cz + 1].getNoiseBiome(qx, qy, qz), BiomeManager.obfuscateSeed(seed));
-        }
-
-        /** A new chunk with its biomes. */
-        net.minecraft.world.level.chunk.ProtoChunk target(int cx, int cz) {
+        net.minecraft.world.level.chunk.ProtoChunk withNoiseBiomes(int cx, int cz) {
             net.minecraft.world.level.chunk.ProtoChunk c = fresh(cx, cz);
-            gen.createBiomes(rs, net.minecraft.world.level.levelgen.blending.Blender.empty(), NO_STRUCTURES, c).join();
+            gen.createNoiseBiomes(rs, net.minecraft.world.level.levelgen.blending.Blender.empty(), c, factory()).join();
+            return c;
+        }
+
+        /** A new chunk with the biome of each of its blocks, which its neighbours have a say in. */
+        net.minecraft.world.level.chunk.ProtoChunk target(int cx, int cz) {
+            NoiseBiomeChunk[] n = new NoiseBiomeChunk[9];
+            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++)
+                n[(dx + 1) * 3 + dz + 1] = biomeChunks.computeIfAbsent(net.minecraft.world.level.ChunkPos.pack(cx + dx, cz + dz),
+                    k -> withNoiseBiomes(net.minecraft.world.level.ChunkPos.getX(k), net.minecraft.world.level.ChunkPos.getZ(k))).getNoiseBiomeChunk();
+            net.minecraft.world.level.chunk.ProtoChunk c = fresh(cx, cz);
+            gen.createBiomes((qx, qy, qz) -> n[((qx >> 2) - cx + 1) * 3 + (qz >> 2) - cz + 1].getNoiseBiome(qx, qy, qz), rs, c).join();
             return c;
         }
     }
@@ -339,6 +346,7 @@ public class TerrainProbe {
     }
 
     static void dumpChunk(String base, net.minecraft.world.level.chunk.ProtoChunk c) throws IOException {
+        Heightmap.primeHeightmaps(c, EnumSet.of(Heightmap.Types.WORLD_SURFACE_WG, Heightmap.Types.OCEAN_FLOOR_WG));
         Map<net.minecraft.world.level.block.state.BlockState, Integer> pal = new LinkedHashMap<>();
         int minY = c.getMinY(), h = c.getHeight();
         ByteBuffer b = ByteBuffer.allocate(16 * 16 * h * 2 + 256 * 8).order(ByteOrder.LITTLE_ENDIAN);
@@ -366,41 +374,66 @@ public class TerrainProbe {
         }
     }
 
-    static Method method(String name, Class<?>... types) throws Exception {
-        Method m = NoiseBasedChunkGenerator.class.getDeclaredMethod(name, types);
-        m.setAccessible(true);
-        return m;
+    /** The biome of every block, in the order of the blocks: a line of names, then a byte a block. */
+    static void dumpBiomes(String base, net.minecraft.world.level.chunk.ProtoChunk c) throws IOException {
+        Map<String, Integer> pal = new LinkedHashMap<>();
+        byte[] b = new byte[256 * c.getHeight()];
+        int i = 0, bx = c.getPos().getMinBlockX(), bz = c.getPos().getMinBlockZ();
+        for (int y = c.getMinY(); y < c.getMinY() + c.getHeight(); y++)
+            for (int z = 0; z < 16; z++)
+                for (int x = 0; x < 16; x++) b[i++] = (byte) (int) pal.computeIfAbsent(biomeName(c.getBiome(bx + x, y, bz + z)), k -> pal.size());
+        try (OutputStream o = new BufferedOutputStream(Files.newOutputStream(out.resolve(base + ".bio")))) {
+            o.write((String.join(" ", pal.keySet()) + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            o.write(b);
+        }
     }
 
-    /** The steps of the terrain one by one, as the game does them, the chunk written after each. */
-    static void terrainStaged(World w, int cx, int cz, String base) throws Exception {
-        var chunk = w.target(cx, cz);
-        BiomeManager bm = w.biomeManager(cx, cz);
-        NoiseGeneratorSettings set = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(w.d.key()).value();
-        NoiseSettings ns = set.noiseSettings().clampToHeightAccessor(chunk.getHeightAccessorForGeneration());
+    /** The noise column of the middle of a chunk and its two neighbours, as a structure asks for it. */
+    static void dumpColumns(World w, int cx, int cz, String base) throws IOException {
+        try (PrintWriter o = pw(base + ".col")) {
+            for (int[] p : new int[][]{{0, 0}, {8, 8}, {15, 3}}) {
+                int x = cx * 16 + p[0], z = cz * 16 + p[1];
+                NoiseColumn c = w.gen.getBaseColumn(x, z, w.hacc, w.rs);
+                StringBuilder sb = new StringBuilder(x + " " + z + " " + c.minBlockY() + " " + c.topBlockY() + " " + c.findTopSolidBlockY() + " ");
+                for (int y = 0; y < c.sizeY(); y++) {
+                    var s = c.getBlockForIndex(y);
+                    sb.append(s == NoiseColumn.SOLID ? 'S' : s.isAir() ? '.' : s.is(net.minecraft.world.level.block.Blocks.LAVA) ? 'L' : 'W');
+                }
+                o.println(sb);
+            }
+        }
+    }
+
+    /** The chunk by the step of the game, then the same without its caves: what differs tells which half is wrong. */
+    static void terrainOf(World w, int cx, int cz, String base) throws Exception {
         var blender = net.minecraft.world.level.levelgen.blending.Blender.empty();
-        Object nc = method("createNoiseChunk", net.minecraft.world.level.chunk.ChunkAccess.class, net.minecraft.world.level.StructureManager.class,
-            net.minecraft.world.level.levelgen.blending.Blender.class, RandomState.class, NoiseSettings.class).invoke(w.gen, chunk, NO_STRUCTURES, blender, w.rs, ns);
-        method("doFill", NoiseChunk.class, net.minecraft.world.level.chunk.ChunkAccess.class).invoke(w.gen, nc, chunk);
-        dumpChunk(base + "_fill", chunk);
-        var rule = set.materialRule().value();
-        method("buildSurface", net.minecraft.world.level.chunk.ChunkAccess.class, NoiseChunk.class, RandomState.class, BiomeManager.class, Set.class,
-            net.minecraft.world.level.levelgen.material.rule.MaterialRule.class).invoke(w.gen, chunk, nc, w.rs, bm, null, rule);
-        dumpChunk(base + "_surface", chunk);
-        method("generateCarvers", net.minecraft.world.level.chunk.ChunkAccess.class, net.minecraft.world.level.levelgen.blending.Blender.class, NoiseChunk.class,
-            RandomState.class, BiomeManager.class, net.minecraft.server.level.WorldGenRegion.class, net.minecraft.world.level.levelgen.material.rule.MaterialRule.class)
-            .invoke(w.gen, chunk, blender, nc, w.rs, bm, null, rule);
-        dumpChunk(base + "_carvers", chunk);
-        ((NoiseChunk) nc).close();
+        var chunk = w.target(cx, cz);
+        dumpBiomes(base, chunk);
+        dumpColumns(w, cx, cz, base);
+        Set<Holder<Biome>> possible = chunk.collectBiomesInPalette(new HashSet<>());
+        w.gen.buildTerrain(chunk, blender, w.rs, NO_STRUCTURES, null, possible).join();
+        dumpChunk(base + "_full", chunk);
+
+        var bare = w.target(cx, cz);
+        NoiseGeneratorSettings set = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(w.d.key()).value();
+        NoiseSettings ns = set.noiseSettings().clampToHeightAccessor(bare.getHeightAccessorForGeneration());
+        DensityVolume volume = new DensityVolume(16, ns.height(), 16, cx * 16, ns.minY(), cz * 16);
+        Method noise = NoiseBasedChunkGenerator.class.getDeclaredMethod("createNoiseChunk", RandomState.class, DensityVolume.class, net.minecraft.util.context.ContextMap.class);
+        noise.setAccessible(true);
+        var fields = net.minecraft.util.context.ContextMap.builder().set(Beardifier.CONTEXT_KEY, Beardifier.forStructuresInChunk(NO_STRUCTURES, bare.getPos())).build();
+        try (NoiseChunk nc = (NoiseChunk) noise.invoke(w.gen, w.rs, volume, fields)) {
+            new ChunkTerrainBuilder(w.rs, nc.cachingSamplers(), nc.volumeWithBlocks(), set.materialRule().value(), bare, possible).fillChunk(bare, nc, null);
+        }
+        dumpChunk(base + "_uncarved", bare);
     }
 
-    static String biomeAt(World w, BiomeResolver r, int cx, int qy, int cz) {
+    static String biomeAt(World w, NoiseBiomeResolver r, int cx, int qy, int cz) {
         return biomeName(r.getNoiseBiome(cx * 4 + 2, qy, cz * 4 + 2));
     }
 
     /** The first chunks, in a coarse spiral, which have the wanted biomes at their centre. */
     static List<int[]> findBiomes(World w, String[] wanted, int[] qys) {
-        BiomeResolver r = w.d.src().createUncachedResolver(w.rs);
+        NoiseBiomeResolver r = w.d.src().createUncachedResolver(w.rs);
         Map<String, int[]> found = new LinkedHashMap<>();
         for (int ring = 0; ring <= 160 && found.size() < wanted.length; ring++) {
             for (int a = -ring; a <= ring; a++) for (int s = 0; s < 4; s++) {
@@ -438,7 +471,10 @@ public class TerrainProbe {
                     "mangrove_swamp", "swamp", "frozen_peaks", "jagged_peaks", "snowy_slopes", "grove", "desert", "mushroom_fields",
                     "windswept_gravelly_hills", "windswept_savanna", "stony_shore", "stony_peaks", "warm_ocean", "old_growth_pine_taiga",
                     "ice_spikes", "dappled_forest", "beach", "windswept_hills"}, new int[]{16}));
-                chunks.addAll(findBiomes(w, new String[]{"sulfur_caves", "dripstone_caves", "lush_caves", "deep_dark"}, new int[]{0, -8}));
+                chunks.addAll(findBiomes(w, new String[]{"sulfur_caves", "dripstone_caves", "lush_caves", "deep_dark", "ice_caves"}, new int[]{0, -8}));
+            } else {
+                chunks.addAll(findBiomes(w, new String[]{"eroded_badlands", "frozen_ocean", "deep_frozen_ocean", "mangrove_swamp"}, new int[]{16}));
+                chunks.addAll(findBiomes(w, new String[]{"ice_caves", "sulfur_caves"}, new int[]{0, -8}));
             }
             for (int[] c : chunks) list.add("overworld " + seed + " " + c[0] + " " + c[1]);
         }
@@ -456,7 +492,7 @@ public class TerrainProbe {
             World w = worlds.computeIfAbsent(p[0] + seed, k -> new World(dim(p[0]), seed));
             int cx = Integer.parseInt(p[2]), cz = Integer.parseInt(p[3]);
             long t0 = System.nanoTime();
-            terrainStaged(w, cx, cz, "terrain_" + p[0] + "_" + seed + "_" + cx + "_" + cz);
+            terrainOf(w, cx, cz, "terrain_" + p[0] + "_" + seed + "_" + cx + "_" + cz);
             System.out.println("terrain " + l + " " + (System.nanoTime() - t0) / 1000 + " us");
         }
     }
