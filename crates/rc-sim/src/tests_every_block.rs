@@ -11,7 +11,7 @@ const GROUND: [i32; 3] = [3, -61, 0];
 /// Items of blocks which want another support, a wall, water, the shade or an operator, or place a block of
 /// another name; the hanging signs too.
 const NOT_ON_GRASS: &[&str] = &[
-    "minecraft:seagrass", "minecraft:spore_blossom", "minecraft:brown_mushroom", "minecraft:red_mushroom",
+    "minecraft:seagrass", "minecraft:spore_blossom",
     "minecraft:shelf_mushroom", "minecraft:weeping_vines", "minecraft:sugar_cane", "minecraft:kelp",
     "minecraft:pale_hanging_moss", "minecraft:hanging_roots", "minecraft:small_dripleaf", "minecraft:bamboo",
     "minecraft:chorus_plant", "minecraft:chorus_flower", "minecraft:ladder", "minecraft:cactus",

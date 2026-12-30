@@ -240,7 +240,7 @@ fn pull_points_follow_the_scale_of_the_entity() {
     }
 }
 
-/// Movement family of every type of the 26.3 registry: facts and names agree.
+/// Movement family of every type of the registry: facts and names agree (the ice ball of 26.4.1 included).
 #[test]
 fn motion_family_of_every_registry_type_matches_the_names() {
     let data = data();
@@ -253,7 +253,7 @@ fn motion_family_of_every_registry_type_matches_the_names() {
         .collect();
     assert!(mismatched.is_empty(), "{mismatched:?}");
     let projectiles = names.iter().filter(|n| family(n.strip_prefix("minecraft:").unwrap_or(n)).is_some()).count();
-    assert_eq!(projectiles, 20, "simulated projectile types");
+    assert_eq!(projectiles, 21, "simulated projectile types");
 }
 
 /// A spit skimming the ground, or a plant, flies on: it only disappears once its box holds no air
