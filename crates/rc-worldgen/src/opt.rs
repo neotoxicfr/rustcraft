@@ -202,11 +202,6 @@ switch!(
     btree_split_cand,
     "RUSTCRAFT_OPT_BTREE_SPLIT_CAND"
 );
-switch!(
-    /// Biome zoom: memoised corner offsets (direct cache per corner).
-    zoom_memo,
-    "RUSTCRAFT_OPT_ZOOM_MEMO"
-);
 
 /// Flattened biome tree: distances of the children in AVX2, if the processor has it.
 #[inline]
@@ -504,11 +499,6 @@ switch!(
     /// Icebergs: sine and cosine of the angle computed once per iceberg and per slice.
     berg_trig,
     "RUSTCRAFT_OPT_BERG_TRIG"
-);
-switch!(
-    /// Veins: chunk of each column (x, z) resolved once per x in the sphere loop.
-    ore_col,
-    "RUSTCRAFT_OPT_ORE_COL"
 );
 switch!(
     /// Freezing and snow: noise-free temperature when the altitude noise bound proves the
