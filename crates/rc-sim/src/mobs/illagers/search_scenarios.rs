@@ -276,7 +276,9 @@ pub(super) const SCENARIOS: [Scenario; 3] = [
 /// The two others then followed the creatures of 26.4.1: a new path leaves the stuck counter alone and
 /// the first yaw is the random times 360; with both put back 0xc1fd_84f3_3f9c_7f94 and
 /// 0xd63f_4ec8_3e66_cd98 come back (checked).
-const TRACES_BEFORE: [u64; 3] = [0x7100_d8c2_d7aa_eafa, 0x7d8b_119e_41c8_9517, 0xec63_0326_7e81_e66b];
+/// All three then followed the sine of 26.4.1, read at the nearest entry of its table; with the former
+/// one alone 0x7100_d8c2_d7aa_eafa, 0x7d8b_119e_41c8_9517 and 0xec63_0326_7e81_e66b come back (checked).
+const TRACES_BEFORE: [u64; 3] = [0x8598_9e4d_2a37_c292, 0xac52_d7ce_299c_fc35, 0xa9d7_135f_0d37_3722];
 
 /// The village of an ongoing raid moves two sections east: with the new bell claimed before the
 /// raid's tick, the same raid goes on, its centre in the closest village section; claimed only

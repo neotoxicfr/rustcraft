@@ -404,16 +404,18 @@ fn run_pen(tag: &str) -> PenRun {
 /// 0x6222_410c_176d_6014 and 0x8daf_3984_21f0_b175 again (checked). Then by 26.4.1: a new path leaves
 /// the stuck counter alone, a skeleton aims with 0.2 in double precision, and the frostbite shifts the
 /// numbers of the species; with these three put back 0x61e7_d7f1_455f_335c … 0x6ca6_6834_cb67_c63c
-/// come back (checked). The old and the new search paths give the values below alike.
+/// come back (checked). Then the sine of 26.4.1, read at the nearest entry of its table; with the former
+/// one alone 0x16b0_67eb_0d06_6411 … 0xf61c_0489_a092_e1c1 come back (checked). The old and the new search
+/// paths give the values below alike.
 const PEN_CHECKPOINTS: [u64; 8] = [
-    0x16b0_67eb_0d06_6411,
-    0xe5ae_19a4_e3dd_c189,
-    0x5556_34de_b73c_9870,
-    0x446b_234c_0f26_23de,
-    0x8c7f_7ec1_e5af_6071,
-    0x145b_bd6a_5a08_3227,
-    0xa599_44d9_b8ea_7d32,
-    0xf61c_0489_a092_e1c1,
+    0xb131_2166_1f74_6772,
+    0x5548_8299_5993_bb6c,
+    0x10c3_cb71_a41f_1417,
+    0xb488_ba12_91ca_cbab,
+    0x6e12_5ff7_e5d9_023c,
+    0x29c5_c39a_acc2_8fef,
+    0x2b35_149e_d3ad_1f25,
+    0xdd2b_cd00_a2f1_3e83,
 ];
 
 fn check_pen(run: &PenRun, what: &str) {
