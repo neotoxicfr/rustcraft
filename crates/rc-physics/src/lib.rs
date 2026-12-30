@@ -1903,14 +1903,11 @@ impl Player {
         }
         // Jump (§ 4.5).
         if input.jump && !self.flying {
-            let h = if self.lava_height > 0.0 { self.lava_height } else { self.water_height };
-            let threshold = if self.eye_height() < 0.4 { 0.0 } else { 0.4 };
-            let water_h = in_water && h > 0.0;
-            let swim_up = (water_h && (!self.on_ground || h > threshold))
-                || (self.lava_height > 0.0 && !(self.on_ground && h <= threshold));
-            if swim_up {
+            // Any fluid it is in, over the threshold when it stands.
+            let from = if self.on_ground && self.eye_height() >= 0.4 { 0.4 } else { 0.0 };
+            if self.water_height > from || self.lava_height > from {
                 self.vel[1] += f64::from(0.04f32);
-            } else if (self.on_ground || (water_h && h <= threshold)) && self.jump_delay == 0 {
+            } else if self.on_ground && self.jump_delay == 0 {
                 self.jump_from_ground(w, t);
                 self.jump_delay = 10;
             }

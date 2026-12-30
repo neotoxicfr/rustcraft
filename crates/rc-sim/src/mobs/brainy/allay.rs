@@ -355,10 +355,11 @@ pub fn fly_move_control(m: &mut Mob) {
 
 /// Water 0.02 (× 0.8), lava 0.02 (× 0.5), air speed (× 0.91); no gravity.
 pub fn travel(s: &mut Server, m: &mut Mob) {
-    let (speed, drag) = if m.in_water {
-        (0.02, f64::from(0.8f32))
-    } else if m.lava_height > 0.0 {
+    // In two fluids, the one that slows the most.
+    let (speed, drag) = if m.lava_height > 0.0 {
         (0.02, 0.5)
+    } else if m.in_water {
+        (0.02, f64::from(0.8f32))
     } else {
         (m.speed, f64::from(0.91f32))
     };

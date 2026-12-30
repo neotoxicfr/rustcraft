@@ -1070,7 +1070,7 @@ impl Server {
             self.cart_splash(c);
         }
         (c.in_water, c.crossed_water) = (in_water, false);
-        c.in_lava = !c.first_tick && lava > 0.0;
+        c.in_lava = lava > 0.0;
     }
 
     /// The splash in the water of a non-living entity (volume × 0.2); the server

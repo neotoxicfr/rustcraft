@@ -1469,31 +1469,26 @@ impl Server {
             m.no_jump_delay = 0;
             return;
         }
-        let in_lava = m.lava_height > 0.0;
-        let fh = if in_lava { m.lava_height } else { m.water_height };
-        let water_h = m.in_water && fh > 0.0;
-        let thr = self.fluid_jump_threshold(m);
-        if !water_h || (m.on_ground && fh <= thr) {
-            if !in_lava || (m.on_ground && m.lava_height <= thr) {
-                if (m.on_ground || (water_h && fh <= thr)) && m.no_jump_delay == 0 {
-                    self.jump_from_ground(m);
-                    m.no_jump_delay = 10;
-                }
-            } else {
-                self.jump_in_liquid(m);
-            }
-        } else {
-            self.jump_in_liquid(m);
+        // The fluids it swims up in: each on its own, over the threshold when it stands.
+        let from = if m.on_ground { self.fluid_jump_threshold(m) } else { 0.0 };
+        let water = m.in_water && m.water_height > from;
+        let lava = m.lava_height > from;
+        if water || lava {
+            self.jump_in_liquid(m, lava && !water);
+        } else if m.on_ground && m.no_jump_delay == 0 {
+            self.jump_from_ground(m);
+            m.no_jump_delay = 10;
         }
     }
 
-    fn jump_in_liquid(&self, m: &mut Mob) {
+    /// `only_lava`: the one fluid it swims up in is lava.
+    fn jump_in_liquid(&self, m: &mut Mob, only_lava: bool) {
         // The bee only rises by 0.01.
         if super::wild::jump_in_liquid(m) {
             return;
         }
         // Magma in lava: imposed velocity according to size.
-        if m.kind == Kind::MagmaCube && m.lava_height > 0.0 && !(m.in_water && m.water_height > 0.0) {
+        if m.kind == Kind::MagmaCube && only_lava {
             m.vel[1] = f64::from(0.22f32 + m.cube.size as f32 * 0.05);
             m.needs_sync = true;
             return;

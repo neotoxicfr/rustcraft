@@ -13,6 +13,7 @@ use crate::commands::ents::E;
 use crate::player::Stack;
 use crate::projectiles::physics::{EntityHit, Target};
 use crate::projectiles::{PKind, Proj};
+use crate::server::Server;
 
 fn world(tag: &str) -> Option<Probe> {
     let (world, data) = (crate::tests::test_world()?, rc_testdata::version_data()?);
@@ -509,4 +510,44 @@ fn a_variant_may_leave_a_sound_out() {
     // A cat never names a step: the block it walks on is heard.
     let cat = mob(&mut p, Kind::Cat, [216.5, -59.0, 216.5]);
     assert_eq!(p.s.variant_sound(&cat, "step_sound"), None);
+}
+
+/// In water and lava at once, what flies is slowed by the one that slows the most.
+#[test]
+fn two_fluids_slow_like_the_thicker_one() {
+    let Some(mut p) = world("2641-two-fluids") else { return };
+    for (kind, travel) in [
+        (Kind::Ghast, super::nether::ghast::travel as fn(&mut Server, &mut Mob)),
+        (Kind::Allay, super::brainy::allay::travel),
+        (Kind::Phantom, |s, m| s.phantom_travel(m)),
+    ] {
+        for (water, lava, kept) in [(true, 0.0, 0.8f32), (false, 0.5, 0.5), (true, 0.5, 0.5)] {
+            let mut m = mob(&mut p, kind, [216.5, -53.0, 216.5]);
+            (m.in_water, m.lava_height, m.vel) = (water, lava, [0.1, 0.0, 0.0]);
+            travel(&mut p.s, &mut m);
+            assert!((m.vel[0] - 0.1 * f64::from(kept)).abs() < 1.0e-9, "{kind:?} {water} {lava}: {:?}", m.vel);
+        }
+    }
+}
+
+/// Standing in two fluids, a mob swims up in either that is deep enough; a magma cube leaps out of
+/// lava alone.
+#[test]
+fn a_mob_jumps_in_any_fluid_deep_enough() {
+    let Some(mut p) = world("2641-jump-fluids") else { return };
+    let mut up = |kind, on_ground, water: f64, lava: f64| {
+        let mut m = mob(&mut p, kind, [216.5, -59.0, 216.5]);
+        (m.jumping, m.on_ground, m.nav.can_float) = (true, on_ground, true);
+        (m.in_water, m.water_height, m.lava_height) = (water > 0.0, water, lava);
+        p.s.mob_jump(&mut m);
+        m.vel[1]
+    };
+    let swims = f64::from(0.04f32);
+    assert_eq!(up(Kind::Pig, true, 0.9, 0.1), swims, "deep water, a film of lava");
+    assert_eq!(up(Kind::Pig, true, 0.1, 0.9), swims, "deep lava, a film of water");
+    assert!(up(Kind::Pig, true, 0.1, 0.1) > 0.3, "two films: a jump from the ground");
+    assert_eq!(up(Kind::Pig, false, 0.1, 0.0), swims, "off the ground, any water");
+    let lava_leap = up(Kind::MagmaCube, true, 0.0, 0.9);
+    assert!(lava_leap > swims);
+    assert_eq!(up(Kind::MagmaCube, true, 0.1, 0.9), swims, "so low, any water counts");
 }
