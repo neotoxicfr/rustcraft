@@ -159,3 +159,85 @@ fn menus_have_their_number_of_the_registry() {
     w.p.s.station_menu_data();
     assert_eq!(w.p.s.life.menu.as_ref().expect("still open").data, [4]);
 }
+
+/// Whether the chunk of the jukebox is to be saved.
+fn to_save(w: &mut W) -> &mut bool {
+    &mut w.p.s.chunks.get_mut(&(0, 0)).and_then(Option::as_mut).expect("chunk").dirty
+}
+
+/// An empty jukebox under a chest without a disc looks for one at every tick and changes nothing:
+/// its chunk is not to be saved again. A disc that comes is still found, whichever way it is one.
+#[test]
+fn a_jukebox_waiting_for_a_disc_leaves_its_chunk_alone() {
+    let mut w = world("playlist-idle");
+    w.set(BOX, "minecraft:jukebox");
+    let plain = format!("{{Slot:2b,id:\"{CAT}\",count:1,components:{{\"!minecraft:jukebox_playable\":{{}}}}}}");
+    let up = Y + 1;
+    w.cmd(&format!("setblock 5 {up} 5 minecraft:chest{{Items:[{{Slot:0b,id:\"minecraft:stone\",count:5}},{plain}]}}"));
+    let mut evs = Vec::new();
+    w.ticks(2, &mut evs);
+    assert_eq!(state(&w), [false, true]);
+    *to_save(&mut w) = false;
+    w.ticks(10, &mut evs);
+    assert!(!*to_save(&mut w), "marked without a change");
+    assert_eq!(discs(&w), (None, vec![(2, CAT.into())]), "no longer a disc: left there");
+    let stone = "minecraft:stone[jukebox_playable=\"minecraft:cat\"]";
+    w.cmd(&format!("item replace block 5 {up} 5 container.7 with {stone}"));
+    w.ticks(1, &mut evs);
+    assert!(*to_save(&mut w));
+    assert_eq!(w.p.s.container_item(BOX, 0, 1).map(|s| s.id).as_deref(), Some("minecraft:stone"));
+    assert_eq!(w.p.s.jukebox_playlist_position(BOX), 7);
+}
+
+/// Hoppers around a jukebox in playlist. The one below is locked by its signal, that never stops; a
+/// hopper minecart there empties the chest disc by disc through the jukebox. The one beside gives
+/// its disc to the empty jukebox and only then. At every tick each disc is in one place.
+#[test]
+fn hoppers_give_and_take_the_discs_of_a_playlist() {
+    let mut w = world("playlist-hoppers");
+    let (beside, below) = ([4, Y, 5], [5, Y - 1, 5]);
+    let held = |w: &W, at: P| -> Vec<String> {
+        let size = if at == CHEST { 27 } else if at == BOX { 1 } else { 5 };
+        w.p.s.container_slots_as_read(at, size).into_iter().flatten().flat_map(|s| vec![s.id; s.count as usize]).collect()
+    };
+    let item = |slot: i32, id: &str| format!("{{Slot:{slot}b,id:\"{id}\",count:1}}");
+    let mut evs = Vec::new();
+    // Out: two discs of the chest, one after the other.
+    w.set(below, "minecraft:hopper[facing=down]");
+    w.set(BOX, "minecraft:jukebox");
+    w.cmd(&format!("setblock 5 {} 5 minecraft:chest{{Items:[{},{}]}}", Y + 1, item(3, CAT), item(10, THIRTEEN)));
+    let in_cart = |w: &W| -> Vec<String> {
+        w.p.s.carts.list.iter().flatten().flat_map(|c| c.items.iter().flatten().map(|s| s.id.clone())).collect()
+    };
+    for tick in 0..60 {
+        if tick == 30 {
+            assert_eq!((held(&w, BOX), held(&w, below)), (vec![CAT.to_owned()], vec![]), "locked by the signal");
+            w.set(below, "minecraft:rail");
+            w.cmd(&format!("summon minecraft:hopper_minecart 5.5 {} 5.5", Y - 1));
+        }
+        w.p.s.game_tick();
+        w.p.s.tick += 1;
+        evs.extend(w.events());
+        let mut all = [held(&w, CHEST), held(&w, BOX), held(&w, below), in_cart(&w)].concat();
+        all.sort();
+        assert_eq!(all, [THIRTEEN, CAT], "tick {tick}");
+    }
+    assert_eq!(in_cart(&w), [CAT, THIRTEEN], "taken in the order they played");
+    assert_eq!((state(&w), kinds(&evs, 1010), kinds(&evs, 1011)), ([false, true], 2, 2));
+    w.cmd("kill @e[type=minecraft:hopper_minecart]");
+    // In: the disc of the hopper enters the empty jukebox, then the chest's waits for its end.
+    w.set(below, "minecraft:stone");
+    evs.clear();
+    w.cmd(&format!("setblock 4 {Y} 5 minecraft:hopper[facing=east]{{Items:[{}]}}", item(0, CAT)));
+    w.ticks(20, &mut evs);
+    assert_eq!((held(&w, BOX), held(&w, beside)), (vec![CAT.to_owned()], vec![]));
+    assert_eq!(kinds(&evs, 1010), 1);
+    w.cmd(&format!("item replace block 5 {} 5 container.0 with {THIRTEEN}", Y + 1));
+    w.cmd(&format!("item replace block 4 {Y} 5 container.0 with minecraft:music_disc_blocks"));
+    w.ticks(20, &mut evs);
+    assert_eq!((held(&w, BOX), held(&w, beside).len()), (vec![CAT.to_owned()], 1), "full: takes nothing");
+    last_tick(&mut w);
+    w.ticks(20, &mut evs);
+    assert_eq!((held(&w, BOX), held(&w, CHEST)), (vec![THIRTEEN.to_owned()], vec![CAT.to_owned()]));
+    assert_eq!(held(&w, beside), ["minecraft:music_disc_blocks"]);
+}

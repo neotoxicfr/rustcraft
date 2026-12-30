@@ -24,16 +24,18 @@ pub fn sound_type(data: &VersionData, state: u32) -> Option<&SoundType> {
     data.states.get(state as usize).and_then(|s| data.sound_types.get(usize::from(s.sound)))
 }
 
+/// `data` with the block sound sets a server sent; `None` when they are the game's.
+fn with_block_sounds(data: &VersionData, entries: &rc_client::RegistryEntries) -> Option<VersionData> {
+    let sound_types = rc_data::replaced_block_sounds(data, &rc_client::world_types::block_sounds(entries))?;
+    Some(VersionData { sound_types, ..data.clone() })
+}
+
 impl crate::App {
     /// Block sound sets of the server joined: the game's, or what its data packs put in their place.
     pub(crate) fn set_block_sounds(&mut self, entries: &rc_client::RegistryEntries) {
         self.restore_block_sounds();
-        let json = |set: &rc_proto::nbt::Nbt| rc_client::world_types::nbt_json(set);
-        let entries = entries.iter().map(|(name, set)| (name.clone(), set.as_ref().map(json))).collect();
-        let read = |path: &str| self.assets.read(path);
-        if let Some(sounds) = rc_data::replaced_block_sounds(&self.data.sound_types, &entries, read) {
-            self.own_data = Some(self.data.clone());
-            std::sync::Arc::make_mut(&mut self.data).sound_types = sounds;
+        if let Some(data) = with_block_sounds(&self.data, entries) {
+            self.own_data = Some(std::mem::replace(&mut self.data, data.into()));
         }
     }
 

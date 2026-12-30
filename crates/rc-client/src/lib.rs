@@ -550,6 +550,9 @@ pub enum Error {
     Net(#[from] rc_net::Error),
     #[error("{0}")]
     Invalid(String),
+    /// A registry was read but the game refuses what it holds.
+    #[error("{0}")]
+    Registry(String),
 }
 
 /// Injury sound of the player according to the `effects` field of the damage type (common to the client, which

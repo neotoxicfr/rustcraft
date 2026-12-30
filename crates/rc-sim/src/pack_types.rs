@@ -61,6 +61,7 @@ pub(crate) fn check(jar: &Jar, data: &VersionData) -> Result<(), crate::Error> {
     let regs = crate::registries::load_jar(jar, data);
     check_tags(jar, &regs)?;
     crate::world_presets::check(jar, data)?;
+    block_sounds_of(&regs, data)?;
     types_of(&stacked_entries(&regs), data).map(|_| ())
 }
 
@@ -167,21 +168,25 @@ fn stacked_entries(regs: &Registries) -> WorldEntries {
     }
 }
 
+/// The block sound sets as the pack stack gives them; one the game cannot read refuses the world.
+fn block_sounds_of(regs: &Registries, data: &VersionData) -> Result<rc_data::Entries, crate::Error> {
+    let sets = stacked_registry(regs, "minecraft:block_sound_set");
+    rc_data::check_block_sounds(&sets, data).map_err(|e| crate::Error::Refused(e.to_string()))?;
+    Ok(sets)
+}
+
 fn types_of(entries: &WorldEntries, data: &VersionData) -> Result<WorldTypes, crate::Error> {
     entries.resolve(data).map_err(|e| crate::Error::Refused(e.to_string()))
 }
 
 /// Keeps the types in force in `regs` and returns the version data that carry them, with the block
-/// sound sets in force: the game's own (`data` itself) unless a pack placed one. An invalid timeline, or the name of a clock no
-/// pack declares, refuses the world.
+/// sound sets in force: the game's own (`data` itself) unless a pack changed one. An invalid
+/// timeline or block sound set, or the name of a clock no pack declares, refuses the world.
 pub(crate) fn in_force(data: Arc<VersionData>, regs: &mut Registries) -> Result<Arc<VersionData>, crate::Error> {
     let entries = stacked_entries(regs);
     regs.types = Arc::new(types_of(&entries, &data)?);
     let placed = |list: &rc_data::Entries| list.iter().any(|(_, contents)| contents.is_some());
-    let jar = || rc_data::jar::index(&crate::registries::client_jar(&data)?).ok();
-    let game_file = |path: &str| jar()?.get(path).map(|file| file.as_bytes().to_vec());
-    let sets = stacked_registry(regs, "minecraft:block_sound_set");
-    let sounds = rc_data::replaced_block_sounds(&data.sound_types, &sets, game_file);
+    let sounds = rc_data::replaced_block_sounds(&data, &block_sounds_of(regs, &data)?);
     if sounds.is_none() && ![&entries.dimension_types, &entries.biomes, &entries.timelines].into_iter().any(placed) {
         return Ok(data);
     }

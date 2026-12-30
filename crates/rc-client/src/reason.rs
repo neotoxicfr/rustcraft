@@ -102,6 +102,7 @@ pub fn from_error(e: &Error, packet: Option<&str>) -> String {
         (Error::Net(n), _) => from_net(n),
         (Error::Proto(p), None) => internal(&format!("io.netty.handler.codec.DecoderException: {p}")),
         (Error::Invalid(m), None) => internal(&format!("io.netty.handler.codec.DecoderException: {m}")),
+        (Error::Registry(_), _) => key("disconnect.packetError"),
         (Error::MissingPacket(m), _) => internal(&format!("java.lang.IllegalStateException: {m}")),
     }
 }
