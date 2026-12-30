@@ -163,34 +163,39 @@ fn mining_emits_hit_events_with_the_face() {
     assert_eq!(t.s.get(p), stone);
 }
 
-/// 26.3 quirk: deferred breaking takes the start tick as the duration; player who arrived long
-/// ago: breaks at the next tick; player who has just arrived: never.
+/// A block let go of too early breaks once the time its breaking takes has passed since the first hit,
+/// whenever the player arrived (26.3 counted that time from their arrival: broken at the next tick, or
+/// never); and the pieces of a block no longer fly past that time.
 #[test]
-fn delayed_destroy_uses_the_start_tick() {
+fn a_delayed_destroy_takes_the_time_of_the_block() {
     let mut t = open("delayed");
     let p = [1, FLOOR + 1, 0];
     let stone = t.s.default_state("minecraft:stone");
-    t.s.set_block(p, stone, 2);
     t.s.tick = 1000;
-    t.s.mine_ticks = 1000;
     // A portal does not make a new player: their counter continues.
     t.s.reset_view();
     t.s.loaded = true;
-    t.s.on_action(0, p, 1, 1);
-    t.s.on_action(3, p, 1, 2);
-    assert_eq!(t.s.get(p), stone, "broken too early");
-    mining_tick(&mut t.s);
-    assert!(t.s.view().is_air(t.s.get(p)), "deferred breaking not done at the next tick");
-
+    // Stone by hand: 150 ticks, the one of the first hit included.
+    for arrived in [1000, 5] {
+        t.s.set_block(p, stone, 2);
+        t.s.mining = None;
+        t.s.mine_ticks = arrived;
+        t.s.on_action(0, p, 1, 1);
+        t.s.on_action(3, p, 1, 2);
+        let broken = (1..400).find(|_| {
+            mining_tick(&mut t.s);
+            t.s.view().is_air(t.s.get(p))
+        });
+        assert_eq!(broken, Some(149), "arrived {arrived} ticks ago");
+    }
     t.s.set_block(p, stone, 2);
     t.s.mining = None;
-    t.s.mine_ticks = 5;
+    events(&t);
     t.s.on_action(0, p, 1, 3);
-    t.s.on_action(3, p, 1, 4);
-    for _ in 0..400 {
+    for _ in 0..200 {
         mining_tick(&mut t.s);
     }
-    assert_eq!(t.s.get(p), stone, "deferred breaking done while progress stays frozen");
+    assert_eq!((hit_events(&events(&t), p).len(), t.s.get(p)), (149, stone));
 }
 
 /// Block hitting: note block (note + statistic), lit redstone ore, dragon egg

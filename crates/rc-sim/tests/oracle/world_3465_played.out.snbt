@@ -113,7 +113,7 @@
     "dimensions/minecraft/overworld/entities/r.0.0.mca": {
         "0 0": {
             Position: [I; 0, 0],
-            DataVersion: 5023,
+            DataVersion: 5141,
             Entities: [
                 {
                     Tame: 1b,
@@ -241,12 +241,11 @@
                     ]
                 }
             },
-            DataVersion: 5023
+            DataVersion: 5141
         }
     },
     "dimensions/minecraft/overworld/region/r.0.0.mca": {
         "0 0": {
-            Status: "minecraft:full",
             zPos: 0,
             block_entities: [
                 {
@@ -352,8 +351,8 @@
                     keepPacked: 0b,
                     sherds: {
                         back: {id: "minecraft:brick"},
-                        right: {id: "minecraft:brick"},
                         front: {id: "minecraft:brick"},
+                        right: {id: "minecraft:brick"},
                         left: {id: "minecraft:arms_up_pottery_sherd"}
                     },
                     x: 10,
@@ -380,13 +379,13 @@
             blending_data: {max_section: 20, min_section: -4},
             sections: [
                 {
-                    biomes: {palette: ["minecraft:plains"]},
                     Y: -4b,
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {palette: [{id: "minecraft:stone"}]}
                 },
                 {
-                    biomes: {palette: ["minecraft:plains"]},
                     Y: -3b,
+                    noise_biomes: {palette: ["minecraft:plains"]},
                     block_states: {
                         data: [L; 52081696955445761, 54043195528445952, 0, 0, 0, 0, 0, 40960, 0, 0, 0, 0, 0, 0, 0, -2459565876494606883, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -2459565876494606883, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -2459565876494606883, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                         palette: [
@@ -435,10 +434,12 @@
                     }
                 }
             ],
+            retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
             block_ticks: [],
             PostProcessing: [],
-            DataVersion: 5023,
-            fluid_ticks: []
+            DataVersion: 5141,
+            fluid_ticks: [],
+            status: "minecraft:noise_biomes"
         }
     },
     "dimensions/minecraft/the_end/data/minecraft/ender_dragon_fight.dat": {
@@ -481,7 +482,6 @@
     },
     "dimensions/minecraft/the_nether/region/r.0.0.mca": {
         "0 0": {
-            Status: "minecraft:full",
             zPos: 0,
             block_entities: [],
             yPos: 0,
@@ -492,15 +492,17 @@
             Heightmaps: {},
             sections: [
                 {
-                    biomes: {palette: ["minecraft:nether_wastes"]},
                     Y: 0b,
+                    noise_biomes: {palette: ["minecraft:nether_wastes"]},
                     block_states: {palette: [{id: "minecraft:netherrack"}]}
                 }
             ],
+            retrogen: {statuses_to_rerun: ["minecraft:biomes"], target_status: "minecraft:full"},
             block_ticks: [],
             PostProcessing: [],
-            DataVersion: 5023,
-            fluid_ticks: []
+            DataVersion: 5141,
+            fluid_ticks: [],
+            status: "minecraft:noise_biomes"
         }
     },
     "generated/a/structure/house.nbt": {
@@ -527,12 +529,12 @@
             version: 19133,
             LastPlayed: 0L,
             spawn: {pos: [I; 8, -48, 8], pitch: 0.0f, dimension: "minecraft:overworld", yaw: 45.0f},
-            Version: {Snapshot: 0b, Series: "main", Id: 5023, Name: "26.3"},
+            Version: {Snapshot: 0b, Series: "main", Id: 5141, Name: "26.4.1"},
             LevelName: "Old 1.20.1",
             initialized: 1b,
             WasModded: 0b,
             allowCommands: 1b,
-            DataVersion: 5023,
+            DataVersion: 5141,
             DataPacks: {Enabled: ["vanilla"], Disabled: ["bundle"]}
         }
     },

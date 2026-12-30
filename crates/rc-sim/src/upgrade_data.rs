@@ -145,10 +145,6 @@ impl Server {
             remove(&mut c.root, FIELD);
             c.dirty = true;
         }
-        // The debug world refuses every block placed outside its generation.
-        if self.wgs.is_debug(&self.dim.name) {
-            return;
-        }
         let (x0, z0, min_y) = (ch.0 << 4, ch.1 << 4, self.dim.height.min_y);
         for i in 0..self.dim.height.sections {
             for &cell in marked_cells(&tag, i).unwrap_or_default() {

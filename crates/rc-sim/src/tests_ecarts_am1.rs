@@ -320,7 +320,7 @@ fn the_optimisation_tells_the_generator_of_each_dimension() {
                 settings: "minecraft:nether", biome_source: {type: "minecraft:multi_noise"}}}}}}"#,
     );
     std::fs::create_dir_all(world.join("data").join("minecraft")).expect("folder");
-    std::fs::write(world.join("data").join("minecraft").join("world_gen_settings.dat"), dat(&settings))
+    std::fs::write(world.join("data").join("minecraft").join("world_gen_settings.dat"), dat(&with_version(settings, DATA_VERSION)))
         .expect("settings");
     for (dimension, generator) in [(OVERWORLD, "minecraft:flat"), (NETHER, "minecraft:noise")] {
         let path = crate::world::dimension_dir(&world, dimension).join("region").join(region_name(0, 0));

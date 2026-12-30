@@ -1030,10 +1030,9 @@ impl Server {
             if self.is_air_at(pos) {
                 m.delayed = None;
             } else {
-                // Quirk of 26.3: the START tick is passed as the hit's duration; the
-                // progress no longer grows, the break falls on the next tick or never.
                 let state = self.state_at(pos).unwrap_or(0);
-                if self.destroy_stage(&mut m, state, pos, start) >= 1.0 {
+                let spent = self.mine_ticks - start;
+                if self.destroy_stage(&mut m, state, pos, spent) >= 1.0 {
                     m.delayed = None;
                     self.mining = Some(m);
                     self.player_destroy_block(pos);
@@ -1050,8 +1049,10 @@ impl Server {
                 let event = if spent % 4 == 0 { 2020 } else { 2019 };
                 let state = self.state_at(m.pos).unwrap_or(0);
                 let at = m.pos;
-                self.destroy_stage(&mut m, state, at, spent);
-                self.level_event(event, m.pos, i32::from(m.face));
+                // Past the end, the client is about to say the block is broken: no more pieces.
+                if (0.0..=1.0).contains(&self.destroy_stage(&mut m, state, at, spent)) {
+                    self.level_event(event, m.pos, i32::from(m.face));
+                }
             }
         }
         self.mining = Some(m);
@@ -1122,7 +1123,7 @@ impl Server {
         // A hive lets its bees out of where it still stands: its removal draws nothing.
         let hive = crate::mobs::wild::hive::is_hive_entity(self, pos);
         if survival && hive {
-            self.on_block_broken(pos, state, !self.debug_world, true);
+            self.on_block_broken(pos, state, true, true);
         }
         // Removal: contents thrown, linked halves, remaining fluid and notifications
         // (`blocks::placement`); then only wear, loot and experience, the block entity lent to them.

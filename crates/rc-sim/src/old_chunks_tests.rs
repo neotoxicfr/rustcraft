@@ -166,7 +166,7 @@ fn batches_do_not_change_the_blending() {
 fn write_before_1_18(w: &Worker, dir: &Path, at: (i32, i32), target: &str, more: &[(&str, Nbt)]) -> DecoChunk {
     let mut fields = vec![
         ("status", text("minecraft:empty")),
-        ("retrogen", compound(&[("target_status", text(target))])),
+        ("retrogen", crate::old_world_tests::below_zero_retrogen(target)),
         ("InhabitedTime", Nbt::Long(1234)),
         ("UpgradeData", compound(&[("Sides", Nbt::Byte(-1))])),
     ];
@@ -190,7 +190,7 @@ fn old_chunks_are_completed_from_the_step_they_had_reached() {
     write_before_1_18(&w, dir, bare, "minecraft:terrain", &[area()]);
     // Its blocks were erased by the conversion, not its biomes.
     let cherry = compound(&[("palette", Nbt::List(vec![text("minecraft:cherry_grove")]))]);
-    let sections = (0..16).map(|y| compound(&[("Y", Nbt::Byte(y)), ("biomes", cherry.clone())])).collect();
+    let sections = (0..16).map(|y| compound(&[("Y", Nbt::Byte(y)), ("noise_biomes", cherry.clone())])).collect();
     write_before_1_18(&w, dir, biomes_only, "minecraft:biomes", &[("sections", Nbt::List(sections))]);
     let all = [finished, decorated, bare, biomes_only];
     // Around them, finished ones: nothing new grows over the border.
@@ -428,7 +428,7 @@ fn old_chunks_are_told_from_their_bytes() {
     let current = ("DataVersion", Nbt::Int(crate::chunk::DATA_VERSION));
     assert!(!of(&[("status", text("minecraft:full")), current.clone()]));
     assert!(of(&[("status", text("minecraft:full"))]), "no version");
-    assert!(of(&[("DataVersion", Nbt::Int(4996))]) && !of(&[("DataVersion", Nbt::Int(4997))]));
+    assert!(of(&[("DataVersion", Nbt::Int(5121))]) && !of(&[("DataVersion", Nbt::Int(5122))]));
     assert!(of(&[current.clone(), old_terrain(0, 16)]));
     assert!(of(&[("retrogen", compound(&[])), current.clone()]));
     // Of this version: read for the structure starts it holds.

@@ -224,13 +224,13 @@ fn clone_refuses_a_source_it_cannot_read() {
     w.finish();
 }
 
-/// A debug world is recognised when it is opened.
+/// The time of a debug world stands still from its opening, `tick unfreeze` lets it go.
 #[test]
 fn a_debug_world_is_known_from_its_opening() {
     for (preset, tag, expected) in [(Preset::Debug, "debug-open", true), (Preset::Flat, "flat-open", false)] {
         let (dir, data) = created(tag, preset);
         let mut p = Probe::open(&dir, data);
-        assert_eq!(p.s.debug_world, expected, "{tag}");
+        assert_eq!(p.s.cmd.ticking.frozen(), expected, "{tag}");
         p.s.join();
         p.take_events();
         // Unknown to the registry: refused as the command is read, whatever the generator holds.
@@ -240,83 +240,70 @@ fn a_debug_world_is_known_from_its_opening() {
     }
 }
 
-/// World of every block state: no block changes, the commands that write blocks fail. Before:
-/// they wrote.
+/// The debug world of `tag` opened with the player away from the blocks it shows.
+fn debug_world(tag: &str) -> W {
+    let (dir, data) = created(tag, Preset::Debug);
+    opened(dir, data, [-39.5, f64::from(Y), -39.5])
+}
+
+/// The blocks of the world of every block state change like any other (26.3 refused them all).
 #[test]
-fn the_debug_world_refuses_block_changes() {
-    let read = |preset: Preset, tag: &str| {
-        let (dir, _) = created(tag, preset);
-        let debug = crate::dims::GenSettings::read(&dir).is_debug("minecraft:overworld");
-        let _ = std::fs::remove_dir_all(&dir);
-        debug
-    };
-    assert!(read(Preset::Debug, "debug-settings"));
-    let mut w = world("debug");
-    assert!(!w.p.s.debug_world, "a flat world is not one");
-    w.p.s.debug_world = true;
-    w.refused(&format!("setblock 1 {Y} 1 minecraft:stone"), "commands.setblock.failed");
-    w.refused(&format!("fill 1 {Y} 1 2 {Y} 2 minecraft:stone"), "commands.fill.failed");
-    w.refused(&format!("clone 1 {} 1 2 {} 2 1 {Y} 1", Y - 1, Y - 1), "commands.clone.failed");
-    let stone = w.p.s.default_state("minecraft:stone");
-    assert!(!w.p.s.set_block([1, Y, 1], stone, crate::blocks::flag::CLIENTS), "whatever writes the block");
-    assert_eq!(w.name([1, Y, 1]), "minecraft:air");
+fn the_debug_world_takes_block_changes() {
+    let mut w = debug_world("debug");
+    w.cmd(&format!("setblock -40 {Y} -40 minecraft:stone"));
+    w.cmd(&format!("fill -42 {Y} -40 -41 {Y} -40 minecraft:dirt"));
+    w.cmd(&format!("clone -42 {Y} -40 -40 {Y} -40 -42 {} -40", Y + 1));
+    for y in [Y, Y + 1] {
+        assert_eq!([-42, -41, -40].map(|x| w.name([x, y, -40])), ["dirt", "dirt", "stone"].map(|n| format!("minecraft:{n}")));
+    }
     w.finish();
 }
 
-/// A block mined in survival in the debug world stays: the tool wears, but the block gives
-/// neither loot, nor experience, nor its contents, however many times it is mined. The same
-/// blocks give theirs in an ordinary world.
+/// A block mined in survival in the debug world gives what it gives anywhere (26.3 kept it).
 #[test]
-fn a_block_mined_in_the_debug_world_gives_nothing() {
-    let mut w = world("debug-mining");
-    let (ore, chest) = ([1, Y, 1], [3, Y, 1]);
-    w.cmd(&format!("setblock 1 {Y} 1 minecraft:diamond_ore"));
-    w.cmd(&format!("setblock 3 {Y} 1 minecraft:chest{{Items:[{{Slot:0b,id:\"minecraft:apple\",count:1}}]}}"));
+fn a_block_mined_in_the_debug_world_gives_its_loot() {
+    let mut w = debug_world("debug-mining");
+    let (ore, chest) = ([-40, Y, -40], [-42, Y, -40]);
+    w.cmd(&format!("setblock -40 {Y} -40 minecraft:diamond_ore"));
+    w.cmd(&format!("setblock -42 {Y} -40 minecraft:chest{{Items:[{{Slot:0b,id:\"minecraft:apple\",count:1}}]}}"));
     let hand = 36 + w.p.s.held as usize;
     w.p.s.slots[hand] = Some(crate::player::Stack { id: "minecraft:diamond_pickaxe".into(), count: 1, components: None });
     w.p.s.game_mode = 0;
-    w.p.s.debug_world = true;
-    let mined = |w: &W| w.p.s.prog.stats.get("minecraft:mined", "minecraft:diamond_ore");
-    for _ in 0..3 {
-        assert!(w.p.s.player_destroy_block(ore) && w.p.s.player_destroy_block(chest));
-    }
-    assert_eq!((w.name(ore), w.p.s.life.drops.len(), w.p.s.life.orbs.len()), ("minecraft:diamond_ore".into(), 0, 0));
-    assert!(w.name(chest).starts_with("minecraft:chest"));
-    assert_eq!(crate::nbtio::list(w.be(chest).get("Items")).len(), 1, "contents kept");
-    assert_eq!(mined(&w), 0, "not counted as mined");
-    let damage = w.p.s.slots[hand].as_ref().and_then(|s| crate::items::component(s, "minecraft:damage")?.as_i64());
-    assert_eq!(damage, Some(6), "the tool wears all the same");
-    w.p.s.debug_world = false;
     assert!(w.p.s.player_destroy_block(ore) && w.p.s.player_destroy_block(chest));
     assert_eq!((w.name(ore), w.name(chest)), ("minecraft:air".into(), "minecraft:air".into()));
     assert_eq!(w.p.s.life.drops.len(), 3, "a diamond, the chest and its apple");
-    assert_eq!(mined(&w), 1);
+    assert_eq!(w.p.s.prog.stats.get("minecraft:mined", "minecraft:diamond_ore"), 1);
     w.finish();
 }
 
-/// The debug world has neither scheduled nor random ticks: without them its leaves would drop
-/// their loot without end. The tick its sand waits for is still due once the world is an ordinary
-/// one.
+/// Once its time goes, the debug world has its scheduled and its random ticks (26.3 had neither).
 #[test]
-fn the_debug_world_ticks_no_block() {
-    let mut w = world("debug-ticks");
-    let (leaves, sand) = ([1, Y + 3, 1], [3, Y + 3, 1]);
+fn the_debug_world_ticks_its_blocks() {
+    let mut w = debug_world("debug-ticks");
+    let (leaves, sand) = ([-40, Y, -40], [-42, Y, -40]);
     w.cmd("gamerule random_tick_speed 4096");
-    w.cmd(&format!("setblock 1 {} 1 minecraft:oak_leaves[distance=7,persistent=false]", Y + 3));
-    w.cmd(&format!("setblock 3 {} 1 minecraft:sand", Y + 3));
-    w.p.s.debug_world = true;
-    for _ in 0..40 {
-        w.p.s.time += 1;
-        w.p.s.tick_level_blocks(true);
-    }
-    assert!(w.name(leaves).starts_with("minecraft:oak_leaves"), "{}", w.name(leaves));
-    assert_eq!((w.name(sand), w.p.s.life.drops.len()), ("minecraft:sand".into(), 0));
-    w.p.s.debug_world = false;
+    w.cmd(&format!("setblock -40 {Y} -40 minecraft:oak_leaves[distance=7,persistent=false]"));
+    w.cmd(&format!("setblock -42 {Y} -40 minecraft:sand"));
     for _ in 0..40 {
         w.p.s.time += 1;
         w.p.s.tick_level_blocks(false);
     }
-    assert_eq!((w.name(leaves), w.name(sand)), ("minecraft:air".into(), "minecraft:air".into()), "an ordinary world");
+    assert_eq!((w.name(leaves), w.name(sand)), ("minecraft:air".into(), "minecraft:air".into()));
+    w.finish();
+}
+
+/// Who stops a sprint gets its report, in its own name (26.3: in the name of the server, to the operators).
+#[test]
+fn the_report_of_a_sprint_goes_to_who_stops_it() {
+    let mut w = world("sprint");
+    for stop in ["tick sprint stop", "tick freeze"] {
+        w.cmd("tick sprint 600");
+        w.cmd(stop);
+        let chat = w.chat();
+        assert!(chat.contains("\"commands.tick.sprint.report\""), "{stop}: {chat}");
+        assert!(!chat.contains("chat.type.admin"), "{stop}: {chat}");
+        w.cmd("tick unfreeze");
+    }
     w.finish();
 }
 

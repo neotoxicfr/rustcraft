@@ -239,9 +239,12 @@ pub fn create_world_with_packs(
     let debug = matches!(spec, Some(GenSpec::Debug));
     let mut game_rules = w.game_rules.clone();
     if debug {
-        // Debug world: weather frozen (set after the chosen rules, like the game).
-        game_rules.retain(|(k, _)| k != "minecraft:advance_weather");
-        game_rules.push(("minecraft:advance_weather".into(), Nbt::Byte(0)));
+        // Debug world: nothing moves nor blows up (set after the chosen rules, like the game).
+        for rule in ["advance_weather", "advance_time", "spawn_wandering_traders", "tnt_explodes"] {
+            let rule = format!("minecraft:{rule}");
+            game_rules.retain(|(k, _)| *k != rule);
+            game_rules.push((rule, Nbt::Byte(0)));
+        }
         // Clock of the main world brought to noon.
         if let Some(noon) = time_marker(&jar, overworld, "minecraft:noon") {
             let clock = Nbt::Compound(vec![("total_ticks".into(), Nbt::Long(noon))]);
@@ -335,12 +338,12 @@ fn write_dat(path: &Path, v: &Nbt) -> Result<(), Error> {
     crate::save::replace(path, &nbtio::gzip(&nbtio::encode_root(v)), false).map_err(|e| Error::io(path, e))
 }
 
-/// New `level.dat`; debug world: peaceful locked and spectator, whatever the choices
+/// New `level.dat`; debug world: normal locked and spectator, whatever the choices
 /// (hardcore included), like the game at initialisation.
 fn level_dat(w: &NewWorld, spawn: [i32; 3], debug: bool) -> Nbt {
     let now = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as i64);
     let difficulty = if debug {
-        "peaceful"
+        "normal"
     } else if w.hardcore {
         "hard"
     } else {

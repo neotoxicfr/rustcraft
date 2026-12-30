@@ -837,7 +837,7 @@ impl Server {
                 let freeze = f == "freeze";
                 if freeze {
                     if let Some(rep) = self.cmd.ticking.stop_sprinting() {
-                        self.sprint_finished(&rep);
+                        self.sprint_finished(&rep, Some(s));
                     }
                     if self.cmd.ticking.stop_stepping() {
                         self.send_ticking_step();
@@ -871,7 +871,7 @@ impl Server {
                     let Some(rep) = self.cmd.ticking.stop_sprinting() else {
                         return Err(Fail(tr!("commands.tick.sprint.stop.fail")));
                     };
-                    self.sprint_finished(&rep);
+                    self.sprint_finished(&rep, Some(s));
                     self.ok_with(s, |_| tr!("commands.tick.sprint.stop.success"));
                     return Ok(1);
                 }
@@ -899,12 +899,17 @@ impl Server {
         let _ = self.send(Event::TickingStep(self.cmd.ticking.step()));
     }
 
-    /// End of a sprint: report to the operators (source "Server", grey italic), previous freeze
-    /// restored and announced.
-    pub(crate) fn sprint_finished(&mut self, rep: &crate::tickrate::SprintReport) {
+    /// End of a sprint: report to the one who stopped it (`by`; at its term, the source "Server") and
+    /// to the operators (grey italic), previous freeze restored and announced.
+    pub(crate) fn sprint_finished(&mut self, rep: &crate::tickrate::SprintReport, by: Option<&Src>) {
         let msg = tr!("commands.tick.sprint.report", rep.ticks_per_second, rep.ms_per_tick.clone());
-        let src = self.server_reply_source();
-        self.ok(&src, msg);
+        match by {
+            Some(by) => self.ok(by, msg),
+            None => {
+                let src = self.server_reply_source();
+                self.ok(&src, msg);
+            }
+        }
         self.on_tick_rate_changed();
         self.send_ticking_state();
     }

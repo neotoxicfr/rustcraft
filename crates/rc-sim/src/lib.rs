@@ -11,6 +11,7 @@ mod fluid_use;
 mod player_footsteps; // footsteps of a player as the others hear them
 mod arm_swing; // the arm swing of a player: when one may start, who sees it
 pub mod chunk;
+mod biome_rerun; // the step the chunks of worlds older than 26.4 go through again as they are read
 mod chunk_disk;
 mod stored_light; // the game's reading of a chunk's light sheets, shared by every server reader
 mod relight_on_load; // light of the chunks saved without it

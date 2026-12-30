@@ -289,9 +289,6 @@ pub struct Server {
     pub(crate) world: PathBuf,
     /// World generation settings, read once at opening (`dims.rs`).
     pub(crate) wgs: crate::dims::GenSettings,
-    /// World of every block state (`minecraft:debug` generator): no block of any of its
-    /// dimensions changes.
-    pub(crate) debug_world: bool,
     /// Portal tickets of the world the server works in (swapped with each world).
     pub(crate) portal_tickets: crate::dims::PortalTickets,
     lock: Option<SessionLock>,
@@ -666,7 +663,9 @@ impl Server {
                 generator
             })
         });
-        let dim = Dimension::new(&world, &dim_name, height).with_generator(wgs.generator_type(&dim_name));
+        let dim = Dimension::new(&world, &dim_name, height)
+            .with_generator(wgs.generator_type(&dim_name))
+            .with_seed(wgs.seed());
         let rules_path = world.join("data").join("minecraft").join("game_rules.dat");
         let rules = crate::saved_data::read(&rules_path, rc_datafix::SavedData::GameRules)
             .and_then(|v| v.get("data").cloned())
@@ -706,12 +705,17 @@ impl Server {
         cmd.data.dimensions = wgs.dimension_names();
         cmd.pack_rules = opts.packs;
         cmd.scheduled.read_saved(&world); // `/schedule` entries saved with the world
+        // World of every block state: its time stands still until `tick unfreeze`.
+        cmd.ticking.set_frozen(wgs.is_debug("minecraft:overworld"));
         cmd.read_other_borders(&world, &dim.dir, &wgs.dimension_names());
         let tree = crate::progress::Tree::shared(&jar, packs.vanilla_only()); // S9
         let prog = match crate::progress::Progress::new(tree, &world, uuid, &opts.name) {
             Ok(prog) => Box::new(prog), // S9
             Err(e) => return fail(peer, e),
         };
+        if let Err(e) = crate::saved_data::refuse_kept(&world) {
+            return fail(peer, e);
+        }
         step("commands and advancements");
         eprintln!("singleplayer: opened in {:.0} ms", opened.elapsed().as_secs_f64() * 1e3);
         // Before the literal: uses no random source (the order of test seeds does not move).
@@ -740,7 +744,6 @@ impl Server {
             pcart: crate::minecart::PlayerCart::default(),
             maps: Box::default(), // S8
             peer,
-            debug_world: wgs.is_debug("minecraft:overworld"),
             wgs,
             portal_tickets: crate::commands::cmds_world::read_portal_tickets(&dim.dir),
             world,
@@ -1814,7 +1817,7 @@ impl Server {
             let mut report = None;
             let sprint = !paused && self.cmd.ticking.sprinting() && self.cmd.ticking.sprint_this_tick(&mut report);
             if let Some(r) = report {
-                self.sprint_finished(&r);
+                self.sprint_finished(&r, None);
             }
             sprint
         };

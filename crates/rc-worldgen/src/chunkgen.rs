@@ -1160,9 +1160,12 @@ impl DimGen {
         c.biomes[..band].copy_from_slice(&biomes.chunks.get(&(cx, cz))?.data[..band]);
         let Kind::Noise(whole_height) = &self.kind else { return None };
         c.block_biomes.resize((c.height >> 4) as usize, None);
-        let below = chunk_block_biomes(whole_height, (cx, cz), biomes).into_iter().take(((hi - lo) >> 4) as usize);
-        for (kept, new) in c.block_biomes.iter_mut().zip(below) {
-            *kept = Some(new);
+        // Above 0 too: an old chunk only knows the biomes of its cells.
+        let below = ((hi - lo) >> 4) as usize;
+        for (i, new) in chunk_block_biomes(whole_height, (cx, cz), biomes).into_iter().enumerate() {
+            if i < below || c.block_biomes[i].is_none() {
+                c.block_biomes[i] = Some(new);
+            }
         }
         let deepslate = b.default_state(b.block_id("deepslate")?);
         let bedrock = b.block_id("bedrock")?;

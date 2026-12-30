@@ -805,7 +805,9 @@ impl Server {
 
     fn new_world(&self, name: &str) -> World {
         let height = self.wgs.height(&self.data, &self.life.pack, name);
-        let dim = Dimension::new(&self.world, name, height).with_generator(self.wgs.generator_type(name));
+        let dim = Dimension::new(&self.world, name, height)
+            .with_generator(self.wgs.generator_type(name))
+            .with_seed(self.wgs.seed());
         let forced = crate::commands::cmds_world::read_forced(&dim.dir);
         let portal_tickets = crate::commands::cmds_world::read_portal_tickets(&dim.dir);
         World {

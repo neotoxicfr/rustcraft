@@ -213,7 +213,7 @@ fn data_of(world: &Path) -> Nbt {
 fn write_settings(world: &Path, others: &str) {
     let flat = r#"{type: "minecraft:overworld", generator: {type: "minecraft:flat", settings: {}}}"#;
     let settings = crate::old_world_tests::snbt(&format!(
-        r#"{{data: {{seed: 1L, dimensions: {{"minecraft:overworld": {flat}{}}}}}}}"#,
+        r#"{{DataVersion: {DATA_VERSION}, data: {{seed: 1L, dimensions: {{"minecraft:overworld": {flat}{}}}}}}}"#,
         others.replace("FLAT", flat)
     ));
     let file = world.join("data").join("minecraft").join("world_gen_settings.dat");

@@ -296,7 +296,7 @@ fn portals_of_unfinished_chunks_are_found() {
     }
     let mut s = reopened(s, &dir, |dir| {
         rewrite(dir, (65, 61), |root| {
-            let step = Nbt::Compound(vec![("target_status".into(), Nbt::String("minecraft:spawn".into()))]);
+            let step = crate::old_world_tests::below_zero_retrogen("minecraft:spawn");
             nbtio::set(root, "status", Nbt::String("minecraft:empty".into()));
             nbtio::set(root, "retrogen", step);
         });

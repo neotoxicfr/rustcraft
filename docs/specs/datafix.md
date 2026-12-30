@@ -150,8 +150,7 @@ harm and is written like the game writes it.
   points of interest chunk of an older version is converted and rewritten ("converted"); one too
   old is "skipped".
 
-World generation settings are **not** converted when a world opens: the game reads them as they are,
-only the file moves of an old world bring them to this version. One reader too
+World generation settings are converted as they are read, like any other saved data. One reader too
 (`saved_data::world_gen_settings`), which reads them whole or not at all: the seed, and for each
 dimension its type, its generator and its biome source. A file that does not say whether structures
 generate lets them. When they cannot be read (missing or damaged file, a name no pack holds), the
@@ -164,7 +163,9 @@ checkerboard one some of its biomes, counts as read there, so the pack's takes i
 `multi_noise` one whose list of biomes lost any does not.
 
 The files other than chunks and players keep the version their content was last changed in, so an
-up-to-date world holds older ones.
+up-to-date world holds older ones: each file and each chunk is converted by its own version, never by
+that of `level.dat`. A file of the world that cannot be converted (too old without the tables below)
+makes the server refuse the world, naming the file, rather than take default values in its place.
 
 Two things the conversion leaves to the running game:
 

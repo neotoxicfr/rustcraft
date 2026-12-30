@@ -541,7 +541,7 @@ impl Server {
             // Empty chunk from disk (old converted chunk included): its sections and
             // `retrogen` stay, only the missing starts are added.
             Some(mut r) if matches!(status.as_deref(), Some("minecraft:empty" | "empty")) => {
-                let retro = r.get("retrogen").is_some();
+                let retro = crate::generation_nbt::is_below_zero(&r);
                 let fresh = if retro { g.structures_nbt_retro(cx, cz) } else { g.structures_nbt(cx, cz) };
                 merge_structures(&mut r, fresh);
                 let bare = !matches!(r.get("sections"), Some(Nbt::List(l)) if !l.is_empty());
