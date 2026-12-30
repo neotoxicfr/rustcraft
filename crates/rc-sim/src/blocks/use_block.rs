@@ -66,6 +66,7 @@ impl Server {
             "tnt" if id == "minecraft:flint_and_steel" || id == "minecraft:fire_charge" => {
                 if self.tnt_prime_block_with(p, Some(Ent::Player), held.as_ref()) {
                     self.set_block(p, self.air(), 11);
+                    self.igniter_sound(id == "minecraft:flint_and_steel", p);
                     if id == "minecraft:flint_and_steel" {
                         self.hurt_item(slot, 1);
                     } else {

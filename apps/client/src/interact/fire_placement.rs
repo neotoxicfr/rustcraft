@@ -1,5 +1,4 @@
-//! Where flint and steel may light a fire, as the game's client decides before placing it (and
-//! playing the item's sound for its own player): an air cell where the fire holds, or one that
+//! Where flint and steel may light a fire, as the game's client decides before placing it: an air cell where the fire holds, or one that
 //! only an empty Nether portal frame around it allows, in the dimensions that have portals.
 
 use rc_data::{VersionData, flags};
@@ -13,6 +12,7 @@ pub(super) struct FireWorld<'a, F: Fn([i32; 3]) -> u32> {
     pub tags: &'a BlockTags,
     pub state_at: F,
     pub min_y: i32,
+    pub height: i32,
 }
 
 impl<F: Fn([i32; 3]) -> u32> FireWorld<'_, F> {
@@ -23,7 +23,7 @@ impl<F: Fn([i32; 3]) -> u32> FireWorld<'_, F> {
         if !self.is_air((self.state_at)(p)) {
             return false;
         }
-        if self.fire_holds_at(p) {
+        if (self.min_y..self.min_y + self.height).contains(&p[1]) && self.fire_holds_at(p) {
             return true;
         }
         let cell = |q: [i32; 3]| self.portal_cell(q);
@@ -100,7 +100,7 @@ mod tests {
             ("minecraft:soul_fire_base_blocks".into(), vec![block("minecraft:soul_sand"), block("minecraft:soul_soil")]),
         ]);
         let (obsidian, air) = (state_of(&d, "minecraft:obsidian", &[]), state_of(&d, "minecraft:air", &[]));
-        let world = FireWorld { data: &d, tags: &tags, state_at: frame_world(obsidian, air), min_y: -64 };
+        let world = FireWorld { data: &d, tags: &tags, state_at: frame_world(obsidian, air), min_y: -64, height: 384 };
         let inside = [1, 2, 0];
         for yaw in [0.0, 90.0, 180.0, -90.0] {
             assert!(world.can_light_fire_at(inside, yaw, true), "frame-only fire, yaw {yaw}");
@@ -110,5 +110,8 @@ mod tests {
         assert!(!world.can_light_fire_at([1, 2, 5], 0.0, true), "plain air holds no fire");
         // Above the frame's sturdy top a fire holds by itself, frame or not.
         assert!(world.can_light_fire_at([1, 5, 0], 0.0, false), "on obsidian");
+        // Not above the last block of the world, where 26.3 used the lighter for nothing.
+        let low = FireWorld { height: 69, ..world };
+        assert!(!low.can_light_fire_at([1, 5, 0], 0.0, true), "above the world");
     }
 }

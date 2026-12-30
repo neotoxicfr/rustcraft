@@ -320,7 +320,9 @@ impl Server {
             return false;
         }
         let fire = self.fire_state_for(p);
-        let survives = self.view().kind(fire) == Kind::SoulFire || self.can_survive(fire, p);
+        let (bottom, blocks) = self.dim.height.bottom_and_blocks();
+        let survives = (bottom..bottom + blocks).contains(&p[1])
+            && (self.view().kind(fire) == Kind::SoulFire || self.can_survive(fire, p));
         survives || self.is_portal_spot(p, facing)
     }
 
@@ -372,12 +374,17 @@ impl Server {
         } else {
             let p = ps::add(clicked, face.step(), 1);
             if self.fire_can_be_placed(p, self.player_facing()) {
-                self.igniter_sound(flint, p);
+                if !flint {
+                    self.igniter_sound(false, p);
+                }
                 let fire = self.fire_state_for(p);
                 self.set_block(p, fire, flags);
                 // Quirk kept: the flint and steel's "block placed" event is at the clicked block,
                 // the fire charge's at the fire.
                 self.game_event_block("minecraft:block_place", if flint { clicked } else { p }, player, None);
+                if flint {
+                    self.igniter_sound(true, p);
+                }
                 if flint
                     && self.trig_active("minecraft:placed_block")
                     && let Some(held) = self.slots[slot].clone()
@@ -406,12 +413,13 @@ impl Server {
         true
     }
 
-    fn igniter_sound(&mut self, flint: bool, p: P) {
+    /// Sound of a flint and steel (category of the players) or of a fire charge (blocks) used at `p`:
+    /// the acting player hears it from here too, their client plays neither.
+    pub(crate) fn igniter_sound(&mut self, flint: bool, p: P) {
         let at = [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
         if flint {
-            // The acting player's own client plays it: the others hear it from here.
             let pitch = self.bs.rng.next_float() * 0.4 + 0.8;
-            self.play_sound_for_others("minecraft:item.flintandsteel.use", 4, at, 1.0, pitch);
+            self.play_sound("minecraft:item.flintandsteel.use", 7, at, 1.0, pitch);
         } else {
             let a = self.bs.rng.next_float();
             let b = self.bs.rng.next_float();
@@ -919,7 +927,10 @@ impl Server {
         self.in_world(END, |s| {
             let base = [END_SPAWN[0], END_SPAWN[1] - 1, END_SPAWN[2]];
             s.load_now(&Self::chunks_around(base, 3));
-            s.create_end_platform(base, true);
+            // A spectator arrives without making it.
+            if !(is_player && s.game_mode == 3) {
+                s.create_end_platform(base, true);
+            }
             let y = if is_player { f64::from(END_SPAWN[1]) - 1.0 } else { f64::from(END_SPAWN[1]) };
             Some(Transition {
                 dim: END.to_owned(),
