@@ -268,11 +268,7 @@ impl crate::App {
             .state(below)
             .and_then(|i| self.data.fluids.get(usize::from(i.fluid)))
             .is_some_and(|f| f == "minecraft:water");
-        let ice = lily
-            && self
-                .data
-                .block_of(below)
-                .is_some_and(|b| matches!(b.name.as_str(), "minecraft:ice" | "minecraft:frosted_ice"));
+        let ice = lily && self.state_tag("minecraft:supports_lily_pad", below);
         if !(water_source || ice) || fluid_kind(&self.data, self.act_state(target)) != 0 {
             return UseRes::Fail;
         }
