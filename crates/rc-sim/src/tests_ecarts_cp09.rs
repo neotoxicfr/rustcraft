@@ -520,7 +520,7 @@ fn a_thing_that_kills_hides_the_last_attacker() {
     assert_eq!(fireball, "death.attack.onFire(S3;entity.minecraft.small_fireball)");
     let tnt = hit_then(&mut p, "tnt 0.5 -60 1.5 {fuse:1s}");
     assert_eq!(tnt, "death.attack.explosion(S3;entity.minecraft.tnt)");
-    let cart = hit_then(&mut p, "tnt_minecart 0.5 -60 2.5 {TNTFuse:1,CustomName:\"Bob\"}");
+    let cart = hit_then(&mut p, "tnt_minecart 0.5 -60 2.5 {fuse:1,CustomName:\"Bob\"}");
     assert_eq!(cart, "death.attack.explosion(S3;Bob)");
     let mut hurt_by = |ty: &'static str, kind| {
         told(&mut p, |p| {

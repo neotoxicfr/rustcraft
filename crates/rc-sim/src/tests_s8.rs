@@ -245,8 +245,15 @@ fn player_weapons_end_to_end() {
     // order: an item held is held for the use that follows it.
     let _ = wait_ticks(&s, 80);
     let l = &s.link;
-    // Bow: held 28 ticks, arrow at full power (|v| ≈ 3).
+    // Bow drawn, then given up (26.4.1, the game paused): no arrow.
     l.send_carried_item(0).unwrap();
+    l.send_use_item(0, 1, -90.0, -10.0).unwrap();
+    let _ = wait_ticks(&s, 28);
+    l.send_player_action(7, [0; 3], 0, 0).unwrap();
+    let is_arrow =
+        |e: &rc_client::Event| matches!(e, rc_client::Event::Entity(rc_client::EntityEvent::Add(a)) if a.kind == arrow);
+    assert!(!wait_ticks(&s, 10).iter().any(is_arrow), "arrow of a use given up");
+    // Bow: held 28 ticks, arrow at full power (|v| ≈ 3).
     l.send_use_item(0, 1, -90.0, -10.0).unwrap();
     let _ = wait_ticks(&s, 28);
     l.send_player_action(6, [0; 3], 0, 0).unwrap();

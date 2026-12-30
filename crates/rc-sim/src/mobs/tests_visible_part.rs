@@ -366,8 +366,9 @@ fn twenty_tnt(p: &mut Probe, record: &mut SceneRecord) {
 /// damping and sending alone put back 305921969fff2620 again (measured). Then the size and the drag
 /// of TNT in single precision; without it 0d0a6243ffd04d9d again (measured). Then ECART-CP-02R: a
 /// blown-up TNT draws its angle before its fuse; in the former order 279131374566113f again
-/// (measured).
-const FROZEN_TWENTY_TNT: &str = "be9a601e5b3c4444";
+/// (measured). Then the push of a current of 26.4.1; with the former one alone be9a601e5b3c4444 again
+/// (checked).
+const FROZEN_TWENTY_TNT: &str = "c4c763a5f659d19d";
 
 #[test]
 fn twenty_tnt_push_and_hurt_like_the_former_paths() {
@@ -411,7 +412,8 @@ fn tnt_heap(p: &mut Probe, record: &mut SceneRecord) {
 // Then the size and the drag of TNT in single precision; without it bccd27e25061d584 again (measured).
 // Then ECART-CP-02R: a blown-up TNT draws its angle before its fuse; in the former order
 // 2333128255267a32 again (measured).
-const FROZEN_TNT_HEAP: &str = "c2f97c42da7302dd";
+// Then the push of a current of 26.4.1; with the former one alone c2f97c42da7302dd again (checked).
+const FROZEN_TNT_HEAP: &str = "7a15352bd4d25c67";
 
 #[test]
 fn tnt_heap_leaves_the_world_of_the_former_paths() {

@@ -53,6 +53,8 @@ pub enum PKind {
     SpectralArrow,
     Trident,
     Snowball,
+    /// A snowball that hurts.
+    IceBall,
     Egg,
     EnderPearl,
     SplashPotion,
@@ -79,11 +81,12 @@ pub enum PKind {
 }
 
 impl PKind {
-    pub const ALL: [PKind; 19] = [
+    pub const ALL: [PKind; 20] = [
         PKind::Arrow,
         PKind::SpectralArrow,
         PKind::Trident,
         PKind::Snowball,
+        PKind::IceBall,
         PKind::Egg,
         PKind::EnderPearl,
         PKind::SplashPotion,
@@ -107,6 +110,7 @@ impl PKind {
             PKind::SpectralArrow => "minecraft:spectral_arrow",
             PKind::Trident => "minecraft:trident",
             PKind::Snowball => "minecraft:snowball",
+            PKind::IceBall => "minecraft:ice_ball",
             PKind::Egg => "minecraft:egg",
             PKind::EnderPearl => "minecraft:ender_pearl",
             PKind::SplashPotion => "minecraft:splash_potion",
@@ -143,6 +147,7 @@ impl PKind {
                 | PKind::SpectralArrow
                 | PKind::Firework
                 | PKind::Snowball
+                | PKind::IceBall
                 | PKind::LargeFireball
                 | PKind::SmallFireball
                 | PKind::Egg
@@ -159,6 +164,7 @@ impl PKind {
         matches!(
             self,
             PKind::Snowball
+                | PKind::IceBall
                 | PKind::Egg
                 | PKind::EnderPearl
                 | PKind::SplashPotion
@@ -248,6 +254,7 @@ impl PKind {
             PKind::SpectralArrow => "minecraft:spectral_arrow",
             PKind::Trident => "minecraft:trident",
             PKind::Snowball => "minecraft:snowball",
+            PKind::IceBall => "minecraft:ice_ball",
             PKind::Egg => "minecraft:egg",
             PKind::EnderPearl => "minecraft:ender_pearl",
             PKind::SplashPotion => "minecraft:splash_potion",
@@ -262,6 +269,12 @@ impl PKind {
             PKind::EyeOfEnder => "minecraft:ender_eye",
         }
     }
+}
+
+/// Damage of an ice ball flying at `vel`: its speed × 1.3, rounded up.
+pub(crate) fn ice_ball_damage(vel: [f64; 3]) -> f32 {
+    let speed = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt() as f32;
+    (speed * 1.3).ceil()
 }
 
 /// Pickup of an arrow.
@@ -425,10 +438,10 @@ pub struct Projs {
     /// That entity, or the exploding mob, during its explosion: it spares the members of its team
     /// without friendly fire.
     pub blast_by: Option<u128>,
-    /// The primed TNT about to explode is silent: taken by the explosion, which then has no sound.
-    pub blast_silent_next: bool,
     /// Displayed name of the entity about to explode with nobody behind it: taken by the explosion.
     pub blast_name_next: Option<rc_text::Component>,
+    /// What is about to explode is silent: so is its explosion (a mob says it by itself).
+    pub blast_silent_next: bool,
     /// That name during its explosion, for the deaths it causes; `None`: somebody is behind it, or
     /// no entity explodes (bed, respawn anchor).
     pub blast_name: Option<rc_text::Component>,

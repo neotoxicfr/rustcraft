@@ -414,7 +414,7 @@ impl Server {
                 self.proj_release(); // S8: bow, trident
             }
             // Given up, a use only stops.
-            self.on_hand_action(if action == 8 { 6 } else { action.min(6) - 1 });
+            self.on_hand_action(action);
             true
         } else if id == ids.use_item {
             let (Ok(hand), Ok(seq)) = (read_varint(r), read_varint(r)) else { return false };

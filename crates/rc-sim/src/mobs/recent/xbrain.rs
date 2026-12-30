@@ -458,7 +458,9 @@ impl Server {
                 if ok {
                     let stop = match why {
                         Stop::CreakingUnreachable => {
-                            !(target == Ent::Player && b.mem.attackable_player.get() == Some(Ent::Player))
+                            !(target == Ent::Player
+                                && b.mem.attackable_player.get() == Some(Ent::Player)
+                                && can_attack(self, m, target))
                         }
                         Stop::BreezeForgot => {
                             // Counter of the behavior itself, reset to 100 on each positive test

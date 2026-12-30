@@ -320,7 +320,7 @@ impl Server {
         let zd = tp[2] - m.pos()[2];
         let dist = (xd * xd + zd * zd).sqrt();
         let unc = (14 - self.level.difficulty_id() * 4) as f32;
-        self.spawn_trident(m, start, [xd, yd + dist * f64::from(0.2f32), zd], unc, item);
+        self.spawn_trident(m, start, [xd, yd + dist * 0.2, zd], unc, item);
         let p = 1.0 / (m.rng.next_float() * 0.4 + 0.8);
         self.mob_sound(m, "minecraft:entity.drowned.shoot", 1.0, p);
     }

@@ -1311,10 +1311,9 @@ impl Server {
         }
         if *time == 240 && self.level.difficulty_id() >= min_diff {
             self.remove_block(d, false);
-            let _ = self.send(Event::LevelEvent { kind: 1021, pos: d, data: 0, global: false });
+            self.mob_level_event(m, 1021, d, 0);
             // Like the game, the state is read AFTER the removal (of air): no door shards.
-            let state = self.st(d) as i32;
-            let _ = self.send(Event::LevelEvent { kind: 2001, pos: d, data: state, global: false });
+            self.mob_breaks(m, d, self.st(d));
         }
     }
 

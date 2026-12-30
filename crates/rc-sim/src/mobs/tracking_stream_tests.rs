@@ -326,8 +326,13 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// And what a tick changes of the items, projectiles and player goes out at the end of that tick, no
 /// longer before the next one; with that order alone put back d5e1f3b7…9511, 330,279 comes back
 /// (measured).
+/// Then by the creatures of 26.4.1: the rules named at the course, the pen of cubes and the pen of
+/// animals (falls, fluids, freezing, paths, first yaw, aim), the bobbers, the synced value of a zombie,
+/// the falls of the stands and mannequins, a burning creature that does not freeze, and the parrots that
+/// leave silent mobs out before drawing one. With all of them put back "38348f57…5421", 330,303 comes
+/// back, packet by packet (checked).
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("38348f578c9ced04fc150032125e8d1cce97f66fdc1e0442b5da7479c3bd5421", 330_303);
+    ("21a27f086befbca6cb6e33f726da1572d35284f353cd15bad43d2218e5fd265d", 332_328);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).
@@ -524,7 +529,9 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // the attributes (+8), one more fingerprint in the tracker (+8), the multiplier in force (+8).
         // Both together leave no padding. ECART-CP-06: +16, the boxed bounces still to be told and the bounce
         // of the tick, in the tracker.
-        ("Mob", size_of::<Mob>(), 6704),
+        // 26.4.1: +32, the freezing and the conversion by it in the variants (+16), the water its movements
+        // went through, the yaw held for a tick.
+        ("Mob", size_of::<Mob>(), 6736),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         // +8 each: the boxed equipment modifiers of the attributes kept without being simulated, the
@@ -534,7 +541,7 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         ("Tracker", size_of::<super::track::Tracker>(), 216),
         ("Nav", size_of::<super::nav::Nav>(), 224),
         ("goal Selector", size_of::<super::goals::Selector>(), 96),
-        ("variants::Extra", size_of::<super::variants::Extra>(), 208),
+        ("variants::Extra", size_of::<super::variants::Extra>(), 224),
         ("cubes::CubeState", size_of::<super::cubes::CubeState>(), 248),
         ("surface::Surf", size_of::<super::surface::Surf>(), 176),
         ("mounts::Mount", size_of::<super::mounts::Mount>(), 272),

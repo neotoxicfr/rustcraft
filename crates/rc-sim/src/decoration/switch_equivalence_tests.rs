@@ -205,7 +205,10 @@ fn explosion_scene(p: &mut Probe, trace: &mut Vec<String>) {
 // registries anew and changes fields of some packets: with every number written as its name and
 // those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
 // (measured).
-const EXPLOSION_FINGERPRINT: u64 = 0x388b_5771_d4f4_9c0c;
+// Then by three rules of 26.4.1: the push of a current, the falls and fluids of the stands and
+// mannequins, and the changes of a tick sent at its end; with the three put back 0x388b_5771_d4f4_9c0c
+// comes back, with one of them missing it does not (checked).
+const EXPLOSION_FINGERPRINT: u64 = 0xfc33_919f_abb0_cf6b;
 
 /// The explosion reads the compounds in place: same events, drops and compounds as the former
 /// copy of every compound, and the wind bursts (sharing its reach reckoning) keep their stored
@@ -279,7 +282,9 @@ fn tick_scene(p: &mut Probe, trace: &mut Vec<String>) {
 // registries anew and changes fields of some packets: with every number written as its name and
 // those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
 // (measured).
-const TICK_FINGERPRINT: u64 = 0xb309_d4dc_e7eb_124a;
+// Then by the falls and fluids of the stands and mannequins of 26.4.1; with the former ones alone
+// 0xb309_d4dc_e7eb_124a comes back (checked).
+const TICK_FINGERPRINT: u64 = 0xb1dd_0a22_a611_f8e8;
 
 /// The lookups by registry index and by remembered slot find the same compounds as the walks by
 /// identifier: same packets and same entity lists over 400 ticks, each lead alone and together.
@@ -351,7 +356,10 @@ fn living_blocks_scene(p: &mut Probe, trace: &mut Vec<String>) {
 // registries anew and changes fields of some packets: with every number written as its name and
 // those fields left out, the trace is the one of the 26.3 code on the 26.3 data, line by line
 // (measured).
-const LIVING_BLOCKS_FINGERPRINT: u64 = 0x382e_573a_6303_0df5;
+// Then by two rules of 26.4.1: the falls and fluids of the stands and mannequins, and one hiss per
+// second at most when the water puts them out; with both put back 0x382e_573a_6303_0df5 comes back,
+// with one of them missing it does not (checked).
+const LIVING_BLOCKS_FINGERPRINT: u64 = 0x4bf3_a111_46b2_1ffa;
 
 /// Skipping the crossed-block pass of a quiet decoration and the supporting-block search under
 /// a step that cannot act change nothing: same packets and entity lists over 200 ticks.

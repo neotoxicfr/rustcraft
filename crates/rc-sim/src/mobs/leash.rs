@@ -163,6 +163,7 @@ fn base_leashable(k: Kind) -> bool {
             | Spider
             | Enderman
             | Husk
+            | Frostbite
             | Stray
             | Bogged
             | Parched

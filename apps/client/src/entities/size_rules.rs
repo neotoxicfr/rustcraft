@@ -119,7 +119,7 @@ const BABY_SIZES: [(&[&str], BabySize); 29] = [
     (&["strider"], own(0.45, 0.85, 0.4375)),
     (&["hoglin", "zoglin"], own(0.75, 0.85, 0.625)),
     (&["piglin", "zombified_piglin"], own(0.49, 0.98, 0.78)),
-    (&["zombie", "drowned"], own(0.49, 0.98, 0.775)),
+    (&["zombie", "drowned", "frostbite"], own(0.49, 0.98, 0.775)),
     (&["husk"], own(0.49, 0.98, 0.825)),
     (&["zombie_villager"], own(0.49, 0.98, 0.67)),
     (&["villager"], own(0.49, 0.98, 0.63)),
@@ -289,8 +289,8 @@ fn distance_rule(name: &str) -> DistanceRule {
         "lightning_bolt" => DistanceRule::Lightning,
         "firework_rocket" | "fishing_bobber" => DistanceRule::WithinBlocks(64),
         "shulker_bullet" => DistanceRule::WithinBlocks(128),
-        "fireball" | "small_fireball" | "wind_charge" | "breeze_wind_charge" | "snowball" | "egg"
-        | "ender_pearl" | "splash_potion" | "lingering_potion" | "experience_bottle" | "eye_of_ender" => {
+        "fireball" | "small_fireball" | "wind_charge" | "breeze_wind_charge" | "snowball" | "ice_ball"
+        | "egg" | "ender_pearl" | "splash_potion" | "lingering_potion" | "experience_bottle" | "eye_of_ender" => {
             DistanceRule::ProjectileHiddenWhenYoung
         }
         "dragon_fireball" | "wither_skull" => DistanceRule::Projectile,

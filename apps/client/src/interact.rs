@@ -37,6 +37,7 @@ mod action {
     pub const DROP_ALL: i32 = 4;
     pub const DROP_ONE: i32 = 5;
     pub const RELEASE: i32 = 6;
+    pub const CANCEL_USE: i32 = 7;
     pub const SWAP: i32 = 8;
     pub const STAB: i32 = 9;
     pub const CHANGE_FACE: i32 = 1;
@@ -1189,8 +1190,9 @@ impl crate::App {
         self.sync_carried();
         let sneak = self.sneak_key();
         let _ = self.session.link.send_interact(id, hand as i32, rel, sneak);
-        // A dragon part never reacts: the item in hand is used next.
-        if self.env.game_mode == 3 || dragon_part {
+        // A dragon part never reacts, nor anything to a cooling item: the item in hand is used next.
+        let cooling = self.hand_stack(hand).is_some_and(|s| self.on_cooldown(s));
+        if self.env.game_mode == 3 || dragon_part || cooling {
             return UseRes::Pass;
         }
         // Command block minecart: screen for a creative operator, otherwise nothing.
@@ -1978,6 +1980,13 @@ impl crate::App {
         }
     }
 
+    /// The game is paused: the item in use is given up, without the effect of its release.
+    pub(crate) fn cancel_using(&mut self) {
+        if self.act.using.take().is_some() {
+            let _ = self.session.link.send_player_action(action::CANCEL_USE, [0; 3], 0, 0);
+        }
+    }
+
     /// Release of the use button (§ 5.1).
     fn release_using(&mut self) {
         self.sync_carried();
@@ -2079,8 +2088,18 @@ impl crate::App {
         let stack = self.hand_stack(hand).cloned().filter(|s| s.item == item);
         if let Some(stack) = stack {
             let view = ItemView::new(&stack, &self.data, &self.act.ids);
+            let is_food = view.food().is_some();
             if let Some(c) = view.consumable().map(|c| c.into_owned()) {
                 self.consume_effects(&stack, &c, 16);
+                // A food ends with its own sound, then the burp.
+                if is_food {
+                    if !c.sound.is_empty() {
+                        let pitch = 1.0 + (self.act.rand() as f32 - self.act.rand() as f32) * 0.4;
+                        self.eater_sound(&c.sound, 1.0, pitch);
+                    }
+                    let pitch = self.act.rand() as f32 * 0.1 + 0.9;
+                    self.eater_sound("minecraft:entity.player.burp", 0.5, pitch);
+                }
             }
             self.spyglass_stop(item);
         }
@@ -2097,6 +2116,9 @@ impl crate::App {
                 self.particles.spawn(PKind::Item, &o, [p[0] + eye[0], p[1] + eye[1], p[2] + eye[2]], v);
             }
         }
+        if c.sound.is_empty() {
+            return;
+        }
         let drink = c.animation == 2;
         let (volume, pitch) = if drink {
             (0.5, self.act.rand() as f32 * 0.1 + 0.9)
@@ -2104,8 +2126,13 @@ impl crate::App {
             let v = if self.act.rand() < 0.5 { 0.5 } else { 1.0 };
             (v, (self.act.rand() as f32 - self.act.rand() as f32) * 0.2 + 1.0)
         };
+        self.eater_sound(&c.sound, volume, pitch);
+    }
+
+    /// Sound the local player makes as it eats or drinks.
+    fn eater_sound(&mut self, name: &str, volume: f32, pitch: f32) {
         if let Some(a) = self.audio.get() {
-            a.play(&c.sound, rc_audio::Category::Player, Some(self.player.pos), volume, pitch, None);
+            a.play(name, rc_audio::Category::Player, Some(self.player.pos), volume, pitch, None);
         }
     }
 

@@ -236,8 +236,7 @@ pub fn post_tick(s: &mut Server, m: &mut Mob) {
             } else {
                 "minecraft:entity.camel_husk.dash_ready"
             };
-            let p = m.block_pos().map(|v| f64::from(v) + 0.5);
-            s.world_sound(snd, 6, p, 1.0, 1.0);
+            s.mob_sound(m, snd, 1.0, 1.0);
         }
     }
     if refuse_to_move(s, m) {
@@ -481,13 +480,12 @@ impl Server {
             }
         }
         // 3: go to the walk target; look around.
-        if !b.move_sink.running && b.walk.is_some() && !b.path && self.move_sink_start_ok(m, b) {
+        if !b.move_sink.running && b.walk.is_some() && !b.path && let Some(p) = self.move_sink_start(m, b) {
             b.move_sink.running = true;
             b.move_sink.end = t + self.behavior_duration(150, 250);
             b.path = true;
             let s = f64::from(b.move_speed);
-            let p = m.nav.path.clone();
-            self.move_sink_move(m, p, s);
+            self.move_to_path(m, Some(p), s);
         }
         if !b.look_around.running && b.look.is_none() && b.gaze_cd.is_none() {
             b.look_around.running = true;
@@ -741,11 +739,12 @@ impl Server {
                 && let (Some(tb), Some(last)) = (track_block(self, w.target), b.move_last)
             {
                 let d = [tb[0] - last[0], tb[1] - last[1], tb[2] - last[2]];
-                if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 4 && self.try_compute_path(m, b, w) {
+                if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 4
+                    && let Some(p) = self.try_compute_path(m, b, w)
+                {
                     b.move_last = Some(tb);
                     let s = f64::from(b.move_speed);
-                    let p = m.nav.path.clone();
-                    self.move_sink_move(m, p, s);
+                    self.move_to_path(m, Some(p), s);
                 }
             }
         }
@@ -831,28 +830,28 @@ impl Server {
         }
     }
 
-    /// The start conditions of the movement toward the target.
-    fn move_sink_start_ok(&mut self, m: &mut Mob, b: &mut Brain) -> bool {
+    /// The start conditions of the movement toward the target: the path it starts along.
+    fn move_sink_start(&mut self, m: &mut Mob, b: &mut Brain) -> Option<super::super::nav::Path> {
         if b.move_cooldown > 0 {
             b.move_cooldown -= 1;
-            return false;
+            return None;
         }
-        let Some(w) = b.walk else { return false };
-        let Some(tb) = track_block(self, w.target) else { return false };
+        let w = b.walk?;
+        let tb = track_block(self, w.target)?;
         let reached = manhattan(tb, m.block_pos()) <= w.close;
-        if !reached && self.try_compute_path(m, b, w) {
+        if !reached && let Some(path) = self.try_compute_path(m, b, w) {
             b.move_last = Some(tb);
-            return true;
+            return Some(path);
         }
         b.walk = None;
         if reached {
             b.cant_reach = None;
         }
-        false
+        None
     }
 
-    fn try_compute_path(&mut self, m: &mut Mob, b: &mut Brain, w: WalkTarget) -> bool {
-        let Some(tb) = track_block(self, w.target) else { return false };
+    fn try_compute_path(&mut self, m: &mut Mob, b: &mut Brain, w: WalkTarget) -> Option<super::super::nav::Path> {
+        let tb = track_block(self, w.target)?;
         let path = self.create_path(m, tb, 0);
         b.move_speed = w.speed;
         if manhattan(tb, m.block_pos()) <= w.close || path.as_ref().is_some_and(|p| p.reached) {
@@ -862,16 +861,7 @@ impl Server {
         }
         b.move_has_path = path.is_some();
         m.nav.path_to = None;
-        // Path kept for `start` (movement handed over to the navigation).
-        if let Some(p) = path {
-            m.nav.path = Some(p);
-            return true;
-        }
-        false
-    }
-
-    fn move_sink_move(&mut self, m: &mut Mob, path: Option<super::super::nav::Path>, speed: f64) {
-        self.move_to_path(m, path, speed);
+        path
     }
 }
 

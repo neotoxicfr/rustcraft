@@ -87,7 +87,8 @@ fn broken(mut p: Proj, w: &mut W, block: &str) -> bool {
 }
 
 /// Breaking on impact: impact tag (arrow, firework yes; pearl, potion, hook no), the
-/// `projectiles_can_break_blocks` rule, adventure (player without `can_break`, mob shooter).
+/// `projectiles_can_break_blocks` rule, adventure (player without `can_break`), `mob_griefing` (mob
+/// shooter).
 #[test]
 fn impact_break_needs_tag_rule_and_adventure_rights() {
     let mut w = world("g6f09b-break");
@@ -135,12 +136,17 @@ fn impact_break_needs_tag_rule_and_adventure_rights() {
     assert!(!broken(proj(&w, PKind::Arrow, "minecraft:arrow"), &mut w, chorus), "rule off: chorus intact");
     w.cmd("gamerule projectiles_can_break_blocks true");
 
-    // Mob shooter: `can_break` component required (never carried), even with mob_griefing.
+    // Mob shooter: like whatever a mob does, under `mob_griefing`.
     w.cmd(&format!("summon minecraft:zombie 2.5 {Y} 2.5 {{NoAI:1b}}"));
     let zombie = w.p.s.mobs.list.iter().find(|m| !m.removed).map(|m| m.uuid).expect("zombie");
-    let mut a = proj(&w, PKind::Arrow, "minecraft:arrow");
-    a.owner = Some(zombie);
-    assert!(!broken(a, &mut w, pot), "mob's arrow: pot intact");
+    for griefing in [true, false] {
+        if !griefing {
+            w.cmd("gamerule mob_griefing false");
+        }
+        let mut a = proj(&w, PKind::Arrow, "minecraft:arrow");
+        a.owner = Some(zombie);
+        assert_eq!(broken(a, &mut w, pot), griefing, "mob's arrow");
+    }
 
     // Player in adventure: only with `can_break` for this block.
     w.p.s.game_mode = 2;

@@ -273,7 +273,8 @@ impl crate::App {
         } else {
             entering_water_by_table(&self.entities, &self.players, local, &touches)
         };
-        for (pos, vel, width, local) in splashes {
+        for (pos, vel, [width, height], local) in splashes {
+            let y = splash_surface(&w, pos, width, height);
             let r = &mut self.world_random;
             // Sound: only for the local player (the server sends it to the others).
             if local && let Some(a) = self.audio.get() {
@@ -287,7 +288,6 @@ impl crate::App {
                 };
                 a.play(name, rc_audio::Category::Player, Some(pos), speed, pitch, None);
             }
-            let y = pos[1].floor() + 1.0;
             // Bound in single precision like the game ("i < 1 + width × 20").
             let n = (1.0f32 + width as f32 * 20.0).ceil() as i32;
             let o = POptions::default();
@@ -318,8 +318,8 @@ pub(crate) fn has_monster_effects(kind: &str) -> bool {
     )
 }
 
-/// A splash: position, speed, width of the body, local player (its sound is played here).
-type Splash = ([f64; 3], [f64; 3], f64, bool);
+/// A splash: position, speed, width and height of the body, local player (its sound is played here).
+type Splash = ([f64; 3], [f64; 3], [f64; 2], bool);
 
 /// What a splash check reads of a body: position, speed, box, silent (spectator).
 #[derive(Clone, Copy)]
@@ -360,7 +360,7 @@ fn entering_water(
             && !before
             && !b.silent
         {
-            splashes.push((b.pos, b.vel, b.width, local));
+            splashes.push((b.pos, b.vel, [b.width, b.height], local));
         }
     };
     let crate::entities::Entities { map, dims, local_was_wet, .. } = ents;
@@ -395,7 +395,7 @@ fn entering_water_by_table(
                 && !before
                 && !b.silent
             {
-                splashes.push((b.pos, b.vel, b.width, id == LOCAL));
+                splashes.push((b.pos, b.vel, [b.width, b.height], id == LOCAL));
             }
         };
         for (&id, e) in &ents.map {
@@ -692,6 +692,7 @@ fn no_splash_kind(kind: &str) -> bool {
     matches!(
         kind,
         "experience_orb"
+            | "area_effect_cloud"
             | "tnt"
             | "falling_block"
             | "block_display"
@@ -713,6 +714,21 @@ fn touches_water(w: &crate::particles::TickWorld<'_>, pos: [f64; 3], width: f64,
     touches_fluid(w, pos, width, height, rc_physics::Fluid::Water)
 }
 
+/// Height a splash bursts at: the surface of the last water cell the box touches (walked by x, then
+/// y, then z), otherwise the bottom of the block at the feet.
+fn splash_surface(w: &crate::particles::TickWorld<'_>, pos: [f64; 3], width: f64, height: f64) -> f64 {
+    let mut surface = pos[1].floor();
+    touched_cells(pos, width, height, |x, y, z, min_y| {
+        let (f, h) = w.fluid(x, y, z);
+        let top = f64::from(y) + f64::from(h);
+        if f == rc_physics::Fluid::Water && top >= min_y {
+            surface = top;
+        }
+        false
+    });
+    surface
+}
+
 /// [`touches_water`] for any fluid (the game measures water and lava contact the same way).
 fn touches_fluid(
     w: &crate::particles::TickWorld<'_>,
@@ -721,6 +737,15 @@ fn touches_fluid(
     height: f64,
     fluid: rc_physics::Fluid,
 ) -> bool {
+    touched_cells(pos, width, height, |x, y, z, min_y| {
+        let (f, h) = w.fluid(x, y, z);
+        f == fluid && f64::from(y) + f64::from(h) >= min_y
+    })
+}
+
+/// Hands `stop` the cells of the box shrunk by 0.001 (by x, then y, then z) with its bottom, until it
+/// says true, which is returned.
+fn touched_cells(pos: [f64; 3], width: f64, height: f64, mut stop: impl FnMut(i32, i32, i32, f64) -> bool) -> bool {
     let e = 0.001;
     let (r, min_y) = (width / 2.0 - e, pos[1] + e);
     let lo = [(pos[0] - r).floor() as i32, min_y.floor() as i32, (pos[2] - r).floor() as i32];
@@ -728,8 +753,7 @@ fn touches_fluid(
     for x in lo[0]..=hi[0] {
         for y in lo[1]..=hi[1] {
             for z in lo[2]..=hi[2] {
-                let (f, h) = w.fluid(x, y, z);
-                if f == fluid && f64::from(y) + f64::from(h) >= min_y {
+                if stop(x, y, z, min_y) {
                     return true;
                 }
             }

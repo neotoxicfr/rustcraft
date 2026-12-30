@@ -7877,8 +7877,8 @@ path for every restart, and called the breeding statistic a second time after bo
   (`mobs/ground_items.rs`); position before tag, only the chosen stack copied, searches stop at their
   first item (`first_of`).
 - `RUSTCRAFT_OPT_NAUTILUSNOCLONE`: partner test on three copied fields (`Suitor`), visible list walked
-  by position with its verdicts filled in place, path moved into the restart (the restart keeps an
-  equal path), the dead second statistic call skipped.
+  by position with its verdicts filled in place, the dead second statistic call skipped (the path was also
+  moved into the restart: since 26.4.1 it goes there straight from its search, switch or not).
 
 Proof: `animal_scan_tests` (fresh flat world, a pool, 104 mobs, 200 items, two thirds placed in a
 picker's reach) compares every new path with the old one in the same process: same item, mob or
@@ -10829,6 +10829,7 @@ every landing also compares the shared support with the walk (`body.rs`, off in 
   when the mob is in snow or frozen; `RUSTCRAFT_OPT_FREEZESHARE`: the cell 0.2 under the feet of
   this tick's movement reused for the same position and support. The removal of the modifier
   stays (it has to run before the new one).
+  Both removed since: 26.4.1 slows whoever is frozen, whatever is under its feet.
 - Dimension flags (`RUSTCRAFT_OPT_DIMFLAGS`, removed since): the day cycle of the dimension (time
   standing still, day timeline, weather) read from its type once, at first use (sky darkening; for
   C6-M08: goals and brains). It is now read with the other flags of the type (`DimKind`,

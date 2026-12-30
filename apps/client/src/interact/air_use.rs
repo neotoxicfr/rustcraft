@@ -28,7 +28,7 @@ impl AtOnce {
     /// stack teaches recipes.
     pub(super) fn of(item: &str, gliding: bool, portal_frame: bool, recipes: bool) -> Option<AtOnce> {
         Some(match item.strip_prefix("minecraft:").unwrap_or(item) {
-            "snowball" | "egg" | "blue_egg" | "brown_egg" | "ender_pearl" | "splash_potion" | "lingering_potion"
+            "snowball" | "ice_ball" | "egg" | "blue_egg" | "brown_egg" | "ender_pearl" | "splash_potion" | "lingering_potion"
             | "experience_bottle" | "wind_charge" => AtOnce::Thrown,
             "knowledge_book" if recipes => AtOnce::Thrown,
             "knowledge_book" => AtOnce::Spent,

@@ -98,6 +98,8 @@ pub struct Contact {
     /// The one segment of a piston push, lent to a pushed item's or orb's block pass in place of
     /// its tick's movements (reused: no allocation per push).
     pub(crate) push_moves: Vec<rc_physics::body::Move>,
+    /// Cells already met by the movements whose fall is being worked out (reused).
+    pub(crate) fall_cells: Vec<[i32; 3]>,
     /// The record of a pushed mob's push, lent in place of its tick's movements (reused).
     pub(crate) mob_push_moves: crate::inside_blocks::Moves,
 }

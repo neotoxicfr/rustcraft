@@ -127,6 +127,11 @@ impl Server {
         }
     }
 
+    /// Shards of a block a mob has just destroyed, with the block's sound unless the mob is silent.
+    pub(crate) fn mob_breaks(&self, m: &Mob, pos: [i32; 3], state: u32) {
+        self.level_event(if m.x.silent { 2014 } else { 2001 }, pos, state as i32);
+    }
+
     /// Sound played by the world at a mob's position: heard even if it is silent.
     pub(crate) fn mob_sound_unmuted(&mut self, m: &Mob, name: &str, volume: f32, pitch: f32) {
         let seed = crate::vitals::sound_seed();
@@ -1300,7 +1305,7 @@ impl Server {
                 3 => d * 1.5,
                 _ => d,
             };
-            if d == 0.0 {
+            if d == 0.0 && !self.prog.dmg_src.lands_at_zero {
                 self.prog.dmg_src = Default::default(); // W8c
                 // Damage cancelled by the difficulty: the parrots get off anyway.
                 if !self.hurt_refused(ty) {
@@ -1496,7 +1501,7 @@ impl Server {
         }
         self.player_swing_aim(&mut swing);
         let ty = swing.ty.as_str();
-        let old_h = m.health;
+        let (old_h, old_vel) = (m.health, m.vel);
         if !self.mob_hurt(m, ty, swing.total(), Some(Ent::Player), Some(self.pos)) {
             self.world_sound("minecraft:entity.player.attack.nodamage", 7, self.pos, 1.0, 1.0);
             return;
@@ -1506,6 +1511,17 @@ impl Server {
             let (s, c) = (sin(self.yaw * DEG), cos(self.yaw * DEG));
             self.mob_knockback(m, f64::from(knockback), f64::from(s), f64::from(-c), Some(Ent::Player), swing.total(), true);
             self.player_gave_knockback();
+        }
+        // A mount a player pilots moves as that player's client says: told at once, and alone, how
+        // it is thrown.
+        if m.track.sync_velocity
+            && Self::player_controls(m)
+            && let Some(super::mob::Passenger::Player(pilot)) = m.mount.passengers.first()
+        {
+            let velocity = super::track::lp_quantize(m.vel);
+            self.send_to_player_entity(*pilot, Event::Entity(EntityEvent::Motion { id: m.id, velocity }));
+            m.track.sync_velocity = false;
+            m.vel = old_vel;
         }
         // Struck mob out of the list: still found by id during the sweep (raid bar of a neighbor of
         // the same raid).

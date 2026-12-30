@@ -185,6 +185,7 @@ fn turtle_eggs_broken_by_real_landings() {
                     m.fall_distance = 3.0;
                     m.vel = [0.0, -0.3, 0.0];
                     w.p.s.mob_move(&mut m, [0.0, -0.3, 0.0]);
+                    w.p.s.inside_blocks(&mut crate::inside_blocks::Who::Mob(&mut m));
                     assert!(m.on_ground, "{k:?} not landed");
                 }
                 None => {

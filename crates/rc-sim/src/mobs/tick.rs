@@ -200,6 +200,7 @@ impl Server {
         }
         // On the local network, with the player it deals with installed (`bound_player.rs`).
         self.with_mob_player(m, Server::tick_mob_body);
+        m.look_forced = false;
         self.mobs.ticking.pop();
     }
 
@@ -256,7 +257,6 @@ impl Server {
         }
         // Base tick of the entity (iron golem run particles first).
         self.golem_base_tick(m);
-        m.was_eyes_in_water = m.eyes_in_water;
         let (was_in_water, vel) = (m.in_water, m.vel);
         let air_before = m.air; // Air before the base tick
         self.mob_fluids(m);
@@ -272,11 +272,6 @@ impl Server {
                 self.mob_hurt(m, "minecraft:on_fire", 1.0, None, None);
             }
             m.fire -= 1;
-        }
-        // Lava cushions the fall; its ignition and damage come from the crossed-block pass,
-        // after the movement.
-        if m.lava_height > 0.0 {
-            m.fall_distance *= 0.5;
         }
         if m.pos()[1] < f64::from(self.dim.height.min_y - 64) {
             m.removed = true;
@@ -741,7 +736,8 @@ impl Server {
             self.move_control(m);
         }
         // The steered camel does not turn its head alone.
-        if (super::mounts::is_camel(m.kind) && Self::mob_controller(m).is_some())
+        if m.look_forced
+            || (super::mounts::is_camel(m.kind) && Self::mob_controller(m).is_some())
             || super::sealife::look_control(m)
             || super::brainy::look_control(self, m)
             || self.wild_look_control(m)
@@ -795,8 +791,9 @@ impl Server {
                     m.zza = 0.0;
                     return;
                 }
-                let yr = yaw_to(xd, zd);
-                m.yaw = rotlerp_360(m.yaw, yr, 90.0);
+                if !m.look_forced {
+                    m.yaw = rotlerp_360(m.yaw, yaw_to(xd, zd), 90.0);
+                }
                 let sp = (m.move_ctl.speed_mod * m.movement_speed()) as f32;
                 m.speed = sp;
                 m.zza = sp;

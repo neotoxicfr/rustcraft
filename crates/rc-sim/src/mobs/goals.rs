@@ -24,7 +24,8 @@ thread_local! {
 
 /// Species a zombie calls for help and a trader's llama aims at: the zombie and its subspecies
 /// (the zombie tag without the zombified piglin). A test checks it against `Kind::zombie_like`.
-pub(crate) const ZOMBIE_CLASS: [Kind; 4] = [Kind::Zombie, Kind::Husk, Kind::ZombieVillager, Kind::Drowned];
+pub(crate) const ZOMBIE_CLASS: [Kind; 5] =
+    [Kind::Zombie, Kind::Husk, Kind::ZombieVillager, Kind::Drowned, Kind::Frostbite];
 
 /// What a targeting or fleeing goal aims at.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -529,6 +530,9 @@ impl Goal {
         if let Goal::Golem(g) = self {
             return g.every_tick();
         }
+        if let Goal::Extra(g) = self {
+            return g.every_tick();
+        }
         matches!(
             self,
             Goal::Float
@@ -583,7 +587,7 @@ pub(crate) fn who_fits(who: Who, o: &Mob) -> bool {
 }
 
 /// Most species a closed class of `who_species` names.
-const CLOSED_CLASS_SPECIES: usize = 5;
+const CLOSED_CLASS_SPECIES: usize = 6;
 
 /// Species the class `who` is limited to, when they are few: the per-species index then serves
 /// them without a walk of the whole list. The array is filled by repeating the last species (a
@@ -593,7 +597,14 @@ const CLOSED_CLASS_SPECIES: usize = 5;
 pub(crate) fn who_species(who: Who) -> Option<[Kind; CLOSED_CLASS_SPECIES]> {
     let species: &[Kind] = match who {
         Who::Villager => &[Kind::Villager, Kind::WanderingTrader],
-        Who::ZombieClass => &[Kind::Zombie, Kind::Husk, Kind::ZombieVillager, Kind::Drowned, Kind::ZombifiedPiglin],
+        Who::ZombieClass => &[
+            Kind::Zombie,
+            Kind::Husk,
+            Kind::ZombieVillager,
+            Kind::Drowned,
+            Kind::Frostbite,
+            Kind::ZombifiedPiglin,
+        ],
         Who::Zombie => &ZOMBIE_CLASS,
         Who::Skeleton => &[Kind::Skeleton, Kind::Stray, Kind::Bogged, Kind::Parched, Kind::WitherSkeleton],
         Who::Endermite => &[Kind::Endermite],
@@ -1956,7 +1967,7 @@ impl Server {
                         if self.block_is(below, GoalBlock::GrassBlock) {
                             if griefing {
                                 let grass = self.st(below);
-                                self.level_event(2001, below, grass as i32);
+                                self.mob_breaks(m, below, grass);
                                 let dirt = self.default_state("minecraft:dirt");
                                 self.set_block(below, dirt, 2);
                             }
@@ -2050,6 +2061,8 @@ impl Server {
             // Tick every tick: delay unchanged.
         }
         *cd = (*cd - 1).max(0);
+        // Ticks between two hits: the frostbite takes its time.
+        let interval = if m.kind == Kind::Frostbite { 30 } else { 20 };
         if *kind == Melee::PolarBear {
             // Polar bear: strikes without a swing; rears up and growls when the blow approaches.
             if *cd <= 0 && self.within_melee(m, t) && self.line_of_sight(m, t) {
@@ -2079,7 +2092,7 @@ impl Server {
                 self.mob_sound(m, "minecraft:entity.fox.bite", 1.0, 1.0);
             }
         } else if *cd <= 0 && self.within_melee(m, t) && self.line_of_sight(m, t) {
-            *cd = 20;
+            *cd = interval;
             self.mob_swing(m);
             if m.kind != Kind::Creeper {
                 self.mob_attack(m, t);
@@ -2087,7 +2100,7 @@ impl Server {
         }
         if let Melee::Zombie { raise } = kind {
             *raise += 1;
-            m.aggressive = *raise >= 5 && *cd < 10;
+            m.aggressive = *raise >= 5 && *cd < interval / 2;
         }
     }
 
@@ -2353,9 +2366,9 @@ impl Server {
         };
         // Search by class: a zombie also alerts its subspecies (husk, zombie villager, drowned).
         // F13: the zombie does not alert zombified piglins.
-        // `[m.kind; 4]`: the same array type as `ZOMBIE_CLASS`; a species named several times is
+        // `[m.kind; 5]`: the same array type as `ZOMBIE_CLASS`; a species named several times is
         // walked once (`MobIndex::kinds_slots`, and the scan filters by membership).
-        let kinds = if m.kind == Kind::Zombie { ZOMBIE_CLASS } else { [m.kind; 4] };
+        let kinds = if m.kind == Kind::Zombie { ZOMBIE_CLASS } else { [m.kind; 5] };
         // The species' own rule (bee, panda) reads only the caller and the mob judged, so judging
         // a mob just before calling it gives what judging them all beforehand gave.
         let mut refused = Vec::new();

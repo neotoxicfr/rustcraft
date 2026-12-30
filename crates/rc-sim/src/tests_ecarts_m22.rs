@@ -545,7 +545,9 @@ fn a_creature_in_a_floating_boat_is_dry() {
         let mut m = p.s.mobs.list.take(i).expect("zombie");
         m.mount.vehicle = vehicle;
         m.fall_distance = 2.0;
+        m.on_ground = false;
         p.s.mob_fluids(&mut m);
+        p.s.mob_falls(&mut m, 0.0);
         let forgotten = m.fall_distance == 0.0;
         p.s.mobs.list.put(i, m);
         let wet = entity_is(p, E::Mob(zombie), json!({"minecraft:flags": {"is_in_water": true}}));

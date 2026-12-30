@@ -2752,7 +2752,9 @@ mod tests {
         let level = compound(&[("DataVersion", Nbt::Int(rc_datafix::CURRENT_VERSION)), ("LevelName", s("Old"))]);
         write(&root.join("level.dat"), &compound(&[("Data", level)]));
         let recreate = |settings: &[(&str, Nbt)]| {
-            let v = compound(&[("data", compound(settings))]);
+            // Without its version, the file would be read as one of 1.12.2, like in the game.
+            let version = Nbt::Int(rc_datafix::CURRENT_VERSION);
+            let v = compound(&[("DataVersion", version), ("data", compound(settings))]);
             write(&root.join("data").join("minecraft").join("world_gen_settings.dat"), &v);
             CreateWorld::recreate(&rc_text::Lang::default(), Arc::new(VersionData::default()), &root)
         };

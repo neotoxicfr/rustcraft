@@ -147,6 +147,26 @@ fn item_frame_holds_rotates_and_breaks() {
     done(p, dir);
 }
 
+/// A painting is not hung across the world border; wholly inside, it holds.
+#[test]
+fn a_painting_is_not_hung_across_the_border() {
+    let Some((mut p, dir)) = probe("deco-painting-border") else { return };
+    p.run("fill 106 -58 103 106 -57 106 minecraft:stone\n");
+    let src = p.s.server_source();
+    assert!(p.s.perform(src, "worldborder center 100.0 100.0").0);
+    let variant = ("minecraft:painting/variant".to_owned(), Nbt::String("minecraft:fighters".into()));
+    // Four blocks wide, from z = 103 to z = 107: the first border ends at 106, the second at 107.
+    for (size, hung) in [(12, 0), (14, 1)] {
+        let src = p.s.server_source();
+        assert!(p.s.perform(src, &format!("worldborder set {size}")).0);
+        let components = Some(Nbt::Compound(vec![variant.clone()]));
+        p.s.slots[36 + p.s.held as usize] = Some(Stack { id: "minecraft:painting".into(), count: 1, components });
+        p.s.use_item_on_block([106, -58, 104], Dir::West, [0.0, 0.5, 0.5]);
+        assert_eq!(decos(&p, DKind::Painting).len(), hung, "border of {size}");
+    }
+    done(p, dir);
+}
+
 /// Armor stand: placed on top, turned by an eighth of a turn; helmet placed on click;
 /// a hit makes it wobble (event 32), a second within 5 ticks breaks it (stand and
 /// helmet dropped).

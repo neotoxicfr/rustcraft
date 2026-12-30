@@ -9,7 +9,7 @@
 use crate::{Aabb, BUBBLES_DOWN, Fluid, Tables, World, below_of, collide, inside, l2, scan_fluids, sub, support_of};
 
 mod bobber;
-pub use bobber::{Bobber, BobberState, BobberTick};
+pub use bobber::{Bobber, BobberState, BobberTick, SyncedRandom};
 
 /// The game's `f32` value seen as `f64` (the game's floating constants are widened this way).
 fn f(x: f32) -> f64 {
@@ -145,9 +145,13 @@ pub struct Body {
     pub honey_slides: u8,
     /// Bounced off the block under it: raised by a movement, lowered by the server that tells it.
     pub bounced: bool,
+    /// Orb: tossed by the lava it is in; lowered by the server, which then tells where it is.
+    pub tossed: bool,
     /// Item: went into the water (not at its first look around), there and with this speed; lowered
     /// by the server that tells it.
     pub splashed: Option<([f64; 3], [f64; 3])>,
+    /// Water and lava touched when the last block effects began: its fall goes by them.
+    fall_fluids: (bool, bool),
     old: [f64; 3],
     support: Option<[i32; 3]>,
     no_blocks: bool,
@@ -187,7 +191,9 @@ impl Body {
             stepped_on: None,
             honey_slides: 0,
             bounced: false,
+            tossed: false,
             splashed: None,
+            fall_fluids: (false, false),
             old: pos,
             support: None,
             no_blocks: false,
@@ -254,7 +260,7 @@ impl Body {
         self.water > 0.0
     }
 
-    fn in_lava(&self) -> bool {
+    pub fn in_lava(&self) -> bool {
         self.lava > 0.0
     }
 
@@ -438,6 +444,7 @@ impl Body {
 
     /// Walking on slime (slows down); the block walked on.
     fn step_effects(&mut self, w: &dyn World, t: &Tables) {
+        self.fall_fluids = (self.in_water(), self.in_lava());
         self.stepped_on = None;
         self.honey_slides = 0;
         if self.on_ground {
@@ -611,20 +618,27 @@ impl Body {
     }
 
     /// Tick of an experience orb on the client side (the first tick does nothing). `players`:
-    /// players known to the client; `rand`: three draws in [0, 1) for the lava.
-    pub fn tick_orb(&mut self, w: &dyn World, t: &Tables, players: &[Follow], rand: [f32; 4]) {
-        let mut it = rand.into_iter().cycle();
-        self.orb_tick(w, t, players, &mut || it.next().unwrap_or(0.0));
+    /// players known to the client; `seed`: that of its [`SyncedRandom`] at this tick.
+    pub fn tick_orb(&mut self, w: &dyn World, t: &Tables, players: &[Follow], seed: i64) {
+        self.orb_tick(w, t, players, seed, &mut || 0.0);
     }
 
     /// Tick of an orb on the server side (no tick skipped; stuck with no tracked player, it
-    /// frees itself towards the nearest free face). `rand`: entity's own randomness.
-    pub fn tick_orb_server(&mut self, w: &dyn World, t: &Tables, players: &[Follow], rand: &mut dyn FnMut() -> f32) {
+    /// frees itself towards the nearest free face). `seed`: as on the client; `rand`: entity's own
+    /// randomness.
+    pub fn tick_orb_server(
+        &mut self,
+        w: &dyn World,
+        t: &Tables,
+        players: &[Follow],
+        seed: i64,
+        rand: &mut dyn FnMut() -> f32,
+    ) {
         self.server = true;
-        self.orb_tick(w, t, players, rand);
+        self.orb_tick(w, t, players, seed, rand);
     }
 
-    fn orb_tick(&mut self, w: &dyn World, t: &Tables, players: &[Follow], rand: &mut dyn FnMut() -> f32) {
+    fn orb_tick(&mut self, w: &dyn World, t: &Tables, players: &[Follow], seed: i64, rand: &mut dyn FnMut() -> f32) {
         const G: f64 = 0.03;
         self.moved = [0.0; 3];
         if self.take_first_tick() && !self.server {
@@ -641,9 +655,11 @@ impl Body {
             self.apply_gravity(G);
         }
         if t.fluids.fluid(Self::state(w, self.block_pos())) == Fluid::Lava {
-            let x = rand() - rand();
-            let z = rand() - rand();
+            let mut r = SyncedRandom::new(seed);
+            let x = r.next_float() - r.next_float();
+            let z = r.next_float() - r.next_float();
             self.vel = [f(x * 0.2), f(0.2), f(z * 0.2)];
+            self.tossed = true;
         }
         self.follow(players);
         if self.server && self.following.is_none() && colliding {
@@ -685,6 +701,27 @@ impl Body {
     /// movement): those of the tick, or the previous ones replayed by an item at rest.
     pub fn effect_moves(&self) -> &[Move] {
         &self.last_moves
+    }
+
+    /// The fall `fall` once the blocks crossed by [`Self::effect_moves`] have acted: those that
+    /// cancel falls and those that hold or slow it forget it, its descent adds, water (`water`: met
+    /// earlier and still counting) forgets it all and lava halves it. With it, whether it met water.
+    pub fn fall_along(&mut self, fall: f64, water: bool, w: &dyn World, t: &Tables) -> (f64, bool) {
+        if self.no_physics {
+            return (fall, water);
+        }
+        let fall = if self.honey_slides > 0 || self.stuck != [0.0; 3] { 0.0 } else { fall };
+        let dy: f64 = self.last_moves.iter().map(|(from, to, _)| to[1] - from[1]).sum();
+        if fall == 0.0 && dy >= 0.0 {
+            return (fall, water);
+        }
+        let mut seen = std::mem::take(&mut self.seen);
+        let crossed =
+            crate::crossed_by_fall(self.last_moves.iter().copied(), |p| self.box_at(p), |_| false, &mut seen, w, t);
+        self.seen = seen;
+        let fall = if crossed.forgotten { 0.0 } else { fall };
+        let water = water || crossed.water;
+        (crate::fall_after(fall, dy, water || self.fall_fluids.0, self.fall_fluids.1), water)
     }
 
     /// Exchanges the movements returned by [`Self::effect_moves`] with `moves`: the server puts a

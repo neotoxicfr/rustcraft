@@ -269,11 +269,10 @@ fn motion_of(e: &Nbt) -> [f64; 3] {
     nbtio::motion(e.get("Motion")).unwrap_or_default()
 }
 
-/// Landing dust counts the fall from before the last move: dropped 4 blocks, the fall is 3.35
-/// before it (power 0: no dust, where the whole 4 blocks would give 40 shards); dropped 10.5
-/// blocks, 9.67 before it: power 6, 150 × (0.2 + 6/15) = 90 shards (not 100).
+/// Landing dust counts the whole fall: dropped 4 blocks, 150 × (0.2 + 1/15) = 40 shards (none up to
+/// 26.3, which left the last move out); dropped 10.5 blocks, 150 × (0.2 + 7/15) = 100 (90 before).
 #[test]
-fn landing_dust_counts_the_fall_before_the_last_move() {
+fn landing_dust_counts_the_whole_fall() {
     let Some((mut p, dir)) = probe("deco-stand-dust") else { return };
     player_aside(&mut p);
     cmd(&mut p, "summon minecraft:armor_stand 104.5 -55 104.5");
@@ -282,8 +281,8 @@ fn landing_dust_counts_the_fall_before_the_last_move() {
     ticks(&mut p, 40);
     let events = p.take_events();
     assert_eq!(pos_of(&at_x(&p, DKind::Stand, 104.5).expect("stand").1)[1], -59.0, "landed");
-    assert_eq!(dust_at_x(&p, &events, 104.5), 0, "4 blocks: no landing dust");
-    assert_eq!(dust_at_x(&p, &events, 108.5), 90, "10.5 blocks: 90 shards");
+    assert_eq!(dust_at_x(&p, &events, 104.5), 40, "4 blocks: 40 shards");
+    assert_eq!(dust_at_x(&p, &events, 108.5), 100, "10.5 blocks: 100 shards");
     done(p, dir);
 }
 
@@ -311,12 +310,10 @@ fn no_splash_on_the_first_tick_in_water() {
     done(p, dir);
 }
 
-/// Sinking in still water against a wall, near the surface: the climb-out room is the box lifted
-/// from where the move started (-57.25), 0.6 up with the new speed (-0.325): its bottom at
-/// -56.975 is out of the water, so it is lifted at 0.3. From where it arrived (0.4 lower) the
-/// room would still be in the water.
+/// Sinking in still water against a wall, near the surface: an armor stand, which neither jumps nor
+/// swims, sinks on (-0.4 × 0.8 - 0.005). Up to 26.3 it was lifted at 0.3 as soon as there was room.
 #[test]
-fn armor_stand_climbs_out_of_water_from_where_it_started() {
+fn armor_stand_does_not_climb_out_of_water() {
     let Some((mut p, dir)) = probe("deco-stand-ledge") else { return };
     player_aside(&mut p);
     cmd(&mut p, "fill 103 -59 103 105 -58 105 minecraft:water");
@@ -325,7 +322,7 @@ fn armor_stand_climbs_out_of_water_from_where_it_started() {
     ticks(&mut p, 1);
     let (_, e) = at_x(&p, DKind::Stand, 105.75).expect("stand");
     assert!((pos_of(&e)[1] + 57.65).abs() < 1.0e-9, "sank 0.4: {:?}", pos_of(&e));
-    assert_eq!(motion_of(&e)[1], f64::from(0.3f32), "lifted out against the wall");
+    assert!((motion_of(&e)[1] + 0.325).abs() < 1.0e-6, "lifted: {:?}", motion_of(&e));
     done(p, dir);
 }
 

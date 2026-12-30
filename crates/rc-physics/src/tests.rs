@@ -98,6 +98,26 @@ fn walking_and_sprinting_terminal_speeds() {
     assert!((v - 5.612).abs() < 0.002, "sprint {v} m/s");
 }
 
+/// A sprinting player starts to swim on the very tick its eyes are under water. Before: one tick
+/// later, the eyes being those of the previous tick.
+#[test]
+fn swimming_starts_as_soon_as_the_eyes_are_under_water() {
+    const WATER: u32 = WEB;
+    let mut t = tables();
+    t.inside[WATER as usize] = 0;
+    let mut fluids = vec![Fluid::None; 8];
+    fluids[WATER as usize] = Fluid::Water;
+    let mut heights = vec![0.0; 8];
+    heights[WATER as usize] = 8.0 / 9.0;
+    t.fluids = FluidTables::from_parts(fluids, heights);
+    let pool = (-3..=3).flat_map(|x| (-3..=3).flat_map(move |z| (0..6).map(move |y| ([x, y, z], WATER)))).collect();
+    let w = Flat { t: &t, floor: STONE, extra: pool };
+    let mut p = Player::new([0.5, 2.0, 0.5], 0.0, 0.0);
+    p.sprinting = true;
+    p.tick(Input { forward: true, sprint: true, ..Default::default() }, &w, &t);
+    assert!(p.eyes_in_water && p.swimming, "first tick under water");
+}
+
 #[test]
 fn diagonal_is_as_fast_as_straight() {
     let straight = speed_after(Input { forward: true, ..Default::default() }, 200, STONE);

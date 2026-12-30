@@ -353,8 +353,7 @@ pub fn walk_target_value(s: &Server, m: &Mob, p: [i32; 3]) -> Option<f32> {
 /// Swim update after the fluids.
 pub fn update_swimming(s: &Server, m: &mut Mob) {
     if m.kind == Kind::Drowned {
-        let under = m.was_eyes_in_water && m.in_water;
-        m.aqua.swimming = !m.no_ai && under && drowned::wants_to_swim(s, m);
+        m.aqua.swimming = !m.no_ai && m.eyes_in_water && drowned::wants_to_swim(s, m);
     }
 }
 
@@ -365,8 +364,7 @@ pub fn travel_in_water(s: &mut Server, m: &mut Mob) -> bool {
     }
     match m.kind {
         Kind::Drowned => {
-            let under = m.was_eyes_in_water && m.in_water;
-            if !(under && drowned::wants_to_swim(s, m)) {
+            if !(m.eyes_in_water && drowned::wants_to_swim(s, m)) {
                 return false;
             }
             move_relative(m, 0.01);

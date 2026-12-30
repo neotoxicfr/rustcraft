@@ -1,5 +1,7 @@
 //! The species' own reactions to a right click, client side (mounts: `mounts.rs`).
 
+use rc_packets::entity::Meta;
+
 use super::{CONSUME, Click, LocalEffect, Res, SUCCESS, SoundCategory, slot};
 use crate::mobs::species::Kind;
 
@@ -34,6 +36,14 @@ impl Click<'_> {
             }
             Kind::Mooshroom => self.mooshroom(),
             Kind::Sheep if self.holds("minecraft:shears") => CONSUME,
+            Kind::Sheep if self.in_tag("minecraft:sheep_wool_dyes") && self.alive() && !self.sheep_sheared() => {
+                // Its own colour: the click is spent, without a swing.
+                if self.item.dye.is_none_or(|c| c == self.sheep_colour()) {
+                    return CONSUME;
+                }
+                self.entity_sound("minecraft:item.dye.use", SoundCategory::Players, 1.0, 1.0, 0.0);
+                SUCCESS
+            }
             Kind::Pig | Kind::Strider => self.saddled_walker(),
             Kind::Creeper => self.creeper(),
             Kind::Armadillo => self.armadillo(),
@@ -312,10 +322,13 @@ impl Click<'_> {
         }
         let collar = self.int_at(21);
         if self.item.dye.is_some_and(|c| i32::from(c) != collar) {
+            self.entity_sound("minecraft:item.dye.use", SoundCategory::Players, 1.0, 1.0, 0.0);
             self.consume_held();
             return SUCCESS;
         }
-        self.animal()
+        // Its own colour already: sits or stands, like with any other item.
+        let fed = self.animal();
+        if fed.consumes() { fed } else { SUCCESS }
     }
 
     /// Cat: its owner dyes its collar, heals it, or makes it sit or stand; a wild one is fed to
@@ -413,6 +426,10 @@ impl Click<'_> {
                 return SUCCESS;
             }
             return self.ageable();
+        }
+        // Its fuse burns: nothing more is done with it.
+        if matches!(self.seen.data(20), Some(Meta::Int(fuse)) if *fuse >= 0) {
+            return Res::Pass;
         }
         let swallowed = self.seen.worn(slot::BODY);
         if self.holds("minecraft:shears") && swallowed.is_some() {

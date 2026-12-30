@@ -1349,30 +1349,20 @@ impl Server {
             // Same physics as the client (`rc_physics::body`): single-precision constants,
             // braking block, water and lava, currents, block effects, block push-out. Its free-room
             // test and its movement meet the solid entities, as the client's do.
-            let (mv, wet, below, support) = {
+            let (below, support) = {
                 let w = self.world_for_room(Self::room_for_object(d.id, d.pos));
                 let b = &mut d.body;
-                // Water state at the start of the tick (the one the movement reads).
-                let wet = b.was_in_water();
                 (b.pos, b.vel, b.on_ground) = (d.pos, d.vel, d.on_ground);
                 b.fast_lava = self.fast_lava();
                 let mut r = crate::mobs::jrand::JRand::new(i64::from(d.id) << 32 ^ i64::from(d.ticks));
                 b.tick_item_server(&w, &self.phys, d.ticks, d.id, &mut || r.next_float());
                 (d.pos, d.vel, d.on_ground) = (b.pos, b.vel, b.on_ground);
-                (b.moved, wet, b.below(&self.phys, &w, 0.2), b.support())
+                (b.below(&self.phys, &w, 0.2), b.support())
             };
-            // Fall distance then landing (`hit_ground` event, block effects).
-            if self.fall_step(&mut d.body.fall, old, mv, wet, d.on_ground) {
-                let src = self.item_src(d);
-                self.landing_effects(d.pos, below, support, src, d.kept.silent);
-            }
             if std::mem::take(&mut d.body.bounced) {
                 let src = self.item_src(d);
                 self.bounced_off(d.pos, support, self.get(below), false, src);
                 d.track.look_next(20);
-            }
-            if d.on_ground {
-                d.body.fall = 0.0;
             }
             if let Some((at, vel)) = d.body.splashed.take() {
                 let source = self.item_src(d);
@@ -1396,7 +1386,8 @@ impl Server {
             // Blocks passed through (or, at rest, those it rests in): a hopper takes it at once.
             self.hopper_item_inside(old, d);
             if !d.removed {
-                // G5-F05: fire, lava, cactus, water and powder snow of the blocks crossed.
+                // G5-F05: fire, lava, cactus, water and powder snow of the blocks crossed, then its
+                // fall and its landing.
                 self.inside_blocks(&mut crate::inside_blocks::Who::Item(d));
             }
             self.item_seen(i, d.pos, d.removed);
@@ -1917,24 +1908,18 @@ impl Server {
         let mut players = std::mem::take(&mut self.walk.orb_followers);
         self.orb_followers(&mut players);
         let from = o.pos;
-        let wet = o.body.was_in_water();
-        let (mv, below, support) = self.orb_physics(o, &players);
+        let (below, support) = self.orb_physics(o, &players);
         self.walk.orb_followers = players;
-        if self.fall_step(&mut o.body.fall, from, mv, wet, o.on_ground) {
-            self.landing_effects(o.pos, below, support, Src::Other, o.kept.silent);
-        }
         if std::mem::take(&mut o.body.bounced) {
             self.bounced_off(o.pos, support, self.get(below), true, Src::Other);
             o.track.look_next(20);
-        }
-        if o.on_ground {
-            o.body.fall = 0.0;
         }
         // The block it rests on (step effect), before the blocks it is in, like the game.
         if let Some(under) = o.body.stepped_on {
             self.object_step_on(under, o.pos, || Src::Other);
         }
-        // G5-F05: fire, lava, cactus, water and powder snow of the blocks crossed.
+        // G5-F05: fire, lava, cactus, water and powder snow of the blocks crossed, then its fall and
+        // its landing.
         self.inside_blocks(&mut crate::inside_blocks::Who::Orb(o));
         if o.removed {
             self.orb_seen(i, o.pos, true);
@@ -1951,8 +1936,8 @@ impl Server {
     }
 
     /// One physics step of orb `o`, drawn towards the nearest of `players` within 8 blocks; returns
-    /// its movement, the block under it and the block that holds it up.
-    fn orb_physics(&self, o: &mut Orb, players: &[Follow]) -> ([f64; 3], [i32; 3], Option<[i32; 3]>) {
+    /// the block under it and the block that holds it up.
+    fn orb_physics(&self, o: &mut Orb, players: &[Follow]) -> ([i32; 3], Option<[i32; 3]>) {
         // Its "colliding" tests and its movement meet the solid entities, as the client's do; the
         // tests, made for no entity, skip the border (`Body::tick_orb_server`).
         let w = self.world_for_room(Self::room_for_object(o.id, o.pos));
@@ -1960,9 +1945,11 @@ impl Server {
         (b.pos, b.vel, b.on_ground) = (o.pos, o.vel, o.on_ground);
         b.fast_lava = self.fast_lava();
         let mut r = crate::mobs::jrand::JRand::new(i64::from(o.id) << 32 ^ i64::from(o.ticks));
-        b.tick_orb_server(&w, &self.phys, players, &mut || r.next_float());
+        let seed = o.uuid as u64 as i64 ^ self.time;
+        b.tick_orb_server(&w, &self.phys, players, seed, &mut || r.next_float());
+        o.track.needs_sync |= std::mem::take(&mut b.tossed);
         (o.pos, o.vel, o.on_ground) = (b.pos, b.vel, b.on_ground);
-        (b.moved, b.below(&self.phys, &w, 0.2), b.support())
+        (b.below(&self.phys, &w, 0.2), b.support())
     }
 
     /// Orb pickup by the current player (alive, not a spectator, world loaded): one orb every 2

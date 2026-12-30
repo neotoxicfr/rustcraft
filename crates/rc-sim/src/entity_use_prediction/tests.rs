@@ -160,7 +160,7 @@ fn tags(item: &str, tag: &str) -> bool {
         "nautilus_bucket_food" => matches!(item, "cod_bucket" | "pufferfish_bucket"),
         "duplicates_allays" => item == "amethyst_shard",
         "parrot_food" => item == "wheat_seeds",
-        "wolf_collar_dyes" => item.ends_with("_dye"),
+        "wolf_collar_dyes" | "sheep_wool_dyes" => item.ends_with("_dye"),
         _ => false,
     }
 }
@@ -265,8 +265,8 @@ fn name_tag_spawn_egg_and_lead() {
     assert_eq!(outcome(&dying, &named), SWING, "a name tag on a dying mob");
 }
 
-/// Dye on a sheep of another colour: the dye sound for the actor; the same colour or a
-/// sheared sheep let the click pass.
+/// Dye on a sheep of another colour: the dye sound for the actor; the same colour spends the
+/// click without a swing, a sheared sheep lets it pass.
 #[test]
 fn dye_on_a_sheep() {
     let white = Fake::mob(Kind::Sheep, adult);
@@ -281,7 +281,7 @@ fn dye_on_a_sheep() {
     };
     assert_eq!(dyed, Prediction { outcome: SWING, effects: vec![sound] });
     let red_sheep = Fake::mob(Kind::Sheep, |m| m.wool = 14);
-    assert_eq!(outcome(&red_sheep, &red), Outcome::Pass);
+    assert_eq!(outcome(&red_sheep, &red), NO_SWING);
     let sheared = Fake::mob(Kind::Sheep, |m| m.sheared = true);
     assert_eq!(outcome(&sheared, &red), Outcome::Pass);
     assert_eq!(outcome(&white, &held("minecraft:shears")), NO_SWING, "shearing is the server's");
@@ -471,7 +471,21 @@ fn pets() {
     });
     assert_eq!(outcome(&theirs, &bare_hand()), Outcome::Pass);
     let blue = HeldItem { dye: Some(11), ..held("minecraft:blue_dye") };
-    assert_eq!(predict_with(&wolf, &blue, &player()).effects, vec![LocalEffect::ConsumeHeld], "collar dyed");
+    let sound = LocalEffect::EntitySound {
+        name: "minecraft:item.dye.use",
+        category: SoundCategory::Players,
+        volume: 1.0,
+        pitch_low: 1.0,
+        pitch_spread: 0.0,
+    };
+    let dyed = predict_with(&wolf, &blue, &player());
+    assert_eq!(dyed, Prediction { outcome: SWING, effects: vec![sound, LocalEffect::ConsumeHeld] }, "collar dyed");
+    let blue_collar = Fake::mob(Kind::Wolf, |m| {
+        mine(m);
+        m.collar = 11;
+    });
+    let sits = predict_with(&blue_collar, &blue, &player());
+    assert_eq!(sits, Prediction { outcome: SWING, effects: vec![] }, "its own colour: sits or stands");
     let cat = Fake::mob(Kind::Cat, mine);
     assert_eq!(outcome(&cat, &bare_hand()), SWING);
     let parrot = Fake::mob(Kind::Parrot, adult);

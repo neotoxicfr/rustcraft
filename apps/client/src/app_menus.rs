@@ -239,6 +239,7 @@ impl App {
             return;
         }
         self.menus.open_over_game(screen);
+        self.cancel_using();
         self.keys.clear();
         self.grab(false);
         // Opening a screen releases every key, the debug modifier included.

@@ -12,7 +12,8 @@ const GROUND: [i32; 3] = [3, -61, 0];
 /// another name; the hanging signs too. The mushrooms are not among them: the light of the day keeps
 /// them from spreading, no longer from standing.
 const NOT_ON_GRASS: &[&str] = &[
-    "minecraft:seagrass", "minecraft:spore_blossom", "minecraft:shelf_mushroom", "minecraft:weeping_vines", "minecraft:sugar_cane", "minecraft:kelp",
+    "minecraft:seagrass", "minecraft:spore_blossom",
+    "minecraft:shelf_mushroom", "minecraft:weeping_vines", "minecraft:sugar_cane", "minecraft:kelp",
     "minecraft:pale_hanging_moss", "minecraft:hanging_roots", "minecraft:small_dripleaf", "minecraft:bamboo",
     "minecraft:chorus_plant", "minecraft:chorus_flower", "minecraft:ladder", "minecraft:cactus",
     "minecraft:vine", "minecraft:lily_pad", "minecraft:command_block", "minecraft:repeating_command_block",

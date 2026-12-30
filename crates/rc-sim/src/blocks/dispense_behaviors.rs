@@ -63,8 +63,16 @@ impl Server {
         let id = stack.id.clone();
         match id.as_str() {
             pid if crate::projectiles::dispense::dispensable(pid) => {
-                let ev = self.dispense_projectile(p, f.step(), &stack);
-                self.dispense_sounds(p, f, ev);
+                let dir = f.step();
+                self.dispense_projectile(p, dir, &stack);
+                // The smoke, then the sound at the mouth of the dispenser.
+                self.level_event(2000, p, f as i32);
+                let rng = &mut self.bs.rng;
+                let short = id.trim_start_matches("minecraft:");
+                let (name, volume, pitch) = crate::projectiles::dispense::shot_sound(short, || rng.next_float())
+                    .unwrap_or(("minecraft:block.dispenser.launch", 1.0, 1.2));
+                let mouth = [0, 1, 2].map(|a| f64::from(p[a]) + 0.5 + 0.5 * f64::from(dir[a]));
+                self.play_sound(name, 4, mouth, volume, pitch);
                 shrink(stack)
             }
             b if filled_bucket(b) => self.dispense_filled_bucket(p, f, i, stack),

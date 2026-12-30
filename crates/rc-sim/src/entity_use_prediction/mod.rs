@@ -292,7 +292,7 @@ impl Click<'_> {
     }
 
     /// The held item's own reaction on a living entity, after the entity did nothing: put on
-    /// (saddle, harness), a dye on a sheep, a name tag.
+    /// (saddle, harness), a name tag.
     fn held_item_on_living(&mut self) -> Res {
         if let Some(e) = self.item.equippable
             && e.on_interact
@@ -300,14 +300,6 @@ impl Click<'_> {
             && self.seen.worn(e.slot).is_none()
             && self.alive()
         {
-            return SUCCESS;
-        }
-        if self.kind == Some(Kind::Sheep)
-            && self.alive()
-            && !self.sheep_sheared()
-            && self.item.dye.is_some_and(|c| c != self.sheep_colour())
-        {
-            self.entity_sound("minecraft:item.dye.use", SoundCategory::Players, 1.0, 1.0, 0.0);
             return SUCCESS;
         }
         // Dead or alive: only the server's renaming looks at that.

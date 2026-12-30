@@ -244,6 +244,11 @@ impl Server {
         }
     }
 
+    /// A player or a mob steers this vehicle.
+    pub(crate) fn is_steered(v: &Mob) -> bool {
+        Self::player_controls(v) || Self::mob_controller(v).is_some()
+    }
+
     /// Cut goal flags: movement, jump, look if a
     /// mob steers.
     pub(crate) fn control_flags(v: &Mob) -> u8 {
@@ -816,7 +821,8 @@ impl Server {
         }
         m.body_yaw = m.yaw;
         m.head_yaw = m.yaw;
-        if self.mobs.mounts.riding.keys & 1 == 0 {
+        // Not galloping forward: both keys held cancel out.
+        if self.mobs.mounts.riding.keys & 3 != 1 {
             m.mount.gallop_counter = 0;
         }
         m.vel = [0.0; 3];
@@ -1123,8 +1129,7 @@ impl Server {
         self.note_known_movement(moved);
         self.note_movement();
         // Its fall and its landing are those its client tells, like the player's own.
-        let effect_pos = self.mob_below(&v, 0.2);
-        self.land_and_fall(&mut v, moved, effect_pos);
+        self.mob_falls(&mut v, moved[1]);
         self.mobs.list.put(i, v);
     }
 

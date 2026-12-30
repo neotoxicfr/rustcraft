@@ -522,6 +522,7 @@ fn a_spear_leaves_its_own_vehicle_out() {
 /// A zombie at [`CARRIER`], its spear lowered at the point `at`, its delay just over, running south.
 fn charger(p: &mut Probe, at: [f64; 3]) -> Mob {
     let mut m = p.s.new_mob(Kind::Zombie, CARRIER, 0.0);
+    m.head_yaw = 0.0;
     m.tick_count = 1;
     m.age = 0;
     m.equipment[0] = Some(spear());

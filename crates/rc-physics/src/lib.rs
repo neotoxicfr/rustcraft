@@ -28,7 +28,7 @@ use hashbrown::HashMap;
 use rc_data::{VersionData, inside};
 
 pub use collide::is_free;
-pub use fall::move_resets_fall;
+pub use fall::{CrossedByFall, crossed_by_fall, fall_after, forgets_fall};
 
 /// Axis-aligned box (`f64`, like the game).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1019,8 +1019,9 @@ fn scan_fluids_rule(
     let (mut water, mut lava) = (0.0f64, 0.0f64);
     let (ex, ez) = (pos[0].floor() as i32, pos[2].floor() as i32);
     let mut eyes = false;
-    // Current per fluid: sum of the flows, count, greatest height seen so far.
-    let mut current = [([0.0f64; 3], 0u32, 0.0f64); 2];
+    // Current of each fluid, its sources apart from its running part: sum of the flows, count,
+    // greatest height seen so far.
+    let mut current = [([0.0f64; 3], 0u32, 0.0f64); 4];
     let st = |x: i32, y: i32, z: i32| state_of(w, [x, y, z]);
     for x in lo[0]..=hi[0] {
         for y in lo[1]..=hi[1] {
@@ -1038,7 +1039,7 @@ fn scan_fluids_rule(
                 let depth = top - pos[1];
                 let (level, i) = match f {
                     Fluid::Water => (&mut water, 0),
-                    _ => (&mut lava, 1),
+                    _ => (&mut lava, 2),
                 };
                 *level = level.max(depth);
                 // Eye in water: height seen by the camera (source under a sturdy ceiling = 1).
@@ -1051,8 +1052,9 @@ fn scan_fluids_rule(
                     eyes = true;
                 }
                 if pushed {
-                    let c = &mut current[i];
-                    c.2 = c.2.max(*level);
+                    let running = !t.fluids.source.get(s as usize).copied().unwrap_or(false);
+                    let c = &mut current[i + usize::from(running)];
+                    c.2 = c.2.max(depth);
                     let mut flow = t.fluids.flow(&st, f, x, y, z);
                     if c.2 < 0.4 {
                         flow = flow.map(|v| v * c.2);
@@ -1067,28 +1069,38 @@ fn scan_fluids_rule(
     }
     if pushed {
         let lava_scale = if fast_lava { 0.007 } else { 0.002_333_333_333_333_333_5 };
-        for (i, height, scale) in [(0, water, 0.014), (1, lava, lava_scale)] {
-            let (sum, n, _) = current[i];
-            if height <= 0.0 || n == 0 || l2(sum) < f64::from(1.0e-5f32) {
+        // One push a tick, all the currents together.
+        let mut push = [0.0f64; 3];
+        for ((sum, n, _), scale) in current.into_iter().zip([0.014, 0.014, lava_scale, lava_scale]) {
+            if n == 0 || l2(sum) < f64::from(1.0e-5f32) {
                 continue;
             }
-            let mut imp = if player {
-                sum.map(|v| v / f64::from(n) * scale)
-            } else {
-                let l = l2(sum).sqrt();
-                sum.map(|v| v / l * scale)
-            };
-            const MIN: f64 = 0.004_500_000_000_000_000_5;
-            if vel[0].abs() < 0.003 && vel[2].abs() < 0.003 && l2(imp).sqrt() < MIN {
-                let l = l2(imp).sqrt();
-                imp = if l < f64::from(1.0e-5f32) { [0.0; 3] } else { imp.map(|v| v / l * MIN) };
+            let (mean, length) = (1.0 / f64::from(n), l2(sum).sqrt());
+            for (p, v) in push.iter_mut().zip(sum) {
+                *p += if player { v * mean } else { v / length } * scale;
             }
-            for (v, d) in vel.iter_mut().zip(imp) {
-                *v += d;
-            }
+        }
+        // The least push that gets a body at rest moving.
+        const MIN: f64 = 0.004_500_000_000_000_000_5;
+        let (x, z, l) = (vel[0] + push[0], vel[2] + push[2], l2(push).sqrt());
+        if x * x + z * z < 9.0e-6 && l > f64::from(1.0e-5f32) && l < MIN {
+            push = push.map(|v| v / l * MIN);
+        }
+        for (v, d) in vel.iter_mut().zip(push) {
+            *v += d;
         }
     }
     (water, lava, eyes)
+}
+
+/// Any fluid in a cell the box `b` overlaps.
+fn box_has_fluid(w: &dyn World, t: &Tables, b: &Aabb) -> bool {
+    let lo = b.min.map(|v| v.floor() as i32);
+    let hi = b.max.map(|v| v.ceil() as i32 - 1);
+    (lo[1]..=hi[1]).any(|y| {
+        (lo[2]..=hi[2])
+            .any(|z| (lo[0]..=hi[0]).any(|x| t.fluids.fluid(state_of(w, [x, y, z])) != Fluid::None))
+    })
 }
 
 /// Velocity of a gliding tick from `v` for a look (`yaw`, `pitch`, degrees) and an effective
@@ -1402,6 +1414,8 @@ pub struct Player {
     /// Buffers kept from one tick to the next: cells already crossed by the block effects, boxes
     /// in front for the auto-jump.
     seen: Vec<[i32; 3]>,
+    /// Its movements went through water since the last base tick (the fall is forgotten).
+    crossed_water: bool,
     boxes: Vec<Aabb>,
     /// Block landed on after a fall since the last tick's report ([`Signals::landed_on`]).
     landed_on: Option<([i32; 3], f64)>,
@@ -1468,6 +1482,7 @@ impl Player {
             old_pos: pos,
             moves: Vec::new(),
             seen: Vec::new(),
+            crossed_water: false,
             boxes: Vec::new(),
             landed_on: None,
             server_side: false,
@@ -1727,15 +1742,11 @@ impl Player {
         if self.spectator {
             self.on_ground = false;
         }
-        // Fluids (base tick): read on the state of the previous tick for "underwater".
+        // Fluids (base tick): the eyes of the previous tick still say what is deep enough to sprint.
         let was_eyes_in_water = self.eyes_in_water;
         self.update_fluids(w, t);
-        // Lava cushions the fall.
-        if self.lava_height > 0.0 {
-            self.fall_distance *= 0.5;
-        }
         let in_water = self.water_height > 0.0;
-        let under_water = was_eyes_in_water && in_water;
+        let under_water = self.eyes_in_water;
         // Swimming (§ 8.2).
         if self.flying {
             self.swimming = false;
@@ -1786,7 +1797,7 @@ impl Player {
         // Sprint (§ 2.3).
         // Blindness: restricted mobility, sprint impossible.
         let sprint_possible = |p: &Player, allow_shallow: bool| {
-            !p.effects.blindness && (p.food_ok || p.may_fly) && (allow_shallow || !(in_water && !under_water))
+            !p.effects.blindness && (p.food_ok || p.may_fly) && (allow_shallow || !in_water || was_eyes_in_water)
         };
         let moving_slowly = self.crouching || self.crawling();
         if !self.sprinting
@@ -2514,14 +2525,14 @@ impl Player {
                 self.vel[1] -= g / 4.0;
             }
         }
-        // Leaving the fluid.
-        if self.horizontal_collision {
+        // Leaving the fluid, on purpose only.
+        if self.horizontal_collision && (input.jump || self.swimming) {
             let b = self.bounding_box().offset(
                 self.vel[0],
                 self.vel[1] + f64::from(0.6f32) - self.pos[1] + y0,
                 self.vel[2],
             );
-            if is_free(&self.ctx(w, t), &b) && !self.box_has_fluid(w, t, &b) {
+            if is_free(&self.ctx(w, t), &b) && !box_has_fluid(w, t, &b) {
                 self.vel[1] = f64::from(0.3f32);
             }
         }
@@ -2538,15 +2549,6 @@ impl Player {
         }
     }
 
-    fn box_has_fluid(&self, w: &dyn World, t: &Tables, b: &Aabb) -> bool {
-        let lo = b.min.map(|v| v.floor() as i32);
-        let hi = b.max.map(|v| v.ceil() as i32 - 1);
-        (lo[1]..=hi[1]).any(|y| {
-            (lo[2]..=hi[2])
-                .any(|z| (lo[0]..=hi[0]).any(|x| t.fluids.fluid(Self::state_at(w, [x, y, z])) != Fluid::None))
-        })
-    }
-
     /// Height of immersed water and lava, eyes in water (§ 8.1, without current).
     fn update_fluids(&mut self, w: &dyn World, t: &Tables) {
         let eye_y = self.pos[1] + self.eye_height();
@@ -2555,9 +2557,7 @@ impl Player {
         self.water_height = water;
         self.lava_height = lava;
         self.eyes_in_water = eyes;
-        if water > 0.0 {
-            self.fall_distance = 0.0;
-        }
+        self.crossed_water = false;
     }
 
     /// Movement of the velocity with collisions (§ 6.2), flags and speed factor.
@@ -2600,8 +2600,11 @@ impl Player {
         self.moves.pop();
         // Block effects of the push's segment alone; the movements of the tick stay recorded.
         if !self.spectator {
+            let on = self.below(t, w, 0.2);
             self.step_effect(input, w, t);
-            self.cross_moves(&[(from, self.pos, [0.0; 3])], w, t);
+            let push = [(from, self.pos, [0.0; 3])];
+            self.cross_moves(&push, w, t);
+            self.fall_and_land(&push, on, w, t);
         }
     }
 
@@ -2640,11 +2643,6 @@ impl Player {
         let m = collide::resolve(&cw, &start, d, self.on_ground, step);
         if l2(m) > 1.0e-7 || l2(d) - l2(m) < 1.0e-7 {
             let from = self.pos;
-            // A fast fall through water or a fall-cancelling block (ladder, vines, cobweb…) within
-            // this move restarts the fall from zero, before the landing.
-            if self.fall_distance != 0.0 && move_resets_fall(w, t, from, m, |s| t.is_end_portal(s)) {
-                self.fall_distance = 0.0;
-            }
             for (p, v) in self.pos.iter_mut().zip(m) {
                 *p += v;
             }
@@ -2675,21 +2673,6 @@ impl Player {
                 false
             }
         };
-        // Fall. Out of water until then, the fluids are read again where the movement ended (water
-        // forgets the fall, the current pushes: twice a tick in lava). The descent of this movement
-        // counts out of water, before the landing and its block's fall effect.
-        if self.water_height <= 0.0 {
-            self.update_fluids(w, t);
-            if m[1] < 0.0 && self.water_height <= 0.0 {
-                self.fall_distance -= m[1];
-            }
-        }
-        if self.on_ground {
-            if self.fall_distance > 0.0 {
-                self.landed_on = Some((self.below(t, w, 0.2), self.fall_distance));
-            }
-            self.fall_distance = 0.0;
-        }
         // Stop on the blocked axis and bounces (§ 6.7).
         if (d[1] != 0.0 && self.vertical_collision) || self.horizontal_collision {
             self.restitute(cx, cz, m, input, w, t);
@@ -2764,6 +2747,7 @@ impl Player {
             self.moves.clear();
             return None;
         }
+        let on = self.below(t, w, 0.2);
         let stepped_on = self.step_effect(input, w, t);
         let mut moves = std::mem::take(&mut self.moves);
         match moves.last() {
@@ -2772,9 +2756,36 @@ impl Player {
             _ => {}
         }
         self.cross_moves(&moves, w, t);
+        self.fall_and_land(&moves, on, w, t);
         moves.clear();
         self.moves = moves;
         stepped_on
+    }
+
+    /// The fall of the movements `moves`, once their blocks acted, then the landing on the block `on`
+    /// (under the feet before those blocks acted).
+    fn fall_and_land(&mut self, moves: &[([f64; 3], [f64; 3], [f64; 3])], on: [i32; 3], w: &dyn World, t: &Tables) {
+        let dy = moves.iter().map(|m| m.1[1] - m.0[1]).sum::<f64>();
+        if self.fall_distance > 0.0 || dy < 0.0 {
+            let bb = self.bounding_box();
+            let (pos, mut seen) = (self.pos, std::mem::take(&mut self.seen));
+            let path = moves.iter().map(|&(a, b, d)| (a, b, (d != [0.0; 3]).then_some(d)));
+            let box_at = |p: [f64; 3]| bb.offset(p[0] - pos[0], p[1] - pos[1], p[2] - pos[2]);
+            let crossed = crossed_by_fall(path, box_at, |_| false, &mut seen, w, t);
+            self.seen = seen;
+            if crossed.forgotten {
+                self.fall_distance = 0.0;
+            }
+            self.crossed_water |= crossed.water;
+            let water = self.crossed_water || self.water_height > 0.0;
+            self.fall_distance = fall_after(self.fall_distance, dy, water, self.lava_height > 0.0);
+        }
+        if self.on_ground {
+            if self.fall_distance > 0.0 {
+                self.landed_on = Some((on, self.fall_distance));
+            }
+            self.fall_distance = 0.0;
+        }
     }
 
     /// Walking on slime (slows down unless sneaking); returns the block walked on without sneaking.

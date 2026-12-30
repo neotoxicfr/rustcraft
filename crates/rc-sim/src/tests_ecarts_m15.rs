@@ -338,6 +338,20 @@ fn warden_keeps_the_anger_of_an_unloaded_suspect() {
     finish(p, dir);
 }
 
+/// Who breaks a decoration near a warden is heard, even with a shot; an armor stand that dies is a
+/// living thing no warden targets. 26.3 only heard the projectile.
+#[test]
+fn a_warden_hears_who_broke_a_frame_not_the_end_of_a_stand() {
+    use crate::mobs::recent::{vibration::Src, warden};
+    let (mut p, dir) = open("m15-broken");
+    let w = p.s.new_mob(Kind::Warden, [4.5, -60.0, 0.5], 0.0);
+    let broken = |stand| Src::Broken { by: Some(Ent::Player), stand };
+    assert!(warden::can_receive_vibration(&p.s, &w, Some(broken(false))), "frame");
+    assert!(!warden::can_receive_vibration(&p.s, &w, Some(broken(true))), "stand");
+    assert_eq!(broken(false).responsible(), Some(Ent::Player), "who is blamed");
+    finish(p, dir);
+}
+
 /// The anger kept against a player who left the game and came back in another world waits until it
 /// stands in the warden's. Before: read back at once as a suspect the warden may not target, so
 /// forgotten.

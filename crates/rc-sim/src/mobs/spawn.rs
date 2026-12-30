@@ -365,7 +365,7 @@ impl Server {
             // A cube has drawn that angle, for the direction it turns to (`first_direction`).
             m.cube.dir * std::f32::consts::PI / 180.0
         } else {
-            (uuid as u32 >> 8) as f32 / 16_777_216.0 * std::f32::consts::TAU
+            (uuid as u32 >> 8) as f32 / 16_777_216.0 * 360.0
         };
         m.head_yaw_o = 0.0;
         m.body_yaw = 0.0;
@@ -545,7 +545,7 @@ impl Server {
             group.zombie_baby.get_or_insert(false);
         }
         match m.kind {
-            Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned | Kind::ZombifiedPiglin => {
+            k if k.zombie_like() => {
                 if !conversion {
                     m.can_pickup = self.mobs.rng.next_float() < 0.55 * special;
                 }
@@ -566,6 +566,9 @@ impl Server {
                 } else if !conversion && m.kind == Kind::Drowned {
                     // F08: drowned's own equipment (replaces the zombie's).
                     self.drowned_equipment(m);
+                    self.enchant_equipment(m, special);
+                } else if !conversion && m.kind == Kind::Frostbite {
+                    self.frostbite_equipment(m);
                     self.enchant_equipment(m, special);
                 } else if !conversion {
                     self.default_equipment(m, special, diff);
@@ -815,6 +818,7 @@ pub(crate) fn villager_type_name(biome: &str) -> &'static str {
         | "minecraft:frozen_ocean"
         | "minecraft:frozen_river"
         | "minecraft:ice_spikes"
+        | "minecraft:ice_caves"
         | "minecraft:snowy_beach"
         | "minecraft:snowy_taiga"
         | "minecraft:snowy_plains"
