@@ -1,5 +1,5 @@
-//! Equivalence of the optimised paths of the biome tree (`TreePaths`) and of the memoised zoom
-//! (`ZoomMemo`) against the old code, and micro-benches
+//! Equivalence of the optimised paths of the biome tree (`TreePaths`) against the old code, and
+//! micro-benches
 //! (`cargo test --release -p rc-worldgen --test biome_opt -- --ignored --nocapture`).
 //! Each checker is also run on a sabotaged version, which must fail.
 
@@ -9,8 +9,8 @@ use std::time::Instant;
 
 use rayon::prelude::*;
 use rc_worldgen::biome::{
-    BiomeSource, ClimateList, ColumnClimates, ColumnPaths, ColumnSabotage, Searcher, SplitPaths, TreePaths, ZoomMemo,
-    quantize, zoom,
+    BiomeSource, ClimateList, ColumnClimates, ColumnPaths, ColumnSabotage, Searcher, SplitPaths, TreePaths,
+    quantize,
 };
 use rc_worldgen::{Ctx, Generator, Volume};
 
@@ -782,85 +782,6 @@ fn locate_split_matches_serial_stateless_sources() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// zoom
-
-/// Positions: columns walked from top to bottom, positions scattered around a chunk,
-/// neighbourhood of i32::MIN / MAX, arbitrary values.
-fn zoom_positions(r: &mut Mix, n: usize) -> Vec<(i32, i32, i32)> {
-    let mut out = Vec::with_capacity(n);
-    let edge = |r: &mut Mix| {
-        let k = r.range(0, 40) as i32;
-        if r.below(2) == 0 { i32::MIN.wrapping_add(k) } else { i32::MAX.wrapping_sub(k) }
-    };
-    while out.len() < n {
-        match r.below(4) {
-            0 => {
-                let (x, z) = (r.range(-3000, 3000) as i32, r.range(-3000, 3000) as i32);
-                for y in (-64..320).rev() {
-                    out.push((x, y, z));
-                }
-            }
-            1 => {
-                let (cx, cz) = (r.range(-200, 200) as i32 * 16, r.range(-200, 200) as i32 * 16);
-                for _ in 0..200 {
-                    out.push((cx + r.range(-16, 32) as i32, r.range(-64, 320) as i32, cz + r.range(-16, 32) as i32));
-                }
-            }
-            2 => {
-                let mut c = [0; 3].map(|_| r.range(-100, 100) as i32);
-                c[r.below(3) as usize] = edge(r);
-                if r.below(2) == 0 {
-                    c[r.below(3) as usize] = edge(r);
-                }
-                for y in 0..8 {
-                    out.push((c[0], c[1].wrapping_sub(y), c[2]));
-                }
-            }
-            _ => out.push((r.next() as i32, r.next() as i32, r.next() as i32)),
-        }
-    }
-    out
-}
-
-fn check_zoom(seed: i64, ps: &[(i32, i32, i32)], sabotaged: bool) -> Option<String> {
-    let mut m = ZoomMemo::new(seed);
-    ps.iter().find_map(|&(x, y, z)| {
-        let got = if sabotaged { m.zoom_sabotaged(x, y, z) } else { m.zoom(x, y, z) };
-        let want = zoom(seed, x, y, z);
-        (got != want).then(|| format!("seed {seed} block {x},{y},{z}: {got:?} instead of {want:?}"))
-    })
-}
-
-#[test]
-fn zoom_memo_matches_direct() {
-    let mut r = Mix(5);
-    let ps = zoom_positions(&mut r, 1_000_000);
-    for seed in [0i64, -6_214_586_474_519_478_921, i64::MIN, i64::MAX] {
-        let d = check_zoom(seed, &ps, false);
-        assert!(d.is_none(), "{}", d.unwrap());
-        assert!(check_zoom(seed, &ps, true).is_some(), "seed {seed}: sabotaged memo not detected");
-    }
-}
-
-/// Memoised zoom against the Java probe (reference outside the repository).
-#[test]
-fn zoom_memo_matches_game() {
-    let Some(lines) = common::read_lines("zoom.txt") else { return };
-    let mut memo: Option<Box<ZoomMemo>> = None;
-    for l in &lines {
-        let v: Vec<i64> = l.split(' ').map(|s| s.parse().unwrap()).collect();
-        let seed = rc_worldgen::rng::biome_zoom_seed(v[0]);
-        let m = match &mut memo {
-            Some(m) if m.seed() == seed => m,
-            _ => memo.insert(ZoomMemo::new(seed)),
-        };
-        let q = m.zoom(v[1] as i32, v[2] as i32, v[3] as i32);
-        assert_eq!((i64::from(q.0), i64::from(q.1), i64::from(q.2)), (v[4], v[5], v[6]), "{l}");
-    }
-    assert!(lines.len() > 4000);
-}
-
-// ---------------------------------------------------------------------------------------------
 // micro-benches
 
 fn time<T>(label: &str, reps: u32, mut f: impl FnMut() -> T) -> f64 {
@@ -1120,57 +1041,11 @@ fn bench_chunk_biomes() {
     let g = Generator::new(&pack, "overworld", 0).unwrap();
     let (src, _) = BiomeSource::from_preset(&pack, "normal", "overworld").unwrap();
     let chunks: Vec<(i32, i32)> = (0..32).flat_map(|x| (0..32).map(move |z| (x * 3 - 32, z * 3 - 32))).collect();
-    eprintln!("paths: {:?}, zoom memo {}", TreePaths::current(), rc_worldgen::opt::zoom_memo());
+    eprintln!("paths: {:?}", TreePaths::current());
     time("chunk 1,024 chunks, 1 thread", 3, || {
         chunks.iter().map(|&(x, z)| src.chunk(&g, x, z, &mut Searcher::default()).data[0]).sum::<u16>()
     });
     time("chunk 1,024 chunks, all threads", 3, || {
         chunks.par_iter().map(|&(x, z)| src.chunk(&g, x, z, &mut Searcher::default()).data[0]).sum::<u16>()
     });
-}
-
-/// Zoom: columns of 384 blocks walked from top to bottom (materials) and positions scattered
-/// around a chunk (decoration), direct against memoised.
-#[test]
-#[ignore = "benchmark"]
-fn bench_zoom() {
-    let seed = rc_worldgen::rng::biome_zoom_seed(0);
-    let mut r = Mix(9);
-    let cols: Vec<(i32, i32)> = (0..4096).map(|_| (r.range(-5000, 5000) as i32, r.range(-5000, 5000) as i32)).collect();
-    let scattered: Vec<(i32, i32, i32)> = (0..1_572_864i32)
-        .map(|i| {
-            let (cx, cz) = (i / 4096 * 16, i / 4096 * 32);
-            (cx + r.range(-8, 24) as i32, r.range(-64, 320) as i32, cz + r.range(-8, 24) as i32)
-        })
-        .collect();
-    let n = cols.len() * 384;
-    let sum = |q: (i32, i32, i32)| q.0 ^ q.1 ^ q.2;
-    let a = time("columns, direct", 5, || {
-        cols.iter().map(|&(x, z)| (-64..320).rev().map(|y| sum(zoom(seed, x, y, z))).fold(0, i32::wrapping_add)).fold(0, i32::wrapping_add)
-    });
-    let b = time("columns, memo", 5, || {
-        let mut m = ZoomMemo::new(seed);
-        cols.iter().map(|&(x, z)| (-64..320).rev().map(|y| sum(m.zoom(x, y, z))).fold(0, i32::wrapping_add)).fold(0, i32::wrapping_add)
-    });
-    let b2 = time("columns, thread memo", 5, || {
-        cols.iter()
-            .map(|&(x, z)| (-64..320).rev().map(|y| sum(rc_worldgen::biome::zoom_cached(seed, x, y, z))).fold(0, i32::wrapping_add))
-            .fold(0, i32::wrapping_add)
-    });
-    eprintln!(
-        "   columns: {:.1} → {:.1} ns / zoom (thread memo {:.1})",
-        a * 1e9 / n as f64,
-        b * 1e9 / n as f64,
-        b2 * 1e9 / n as f64
-    );
-    let c = time("scattered, direct", 5, || scattered.iter().map(|&(x, y, z)| sum(zoom(seed, x, y, z))).fold(0, i32::wrapping_add));
-    let d = time("scattered, memo", 5, || {
-        let mut m = ZoomMemo::new(seed);
-        scattered.iter().map(|&(x, y, z)| sum(m.zoom(x, y, z))).fold(0, i32::wrapping_add)
-    });
-    let e = time("scattered, thread memo", 5, || {
-        scattered.iter().map(|&(x, y, z)| sum(rc_worldgen::biome::zoom_cached(seed, x, y, z))).fold(0, i32::wrapping_add)
-    });
-    let k = scattered.len() as f64;
-    eprintln!("   scattered: {:.1} → {:.1} ns / zoom (thread memo {:.1})", c * 1e9 / k, d * 1e9 / k, e * 1e9 / k);
 }

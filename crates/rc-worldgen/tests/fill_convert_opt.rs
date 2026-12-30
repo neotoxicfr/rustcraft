@@ -325,7 +325,7 @@ fn noise_proto_carries_the_structures() {
     let t = dg.terrain_generator().expect("noise generator");
     for (x, z) in shaped {
         let reference = dg.terrain(x, z, &cache, None);
-        let converted = |p: ProtoTerrain| dg.convert_noise_terrain(t, &p, &cache);
+        let converted = |mut p: ProtoTerrain| dg.convert_noise_terrain(t, &mut p, &cache);
         assert_eq!(chunk_difference(&reference, &converted(noise_proto(&dg, &cache, x, z))), None, "({x}, {z})");
         let noise_alone = converted(t.generate(x, z, &cache, None));
         assert!(chunk_difference(&reference, &noise_alone).is_some(), "({x}, {z}) not shaped by a structure");
@@ -544,14 +544,14 @@ fn conversion_bench() {
     let mut cache = BiomeCache::default();
     dg.prepare_biomes(&mut cache, &around);
     counting::client_options();
-    let protos: Vec<ProtoTerrain> = around.iter().map(|&(x, z)| noise_proto(&dg, &cache, x, z)).collect();
+    let mut protos: Vec<ProtoTerrain> = around.iter().map(|&(x, z)| noise_proto(&dg, &cache, x, z)).collect();
     let mut variants = vec![("old", ConversionOpts::OLD)];
     variants.extend(conversion_variants().into_iter().filter(|(_, o)| !o.reuse_proto_buffer));
     alternated("conversion alone, 1 thread", "ms / chunk", 20, &variants, |o| {
         dg.conversion = o;
         let t = dg.terrain_generator().expect("noise generator");
         let s = Instant::now();
-        for p in &protos {
+        for p in &mut protos {
             std::hint::black_box(dg.convert_noise_terrain(t, p, &cache));
         }
         s.elapsed().as_secs_f64() * 1e3 / protos.len() as f64
@@ -560,7 +560,7 @@ fn conversion_bench() {
         dg.conversion = o;
         let t = dg.terrain_generator().expect("noise generator");
         megacycles_per_item(protos.len(), || {
-            for p in &protos {
+            for p in &mut protos {
                 std::hint::black_box(dg.convert_noise_terrain(t, p, &cache));
             }
         })

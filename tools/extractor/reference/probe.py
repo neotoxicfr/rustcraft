@@ -50,6 +50,7 @@ FORCED = {
     "snow_layers:60": [f"{A}:-207:207", f"{B}:-9:-15"],
     "large_dripstone:100": [f"{A}:-207:207", f"{C}:-3:-3"],
     "dripstone_cluster:60": [f"{A}:-207:207", f"{C}:-3:-3"],
+    "amethyst_geode:60": [f"{B}:-3:-48", f"{C}:-3:-3"],
     "sulfur_spike_cluster:60": [f"{A}:-207:207", f"{C}:-3:-3"],
 }
 AREAS = {"overworld": f"area:{C}:4:-4:8:0", "nether": f"area:{C}:0:-8:5:-3"}
@@ -77,7 +78,12 @@ def main() -> None:
     parser.add_argument("--only", choices=["terrain", "decoration"])
     a = parser.parse_args()
     out = Path(a.folder).resolve()
+    # The tests refuse the values of another version: its folder is never completed with this one's.
+    version, mark = reference.oracle.game_version(), out / "version.txt"
+    if out.is_dir() and any(out.iterdir()) and (not mark.is_file() or mark.read_text(encoding="utf-8").strip() != version):
+        raise SystemExit(f"{out} holds values of another version of the game, or of an unknown one: give an empty folder")
     out.mkdir(parents=True, exist_ok=True)
+    mark.write_text(version + "\n", encoding="utf-8", newline="\n")
     shutil.copy(HERE / "densities.jsonl", out / "synthetic.jsonl")
     java, classpath = reference.installed()
     # The game writes a folder of logs where it runs.

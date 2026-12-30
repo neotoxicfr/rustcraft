@@ -80,6 +80,30 @@ pub fn version_data() -> Option<VersionData> {
     need(rc_data::load_cached(VERSION), "game data cache")
 }
 
+/// Folder of the values the probes of `tools/extractor/reference` read in the game
+/// (`RUSTCRAFT_WORLDGEN_REF`, otherwise `%LOCALAPPDATA%\rustcraft-re\<version>\worldgen-ref`), `None`
+/// if it is absent. Panics if another version of the game wrote them.
+pub fn worldgen_reference() -> Option<PathBuf> {
+    let default = || {
+        Some(PathBuf::from(rc_data::env_os!("LOCALAPPDATA")?).join("rustcraft-re").join(VERSION).join("worldgen-ref"))
+    };
+    let dir = rc_data::env_os!("RUSTCRAFT_WORLDGEN_REF").map(PathBuf::from).or_else(default);
+    let dir = need(dir.filter(|d| d.is_dir()), "worldgen probe references (RUSTCRAFT_WORLDGEN_REF)")?;
+    if let Err(e) = written_by(&dir, VERSION) {
+        panic!("{e}");
+    }
+    Some(dir)
+}
+
+/// The version `probe.py` leaves beside the values it had written, against `wanted`.
+fn written_by(dir: &Path, wanted: &str) -> Result<(), String> {
+    match std::fs::read_to_string(dir.join("version.txt")) {
+        Ok(found) if found.trim() == wanted => Ok(()),
+        Ok(found) => Err(format!("{}: values of the game {}, not {wanted}", dir.display(), found.trim())),
+        Err(e) => Err(format!("{}: values of an unknown version of the game (version.txt: {e})", dir.display())),
+    }
+}
+
 /// A recorded packet (format `docs/specs/capture.md`).
 pub struct Record<'a> {
     pub to_server: bool,
@@ -244,6 +268,17 @@ mod tests {
         assert!(find_capture(&dir) == Some(small));
         drop(held);
         assert!(find_capture(&dir) == Some(big));
+    }
+
+    /// Values of another version of the game, or of one nobody wrote down, are never compared with.
+    #[test]
+    fn worldgen_values_of_another_version_are_refused() {
+        let dir = folder("worldgen-version");
+        assert!(written_by(&dir, "26.4.1").unwrap_err().contains("unknown version"));
+        std::fs::write(dir.join("version.txt"), "26.3\n").unwrap();
+        assert!(written_by(&dir, "26.4.1").unwrap_err().contains("values of the game 26.3, not 26.4.1"));
+        std::fs::write(dir.join("version.txt"), "26.4.1\n").unwrap();
+        assert_eq!(written_by(&dir, "26.4.1"), Ok(()));
     }
 
     /// Cut inside its last record (time, direction, length, packet), a capture is refused with the

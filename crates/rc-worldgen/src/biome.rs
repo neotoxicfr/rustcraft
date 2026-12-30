@@ -1489,99 +1489,6 @@ fn fiddled_distance(seed: i64, x: i32, y: i32, z: i32, dx: f64, dy: f64, dz: f64
     a * a + b * b + c * c
 }
 
-const MEMO_SLOTS: usize = 256;
-
-/// Zoom with memoised corner offsets (`RUSTCRAFT_OPT_ZOOM_MEMO`): direct cache of 256 corners,
-/// slot chosen by `(x & 3, z & 3, y & 15)` (a column walked in y reuses its 4
-/// columns of corners; scattered neighbouring positions share their corners). Same computations
-/// and same comparison order as [`zoom`], hence the same result bit for bit.
-#[derive(Debug, Clone)]
-pub struct ZoomMemo {
-    seed: i64,
-    keys: [[i32; 3]; MEMO_SLOTS],
-    vals: [[f64; 3]; MEMO_SLOTS],
-}
-
-impl ZoomMemo {
-    pub fn new(zoom_seed: i64) -> Box<Self> {
-        // All the slots hold the corner (0, 0, 0): correct content, no validity flag.
-        let v = corner_offsets(zoom_seed, 0, 0, 0);
-        Box::new(ZoomMemo { seed: zoom_seed, keys: [[0; 3]; MEMO_SLOTS], vals: [v; MEMO_SLOTS] })
-    }
-
-    pub fn seed(&self) -> i64 {
-        self.seed
-    }
-
-    /// Same result as `zoom(self.seed(), x, y, z)`.
-    pub fn zoom(&mut self, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
-        self.zoom_impl::<false>(x, y, z)
-    }
-
-    /// Sabotaged memo (key without z): the equivalence tests must reject it.
-    #[doc(hidden)]
-    pub fn zoom_sabotaged(&mut self, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
-        self.zoom_impl::<true>(x, y, z)
-    }
-
-    #[inline]
-    fn offsets<const SAB: bool>(&mut self, x: i32, y: i32, z: i32) -> [f64; 3] {
-        let i = (((x & 3) << 6) | ((z & 3) << 4) | (y & 15)) as usize;
-        let k = self.keys[i];
-        if k == [x, y, z] || (SAB && k[0] == x && k[1] == y) {
-            return self.vals[i];
-        }
-        let v = corner_offsets(self.seed, x, y, z);
-        self.keys[i] = [x, y, z];
-        self.vals[i] = v;
-        v
-    }
-
-    #[inline]
-    fn zoom_impl<const SAB: bool>(&mut self, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
-        let (ax, ay, az) = (x.wrapping_sub(2), y.wrapping_sub(2), z.wrapping_sub(2));
-        let (px, py, pz) = (ax >> 2, ay >> 2, az >> 2);
-        let fx = f64::from(ax & 3) / 4.0;
-        let fy = f64::from(ay & 3) / 4.0;
-        let fz = f64::from(az & 3) / 4.0;
-        let mut best = (0usize, f64::INFINITY);
-        for i in 0..8 {
-            let (xe, ye, ze) = (i & 4 == 0, i & 2 == 0, i & 1 == 0);
-            let cx = if xe { px } else { px + 1 };
-            let cy = if ye { py } else { py + 1 };
-            let cz = if ze { pz } else { pz + 1 };
-            let dx = if xe { fx } else { fx - 1.0 };
-            let dy = if ye { fy } else { fy - 1.0 };
-            let dz = if ze { fz } else { fz - 1.0 };
-            let [ox, oy, oz] = self.offsets::<SAB>(cx, cy, cz);
-            let (a, b, c) = (dz + oz, dy + oy, dx + ox);
-            let d = a * a + b * b + c * c;
-            if best.1 > d {
-                best = (i, d);
-            }
-        }
-        let i = best.0;
-        (if i & 4 == 0 { px } else { px + 1 }, if i & 2 == 0 { py } else { py + 1 }, if i & 1 == 0 { pz } else { pz + 1 })
-    }
-}
-
-/// [`zoom`] through the chosen path: with `RUSTCRAFT_OPT_ZOOM_MEMO` (default), memo of the current thread
-/// (recreated when the seed changes). For column walks (materials): on scattered
-/// positions (decoration) the memo loses on the micro-bench, they keep [`zoom`].
-pub fn zoom_cached(zoom_seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
-    use std::cell::RefCell;
-    thread_local! {
-        static MEMO: RefCell<Option<Box<ZoomMemo>>> = const { RefCell::new(None) };
-    }
-    if !crate::opt::zoom_memo() {
-        return zoom(zoom_seed, x, y, z);
-    }
-    MEMO.with_borrow_mut(|m| match m {
-        Some(m) if m.seed == zoom_seed => m.zoom(x, y, z),
-        _ => m.insert(ZoomMemo::new(zoom_seed)).zoom(x, y, z),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     /// Quarts the 26.4.1 game chooses for these blocks, in the world of seed 12345: hard-coded, so
@@ -1599,7 +1506,6 @@ mod tests {
             ((-3, 319, 2), (-2, 79, 0)),
         ] {
             assert_eq!(super::zoom(seed, x, y, z), quart, "block {x} {y} {z}");
-            assert_eq!(super::ZoomMemo::new(seed).zoom(x, y, z), quart, "block {x} {y} {z} (memo)");
         }
     }
 

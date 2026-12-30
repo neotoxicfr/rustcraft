@@ -438,13 +438,9 @@ fn isolated_chunk_vs_reference() {
 /// order: cross writes between neighbors included, to the block.
 #[test]
 fn area_in_known_order_matches_probe() {
-    let dir = std::env::var_os("RUSTCRAFT_WORLDGEN_REF")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("rustcraft-re").join(rc_data::game::VERSION).join("worldgen-ref")))
-        .map(|d| d.join("decor"));
-    let files: Vec<PathBuf> = dir
-        .as_deref()
-        .and_then(|d| std::fs::read_dir(d).ok())
+    let Some(dir) = rc_testdata::worldgen_reference().map(|d| d.join("decor")) else { return };
+    let files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .ok()
         .map(|rd| {
             rd.flatten()
                 .map(|e| e.path())
@@ -459,10 +455,7 @@ fn area_in_known_order_matches_probe() {
         .unwrap_or_default();
     // Skipped with a message when absent, failure under RUSTCRAFT_OPT_REQUIRE=1 (shared rule of the
     // probe reference tests).
-    let what = format!(
-        "decoration probe captures (area_*.bin in {})",
-        dir.as_deref().map_or_else(|| "RUSTCRAFT_WORLDGEN_REF\\decor".into(), |d| d.display().to_string())
-    );
+    let what = format!("decoration probe captures (area_*.bin in {})", dir.display());
     let Some(files) = rc_testdata::need(Some(files).filter(|f| !f.is_empty()), &what) else { return };
     let data = Arc::new(rc_testdata::version_data().unwrap());
     let jar = rc_sim::registries::client_jar(&data).unwrap();
