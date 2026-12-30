@@ -117,6 +117,19 @@ fn water_beside_blue_ice_becomes_brittle_ice() {
     assert_eq!(w.name([10, Y, 10]), "minecraft:brittle_ice[age=0]");
 }
 
+/// Fire holds on the last block of the world but one, not above the last one, where 26.3 used the
+/// lighter for nothing.
+#[test]
+fn no_fire_above_the_world() {
+    let mut w = world("fire-height");
+    let (bottom, blocks) = w.p.s.dim.height.bottom_and_blocks();
+    let top = bottom + blocks - 1;
+    w.set([5, top - 1, 5], "minecraft:stone");
+    assert!(w.p.s.fire_can_be_placed([5, top, 5], Dir::North), "last cell of the world");
+    w.set([8, top, 8], "minecraft:stone");
+    assert!(!w.p.s.fire_can_be_placed([8, top + 1, 8], Dir::North), "above the world");
+}
+
 /// What a liquid flows over breaks with its effect and its loot, for lava too, whose hiss comes
 /// first. Before 26.4.1 lava burnt the loot and neither showed the break.
 #[test]
