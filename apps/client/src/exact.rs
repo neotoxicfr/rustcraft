@@ -74,7 +74,10 @@ impl App {
     /// Events not handled by `apply` (packets of this module).
     pub(crate) fn apply_exact(&mut self, ev: Event) {
         match ev {
-            Event::TickingState { rate, frozen } => self.exact.rate.set_state(rate, frozen),
+            Event::TickingState { rate, frozen } => {
+                self.exact.rate.set_state(rate, frozen);
+                self.entities.tick_speed = self.exact.rate.rate / 20.0;
+            }
             Event::TickingStep(n) => self.exact.rate.steps = n,
             Event::Explode(x) => self.on_explode(*x),
             Event::PlayerRotation { yaw, yaw_relative, pitch, pitch_relative } => {
