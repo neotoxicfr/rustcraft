@@ -113,6 +113,8 @@ jobs:
         run: python -I tools/extractor/datafix_oracle/test_oracle.py
       - name: Reference server of the comparisons
         run: python -I tools/compare/test_reference.py
+      - name: Scenes of the comparisons (some are made from the recipes of the game)
+        run: python -I tools/compare/test_compare.py
       # One invalid line makes the game refuse a whole function, and one refused chat command
       # leaves a scene measuring an empty view: the bench's `perf` pack functions and every
       # scene's chat commands are compiled with our command parser
@@ -147,7 +149,6 @@ jobs:
       - run: python -I tools/release/test_release.py
       - run: python -I tools/release/test_launcher.py
       - run: python -I tools/test_callers.py
-      - run: python -I tools/compare/test_compare.py
       - run: python -I tools/compare/test_packets.py
       - run: python -I tools/compare/test_worldgen.py
 
