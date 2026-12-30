@@ -518,7 +518,7 @@ fn never_pathfindable(name: &str, slab: bool) -> bool {
         "anvil",
         "campfire",
     ];
-    const NEVER: [&str; 42] = [
+    const NEVER: [&str; 43] = [
         "azalea",
         "flowering_azalea",
         "bamboo",
@@ -560,6 +560,7 @@ fn never_pathfindable(name: &str, slab: bool) -> bool {
         "soul_sand",
         "pointed_dripstone",
         "sulfur_spike",
+        "icicle",
         "stonecutter",
     ];
     const PISTONS: [&str; 4] = ["piston", "sticky_piston", "piston_head", "moving_piston"];

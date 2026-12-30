@@ -1,5 +1,5 @@
 //! Equivalence of the typed property reads and writes with the reads and writes by name, on
-//! every state of the 26.3 data: by index (`RUSTCRAFT_OPT_SERVER_PROPERTY_INDEX`), packed per
+//! every state of the 26.4.1 data: by index (`RUSTCRAFT_OPT_SERVER_PROPERTY_INDEX`), packed per
 //! state (`RUSTCRAFT_OPT_PACKED_STATE_PROPERTIES`) and both; the property change rebuilt from
 //! text (`Server::with_prop`) against its version by stride
 //! (`RUSTCRAFT_OPT_PROPERTY_CHANGE_BY_STRIDE`); the liquid states by legacy level
@@ -18,10 +18,10 @@ const BY_INDEX: PropSwitches = PropSwitches { by_index: true, ..PropSwitches::AL
 const PACKED: PropSwitches = PropSwitches { packed_properties: true, ..PropSwitches::ALL_OFF };
 const BOTH: PropSwitches = PropSwitches { by_index: true, packed_properties: true, ..PropSwitches::ALL_OFF };
 
-/// Expected fingerprint of every read and write by name on the 26.3 data (see `results`): the
+/// Expected fingerprint of every read and write by name on the 26.4.1 data (see `results`): the
 /// code common to all paths (state layout, value lists) cannot change without breaking it. A new
-/// key adds its own reads and changes it (last one: the candles' `candles`).
-const BY_NAME_FINGERPRINT: u64 = 0xf2be_375a_272e_59bd;
+/// key adds its own reads and changes it (last one: the jukebox's `playlist_mode`).
+const BY_NAME_FINGERPRINT: u64 = 0xf054_0a73_3f81_ff06;
 
 fn data() -> Option<VersionData> {
     rc_testdata::need(rc_testdata::version_data(), "game data cache")

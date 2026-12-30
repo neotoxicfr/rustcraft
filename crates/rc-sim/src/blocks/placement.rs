@@ -582,8 +582,6 @@ impl Server {
                     }
                 }
             }
-            // Fire put out by hand: extinguishing sound for everyone.
-            Kind::Fire | Kind::SoulFire => self.level_event(1009, p, 0),
             Kind::PistonHead if creative => {
                 let bp = rel(p, v.facing(s).opposite());
                 if self.piston_head_fitting(s, self.get(bp)) {
@@ -1201,6 +1199,7 @@ pub(crate) trait PlacementRules: BlockReader {
                 return None;
             }
             Kind::NoteBlock => self.note_with_instrument(def, p),
+            Kind::Jukebox => self.jukebox_with_playlist(def, p),
             // Bell: top or bottom face → floor or ceiling turned like the player; side
             // face → wall (double if both sides of the axis are full), otherwise fallback floor
             // (full below) or ceiling; each variant must hold, otherwise no placement.
@@ -1328,6 +1327,7 @@ pub(crate) trait PlacementRules: BlockReader {
                     || name.ends_with("end_rod")
                     || name.ends_with("lightning_rod")
                     || name.ends_with("amethyst_cluster")
+                    || name == "minecraft:ice_crystal"
                     || name.ends_with("_bud")
                 {
                     ctx.face

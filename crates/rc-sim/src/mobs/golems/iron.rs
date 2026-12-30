@@ -520,7 +520,7 @@ impl Server {
     /// The movement toward a possible spawn position ("legacy" strategy): going down from `range` to
     /// −`range`, first solid (non-excluded) block under an air or liquid cell.
     pub(crate) fn legacy_golem_ground(&self, start: [i32; 3], range: i32) -> Option<[i32; 3]> {
-        const EXCLUDED: [&str; 11] = [
+        const EXCLUDED: [&str; 12] = [
             "minecraft:cobweb",
             "minecraft:cactus",
             "minecraft:glass_pane",
@@ -532,6 +532,7 @@ impl Server {
             "minecraft:sea_lantern",
             "minecraft:frosted_ice",
             "minecraft:tinted_glass",
+            "minecraft:brittle_ice",
         ];
         let mut p = start;
         let mut above = self.st(p);

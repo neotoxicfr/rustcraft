@@ -19,12 +19,9 @@ impl Server {
     }
 
     /// The break effect (pieces and sound, world event 2001) of a block a player breaks: their
-    /// own client shows it, so it goes to the other players within 64 blocks only. Fire and soul
-    /// fire have none (their extinguish sound is sent apart).
+    /// own client shows it, so it goes to the other players within 64 blocks only.
     pub(crate) fn break_effect_for_others(&self, p: P, broken: u32) {
-        if !matches!(self.view().kind(broken), Kind::Fire | Kind::SoulFire) {
-            self.level_event_for_others(2001, p, broken as i32);
-        }
+        self.level_event_for_others(2001, p, broken as i32);
     }
 
     /// The block's own reaction just before the player breaks it; returns the broken state.

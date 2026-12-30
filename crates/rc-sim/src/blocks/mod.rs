@@ -107,6 +107,12 @@ mod crafter_craft_tests;
 #[cfg(test)]
 mod bubble_column_tests;
 #[cfg(test)]
+mod block_sound_pack_tests; // block sound sets a data pack replaces
+#[cfg(test)]
+mod jukebox_playlist_tests; // discs of the chest above played in turn, its menu, menu numbers
+#[cfg(test)]
+mod ice_and_icicle_tests; // brittle ice, icicles, ice crystals and the block rules 26.4.1 changed
+#[cfg(test)]
 mod melting_tests; // snow melted by light, broken ice and stalactite drops where water evaporates
 #[cfg(test)]
 mod use_on_block_tests; // off hand, entities in the way, concrete, candles, block entity data after its block

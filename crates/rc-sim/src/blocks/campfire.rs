@@ -186,7 +186,10 @@ impl Server {
         }
         let s = self.get(p);
         let alive = match t {
-            BeTick::Jukebox(_) => self.view().kind(s) == Kind::Jukebox && self.view().get_bool(s, PropKey::HasRecord),
+            BeTick::Jukebox(_) => {
+                let v = self.view();
+                v.kind(s) == Kind::Jukebox && (v.get_bool(s, PropKey::HasRecord) || v.get_bool(s, PropKey::PlaylistMode))
+            }
             BeTick::Campfire { .. } => self.view().kind(s) == Kind::Campfire,
             BeTick::Gateway => self.state_name(s) == "minecraft:end_gateway",
             BeTick::Beacon(_) => self.view().kind(s) == Kind::Beacon,

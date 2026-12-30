@@ -257,10 +257,11 @@ fn stack_rules_at_placement() {
     w.click([6, Y - 1, 6], Dir::Up, UP);
     assert!(w.name([6, Y, 6]).starts_with("minecraft:fire["), "{}", w.name([6, Y, 6]));
     assert_eq!(w.p.s.prog.stats.get("minecraft:used", "minecraft:flint_and_steel"), 1);
-    // Fire put out by hand: extinguishing sound.
+    // Fire put out by hand: a break like another since 26.4.1, no extinguishing sound any more.
     let _ = w.events();
     w.p.s.player_destroy([6, Y, 6]);
-    assert_eq!(level_events(&w.events(), 1009), 1, "1009 on extinguishing");
+    assert_eq!(w.name([6, Y, 6]), "minecraft:air");
+    assert_eq!(level_events(&w.events(), 1009), 0, "1009 on extinguishing");
 
     // Jigsaw: refused unless creative operator; oriented otherwise.
     w.p.s.yaw = 0.0;

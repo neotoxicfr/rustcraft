@@ -56,6 +56,7 @@ fn local(kind: i32, data: i32) -> Option<(&'static str, Category, f32, Pitch, bo
         1049 => ("minecraft:block.crafter.craft", Block, 1.0, Fixed(1.0), false),
         1050 => ("minecraft:block.crafter.fail", Block, 1.0, Fixed(1.0), false),
         1052 => ("minecraft:block.sulfur_spike.land", Block, 2.0, H2, false),
+        1055 => ("minecraft:block.icicle.land", Block, 2.0, H2, false),
         1053 | 1054 => ("minecraft:entity.splash_potion.break", Neutral, 1.0, H2, false),
         1500 if data > 0 => ("minecraft:block.composter.fill_success", Block, 1.0, Fixed(1.0), false),
         1500 => ("minecraft:block.composter.fill", Block, 1.0, Fixed(1.0), false),
@@ -159,4 +160,17 @@ pub fn play(
         }
     }
     audio.play_request(req);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An icicle that lands is heard like the other speleothems, with its own sound.
+    #[test]
+    fn an_icicle_that_lands_is_heard() {
+        let (name, category, volume, _, delayed) = local(1055, 0).expect("known event");
+        assert_eq!((name, volume, delayed), ("minecraft:block.icicle.land", 2.0, false));
+        assert!(matches!(category, Category::Block));
+    }
 }

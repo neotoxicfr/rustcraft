@@ -1684,8 +1684,8 @@ impl Server {
                 let by = Some(crate::mobs::recent::vibration::Src::Projectile(self.proj_owner(p)));
                 self.destroy_block_by(b.pos, true, 512, by, crate::block_loot::Breaker::Entity(Who::Proj(p)));
             }
-            // Speleothems (pointed dripstone, sulfur spike): broken by a fast trident.
-            "pointed_dripstone" | "sulfur_spike"
+            // Speleothems: broken by a fast trident.
+            "pointed_dripstone" | "sulfur_spike" | "icicle"
                 if p.kind == PKind::Trident
                     && griefing_ok
                     && self.proj_may_break(p, impact, b.pos)

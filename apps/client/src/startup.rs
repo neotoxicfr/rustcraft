@@ -262,6 +262,7 @@ pub(crate) fn run() {
         storage: Default::default(),
         fx: Default::default(),
         ev: Default::default(),
+        own_data: None,
         block_anim: block_anim::BlockAnim::new(&data),
         packs: reload::Packs::new(pack_stack, pack_load_failed),
         progress: Default::default(),

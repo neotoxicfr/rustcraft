@@ -440,6 +440,23 @@ fn face_slots(kind: Cont, size: usize, face: Option<Dir>) -> &'static [usize] {
     }
 }
 
+/// Slots of the container a block of this name is, `None` for any other block.
+pub(crate) fn container_slots(name: &str) -> Option<usize> {
+    let n = name.strip_prefix("minecraft:").unwrap_or(name);
+    Some(match n {
+        "chest" | "trapped_chest" | "barrel" => 27,
+        "hopper" => 5,
+        "dispenser" | "dropper" | "crafter" => 9,
+        "furnace" | "blast_furnace" | "smoker" => 3,
+        "brewing_stand" => 5,
+        "decorated_pot" | "jukebox" => 1,
+        "chiseled_bookshelf" => 6,
+        _ if n.ends_with("_shelf") => 3,
+        _ if n.ends_with("shulker_box") || n.ends_with("copper_chest") => 27,
+        _ => return None,
+    })
+}
+
 /// NBT key of single-slot containers (jukebox: disc, decorated pot: item); `Items`
 /// for the others.
 /// Most slots `stored_slots_match` reads in place (a double chest's two halves are read apart);
@@ -1039,7 +1056,7 @@ impl Server {
         let anvil = matches!(block.as_str(), "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil");
         let ty = if anvil {
             "minecraft:falling_anvil"
-        } else if block == "minecraft:pointed_dripstone" || block == "minecraft:sulfur_spike" {
+        } else if matches!(self.view().kind(s), Kind::Speleothem { .. }) {
             "minecraft:falling_stalactite"
         } else {
             "minecraft:falling_block"
@@ -1120,11 +1137,13 @@ impl Server {
             "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil" => sound(self, 1029),
             "minecraft:pointed_dripstone" => sound(self, 1045),
             "minecraft:sulfur_spike" => sound(self, 1052),
+            "minecraft:icicle" => sound(self, 1055),
             "minecraft:suspicious_sand" | "minecraft:suspicious_gravel" => {
                 let b = Self::entity_box(e);
                 let c = [(b.min[0] + b.max[0]) / 2.0, (b.min[1] + b.max[1]) / 2.0, (b.min[2] + b.max[2]) / 2.0];
                 let at = [c[0].floor() as i32, c[1].floor() as i32, c[2].floor() as i32];
-                self.level_event(2001, at, s as i32);
+                // Silent, it still shows its pieces.
+                self.level_event(if e.kept.silent { 2014 } else { 2001 }, at, s as i32);
                 self.game_event_src(
                     "minecraft:block_destroy",
                     c,
@@ -1680,20 +1699,7 @@ impl Server {
     // send (`pull_menu`): no copy can overwrite another.
 
     pub(crate) fn container_size(&self, s: u32) -> Option<usize> {
-        let n = self.data.block_of(s).map_or("", |b| b.name.as_str());
-        let n = n.strip_prefix("minecraft:").unwrap_or(n);
-        Some(match n {
-            "chest" | "trapped_chest" | "barrel" => 27,
-            "hopper" => 5,
-            "dispenser" | "dropper" | "crafter" => 9,
-            "furnace" | "blast_furnace" | "smoker" => 3,
-            "brewing_stand" => 5,
-            "decorated_pot" | "jukebox" => 1,
-            "chiseled_bookshelf" => 6,
-            _ if n.ends_with("_shelf") => 3,
-            _ if n.ends_with("shulker_box") || n.ends_with("copper_chest") => 27,
-            _ => return None,
-        })
+        container_slots(self.data.block_of(s).map_or("", |b| b.name.as_str()))
     }
 
     /// Items of the container in slot order (comparators).

@@ -139,7 +139,7 @@ fn furnace_and_chest() {
         "furnace not placed"
     );
     link.send_use_item_on(fpos, 2, [0.5, 0.5, 0.0], false, 31).unwrap();
-    let open = wait(&s, 3, |e| matches!(e, Event::OpenScreen { kind: 14, .. }));
+    let open = wait(&s, 3, |e| matches!(e, Event::OpenScreen { kind: 15, .. }));
     let Some(Event::OpenScreen { window, .. }) = open else { panic!("furnace menu not opened") };
     // Shift-click: ore (hotbar 1 → slot 31) to the input, coal (hotbar 2 → 32) to the fuel.
     link.send_container_click(window, 0, 31, 0, 1, &[], None).unwrap();

@@ -458,7 +458,8 @@ pub type RegistryEntries = Vec<(String, Option<rc_proto::nbt::Nbt>)>;
 /// Synchronised registries handed to the application as [`Event::Registry`], from a server
 /// (network) as from the integrated one: animal variants (network order, optional contents),
 /// enchantments (tooltips, click fingerprints), dialogs (`show_dialog` by identifier), banner
-/// patterns, trims, instruments, jukebox songs, damage types (hurt sounds), test instances.
+/// patterns, trims, instruments, jukebox songs, damage types (hurt sounds), block sound sets, test
+/// instances.
 pub fn registry_kept_by_app(name: &str) -> bool {
     name.ends_with("_variant")
         || matches!(
@@ -471,6 +472,7 @@ pub fn registry_kept_by_app(name: &str) -> bool {
                 | "minecraft:instrument"
                 | "minecraft:jukebox_song"
                 | "minecraft:damage_type"
+                | "minecraft:block_sound_set"
                 | "minecraft:test_instance"
         )
 }
