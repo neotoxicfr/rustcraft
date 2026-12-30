@@ -171,7 +171,7 @@ pub fn igloo(g: &mut GenStart) -> Option<([i32; 3], Vec<Piece>)> {
             rot,
             pivot,
             procs: Arc::new(vec![Proc::Ignore(b.block_id("minecraft:structure_block").into_iter().collect())]),
-            kind: TKind::Igloo { top: loc == IGLOO_TOP, offset: off, rise: Default::default() },
+            kind: TKind::Igloo { top: loc == IGLOO_TOP, rise: Default::default() },
         };
         let bbox = t.bbox(pos, &crate::template::Settings { mirror: Mirror::None, rot, pivot });
         out.push(Piece::Coded { id: "igloo", bbox, data: Arc::new(CodedPiece::Template(Arc::new(tp))) });
