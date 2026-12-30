@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use rayon::prelude::*;
-use rc_data::shader_table::Pipeline;
+use rc_data::shader_table::{Pipeline, Reload};
 use rc_data::{Install, ShaderTable};
 
 use crate::compiler::{Compiler, Library};
@@ -22,8 +22,6 @@ pub struct Judge {
 pub struct Verdict {
     /// One is enough for the whole resource reload of the game to fail.
     pub refused: Vec<(String, String)>,
-    /// The game does without these.
-    pub optional_refused: Vec<(String, String)>,
 }
 
 /// A program and the constants it is compiled with: several pipelines share them.
@@ -40,22 +38,19 @@ impl Judge {
             .ok()
     }
 
-    /// Judges the pipelines that use a program of `replaced`; the others are the game's own. Shared between the
-    /// threads of the common pool.
-    pub fn check(&self, table: &ShaderTable, replaced: &Replaced) -> Verdict {
+    /// Judges the pipelines that `reload` builds with a program of `replaced`; the others are the game's own, or wait
+    /// for their first use. Shared between the threads of the common pool.
+    pub fn check(&self, table: &ShaderTable, replaced: &Replaced, reload: Reload) -> Verdict {
         let touched = |p: &&Pipeline| programs(p).iter().any(|program| replaced.programs.contains(program));
-        let pipelines: Vec<&Pipeline> = table.pipelines.iter().filter(touched).collect();
-        let mut verdict = Verdict::default();
-        for (pipeline, result) in self.results(&pipelines, &replaced.sources) {
-            if let Err(why) = result {
-                let list = if pipeline.required { &mut verdict.refused } else { &mut verdict.optional_refused };
-                list.push((pipeline.name.clone(), why));
-            }
-        }
-        verdict
+        let built = table.pipelines.iter().filter(|p| p.required_by(reload));
+        let pipelines: Vec<&Pipeline> = built.filter(touched).collect();
+        let results = self.results(&pipelines, &replaced.sources).into_iter();
+        let refused = results.filter_map(|(pipeline, result)| Some((pipeline.game_name().to_owned(), result.err()?)));
+        Verdict { refused: refused.collect() }
     }
 
-    /// Verdict on one pipeline (pass of a screen effect, which the game compiles on its first use).
+    /// Verdict on one pipeline that the game compiles on its first use: pass of a screen effect, or one that the reload
+    /// left out.
     pub fn pipeline(&self, pipeline: &Pipeline, sources: &Sources) -> Result<(), String> {
         self.results(&[pipeline], sources).pop().map_or(Ok(()), |(_, result)| result)
     }

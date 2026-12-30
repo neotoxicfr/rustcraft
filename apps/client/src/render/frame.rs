@@ -216,7 +216,6 @@ impl Renderer {
             packs.record_sky(sky_view, env);
             packs.record_light();
             let seen = fx::View { rotation: sky_view, eye: local, fog: &env.fog };
-            packs.record_terrain(&seen, &self.lightmap);
             packs.record_clouds((&self.device, &self.queue), &seen, &self.sky);
             packs.record_border(&seen, &self.weather.wall);
             packs.record_cracks(&seen, &self.cracks);
@@ -273,6 +272,9 @@ impl Renderer {
                 p.record(packs, size);
             }
             self.gui.record_game_faces(packs, &values);
+            // Last: its water stays out of the boats, if there is any.
+            packs.draws.set(Block::Projection(proj));
+            packs.record_terrain(&seen, &self.lightmap);
             packs.draws.upload(&self.queue, &mut self.up);
         }
         // Appearance fade: visibilities of the recent columns (0 → 1 over `fade_secs`), or
@@ -314,6 +316,7 @@ impl Renderer {
         }
         if let Some(packs) = &mut self.pack_shaders {
             packs.encode_light(&mut enc, &self.lightmap, self.lightmap_colors.as_ref());
+            packs.encode_apart(&mut enc);
         }
         // Last pass of the frame: that of the interface after the blur if there is one.
         let last_pass = blur_radius.is_none();
@@ -849,7 +852,7 @@ impl Renderer {
         true
     }
 
-    fn drawn_by_packs(&self, family: Family) -> bool {
+    pub(super) fn drawn_by_packs(&self, family: Family) -> bool {
         self.pack_shaders.as_ref().is_some_and(|packs| packs.family(family).is_some())
     }
 

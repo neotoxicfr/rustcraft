@@ -1675,8 +1675,8 @@ fn t_unif() {
     }
 
     /// Real clouds through improved transparency in each form of its shaders (compact bounds,
-    /// unrolled wavelet, projection written once): the images of the form before (RGBA32F bounds,
-    /// wavelet loops, projection written on every frame) to the byte.
+    /// projection written once): the images of the form before (RGBA32F bounds, projection written on every frame) to
+    /// the byte.
     #[test]
     fn cloud_transparency_forms_render_identically() {
         use crate::oit::Options;
@@ -1689,7 +1689,6 @@ fn t_unif() {
         let want = render(Options::OLD);
         let forms = [
             Options { compact_bounds: true, ..Options::OLD },
-            Options { unrolled_wavelet: true, ..Options::OLD },
             Options { projection_on_change: true, ..Options::OLD },
             Options::NEW,
         ];

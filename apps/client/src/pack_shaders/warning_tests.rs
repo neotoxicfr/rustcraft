@@ -38,7 +38,7 @@ fn shaders(by_pack: Vec<PackShaders>, unjudged: Option<Unjudged>) -> PackShaderS
 /// The families a pack replaces, with those Rustcraft draws the way of the packs, give what to say.
 #[test]
 fn each_family_has_its_case() {
-    const EVERYTHING: &[&str] = &["terrain", "text", "lightmap", "sky", "screenquad", EFFECTS];
+    const EVERYTHING: &[&str] = &["terrain", "text", "lightmap", "sky", "screentriangle", EFFECTS];
     let of = |programs: &[&str], chains: &[&str], unjudged: Option<Unjudged>, drawn: &[&str]| {
         let s = shaders(vec![pack("p", programs, chains)], unjudged);
         case(&s, &s.replaced.by_pack[0], drawn)
@@ -47,7 +47,8 @@ fn each_family_has_its_case() {
     assert_eq!(of(&[terrain, text], &[], None, EVERYTHING), Some(Case::Terrain));
     assert_eq!(of(&[text], &[], None, EVERYTHING), Some(Case::Slower));
     // No noticeable cost: nothing to say.
-    let free = ["minecraft:core/lightmap", "minecraft:core/sky", "minecraft:core/screenquad", "minecraft:post/invert"];
+    let free =
+        ["minecraft:core/lightmap", "minecraft:core/sky", "minecraft:core/screentriangle", "minecraft:post/invert"];
     assert_eq!(of(&free, &["minecraft:invert", "mine:good"], None, EVERYTHING), None);
     // Not all of it is drawn.
     assert_eq!(of(&[terrain, text], &[], None, &["terrain"]), Some(Case::PartlyIgnored));
@@ -75,7 +76,7 @@ fn each_family_has_its_case() {
     refused.left_out.insert(free[1].to_owned());
     assert_eq!(case(&refused, &refused.replaced.by_pack[0], DRAWN), Some(Case::PartlyIgnored));
     // So are those with a moment of their own, and the full-screen copies. They were said to be ignored.
-    let copies = ["blit_depth", "blit_screen", "integrate_depth"].map(|name| format!("minecraft:core/{name}"));
+    let copies = ["blit_depth_bounds", "blit_screen", "integrate_depth"].map(|name| format!("minecraft:core/{name}"));
     let copies = copies.each_ref().map(String::as_str);
     assert_eq!(of(&copies, &["minecraft:blur", "minecraft:entity_outline"], None, DRAWN), None);
     // The entities are too, slower than ours; the terrain takes memory besides.

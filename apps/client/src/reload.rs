@@ -349,6 +349,7 @@ impl App {
         let in_use = self.server_packs_in_use();
         let largest_image = self.renderer.as_ref().map_or(u32::MAX, crate::Renderer::largest_image);
         let atlases = crate::pack_shaders::atlas::settings(&self.options, largest_image);
+        let reload = crate::pack_shaders::reload(&self.options);
         // Kept if the new translations fail, like the game.
         let lang_in_use = self.renderer.as_ref().map(|r| r.gui.lang.clone());
         eprintln!("resource reload: {} pack(s)", server.len() + player.len());
@@ -365,7 +366,7 @@ impl App {
             // next stack if this one is abandoned; on the retained stack only with `=0`.
             let make = rc_audio::AudioEngine::with_device;
             let lang = resources::LanguageToLoad { code: &lang, in_use: lang_in_use.as_ref() };
-            let options = resources::LoadOptions { lang, atlases };
+            let options = resources::LoadOptions { lang, atlases, reload };
             let _ = tx.send(audio_slot::load_with_engine(audio, make, |hook| {
                 resources::load_recovering(&data, &server, &player, &in_use, &options, &steps, hook)
             }));

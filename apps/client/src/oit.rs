@@ -3,7 +3,7 @@
 //!
 //! After the solids pass, each translucent family is drawn three times:
 //! 1. per-pixel depth bounds (RG32F + R32F targets, or one RGBA32F target, MAX blend);
-//! 2. wavelet transmittance (two additive RGBA16F targets, 8 coefficients);
+//! 2. transmittance (two additive RGBA16F targets: absorbance in 8 depth bins);
 //! 3. accumulation of the premultiplied color attenuated by what is in front (additive RGBA16F).
 //!
 //! Between 1 and 2, the bounds are "culled": a nearly opaque translucent fragment becomes
@@ -12,15 +12,15 @@
 //! depth into it. The targets exist only while the option is active; with the option off, nothing here is used.
 //!
 //! Switches ([`Options`], read once): `RUSTCRAFT_OPT_OIT_COMPACT_BOUNDS` (bounds in 12 bytes per
-//! pixel, culled copy in 8, instead of 16 and 16), `RUSTCRAFT_OPT_OIT_UNROLLED_WAVELET` (wavelet
-//! without a local array indexed per fragment), `RUSTCRAFT_OPT_OIT_PROJECTION_ON_CHANGE` (projection
-//! written when it changes, through the transit ring under `RUSTCRAFT_OPT_FRAME_WRITES_RING`).
+//! pixel, culled copy in 8, instead of 16 and 16), `RUSTCRAFT_OPT_OIT_PROJECTION_ON_CHANGE`
+//! (projection written when it changes, through the transit ring under
+//! `RUSTCRAFT_OPT_FRAME_WRITES_RING`).
 
 use crate::render::upload::Uploader;
 use crate::render::upload::per_frame::FrameBuffer;
 
-/// Common functions appended to the shader of each family, before the bounds layout and the
-/// wavelet form chosen by [`Options`].
+/// Common functions appended to the shader of each family, before the bounds layout chosen by
+/// [`Options`].
 const COMMON_WGSL: &str = include_str!("oit.wgsl");
 
 /// Switches of improved transparency, read once when its passes are first prepared; the tests
@@ -31,9 +31,6 @@ pub struct Options {
     /// when read (`RUSTCRAFT_OPT_OIT_COMPACT_BOUNDS`); off: (−distance, distance, depth, opaque
     /// depth) in one RGBA32F target.
     pub compact_bounds: bool,
-    /// Wavelet levels side by side in vectors (`RUSTCRAFT_OPT_OIT_UNROLLED_WAVELET`); off: a loop
-    /// over the levels and a local array of the coefficients.
-    pub unrolled_wavelet: bool,
     /// Projection coefficients written only when they change
     /// (`RUSTCRAFT_OPT_OIT_PROJECTION_ON_CHANGE`); off: on every frame.
     pub projection_on_change: bool,
@@ -42,32 +39,26 @@ pub struct Options {
 impl Options {
     /// Every lead on: the default of the switches (the tests name the forms).
     #[cfg(test)]
-    pub const NEW: Options = Options { compact_bounds: true, unrolled_wavelet: true, projection_on_change: true };
+    pub const NEW: Options = Options { compact_bounds: true, projection_on_change: true };
     /// The code before the leads.
     #[cfg(test)]
-    pub const OLD: Options = Options { compact_bounds: false, unrolled_wavelet: false, projection_on_change: false };
+    pub const OLD: Options = Options { compact_bounds: false, projection_on_change: false };
 
     pub fn from_switches() -> Self {
         Options {
             compact_bounds: rc_data::opt_switch!("RUSTCRAFT_OPT_OIT_COMPACT_BOUNDS"),
-            unrolled_wavelet: rc_data::opt_switch!("RUSTCRAFT_OPT_OIT_UNROLLED_WAVELET"),
             projection_on_change: rc_data::opt_switch!("RUSTCRAFT_OPT_OIT_PROJECTION_ON_CHANGE"),
         }
     }
 
-    /// Common functions followed by the chosen bounds layout and wavelet form.
+    /// Common functions followed by the chosen bounds layout.
     pub fn common_source(self) -> String {
         let bounds = if self.compact_bounds {
             include_str!("oit_bounds_compact.wgsl")
         } else {
             include_str!("oit_bounds_rgba.wgsl")
         };
-        let wavelet = if self.unrolled_wavelet {
-            include_str!("oit_wavelet_unrolled.wgsl")
-        } else {
-            include_str!("oit_wavelet_loops.wgsl")
-        };
-        format!("{COMMON_WGSL}\n{bounds}\n{wavelet}")
+        format!("{COMMON_WGSL}\n{bounds}")
     }
 
     /// Format of the bounds target and of its culled copy.
@@ -407,9 +398,6 @@ pub type CopyOfAPack = (wgpu::RenderPipeline, wgpu::BindGroup);
 pub struct CopiesOfPacks {
     /// Unculled bounds, laid out like the game's (`compact_bounds` off).
     pub bounds: Option<CopyOfAPack>,
-    /// Main depth, for the clouds and for the water mask.
-    pub cloud_depth: Option<CopyOfAPack>,
-    pub water_depth: Option<CopyOfAPack>,
     /// Culling of the bounds, and composition.
     pub cull: Option<CopyOfAPack>,
     pub composite: Option<CopyOfAPack>,
@@ -573,10 +561,7 @@ impl Oit {
         let bounds_opaque =
             options.compact_bounds.then(|| tex("transparency: opaque depth bounds", OPAQUE_DEPTH_FORMAT));
         let culled = tex("transparency: culled bounds", options.bounds_format());
-        let coeffs = [
-            tex("transparency: coefficients 0-3", COEFF_FORMAT),
-            tex("transparency: coefficients 4-7", COEFF_FORMAT),
-        ];
+        let coeffs = [tex("transparency: bins 0-3", COEFF_FORMAT), tex("transparency: bins 4-7", COEFF_FORMAT)];
         let accum = tex("transparency: accumulation", COEFF_FORMAT);
         let cloud_depth = tex("transparency: cloud depth", wgpu::TextureFormat::Depth32Float);
         let terrain_depth = tex("transparency: terrain depth", wgpu::TextureFormat::Depth32Float);
@@ -756,8 +741,7 @@ impl Oit {
             timestamp_writes,
             ..Default::default()
         });
-        let ours = (&self.copy_depth_in_bounds, &t.main_depth);
-        draw_copy(&mut pass, self.copies_of_packs.cloud_depth.as_ref(), ours);
+        draw_copy(&mut pass, None, (&self.copy_depth_in_bounds, &t.main_depth));
         pass
     }
 
@@ -776,7 +760,7 @@ impl Oit {
             timestamp_writes,
             ..Default::default()
         });
-        draw_copy(&mut pass, self.copies_of_packs.water_depth.as_ref(), (&self.copy_depth, &t.main_depth));
+        draw_copy(&mut pass, None, (&self.copy_depth, &t.main_depth));
         pass
     }
 
@@ -891,23 +875,11 @@ mod tests {
         module
     }
 
-    /// The four shader forms: bounds layout × wavelet form.
-    fn shader_forms() -> Vec<Options> {
-        let mut forms = Vec::new();
-        for compact_bounds in [false, true] {
-            for unrolled_wavelet in [false, true] {
-                forms.push(Options { compact_bounds, unrolled_wavelet, ..Options::NEW });
-            }
-        }
-        forms
-    }
-
-    /// Each family shader, completed with the common functions (every bounds layout and wavelet
-    /// form) and its entries, is valid WGSL that exposes the three stages of each of its render
-    /// types.
+    /// Each family shader, completed with the common functions (every bounds layout) and its
+    /// entries, is valid WGSL that exposes the three stages of each of its render types.
     #[test]
     fn family_shaders_are_valid_and_complete() {
-        for options in shader_forms() {
+        for options in [false, true].map(|compact_bounds| Options { compact_bounds, ..Options::NEW }) {
             for (name, family, entries, prefixes) in FAMILIES {
                 // Terrain and clouds: source reduced to the default variant (`terrain_shader` and
                 // `sky`, all the variants validated there). Small layers: likewise (`small_layers`).
@@ -931,27 +903,17 @@ mod tests {
         }
     }
 
-    /// Local arrays and accesses by a computed index into an array held by value, in the wavelet
-    /// functions run by every translucent fragment.
-    fn wavelet_array_indexing(options: Options) -> usize {
-        let source = format!("{}\n{}", options.common_source(), include_str!("oit_passes.wgsl"));
+    /// The bins of a pixel are read without a local array indexed by the fragment's bin, which GPUs
+    /// place in local memory for every translucent fragment.
+    #[test]
+    fn bins_have_no_local_array() {
+        let source = format!("{}\n{}", Options::NEW.common_source(), include_str!("oit_passes.wgsl"));
         let (module, info) = crate::terrain_shader::tests::validate(&source);
-        let mut found = 0;
         for name in ["oit_add_transmittance", "oit_sample_absorbance", "oit_sample_transmittance"] {
             let (handle, function) =
-                module.functions.iter().find(|(_, f)| f.name.as_deref() == Some(name)).expect("wavelet function");
-            found += crate::terrain_shader::tests::value_array_indexing(&module, function, &info[handle]);
+                module.functions.iter().find(|(_, f)| f.name.as_deref() == Some(name)).expect("function of the bins");
+            let found = crate::terrain_shader::tests::value_array_indexing(&module, function, &info[handle]);
+            assert_eq!(found, 0, "{name}: local arrays or indexed accesses");
         }
-        found
-    }
-
-    /// The unrolled wavelet keeps no local array (which GPUs place in local memory when it is
-    /// indexed by the fragment's bin); the loop form has some, which shows the check sees them.
-    #[test]
-    fn unrolled_wavelet_has_no_local_array() {
-        let unrolled = wavelet_array_indexing(Options::NEW);
-        let loops = wavelet_array_indexing(Options { unrolled_wavelet: false, ..Options::NEW });
-        assert_eq!(unrolled, 0, "unrolled wavelet: {unrolled} local arrays or indexed accesses");
-        assert!(loops >= 2, "loop form: {loops} local arrays found, the check sees nothing");
     }
 }

@@ -14,6 +14,7 @@ pub(crate) mod oit;
 pub(crate) mod pipelines;
 pub(crate) mod post_chain;
 pub(crate) mod sky;
+pub(crate) mod targets;
 pub(crate) mod terrain;
 pub(crate) mod text;
 pub(crate) mod uniforms;
@@ -24,6 +25,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rc_assets::Assets;
+use rc_data::shader_table::{Clouds, Reload};
 use rc_pack_shaders::{Judge, Replaced, Verdict};
 
 pub(crate) mod warning;
@@ -99,13 +101,10 @@ fn accepted(
     }
     let verdict = judge(&replaced);
     eprintln!("shaders of packs: compared and judged in {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
-    if let Ok(Verdict { refused, optional_refused }) = &verdict {
-        if !refused.is_empty() {
-            return Err(listed(refused));
-        }
-        if !optional_refused.is_empty() {
-            eprintln!("shaders of packs: the game does without {}", listed(optional_refused));
-        }
+    if let Ok(Verdict { refused }) = &verdict
+        && !refused.is_empty()
+    {
+        return Err(listed(refused));
     }
     let mut left_out = BTreeSet::new();
     if verdict.is_ok() {
@@ -122,15 +121,33 @@ fn listed(refused: &[(String, String)]) -> String {
     format!("{}\n{}", names.join(", "), reasons.into_iter().collect::<Vec<_>>().join("\n"))
 }
 
+/// What the game compiles at once with these options. Its improved fog is not ours: judged without.
+pub(crate) fn reload(options: &crate::options::Options) -> Reload {
+    let clouds = match options.s("renderClouds") {
+        "false" => Clouds::Off,
+        "fast" => Clouds::Fast,
+        _ => Clouds::Fancy,
+    };
+    Reload { improved_transparency: options.b("improvedTransparency"), clouds, ..USUAL }
+}
+
+/// The same with the options of a new game.
+pub(crate) const USUAL: Reload =
+    Reload { improved_transparency: false, improved_fog: false, multidraw: true, clouds: Clouds::Fancy };
+
 /// Verdict of the installed game; `Err`, with a line in the log: its compiler or its pipelines cannot be read. The
 /// packs are kept then: refusing would have a server that requires its pack turn the player away.
-pub(crate) fn verdict_of_the_game(install: &rc_data::Install, replaced: &Replaced) -> Result<Verdict, Unjudged> {
+pub(crate) fn verdict_of_the_game(
+    install: &rc_data::Install,
+    replaced: &Replaced,
+    reload: Reload,
+) -> Result<Verdict, Unjudged> {
     let judge = Judge::open(install).ok_or(Unjudged::NoCompiler)?;
     let table = rc_data::shader_table(&install.version).map_err(|e| {
         eprintln!("shaders of packs: {e}");
         Unjudged::NoPipelines
     })?;
-    Ok(judge.check(&table, replaced))
+    Ok(judge.check(&table, replaced, reload))
 }
 
 #[cfg(test)]

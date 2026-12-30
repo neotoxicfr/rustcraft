@@ -98,6 +98,7 @@ fn the_attribute_of_a_track_and_its_modifier_are_checked() {
         timeline_from_json("t:x", &json!({ "clock": CLOCK, "tracks": { attr: track } })).map(|t| t.tracks.len())
     };
     assert_eq!(track("minecraft:visual/star_brightness", "maximum", json!(0.5)).unwrap(), 1);
+    assert_eq!(track("visual/has_sky_occluder", "or", json!(true)).unwrap(), 1);
     assert_eq!(track("gameplay/creaking_active", "or", json!(true)).unwrap(), 0, "known, not kept");
     assert_eq!(track("gameplay/villager_activity", "override", json!("minecraft:work")).unwrap(), 0);
     assert_eq!(track("visual/ambient_particles", "append", json!([])).unwrap(), 0);

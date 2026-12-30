@@ -232,6 +232,26 @@ fn the_second_half_hides_the_water_in_a_boat() {
     assert!(pixels > 40 && hidden > 40, "{pixels} pixels, {hidden} hidden");
 }
 
+/// The boat of a pack hides our own water as ours does, while the terrain is ours: its depths are laid in the frame.
+#[test]
+fn the_boat_of_a_pack_hides_our_water() {
+    let Some(install) = installed() else { return };
+    let Some(loaded) = accepted(&witness_pack(&install, "boat")) else { return };
+    let Some(mut k) = kit() else { return };
+    ready(&mut k, &loaded.1);
+    let mut packs = families_on_card(&k, &loaded, FORMAT, &[Family::Entities]);
+    let boat = spawn(&k, "oak_boat", 24, close);
+    k.draw(&boat);
+    let whole = by_us(&mut k, FORMAT, Part::World);
+    k.draw(&boat);
+    let ours = by_us(&mut k, FORMAT, Part::Backwards);
+    k.draw(&boat);
+    let (theirs, _) = by_the_packs(&mut k, &mut packs, FORMAT, Part::Backwards);
+    assert!(compared(&whole, &ours).1 > 40, "nothing hidden");
+    let (pixels, far) = compared(&ours, &theirs);
+    assert!(pixels > 40 && far <= 4, "{far} pixels of {pixels}");
+}
+
 /// Places of the glint on the needle side of a compass, by hand: the place in the model, divided by what the item is
 /// scaled by in the hand (0.75) or in a screen (0.5), over 128. The middle of the image is in the middle of the block.
 #[test]

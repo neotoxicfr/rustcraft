@@ -1,13 +1,12 @@
 // Improved transparency (option "improvedTransparency"): common functions, appended to the
 // shader of a translucent family for its three stages (docs/specs/oit.md). `oit.rs` follows them
-// with one layout of the depth bounds (`oit_bounds_compact.wgsl` or `oit_bounds_rgba.wgsl`) and one
-// form of the wavelet (`oit_wavelet_unrolled.wgsl` or `oit_wavelet_loops.wgsl`), chosen by switches.
-// Group 3: 0 = projection coefficients, 1 = depth bounds, 2 and 3 = transmittance
-// coefficients (RGBA16F).
+// with one layout of the depth bounds (`oit_bounds_compact.wgsl` or `oit_bounds_rgba.wgsl`), chosen
+// by a switch. Group 3: 0 = projection coefficients, 1 = depth bounds, 2 and 3 = absorbance bins
+// (RGBA16F).
 //
 // "Bounds" stage: nearest and farthest depth, nearest opaque depth, blended with MAX.
-// "Transmittance" stage: Haar wavelet absorbance (rank 2, 8 coefficients) over the
-// depth normalised between the bounds, added into two targets.
+// "Transmittance" stage: absorbance of what is in front of 8 depths between the bounds, added into
+// two targets.
 // "Accumulation" stage: premultiplied colour × transmittance in front of the fragment.
 
 struct OitParams {
@@ -20,9 +19,6 @@ struct OitParams {
 @group(3) @binding(2) var oit_coeff0: texture_2d<f32>;
 @group(3) @binding(3) var oit_coeff1: texture_2d<f32>;
 
-const OIT_COEFFS: i32 = 8;
-const OIT_RANK: i32 = 2;
-// As many depth bins as coefficients.
 const OIT_BINS: i32 = 8;
 const OIT_OPAQUE_ALPHA: f32 = 0.99;
 const OIT_PRECISE_DEPTH: f32 = 10.0;
@@ -63,6 +59,41 @@ fn oit_normalize(frag: vec4<f32>) -> f32 {
         return (within / OIT_PRECISE_DEPTH) * fine;
     }
     return fine + ((within - OIT_PRECISE_DEPTH) / (range - OIT_PRECISE_DEPTH)) * (1.0 - fine);
+}
+
+// Share of a surface at `bins` (depth counted in bins) that each bin holds: all of it behind the surface,
+// what is left of its own bin there, nothing in front. Bins 0-3, then 4-7.
+fn oit_bins_behind(bins: f32) -> OitCoeffs {
+    let first = vec4<f32>(1.0, 2.0, 3.0, 4.0) - bins;
+    return OitCoeffs(clamp(first, vec4<f32>(0.0), vec4<f32>(1.0)), clamp(first + 4.0, vec4<f32>(0.0), vec4<f32>(1.0)));
+}
+
+// "Transmittance" stage: what a fragment of transmittance `t` adds to the bins.
+fn oit_add_transmittance(frag: vec4<f32>, t: f32) -> OitCoeffs {
+    let absorbance = oit_absorbance(t);
+    let behind = oit_bins_behind(oit_normalize(frag) * f32(OIT_BINS - 1));
+    return OitCoeffs(behind.c0 * absorbance, behind.c1 * absorbance);
+}
+
+// Bin `bin` (0 to 7) of those held by `low` and `high`; 0 for -1.
+fn oit_bin(low: vec4<f32>, high: vec4<f32>, bin: i32) -> f32 {
+    let ranks = vec4<i32>(0, 1, 2, 3);
+    let found = select(vec4<f32>(0.0), low, ranks == vec4<i32>(bin)) + select(vec4<f32>(0.0), high, ranks == vec4<i32>(bin - 4));
+    return found.x + found.y + found.z + found.w;
+}
+
+// Absorbance in front of the normalised depth `original`, the fragment's own (`current`) removed: between
+// that of its bin and that of the bin before.
+fn oit_sample_absorbance(low: vec4<f32>, high: vec4<f32>, original: f32, current: f32) -> f32 {
+    if high.w == 0.0 {
+        return 0.0;
+    }
+    let bins = original * f32(OIT_BINS - 1);
+    let within = fract(bins);
+    let bin = clamp(i32(floor(bins)), 0, OIT_BINS - 1);
+    let here = oit_bin(low, high, bin) - current * (1.0 - within);
+    let before = oit_bin(low, high, bin - 1);
+    return mix(before, here, select(within, 1.0, bins >= f32(OIT_BINS)));
 }
 
 fn oit_sample_transmittance(pos: vec2<i32>, depth: f32, current: f32) -> f32 {

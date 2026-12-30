@@ -165,6 +165,9 @@ pub struct FrameEnv {
     pub sky: [f32; 4],
     pub dome: bool,
     pub disc: bool,
+    /// Angles over the horizon, in degrees, where what hides the bottom of the sky starts and ends: for the shaders of
+    /// packs, ours draw [`FrameEnv::disc`].
+    pub occluder: Option<[f32; 2]>,
     /// Celestial bodies and clouds.
     pub bodies: crate::sky::SkyFrame,
     /// Far plane: max(64 × render distance, 16 × cloud range), like the game.
