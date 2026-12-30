@@ -643,6 +643,7 @@ impl<'a> Conv<'a> {
                 _ => dc.prime(self.blocks, hm),
             }
         }
+        dc.without_generation_surface = rank >= RANK_TERRAIN && maps.is_none_or(|m| m.get(HEIGHTMAPS[0].0).is_none());
         for (si, l) in list(root.get("PostProcessing")).iter().enumerate() {
             let Nbt::List(l) = l else { continue };
             for v in l {

@@ -609,8 +609,8 @@ Junction: `beard(Δx, Δy, Δz, Δy)·0.4` (Δ from the source on the ground).
 
 An *old chunk* carries a readable `blending_data`: `min_section` and `max_section` (its *area*, both
 required) and optionally `heights` (16 floats; any other length makes the whole field unreadable). The
-conversion gives one to every overworld chunk written before version 4997 (`datafix.md`), so **every
-chunk of a 26.2 world is an old one**: what follows is met by any such world explored further. It
+conversion gives one to every overworld chunk written before version 5122 (`datafix.md`), so **every
+chunk of a 26.3 world is an old one**: what follows is met by any such world explored further. It
 counts for its neighbours if it had at least its biomes. Computation: `rc-worldgen/src/blend.rs`;
 search and reading: `rc-sim/src/old_chunks.rs`. Flat worlds: only § 11.5 and § 11.6. The other
 dimensions, and the chunks of this version: only § 11.6.
@@ -623,7 +623,7 @@ south for (0..3,4); (0,0) if north, west or north-west is new; (4,0) if east and
 (4,4) if east, south and south-east are.
 - **Height**: the saved one, otherwise the first block of a list of eleven (podzol, gravel, grass, stone,
   coarse dirt, sand, red sand, mycelium, snow block, terracotta, dirt) from the top of the area down
-  (an unfinished chunk: from its `WORLD_SURFACE_WG` at most); none: the bottom of the area.
+  (from its `WORLD_SURFACE_WG` at most, as long as the chunk has one: a full one has none); none: the bottom of the area.
 - **Density**, one value per 8 blocks: average of 15 readings of +1 (ground) or −1, ground being
   neither leaves, logs nor giant mushroom, with a collision shape; then the two values around the
   height are replaced so that the density crosses zero there. Read times 0.1.
@@ -647,8 +647,9 @@ at 1 or less), mixed up to distance 3. Biomes: that of the closest column at 27 
 `(d_min + 12 · noise) / 28 ≤ 0.5`, the noise being that of `minecraft:offset` from the fixed seed 42.
 Neither the climate, nor the biomes read by the sources of caves, nor the heights structures ask for
 are bent. The surface reads the biomes the 3 × 3 chunks really have.
-The column of biomes of a full old chunk is that of the blocks two further on x, y and z, the chunk
-wrapping around: its far sides (block 15) give the biomes of block 1. An unfinished one gives its quarts.
+The column of biomes of a decorated old chunk, full or not, is that of the blocks two further on x, y
+and z, the chunk wrapping around: its far sides (block 15) give the biomes of block 1. One not decorated
+yet gives its quarts: the game drops them when the decoration begins.
 
 ### 11.4 Carved caves
 With an old chunk in the 3 × 3, a cell is only carved **less than 4 blocks away** from the old area (its

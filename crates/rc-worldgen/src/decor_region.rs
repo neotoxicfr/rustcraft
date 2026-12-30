@@ -137,6 +137,8 @@ pub struct DecoChunk {
     pub blocks: Vec<State>,
     /// First free y per column (`x + 16·z`), per map (`Hm as usize`).
     pub heights: [[i16; 256]; 6],
+    /// Read from a file that has terrain but not its [`Hm::WorldSurfaceWg`]: the one above is made up.
+    pub without_generation_surface: bool,
     /// Raw biomes per 4×4×4 cell: index `((qy − min_y/4)·4 + qz)·4 + qx`, value = biome index.
     pub biomes: Vec<u16>,
     /// Biome of every block, per section from the bottom ([`crate::biome::block_biomes`]). None for
@@ -229,6 +231,7 @@ impl DecoChunk {
             height,
             blocks,
             heights: [[min_y as i16; 256]; 6],
+            without_generation_surface: false,
             biomes: vec![0; (16 * height / 4) as usize],
             block_biomes: Vec::new(),
             post_process: Vec::new(),
