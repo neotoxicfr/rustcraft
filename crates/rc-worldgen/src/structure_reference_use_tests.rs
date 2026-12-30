@@ -125,8 +125,8 @@ fn terrain_with_structures_matches_terrain_then_compound() {
 /// game reads back from the template, stronghold and fortress pieces were added.
 const COMPOUNDS_64X64_BEFORE_OFFICIAL_FIELDS: u64 = 0x69f9d6415271330f;
 
-/// Same, full compounds (retaken when those fields were added).
-const COMPOUNDS_64X64: u64 = 0x9b146eb8c13131e5;
+/// Same, full compounds (retaken when those fields were added, then corrected).
+const COMPOUNDS_64X64: u64 = 0x68c27397f2ec7694;
 
 /// Compounds of 64 × 64 new chunks through `terrain_with_structures` = those of
 /// `structures_nbt` (old walk), chunk by chunk, and their fingerprint = the stored one; seen

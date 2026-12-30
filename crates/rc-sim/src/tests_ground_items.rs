@@ -199,11 +199,12 @@ fn ground_item_and_orb_sizes() {
     // +8 each: the tracker keeps one more fingerprint, the oxygen bonus of a living entity. Then
     // +24 for an item and an orb: their own UUID (16), saved and read back, and the block of their
     // uncommon fields (8: name, tags, thrower, silence…). Then +8 again in the tracker, the scale
-    // of a living entity, which costs an orb 16 (it is aligned on its UUID).
+    // of a living entity, which costs an orb 16 (it is aligned on its UUID). Then +16 in the tracker:
+    // where it bounced since its last step (8) and the ticks of that step (2, and a flag).
     let sizes = [
-        ("item", std::mem::size_of::<crate::drops::ItemEnt>(), 400),
-        ("orb", std::mem::size_of::<crate::drops::Orb>(), 336),
-        ("tracker", std::mem::size_of::<crate::mobs::track::Tracker>(), 200),
+        ("item", std::mem::size_of::<crate::drops::ItemEnt>(), 416),
+        ("orb", std::mem::size_of::<crate::drops::Orb>(), 352),
+        ("tracker", std::mem::size_of::<crate::mobs::track::Tracker>(), 216),
     ];
     for (name, size, bound) in sizes {
         assert!(size <= bound, "{name}: {size} bytes, more than {bound}");

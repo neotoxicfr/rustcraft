@@ -739,7 +739,7 @@ pub fn quick_move(m: &mut Menu, env: &mut dyn Env, inv: &mut [Option<Stack>], i:
         }
         St::Cartography => {
             if i == 2 {
-                m.move_to(env, inv, stack, inv0, use1, true)
+                m.move_result(env, inv, i, stack, (inv0, use1))
             } else if i > 2 {
                 if component(stack, "minecraft:map_id").is_some() {
                     m.move_to(env, inv, stack, 0, 1, false)

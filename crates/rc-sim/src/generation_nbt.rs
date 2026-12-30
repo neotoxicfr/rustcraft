@@ -292,7 +292,10 @@ impl<'a> Conv<'a> {
 
     fn block_ticks(&self, dc: &DecoChunk) -> Nbt {
         let b = self.blocks;
-        gen_ticks(dc, dc.block_ticks.iter().map(|&(p, k, _)| (p, k)), |k| Some(b.block_name(k).to_owned()))
+        gen_ticks(dc, dc.block_ticks.iter().map(|&(p, k, _)| (p, k)), |k| {
+            let name = b.block_name(k);
+            Some(if name.contains(':') { name.to_owned() } else { format!("minecraft:{name}") })
+        })
     }
 
     fn base_root(&self, dc: &DecoChunk, status: &str, time: i64) -> Vec<(String, Nbt)> {
@@ -578,7 +581,7 @@ impl<'a> Conv<'a> {
         // Structures, fluid ticks and entities of the proto-chunks: kept as is.
         dc.structures = root.get("structures").cloned();
         let fluids = saved_ticks(root.get("fluid_ticks"), (cx, cz), |n| fluid_index(&FLUID_TICK_NAMES, n));
-        dc.fluid_ticks.extend(fluids.iter().map(|t| (t.pos, t.kind as u8)));
+        dc.fluid_ticks.extend(fluids.iter().map(|t| (t.pos, t.kind as u8, false)));
         let blocks = saved_ticks(root.get("block_ticks"), (cx, cz), |n| self.blocks.block_id(n).map(u32::from));
         dc.block_ticks.extend(blocks.iter().map(|t| (t.pos, t.kind as BlockId, 0)));
         dc.entities = list(root.get("entities")).to_vec();
@@ -689,7 +692,9 @@ fn gen_ticks<K: Copy + Eq + std::hash::Hash>(
 }
 
 fn fluid_ticks(dc: &DecoChunk) -> Nbt {
-    gen_ticks(dc, dc.fluid_ticks.iter().copied(), |k| FLUID_TICK_NAMES.get(usize::from(k)).map(|n| (*n).to_owned()))
+    gen_ticks(dc, dc.fluid_ticks.iter().map(|&(p, k, _)| (p, k)), |k| {
+        FLUID_TICK_NAMES.get(usize::from(k)).map(|n| (*n).to_owned())
+    })
 }
 
 /// Position to post-process, game format: x | y << 4 | z << 8, local to the section (`ly`:
@@ -789,12 +794,12 @@ mod post_tests {
         // Blocks all at state 0 (no fluid): the old code read back the final state and
         // saved nothing.
         dc.fluid_ticks = vec![
-            ([20, 70, 40], 0),  // water
-            ([20, 70, 40], 0),  // duplicate
-            ([20, 70, 40], 2),  // lava, same position: kept
-            ([0, 70, 40], 0),   // neighbouring chunk
-            ([21, 400, 41], 1), // out of height
-            ([17, -64, 33], 3), // flowing lava
+            ([20, 70, 40], 0, false),  // water
+            ([20, 70, 40], 0, true),   // duplicate
+            ([20, 70, 40], 2, true),   // lava, same position: kept
+            ([0, 70, 40], 0, false),   // neighbouring chunk
+            ([21, 400, 41], 1, false), // out of height
+            ([17, -64, 33], 3, false), // flowing lava
         ];
         let Nbt::List(l) = super::fluid_ticks(&dc) else { panic!("list expected") };
         let got: Vec<(String, i64, i64, i64, i64, i64)> = l

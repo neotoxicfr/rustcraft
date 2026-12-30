@@ -100,7 +100,8 @@ pub fn apply_mob_modifiers(m: &mut Mob) {
                 m.attrs.by_name_mut(a);
             }
             if let Some(attr) = mob_attr(m, a) {
-                attr.set_mod(id, per * f64::from(e.amp + 1), *op);
+                // Saved with the attribute: the health read back is held within that maximum.
+                attr.set_perm_mod(id, per * f64::from(e.amp + 1), *op);
             }
         }
     }

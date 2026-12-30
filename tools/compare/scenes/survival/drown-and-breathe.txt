@@ -1,0 +1,12 @@
+# Out of the water just before drowning, and back: the air comes back four times faster.
+region 4 -61 4 12 -54 12
+fill 5 -60 5 11 -55 11 minecraft:glass
+fill 6 -60 6 10 -56 10 minecraft:water
+tp AgentS6 8.5 -60 8.5
+tick 310
+tp AgentS6 8.5 -55.6 8.5
+tick 60
+tp AgentS6 8.5 -60 8.5
+tick 340
+tp AgentS6 8.5 -54 8.5
+tick 100

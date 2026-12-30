@@ -417,10 +417,30 @@ pub(crate) fn without_official_reader_fields(n: &rc_proto::nbt::Nbt) -> rc_proto
     }
 }
 
-/// Piece compound (it holds a box) seen without the fields of [`ADDED_FOR_OFFICIAL_READER`].
+/// Piece compound (it holds a box) seen without the fields of [`ADDED_FOR_OFFICIAL_READER`], and with
+/// those the comparison with the game's own files corrected as they were: no depth for a mineshaft, the
+/// direction of its crossing an integer, no facing for a template, the default liquid setting written.
 fn legacy_piece_fields(f: &[(String, rc_proto::nbt::Nbt)]) -> Vec<(String, rc_proto::nbt::Nbt)> {
-    if !f.iter().any(|(k, _)| k == "BB") {
+    use rc_proto::nbt::Nbt;
+    let get = |key: &str| f.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+    if get("BB").is_none() {
         return f.to_vec();
+    }
+    let id = get("id").and_then(Nbt::as_str).unwrap_or_default().trim_start_matches("minecraft:");
+    let of_template = get("Template").is_some();
+    let mut f = f.to_vec();
+    for (k, v) in &mut f {
+        match (k.as_str(), &*v) {
+            ("GD", _) if ["mscorridor", "mscrossing", "msstairs"].contains(&id) => *v = Nbt::Int(0),
+            ("D", &Nbt::Byte(d)) if id == "mscrossing" => *v = Nbt::Int(i32::from(d)),
+            ("O", Nbt::Int(2)) if of_template => *v = Nbt::Int(-1),
+            _ => {}
+        }
+    }
+    if let Some(at) = f.iter().position(|(k, _)| k == "junctions")
+        && !f.iter().any(|(k, _)| k == "liquid_settings")
+    {
+        f.insert(at + 1, ("liquid_settings".into(), Nbt::String("apply_waterlogging".into())));
     }
     f.iter()
         .filter(|(k, _)| !ADDED_FOR_OFFICIAL_READER.contains(&k.as_str()))
@@ -497,11 +517,12 @@ const EXPECTED_STARTS: [(i64, u64, usize, u64, usize); 3] = [
 
 /// Same fingerprints, full disk compound (fields of the scattered and jigsaw pieces of G6-F19,
 /// fields the game reads back from the template, stronghold and fortress pieces). Retaken when
-/// those fields were added; the old view above, unchanged, proves nothing else moved.
+/// those fields were added, then when the comparison with the game's own files corrected some; the
+/// old view above, unchanged, proves nothing else moved.
 const EXPECTED_STARTS_NBT: [(i64, u64, usize, u64, usize); 3] = [
-    (20261011, 0x07706bfc26a165ac, 139, 0xd31e5154b65fc172, 462),
-    (1, 0x8b5754350485f5bd, 152, 0xcd32df177a45088e, 552),
-    (-4172144997902289642, 0xb9494f0660630983, 169, 0x0a87ab940fd4248e, 369),
+    (20261011, 0xf55143cdc6aa100d, 139, 0x38631a83da084414, 462),
+    (1, 0xda82410b47abd712, 152, 0x94eeb605c78cbc66, 552),
+    (-4172144997902289642, 0xab17e6752c590ffd, 169, 0xdfcceb76c9c896c0, 369),
 ];
 
 /// Starts of a 2,000-block square, main world and Nether = values of the old code

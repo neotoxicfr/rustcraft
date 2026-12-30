@@ -1,0 +1,37 @@
+# A fall cut by a step up, by a teleport, then onto the edge of a block.
+region 4 -61 4 12 -54 12
+tp AgentS6 8.5 -50 8.5
+tick 1
+client move 8.5 -53 8.5 air
+tick 1
+client move 8.5 -52.9 8.5 air
+tick 1
+client move 8.5 -56 8.5 air
+tick 1
+client move 8.5 -60 8.5 ground
+tick 20
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+tp AgentS6 8.5 -50 8.5
+tick 1
+client move 8.5 -55 8.5 air
+tick 1
+tp AgentS6 8.5 -54 8.5
+tick 1
+client move 8.5 -57 8.5 air
+tick 1
+client move 8.5 -60 8.5 ground
+tick 20
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+setblock 8 -60 8 minecraft:stone
+tp AgentS6 8.5 -50 8.5
+tick 1
+client move 9.2 -55 8.5 air
+tick 1
+client move 9.2 -59 8.5 ground
+tick 1
+client move 9.4 -60 8.5 ground
+tick 20

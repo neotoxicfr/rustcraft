@@ -211,6 +211,8 @@ pub struct RecWorld {
     /// Player steps (vibrations): distance traveled and next step.
     pub player_move_dist: f32,
     pub player_next_step: f32,
+    /// Its last step on amethyst.
+    pub player_chime: crate::player_footsteps::Chime,
     /// Player in water at the last movement (splash on entry).
     pub player_in_water: bool,
     /// Explicit damage source in progress (`/damage … by X [from Y]`): true if the author is
@@ -888,10 +890,17 @@ impl Server {
         self.game_event_block("minecraft:block_destroy", p, Some(Ent::Player), Some(state));
     }
 
-    /// The player moved (`move` server-side): step vibrations (the trampled shrieker goes through block effects, every tick).
+    /// The player moved (`move` server-side): step vibrations (the trampled shrieker goes through block effects, every tick),
+    /// and the sounds the other players hear.
     pub(crate) fn rec_player_moved(&mut self, before: [f64; 3]) {
         self.update_player_water();
-        if self.mobs.rec.vib.listeners.is_empty() && self.mobs.rec.vib_blocks.is_empty() {
+        self.player_walked(before);
+    }
+
+    /// The installed player's body went from `before` to where it is.
+    fn player_walked(&mut self, before: [f64; 3]) {
+        let alone = self.lan.as_ref().is_none_or(|l| l.guests.is_empty());
+        if alone && self.mobs.rec.vib.listeners.is_empty() && self.mobs.rec.vib_blocks.is_empty() {
             return;
         }
         // Zero movement emission (flight, or sneaking on the ground): neither step distance accumulation,
@@ -900,6 +909,10 @@ impl Server {
             return;
         }
         let d = [self.pos[0] - before[0], self.pos[1] - before[1], self.pos[2] - before[2]];
+        // Nothing walked and no step due: most ticks of a player's body.
+        if d == [0.0; 3] && self.mobs.rec.player_move_dist <= self.mobs.rec.player_next_step.max(1.0) {
+            return;
+        }
         let h = (d[0] * d[0] + d[2] * d[2]).sqrt();
         // Supporting block (gating and vibration state) and block at 0.2 (effects, shrieker).
         let (on, effect) = self.player_on_pos();
@@ -909,26 +922,37 @@ impl Server {
         let full = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         let r = &mut self.mobs.rec;
         r.player_move_dist += if climbing { (full * f64::from(0.6f32)) as f32 } else { (h * f64::from(0.6f32)) as f32 };
-        if self.mobs.rec.player_move_dist > self.mobs.rec.player_next_step && !self.view().is_air(on_st) {
+        // The first one after a whole block.
+        if self.mobs.rec.player_move_dist > self.mobs.rec.player_next_step.max(1.0) && !self.view().is_air(on_st) {
             // The step on the block at 0.2 vibrates only if it is also the supporting block.
             let same = on == effect;
-            let mut produced = self.player_step_effects(es, same, d[1]);
+            let mut produced = self.player_step_effects(es, Some(effect), same, d[1]);
             if !same {
-                produced |= self.player_step_effects(on_st, true, d[1]);
+                produced |= self.player_step_effects(on_st, None, true, d[1]);
             }
             if produced {
                 self.mobs.rec.player_next_step = self.mobs.rec.player_move_dist.trunc() + 1.0;
             } else if self.fluid_at(self.pos.map(|v| v.floor() as i32)).kind == 1 {
                 self.mobs.rec.player_next_step = self.mobs.rec.player_move_dist.trunc() + 1.0;
+                self.player_stroke_for_others();
                 let pos = self.pos;
                 self.game_event_src("minecraft:swim", pos, Some(vibration::Src::Living(Ent::Player)), None);
             }
         }
     }
 
+    /// The server's own tick carried the player's body to `to`, before it is put back where its client said:
+    /// a knockback counts as a walk, and a step due in the air is made where the body lands, even on the spot.
+    pub(crate) fn player_body_walked(&mut self, to: [f64; 3]) {
+        let from = std::mem::replace(&mut self.pos, to);
+        self.player_walked(from);
+        self.pos = from;
+    }
+
     /// Player step on a block: nothing on air; on the ground, climbing or sneaking without
-    /// vertical movement, and not swimming: possible vibration (the sound comes from the client).
-    fn player_step_effects(&mut self, st: u32, vibrate: bool, dy: f64) -> bool {
+    /// vertical movement, and not swimming: heard by the others if on block `heard` (its own client
+    /// plays it), then possible vibration.
+    fn player_step_effects(&mut self, st: u32, heard: Option<[i32; 3]>, vibrate: bool, dy: f64) -> bool {
         if self.view().is_air(st) {
             return false;
         }
@@ -936,6 +960,9 @@ impl Server {
         let grounded = self.on_ground || climb || (self.sneaking && dy == 0.0);
         if !grounded || self.mobs.sea.player_swimming {
             return false;
+        }
+        if let Some(on) = heard {
+            self.player_footstep_for_others(on, st);
         }
         if vibrate {
             let pos = self.pos;

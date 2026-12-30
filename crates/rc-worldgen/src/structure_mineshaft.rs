@@ -81,7 +81,7 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, d: &CodedPiece, bbox: BBox, rng: &
     let tr = &sg.templates.transforms;
 
     let (orient, mesa) = match d {
-        CodedPiece::MsCorridor { dir, mesa, .. } | CodedPiece::MsStairs { dir, mesa } => (Some(*dir), *mesa),
+        CodedPiece::MsCorridor { dir, mesa, .. } | CodedPiece::MsStairs { dir, mesa, .. } => (Some(*dir), *mesa),
         CodedPiece::MsCrossing { mesa, .. } | CodedPiece::MsRoom { mesa, .. } => (None, *mesa),
         _ => {
             return;
@@ -239,6 +239,8 @@ fn minecart_chest(p: &mut P, rng: &mut DecoRng, x: i32, y: i32, z: i32) {
         let e = crate::structure_entities::with(
             crate::structure_entities::mob("minecraft:chest_minecart", at, 0.0, false),
             vec![
+                // Its first tick is still to come, whatever the name says.
+                ("HasTicked".into(), rc_proto::nbt::Nbt::Byte(1)),
                 ("LootTable".into(), rc_proto::nbt::Nbt::String("minecraft:chests/abandoned_mineshaft".into())),
                 ("LootTableSeed".into(), rc_proto::nbt::Nbt::Long(seed)),
             ],

@@ -1,0 +1,72 @@
+# Falls onto farmland and turtle eggs: what the draw decides, at both ends.
+region 4 -61 4 12 -54 12
+fill 7 -61 7 9 -61 9 minecraft:farmland
+random min
+tick 1
+tp AgentS6 8.5 -57.0625 8.5
+tick 1
+client move 8.5 -57.1409 8.5 air
+tick 1
+client move 8.5 -57.296132 8.5 air
+tick 1
+client move 8.5 -57.52665936 8.5 air
+tick 1
+client move 8.5 -57.8309761728 8.5 air
+tick 1
+client move 8.5 -58.207606649344 8.5 air
+tick 1
+client move 8.5 -58.655104516357 8.5 air
+tick 1
+client move 8.5 -59.17205242603 8.5 air
+tick 1
+client move 8.5 -59.757061377509 8.5 air
+tick 1
+client move 8.5 -60.0625 8.5 ground
+tick 20
+fill 7 -61 7 9 -61 9 minecraft:farmland
+random max
+tick 1
+tp AgentS6 8.5 -57.0625 8.5
+tick 1
+client move 8.5 -57.1409 8.5 air
+tick 1
+client move 8.5 -57.296132 8.5 air
+tick 1
+client move 8.5 -57.52665936 8.5 air
+tick 1
+client move 8.5 -57.8309761728 8.5 air
+tick 1
+client move 8.5 -58.207606649344 8.5 air
+tick 1
+client move 8.5 -58.655104516357 8.5 air
+tick 1
+client move 8.5 -59.17205242603 8.5 air
+tick 1
+client move 8.5 -59.757061377509 8.5 air
+tick 1
+client move 8.5 -60.0625 8.5 ground
+tick 20
+random min
+fill 7 -61 7 9 -61 9 minecraft:sand
+setblock 8 -60 8 minecraft:turtle_egg[eggs=3]
+tick 1
+tp AgentS6 8.5 -56.5625 8.5
+tick 1
+client move 8.5 -56.6409 8.5 air
+tick 1
+client move 8.5 -56.796132 8.5 air
+tick 1
+client move 8.5 -57.02665936 8.5 air
+tick 1
+client move 8.5 -57.3309761728 8.5 air
+tick 1
+client move 8.5 -57.707606649344 8.5 air
+tick 1
+client move 8.5 -58.155104516357 8.5 air
+tick 1
+client move 8.5 -58.67205242603 8.5 air
+tick 1
+client move 8.5 -59.257061377509 8.5 air
+tick 1
+client move 8.5 -59.5625 8.5 ground
+tick 20

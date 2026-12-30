@@ -59,7 +59,10 @@ impl Probe {
     pub(crate) fn take_events(&self) -> Vec<rc_client::Event> {
         let mut out = Vec::new();
         while let Ok(e) = self.session.events.try_recv() {
-            out.push(e);
+            match e {
+                rc_client::Event::Bundle(all) => out.extend(all),
+                e => out.push(e),
+            }
         }
         out
     }

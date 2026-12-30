@@ -12,7 +12,7 @@ use crate::structure::{Piece, References, Start, StructureGen, chunk_key};
 use crate::structure_coded::CodedPiece;
 use crate::structure_fortress::{FKind, FPiece};
 use crate::structure_stronghold::{Door, ShKind, ShPiece};
-use crate::structure_templ::{TKind, TemplPiece};
+use crate::structure_templ::{TKind, TemplPiece, UNPLACED_RUIN};
 use crate::template::Mirror;
 use crate::terrain::TerrainGenerator;
 
@@ -267,8 +267,10 @@ pub(crate) fn piece_nbt(p: &Piece) -> Nbt {
                 })
                 .collect();
             extra.push(("junctions".into(), Nbt::List(junctions)));
-            let liquid = if j.waterlog { "apply_waterlogging" } else { "ignore_waterlogging" };
-            extra.push(("liquid_settings".into(), Nbt::String(liquid.into())));
+            // Written only when it is not the default.
+            if !j.waterlog {
+                extra.push(text("liquid_settings", "ignore_waterlogging"));
+            }
             ("jigsaw".into(), -1, 0)
         }
         Piece::Coded { data, .. } => match &**data {
@@ -290,24 +292,24 @@ pub(crate) fn piece_nbt(p: &Piece) -> Nbt {
                 extra.push(("Entrances".into(), Nbt::List(boxes)));
                 ("msroom".into(), -1, 0)
             }
-            CodedPiece::MsCorridor { mesa, dir, rails, spider, sections, spider_placed } => {
+            CodedPiece::MsCorridor { mesa, dir, rails, spider, sections, spider_placed, depth } => {
                 extra.push(("MST".into(), Nbt::Int(i32::from(*mesa))));
                 extra.push(("hr".into(), Nbt::Byte(i8::from(*rails))));
                 extra.push(("sc".into(), Nbt::Byte(i8::from(*spider))));
                 let hps = spider_placed.load(std::sync::atomic::Ordering::Relaxed);
                 extra.push(("hps".into(), Nbt::Byte(i8::from(hps))));
                 extra.push(("Num".into(), Nbt::Int(*sections)));
-                ("mscorridor".into(), dir_2d(*dir), 0)
+                ("mscorridor".into(), dir_2d(*dir), *depth)
             }
-            CodedPiece::MsCrossing { mesa, dir, two_floors } => {
+            CodedPiece::MsCrossing { mesa, dir, two_floors, depth } => {
                 extra.push(("MST".into(), Nbt::Int(i32::from(*mesa))));
                 extra.push(("tf".into(), Nbt::Byte(i8::from(*two_floors))));
-                extra.push(("D".into(), Nbt::Int(dir_2d(*dir))));
-                ("mscrossing".into(), -1, 0)
+                extra.push(("D".into(), Nbt::Byte(dir_2d(*dir) as i8)));
+                ("mscrossing".into(), -1, *depth)
             }
-            CodedPiece::MsStairs { mesa, dir } => {
+            CodedPiece::MsStairs { mesa, dir, depth } => {
                 extra.push(("MST".into(), Nbt::Int(i32::from(*mesa))));
-                ("msstairs".into(), dir_2d(*dir), 0)
+                ("msstairs".into(), dir_2d(*dir), *depth)
             }
             CodedPiece::Stronghold(sp) => {
                 stronghold_fields(sp, &mut extra);
@@ -360,7 +362,8 @@ pub(crate) fn piece_nbt(p: &Piece) -> Nbt {
                     [bb.min[0], bb.min[1] + dy, bb.min[2]],
                     [bb.max[0], bb.max[1] + dy, bb.max[2]],
                 );
-                (template_fields(tp, pos, height_adjusted, &mut extra).into(), -1, 0)
+                // Every template piece faces north for the game, whatever its rotation.
+                (template_fields(tp, pos, height_adjusted, &mut extra).into(), dir_2d(Dir::North), 0)
             }
         },
     };
@@ -443,7 +446,7 @@ pub fn chunk_starts(
 }
 
 /// Piece whose saved fields change when it is placed: kept height and moved box (pyramid,
-/// temple, hut, shipwreck, buried treasure), chest or spawner placed (stronghold, Nether
+/// temple, hut, shipwreck, ocean ruin, buried treasure), chest or spawner placed (stronghold, Nether
 /// fortress, mineshaft).
 fn has_placement_state(piece: &Nbt) -> bool {
     matches!(
@@ -453,6 +456,7 @@ fn has_placement_state(piece: &Nbt) -> bool {
                 | "minecraft:tejp"
                 | "minecraft:tesh"
                 | "minecraft:shipwreck"
+                | "minecraft:orp"
                 | "minecraft:shcc"
                 | "minecraft:shpr"
                 | "minecraft:nescrt"
@@ -519,7 +523,12 @@ fn placement_changed(p: &Piece) -> bool {
     let Piece::Coded { data, .. } = p else { return false };
     match &**data {
         CodedPiece::Scattered(sp) => sp.state.lock().unwrap_or_else(PoisonError::into_inner).hpos >= 0,
-        CodedPiece::Template(tp) => matches!(&tp.kind, TKind::Shipwreck { adjusted, .. } if live(adjusted)),
+        CodedPiece::Template(tp) => match &tp.kind {
+            TKind::Shipwreck { adjusted, .. } => live(adjusted),
+            // Set down on the sea floor by each chunk it is placed in.
+            TKind::OceanRuin { .. } => tp.position_and_adjusted().0[1] != UNPLACED_RUIN,
+            _ => false,
+        },
         CodedPiece::Stronghold(sp) => live(&sp.placed),
         // Turns: the flag is the chest still to place; throne: the spawner already placed. The
         // other fortress pieces place nothing (their flag stays unset).

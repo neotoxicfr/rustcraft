@@ -88,7 +88,7 @@ fn a_locked_copy_has_its_own_table() {
     let id = p.s.map_create(0.0, 0.0, 0, true, false);
     let m = p.s.maps.maps.get_mut(&id).expect("new map");
     (1..=4).for_each(|x| note(m, x));
-    let copy = p.s.map_post(id, false).expect("locked copy");
+    let copy = p.s.maps.post(&p.s.world, id, false).expect("locked copy");
     let copy = p.s.maps.maps.get(&copy).expect("copy");
     assert!(copy.locked && copy.frames.is_empty());
     assert_eq!(copy.banners.iter().map(|b| b.pos[0]).collect::<Vec<_>>(), [3, 1, 4, 2]);

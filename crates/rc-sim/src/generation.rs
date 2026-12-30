@@ -711,7 +711,7 @@ pub(crate) struct Worker {
     map: HashMap<(i32, i32), Slot>,
     biomes: BiomeCache,
     out: Sender<Out>,
-    order: DecorOrder,
+    pub(crate) order: DecorOrder,
     /// Feature types encountered that are not reproduced (name → count).
     missing: std::collections::BTreeMap<String, u32>,
     /// Structure starts read from a "structure_starts" proto-chunk on disk (map
@@ -777,13 +777,17 @@ pub(crate) struct Worker {
     /// full scan and the full sort (off in the benches only).
     #[cfg(test)]
     check_new_paths: bool,
+    /// Tests: the full chunks leave with their marks untouched, like a chunk of the game which
+    /// nothing has made active yet.
+    #[cfg(test)]
+    pub(crate) keep_marks: bool,
     /// Tests: chunks evicted as surrounded by full ones since the thread started.
     #[cfg(test)]
     evicted_surrounded: usize,
 }
 
 /// Decoration order of a batch (the result at the borders depends on it, as in the game).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum DecorOrder {
     /// Classes (cx mod 3, cz mod 3) increasing, regions of a class in parallel.
     #[default]
@@ -791,6 +795,9 @@ pub enum DecorOrder {
     ClassesReversed,
     /// One chunk at a time, list in reverse.
     Sequential,
+    /// One chunk at a time, as this list has them (the order another program decorated them in);
+    /// those it does not have come last.
+    Known(Vec<(i32, i32)>),
 }
 
 /// Generation data of a world: the game's, changed by its data packs.
@@ -919,6 +926,8 @@ impl Worker {
             pause_between_light_and_chunks: std::time::Duration::ZERO,
             #[cfg(test)]
             check_new_paths: true,
+            #[cfg(test)]
+            keep_marks: false,
             #[cfg(test)]
             evicted_surrounded: 0,
         })
@@ -1332,6 +1341,10 @@ impl Worker {
     /// (`generation_mushroom_light.rs`), otherwise the full light of its 3 × 3 chunks on its blocks
     /// before post-processing.
     fn post_process_target(&mut self, p: (i32, i32), c: &mut DecoChunk, clock: &mut BatchClock) {
+        #[cfg(test)]
+        if self.keep_marks {
+            return;
+        }
         let (map, b) = (&self.map, &self.dg.blocks);
         let outside = |q: [i32; 3]| -> u32 {
             match map.get(&(q[0] >> 4, q[2] >> 4)) {
@@ -1772,11 +1785,17 @@ impl Worker {
 
     /// Decorates the given chunks (at status `terrain`, neighbours ready), class by class.
     fn decorate(&mut self, todo: &[(i32, i32)], clock: &mut BatchClock) {
-        let groups: Vec<Vec<(i32, i32)>> = match self.order {
+        let groups: Vec<Vec<(i32, i32)>> = match &self.order {
             DecorOrder::Sequential => todo.iter().rev().map(|&p| vec![p]).collect(),
+            DecorOrder::Known(list) => {
+                let ranks: HashMap<(i32, i32), usize> = list.iter().enumerate().map(|(i, &p)| (p, i)).collect();
+                let mut sorted = todo.to_vec();
+                sorted.sort_by_key(|p| ranks.get(p).copied().unwrap_or(usize::MAX));
+                sorted.into_iter().map(|p| vec![p]).collect()
+            }
             o => {
                 let mut classes: Vec<i32> = (0..9).collect();
-                if o == DecorOrder::ClassesReversed {
+                if *o == DecorOrder::ClassesReversed {
                     classes.reverse();
                 }
                 classes

@@ -201,9 +201,12 @@ impl Server {
         self.next_entity += 1;
         let id = self.next_entity;
         let mut rng = JRand::from_time(i64::from(id));
+        // Its own draws, in the game's order: the UUID (marked as drawn), the shape, the flashes.
+        let half = |v: i64, keep: u64, mark: u64| u128::from(v as u64 & keep | mark);
+        let high = half(rng.next_long(), !0xF000, 0x4000);
+        let drawn = high << 64 | half(rng.next_long(), u64::MAX >> 2, 1 << 63);
         let _seed = rng.next_long();
         let flashes = rng.next_int_bound(3) + 1;
-        let drawn = (id as u128) << 64 | 0x4200_0000_0000_0000;
         let uuid = n.and_then(|n| crate::nbtio::uuid(n.get("UUID"))).unwrap_or(drawn);
         let rot = n.map(crate::nbtio::entity_rot).unwrap_or_default();
         let kept = n.map(crate::common_fields::Kept::read).unwrap_or_default();

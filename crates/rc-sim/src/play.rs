@@ -608,10 +608,25 @@ pub(crate) fn move_meets_new_obstacle(room: &SimWorld, old_box: &Aabb, new_box: 
     // finds, the new box grown by 1e-7: an entity within that margin is new without touching it.
     boxes.clear();
     rc_physics::World::entity_colliders(room, &new, boxes);
-    boxes.iter().any(|s| !overlaps(s, &old)) || collide::meets_new_block_shape(room, &new, &old)
+    let blocks = rc_physics::CtxWorld::without_passable_shapes(room, room.tables);
+    boxes.iter().any(|s| !overlaps(s, &old)) || collide::meets_new_block_shape(&blocks, &new, &old)
 }
 
 impl Server {
+    /// `room` as the installed player meets it with its feet at `at`: the scaffolding it is in and
+    /// the powder snow let it through.
+    pub(crate) fn met_by_player<'a>(&'a self, room: &'a SimWorld<'a>, at: [f64; 3]) -> rc_physics::CtxWorld<'a> {
+        rc_physics::CtxWorld {
+            w: room,
+            t: &self.phys,
+            bottom: at[1],
+            descending: self.sneaking,
+            fall: self.life.vit.fall,
+            boots: self.wears_leather_boots(),
+            asker: [at[0], at[2]],
+        }
+    }
+
     pub(crate) fn world(&self) -> SimWorld<'_> {
         SimWorld {
             chunks: &self.chunks,
@@ -686,16 +701,23 @@ impl Server {
             self.pitch = p.clamp(-90.0, 90.0);
         }
         let Some(target) = pos else {
+            // Pending teleport, or riding: only the rotation counts.
+            if self.teleport.is_some() || self.player_riding_any() {
+                return;
+            }
+            // A movement of nothing all the same: what held the body lets it go.
+            if self.game_mode != 3 {
+                let _ = self.player_told_movement([0.0; 3]);
+            }
             self.on_ground = on_ground;
-            self.life.attrs.motion.told_on_ground(on_ground);
             self.proj_player.horizontal_collision = horizontal_collision;
             // Rotation only: counted by the guests' speed check.
-            if self.teleport.is_none() && self.lan_move_too_fast(None) {
+            if self.lan_move_too_fast(None) {
                 self.teleport_to(self.pos);
             }
             return;
         };
-        if target.iter().any(|v| !v.is_finite()) || !self.player_ready() {
+        if target.iter().any(|v| !v.is_finite()) {
             return;
         }
         // Pending teleport: only the rotation counts (§ 4.1).
@@ -735,6 +757,10 @@ impl Server {
         let need: [(i32, i32); 18] = std::array::from_fn(|i| if i < 9 { from[i] } else { to[i - 9] });
         self.ensure_loaded(&need);
         let d = [target[0] - start[0], target[1] - start[1], target[2] - start[2]];
+        if self.on_ground && !on_ground && d[1] > 0.0 {
+            self.player_jump_velocity(start);
+        }
+        let d = self.player_told_movement(d);
         // The box of the player's pose, like the game's check (crawling, swimming, gliding…).
         let pose = self.player_pose();
         let scale = self.life.attrs.scale();
@@ -742,15 +768,17 @@ impl Server {
         // The replay, like both collision tests of the check, meets the solid entities the player
         // collides with; the border counts from where the player stands at each step.
         let player = self.room_for_player();
-        let m = collide::resolve(&self.world_for_room(player.standing_at(start)), &old_box, d, self.on_ground, 0.6);
+        let from_start = self.world_for_room(player.standing_at(start));
+        let m = collide::resolve(&self.met_by_player(&from_start, start), &old_box, d, self.on_ground, 0.6);
         let reached = [start[0] + m[0], start[1] + m[1], start[2] + m[2]];
+        self.player_told_movement_ends(reached, d, m);
         // Vertical difference always ignored (§ 4.2.8).
         let (ex, ez) = (target[0] - reached[0], target[2] - reached[2]);
         // Thrown by a wind charge or an enchanted weapon, the client is believed for a while.
         let fail = ex * ex + ez * ez > 0.0625 && self.game_mode != 1 && self.life.vit.impulse_grace == 0;
         // The game tests the old box with the player already moved by the replay.
         let room = self.world_for_room(player.standing_at(reached));
-        let was_colliding = !collide::is_free(&room, &old_box);
+        let was_colliding = !collide::is_free(&self.met_by_player(&room, reached), &old_box);
         let mut boxes = Vec::new();
         let new_contact = move_meets_new_obstacle(&room, &old_box, &pose.bbox_at(target, scale), &mut boxes);
         if rc_data::env_flag!("RUSTCRAFT_SOLOLOG") {
@@ -770,22 +798,25 @@ impl Server {
                 start[0], start[1], start[2], target[0], target[1], target[2]
             );
             self.teleport_to(start);
+            let was = self.on_ground;
             // Sent back, the player still lands if it said it was on the ground.
             if on_ground {
                 if self.life.vit.fall != 0.0 && self.player_move_resets_fall(start, m) {
                     self.life.vit.fall = 0.0;
                 }
-                let was = std::mem::replace(&mut self.on_ground, true);
+                self.on_ground = true;
                 self.fall_after_move(0.0);
-                self.on_ground = was;
             }
+            // On the ground or not: what the movement replayed up to there met, not what the
+            // client says.
+            self.on_ground = if d[1] == 0.0 { was } else { d[1] < 0.0 && m[1] != d[1] };
         }
     }
 
     /// Movement packet of a player in bed: neither its position nor its look counts. Asking for a
     /// place more than a block away sends it back to its bed, with the look asked for.
     fn sleeper_moves(&mut self, pos: Option<[f64; 3]>, rot: Option<(f32, f32)>) {
-        let Some(target) = pos.filter(|p| p.iter().all(|v| v.is_finite()) && self.player_ready()) else { return };
+        let Some(target) = pos.filter(|p| p.iter().all(|v| v.is_finite())) else { return };
         if (0..3).map(|k| target[k] - self.pos[k]).map(|d| d * d).sum::<f64>() <= 1.0 {
             return;
         }
@@ -800,8 +831,8 @@ impl Server {
     /// rotation, momentum kept), the expected position is the absolute one.
     pub(crate) fn teleport_up(&mut self, dy: f64) {
         use rc_proto_v777::play::relative as r;
-        self.begin_teleport([self.pos[0], self.pos[1] + dy, self.pos[2]]);
         let all = r::X | r::Y | r::Z | r::YAW | r::PITCH | r::DELTA_X | r::DELTA_Y | r::DELTA_Z | r::ROTATE_DELTA;
+        self.begin_teleport([self.pos[0], self.pos[1] + dy, self.pos[2]], all);
         let _ = self.send(Event::Teleport(rc_proto_v777::play::PlayerPosition {
             id: self.teleport_id,
             pos: [0.0, dy, 0.0],
@@ -816,7 +847,6 @@ impl Server {
         self.pos = target;
         self.last_good = target;
         self.on_ground = on_ground;
-        self.life.attrs.motion.told_on_ground(on_ground);
         self.proj_player.horizontal_collision = horizontal_collision;
     }
 
@@ -891,13 +921,13 @@ impl Server {
         if !(0..=3).contains(&action) {
             return;
         }
+        if !self.player_ready() {
+            return;
+        }
         // Demo over: breaking is refused (reminder), the acknowledgement is sent anyway.
         let refused = self.demo_refuses();
         self.acknowledge(seq);
         if refused {
-            return;
-        }
-        if !self.player_ready() {
             return;
         }
         let mut m = self.mining.unwrap_or_default();
@@ -1081,11 +1111,28 @@ impl Server {
         // Tool as before the wear.
         let tool = self.held_stack().cloned();
         let state = self.player_will_destroy(pos, state, tool.as_ref());
-        // Loot, wear, experience and container contents (block entity still there), then
-        // removal: linked halves, remaining fluid and notifications (`blocks::placement`).
-        self.on_block_broken(pos, state);
+        self.piglin_block_destroyed(pos); // F13: block guarded by the piglins
+        let survival = self.game_mode != 1;
+        let kind = self.view().kind(state);
+        // A double plant gives its loot before it goes.
+        let plant = matches!(kind, crate::blocks::Kind::DoublePlant | crate::blocks::Kind::PitcherCrop);
+        if survival && plant {
+            self.drop_broken_block(pos, state, tool.as_ref());
+        }
+        // A hive lets its bees out of where it still stands: its removal draws nothing.
+        let hive = crate::mobs::wild::hive::is_hive_entity(self, pos);
+        if survival && hive {
+            self.on_block_broken(pos, state, !self.debug_world, true);
+        }
+        // Removal: contents thrown, linked halves, remaining fluid and notifications
+        // (`blocks::placement`); then only wear, loot and experience, the block entity lent to them.
+        self.bs.broken = self.block_entity(pos).cloned().map(|held| (pos, held));
         let removed = self.player_destroy(pos);
-        if removed && self.game_mode != 1 {
+        if survival && !hive {
+            self.on_block_broken(pos, state, removed, !plant);
+        }
+        self.bs.broken = None;
+        if removed && survival {
             self.player_destroyed(pos, state, tool.as_ref());
         }
         true
@@ -1102,9 +1149,12 @@ impl Server {
         inside: bool,
         seq: i32,
     ) {
+        if !self.player_ready() {
+            return;
+        }
         self.acknowledge(seq);
         // A point hit that is not a number is near no block: refused like one too far.
-        if !self.player_ready() || !(0..6).contains(&face) || at.iter().any(|v| v.is_nan()) {
+        if !(0..6).contains(&face) || at.iter().any(|v| v.is_nan()) {
             return;
         }
         let face = face as usize;
@@ -1290,8 +1340,9 @@ impl Server {
                 components = prop(PropKey::HoneyLevel).map(|v| block_state("honey_level", v.to_owned()))
             }
             "decorated_pot" => {
-                if let Some(sherds) = be.and_then(|b| b.get("sherds")) {
-                    components = Some(Nbt::Compound(vec![("minecraft:pot_decorations".into(), sherds.clone())]));
+                if let Some(held) = be {
+                    let sherds = held.get("sherds").cloned().unwrap_or(Nbt::Compound(Vec::new()));
+                    components = Some(Nbt::Compound(vec![("minecraft:pot_decorations".into(), sherds)]));
                 }
             }
             s if s.ends_with("banner") || s.contains("copper_golem_statue") => {
@@ -1318,14 +1369,15 @@ impl Server {
         Some(st)
     }
 
-    /// Skin parts (data 16) and main arm (15) of the player's entity that its clients do not hold
-    /// yet: at entry, and for the new entity of a respawn.
+    /// Health (data 9), main arm (15) and skin parts (16) of the player's entity that its clients
+    /// do not hold yet: at entry, and for the new entity of a respawn.
     pub(crate) fn send_model_data(&self) {
         use rc_proto_v777::entity::Meta;
         let (skin_parts, main_hand) = self.model;
         let values: Vec<(u8, Meta)> = {
             let held = self.entity_data.borrow();
-            [(15, Meta::Variant(main_hand, 42)), (16, Meta::Byte(skin_parts as i8))]
+            let health = Meta::Float(self.life.vit.health);
+            [(9, health), (15, Meta::Variant(main_hand, 42)), (16, Meta::Byte(skin_parts as i8))]
                 .into_iter()
                 .filter(|(index, value)| !held.holds(*index, value))
                 .collect()

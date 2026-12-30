@@ -1,0 +1,120 @@
+# No damage from a fall once the rule says so, nor in creative.
+region 4 -61 4 12 -54 12
+gamerule fall_damage false
+tp AgentS6 8.5 -48.0 8.5
+tick 1
+client move 8.5 -48.0784 8.5 air
+tick 1
+client move 8.5 -48.233632 8.5 air
+tick 1
+client move 8.5 -48.46415936 8.5 air
+tick 1
+client move 8.5 -48.7684761728 8.5 air
+tick 1
+client move 8.5 -49.145106649344 8.5 air
+tick 1
+client move 8.5 -49.592604516357 8.5 air
+tick 1
+client move 8.5 -50.10955242603 8.5 air
+tick 1
+client move 8.5 -50.694561377509 8.5 air
+tick 1
+client move 8.5 -51.346270149959 8.5 air
+tick 1
+client move 8.5 -52.06334474696 8.5 air
+tick 1
+client move 8.5 -52.844477852021 8.5 air
+tick 1
+client move 8.5 -53.68838829498 8.5 air
+tick 1
+client move 8.5 -54.593820529081 8.5 air
+tick 1
+client move 8.5 -55.559544118499 8.5 air
+tick 1
+client move 8.5 -56.584353236129 8.5 air
+tick 1
+client move 8.5 -57.667066171407 8.5 air
+tick 1
+client move 8.5 -58.806524847978 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 20
+gamerule fall_damage true
+gamemode creative AgentS6
+tp AgentS6 8.5 -48.0 8.5
+tick 1
+client move 8.5 -48.0784 8.5 air
+tick 1
+client move 8.5 -48.233632 8.5 air
+tick 1
+client move 8.5 -48.46415936 8.5 air
+tick 1
+client move 8.5 -48.7684761728 8.5 air
+tick 1
+client move 8.5 -49.145106649344 8.5 air
+tick 1
+client move 8.5 -49.592604516357 8.5 air
+tick 1
+client move 8.5 -50.10955242603 8.5 air
+tick 1
+client move 8.5 -50.694561377509 8.5 air
+tick 1
+client move 8.5 -51.346270149959 8.5 air
+tick 1
+client move 8.5 -52.06334474696 8.5 air
+tick 1
+client move 8.5 -52.844477852021 8.5 air
+tick 1
+client move 8.5 -53.68838829498 8.5 air
+tick 1
+client move 8.5 -54.593820529081 8.5 air
+tick 1
+client move 8.5 -55.559544118499 8.5 air
+tick 1
+client move 8.5 -56.584353236129 8.5 air
+tick 1
+client move 8.5 -57.667066171407 8.5 air
+tick 1
+client move 8.5 -58.806524847978 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 20
+gamemode survival AgentS6
+tp AgentS6 8.5 -48.0 8.5
+tick 1
+client move 8.5 -48.0784 8.5 air
+tick 1
+client move 8.5 -48.233632 8.5 air
+tick 1
+client move 8.5 -48.46415936 8.5 air
+tick 1
+client move 8.5 -48.7684761728 8.5 air
+tick 1
+client move 8.5 -49.145106649344 8.5 air
+tick 1
+client move 8.5 -49.592604516357 8.5 air
+tick 1
+client move 8.5 -50.10955242603 8.5 air
+tick 1
+client move 8.5 -50.694561377509 8.5 air
+tick 1
+client move 8.5 -51.346270149959 8.5 air
+tick 1
+client move 8.5 -52.06334474696 8.5 air
+tick 1
+client move 8.5 -52.844477852021 8.5 air
+tick 1
+client move 8.5 -53.68838829498 8.5 air
+tick 1
+client move 8.5 -54.593820529081 8.5 air
+tick 1
+client move 8.5 -55.559544118499 8.5 air
+tick 1
+client move 8.5 -56.584353236129 8.5 air
+tick 1
+client move 8.5 -57.667066171407 8.5 air
+tick 1
+client move 8.5 -58.806524847978 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 20

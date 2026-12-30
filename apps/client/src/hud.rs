@@ -449,6 +449,8 @@ impl Hud {
     /// and reopens the death screen. Health, absorption and score are entity data: reset to
     /// their default value unless the server asks to keep them (`keep_data`, flag 2).
     pub fn respawn(&mut self, keep_data: bool) {
+        // First slot, unless the server then says otherwise (a change of world).
+        self.selected = 0;
         self.flash_on_set = false;
         self.damage_cooldown = 0;
         self.food = 20;
@@ -1083,6 +1085,17 @@ mod tests {
         (h.absorption, h.score) = (4.0, 17);
         h.respawn(true);
         assert_eq!((h.health, h.absorption, h.score), (7.0, 4.0, 17));
+    }
+
+    /// A respawned player holds its first slot, and its client says so to the server: the server sends
+    /// it none. Before: the slot held at the death stayed, on both sides.
+    #[test]
+    fn a_respawned_player_holds_the_first_slot() {
+        let mut h = Hud::default();
+        h.held_slot(5);
+        let _ = h.take_carried();
+        h.respawn(false);
+        assert_eq!((h.selected, h.take_carried()), (0, Some(0)));
     }
 
     /// Leaving a world forgets its state, not the HUD hidden by the player.

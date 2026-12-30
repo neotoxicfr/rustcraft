@@ -1,0 +1,17 @@
+# Hunger and healing while asleep.
+region 4 -61 4 12 -54 14
+setblock 8 -60 10 minecraft:red_bed[part=foot,facing=south]
+setblock 8 -60 11 minecraft:red_bed[part=head,facing=south]
+tick 1
+gamerule advance_time true
+time set 14000
+effect give AgentS6 minecraft:hunger 100000 199
+settle 29
+effect clear AgentS6 minecraft:hunger
+tick 1
+damage AgentS6 6 minecraft:magic
+tick 1
+effect give AgentS6 minecraft:regeneration 20 0
+tick 1
+client click 8 -60 11 up main
+tick 120

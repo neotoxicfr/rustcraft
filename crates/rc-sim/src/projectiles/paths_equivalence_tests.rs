@@ -135,6 +135,13 @@ fn first_difference(a: &[String], b: &[String]) -> Option<usize> {
     a.iter().zip(b).position(|(x, y)| x != y).or_else(|| (a.len() != b.len()).then(|| a.len().min(b.len())))
 }
 
+/// ECART-CP-06 changed the archers, the two dimension changes and the fishing at once: the steps of
+/// the mobs say how many ticks they last, the player is told its first three attributes and no
+/// absorption, the game time told is the one before the tick. For the archers also: a hit is told by the
+/// damage event, the voice of the player hurt draws nothing, its fights are told. All undone, the values
+/// stored before come back (measured): archers 0x17ff_edf5_fdae_01a7, dimension changes
+/// 0x5bf6_879e_7457_2110 and 0x9b7b_5ed8_f829_ff49 (bare walk), fishing 0x27d9_c6e7_4ab6_46f4.
+///
 /// Every path of `paths` gives the trace of the first; the first's fingerprint is `stored`
 /// (Windows only: the libc's sine and cosine differ elsewhere, as for the other fingerprints).
 /// Every sabotage of `faults` must change the trace.
@@ -314,11 +321,15 @@ fn shoot_at_player(p: &mut Probe, id: i32) {
 /// ECART-M16: an item stopped by a block is sent at its full place when the encoded step would not
 /// land there; with that rule alone turned off 0x0b07_f227_166a_731b comes back (measured). And a
 /// summoned mob faces exactly south, so the skeleton whose arrow sends the fireball back aims it south
-/// (ECART-M43), and draws nothing for it; with the draw put back and the rule above turned off
-/// 0x1555_0b8f_fa54_7bdb comes back (measured).
+/// (ECART-M43): 0xeca5_a59f_2243_c034 with nothing drawn for it (measured).
+/// ECART-CP-02R: the angle that mob is made with is drawn all the same, then lost; without that draw
+/// alone the value just above comes back (measured).
+/// ECART-CP-09: the player's body simulated by the server says whether it stands on the ground, so a hit
+/// lifts the player who does; with the body keeping that flag to itself 0x06df_856a_7671_f071 comes
+/// back (measured).
 #[test]
 fn archers_trace_is_the_same_on_every_path() {
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0xeca5_a59f_2243_c034);
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x0954_69ed_22e3_66d2);
 }
 
 // ---------- Dimension change during a projectile's tick ----------
@@ -434,11 +445,14 @@ fn check_hit_kept(arrow: Option<&Proj>, place: &str, trace: &mut Vec<String>) {
 /// flat save is announced flat, the only line of the trace that changes, here and in the bare walk
 /// below (0xba44_602b_a8a5_b35a before). ECART-M39: the respawn event carries the whole spawn
 /// information of its packet; with its two lines written as before, 0xcfc8_06c4_14f1_495d and
-/// 0xa224_a03c_17e5_0905 (bare walk) come back (measured).
+/// 0xa224_a03c_17e5_0905 (bare walk) come back (measured). ECART-CP-09: a player whose client still
+/// loads the world it arrives in ticks all the same, so its health, its experience and its absorption
+/// are told at the next tick instead of once loaded; without them 0x3d0d_1cc4_412a_1763 and
+/// 0x4c1a_1ef0_b831_e199 (bare walk) come back (measured).
 #[test]
 fn dimension_change_during_a_tick_keeps_the_parked_slot_whole() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0x3d0d_1cc4_412a_1763);
+    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0xb530_b273_7a44_549f);
 }
 
 /// The write-back after a list change, reached when the move happens during an entity walk that
@@ -448,7 +462,7 @@ fn dimension_change_during_a_tick_keeps_the_parked_slot_whole() {
 fn dimension_change_during_a_bare_walk_writes_the_parked_slot_back() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
     let faults = [("slot-not-written-back", sabotaged(Sabotage::SlotNotWrittenBackAfterListChange))];
-    assert_paths_agree("proj-away-walk", AWAY_PACK, away_mid_walk, &paths, &faults, 0x4c1a_1ef0_b831_e199);
+    assert_paths_agree("proj-away-walk", AWAY_PACK, away_mid_walk, &paths, &faults, 0xd339_9e4c_7c71_713f);
 }
 
 // ---------- Targets and owner in a crowd ----------
@@ -736,10 +750,14 @@ fn fishing(p: &mut Probe, trace: &mut Vec<String>) {
 /// 0xb47d_6464_d92f_c9ea comes back, the value of the code before (measured).
 /// ECART-M16: a bobber is only told to those who hold its chunk, which the scene now sends; without
 /// the light and the blocks of the roof told with it 0x500b_34f8_48a8_c7e5 comes back (measured).
+/// ECART-CP-02R: with nothing around, a movement under 1e-7 is made, like the game's; with it
+/// refused again 0x570a_f290_9895_21d9 comes back (measured).
+/// ECART-CP-11: the bobber splashes and the wear of the rod is drawn before the pitch of its sound; without
+/// either 0x53a4_a6be_3e3d_afce comes back (measured; alone 0x1c85_bc85_83b4_67b9 and 0x9b8a_7975_3d5e_586b).
 #[test]
 fn fishing_is_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x570a_f290_9895_21d9);
+    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x9920_36db_8487_b736);
 }
 
 // ---------- Mace smash of a mob ----------

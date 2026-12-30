@@ -148,28 +148,35 @@ pub trait World {
 /// State written by `World::states_in` for an unloaded cell (no state is that high).
 pub const UNLOADED: u32 = u32::MAX;
 
-/// The world as seen by the local player's collision searches: scaffolding and powder
+/// The world as seen by a player's collision searches: scaffolding and powder
 /// snow have a shape that depends on it (feet height, Shift, fall, boots); the rest
 /// is read as is.
-struct CtxWorld<'a> {
-    w: &'a dyn World,
-    t: &'a Tables,
+pub struct CtxWorld<'a> {
+    pub w: &'a dyn World,
+    pub t: &'a Tables,
     /// Bottom of the player's box.
-    bottom: f64,
+    pub bottom: f64,
     /// Shift held: the player goes down.
-    descending: bool,
+    pub descending: bool,
     /// Fall distance.
-    fall: f64,
+    pub fall: f64,
     /// Leather boots on the feet.
-    boots: bool,
+    pub boots: bool,
     /// Where the player stands (x, z): the border counts from there, whatever box is tested.
-    asker: [f64; 2],
+    pub asker: [f64; 2],
 }
 
 /// Unstable scaffolding: 2/16 slab at the foot of the block.
 const SCAFFOLDING_BOTTOM: Aabb = Aabb { min: [0.0; 3], max: [1.0, 0.125, 1.0] };
 
-impl CtxWorld<'_> {
+impl<'a> CtxWorld<'a> {
+    /// The world as a server looks at it to tell whether a movement ends in a new obstacle:
+    /// scaffolding and powder snow never are one.
+    pub fn without_passable_shapes(w: &'a dyn World, t: &'a Tables) -> Self {
+        let asker = w.asker_position().unwrap_or_default();
+        CtxWorld { w, t, bottom: f64::NEG_INFINITY, descending: false, fall: 0.0, boots: false, asker }
+    }
+
     /// Feet above the top `top` of a shape (within 1e-5, in `f32` like the game).
     fn above(&self, top: f64) -> bool {
         self.bottom > top - f64::from(1.0e-5f32)
@@ -1398,8 +1405,13 @@ pub struct Player {
     boxes: Vec<Aabb>,
     /// Block landed on after a fall since the last tick's report ([`Signals::landed_on`]).
     landed_on: Option<([i32; 3], f64)>,
+    /// Simulated by a server that receives its positions ([`Player::server_tick`]): a movement without
+    /// any vertical part says nothing of the ground.
+    server_side: bool,
     /// Slides along a honey block's side since the last tick's report ([`Signals::honey_slides`]).
     honey_slides: u8,
+    /// Bounced off a block since the flag was last taken: a server tells the others where.
+    pub bounced: bool,
 }
 
 impl Player {
@@ -1458,7 +1470,9 @@ impl Player {
             seen: Vec::new(),
             boxes: Vec::new(),
             landed_on: None,
+            server_side: false,
             honey_slides: 0,
+            bounced: false,
             attrs: DEFAULTS.iter().map(|&(n, v)| (n.to_owned(), Attr { base: v, modifiers: Vec::new() })).collect(),
         }
     }
@@ -2076,11 +2090,11 @@ impl Player {
         }
     }
 
-    fn jump_from_ground(&mut self, w: &dyn World, t: &Tables) {
+    fn jump_from_ground(&mut self, w: &dyn World, t: &Tables) -> bool {
         let factor = self.block_jump_factor(w, t);
         let p = self.attr("minecraft:jump_strength") as f32 * factor + self.jump_boost_power();
         if p <= 1.0e-5 {
-            return;
+            return false;
         }
         self.vel[1] = f64::from(p).max(self.vel[1]);
         if self.sprinting {
@@ -2088,6 +2102,7 @@ impl Player {
             self.vel[0] += f64::from(-sin_t(r) * 0.2);
             self.vel[2] += f64::from(cos_t(r) * 0.2);
         }
+        true
     }
 
     /// The speeds too small to count, forgotten at the start of the AI step: the two horizontal
@@ -2106,8 +2121,12 @@ impl Player {
     /// unknown but `shift`: currents, small speeds dropped, movement without input (friction,
     /// gravity, collisions), effects of the blocks touched. The caller places the body first (the
     /// client's position, look, pose and state) and keeps only its velocity and its ground flag.
-    pub fn server_tick(&mut self, shift: bool, w: &dyn World, t: &Tables) {
+    /// Returns the movement made, if any: its start, its end, and what was wanted before the
+    /// collisions.
+    #[allow(clippy::type_complexity)]
+    pub fn server_tick(&mut self, shift: bool, w: &dyn World, t: &Tables) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
         let input = Input { shift, ..Input::default() };
+        self.server_side = true;
         self.old_pos = self.pos;
         self.descending = shift;
         self.was_in_powder_snow = self.in_powder_snow;
@@ -2119,16 +2138,40 @@ impl Player {
         self.update_fluids(w, t);
         self.drop_tiny_velocity();
         self.travel(0.0, 0.0, input, w, t);
+        let moved = self.moves.last().copied();
         self.block_effects(input, w, t);
         self.landed_on = None;
         self.honey_slides = 0;
+        moved
+    }
+
+    /// The movement `d` told by the player's client, for the body the server simulates: held by the
+    /// last block crossed (cobweb and the like), it is slowed down, once, and loses its velocity.
+    pub fn server_told_movement(&mut self, d: [f64; 3]) -> [f64; 3] {
+        if l2(self.stuck) <= 1.0e-7 {
+            return d;
+        }
+        self.vel = [0.0; 3];
+        let held = std::mem::take(&mut self.stuck);
+        std::array::from_fn(|k| d[k] * held[k])
+    }
+
+    /// End of the movement told by the player's client, wanted as `d` and made as `m` up to where the
+    /// body stands: the block there slows the velocity the server holds.
+    pub fn server_told_end(&mut self, d: [f64; 3], m: [f64; 3], w: &dyn World, t: &Tables) {
+        self.server_side = true;
+        if d[1] != 0.0 {
+            self.on_ground = d[1] < 0.0 && d[1] != m[1];
+        }
+        self.update_support(&self.ctx(w, t));
+        self.slow_by_block(w, t);
     }
 
     /// The jump a server recognizes in its player's movement (it left the ground upwards): the
-    /// velocity of a jump from where the body stands.
-    pub fn server_jump(&mut self, w: &dyn World, t: &Tables) {
+    /// velocity of a jump from where the body stands. False if it has no strength to jump.
+    pub fn server_jump(&mut self, w: &dyn World, t: &Tables) -> bool {
         self.update_support(&self.ctx(w, t));
-        self.jump_from_ground(w, t);
+        self.jump_from_ground(w, t)
     }
 
     /// Jump boost bonus: 0.1 × (amplifier + 1).
@@ -2614,8 +2657,11 @@ impl Player {
         let cx = (d[0] - m[0]).abs() >= 1.0e-5;
         let cz = (d[2] - m[2]).abs() >= 1.0e-5;
         self.horizontal_collision = cx || cz;
-        self.vertical_collision = d[1] != m[1];
-        self.on_ground = self.vertical_collision && d[1] < 0.0;
+        // Its own client looks for the ground at every movement, a server only at those with a height.
+        if d[1] != 0.0 || !self.server_side {
+            self.vertical_collision = d[1] != m[1];
+            self.on_ground = self.vertical_collision && d[1] < 0.0;
+        }
         self.update_support(&self.ctx(w, t));
         self.minor_collision = self.horizontal_collision && {
             let r = self.yaw * DEG;
@@ -2648,7 +2694,12 @@ impl Player {
         if (d[1] != 0.0 && self.vertical_collision) || self.horizontal_collision {
             self.restitute(cx, cz, m, input, w, t);
         }
-        // Speed factor of the block (§ 4.4): none in flight nor while gliding.
+        self.slow_by_block(w, t);
+        self.update_auto_jump(before, input, w, t);
+    }
+
+    /// Speed factor of the block (§ 4.4): none in flight nor while gliding.
+    fn slow_by_block(&mut self, w: &dyn World, t: &Tables) {
         if !self.flying && !self.fall_flying {
             // Occupied block, otherwise (outside a water block and bubble column) the slowing one.
             let here = Self::state_at(w, self.block_pos());
@@ -2662,7 +2713,6 @@ impl Player {
             self.vel[0] *= f64::from(f);
             self.vel[2] *= f64::from(f);
         }
-        self.update_auto_jump(before, input, w, t);
     }
 
     /// Stop on the blocked axes, or bounce (§ 6.7). A zero vertical speed with a bounciness above 0
@@ -2678,6 +2728,7 @@ impl Player {
         if cz {
             out[2] = -v[2] * r;
         }
+        let mut bounced = r > 0.0 && (cx || cz);
         if self.vertical_collision {
             let g = self.effective_gravity();
             if self.on_ground {
@@ -2696,7 +2747,9 @@ impl Player {
                 (0.0, 1.0)
             };
             out[1] = (gc - v[1]) * drag * r;
+            bounced |= r > 0.0;
         }
+        self.bounced |= bounced;
         if out.iter().all(|c| c.is_finite()) {
             self.vel = out;
         }

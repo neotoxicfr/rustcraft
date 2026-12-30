@@ -3,14 +3,24 @@ import com.mojang.authlib.services.ServicesKeySet;
 import com.mojang.brigadier.ParseResults;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.serialization.Dynamic;
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
+import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandler;
+import io.netty.channel.ChannelInitializer;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.util.ReferenceCountUtil;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.InetAddress;
 import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
@@ -23,6 +33,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Queue;
@@ -37,14 +48,31 @@ import net.minecraft.SystemReport;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Registry;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.Connection;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.PlainTextContents;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerCombatKillPacket;
+import net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
+import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
+import net.minecraft.network.protocol.game.ServerboundClientTickEndPacket;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.Bootstrap;
@@ -54,11 +82,14 @@ import net.minecraft.server.WorldLoader;
 import net.minecraft.server.WorldStem;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkMap;
+import net.minecraft.server.level.ServerEntity;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.progress.LoggingLevelLoadListener;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerConnectionListener;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.server.network.ServerHandshakePacketListenerImpl;
 import net.minecraft.server.notifications.EmptyNotificationService;
 import net.minecraft.server.notifications.NotificationManager;
 import net.minecraft.server.packs.repository.PackRepository;
@@ -74,8 +105,12 @@ import net.minecraft.util.Util;
 import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.util.debugchart.LocalSampleLogger;
 import net.minecraft.util.debugchart.SampleLogger;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Input;
+import net.minecraft.world.food.FoodData;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
@@ -95,6 +130,8 @@ import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.storage.LevelDataAndDimensions;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.PrimaryLevelData;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Reference server (development tool, never run by Rustcraft): the installed official game's own
@@ -105,7 +142,8 @@ import net.minecraft.world.level.storage.PrimaryLevelData;
  * <pre>
  *   scene &lt;world&gt; [keep]     plays the scenes listed on the standard input, one a line, separated by
  *                            tabs: record, folder of the world's copy, scripts to play one after another
- *   gen   &lt;world&gt; &lt;seed&gt; &lt;preset&gt; &lt;structures&gt; &lt;dimension&gt; &lt;cx0&gt; &lt;cz0&gt; &lt;cx1&gt; &lt;cz1&gt;
+ *   gen                      makes the worlds listed on the standard input, one a line, separated by tabs:
+ *                            folder, seed, preset, structures, dimension, cx0, cz0, cx1, cz1
  *   serve &lt;world&gt; &lt;port&gt; &lt;seconds&gt;
  * </pre>
  *
@@ -168,29 +206,46 @@ public class RefServer extends MinecraftServer {
         // Its static generator would take a seed in the first scene which has one, and only there.
         Class.forName("net.minecraft.world.level.block.entity.EnchantingTableBlockEntity");
         report("started", since(start));
-        Path world = Path.of(args[1]).toAbsolutePath();
         return switch (args[0]) {
-            case "scene" -> scenes(world, args.length > 2);
-            case "gen" -> open(world, new NewWorld(Long.parseLong(args[2]), args[3], Boolean.parseBoolean(args[4])), true,
-                server -> server.generate(world, args[5], Arrays.stream(args, 6, 10).mapToInt(Integer::parseInt).toArray()));
-            case "serve" -> open(world, null, true, server -> server.serve(Integer.parseInt(args[2]), Long.parseLong(args[3])));
+            case "scene" -> scenes(Path.of(args[1]).toAbsolutePath(), args.length > 2);
+            case "gen" -> worlds();
+            case "serve" -> open(Path.of(args[1]).toAbsolutePath(), null, true,
+                server -> server.serve(Integer.parseInt(args[2]), Long.parseLong(args[3])));
             default -> throw new IllegalArgumentException(args[0]);
         };
+    }
+
+    private static List<String[]> listed() {
+        return new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).lines().map(line -> line.split("\t")).toList();
+    }
+
+    /** Each world by its own server: nothing passes from one to the next. */
+    private static boolean worlds() throws Exception {
+        boolean ok = true;
+        for (String[] w : listed()) {
+            long start = System.nanoTime();
+            Path world = Path.of(w[0]).toAbsolutePath();
+            var create = new NewWorld(Long.parseLong(w[1]), w[2], Boolean.parseBoolean(w[3]));
+            int[] box = Arrays.stream(w, 5, 9).mapToInt(Integer::parseInt).toArray();
+            DECORATED.clear();
+            boolean made = open(world, create, true, server -> server.generate(world, w[4], box));
+            report("world", w[0], made ? "ok" : "failed", since(start));
+            ok &= made;
+        }
+        return ok;
     }
 
     /** Each scene in its own copy of the world and its own server: nothing passes from one to the next. */
     private static boolean scenes(Path world, boolean keep) throws Exception {
         boolean ok = true;
-        BufferedReader list = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-        for (String line; (line = list.readLine()) != null; ) {
-            String[] w = line.split("\t");
+        for (String[] w : listed()) {
             long start = System.nanoTime();
             Path record = Path.of(w[0]), copy = Path.of(w[1]);
             copyWorld(world, copy);
             int[] ticks = {0};
             boolean played = open(copy, null, keep, server -> {
-                try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(record, StandardCharsets.UTF_8))) {
-                    Scene scene = new Scene(server, out);
+                try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(record, StandardCharsets.UTF_8));
+                     Scene scene = new Scene(server, out)) {
                     for (int i = 2; i < w.length; i++) scene.play(Path.of(w[i]));
                     // An empty record would pass for a scene in which nothing changes.
                     if (scene.level == null && !keep) throw new IllegalArgumentException("records nothing: no `region`");
@@ -265,6 +320,8 @@ public class RefServer extends MinecraftServer {
     private final boolean save;
     private final Job job;
     private boolean failed;
+    /** Open to guests: from the first of them on. */
+    private boolean published;
     /** True while the game computes: what is thrown then comes from the game, not from the scene. */
     private boolean computing;
 
@@ -333,15 +390,13 @@ public class RefServer extends MinecraftServer {
     private void generate(Path world, String dimension, int[] box) throws IOException {
         ServerLevel level = getLevel(ResourceKey.create(Registries.DIMENSION, Identifier.parse(dimension)));
         if (level == null) throw new IllegalArgumentException("no dimension " + dimension);
-        int n = 0;
         computing = true;
         for (int z = box[1]; z <= box[3]; z++)
-            for (int x = box[0]; x <= box[2]; x++, n++) level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, true);
+            for (int x = box[0]; x <= box[2]; x++) level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, true);
         // What the chunks have started (light, neighbours) ends before the save.
         finishTasks();
         computing = false;
         Files.write(world.resolveSibling(world.getFileName() + ".order"), DECORATED);
-        report("generated", n);
     }
 
     // ---- serve ----
@@ -361,7 +416,7 @@ public class RefServer extends MinecraftServer {
 
     // ---- ticks ----
 
-    private static Field field(Class<?> owner, String name) {
+    static Field field(Class<?> owner, String name) {
         try {
             Field f = owner.getDeclaredField(name);
             f.setAccessible(true);
@@ -371,8 +426,19 @@ public class RefServer extends MinecraftServer {
         }
     }
 
+    private static final Field ENTITIES = field(ServerLevel.class, "ENTITY_COUNTER");
+
     private static void nextEntity(int number) throws IllegalAccessException {
-        ((AtomicInteger) field(ServerLevel.class, "ENTITY_COUNTER").get(null)).set(number - 1);
+        ((AtomicInteger) ENTITIES.get(null)).set(number - 1);
+    }
+
+    /** Number of the last entity created. */
+    static int lastEntity() {
+        try {
+            return ((AtomicInteger) ENTITIES.get(null)).get();
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static final Field DEADLINE = field(MinecraftServer.class, "nextTickTimeNanos");
@@ -398,13 +464,45 @@ public class RefServer extends MinecraftServer {
         return done;
     }
 
-    /** One tick on the scene's clock, which stands still during the tick. */
-    private void step() throws IllegalAccessException {
+    /** One tick on the scene's clock, which stands still during the tick; the packets of the guests come first. */
+    private void step(List<Guest> guests) throws Exception {
         FixedSeeds.elapsed += TICK;
+        for (Guest guest : guests) guest.act();
         computing = true;
         tickUntil(FixedSeeds.elapsed + TICK);
         finishTasks();
         computing = false;
+    }
+
+    private static final Field TICKS = field(MinecraftServer.class, "tickCount");
+    private static final Field LATENCIES = field(PlayerList.class, "sendAllPlayerInfoIn");
+    private static final Field SESSION = field(ServerConnectionListener.class, "sessionId");
+    private static final Field STATUS = field(MinecraftServer.class, "status");
+    private static final Field TRACKED = field(ChunkMap.class, "entityMap");
+    private static final Field TRACKER_TICKS = field(ServerEntity.class, "tickCount");
+    private static final Field TRACKER_DELAY = field(ServerEntity.class, "teleportDelay");
+
+    /** The world opens to guests. The two sides of a comparison do not take as many ticks to load their
+     * chunks: the clock and what the game counts in ticks go to the next minute, from which they agree. */
+    private void publish() throws ReflectiveOperationException {
+        published = true;
+        int ticks = (getTickCount() / 1200 + 1) * 1200;
+        TICKS.setInt(this, ticks);
+        FixedSeeds.elapsed = ticks * TICK;
+        LATENCIES.setInt(getPlayerList(), 0);
+        for (ServerPlayer player : getPlayerList().getPlayers()) {
+            Object tracked = ((Int2ObjectMap<?>) TRACKED.get(player.level().getChunkSource().chunkMap)).get(player.getId());
+            Object tracker = field(tracked.getClass(), "serverEntity").get(tracked);
+            TRACKER_TICKS.setInt(tracker, 0);
+            TRACKER_DELAY.setInt(tracker, 0);
+        }
+        // Drawn at each start by the game; the same for all its connections.
+        SESSION.set(getConnection(), new UUID(0, 0));
+        // What a player's own server says of itself: the loop which makes it does not run here.
+        setMotd(PLAYER + " - " + getWorldData().getLevelName());
+        Method status = MinecraftServer.class.getDeclaredMethod("buildServerStatus");
+        status.setAccessible(true);
+        STATUS.set(this, status.invoke(this));
     }
 
     // ---- answers the game asks of every server ----
@@ -421,7 +519,7 @@ public class RefServer extends MinecraftServer {
     @Override public int getCommandSpamThresholdSeconds() { return 0; }
     @Override public int getChatSpamThresholdSeconds() { return 0; }
     @Override public boolean useNativeTransport() { return false; }
-    @Override public boolean isPublished() { return false; }
+    @Override public boolean isPublished() { return published; }
     @Override public int getMaxPlayers() { return 8; }
     @Override public boolean shouldInformAdmins() { return false; }
     /** The others are guests, as on a world open to the local network. */
@@ -441,15 +539,20 @@ public class RefServer extends MinecraftServer {
         @Override public Optional<GameProfile> fetchById(UUID id) { return Optional.empty(); }
     }
 
+    static String text(BlockState state) {
+        return Scene.text(state);
+    }
+
     // ---- scenes ----
 
     /** A script played by one simulated player; writes what changed after each recorded tick. */
-    private static class Scene {
+    private static class Scene implements AutoCloseable {
         final RefServer server;
         final PrintWriter out;
         /** Its `player` changes when the player comes back to life. */
         final ServerGamePacketListenerImpl client;
         final EmbeddedChannel channel;
+        final DataScenes data;
         int tick;
         /** The last `random`, 3 when none is imposed. */
         int imposed = 3;
@@ -459,11 +562,16 @@ public class RefServer extends MinecraftServer {
         BlockPos low, high;
         BlockState[] last;
 
+        /** In the order in which they came. */
+        final List<Guest> guests = new ArrayList<>();
+
         Scene(RefServer server, PrintWriter out) {
             this.server = server;
             this.out = out;
             Util.setTimeSource(() -> FixedSeeds.elapsed);
             GameProfile who = new GameProfile(UUIDUtil.createOfflinePlayerUUID(PLAYER), PLAYER);
+            // Alone in its own world, where nothing is said of who sleeps.
+            server.setSingleplayerProfile(who);
             CommonListenerCookie cookie = CommonListenerCookie.createInitial(who, false);
             var player = new ServerPlayer(server, server.overworld(), who, cookie.clientInformation());
             Connection connection = new Connection(PacketFlow.SERVERBOUND);
@@ -473,6 +581,7 @@ public class RefServer extends MinecraftServer {
             // The player's own tick (items picked up, hunger, effects, statistics...) is run by its
             // connection, after the levels: the listener adds it itself to those which come from outside.
             server.getConnection().getConnections().add(connection);
+            data = new DataScenes(server, client, out, () -> tick, this::play);
         }
 
         void play(Path script) throws Exception {
@@ -509,6 +618,12 @@ public class RefServer extends MinecraftServer {
                 case "load" -> load(numbers(line, 4));
                 case "seed" -> FixedSeeds.restart(numbers(line, 1)[0]);
                 case "nextid" -> nextEntity(numbers(line, 1)[0]);
+                case "watch" -> {
+                    if (!line.equals("watch player")) throw new IllegalArgumentException("player expected");
+                    watched = true;
+                    said.clear();
+                }
+                case "client" -> actions.add(action(line.split("\\s+")));
                 case "random" -> {
                     int value = List.of("min", "mid", "max", "drawn").indexOf(line.substring(word.length()).trim());
                     if (value < 0) throw new IllegalArgumentException("min, mid, max or drawn expected");
@@ -519,14 +634,16 @@ public class RefServer extends MinecraftServer {
                 case "settle" -> {
                     for (int i = numbers(line, 1)[0]; i > 0; i--) step();
                 }
+                case "guest" -> guest(line.split("\\s+", 3));
                 case "tick", "wait" -> {
                     for (int i = numbers(line, 1)[0]; i > 0; i--) {
-                        step();
                         tick++;
+                        step();
                         record();
                     }
                 }
                 default -> {
+                    if (data.play(line)) return;
                     // `/tick freeze` is the game's, `tick 5` ours.
                     if (line.startsWith("/")) line = line.substring(1);
                     CommandSourceStack source = server.createCommandSourceStack();
@@ -556,13 +673,25 @@ public class RefServer extends MinecraftServer {
             random.set(owner, value == 3 ? drawn : new Imposed(drawn, value));
         }
 
-        private void step() throws IllegalAccessException {
+        private void step() throws Exception {
             Imposed.draws = 0;
             // A player come back to life has a new generator.
             impose(PLAYER_RANDOM, client.player, imposed);
             answerAsClient();
-            server.step();
-            channel.releaseOutbound();
+            for (Runnable a; (a = actions.poll()) != null; ) a.run();
+            client.handleClientTickEnd(ServerboundClientTickEndPacket.INSTANCE);
+            server.step(guests);
+            said.clear();
+            for (Object packet; (packet = channel.readOutbound()) != null; ) {
+                hear(packet);
+                ReferenceCountUtil.release(packet);
+            }
+            for (Guest guest : guests) {
+                guest.receive();
+                guest.lines.toString().lines().forEach(l -> out.printf("%d n %s %s\n", tick, guest.name, l));
+                guest.lines.setLength(0);
+            }
+            guests.removeIf(guest -> !guest.channel.isOpen());
             // An error in the player's tick only shows in the game's log, and the world goes on without it.
             if (!channel.isOpen()) throw new IllegalStateException("the player has left the world (see the game's log)");
         }
@@ -574,15 +703,85 @@ public class RefServer extends MinecraftServer {
          * it the server keeps the chunks of the place the player left). */
         private void answerAsClient() throws IllegalAccessException {
             if (!client.hasClientLoaded()) client.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
-            if (AWAITED_POSITION.get(client) == null) return;
+            var to = (Vec3) AWAITED_POSITION.get(client);
+            if (to == null) return;
+            // Where it was sent, not where the server still has it: a teleport asked by the player's own tick waits for this answer.
             ServerPlayer p = client.player;
             client.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(
-                AWAITED_TELEPORT.getInt(client), p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot()));
+                AWAITED_TELEPORT.getInt(client), to.x, to.y, to.z, p.getYRot(), p.getXRot()));
+        }
+
+        /** What the client does next, once it has answered. */
+        private final Queue<Runnable> actions = new ArrayDeque<>();
+        /** Number of its last use of an item or of a block. */
+        private int sequence;
+
+        /** The packet a `client` line stands for, handled at the start of the next tick, like those which come from outside. */
+        private Runnable action(String[] w) {
+            int n = w.length;
+            return switch (n > 1 ? w[1] + " " + n : "") {
+                case "move 6" -> {
+                    var to = new Vec3(Double.parseDouble(w[2]), Double.parseDouble(w[3]), Double.parseDouble(w[4]));
+                    boolean ground = choice(w[5], "ground", "air");
+                    yield () -> client.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(to, ground, false));
+                }
+                case "look 4" -> {
+                    float yaw = Float.parseFloat(w[2]), pitch = Float.parseFloat(w[3]);
+                    yield () -> client.handleMovePlayer(new ServerboundMovePlayerPacket.Rot(yaw, pitch, client.player.onGround(), false));
+                }
+                case "use 3" -> {
+                    InteractionHand hand = hand(w[2]);
+                    yield () -> client.handleUseItem(new ServerboundUseItemPacket(hand, ++sequence, client.player.getYRot(), client.player.getXRot()));
+                }
+                case "click 7" -> {
+                    BlockPos at = block(w);
+                    Direction face = Direction.valueOf(w[5].toUpperCase(Locale.ROOT));
+                    var hit = new BlockHitResult(Vec3.atCenterOf(at).relative(face, 0.5), face, at, false);
+                    InteractionHand hand = hand(w[6]);
+                    yield () -> client.handleUseItemOn(new ServerboundUseItemOnPacket(hand, hit, ++sequence));
+                }
+                case "dig 7" -> {
+                    BlockPos at = block(w);
+                    Direction face = Direction.valueOf(w[5].toUpperCase(Locale.ROOT));
+                    var what = ServerboundPlayerActionPacket.Action.valueOf(w[6].toUpperCase(Locale.ROOT) + "_DESTROY_BLOCK");
+                    yield () -> client.handlePlayerAction(new ServerboundPlayerActionPacket(what, at, face, ++sequence));
+                }
+                case "release 2" -> () -> client.handlePlayerAction(new ServerboundPlayerActionPacket(
+                    ServerboundPlayerActionPacket.Action.RELEASE_USE_ITEM, BlockPos.ZERO, Direction.DOWN));
+                case "wake 2" -> command(ServerboundPlayerCommandPacket.Action.STOP_SLEEPING);
+                case "glide 2" -> command(ServerboundPlayerCommandPacket.Action.START_FALL_FLYING);
+                case "sprint 3" -> command(choice(w[2], "on", "off")
+                    ? ServerboundPlayerCommandPacket.Action.START_SPRINTING : ServerboundPlayerCommandPacket.Action.STOP_SPRINTING);
+                case "sneak 3" -> {
+                    var keys = new Input(false, false, false, false, false, choice(w[2], "on", "off"), false);
+                    yield () -> client.handlePlayerInput(new ServerboundPlayerInputPacket(keys));
+                }
+                case "respawn 2" -> () -> client.handleClientCommand(
+                    new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
+                default -> throw new IllegalArgumentException("not something a client does here");
+            };
+        }
+
+        private Runnable command(ServerboundPlayerCommandPacket.Action what) {
+            return () -> client.handlePlayerCommand(new ServerboundPlayerCommandPacket(client.player, what));
+        }
+
+        private static InteractionHand hand(String word) {
+            return choice(word, "main", "off") ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
+        }
+
+        private static BlockPos block(String[] w) {
+            return new BlockPos(Integer.parseInt(w[2]), Integer.parseInt(w[3]), Integer.parseInt(w[4]));
+        }
+
+        private static boolean choice(String word, String yes, String no) {
+            if (!word.equals(yes) && !word.equals(no)) throw new IllegalArgumentException(yes + " or " + no + " expected");
+            return word.equals(yes);
         }
 
         /** Waits, the world standing still, until every chunk of the box ticks its entities; then puts
          * the randomness back to its start, whatever the chunks have drawn. */
-        private void load(int[] box) throws IllegalAccessException {
+        private void load(int[] box) throws Exception {
             var rate = server.tickRateManager();
             boolean frozen = rate.isFrozen();
             rate.setFrozen(true);
@@ -609,6 +808,29 @@ public class RefServer extends MinecraftServer {
             client.player.tickCount = 0;
         }
 
+        /** `guest NAME WORDS`: a guest comes, does what its client understands or leaves. */
+        private void guest(String[] words) throws Exception {
+            if (words.length < 3) throw new IllegalArgumentException("guest NAME join, leave or what it does expected");
+            Guest there = guests.stream().filter(g -> g.name.equals(words[1])).findAny().orElse(null);
+            if (words[2].equals("join")) {
+                if (there != null) throw new IllegalArgumentException("already there");
+                there = new Guest(server, words[1]);
+                guests.add(there);
+                there.enter();
+            } else if (there == null) {
+                throw new IllegalArgumentException("not there");
+            } else if (words[2].equals("leave")) {
+                there.leave();
+            } else {
+                there.ask('l', words[2].getBytes(StandardCharsets.UTF_8));
+            }
+        }
+
+        @Override
+        public void close() {
+            guests.forEach(Guest::leave);
+        }
+
         /** The positions of the random ticks have their own sequence. */
         private static final Field RANDOM_TICKS = field(Level.class, "randValue");
 
@@ -623,7 +845,82 @@ public class RefServer extends MinecraftServer {
 
         // ---- record ----
 
-        private void record() {
+        /** After `watch player`. */
+        private boolean watched;
+        /** Texts shown to the player during the last tick. */
+        private final List<String> said = new ArrayList<>();
+
+        private void hear(Object packet) {
+            switch (packet) {
+                case ClientboundBundlePacket b -> b.subPackets().forEach(this::hear);
+                case ClientboundSystemChatPacket p -> said.add((p.overlay() ? "bar:" : "chat:") + words(p.content()));
+                case ClientboundSetActionBarTextPacket p -> said.add("bar:" + words(p.text()));
+                case ClientboundPlayerCombatKillPacket p -> said.add("died:" + words(p.message()));
+                // The client says it itself.
+                case ClientboundGameEventPacket p when p.getEvent() == ClientboundGameEventPacket.NO_RESPAWN_BLOCK_AVAILABLE ->
+                    said.add("chat:block.minecraft.spawn.not_valid");
+                default -> {}
+            }
+        }
+
+        /** A text before its translation: its key and what fills it, without its style. */
+        private static String words(Component text) {
+            StringBuilder s = new StringBuilder();
+            switch (text.getContents()) {
+                case PlainTextContents t -> s.append(t.text());
+                case TranslatableContents t -> {
+                    StringJoiner with = new StringJoiner(";", "(", ")").setEmptyValue("");
+                    for (Object a : t.getArgs()) with.add(a instanceof Component c ? words(c) : String.valueOf(a));
+                    s.append(t.getKey()).append(with);
+                }
+                default -> s.append('?');
+            }
+            text.getSiblings().forEach(c -> s.append(words(c)));
+            return s.toString().replace(' ', '_');
+        }
+
+        private static final Field EXHAUSTION = field(FoodData.class, "exhaustionLevel");
+        private static final Field FOOD_TIMER = field(FoodData.class, "tickTimer");
+        private static final Field LAST_HURT = field(LivingEntity.class, "lastHurt");
+
+        private void recordPlayer() throws IllegalAccessException {
+            ServerPlayer p = client.player;
+            StringBuilder s = new StringBuilder().append(tick).append(" p");
+            var food = p.getFoodData();
+            StringJoiner effects = new StringJoiner(",").setEmptyValue("none"), items = new StringJoiner(",").setEmptyValue("none");
+            p.getActiveEffects().stream().sorted(Comparator.comparing(e -> e.getEffect().getRegisteredName()))
+                .forEach(e -> effects.add(e.getEffect().getRegisteredName() + ":" + e.getAmplifier() + ":" + e.getDuration()));
+            for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+                ItemStack item = p.getInventory().getItem(i);
+                if (!item.isEmpty())
+                    items.add(i + "=" + BuiltInRegistries.ITEM.getKey(item.getItem()) + "*" + item.getCount() + "~" + item.getDamageValue());
+            }
+            var respawn = p.getRespawnConfig();
+            Object[] fields = {
+                "dimension", p.level().dimension().identifier(),
+                "x", bits(p.getX()), "y", bits(p.getY()), "z", bits(p.getZ()), "yaw", bits(p.getYRot()), "pitch", bits(p.getXRot()),
+                "ground", p.onGround(), "pose", p.getPose().name().toLowerCase(Locale.ROOT),
+                "health", bits(p.getHealth()), "absorption", bits(p.getAbsorptionAmount()),
+                "food", food.getFoodLevel(), "saturation", bits(food.getSaturationLevel()), "exhaustion", bits(EXHAUSTION.getFloat(food)),
+                "food_timer", FOOD_TIMER.getInt(food), "air", p.getAirSupply(), "fire", p.getRemainingFireTicks(),
+                "frozen", p.getTicksFrozen(), "fall", bits(p.fallDistance),
+                "cooldown", p.damageCooldownTime, "last_hurt", bits(LAST_HURT.getFloat(p)), "death", p.deathTime,
+                "bed", p.getSleepingPos().map(b -> b.getX() + "," + b.getY() + "," + b.getZ()).orElse("none"), "sleep", p.getSleepTimer(),
+                "level", p.experienceLevel, "progress", bits(p.experienceProgress), "score", p.getScore(),
+                "using", p.getUseItemRemainingTicks(), "effects", effects, "items", items,
+                "respawn", respawn == null ? "none" : words(respawn),
+                "time", p.level().getOverworldClockTime(), "said", said.isEmpty() ? "nothing" : String.join("|", said),
+            };
+            for (Object f : fields) s.append(' ').append(f);
+            out.println(s);
+        }
+
+        private static String words(ServerPlayer.RespawnConfig at) {
+            BlockPos p = at.respawnData().pos();
+            return at.respawnData().dimension().identifier() + "," + p.getX() + "," + p.getY() + "," + p.getZ() + "," + at.forced();
+        }
+
+        private void record() throws IllegalAccessException {
             if (level == null) return;
             int i = 0;
             for (BlockPos p : BlockPos.betweenClosed(low, high)) {
@@ -648,6 +945,7 @@ public class RefServer extends MinecraftServer {
                     bits(speed.x), bits(speed.y), bits(speed.z), bits(e.getYRot()), bits(e.getXRot()),
                     e.onGround(), e instanceof LivingEntity l ? bits(l.getHealth()) : "-", generator(e));
             }
+            if (watched) recordPlayer();
         }
 
         private static final Map<BlockState, String> TEXTS = new HashMap<>();
@@ -682,6 +980,105 @@ public class RefServer extends MinecraftServer {
             } catch (IllegalAccessException x) {
                 throw new IllegalStateException(x);
             }
+        }
+    }
+
+    /**
+     * A player who comes by the network. The bytes on both ways are those of a real connection; its client
+     * is Rustcraft's ({@code crates/rc-client/examples/scripted.rs}, whose requests and answers these are),
+     * so that the two sides of a comparison are asked the same things in the same words.
+     */
+    private static class Guest {
+        /** The program of the client. */
+        private static final String CLIENT = System.getenv("REFERENCE_GUEST");
+        final RefServer server;
+        final String name;
+        final Process client;
+        final Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        final EmbeddedChannel channel;
+        private final DataOutputStream to;
+        private final DataInputStream from;
+        /** Lines of its packets not yet in the record. */
+        final StringBuilder lines = new StringBuilder();
+        /** Bytes of the client kept for the next tick. */
+        private byte[] kept;
+        private boolean left;
+
+        Guest(RefServer server, String name) throws Exception {
+            if (CLIENT == null) throw new IllegalArgumentException("no program for the client of a guest: REFERENCE_GUEST");
+            this.server = server;
+            this.name = name;
+            if (!server.published) server.publish();
+            client = new ProcessBuilder(CLIENT, "play", name).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+            to = new DataOutputStream(client.getOutputStream());
+            from = new DataInputStream(client.getInputStream());
+            channel = new EmbeddedChannel(new ChannelInitializer<Channel>() {
+                @Override
+                protected void initChannel(Channel channel) {
+                    Connection.configureSerialization(channel.pipeline(), PacketFlow.SERVERBOUND, false, null);
+                    connection.configurePacketHandler(channel.pipeline());
+                    connection.setListenerForServerboundHandshake(new ServerHandshakePacketListenerImpl(server, connection));
+                }
+            });
+        }
+
+        /** The login and the configuration, the world standing still; the client's last answer, upon which
+         * the player comes into the world, waits for the next tick. */
+        void enter() throws Exception {
+            // No account is checked; yet the player is told of a server which checks them.
+            server.setUsesAuthentication(false);
+            for (int turn = 0; turn < 1000; turn++) {
+                int before = lines.length();
+                byte[] sent = ask('t');
+                if (lines.indexOf(" configuration finish_configuration ", before) >= 0) {
+                    server.setUsesAuthentication(true);
+                    kept = sent;
+                    server.getConnection().getConnections().add(connection);
+                    return;
+                }
+                channel.writeInbound(Unpooled.wrappedBuffer(sent));
+                connection.tick();
+                server.finishTasks();
+                receive();
+                if (!channel.isOpen()) break;
+            }
+            throw new IllegalStateException("does not come into the world (see the game's log)");
+        }
+
+        /** The connection cut; the game sees it in the next tick. */
+        void leave() {
+            left = true;
+            client.destroy();
+            channel.close();
+        }
+
+        /** One tick of the client, whose packets the game takes in at once. */
+        void act() throws IOException {
+            byte[] sent = kept == null ? ask('t') : kept;
+            kept = null;
+            if (channel.isOpen()) channel.writeInbound(Unpooled.wrappedBuffer(sent));
+        }
+
+        /** The client reads what the game has sent it. */
+        void receive() throws IOException {
+            ByteArrayOutputStream all = new ByteArrayOutputStream();
+            for (ByteBuf part; (part = channel.readOutbound()) != null; part.release()) part.readBytes(all, part.readableBytes());
+            if (all.size() > 0) ask('b', all.toByteArray());
+        }
+
+        /** Asks the client something; keeps the lines it gives and returns its bytes for the game. */
+        byte[] ask(char what, byte... with) throws IOException {
+            if (left) return new byte[0];
+            to.writeByte(what);
+            to.writeInt(with.length);
+            to.write(with);
+            to.flush();
+            byte kind = from.readByte();
+            String told = new String(from.readNBytes(from.readInt()), StandardCharsets.UTF_8);
+            byte[] sent = from.readNBytes(from.readInt());
+            if (kind != 'k') throw new IllegalStateException("client of " + name + ": " + told);
+            lines.append(told);
+            return sent;
         }
     }
 

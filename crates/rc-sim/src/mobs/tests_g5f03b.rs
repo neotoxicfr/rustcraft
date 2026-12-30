@@ -466,7 +466,7 @@ fn sheared_mooshroom_hands_over_the_conversion_state_but_not_the_hit_delay() {
     cow.temporary_invulnerability_ticks = 0;
     let _ = p.take_events();
     assert!(p.s.mob_hurt(&mut cow, "minecraft:generic", 1.0, Some(Ent::Player), None), "hit refused");
-    let hurt_sent = p.take_events().iter().any(|e| matches!(e, Event::Entity(EntityEvent::Hurt { id, .. }) if *id == cow_id));
+    let hurt_sent = p.take_events().iter().any(|e| matches!(e, Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id, .. })) if *id == cow_id));
     assert!(hurt_sent, "the hit after the shearing must land in full (hurt event)");
     p.s.mobs.list.put(i, cow);
     cleanup(p, dir);

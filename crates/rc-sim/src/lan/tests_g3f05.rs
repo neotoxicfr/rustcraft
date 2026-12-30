@@ -58,7 +58,9 @@ pub(super) fn open(tag: &str) -> T {
     s.teleport = None;
     s.game_mode = 0;
     s.on_ground = true;
-    s.load_now(&[(-1, -1), (-1, 0), (0, -1), (0, 0)]);
+    // Those around the four of the middle too: a guest gets a chunk once its neighbours are there.
+    let square: Vec<_> = (-2..=1).flat_map(|x| (-2..=1).map(move |z| (x, z))).collect();
+    s.load_now(&square);
     let stone = s.default_state("minecraft:stone");
     let air = s.default_state("minecraft:air");
     for x in -6..=6 {
@@ -74,6 +76,7 @@ pub(super) fn open(tag: &str) -> T {
     s.sent.insert((0, 0));
     // The guests arrive two blocks from the host.
     s.level.spawn_pos = [0, FLOOR + 1, 2];
+    crate::nbtio::set(&mut s.rules, "minecraft:respawn_radius", rc_proto::nbt::Nbt::Int(0));
     crate::lan::announce::LOCAL_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
     let t = T { s, session, dir };
     drain(&t);
@@ -83,7 +86,10 @@ pub(super) fn open(tag: &str) -> T {
 pub(super) fn drain(t: &T) -> Vec<Event> {
     let mut out = Vec::new();
     while let Ok(e) = t.session.events.try_recv() {
-        out.push(e);
+        match e {
+            Event::Bundle(all) => out.extend(all),
+            e => out.push(e),
+        }
     }
     out
 }
@@ -294,14 +300,21 @@ fn skin_arm_and_spectator() {
     // The host sees the guest.
     let host = drain(&t);
     assert!(host.iter().any(|e| matches!(e, Event::Entity(rc_client::EntityEvent::Add(a)) if a.id == g.id)), "guest on the host");
-    // Spectator: removed on the guest's side (non-spectator).
+    // Spectator: removed on the guest's side (non-spectator), once either moves.
     t.s.game_mode = 3;
-    t.s.lan_tick();
-    let ps = guest_packets(&g);
-    let rm = ids(&t).remove_entities;
-    assert!(ps.iter().any(|p| id_of(p) == rm && body(p)[1..].starts_with(&varint(hid))), "spectator hidden");
-    // Back to survival: added again.
+    let removed = |t: &mut T| {
+        t.s.lan_tick();
+        let rm = ids(t).remove_entities;
+        guest_packets(&g).iter().any(|p| id_of(p) == rm && body(p)[1..].starts_with(&varint(hid)))
+    };
+    assert!(!removed(&mut t), "nobody has moved");
+    t.s.note_movement();
+    assert!(removed(&mut t), "spectator hidden");
+    // Back to survival: added again, once either moves too.
     t.s.game_mode = 0;
+    t.s.lan_tick();
+    assert!(!guest_told(&t, &g, hid).contains(&Told::Added), "nobody has moved");
+    t.s.note_movement();
     t.s.lan_tick();
     assert!(guest_told(&t, &g, hid).contains(&Told::Added), "host added again");
 }
@@ -321,12 +334,14 @@ fn spectator_paired_later_sees_the_invisible_flag() {
     // The host turns spectator: its flags go out, and the guest (survival) stops seeing it.
     t.s.set_game_mode(3);
     t.s.vitals_tick();
-    t.s.lan_tick();
     let hid = t.s.player_id;
+    t.s.note_movement();
+    t.s.lan_tick();
     let removed = ids(&t).remove_entities;
     assert!(guest_packets(&g).iter().any(|p| id_of(p) == removed && body(p)[1..].starts_with(&varint(hid))));
-    // The guest turns spectator in turn: the host is paired again, flags first in its data.
+    // The guest turns spectator in turn: the host is paired again as it moves, flags first in its data.
     t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap().game_mode = 3;
+    t.s.note_movement();
     t.s.lan_tick();
     let ps = guest_packets(&g);
     let (add, data) = (ids(&t).add_entity, ids(&t).set_entity_data);
@@ -479,10 +494,12 @@ fn observer_paired_later_holds_the_effect_particles_and_ambient_flag() {
     assert_eq!(held_by_host, Some(guest_with_haste), "guest already paired: told by the sync");
     // The host no longer holds the guest's chunk: the guest leaves its view, then comes back.
     t.s.sent.remove(&(0, 0));
+    t.s.note_movement();
     t.s.lan_tick();
     follow_effect_data(&mut held_by_host, host_told(&t, g.id));
     assert_eq!(held_by_host, None, "guest out of the host's view");
     t.s.sent.insert((0, 0));
+    t.s.note_movement();
     t.s.lan_tick();
     follow_effect_data(&mut held_by_host, host_told(&t, g.id));
     assert_eq!(held_by_host, Some(guest_with_haste), "guest paired again with its list");
@@ -1305,7 +1322,7 @@ fn guest_vitals(t: &T) -> (f32, i32) {
 /// One tick of the integrated server: world and host, then the guests.
 pub(super) fn server_tick(t: &mut T) {
     t.s.game_tick();
-    t.s.lan_tick();
+    t.s.lan_guests_tick();
     t.s.tick += 1;
 }
 
@@ -1409,7 +1426,7 @@ pub(super) fn sounds_in(t: &T, ps: &[Vec<u8>]) -> Vec<i32> {
 }
 
 /// Positioned sounds among packets `ps`: registry id, volume and pitch.
-fn sound_details(t: &T, ps: &[Vec<u8>]) -> Vec<(i32, f32, f32)> {
+pub(super) fn sound_details(t: &T, ps: &[Vec<u8>]) -> Vec<(i32, f32, f32)> {
     let sound = ids(t).sound;
     ps.iter()
         .filter(|p| id_of(p) == sound)
@@ -1431,7 +1448,12 @@ pub(super) fn sound_id(t: &T, name: &str) -> i32 {
 
 /// Sound events the host received.
 pub(super) fn host_sound_ids(t: &T) -> Vec<i32> {
-    drain(t)
+    sound_ids(&drain(t))
+}
+
+/// Sound events among `events`.
+pub(super) fn sound_ids(events: &[Event]) -> Vec<i32> {
+    events
         .iter()
         .filter_map(|e| match e {
             Event::Sound(s) => match s.sound {

@@ -644,7 +644,9 @@ impl Server {
                 let (old, pos) = (self.life.inside_old.unwrap_or(self.pos), self.pos);
                 self.life.inside.finish(old, pos, &mut sc.moves);
                 self.life.inside_old = Some(pos);
-                player_dy = pos[1] - old[1];
+                // The last movement as it was wanted, else the way made since the last pass.
+                let last = sc.moves.last().and_then(|m| m.wanted);
+                player_dy = last.map_or(pos[1] - old[1], |wanted| wanted[1]);
                 pos
             }
             Who::Mob(m) => {

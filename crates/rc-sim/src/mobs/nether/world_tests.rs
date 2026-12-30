@@ -190,7 +190,7 @@ fn ghast_fireball_reflected() {
             Event::Entity(EntityEvent::Remove(l)) if l.contains(&ball) => {
                 seen.push(format!("ball removed at {ball_at:?}, ghast at {ghast_at:?}"))
             }
-            Event::Entity(EntityEvent::Hurt { id, .. }) => seen.push(format!("hit {id}")),
+            Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id, .. })) => seen.push(format!("hit {id}")),
             Event::Health { health, .. } => seen.push(format!("health {health}")),
             _ => {}
         }

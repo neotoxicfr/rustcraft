@@ -107,7 +107,7 @@ fn dragon_body_part_hit() {
         s.link.send_attack(d + 3).unwrap();
         drain_until(&s, 1, |e| {
             match e {
-                Event::Entity(EntityEvent::Hurt { id, .. }) if *id == d => hurt = true,
+                Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id, .. })) if *id == d => hurt = true,
                 Event::Entity(EntityEvent::Data { id, values }) if *id == d => {
                     for (i, v) in values {
                         if *i == 9

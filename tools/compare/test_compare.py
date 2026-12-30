@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import diff_state  # noqa: E402
 import diff_world  # noqa: E402
+import made  # noqa: E402
 import reference  # noqa: E402
 import report  # noqa: E402
 import run  # noqa: E402
@@ -112,6 +113,27 @@ class Records(unittest.TestCase):
         other = text(line(4, "pig", 1), "4 b 0 0 0 minecraft:air", line(4, "pig", 1, x=3.0))
         self.assertEqual(self.differences(one, other), {"pig.pos": (4, "pig 1 x", "2.0", "3.0", 1)})
 
+    def test_every_field_of_the_player(self):
+        def player(tick: int, health: float, said="nothing", z=0.0) -> str:
+            return f"{tick} p z {double(z)} health {single(health)} food 20 said {said}"
+
+        one = text(player(1, 20), player(2, 20), player(3, 17.5, "chat:key(a;b)"))
+        self.assertEqual(diff_state.read(one).events, 1)
+        self.assertEqual(self.differences(one, text(player(1, 20, z=-0.0), *one.splitlines()[1:])), {})
+        other = text(player(1, 20), player(2, 19), player(3, 17.5), player(4, 17.5))
+        self.assertEqual(
+            self.differences(one, other),
+            {
+                "player.health": (2, "player", "20.0", "19.0", 1),
+                "player.said": (3, "player", "chat:key(a;b)", "nothing", 1),
+                "player.present": (4, "player", "false", "true", 1),
+            },
+        )
+        found = diff_state.compare("1 p air 300 bed none", "1 p air -")
+        self.assertEqual((found.differences, found.not_held), ({}, ["player.air", "player.bed"]))
+        with self.assertRaisesRegex(ValueError, "no value"):
+            diff_state.read("1 p health")
+
     def test_what_our_side_does_not_hold_is_told(self):
         found = diff_state.compare(text(line(1, "item", 1)), text(line(1, "item", 1, rng="-")))
         self.assertEqual((found.differences, found.not_held), ({}, ["item.rng"]))
@@ -150,6 +172,64 @@ class Records(unittest.TestCase):
                 diff_state.compare(text(good, bad), text(good, bad))
         with self.assertRaisesRegex(ValueError, "back in time"):
             diff_state.read(text(line(2, "pig", 1), line(1, "pig", 1)))
+
+
+    def test_draws_told_in_words(self):
+        one = text("0 t loot/stone hand 1 5 nothing", "0 t loot/stone hand 6 9 stone*1", "3 t loot/dirt hand 1 9 dirt*1")
+        self.assertEqual(self.differences(one, one), {})
+        # The same draws, in other runs.
+        cut = text("0 t loot/stone hand 1 2 nothing", "0 t loot/stone hand 3 5 nothing", *one.splitlines()[1:])
+        self.assertEqual(self.differences(one, cut), {})
+        other = text("0 t loot/stone hand 1 3 nothing", "0 t loot/stone hand 4 9 stone*1")
+        self.assertEqual(
+            self.differences(one, other),
+            {"loot/stone": (0, "hand 4", "nothing", "stone*1", 2), "loot/dirt": (3, "hand 1", "dirt*1", "not recorded", 9)},
+        )
+        found = diff_state.compare(one, other)
+        self.assertEqual((found.events, found.subjects), (18, 2))
+
+    def test_long_words_are_cut_where_they_part(self):
+        self.assertEqual(diff_state.parted("same", "sane"), ("same", "sane"))
+        one, other = diff_state.parted("a" * 200 + "b" + "c" * 200, "a" * 200 + "d")
+        self.assertEqual((one, other), ("..." + "a" * 60 + "b" + "c" * 99 + "...", "..." + "a" * 60 + "d"))
+
+
+class Made(unittest.TestCase):
+    """The lines written from the data of the game, here from a few files."""
+
+    FILES = {
+        "recipe/slab": {"type": "minecraft:stonecutting", "ingredient": "#minecraft:rocks", "result": {"id": "minecraft:slab", "count": 2}},
+        "recipe/stair": {"type": "minecraft:stonecutting", "ingredient": ["minecraft:stone"], "result": {"id": "minecraft:stair"}},
+        "tags/item/rocks": {"values": ["minecraft:stone", {"id": "#minecraft:hard", "required": False}, "minecraft:stone"]},
+        "tags/item/hard": {"values": ["minecraft:deepslate"]},
+    }
+
+    def setUp(self):
+        self.data = made.Data.__new__(made.Data)
+        self.data.files = {name: json.dumps(value).encode() for name, value in self.FILES.items()}
+        made.expanded.cache_clear()
+        self.addCleanup(made.expanded.cache_clear)
+        patcher = mock.patch.object(made, "data", lambda: self.data)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_items_of_an_ingredient(self):
+        self.assertEqual(self.data.items("#minecraft:rocks"), ["stone", "deepslate"])
+        self.assertEqual(self.data.items(["minecraft:stone", "minecraft:dirt"]), ["stone", "dirt"])
+
+    def test_an_offer_for_each_recipe(self):
+        lines = made.expanded("distance 3\n  every stonecutting\ntick 1\n").splitlines()
+        self.assertEqual((lines[0], lines[-1]), ("distance 3", "tick 1"))
+        shown = [line.removeprefix("show stonecutting/") for line in lines if line.startswith("show ")]
+        # An offer each, and one more which is not there.
+        slate = ["put", "button0", "button1", "taken"]
+        self.assertEqual(shown, [f"deepslate {case}" for case in slate] + [f"stone {case}" for case in [*slate[:3], "button2", "taken"]])
+
+    def test_a_scene_without_such_lines_is_played_as_it_is(self):
+        self.data.files = {}
+        self.assertEqual(made.expanded("setblock 0 0 0 stone\n# every one\ntick 1\n"), "setblock 0 0 0 stone\n# every one\ntick 1\n")
+        with self.assertRaisesRegex(SystemExit, "every thing: expected shaped"):
+            made.expanded("every thing")
 
 
 class Worlds(InFolder):
@@ -357,7 +437,7 @@ class Run(InFolder):
         self.starts.append(["gen", *words[2:]])
         Path(words[1]).mkdir()
 
-    def play(self, world, scripts, out, before):
+    def play(self, world, scripts, out, before, guest=None):
         self.starts.append([s.name for s in scripts])
         self.assertTrue(world.is_dir())
         self.assertEqual(before.name, "builds.txt")

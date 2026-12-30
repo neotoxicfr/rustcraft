@@ -198,24 +198,22 @@ fn particles_of_a_mixed_effect_list() {
 
 // ---------- Hurt sound ----------
 
-/// The sound follows the type's `effects` field: freezing, berry bush, campfire (burning).
+/// The player is told the damage and its type, from which its client takes the sound: none is sent to it.
 #[test]
-fn hurt_sound_by_effects_field() {
+fn hurt_sound_left_to_the_client() {
+    use rc_client::{EntityEvent, Event};
     let mut w = world("sound");
-    for (ty, sound) in [
-        ("minecraft:freeze", "minecraft:entity.player.hurt_freeze"),
-        ("minecraft:sweet_berry_bush", "minecraft:entity.player.hurt_sweet_berry_bush"),
-        ("minecraft:campfire", "minecraft:entity.player.hurt_on_fire"),
-        ("minecraft:drown", "minecraft:entity.player.hurt_drown"),
-        ("minecraft:generic", "minecraft:entity.player.hurt"),
-    ] {
+    for ty in ["minecraft:freeze", "minecraft:sweet_berry_bush", "minecraft:campfire", "minecraft:drown", "minecraft:generic"] {
         let s = &mut w.p.s;
         s.life.vit.cooldown = 0;
         s.life.vit.health = 20.0;
         let _ = w.p.take_events();
         assert!(w.p.s.hurt(ty, 1.0), "hit {ty} refused");
         let evs = w.p.take_events();
-        assert_eq!(w.sound_count(&evs, sound), 1, "sound of {ty}");
+        assert!(!evs.iter().any(|e| matches!(e, Event::Sound(_))), "sound of {ty}");
+        let types = w.p.s.regs.entries("minecraft:damage_type");
+        let told = |e: &Event| matches!(e, Event::Entity(EntityEvent::Damage(d)) if types[d.source as usize] == ty);
+        assert_eq!(evs.iter().filter(|e| told(e)).count(), 1, "damage of {ty}");
     }
 }
 

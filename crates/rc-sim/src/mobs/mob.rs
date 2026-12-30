@@ -1054,7 +1054,13 @@ impl Mob {
             aggressive: false,
             target: None,
             bound_player_id: None,
-            move_ctl: MoveCtl { op: MoveOp::Wait, wanted: pos, speed_mod: 0.0, strafe_fwd: 0.0, strafe_right: 0.0 },
+            move_ctl: MoveCtl {
+                op: MoveOp::Wait,
+                wanted: [0.0; 3], // a rabbit goes by it before any goal gives a point
+                speed_mod: 0.0,
+                strafe_fwd: 0.0,
+                strafe_right: 0.0,
+            },
             look: LookCtl::default(),
             body: BodyCtl::default(),
             jump_ctl: false,
@@ -1126,6 +1132,9 @@ impl Mob {
             wither: super::wither::Wither::default(),
             leash: None,
         };
+        if kind.is_cube() {
+            m.cube.dir = super::cubes::first_direction(&mut m.rng);
+        }
         if super::recent::handles(kind) {
             super::recent::on_new(&mut m);
         }
@@ -1238,10 +1247,35 @@ impl Mob {
     }
 
     /// It enters another world, where the game makes it again from its compound: its first tick
-    /// there is one more first tick (`mob_refit`).
+    /// there is one more first tick (`mob_refit`), and a cube or a rabbit moves again like a new
+    /// one. Their goals go too: the direction those of a cube had chosen would come back at its
+    /// first tick on the ground, and a rabbit would follow a path of the world it left.
     pub(crate) fn made_again(&mut self) {
         (self.body_fx.dims, self.scale) = (None, 1.0);
         (self.head_yaw_o, self.pitch_o) = (0.0, self.pitch);
+        if self.kind.is_cube() {
+            self.cube.dir = super::cubes::first_direction(&mut self.rng);
+            (self.cube.jump_delay, self.cube.aggressive) = (0, false);
+            (self.move_ctl.op, self.target) = (MoveOp::Wait, None);
+            (self.goals, self.targets) = Default::default();
+            // A sulfur cube holding a block has none.
+            if !(self.kind == Kind::SulfurCube && self.has_body_item()) {
+                super::cubes::register_goals(self);
+            }
+        } else if self.kind == Kind::Rabbit {
+            // Already asked to go, at no speed, like the one `surface::on_new` makes.
+            (self.move_ctl.op, self.move_ctl.wanted, self.move_ctl.speed_mod) = (MoveOp::MoveTo, [0.0; 3], 0.0);
+            self.nav.speed_mod = 0.0;
+            (self.nav.path, self.nav.path_to, self.nav.target_pos) = (None, None, None);
+            self.nav.delayed_recompute = false;
+            // On the ground or not it has yet to land there, which holds its first jump back.
+            self.surf = super::surface::Surf { more_carrot: self.surf.more_carrot, ..Default::default() };
+            (self.jumping, self.jump_ctl, self.aggressive) = (false, false, false);
+            // The hit it was fleeing is not saved.
+            (self.target, self.last_hit) = (None, None);
+            (self.goals, self.targets) = Default::default();
+            super::surface::rabbit::register(self);
+        }
     }
 
     /// Scale of the dimensions (phantom: 1 + 0.15 × size; F09: puffing up, salmon size).
@@ -1767,8 +1801,6 @@ impl Mob {
             Kind::Bogged => self.set(16, Meta::Bool(self.sheared)),
             Kind::Phantom => self.set(16, Meta::Int(self.x.size)),
             Kind::Stray | Kind::Parched | Kind::Giant | Kind::Silverfish | Kind::Endermite => {}
-            // All theirs is in `aquatic::sync_data`, below.
-            Kind::Guardian | Kind::ElderGuardian => {}
             Kind::Creeper => {
                 self.set(16, Meta::Int(self.swell_dir));
                 self.set(17, Meta::Bool(self.powered));
@@ -1780,6 +1812,7 @@ impl Mob {
                 self.set(17, Meta::Bool(self.creepy));
                 self.set(18, Meta::Bool(self.stared_at));
             }
+            k if super::aquatic::is_guardian(k) => super::aquatic::sync_data(self),
             k if super::golems::handles(k) => super::golems::sync_data(self),
             k if super::surface::handles(k) => super::surface::sync_data(self),
             k if super::mounts::handles(k) => super::mounts::sync_data(self),
@@ -1827,7 +1860,6 @@ impl Mob {
             }
         }
         super::villager::sync_data(self); // F05: traders
-        super::aquatic::sync_data(self); // F08: swimming, trident, beam
     }
 
     /// Custom name (index 2), compared where it lies: a named mob used to copy its name on
@@ -1922,9 +1954,6 @@ impl Mob {
         self.visual_fire = int(e, "HasVisualFire").is_some_and(|v| v != 0);
         self.air = int(e, "Air").map_or(300, |v| v as i32);
         self.ticks_frozen = int(e, "TicksFrozen").unwrap_or(0) as i32;
-        if let Some(h) = nbtio::float(e, "Health") {
-            self.health = h;
-        }
         self.hurt_time = int(e, "HurtTime").unwrap_or(0) as i32;
         self.death_time = int(e, "DeathTime").unwrap_or(0) as i32;
         self.persistent = flag("PersistenceRequired");
@@ -1970,6 +1999,9 @@ impl Mob {
         if let Some(Nbt::List(list)) = e.get("attributes") {
             self.attrs.load(list);
         }
+        // Then the health, within the maximum just read; without any, that maximum.
+        let max = self.max_health();
+        self.health = nbtio::float(e, "Health").unwrap_or(max).min(max).max(0.0);
         match self.kind {
             Kind::Creeper => {
                 self.fuse = int(e, "Fuse").map_or(30, |v| v as i32);

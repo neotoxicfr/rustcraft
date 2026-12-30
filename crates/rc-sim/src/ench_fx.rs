@@ -812,6 +812,7 @@ impl Server {
                     Some(Side::Other(e, from)) => self.player_hurt_by_gear_of(*e, *from, &ty, dmg),
                     _ => {
                         let kb = src_pos.map(|p| (p[0] - self.pos[0], p[2] - self.pos[2]));
+                        self.prog.dmg_src.cause = self.id_of(src_ent);
                         self.player_hurt_kb(&ty, dmg, kb);
                     }
                 }
@@ -838,6 +839,7 @@ impl Server {
                 let hurt = self.on_player_by_id(id, |sv| {
                     let dmg = sv.life.rng.next_float() * (hi - lo) + lo;
                     let Some(a) = &author else {
+                        sv.prog.dmg_src.cause = Some(id);
                         sv.player_hurt_kb(&ty, dmg, None);
                         return None;
                     };
@@ -871,7 +873,7 @@ impl Server {
             return;
         }
         let Some(dmg) = self.mob_damage_on_player(ty, dmg) else { return };
-        self.prog.dmg_src = Self::gear_damage_source(from);
+        self.prog.dmg_src = crate::item_use::DmgSrc { cause: Some(self.ent_id(e)), ..Self::gear_damage_source(from) };
         self.prog.attacker_player = Some((self.ent_display(e), None));
         self.player_hurt_kb(ty, dmg, Some((from[0] - self.pos[0], from[2] - self.pos[2])));
         self.prog.attacker_player = None;

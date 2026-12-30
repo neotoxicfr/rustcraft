@@ -450,7 +450,7 @@ fn player_kills_cow_loot() {
             s.link.send_punch().unwrap();
         }
         run_ticks(&s, 18, |e| match e {
-            Event::Entity(EntityEvent::Hurt { id: i, .. }) if *i == id => hurts += 1,
+            Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id: i, .. })) if *i == id => hurts += 1,
             Event::Entity(EntityEvent::Event { id: i, event: 3 }) if *i == id => dead = true,
             Event::Entity(EntityEvent::Add(a)) if a.kind == item => items += 1,
             Event::Entity(EntityEvent::Add(a)) if a.kind == orb => orbs += 1,
@@ -915,7 +915,7 @@ fn sulfur_punch_bounces() {
     let (mut hurt, mut moved) = (false, None);
     let mut on = |e: &Event| {
         match e {
-            Event::Entity(EntityEvent::Hurt { id: i, .. }) if *i == id => hurt = true,
+            Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id: i, .. })) if *i == id => hurt = true,
             Event::Entity(EntityEvent::Motion { id: i, velocity }) if *i == id && moved.is_none() => {
                 moved = Some(*velocity)
             }

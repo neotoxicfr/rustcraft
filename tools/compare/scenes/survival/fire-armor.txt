@@ -1,0 +1,12 @@
+# Fire protection shortens the fire and the damage; the armour wears.
+region 4 -61 4 12 -54 12
+gamerule fire_spread_radius_around_player 0
+item replace entity AgentS6 armor.chest with minecraft:iron_chestplate[enchantments={fire_protection:4}]
+item replace entity AgentS6 armor.legs with minecraft:netherite_leggings
+random max
+setblock 8 -61 8 minecraft:netherrack
+setblock 8 -60 8 minecraft:fire
+tp AgentS6 8.5 -60 8.5
+tick 25
+tp AgentS6 5.5 -60 5.5
+tick 170

@@ -669,8 +669,11 @@ impl Server {
             nbtio::set(n, "Motion", super::dbl(vel));
             nbtio::set(n, "OnGround", Nbt::Byte(i8::from(ground)));
         });
-        if caught && let Some(l) = self.deco.live.iter_mut().find(|l| l.id == id) {
-            l.stuck = [0.0; 3];
+        if let Some(l) = self.deco.live.iter_mut().find(|l| l.id == id) {
+            l.track.replay(mv);
+            if caught {
+                l.stuck = [0.0; 3];
+            }
         }
     }
 }

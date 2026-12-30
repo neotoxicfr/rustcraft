@@ -1,0 +1,10 @@
+# By day under a thunderstorm; the weather clears with the morning.
+region 4 -61 4 12 -54 14
+setblock 8 -60 10 minecraft:red_bed[part=foot,facing=south]
+setblock 8 -60 11 minecraft:red_bed[part=head,facing=south]
+tick 1
+gamerule advance_time true
+weather thunder 6000
+tick 120
+client click 8 -60 11 up main
+tick 130

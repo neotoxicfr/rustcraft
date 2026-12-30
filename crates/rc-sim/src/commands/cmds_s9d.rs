@@ -201,6 +201,8 @@ impl Server {
         let cells: Vec<(i32, i32)> = (0..h).flat_map(|dz| (0..w).map(move |dx| (gx0 + dx, gz0 + dz))).collect();
         let mut grid = self.copy_chunks(&cells, dg, wd);
         let mut rng = rc_worldgen::decor_rng::DecoRng::legacy(seed);
+        // The draws of the world, the same ones from chunk to chunk.
+        let mut world_rng = rc_worldgen::rng::Rng::xoroshiro(seed);
         let (min_y, top) = (self.dim.height.min_y, self.top_y());
         let idx = |x: i32, z: i32| ((z - gz0) * w + (x - gx0)) as usize;
         let mut ops: Vec<LiveOp> = Vec::new();
@@ -211,10 +213,12 @@ impl Server {
                 let Ok(refs) = grid.get_disjoint_mut(ids) else { continue };
                 let mut r = Region::new(refs, &wd.blocks, dg.sea_level, dg.seed);
                 r.live_log = Some(std::mem::take(&mut ops));
+                r.region_rng = world_rng;
                 let mut ctx = rc_worldgen::decor::Ctx::new(&mut r, deco);
                 let zone = BBox::new([cx * 16, min_y, cz * 16], [cx * 16 + 15, top, cz * 16 + 15]);
                 rc_worldgen::structure_place::place_start_zone(&mut ctx, sg, st, &mut rng, zone, keep, reference);
                 ops = r.live_log.take().unwrap_or_default();
+                world_rng = r.region_rng.clone();
             }
         }
         (grid, ops)
@@ -365,10 +369,12 @@ impl Server {
             }
             // Ticks scheduled by the feature (sources, geode cracks, flowers…), with the requested
             // delay: in the live world, it is not brought back to 0.
-            for &(p, k) in &dc.fluid_ticks {
+            for &(p, k, flows) in &dc.fluid_ticks {
                 let name = FLUID_TICK_NAMES[usize::from(k)];
                 if let Some(f) = crate::blocks::ticks::FLUID_NAMES.iter().position(|n| *n == name) {
-                    self.schedule_fluid_tick(p, f as u8, 0);
+                    // The first two kinds are of water, the others of lava.
+                    let delay = if flows { self.fluid_delay(1 + k / 2) } else { 0 };
+                    self.schedule_fluid_tick(p, f as u8, delay);
                 }
             }
             for &(p, k, delay) in &dc.block_ticks {

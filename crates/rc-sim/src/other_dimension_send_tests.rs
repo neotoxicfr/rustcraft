@@ -173,7 +173,7 @@ fn on_the_ground(p: &Probe, id: &str) -> (i32, i32) {
 
 /// The packet that makes the player's own client flash and tilt the camera on a hit.
 fn is_hurt_packet_of(e: &Event, player: i32) -> bool {
-    matches!(e, Event::Entity(EntityEvent::Hurt { id, .. }) if *id == player)
+    matches!(e, Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id, .. })) if *id == player)
 }
 
 /// `kill` run from the Nether kills the player in their own world, like the game: the inventory
@@ -194,21 +194,21 @@ fn killing_the_player_from_another_dimension_happens_in_the_players_world() {
     assert!(!sent.iter().any(|e| is_hurt_packet_of(e, player)), "hurt packet sent: {:?}", kinds(&sent));
 }
 
-/// `damage` run from the Nether: the player hears their hurt sound, which the game plays in the
-/// player's own world, and gets no hurt packet, which it sends through the Nether's entity
-/// tracking. Before: the sound was cut with the Nether's sends and the packet was sent.
+/// `damage` run from the Nether: the player gets no hurt packet, which the game sends through the
+/// Nether's entity tracking, hence no sound either: its client plays it on that packet, and the one
+/// played in its own world leaves it out.
 #[test]
 fn damaging_the_player_from_another_dimension_sends_what_the_game_sends() {
     let (mut p, _dir) = new_world("damage");
     let player = p.s.player_id;
     let here = run(&mut p, "damage @p 2");
     assert!(here.iter().any(|e| is_hurt_packet_of(e, player)), "hurt packet: {:?}", kinds(&here));
-    assert!(here.iter().any(|e| matches!(e, Event::Sound(_))), "hurt sound: {:?}", kinds(&here));
+    assert!(!here.iter().any(|e| matches!(e, Event::Sound(_))), "hurt sound: {:?}", kinds(&here));
     p.s.life.vit.cooldown = 0; // the next hit lands whole
     let health = p.s.life.vit.health;
     let there = run(&mut p, "execute in minecraft:the_nether run damage @p 2");
     assert_eq!(p.s.life.vit.health, health - 2.0, "damage dealt");
-    assert!(there.iter().any(|e| matches!(e, Event::Sound(_))), "hurt sound not sent: {:?}", kinds(&there));
+    assert!(!there.iter().any(|e| matches!(e, Event::Sound(_))), "hurt sound sent: {:?}", kinds(&there));
     assert!(!there.iter().any(|e| is_hurt_packet_of(e, player)), "hurt packet sent: {:?}", kinds(&there));
 }
 

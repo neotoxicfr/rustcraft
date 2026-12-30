@@ -455,9 +455,12 @@ fn crowded_pen_after(ticks: i32) -> (String, usize) {
 /// Replaced on purpose by the vehicle collisions: a minecart stops against the creatures it went
 /// through; with that rule alone taken out "fb256a09…6ced", 738 comes back (checked). Replaced on
 /// purpose by ECART-M16: a cube that takes another size (the slimes split here) turns to its head;
-/// without that turn "7f291ac0…15c1", 735 comes back (checked).
+/// without that turn "7f291ac0…15c1", 735 comes back (checked). Then by ECART-CP-02R: a cube is made
+/// with a direction drawn from its own random, that it turns to at once, and its head starts at that
+/// angle; without that draw "64b9a621…458d", 722 comes back, and with the head alone at its former
+/// angle "d642d885…a7a4", 729 (checked).
 /// Recorded on Windows, and compared there only.
-const CROWDED_PEN: (&str, usize) = ("64b9a6215797e92793247c3550f2e3281941a77e5e0cd37e9d35521ab0be458d", 722);
+const CROWDED_PEN: (&str, usize) = ("d899b03adcec56de1f42d7b1d2620106c2056e69f8263841a0214d8609aff584", 728);
 
 /// 1,000 mobs, 200 ticks with the cramming rule at 3: same mobs, minecarts and player as the
 /// stored fingerprint, in a fresh thread (the per-thread test seed restarts there).

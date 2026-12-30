@@ -11,6 +11,7 @@ use super::improved::PastTrack;
 use super::{CKind, Cart};
 use crate::blocks::rules::BlockReader;
 use crate::inside_blocks::{Crossed, Move};
+use crate::mobs::aquatic::splash::{Splash, sound_speed};
 use crate::mobs::mob::Passenger;
 use crate::mobs::mth::{atan2, wrap};
 use crate::mobs::recent::vibration::Src;
@@ -645,7 +646,7 @@ impl Server {
             }
             if bounced {
                 self.bounced_off(c.pos, c.support, effect_st, true, Src::Other);
-                c.needs_sync = true;
+                c.track.look_next();
             }
             c.vel = v;
         }
@@ -1038,24 +1039,9 @@ impl Server {
     fn cart_splash(&mut self, c: &mut Cart) {
         let player_pilots = crate::boat::riding::player_pilots(c);
         let (v, factor) = if player_pilots { ([0.0; 3], 0.9f32) } else { (c.vel, 0.2f32) };
-        let speed = ((v[0] * v[0] * f64::from(0.2f32) + v[1] * v[1] + v[2] * v[2] * f64::from(0.2f32)).sqrt() as f32
-            * factor)
-            .min(1.0);
-        let pitch = 1.0 + (c.rng.next_float() - c.rng.next_float()) * 0.4;
-        if !c.silent {
-            self.world_sound("minecraft:entity.generic.splash", 6, c.pos, speed, pitch);
-        }
-        let n = (1.0 + c.width() as f32 * 20.0).ceil() as i32;
-        for _ in 0..n {
-            c.rng.next_double();
-            c.rng.next_double();
-            c.rng.next_double();
-        }
-        for _ in 0..n {
-            c.rng.next_double();
-            c.rng.next_double();
-        }
-        self.game_event_src("minecraft:splash", c.pos, Some(Src::Other), None);
+        let speed = sound_speed(v, factor);
+        let splash = Splash { category: 6, pos: c.pos, speed, width: c.width() as f32, silent: c.silent };
+        self.thing_splash(splash, &mut c.rng, Some(Src::Other));
     }
 
     /// A simple minecart that rolls takes aboard, while empty, the first thing touched that rides

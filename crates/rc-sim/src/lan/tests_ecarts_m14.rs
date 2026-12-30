@@ -151,6 +151,8 @@ fn others_see_the_arm_of_a_use_on_a_block() {
         if let Some(block) = block {
             assert!(t.s.perform(src, &format!("setblock {x} {y} {z} {block}")).0, "{block}");
         }
+        // The anchor of a case before killed the host, whose clicks no longer counted.
+        (t.s.life.vit.dead, t.s.life.vit.health) = (false, 20.0);
         seen(&t, &g);
         click_block(&mut t, if block.is_some() { at } else { below }, item.map(|i| stack(i, 4)));
         assert_eq!(seen(&t, &g), (to_guest.clone(), to_self), "{item:?} on {block:?}");

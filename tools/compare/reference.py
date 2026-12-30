@@ -5,7 +5,7 @@ without window, account, download or dedicated server (development tool, `tools/
                                              [--dimension minecraft:overworld] [--chunks X0 Z0 X1 Z1]
         creates WORLD and generates the box of chunks; the order in which the game decorated them, a
         `dimension x z` line each, goes to WORLD.order
-    python -I tools/compare/reference.py scene WORLD SCENE... --out FOLDER [--before SCENE] [--keep]
+    python -I tools/compare/reference.py scene WORLD SCENE... --out FOLDER [--before SCENE] [--keep] [--guest PROGRAM]
         plays each scene in its own copy of WORLD, all in one start of the game; FOLDER receives
         NAME.txt for each scene and the game's log, java.log. --before: a script played first in each
         copy; --keep: the copies are saved and stay in FOLDER/worlds
@@ -15,8 +15,9 @@ without window, account, download or dedicated server (development tool, `tools/
 A scene is a text file, one step a line, `#` for a comment; what is not a word below is a command of
 the game, run by the server (`/tick`, `/seed`: with their slash). A step which cannot be read fails the
 scene, whose record is then removed. The player (creative) must be sent near the scene, or its chunks
-do not tick. It lives as on any server (it picks up items, gets hungry, pushes what it touches...) but its
-client only accepts teleports: it stays where it was put, even in the air, and once dead stays dead.
+do not tick. It lives as on any server (it picks up items, gets hungry, pushes what it touches...), in a
+single player world, but its client only accepts teleports and does what `client` says: without it the
+player stays where it was put, even in the air, and once dead stays dead.
 
     distance N                view and simulation distances, in chunks; 12 without this word. Each chunk
                               which ticks draws from its level's generator: two sides to compare must
@@ -32,12 +33,73 @@ client only accepts teleports: it stays where it was put, even in the air, and o
                               0, 1/2 or just under 1; false, true or true; -2, 0 or 2 for a Gaussian. The
                               entities keep drawing from their own generators. Two sides which do not draw
                               in the same order then only differ by their rules
+    watch player              the player itself is recorded too, from here on
+    client WHAT               what the player's client sends before the next tick, once it has accepted the
+                              teleport it was sent, in the order of the lines (HAND: main or off; FACE:
+                              down, up, north, south, west or east):
+                                move X Y Z ground|air     its position; the world's owner is believed, how
+                                                          fast it falls is up to the scene
+                                look YAW PITCH            where it looks
+                                use HAND                  uses the item held
+                                release                   stops using it
+                                click X Y Z FACE HAND     uses a block, in the middle of its face
+                                dig X Y Z FACE start|abort|stop   mines a block
+                                sprint|sneak on|off       starts or stops running, holds or lets go of sneak
+                                glide                     opens the elytra
+                                wake                      leaves the bed
+                                respawn                   leaves the death screen
+    guest NAME join           a player comes by the network. Its client is Rustcraft's, played step by step
+                              (`crates/rc-client/examples/scripted.rs`): both sides of a comparison are asked
+                              the same things. It comes into the world with the next tick
+    guest NAME walk DX DY DZ  from the next tick on, it moves by so much a tick, whatever stands in its way;
+                              `0 0 0` stops it
+    guest NAME ground 0       it says it stands on nothing any more (a jump if it goes up), until ground 1
+    guest NAME look YAW PITCH, keys N (the bits of the keys held), sprint 1 (or 0)
+    guest NAME leave
     settle N                  N ticks, not recorded
     tick N (or wait N)        N ticks, recorded
 
+What a player does with things (`DataScenes.java`), as its client would send it:
+
+    useon X Y Z               clicks the block, the main hand first
+    use main (or off)         uses what this hand holds
+    interact K                clicks the K-th entity created by the draw
+    break X Y Z               breaks the block
+    put SLOT ITEM [COUNT]     this item in this slot of the open menu
+    click SLOT BUTTON MODE    clicks the slot
+    button N                  presses the button of the menu (a recipe, an offer of enchantment)
+    rename TEXT               the text of the anvil
+    close                     closes the menu
+    xpseed N                  seed of the player's enchantments
+    bob X Y Z                 its bobber at rest there, with a generator of its own drawn from the level's
+    bite N                    waits for a bite, N ticks at most, and says how long it waited
+
+and what is written of it, a line `TICK t SUBJECT CASE FIRST LAST TEXT` each:
+
+    rolls SUBJECT CASE N | STEP ; STEP...
+                              the same steps for N draws, from the seeds 1 to N (`%n` in a step): what came into the
+                              world each time (items, experience, entities), which is then taken away. One line
+                              for the draws in a row which gave the same
+    states SUBJECT N FIRST LAST | STEP ; STEP...
+                              the same with N draws for each state of the blocks FIRST to LAST (`%s` in a step)
+    show [SUBJECT CASE]       the slots of the menu, its numbers, the stack held by the cursor and by the hand, the
+                              level of experience. Without a subject, at the end of the text of the draw
+    read X Y Z                the data of the block, at the end of the text of the draw
+    contents SUBJECT CASE X Y Z
+                              the data of the block
+    drawn                     the next number of the level's generator: both sides have drawn as many times
+
+A scene of `scenes/` may also hold lines `every WHAT`, which `made.py` replaces by one line for each recipe,
+loot table, enchantment... of the installed game.
+
 A record is a line per change of a block, `TICK b X Y Z STATE`, and per entity (players aside) and
 tick, `TICK e KIND id N pos X Y Z mot X Y Z rot YAW PITCH ground BOOL hp HEALTH rng STATE`: numbers as
-the bits of the game's own, and the state of the entity's generator after the tick.
+the bits of the game's own, and the state of the entity's generator after the tick. The player's line,
+`TICK p NAME VALUE NAME VALUE...`, holds its place, health, food, air, fire, frost, fall, bed, experience,
+effects (`ID:AMPLIFIER:TICKS`), items (`SLOT=ID*COUNT~DAMAGE`), respawn point, the time of day and what the
+tick showed it (`chat:`, `bar:` above the hotbar, `died:` on the death screen; the keys of the texts).
+With guests, a line per packet too, recorded tick or not, `TICK n GUEST WAY PHASE TYPE BYTES`: `<` for the
+server's, sent during the tick, `>` for the client's, taken in at its start.
 
 Two runs give the same bytes: seeds, dates, clock and orders are fixed (`tools/compare/README.md`),
 and a tick only starts when the work of the one before is over. A scene gives the same record alone or
@@ -69,7 +131,7 @@ try:
 except ImportError:
     import fcntl
 
-SOURCES = [ROOT / "tools/extractor/reference" / name for name in ("FixedSeeds.java", "RefServer.java")]
+SOURCES = [ROOT / "tools/extractor/reference" / name for name in ("FixedSeeds.java", "RefServer.java", "DataScenes.java")]
 TARGET = ROOT / "target/compare"
 MARK = "[ref]\t"
 # A game which hangs must not hold an unattended run for ever.
@@ -167,7 +229,7 @@ def command(java: str, classpath: str, built: Path, *args) -> list[str]:
     ]
 
 
-def run(log: Path, *args, scenes: str = "", limit: float = LIMIT):
+def run(log: Path, *args, scenes: str = "", limit: float = LIMIT, guest: Path | None = None):
     """Runs the reference server; gives each line it reports, as its words, and fails if it does."""
     java, classpath = installed()
     # The game writes a folder of logs where it runs.
@@ -181,6 +243,7 @@ def run(log: Path, *args, scenes: str = "", limit: float = LIMIT):
         with subprocess.Popen(
             command(java, classpath, built, *args),
             cwd=work,
+            env=os.environ | ({"REFERENCE_GUEST": str(guest.resolve())} if guest else {}),
             stdin=given,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -224,8 +287,8 @@ def scene_list(scenes: list[Path], out: Path, before: Path | None) -> str:
     )
 
 
-def play(world: Path, scenes: list[Path], out: Path, before: Path | None = None, keep: bool = False):
-    """Plays the scenes; gives (name, passed, ticks, seconds) for each."""
+def play(world: Path, scenes: list[Path], out: Path, before: Path | None = None, keep: bool = False, guest: Path | None = None):
+    """Plays the scenes; gives (name, passed, ticks, seconds) for each. `guest`: the program of the guests' clients."""
     if not (world / "level.dat").is_file():
         raise SystemExit(f"{world}: no world there")
     out = out.resolve()
@@ -238,7 +301,7 @@ def play(world: Path, scenes: list[Path], out: Path, before: Path | None = None,
     for record in unfinished:
         record.unlink(missing_ok=True)
     try:
-        for word, *rest in run(out / "java.log", "scene", world.resolve(), *(["keep"] if keep else []), scenes=listed):
+        for word, *rest in run(out / "java.log", "scene", world.resolve(), *(["keep"] if keep else []), scenes=listed, guest=guest):
             if word == "error":
                 print(*rest, file=sys.stderr)
             elif word == "scene":
@@ -253,18 +316,39 @@ def play(world: Path, scenes: list[Path], out: Path, before: Path | None = None,
             shutil.rmtree(out / "worlds", ignore_errors=True)
 
 
-def generate(world: Path, seed: int, preset: str, structures: bool, dimension: str, box: list[int]) -> None:
-    if world.exists():
-        raise SystemExit(f"{world} exists already")
-    world.parent.mkdir(parents=True, exist_ok=True)
-    args = [world.resolve(), seed, preset, str(structures).lower(), dimension, *box]
+def generate(worlds: dict[Path, argparse.Namespace], log: Path) -> None:
+    """Makes worlds, each as `gen` is asked for it, in one start of the game."""
+    listed = ""
+    for world, a in worlds.items():
+        if world.exists():
+            raise SystemExit(f"{world} exists already")
+        world.parent.mkdir(parents=True, exist_ok=True)
+        listed += "\t".join(map(str, [world.resolve(), a.seed, a.preset, str(a.structures).lower(), a.dimension, *a.chunks])) + "\n"
+    unfinished = {world.resolve() for world in worlds}
     try:
-        for words in run(world.with_name(world.name + ".log"), "gen", *args):
-            print(*words)
-    except BaseException:
+        for word, *rest in run(log, "gen", scenes=listed):
+            print(word, *rest, flush=True)
+            if word == "world" and rest[1] == "ok":
+                unfinished.discard(Path(rest[0]))
+    finally:
         # Half a world would pass for a whole one.
-        shutil.rmtree(world, ignore_errors=True)
-        raise
+        for world in unfinished:
+            shutil.rmtree(world, ignore_errors=True)
+
+
+def asked_world(words: str) -> argparse.Namespace:
+    """What `gen` is asked for by these words, those of its options."""
+    parser = argparse.ArgumentParser(prog="world", add_help=False)
+    world_options(parser)
+    return parser.parse_args(words.split())
+
+
+def world_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--preset", default="minecraft:flat")
+    p.add_argument("--no-structures", dest="structures", action="store_false")
+    p.add_argument("--dimension", default="minecraft:overworld")
+    p.add_argument("--chunks", type=int, nargs=4, default=[0, 0, 0, 0], metavar=("X0", "Z0", "X1", "Z1"))
 
 
 def serve(world: Path, port: int, seconds: int) -> None:
@@ -282,13 +366,10 @@ def main(argv=None) -> None:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--before", type=Path)
     p.add_argument("--keep", action="store_true")
+    p.add_argument("--guest", type=Path, help="the program of the guests' clients, built")
     p = modes.add_parser("gen", help="create a world and generate chunks")
     p.add_argument("world", type=Path)
-    p.add_argument("--seed", type=int, default=1)
-    p.add_argument("--preset", default="minecraft:flat")
-    p.add_argument("--no-structures", dest="structures", action="store_false")
-    p.add_argument("--dimension", default="minecraft:overworld")
-    p.add_argument("--chunks", type=int, nargs=4, default=[0, 0, 0, 0], metavar=("X0", "Z0", "X1", "Z1"))
+    world_options(p)
     p = modes.add_parser("serve", help="open a world to players of this machine")
     p.add_argument("world", type=Path)
     p.add_argument("--port", type=int, default=25599)
@@ -296,10 +377,10 @@ def main(argv=None) -> None:
     a = parser.parse_args(argv)
     match a.mode:
         case "scene":
-            for name, passed, ticks, seconds in play(a.world, a.scenes, a.out, a.before, a.keep):
+            for name, passed, ticks, seconds in play(a.world, a.scenes, a.out, a.before, a.keep, a.guest):
                 print(f"{name:32} {'ok' if passed else 'FAILED':6} {ticks:6} ticks {seconds:7.2f} s", flush=True)
         case "gen":
-            generate(a.world, a.seed, a.preset, a.structures, a.dimension, a.chunks)
+            generate({a.world: a}, a.world.with_name(a.world.name + ".log"))
         case "serve":
             serve(a.world, a.port, a.seconds)
 

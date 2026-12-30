@@ -88,7 +88,7 @@ fn fish_swim_flop_and_bucket() {
                     }
                 }
             }
-            Event::Entity(EntityEvent::Hurt { id, .. }) if *id == salmon => hurt = true,
+            Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id, .. })) if *id == salmon => hurt = true,
             _ => {}
         }
         moves >= 5 && flops >= 3 && hurt
@@ -413,7 +413,7 @@ fn all_stay_in_pool() {
         Event::Entity(EntityEvent::Remove(l)) => {
             gone.extend(ids.iter().filter(|(_, id)| l.contains(id)).map(|(k, _)| *k));
         }
-        Event::Entity(EntityEvent::Hurt { id, .. }) => {
+        Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id, .. })) => {
             hurt.extend(ids.iter().filter(|(_, i)| i == id).map(|(k, _)| *k));
         }
         _ => {}
@@ -441,7 +441,7 @@ fn summoned_with_nbt_lives() {
         match e {
             Event::Entity(EntityEvent::Add(a)) if a.kind == k => seen.push(format!("add {}", a.id)),
             Event::Entity(EntityEvent::Remove(l)) => seen.push(format!("removal {l:?}")),
-            Event::Entity(EntityEvent::Hurt { id, .. }) => seen.push(format!("hit {id}")),
+            Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id, .. })) => seen.push(format!("hit {id}")),
             Event::Chat { component, .. } => seen.push(format!("chat {component:?}")),
             _ => {}
         }

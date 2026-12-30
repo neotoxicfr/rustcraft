@@ -1,0 +1,20 @@
+# Up by itself, by a damage, by the bed broken.
+region 4 -61 4 12 -54 14
+setblock 8 -60 10 minecraft:red_bed[part=foot,facing=south]
+setblock 8 -60 11 minecraft:red_bed[part=head,facing=south]
+tick 1
+gamerule advance_time true
+time set 14000
+tick 1
+client click 8 -60 11 up main
+tick 30
+client wake
+tick 15
+client click 8 -60 11 up main
+tick 20
+damage AgentS6 1
+tick 15
+client click 8 -60 11 up main
+tick 20
+setblock 8 -60 11 minecraft:air
+tick 15

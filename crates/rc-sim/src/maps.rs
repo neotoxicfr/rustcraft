@@ -5,6 +5,8 @@
 //! maps), `map_item_data` packets (modified rectangle, markers every 5
 //! updates), enlarging and locking post-processing, exploration maps.
 
+use std::path::Path;
+
 use hashbrown::HashMap;
 
 use rc_client::Event;
@@ -488,62 +490,108 @@ pub struct Maps {
     pub last_id_dirty: bool,
 }
 
+fn maps_dir(world: &Path) -> std::path::PathBuf {
+    world.join("data").join("minecraft").join("maps")
+}
+
 impl Maps {
     /// Scale of a loaded map (`None`: unknown).
     pub fn scale_of(&self, id: i32) -> Option<u8> {
         self.maps.get(&id).map(|m| m.scale)
     }
-}
-
-impl Server {
-    fn maps_dir(&self) -> std::path::PathBuf {
-        self.world.join("data").join("minecraft").join("maps")
-    }
 
     /// Loaded map (read on demand).
-    pub(crate) fn map_get(&mut self, id: i32) -> Option<&mut MapData> {
-        if !self.maps.maps.contains_key(&id) && !self.maps.absent.contains(&id) {
-            let path = self.maps_dir().join(format!("{id}.dat"));
+    fn get(&mut self, world: &Path, id: i32) -> Option<&mut MapData> {
+        if !self.maps.contains_key(&id) && !self.absent.contains(&id) {
+            let path = maps_dir(world).join(format!("{id}.dat"));
             let root = crate::saved_data::read(&path, rc_datafix::SavedData::MapData);
             match root.as_ref().and_then(MapData::from_nbt) {
                 Some(m) => {
-                    self.maps.maps.insert(id, m);
+                    self.maps.insert(id, m);
                 }
                 None => {
-                    self.maps.absent.insert(id);
+                    self.absent.insert(id);
                 }
             }
         }
-        self.maps.maps.get_mut(&id)
+        self.maps.get_mut(&id)
     }
 
     /// Next number.
-    fn map_next_id(&mut self) -> i32 {
-        if self.maps.last_id.is_none() {
-            let path = self.maps_dir().join("last_id.dat");
+    fn next_id(&mut self, world: &Path) -> i32 {
+        if self.last_id.is_none() {
+            let path = maps_dir(world).join("last_id.dat");
             let v = crate::saved_data::read(&path, rc_datafix::SavedData::MapIndex)
                 .and_then(|r| r.get("data").and_then(|d| crate::nbtio::int(d, "map")))
                 .unwrap_or(-1) as i32;
-            self.maps.last_id = Some(v);
+            self.last_id = Some(v);
         }
-        let id = self.maps.last_id.unwrap_or(-1) + 1;
-        self.maps.last_id = Some(id);
-        self.maps.last_id_dirty = true;
-        self.maps.absent.remove(&id);
+        let id = self.last_id.unwrap_or(-1) + 1;
+        self.last_id = Some(id);
+        self.last_id_dirty = true;
+        self.absent.remove(&id);
         id
+    }
+
+    /// The pending enlarging or locking of a crafted map, done on the stack itself (what a
+    /// click takes, or a crafter's result): false when nothing was pending.
+    pub(crate) fn post_process_stack(&mut self, world: &Path, s: &mut Stack) -> bool {
+        let Some(kind) = component(s, "minecraft:map_post_processing").and_then(Nbt::as_i64) else { return false };
+        remove_component(s, "minecraft:map_post_processing");
+        if let Some(id) = component(s, "minecraft:map_id").and_then(Nbt::as_i64)
+            && let Some(new) = self.post(world, id as i32, kind == 1)
+        {
+            set_component(s, "minecraft:map_id", Nbt::Int(new));
+        }
+        true
+    }
+
+    /// Map enlarging / map locking: new map, number returned.
+    fn post(&mut self, world: &Path, id: i32, scale: bool) -> Option<i32> {
+        let m = self.get(world, id)?.clone();
+        let new = if scale {
+            MapData::fresh(f64::from(m.cx), f64::from(m.cz), (m.scale + 1).min(4), m.tracking, m.unlimited, &m.dim)
+        } else {
+            let mut n = MapData::fresh(0.0, 0.0, m.scale, m.tracking, m.unlimited, &m.dim);
+            n.cx = m.cx;
+            n.cz = m.cz;
+            n.locked = true;
+            // Copied table to table: the copy receives them in the order the original walks them.
+            n.banners = m.banners_in_table_order().cloned().collect();
+            n.banner_table = copied_table(n.banners.len());
+            n.decorations = m.decorations.clone();
+            n.tracked = m.tracked;
+            n.colors = m.colors.clone();
+            n
+        };
+        let nid = self.next_id(world);
+        self.maps.insert(nid, new);
+        Some(nid)
+    }
+}
+
+impl Server {
+    /// Loaded map (read on demand).
+    pub(crate) fn map_get(&mut self, id: i32) -> Option<&mut MapData> {
+        self.maps.get(&self.world, id)
+    }
+
+    /// `Maps::post_process_stack` in this world.
+    pub(crate) fn map_post_process_stack(&mut self, s: &mut Stack) -> bool {
+        self.maps.post_process_stack(&self.world, s)
     }
 
     /// New map; returns its number.
     pub(crate) fn map_create(&mut self, x: f64, z: f64, scale: u8, tracking: bool, unlimited: bool) -> i32 {
         let m = MapData::fresh(x, z, scale, tracking, unlimited, &self.dim.name.clone());
-        let id = self.map_next_id();
+        let id = self.maps.next_id(&self.world);
         self.maps.maps.insert(id, m);
         id
     }
 
     /// Maps to write (modified) and last number.
     pub(crate) fn maps_save_jobs(&mut self, jobs: &mut Vec<crate::save::Job>) {
-        let dir = self.maps_dir();
+        let dir = maps_dir(&self.world);
         let dirty: Vec<i32> = self.maps.maps.iter().filter(|(_, m)| m.dirty).map(|(k, _)| *k).collect();
         if (!dirty.is_empty() || self.maps.last_id_dirty) && std::fs::create_dir_all(&dir).is_err() {
             return;
@@ -642,10 +690,9 @@ impl Server {
 
     /// Maps of the inventory then packets.
     pub(crate) fn maps_tick(&mut self) {
-        if self.life.vit.dead || !self.player_ready() {
+        if self.life.vit.dead || self.player_is_hidden() {
             return;
         }
-        self.map_post_process();
         // Game inventory: hotbar (0-8), main storage (9-35), armour, off hand, body, saddle.
         let order: Vec<usize> = (36..45).chain(9..36).chain([8, 7, 6, 5, 45, 46, 47]).collect();
         let main = 36 + self.held as usize;
@@ -991,52 +1038,27 @@ impl Server {
         }
     }
 
-    /// Post-processing pending: enlarging, locking.
-    fn map_post_process(&mut self) {
+    /// A map just taken from a table or a grid becomes the enlarged or locked one at once, wherever
+    /// the click left it: under the cursor, in the inventory, or thrown. A quick move has done it already,
+    /// map after map (`Menu::move_result`).
+    pub(crate) fn finish_taken_maps(&mut self, open: bool) {
+        let mut dropped = std::mem::take(&mut self.life.pending.dropped);
+        for d in &mut dropped {
+            self.map_post_process_stack(&mut d.stack);
+        }
+        self.life.pending.dropped = dropped;
         for slot in 0..self.slots.len() {
-            let Some(mut s) = self.slots[slot].clone() else { continue };
-            if !self.map_post_process_stack(&mut s) {
-                continue;
+            if let Some(mut s) = self.slots[slot].take() {
+                self.map_post_process_stack(&mut s);
+                self.slots[slot] = Some(s);
             }
-            self.slots[slot] = Some(s);
-            self.broadcast_menus();
         }
-    }
-
-    /// The pending enlarging or locking of a crafted map, done on the stack itself (the
-    /// player's inventory above, or a crafter's result): false when nothing was pending.
-    pub(crate) fn map_post_process_stack(&mut self, s: &mut Stack) -> bool {
-        let Some(kind) = component(s, "minecraft:map_post_processing").and_then(Nbt::as_i64) else { return false };
-        remove_component(s, "minecraft:map_post_processing");
-        if let Some(id) = component(s, "minecraft:map_id").and_then(Nbt::as_i64)
-            && let Some(new) = self.map_post(id as i32, kind == 1)
-        {
-            set_component(s, "minecraft:map_id", Nbt::Int(new));
+        if let Some(mut s) = self.life.cursor(open).and_then(Option::take) {
+            self.map_post_process_stack(&mut s);
+            if let Some(cursor) = self.life.cursor(open) {
+                *cursor = Some(s);
+            }
         }
-        true
-    }
-
-    /// Map enlarging / map locking: new map, number returned.
-    pub(crate) fn map_post(&mut self, id: i32, scale: bool) -> Option<i32> {
-        let m = self.map_get(id)?.clone();
-        let new = if scale {
-            MapData::fresh(f64::from(m.cx), f64::from(m.cz), (m.scale + 1).min(4), m.tracking, m.unlimited, &m.dim)
-        } else {
-            let mut n = MapData::fresh(0.0, 0.0, m.scale, m.tracking, m.unlimited, &m.dim);
-            n.cx = m.cx;
-            n.cz = m.cz;
-            n.locked = true;
-            // Copied table to table: the copy receives them in the order the original walks them.
-            n.banners = m.banners_in_table_order().cloned().collect();
-            n.banner_table = copied_table(n.banners.len());
-            n.decorations = m.decorations.clone();
-            n.tracked = m.tracked;
-            n.colors = m.colors.clone();
-            n
-        };
-        let nid = self.map_next_id();
-        self.maps.maps.insert(nid, new);
-        Some(nid)
     }
 
     /// Water outlines (biomes `water_on_map_outlines`).

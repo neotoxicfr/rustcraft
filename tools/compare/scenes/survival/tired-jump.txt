@@ -1,0 +1,49 @@
+# What a jump costs, sprinting or not.
+region 4 -61 4 12 -54 12
+tp AgentS6 4.5 -60 8.5
+tick 1
+client move 4.5 -60 8.5 ground
+tick 1
+client move 4.5 -59.58 8.5 air
+tick 1
+client move 4.5 -60 8.5 ground
+tick 1
+client move 4.5 -59.58 8.5 air
+tick 1
+client move 4.5 -60 8.5 ground
+tick 1
+client move 4.5 -59.58 8.5 air
+tick 1
+client move 4.5 -60 8.5 ground
+tick 1
+client move 4.5 -59.58 8.5 air
+tick 1
+client move 4.5 -60 8.5 ground
+tick 1
+client move 4.5 -59.58 8.5 air
+tick 1
+client move 4.5 -60 8.5 ground
+tick 1
+client sprint on
+client move 4.5 -59.58 8.5 air
+tick 1
+client move 4.5 -60 8.5 ground
+tick 1
+client move 4.5 -59.58 8.5 air
+tick 1
+client move 4.5 -60 8.5 ground
+tick 1
+client move 4.5 -59.58 8.5 air
+tick 1
+client move 4.5 -60 8.5 ground
+tick 1
+client move 4.5 -59.58 8.5 air
+tick 1
+client move 4.5 -60 8.5 ground
+tick 1
+client move 4.5 -59.58 8.5 air
+tick 1
+client move 4.5 -60 8.5 ground
+tick 1
+client sprint off
+tick 3

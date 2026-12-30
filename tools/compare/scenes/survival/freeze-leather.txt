@@ -1,0 +1,9 @@
+# Leather keeps the frost out; the rule keeps the damage.
+region 4 -61 4 12 -54 12
+fill 8 -60 8 8 -59 8 minecraft:powder_snow
+item replace entity AgentS6 armor.legs with minecraft:leather_leggings
+tp AgentS6 8.5 -60 8.5
+tick 40
+clear AgentS6
+gamerule freeze_damage false
+tick 190

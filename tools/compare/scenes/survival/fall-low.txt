@@ -1,0 +1,210 @@
+# Falls of 1 to 10 blocks on grass: nothing up to 3 blocks, then a point a block.
+region 4 -61 4 12 -54 12
+tp AgentS6 8.5 -59.0 8.5
+tick 1
+client move 8.5 -59.0784 8.5 air
+tick 1
+client move 8.5 -59.233632 8.5 air
+tick 1
+client move 8.5 -59.46415936 8.5 air
+tick 1
+client move 8.5 -59.7684761728 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 20
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+tp AgentS6 8.5 -58.0 8.5
+tick 1
+client move 8.5 -58.0784 8.5 air
+tick 1
+client move 8.5 -58.233632 8.5 air
+tick 1
+client move 8.5 -58.46415936 8.5 air
+tick 1
+client move 8.5 -58.7684761728 8.5 air
+tick 1
+client move 8.5 -59.145106649344 8.5 air
+tick 1
+client move 8.5 -59.592604516357 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 20
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+tp AgentS6 8.5 -57.0 8.5
+tick 1
+client move 8.5 -57.0784 8.5 air
+tick 1
+client move 8.5 -57.233632 8.5 air
+tick 1
+client move 8.5 -57.46415936 8.5 air
+tick 1
+client move 8.5 -57.7684761728 8.5 air
+tick 1
+client move 8.5 -58.145106649344 8.5 air
+tick 1
+client move 8.5 -58.592604516357 8.5 air
+tick 1
+client move 8.5 -59.10955242603 8.5 air
+tick 1
+client move 8.5 -59.694561377509 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 20
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+tp AgentS6 8.5 -56.5 8.5
+tick 1
+client move 8.5 -56.5784 8.5 air
+tick 1
+client move 8.5 -56.733632 8.5 air
+tick 1
+client move 8.5 -56.96415936 8.5 air
+tick 1
+client move 8.5 -57.2684761728 8.5 air
+tick 1
+client move 8.5 -57.645106649344 8.5 air
+tick 1
+client move 8.5 -58.092604516357 8.5 air
+tick 1
+client move 8.5 -58.60955242603 8.5 air
+tick 1
+client move 8.5 -59.194561377509 8.5 air
+tick 1
+client move 8.5 -59.846270149959 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 20
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+tp AgentS6 8.5 -56.0 8.5
+tick 1
+client move 8.5 -56.0784 8.5 air
+tick 1
+client move 8.5 -56.233632 8.5 air
+tick 1
+client move 8.5 -56.46415936 8.5 air
+tick 1
+client move 8.5 -56.7684761728 8.5 air
+tick 1
+client move 8.5 -57.145106649344 8.5 air
+tick 1
+client move 8.5 -57.592604516357 8.5 air
+tick 1
+client move 8.5 -58.10955242603 8.5 air
+tick 1
+client move 8.5 -58.694561377509 8.5 air
+tick 1
+client move 8.5 -59.346270149959 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 20
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+tp AgentS6 8.5 -55.0 8.5
+tick 1
+client move 8.5 -55.0784 8.5 air
+tick 1
+client move 8.5 -55.233632 8.5 air
+tick 1
+client move 8.5 -55.46415936 8.5 air
+tick 1
+client move 8.5 -55.7684761728 8.5 air
+tick 1
+client move 8.5 -56.145106649344 8.5 air
+tick 1
+client move 8.5 -56.592604516357 8.5 air
+tick 1
+client move 8.5 -57.10955242603 8.5 air
+tick 1
+client move 8.5 -57.694561377509 8.5 air
+tick 1
+client move 8.5 -58.346270149959 8.5 air
+tick 1
+client move 8.5 -59.06334474696 8.5 air
+tick 1
+client move 8.5 -59.844477852021 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 20
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+tp AgentS6 8.5 -53.0 8.5
+tick 1
+client move 8.5 -53.0784 8.5 air
+tick 1
+client move 8.5 -53.233632 8.5 air
+tick 1
+client move 8.5 -53.46415936 8.5 air
+tick 1
+client move 8.5 -53.7684761728 8.5 air
+tick 1
+client move 8.5 -54.145106649344 8.5 air
+tick 1
+client move 8.5 -54.592604516357 8.5 air
+tick 1
+client move 8.5 -55.10955242603 8.5 air
+tick 1
+client move 8.5 -55.694561377509 8.5 air
+tick 1
+client move 8.5 -56.346270149959 8.5 air
+tick 1
+client move 8.5 -57.06334474696 8.5 air
+tick 1
+client move 8.5 -57.844477852021 8.5 air
+tick 1
+client move 8.5 -58.68838829498 8.5 air
+tick 1
+client move 8.5 -59.593820529081 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 20
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+tp AgentS6 8.5 -50.0 8.5
+tick 1
+client move 8.5 -50.0784 8.5 air
+tick 1
+client move 8.5 -50.233632 8.5 air
+tick 1
+client move 8.5 -50.46415936 8.5 air
+tick 1
+client move 8.5 -50.7684761728 8.5 air
+tick 1
+client move 8.5 -51.145106649344 8.5 air
+tick 1
+client move 8.5 -51.592604516357 8.5 air
+tick 1
+client move 8.5 -52.10955242603 8.5 air
+tick 1
+client move 8.5 -52.694561377509 8.5 air
+tick 1
+client move 8.5 -53.346270149959 8.5 air
+tick 1
+client move 8.5 -54.06334474696 8.5 air
+tick 1
+client move 8.5 -54.844477852021 8.5 air
+tick 1
+client move 8.5 -55.68838829498 8.5 air
+tick 1
+client move 8.5 -56.593820529081 8.5 air
+tick 1
+client move 8.5 -57.559544118499 8.5 air
+tick 1
+client move 8.5 -58.584353236129 8.5 air
+tick 1
+client move 8.5 -59.667066171407 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 20
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1

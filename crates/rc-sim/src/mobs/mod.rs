@@ -179,6 +179,8 @@ pub struct Mobs {
     pub index: index::MobIndex,
     /// World random for mobs (spawns, finalisations, sounds).
     pub rng: jrand::JRand,
+    /// Where the last mob placed by a structure left the generator of its region.
+    region_rng: Option<rc_worldgen::rng::Rng>,
     /// Functions enchantments asked for, run once the entities are back in their lists.
     pub(crate) enchantment_calls: Vec<crate::ench_fx::FunctionCall>,
     /// Player: last attacker (mob, timestamp), last mob hit.
@@ -286,6 +288,7 @@ impl Default for Mobs {
             list: list::MobList::default(),
             index: index::MobIndex::default(),
             rng: jrand::JRand::from_time(0x5345_4153),
+            region_rng: None,
             enchantment_calls: Vec::new(),
             player_hurt_by: None,
             player_hurt_by_player: None,
@@ -444,6 +447,7 @@ impl Server {
         }
         self.end_adopt(loaded); // F15: crystals, clouds, dragon balls, bullets
         self.fangs_adopt(loaded);
+        self.ominous_items_adopt(loaded);
     }
 
     /// Mobs to write into the entity chunks (with the dropped items of S2).
@@ -463,6 +467,7 @@ impl Server {
         }
         self.end_into_chunks(by_chunk); // F15
         self.fangs_into_chunks(by_chunk);
+        self.ominous_items_into_chunks(by_chunk);
     }
 
     /// Mob read (and the mobs it carries, recursively); its other passengers are made real by the
@@ -494,13 +499,20 @@ impl Server {
         // Illager placed by structure generation: finalised only once (the marker is never
         // rewritten).
         if let Some(mark) = e.get("rc_finalize_structure") {
-            // Values drawn with the terrain (`None`: mob of a puzzle piece, or an older save).
+            // Values drawn with the terrain, by an older save.
             let structure_draws = match (mark.get("bonus"), mark.get("left")) {
                 (Some(&Nbt::Double(bonus)), Some(&Nbt::Byte(left))) => Some((bonus, left != 0)),
                 _ => None,
             };
             let mut g = spawn::Group { structure_draws, ..Default::default() };
+            // Finalised in its region by the game: with the draws of the region's generator.
+            let region = match mark.get("random") {
+                Some(Nbt::LongArray(state)) => rc_worldgen::rng::Rng::from_state(state),
+                _ => mark.get("next").and_then(|_| self.mobs.region_rng.take()),
+            };
+            let own = region.map(|region| self.mobs.rng.enter_region(region));
             self.finalize_spawn(&mut m, spawn::Reason::Structure, &mut g);
+            self.mobs.region_rng = own.map(|own| self.mobs.rng.leave_region(own));
             // Marker removed from the kept compound (never rewritten on save).
             if let Some(n) = &mut m.nbt {
                 crate::nbtio::remove(n, "rc_finalize_structure");

@@ -132,6 +132,9 @@ pub(crate) struct Sim {
     /// L9-TICK: packed block entities of the loaded chunks (positions, in promotion order),
     /// waiting for their chunk's neighbours to be loaded.
     pub packed: HashMap<(i32, i32), Vec<P>>,
+    /// Block entity of the block the player has just broken, as its removal left it (its contents are
+    /// on the ground), which its loot still reads.
+    pub broken: Option<(P, rc_proto::nbt::Nbt)>,
 }
 
 /// Kept state of a ticking block entity (G6-F01).
@@ -213,6 +216,7 @@ impl Sim {
             be_ticks: HashMap::new(),
             brushing: HashMap::new(),
             packed: HashMap::new(),
+            broken: None,
         }
     }
 }
@@ -566,6 +570,11 @@ impl Server {
             // G5-F11: the removed beacon turns off (sound), with or without removal effects.
             if self.view().kind(old) == Kind::Beacon {
                 self.beacon_removed(p);
+            }
+            if self.bs.broken.as_ref().is_some_and(|(at, _)| *at == p)
+                && let Some(emptied) = self.be_get(p).cloned()
+            {
+                self.bs.broken = Some((p, emptied));
             }
             self.remove_block_entity(p);
         }
@@ -990,7 +999,9 @@ impl Server {
     }
 
     pub(crate) fn be_get(&self, p: P) -> Option<&rc_proto::nbt::Nbt> {
-        let i = self.be_index(p)?;
+        let Some(i) = self.be_index(p) else {
+            return self.bs.broken.as_ref().filter(|(at, _)| *at == p).map(|(_, held)| held);
+        };
         self.chunks.get(&(p[0] >> 4, p[2] >> 4))?.as_ref()?.block_entities.get(i)
     }
 
@@ -1061,6 +1072,10 @@ impl Server {
         // A crafter's block entity starts with the signal its placed state already shows.
         if id == "minecraft:crafter" && self.view().get_bool(state, PropKey::Triggered) {
             fields.push(("triggered".to_owned(), Nbt::Int(1)));
+        }
+        // A brewing stand has no total until it brews; one read without them takes 400 and 20.
+        if id == "minecraft:brewing_stand" {
+            fields.extend(["total_brew_time", "total_fuel"].map(|key| (key.to_owned(), Nbt::Int(0))));
         }
         // A catalyst always saves its charge list, even before it heard anything.
         if id == "minecraft:sculk_catalyst" {

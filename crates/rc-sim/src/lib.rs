@@ -8,6 +8,7 @@
 
 mod blocks;
 mod fluid_use;
+mod player_footsteps; // footsteps of a player as the others hear them
 mod arm_swing; // the arm swing of a player: when one may start, who sees it
 pub mod chunk;
 mod chunk_disk;
@@ -156,9 +157,13 @@ mod tests_ecarts_m03; // clicks on a block foreseen by the client, shapes around
 #[cfg(test)]
 mod tests_ecarts_m04; // hoppers on double chests and shelves, dispensers on mobs, stands and rails
 #[cfg(test)]
+mod tests_ecarts_cp11; // recipes, stations, loot and fishing: what the comparison with the game showed
+#[cfg(test)]
 mod tests_ecarts_m14; // clicks and care on the mobs: babies from an egg, leftovers, orbs, reach, vibrations
 #[cfg(test)]
 mod tests_ecarts_m15; // vex, shulker, silent mobs, warden, fangs, structure starts on disk
+#[cfg(test)]
+mod tests_ecarts_cp02r; // cubes, rabbit, ominous item spawner, guardians, blown-up TNT, tiny movements
 #[cfg(test)]
 mod tests_ecarts_m17; // projectiles in blocks, everything they hit, bobber, dragon's breath, lightning
 mod thorns; // G5-F02d: player thorns
@@ -337,7 +342,11 @@ mod tests_ecarts_zs1; // living zone around the players on every view and simula
 #[cfg(test)]
 mod tests_ecarts_zs2; // the whole square loaded around the players, sent or not
 #[cfg(test)]
+mod compare_guest; // players who come by the network in a scene of `compare_probe`
+#[cfg(test)]
 mod compare_probe; // scenes of the reference server played here, same record (`tools/compare`)
+#[cfg(test)]
+mod compare_worldgen; // new terrain in the order the reference decorated it (`tools/compare`)
 #[cfg(test)]
 mod compare_probe_tests; // the probe itself: repeatable, seeds, numbers, imposed values, mistakes
 #[cfg(test)]
@@ -429,6 +438,8 @@ mod tests_ecarts_m27; // vehicles: boarding, blocks stepped on, bounces, collisi
 #[cfg(test)]
 mod tests_ecarts_m19; // `/data`, text data, selector rotations, `/spectate`, `/datapack`, refused reloads
 #[cfg(test)]
+mod tests_ecarts_cp09; // survival of the player: order of its tick, body on the server's side, death, respawn
+#[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
 #[cfg(test)]
 mod tests_ecarts_m16; // spawners read all their data, riders and vehicles of every family, spawn yaw
@@ -442,6 +453,8 @@ mod tests_ecarts_m21; // clone, place, locate poi, structure and test blocks, bo
 mod tests_ecarts_m39; // name and type of the world told on login and on a change of world
 #[cfg(test)]
 mod tests_ecarts_m43; // team damage, a player's own boat, summoned yaw, spears on what is no creature
+#[cfg(test)]
+mod tests_ecarts_cp4; // new terrain against the game: first animals, structure mobs, names of the ticks
 #[cfg(test)]
 mod tests_ecarts_m34; // a tamed animal is in the team of its owner
 #[cfg(test)]

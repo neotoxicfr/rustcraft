@@ -23,6 +23,11 @@ pub struct DmgSrc {
     pub attacker_pos: Option<[f64; 3]>,
     /// The knockback follows a projectile's flight, not the place the hit comes from.
     pub along_flight: bool,
+    /// Entity responsible for the hit.
+    pub cause: Option<i32>,
+    /// Direction the default knockback comes from (the game's `xd`, `zd`: origin minus player, or the
+    /// opposite of a projectile's velocity); drawn at random without one.
+    pub push: Option<(f64, f64)>,
 }
 
 /// Use duration of an item that blocks (shield): one game hour.
@@ -410,7 +415,7 @@ impl Server {
                     } else {
                         let (xd, zd) = (self.pos[0] - a.pos()[0], self.pos[2] - a.pos()[2]);
                         let dd = (xd * xd + zd * zd).max(0.001);
-                        self.player_add_velocity([xd / dd * 4.0, 0.2, zd / dd * 4.0]);
+                        self.player_push([xd / dd * 4.0, 0.2, zd / dd * 4.0]);
                     }
                     self.request_player_velocity();
                 }
@@ -571,7 +576,7 @@ impl Server {
     /// erased (the compass spins wildly). Without a tracked compass, the sweep does nothing else
     /// than read the slots.
     pub(crate) fn lodestone_compass_tick(&mut self) {
-        if self.life.vit.dead || !self.player_ready() {
+        if self.life.vit.dead || self.player_is_hidden() {
             return;
         }
         // Verdict of the last target seen: the POIs do not change during this sweep, compasses

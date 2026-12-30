@@ -275,7 +275,7 @@ fn half_generated_chunks_read_their_ticks_like_complete_ones() {
     );
     let (read, _, _) = conv.from_nbt(&root).expect("half-generated chunk");
     let name = |k: u8| rc_worldgen::decor_region::FLUID_TICK_NAMES[usize::from(k)];
-    let fluids: Vec<_> = read.fluid_ticks.iter().map(|&(at, k)| (at, name(k))).collect();
+    let fluids: Vec<_> = read.fluid_ticks.iter().map(|&(at, k, _)| (at, name(k))).collect();
     assert_eq!(fluids, [(here(3, -60, 3), "minecraft:water"), (here(4, -60, 3), "minecraft:flowing_lava")]);
     let sand = blocks.block_id("minecraft:sand").expect("sand");
     assert_eq!(read.block_ticks, [(here(6, -60, 3), sand, 0)]);

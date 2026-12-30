@@ -23,9 +23,11 @@ const FROZEN: Digests = Digests {
     // 39 413. Then a login carries the types in force: without that field of its `Debug` text, the
     // events come back to 0xe6e8_d0b4_a7f6_c5b6. Then since the action bar packet has
     // an event of its own (0xe989_58d9_71a1_3691 and 0xc9d6_8428_d554_1509 come back with it emitted
-    // as the overlay of a system message). Last, since the prepared data (format 36) no longer list the
+    // as the overlay of a system message). Then since the prepared data (format 36) no longer list the
     // timeline tags among the timelines, which the types of the login carry (0x47c2_1018_dd48_c87f before).
-    events: 0x4162_946f_e3bc_7102,
+    // Last, since a damage says who and what dealt it: written with its entity and its type alone, the
+    // events come back to 0x4162_946f_e3bc_7102.
+    events: 0xb99b_2775_bee2_0e7e,
     kinds: 0x7ab5_07cc_9d02_e5d2,
     replies: 0x2bc8_4ac0_9c65_9150,
     event_count: 39_414,

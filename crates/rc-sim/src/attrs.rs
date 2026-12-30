@@ -32,6 +32,11 @@ const fn a(name: &'static str, default: f64, min: f64, max: f64, synced: bool) -
     AttrDef { name, default, min, max, synced }
 }
 
+/// Attributes the first tick of a new player looks at: the game tells them then, unchanged ones
+/// included.
+const FIRST_TOLD: [&str; 3] =
+    ["minecraft:movement_speed", "minecraft:block_interaction_range", "minecraft:entity_interaction_range"];
+
 /// Attributes of game 26.3 (bounds and synchronisation from the registry).
 pub(crate) const ATTRS: &[AttrDef] = &[
     a("minecraft:air_drag_modifier", 1.0, 0.0, 2048.0, true),
@@ -403,6 +408,8 @@ pub struct EquipAttrs {
     sprint_removed: bool,
     /// Speed the freezing takes from the player (0: none), worked out at every player tick.
     frost: f64,
+    /// The longer reaches of the creative mode count, as the last player tick found the mode.
+    creative_ranges: bool,
     /// The player's scale attribute: `None` until the first attribute pass, then the clamped
     /// scale that pass computed, the default 1 included. The boxes of its poses are scaled by it.
     scale: Option<f32>,
@@ -425,6 +432,7 @@ impl EquipAttrs {
         self.last = Default::default();
         self.mods.clear();
         self.frost = 0.0;
+        self.creative_ranges = false;
         self.worn = Default::default();
     }
 
@@ -569,20 +577,30 @@ impl Server {
             ];
         }
         let of_mode = match name {
-            "minecraft:block_interaction_range" if self.game_mode == 1 => {
+            "minecraft:block_interaction_range" if self.life.attrs.creative_ranges => {
                 Some(("minecraft:creative_mode_block_range", 0.5, 0))
             }
-            "minecraft:entity_interaction_range" if self.game_mode == 1 => {
+            "minecraft:entity_interaction_range" if self.life.attrs.creative_ranges => {
                 Some(("minecraft:creative_mode_entity_range", 2.0, 0))
             }
             // Crouching hides the player from the other players' locator bar: the game's transient
-            // modifier (total × 0), kept up to date on every player tick, read from the pose.
-            "minecraft:waypoint_transmit_range" if self.player_pose() == crate::mobs::PlayerPose::Crouching => {
+            // modifier (total × 0), kept up to date on every player tick, read from the pose the
+            // tick found: the one it ends with counts at the next.
+            "minecraft:waypoint_transmit_range"
+                if self.life.vit.pose_room.before == crate::mobs::PlayerPose::Crouching =>
+            {
                 Some(("minecraft:waypoint_transmit_range_crouch", -1.0, 2))
             }
             _ => None,
         };
         [of_mode.filter(|_| !self.life.attrs.mode_removed.iter().any(|a| a == name)), None]
+    }
+
+    /// The modifiers of `s`, no longer worn in `slot` or just broken there, stop counting.
+    pub(crate) fn drop_stack_mods(&mut self, s: &Stack, slot: &str) {
+        for m in self.stack_mods(s, slot) {
+            self.life.attrs.remove(&m.attr, &m.id);
+        }
     }
 
     /// Player tick: equipment changes spotted, modifiers updated.
@@ -597,9 +615,7 @@ impl Server {
             let cur = cur.cloned();
             changed.push(k);
             if let Some(p) = std::mem::replace(&mut self.life.attrs.last[k], cur) {
-                for m in self.stack_mods(&p, slot) {
-                    self.life.attrs.remove(&m.attr, &m.id);
-                }
+                self.drop_stack_mods(&p, slot);
             }
         }
         for k in changed {
@@ -765,10 +781,24 @@ impl Server {
         sanitize(name, v)
     }
 
+    /// The player's own tick: the reaches of its mode, then what changed ([`Server::send_attributes`]),
+    /// the attributes a first tick looks at told once, whatever their value.
+    pub(crate) fn sync_attributes(&mut self) {
+        self.life.attrs.creative_ranges = self.game_mode == 1;
+        self.tell_changed_attributes(true);
+    }
+
+    /// Player attributes changed since the last send, told as soon as a packet, a command or an
+    /// effect changes them: `/attribute`, sprint, effects. The reaches of a new mode and the
+    /// equipment wait for the player's own tick, like the game's.
+    pub(crate) fn send_attributes(&mut self) {
+        self.tell_changed_attributes(false);
+    }
+
     /// Sends the transmissible attributes that changed since the last send (base or
     /// modifiers); an attribute that went back to its default state is sent without modifiers.
     /// Compared in place: a tick without a change allocates nothing.
-    pub(crate) fn sync_attributes(&mut self) {
+    fn tell_changed_attributes(&mut self, own_tick: bool) {
         use rc_proto_v777::play::{Attribute, Modifier};
         let Some(reg) = self.data.registry("minecraft:attribute") else { return };
         let mut out: Vec<Attribute> = Vec::new();
@@ -780,7 +810,9 @@ impl Server {
                 Some((base, mods)) => (*base, mods.as_slice()),
                 None => (crate::effects::player_base_or(d.name, d.default), Default::default()),
             };
-            let changed = if base == told_base && self.player_mods_are(d.name, told_mods) {
+            // Those the first tick of a player looks at are told once, whatever their value.
+            let first = own_tick && !self.life.attrs.sent.contains_key(&id) && FIRST_TOLD.contains(&d.name);
+            let changed = if !first && base == told_base && self.player_mods_are(d.name, told_mods) {
                 None
             } else {
                 Some(self.player_mods(d.name))
@@ -797,13 +829,16 @@ impl Server {
                 .map(|(mid, amount, op)| Modifier { id: mid.clone(), amount: *amount, operation: *op })
                 .collect();
             out.push(Attribute { id, base, modifiers });
-            self.life.attrs.motion.attribute(self.on_ground, d.name, base, &mods);
+            self.life.attrs.motion.attribute(d.name, base, &mods);
             self.life.attrs.sent.insert(id, (base, mods));
         }
         if !out.is_empty() {
             out.sort_unstable_by_key(|a| a.id);
             self.note_own_attributes(&out);
-            let _ = self.send(rc_client::Event::Attributes { entity: self.player_id, attributes: out });
+            // A guest is told at the tracking pass too, like the game's players.
+            if self.installed_seat().is_none() {
+                let _ = self.send(rc_client::Event::Attributes { entity: self.player_id, attributes: out });
+            }
         }
     }
 }

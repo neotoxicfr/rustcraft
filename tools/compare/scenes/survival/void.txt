@@ -1,0 +1,8 @@
+# Below the world: four points at a time until death, armour or not.
+region 4 -61 4 12 -54 12
+item replace entity AgentS6 armor.chest with minecraft:diamond_chestplate
+give AgentS6 minecraft:stick 3
+xp add AgentS6 5 levels
+tp AgentS6 8.5 -130 8.5
+random mid
+tick 90

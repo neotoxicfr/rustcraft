@@ -20,6 +20,7 @@ pub enum CodedPiece {
         mesa: bool,
         entrances: Vec<BBox>,
     },
+    /// `depth`: rooms and corridors gone through since the first, only saved.
     /// `spider_placed`: spider spawner already placed, shared by all the chunks the
     /// piece crosses (the first decorated one that places it wins; the following ones no longer draw).
     MsCorridor {
@@ -29,15 +30,18 @@ pub enum CodedPiece {
         spider: bool,
         sections: i32,
         spider_placed: Arc<AtomicBool>,
+        depth: i32,
     },
     MsCrossing {
         mesa: bool,
         dir: Dir,
         two_floors: bool,
+        depth: i32,
     },
     MsStairs {
         mesa: bool,
         dir: Dir,
+        depth: i32,
     },
     Template(Arc<crate::structure_templ::TemplPiece>),
     Scattered(Arc<crate::structure_scattered::ScatPiece>),
@@ -240,7 +244,7 @@ impl Ms {
             if self.collides(&b) {
                 return None;
             }
-            (b, CodedPiece::MsCrossing { mesa, dir: d, two_floors: b.span(1) > 3 })
+            (b, CodedPiece::MsCrossing { mesa, dir: d, two_floors: b.span(1) > 3, depth: depth + 1 })
         } else if sel >= 70 {
             let b = match d {
                 Dir::South => mk([0, -5, 0], [2, 2, 8]),
@@ -251,7 +255,7 @@ impl Ms {
             if self.collides(&b) {
                 return None;
             }
-            (b, CodedPiece::MsStairs { mesa, dir: d })
+            (b, CodedPiece::MsStairs { mesa, dir: d, depth: depth + 1 })
         } else {
             let mut found = None;
             let mut k = r.next_int_bounded(3) + 2;
@@ -274,7 +278,7 @@ impl Ms {
             let spider = !rails && r.next_int_bounded(23) == 0;
             let sections = if matches!(d, Dir::North | Dir::South) { b.span(2) / 5 } else { b.span(0) / 5 };
             let spider_placed = Arc::new(AtomicBool::new(false));
-            (b, CodedPiece::MsCorridor { mesa, dir: d, rails, spider, sections, spider_placed })
+            (b, CodedPiece::MsCorridor { mesa, dir: d, rails, spider, sections, spider_placed, depth: depth + 1 })
         };
         self.pieces.push((piece.0, piece.1, depth + 1));
         let i = self.pieces.len() - 1;

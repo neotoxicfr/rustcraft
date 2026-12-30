@@ -1,0 +1,7 @@
+# Poison stops at half a heart, wither kills.
+region 4 -61 4 12 -54 12
+effect give AgentS6 minecraft:poison 12 1
+tick 260
+random mid
+effect give AgentS6 minecraft:wither 60 3
+tick 200

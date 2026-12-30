@@ -50,7 +50,8 @@ fn dragon_keeps_projectile_knockback_dir() {
     let kb = (0.1, 0.3);
     // The round trip through a position is not exact here: the test distinguishes the two paths.
     assert_ne!((pos[0] + kb.0) - pos[0], kb.0);
-    assert!(p.s.proj_damage(Ent::Mob(id), "minecraft:arrow", 10.0, Some(Ent::Player), kb));
+    let arrow = p.s.test_proj(crate::projectiles::PKind::Arrow);
+    assert!(p.s.proj_damage(&arrow, Ent::Mob(id), "minecraft:arrow", 10.0, Some(Ent::Player), kb));
     let m = p.s.mob_ref(id).expect("dragon");
     let power = 0.4 * (1.0 - res);
     let l = (kb.0 * kb.0 + kb.1 * kb.1).sqrt();

@@ -1055,7 +1055,7 @@ fn mul(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 }
 
 /// Rotation around Y through the game's sine tables (single precision).
-fn y_rot(v: [f64; 3], a: f32) -> [f64; 3] {
+pub(crate) fn y_rot(v: [f64; 3], a: f32) -> [f64; 3] {
     let (c, s) = (f64::from(rc_physics::cos_t(a)), f64::from(rc_physics::sin_t(a)));
     [v[0] * c + v[2] * s, v[1], v[2] * c - v[0] * s]
 }

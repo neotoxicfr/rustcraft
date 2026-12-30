@@ -38,6 +38,10 @@ pub enum Misc {
     /// `server_data`: MOTD and optional PNG icon. The MOTD is boxed: a 176-byte component inline
     /// would make every `Misc` (item pickups included) and every `Event` that large.
     ServerData { motd: Box<Component>, icon: Option<Vec<u8>> },
+    /// `player_combat_enter`: a living thing hurt the player. Only ever sent, as the next one.
+    CombatEnter,
+    /// `player_combat_end`: how many ticks the fight lasted.
+    CombatEnd { duration: i32 },
 }
 
 /// Play packets of this module.

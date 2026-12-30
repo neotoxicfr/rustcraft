@@ -1,0 +1,30 @@
+# A full stomach refuses bread; eating stops when released or when the item goes, not when hurt.
+region 4 -61 4 12 -54 12
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:bread
+tick 1
+client use main
+tick 40
+effect give AgentS6 minecraft:hunger 100000 199
+settle 61
+effect clear AgentS6 minecraft:hunger
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:bread
+tick 1
+client use main
+tick 20
+client release
+tick 5
+client use main
+tick 20
+item replace entity AgentS6 weapon.mainhand with minecraft:stick
+tick 5
+item replace entity AgentS6 weapon.mainhand with minecraft:bread 2
+tick 1
+client use main
+tick 20
+damage AgentS6 1
+tick 20
+client use main
+tick 33

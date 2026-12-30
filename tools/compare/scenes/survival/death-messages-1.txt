@@ -1,0 +1,74 @@
+# The text of each death: arrow, cactus, cramming, dragon breath, drown, dry out, ender pearl, explosion, fall, falling anvil, falling block, falling stalactite, fireball, fireworks, fly into wall, freeze, generic, generic kill.
+region 0 -61 0 16 -54 16
+damage AgentS6 100 minecraft:arrow
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:cactus
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:cramming
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:dragon_breath
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:drown
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:dry_out
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:ender_pearl
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:explosion
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:fall
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:falling_anvil
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:falling_block
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:falling_stalactite
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:fireball
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:fireworks
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:fly_into_wall
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:freeze
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:generic
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:generic_kill
+tick 2
+client respawn
+tick 3

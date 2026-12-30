@@ -381,6 +381,9 @@ pub struct Proj {
     pub(crate) own_tick: crate::common_fields::OwnTick,
 }
 
+/// The source of a damage as a command names it: the author, the entity that touched, the place.
+pub type CommandSource = (Option<i32>, Option<i32>, Option<[f64; 3]>);
+
 /// State of the open world's projectiles (exchanged with the dimension, like mobs).
 #[derive(Debug, Default)]
 pub struct Projs {
@@ -403,6 +406,13 @@ pub struct Projs {
     /// During the damage dealt by a projectile: that projectile, the direct entity the
     /// `player_hurt_entity` and kill criteria describe (copied only while one of them is open).
     pub direct_hit: Option<Box<Proj>>,
+    /// During the damage dealt through an entity (projectile, blast, fangs, cloud, falling block):
+    /// that entity, which the clients are told of.
+    pub hitting: Option<i32>,
+    /// During `/damage`: what it names.
+    pub command_source: Option<CommandSource>,
+    /// Entity about to explode that is not a projectile: taken by the explosion as `hitting`.
+    pub blast_id_next: Option<i32>,
     /// L10-COMBAT: entity about to explode that is not a projectile (crystal, primed TNT, TNT
     /// minecart), with its compound: taken by the explosion as the direct entity of its damage.
     pub blast_next: Option<(i32, rc_proto::nbt::Nbt)>,
@@ -415,6 +425,11 @@ pub struct Projs {
     /// That entity, or the exploding mob, during its explosion: it spares the members of its team
     /// without friendly fire.
     pub blast_by: Option<u128>,
+    /// Displayed name of the entity about to explode with nobody behind it: taken by the explosion.
+    pub blast_name_next: Option<rc_text::Component>,
+    /// That name during its explosion, for the deaths it causes; `None`: somebody is behind it, or
+    /// no entity explodes (bed, respawn anchor).
+    pub blast_name: Option<rc_text::Component>,
     /// Local network: a hit on another player while it is resolved on that player's side
     /// (`other_players.rs`).
     pub other_player_hit: Option<Box<other_players::OtherPlayerHit>>,
@@ -1462,6 +1477,13 @@ impl Server {
         self.proj_player.moved_this_tick = false;
     }
 
+    /// A projectile of `kind` hitting in a test, nobody behind it.
+    #[cfg(test)]
+    pub(crate) fn test_proj(&mut self, kind: PKind) -> Proj {
+        let item = Stack { id: kind.default_item().into(), count: 1, components: None };
+        Proj::new(kind, self.proj_new_id(), self.pos, item)
+    }
+
     /// One tick of a projectile according to its kind.
     fn proj_tick(&mut self, p: &mut Proj) {
         match p.kind {
@@ -1478,7 +1500,7 @@ impl Server {
 
     /// The player touches the stuck arrows (the pickup area of the items).
     pub(crate) fn proj_player_touch(&mut self) {
-        if self.life.vit.dead || self.game_mode == 3 || !self.player_ready() {
+        if self.life.vit.dead || self.game_mode == 3 || self.player_is_hidden() {
             return;
         }
         let reach = self.player_pickup_area();

@@ -82,10 +82,9 @@ fn mob_hit_velocity_is_sent_after_one_simulated_tick() {
 fn a_hit_in_the_air_keeps_the_fall() {
     let mut p = world("m12-velocity-air");
     let up = [0.5, G + 30.0, 0.5];
+    p.s.on_ground = false; // no jump
     p.s.on_move(Some(up), None, false, false);
     p.s.pos = up;
-    p.s.on_ground = false;
-    p.s.life.attrs.motion.told_on_ground(false);
     for _ in 0..12 {
         ticked(&mut p);
     }
@@ -123,6 +122,7 @@ fn a_jump_and_a_ride_change_the_server_velocity() {
     let mut p = world("m12-velocity-jump");
     let jump = |p: &mut Probe| {
         p.s.on_move(Some([0.5, G, 0.5]), Some((0.0, 0.0)), true, false);
+        p.s.mobs.player_vel = [0.0; 3]; // the jump before is over
         ticked(p);
         let before = p.s.pos;
         p.s.on_move(Some([0.5, G + 0.42, 0.5]), None, false, false);

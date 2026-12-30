@@ -1,0 +1,22 @@
+# Deaths which name who caused them.
+region 4 -61 4 12 -54 12
+summon minecraft:zombie 5.5 -60 5.5 {NoAI:1b,Silent:1b,CustomName:"Bob"}
+tick 1
+damage AgentS6 100 minecraft:mob_attack by @e[type=zombie,limit=1]
+tick 2
+client respawn
+tick 3
+damage AgentS6 2 minecraft:mob_attack by @e[type=zombie,limit=1]
+tick 21
+tp AgentS6 8.5 -30 8.5
+tick 1
+client move 8.5 -60 8.5 ground
+tick 2
+client respawn
+tick 3
+kill AgentS6
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:thrown by @e[type=zombie,limit=1]
+tick 15

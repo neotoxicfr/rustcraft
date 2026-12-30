@@ -1,0 +1,78 @@
+# What each food gives: cooked cod, cooked mutton, cooked porkchop, cooked rabbit, cooked salmon, cookie, dried kelp, glow berries, golden carrot.
+region 4 -61 4 12 -54 12
+effect give AgentS6 minecraft:hunger 100000 199
+settle 69
+effect clear AgentS6 minecraft:hunger
+tick 1
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:cooked_cod
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:cooked_mutton
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:cooked_porkchop
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:cooked_rabbit
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:cooked_salmon
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:cookie
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:dried_kelp
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:glow_berries
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:golden_carrot
+tick 1
+client use main
+tick 33

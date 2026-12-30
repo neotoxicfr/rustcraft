@@ -1,0 +1,135 @@
+# What walking in water, swimming and wading cost.
+region 3 -61 6 13 -57 10
+fill 4 -60 7 12 -59 9 minecraft:water
+tp AgentS6 4.5 -60 8.5
+tick 1
+client move 4.5 -60 8.5 ground
+tick 1
+client move 4.6 -60.0 8.5 ground
+tick 1
+client move 4.7 -60.0 8.5 ground
+tick 1
+client move 4.8 -60.0 8.5 ground
+tick 1
+client move 4.9 -60.0 8.5 ground
+tick 1
+client move 5.0 -60.0 8.5 ground
+tick 1
+client move 5.1 -60.0 8.5 ground
+tick 1
+client move 5.2 -60.0 8.5 ground
+tick 1
+client move 5.3 -60.0 8.5 ground
+tick 1
+client move 5.4 -60.0 8.5 ground
+tick 1
+client move 5.5 -60.0 8.5 ground
+tick 1
+client move 5.6 -60.0 8.5 ground
+tick 1
+client move 5.7 -60.0 8.5 ground
+tick 1
+client move 5.8 -60.0 8.5 ground
+tick 1
+client move 5.9 -60.0 8.5 ground
+tick 1
+client move 6.0 -60.0 8.5 ground
+tick 1
+client move 6.1 -60.0 8.5 ground
+tick 1
+client move 6.2 -60.0 8.5 ground
+tick 1
+client move 6.3 -60.0 8.5 ground
+tick 1
+client move 6.4 -60.0 8.5 ground
+tick 1
+client move 6.5 -60.0 8.5 ground
+tick 1
+client sprint on
+tick 2
+client move 4.7 -60.0 8.5 ground
+tick 1
+client move 4.9 -60.0 8.5 ground
+tick 1
+client move 5.1 -60.0 8.5 ground
+tick 1
+client move 5.3 -60.0 8.5 ground
+tick 1
+client move 5.5 -60.0 8.5 ground
+tick 1
+client move 5.7 -60.0 8.5 ground
+tick 1
+client move 5.9 -60.0 8.5 ground
+tick 1
+client move 6.1 -60.0 8.5 ground
+tick 1
+client move 6.3 -60.0 8.5 ground
+tick 1
+client move 6.5 -60.0 8.5 ground
+tick 1
+client move 6.7 -60.0 8.5 ground
+tick 1
+client move 6.9 -60.0 8.5 ground
+tick 1
+client move 7.1 -60.0 8.5 ground
+tick 1
+client move 7.3 -60.0 8.5 ground
+tick 1
+client move 7.5 -60.0 8.5 ground
+tick 1
+client move 7.7 -60.0 8.5 ground
+tick 1
+client move 7.9 -60.0 8.5 ground
+tick 1
+client move 8.1 -60.0 8.5 ground
+tick 1
+client move 8.3 -60.0 8.5 ground
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 1
+client sprint off
+fill 4 -59 7 12 -59 9 minecraft:air
+tp AgentS6 4.5 -60 8.5
+tick 1
+client move 4.5 -60 8.5 ground
+tick 1
+client move 4.6 -60.0 8.5 ground
+tick 1
+client move 4.7 -60.0 8.5 ground
+tick 1
+client move 4.8 -60.0 8.5 ground
+tick 1
+client move 4.9 -60.0 8.5 ground
+tick 1
+client move 5.0 -60.0 8.5 ground
+tick 1
+client move 5.1 -60.0 8.5 ground
+tick 1
+client move 5.2 -60.0 8.5 ground
+tick 1
+client move 5.3 -60.0 8.5 ground
+tick 1
+client move 5.4 -60.0 8.5 ground
+tick 1
+client move 5.5 -60.0 8.5 ground
+tick 1
+client move 5.6 -60.0 8.5 ground
+tick 1
+client move 5.7 -60.0 8.5 ground
+tick 1
+client move 5.8 -60.0 8.5 ground
+tick 1
+client move 5.9 -60.0 8.5 ground
+tick 1
+client move 6.0 -60.0 8.5 ground
+tick 1
+client move 6.1 -60.0 8.5 ground
+tick 1
+client move 6.2 -60.0 8.5 ground
+tick 1
+client move 6.3 -60.0 8.5 ground
+tick 1
+client move 6.4 -60.0 8.5 ground
+tick 1
+client move 6.5 -60.0 8.5 ground
+tick 1

@@ -88,6 +88,10 @@ impl App {
         // New player: player-specific states reset to zero except retention of the entity
         // data (flag 2), attribute modifiers dropped except their retention (flag 1).
         self.player.respawn(keep);
+        // Neither side holds a key for a new player: one still pressed is told again.
+        if !keep_data {
+            self.last_input = Some(0);
+        }
         let names = std::mem::take(&mut self.biome_names);
         let changed = self.world_entry(&names).respawn(spawn, height);
         self.biome_names = names;

@@ -125,6 +125,7 @@ impl Server {
                 // Its view and its momentum are kept (unlike a pearl).
                 let kept = crate::dims::rel::DELTA | crate::dims::rel::ROTATION;
                 self.send_relative_teleport([xx, y, zz], 0.0, 0.0, kept);
+                self.life.vit.moved_once_accepted = true;
                 let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: 46 }));
                 return true;
             }

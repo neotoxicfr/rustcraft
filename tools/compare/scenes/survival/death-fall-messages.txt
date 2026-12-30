@@ -1,0 +1,30 @@
+# Falls told by where they began and by what came before.
+region 4 -61 4 12 -30 12
+random mid
+fill 9 -60 8 9 -34 8 minecraft:stone
+fill 8 -38 8 8 -34 8 minecraft:ladder[facing=west]
+tp AgentS6 8.5 -36 8.5
+tick 2
+client move 8.5 -39 8.5 air
+tick 1
+client move 8.5 -60 8.5 ground
+tick 2
+client respawn
+tick 3
+fill 8 -38 8 8 -34 8 minecraft:vine[east=true]
+tp AgentS6 8.5 -36 8.5
+tick 2
+client move 8.5 -39 8.5 air
+tick 1
+client move 8.5 -60 8.5 ground
+tick 2
+client respawn
+tick 3
+damage AgentS6 1 minecraft:in_fire
+tick 21
+tp AgentS6 8.5 -30 8.5
+tick 1
+client move 8.5 -60 8.5 ground
+tick 2
+client respawn
+tick 3

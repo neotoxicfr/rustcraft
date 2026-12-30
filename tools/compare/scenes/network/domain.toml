@@ -1,0 +1,7 @@
+# What the server sends to players who come by the network: packets, to the last byte.
+
+# A guest who walks a little faster.
+[fault]
+scene = "enter-walk-leave"
+replace = "walk 0.2 0 0"
+by = "walk 0.21 0 0"

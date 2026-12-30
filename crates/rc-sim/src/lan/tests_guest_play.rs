@@ -166,27 +166,19 @@ fn guest_packets_about(t: &T, g: &G) -> Vec<(i32, Option<i32>)> {
 fn guest_client_position(t: &T, g: &G, entity: i32, mut held: Option<[f64; 3]>) -> Option<[f64; 3]> {
     let ids = *t.s.peer.ids();
     for p in g.from.try_iter() {
+        use rc_proto_v777::entity::{read_add_entity, read_move_pos, read_position_sync};
         let mut r = rc_proto::Reader::new(&p);
         let packet = read_varint(&mut r).unwrap();
-        if ![ids.add_entity, ids.move_entity_pos, ids.move_entity_pos_rot, ids.entity_position_sync].contains(&packet) {
-            continue;
-        }
-        if read_varint(&mut r).unwrap() != entity {
-            continue;
-        }
-        let vec3 = |r: &mut rc_proto::Reader<'_>| [0; 3].map(|_| f64::decode(r).unwrap());
         if packet == ids.add_entity {
-            let _uuid = u128::decode(&mut r).unwrap();
-            let _kind = read_varint(&mut r).unwrap();
-            held = Some(vec3(&mut r));
+            held = Some(read_add_entity(&mut r).unwrap()).filter(|a| a.id == entity).map(|a| a.pos).or(held);
         } else if packet == ids.entity_position_sync {
-            assert_eq!(read_varint(&mut r).unwrap(), 0, "linear path");
-            held = Some(vec3(&mut r));
-        } else {
-            assert_eq!(read_varint(&mut r).unwrap() >> 1, 0, "one linear step");
-            let d = [0; 3].map(|_| f64::from(i16::decode(&mut r).unwrap()) / 4096.0);
-            let at = held.expect("a move before the add");
-            held = Some([at[0] + d[0], at[1] + d[1], at[2] + d[2]]);
+            held = Some(read_position_sync(&mut r).unwrap()).filter(|s| s.id == entity).map(|s| s.path.end()).or(held);
+        } else if [ids.move_entity_pos, ids.move_entity_pos_rot].contains(&packet) {
+            let m = read_move_pos(&mut r, packet == ids.move_entity_pos_rot).unwrap();
+            if m.id == entity {
+                let at = held.expect("a move before the add");
+                held = Some(m.delta.expect("a step").path(at).end());
+            }
         }
     }
     held

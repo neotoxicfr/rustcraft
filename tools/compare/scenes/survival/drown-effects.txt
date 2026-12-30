@@ -1,0 +1,12 @@
+# Water breathing, conduit power, breath of the nautilus, then nothing left.
+region 4 -61 4 12 -54 12
+fill 5 -60 5 11 -55 11 minecraft:glass
+fill 6 -60 6 10 -56 10 minecraft:water
+tp AgentS6 8.5 -60 8.5
+tick 100
+effect give AgentS6 minecraft:water_breathing 4 0
+tick 90
+effect give AgentS6 minecraft:conduit_power 4 0
+tick 90
+effect give AgentS6 minecraft:breath_of_the_nautilus 4 0
+tick 120

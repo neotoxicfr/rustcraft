@@ -1,0 +1,56 @@
+# Twenty blocks into powder snow: no damage.
+region 4 -61 4 12 -54 12
+fill 7 -61 7 9 -60 9 minecraft:powder_snow
+tick 2
+tp AgentS6 8.5 -40.0 8.5
+tick 1
+client move 8.5 -40.0784 8.5 air
+tick 1
+client move 8.5 -40.233632 8.5 air
+tick 1
+client move 8.5 -40.46415936 8.5 air
+tick 1
+client move 8.5 -40.7684761728 8.5 air
+tick 1
+client move 8.5 -41.145106649344 8.5 air
+tick 1
+client move 8.5 -41.592604516357 8.5 air
+tick 1
+client move 8.5 -42.10955242603 8.5 air
+tick 1
+client move 8.5 -42.694561377509 8.5 air
+tick 1
+client move 8.5 -43.346270149959 8.5 air
+tick 1
+client move 8.5 -44.06334474696 8.5 air
+tick 1
+client move 8.5 -44.844477852021 8.5 air
+tick 1
+client move 8.5 -45.68838829498 8.5 air
+tick 1
+client move 8.5 -46.593820529081 8.5 air
+tick 1
+client move 8.5 -47.559544118499 8.5 air
+tick 1
+client move 8.5 -48.584353236129 8.5 air
+tick 1
+client move 8.5 -49.667066171407 8.5 air
+tick 1
+client move 8.5 -50.806524847978 8.5 air
+tick 1
+client move 8.5 -52.001594351019 8.5 air
+tick 1
+client move 8.5 -53.251162463999 8.5 air
+tick 1
+client move 8.5 -54.554139214719 8.5 air
+tick 1
+client move 8.5 -55.909456430424 8.5 air
+tick 1
+client move 8.5 -57.316067301816 8.5 air
+tick 1
+client move 8.5 -58.772945955779 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 air
+tick 5
+client move 8.5 -61.0 8.5 ground
+tick 20

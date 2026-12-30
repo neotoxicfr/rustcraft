@@ -77,7 +77,7 @@ fn a_block_crack_in_another_world_reaches_no_player() {
 /// server works in (the host counted apart).
 fn where_the_guest_counts(s: &mut Server, guest_chunk: (i32, i32)) -> Vec<&'static str> {
     let mut waypoints = crate::waypoints::Snapshot::default();
-    s.fill_waypoint_snapshot(&mut waypoints);
+    s.fill_waypoint_snapshot(&mut waypoints, true);
     let checks = [
         ("targets", s.lan_peers().len() == 1),
         ("world players", s.world_players().len() == 2),

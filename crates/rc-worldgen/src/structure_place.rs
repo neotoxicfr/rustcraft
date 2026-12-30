@@ -606,7 +606,7 @@ pub fn is_loot_container(name: &str) -> bool {
 /// into the air the template left next to it).
 fn soak(r: &mut Region, p: [i32; 3], waterlogged: State) {
     r.set_p(p, waterlogged, 3);
-    r.schedule_fluid_tick(p, waterlogged);
+    r.schedule_flow(p, waterlogged);
 }
 
 /// Placement of a template (§ 10.3). `flags`: placement flags; `rng`: placement randomness (loot seeds).
@@ -671,7 +671,11 @@ pub fn place_template(
             if loot && let Nbt::Compound(f) = &mut n
             {
                 f.retain(|(k, _)| k != "LootTableSeed");
-                f.push(("LootTableSeed".into(), Nbt::Long(rng.next_long())));
+                let seed = rng.next_long();
+                // Drawn whatever the container holds; without a table, the game forgets it.
+                if f.iter().any(|(k, _)| k == "LootTable") {
+                    f.push(("LootTableSeed".into(), Nbt::Long(seed)));
+                }
             }
             r.note_block_entity(bi.pos, BeData::Raw(n));
         }
@@ -791,7 +795,8 @@ fn place_entities(r: &mut Region, t: &Template, pos: [i32; 3], s: &Placing, vill
         // (variants and colours by biome, babies, bonus, hand); the server does it at
         // the first load of the entity, marker removed.
         if villagers.is_some() && FINALIZED_MOBS.contains(&id.as_str()) {
-            f.push(("rc_finalize_structure".into(), Nbt::Byte(1)));
+            f.push(crate::structure_entities::finalize_later(r));
+            r.region_rng_lost = true;
         }
         r.add_entity(wp[0].floor() as i32, wp[2].floor() as i32, Nbt::Compound(f));
     }

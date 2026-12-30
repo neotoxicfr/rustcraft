@@ -1,0 +1,8 @@
+# Ten ticks of lava, then burning until death.
+region 4 -61 4 12 -54 12
+random mid
+fill 7 -61 7 9 -60 9 minecraft:lava
+tp AgentS6 8.5 -60 8.5
+tick 10
+tp AgentS6 5.5 -60 5.5
+tick 260

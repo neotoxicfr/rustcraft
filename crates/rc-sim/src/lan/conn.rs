@@ -339,7 +339,8 @@ impl Io {
     }
 }
 
-fn handle(
+/// A connection from its first byte to its last.
+pub(crate) fn handle(
     s: TcpStream,
     sh: &Shared,
     joined: &Sender<Joined>,
@@ -505,7 +506,7 @@ fn handle(
 
 /// Among a guest's packets, no packet but the start of a server tick, then its end: what stands
 /// between the two is written in one piece.
-pub(super) const MARK: Vec<u8> = Vec::new();
+pub(crate) const MARK: Vec<u8> = Vec::new();
 
 /// Writes a guest's packets until the server lets go of them: at once, those already waiting
 /// together, and the ones of a tick at its end (or when the guest is let go during the tick).
@@ -681,6 +682,12 @@ pub(crate) fn world_icon(world: &std::path::Path) -> Option<String> {
         return None;
     }
     Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png)))
+}
+
+/// The image itself of an icon as [`world_icon`] gives it.
+pub(crate) fn icon_bytes(icon: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.decode(icon.strip_prefix("data:image/png;base64,")?).ok()
 }
 
 /// Status (server list): JSON response then ping echo.

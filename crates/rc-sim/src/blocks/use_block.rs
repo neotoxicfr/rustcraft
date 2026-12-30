@@ -265,8 +265,12 @@ impl Server {
     /// Block entity of the pot removed (from a container): item scattered.
     pub(crate) fn pot_pre_remove(&mut self, p: P) {
         self.unpack_loot(p, false); // sealed loot drawn before being scattered
-        let Some(item) = self.be_get(p).and_then(|b| b.get("item")).and_then(Stack::from_nbt) else { return };
-        self.drop_contents([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])], item);
+        let Some(held) = self.be_get(p) else { return };
+        let item = held.get("item").and_then(Stack::from_nbt);
+        if let Some(be) = self.be_get_mut(p) {
+            crate::nbtio::remove(be, "item");
+        }
+        self.drop_slots([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])], vec![item]);
     }
 
     /// Copper golem statue: any item except an axe (and wax on a

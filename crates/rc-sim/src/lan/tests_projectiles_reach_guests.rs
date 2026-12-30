@@ -29,7 +29,7 @@ fn stack(id: &str) -> Stack {
 }
 
 /// An arrow of `owner` at `pos` flying at `vel`, out of its owner's reach already.
-fn arrow(t: &mut T, owner: u128, pos: [f64; 3], vel: [f64; 3]) -> i32 {
+pub(super) fn arrow(t: &mut T, owner: u128, pos: [f64; 3], vel: [f64; 3]) -> i32 {
     let id = t.s.proj_new_id();
     let mut a = Proj::new(PKind::Arrow, id, pos, stack("minecraft:arrow"));
     a.owner = Some(owner);

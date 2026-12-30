@@ -1,0 +1,2 @@
+# Every recipe made by a crafter.
+every crafter

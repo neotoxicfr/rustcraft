@@ -211,6 +211,10 @@ impl Server {
             self.game_event_src("minecraft:explode", c.pos, src, None);
             self.blast_direct_next(by, c.id, |s| s.cart_to_nbt(c)); // L10-COMBAT
             self.proj.blast_by_next = Some(c.uuid);
+            self.proj.blast_name_next = by.is_none().then(|| {
+                let own = c.nbt.get("CustomName").and_then(rc_text::from_nbt);
+                self.thing_display("minecraft:tnt_minecart", c.uuid, own)
+            });
             self.explode_with(
                 None,
                 by,

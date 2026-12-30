@@ -8,3 +8,45 @@
 #                           # a field covers all the scene: "block" also hides the next fault of any block of it
 # reason = "why it was chosen"
 # date = 2026-12-23
+
+[[known]]
+scene = "network/bounces"
+fields = ["level_chunk_with_light.exchanged"]
+reason = "chunks as near of the player leave in the order of our queue, those of the game in the order of a hash table: some come a tick sooner or later than one of their equals, the nearest first on both sides (internal orders are free where no player perceives them and no server detects them, decision of 24 October 2026)"
+date = 2026-12-24
+
+[[known]]
+scene = "network/effects-and-modes"
+fields = ["level_chunk_with_light.exchanged"]
+reason = "chunks as near of the player leave in the order of our queue, those of the game in the order of a hash table: some come a tick sooner or later than one of their equals, the nearest first on both sides (internal orders are free where no player perceives them and no server detects them, decision of 24 October 2026)"
+date = 2026-12-24
+
+[[known]]
+scene = "network/effects-and-modes"
+fields = ["sound.order"]
+reason = "the icons of the locator bar are told once a tick, after the players: the game tells them as the movement packet comes in, before the footstep and the player shown again, all read in the same tick by the client (internal orders are free where no player perceives them and no server detects them, decision of 24 October 2026)"
+date = 2026-12-24
+
+[[known]]
+scene = "network/enter-walk-leave"
+fields = ["level_chunk_with_light.exchanged"]
+reason = "chunks as near of the player leave in the order of our queue, those of the game in the order of a hash table: some come a tick sooner or later than one of their equals, the nearest first on both sides (internal orders are free where no player perceives them and no server detects them, decision of 24 October 2026)"
+date = 2026-12-24
+
+[[known]]
+scene = "network/two-guests"
+fields = ["level_chunk_with_light.exchanged"]
+reason = "chunks as near of the player leave in the order of our queue, those of the game in the order of a hash table: some come a tick sooner or later than one of their equals, the nearest first on both sides (internal orders are free where no player perceives them and no server detects them, decision of 24 October 2026)"
+date = 2026-12-24
+
+[[known]]
+scene = "worldgen/987654321-nether"
+fields = ["region: block_states soul_sand / netherrack, chunk 2 2, 13 in all", "region: biomes soul_sand_valley / nether_wastes, chunk 2 2, 1 in all"]
+reason = "a cell as near to two biomes: the game keeps that of the search its thread made before, one or the other for the same seed according to the chunks made around; the 13 blocks are its ground"
+date = 2026-12-24
+
+[[known]]
+scene = "worldgen/987654321-overworld"
+fields = ["entities: chunk 2 7"]
+reason = "cows under dark leaves, lit by the next chunks: the game places them or not, for the same seed, according to how many of these had their light"
+date = 2026-12-24

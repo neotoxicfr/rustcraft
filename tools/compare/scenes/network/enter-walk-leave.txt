@@ -1,0 +1,26 @@
+# A guest comes into a flat world, looks around, walks 200 ticks and leaves.
+gamerule advance_weather false
+gamerule spawn_mobs false
+gamerule random_tick_speed 0
+gamerule spawn_wandering_traders false
+time set noon
+distance 4
+tp AgentS6 40.5 -60 40.5 0 0
+load 0 0 4 4
+region 0 -61 0 0 -61 0
+seed 1000
+nextid 100
+guest Walker join
+tick 40
+guest Walker look 90 10
+tick 5
+guest Walker look -90 0
+guest Walker keys 1
+guest Walker walk 0.2 0 0
+tick 200
+guest Walker walk 0 0 0
+guest Walker keys 0
+# Long enough for the server to ask whether the guest is still there.
+tick 80
+guest Walker leave
+tick 5

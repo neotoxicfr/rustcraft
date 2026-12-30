@@ -91,7 +91,7 @@ impl Server {
     pub(crate) fn wind_hurts_entity(&mut self, p: &mut Proj, t: Ent, living: bool) {
         let owner = self.proj_owner(p);
         self.set_last_hurt_mob(owner, living.then_some(t));
-        if self.proj_damage(t, "minecraft:wind_charge", 1.0, owner, (-p.vel[0], -p.vel[2])) {
+        if self.proj_damage(p, t, "minecraft:wind_charge", 1.0, owner, (-p.vel[0], -p.vel[2])) {
             self.post_attack_by(t, owner, "minecraft:wind_charge", Some(p)); // G5-F02d, G5-F04: player or mob
         }
     }
@@ -278,11 +278,11 @@ impl Server {
         self.send_explosion(ex, player_kb, &peers);
         for (who, kb) in peers {
             if let Some(kb) = kb {
-                self.as_player(who, |sv| sv.player_add_velocity(kb));
+                self.as_player(who, |sv| sv.player_push(kb));
             }
         }
         if let Some(kb) = player_kb {
-            self.player_add_velocity(kb);
+            self.player_push(kb);
         }
     }
 

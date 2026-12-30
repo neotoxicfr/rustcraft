@@ -15,7 +15,7 @@ use hashbrown::HashSet;
 
 use super::Gen;
 use crate::mobs::spawn::PerPlayer;
-use crate::server::{Server, in_sent_view};
+use crate::server::Server;
 
 type Pos = (i32, i32);
 
@@ -313,8 +313,7 @@ impl Server {
             if self.held_by_a_ticket(p) {
                 return Some(Rank::Ticket);
             }
-            let wanted =
-                |&(center, view): &(Pos, i32)| in_sent_view(center, view, p) || self.in_loaded_square(center, p);
+            let wanted = |&(center, view): &(Pos, i32)| self.wanted_from(center, view, p);
             views.iter().any(wanted).then_some(Rank::View)
         });
         if given_up.is_empty() {

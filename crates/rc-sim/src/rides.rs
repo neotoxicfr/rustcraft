@@ -166,6 +166,10 @@ impl Server {
             .or_else(|| slot(Fam::Crystal, self.mobs.end.crystals.iter().position(|c| c.id == id && !c.removed)))
             .or_else(|| slot(Fam::Cloud, self.proj.clouds.iter().position(|c| c.id == id && !c.removed)))
             .or_else(|| slot(Fam::Fang, self.mobs.ill.fangs.iter().position(|f| f.id == id && !f.removed)))
+            .or_else(|| {
+                let ominous = &self.mobs.spawners.blocks.items;
+                slot(Fam::Ominous, ominous.iter().position(|o| o.id == id && !o.removed))
+            })
     }
 
     /// Entity `id` (a player apart) is in this world.
@@ -198,6 +202,7 @@ impl Server {
             Place::Slot(Fam::Crystal, i) => self.mobs.end.crystals[i].pos,
             Place::Slot(Fam::Cloud, i) => self.proj.clouds[i].pos,
             Place::Slot(Fam::Fang, i) => self.mobs.ill.fangs[i].pos,
+            Place::Slot(Fam::Ominous, i) => self.mobs.spawners.blocks.items[i].pos,
             Place::Slot(..) => return None,
         })
     }
@@ -223,6 +228,7 @@ impl Server {
                 Fam::Crystal => self.mobs.end.crystals[i].pos = pos,
                 Fam::Cloud => self.proj.clouds[i].pos = pos,
                 Fam::Fang => self.mobs.ill.fangs[i].pos = pos,
+                Fam::Ominous => self.mobs.spawners.blocks.items[i].pos = pos,
                 _ => {}
             },
             None => {}
@@ -250,6 +256,7 @@ impl Server {
                 Fam::Crystal => self.mobs.end.crystals[i].yaw = yaw,
                 Fam::Cloud => self.proj.clouds[i].rot = rot,
                 Fam::Fang => self.mobs.ill.fangs[i].yaw = yaw,
+                Fam::Ominous => self.mobs.spawners.blocks.items[i].rot = rot,
                 _ => {}
             },
             None => {}
@@ -313,6 +320,7 @@ impl Server {
                 Fam::Orb => self.life.orbs[i].vel = [0.0; 3],
                 Fam::Proj => self.proj.list[i].vel = [0.0; 3],
                 Fam::Cloud => self.proj.clouds[i].vel = [0.0; 3],
+                Fam::Ominous => self.mobs.spawners.blocks.items[i].vel = [0.0; 3],
                 _ => {}
             },
             _ => {}
@@ -333,6 +341,7 @@ impl Server {
             Place::Slot(Fam::Crystal, _) => "minecraft:end_crystal".to_owned(),
             Place::Slot(Fam::Cloud, _) => "minecraft:area_effect_cloud".to_owned(),
             Place::Slot(Fam::Fang, _) => "minecraft:evoker_fangs".to_owned(),
+            Place::Slot(Fam::Ominous, _) => "minecraft:ominous_item_spawner".to_owned(),
             Place::Slot(..) => return None,
         })
     }
@@ -384,6 +393,7 @@ impl Server {
     pub(crate) fn other_rider_range(&self, id: i32) -> (i32, &[Passenger]) {
         let range = match self.place_of(id) {
             Some(Place::Slot(Fam::Item | Fam::Orb | Fam::Fang, _)) => 6,
+            Some(Place::Slot(Fam::Ominous, _)) => 8,
             Some(Place::Slot(Fam::Crystal, _)) => 16,
             Some(Place::Slot(Fam::Cart, i)) if !self.carts.list[i].as_ref().is_some_and(|c| c.kind.is_boat()) => 8,
             Some(Place::Slot(Fam::Proj, i)) => self.proj.list[i].kind.range(),
@@ -414,6 +424,7 @@ impl Server {
             Place::Slot(Fam::Crystal, i) => Some(Audience::of(self.mobs.end.crystals[i].observers)),
             Place::Slot(Fam::Cloud, i) => Some(Audience::of(self.proj.clouds[i].observers)),
             Place::Slot(Fam::Fang, i) => Some(Audience::of(self.mobs.ill.fangs[i].observers)),
+            Place::Slot(Fam::Ominous, i) => Some(Audience::of(self.mobs.spawners.blocks.items[i].observers)),
             Place::Slot(Fam::Sim, i) => Some(Audience::of(self.bs.entities.list[i].observers)),
             _ => None,
         }
@@ -981,6 +992,7 @@ impl Server {
             Fam::Crystal => self.mobs.end.crystals.get(i).map(|c| c.id),
             Fam::Cloud => self.proj.clouds.get(i).map(|c| c.id),
             Fam::Fang => self.mobs.ill.fangs.get(i).map(|f| f.id),
+            Fam::Ominous => self.mobs.spawners.blocks.items.get(i).map(|o| o.id),
             Fam::Deco => self.deco_live_id(i),
             _ => None,
         };
@@ -1446,6 +1458,7 @@ impl Server {
             Place::Slot(Fam::Crystal, i) => self.mobs.end.crystals[i].save(),
             Place::Slot(Fam::Cloud, i) => self.proj.clouds[i].to_nbt(self.portal_cooldown(id)),
             Place::Slot(Fam::Fang, i) => self.loose_nbt(Loose::Fang(&self.mobs.ill.fangs[i])),
+            Place::Slot(Fam::Ominous, i) => self.loose_nbt(Loose::Ominous(&self.mobs.spawners.blocks.items[i])),
             Place::Slot(..) => return None,
         };
         Some(self.with_passengers(id, n))
@@ -1601,6 +1614,7 @@ impl Server {
                 Fam::Crystal => self.mobs.end.crystals[i].removed = true,
                 Fam::Cloud => self.proj.clouds[i].removed = true,
                 Fam::Fang => self.mobs.ill.fangs[i].removed = true,
+                Fam::Ominous => self.mobs.spawners.blocks.items[i].removed = true,
                 _ => {}
             },
             None => {}

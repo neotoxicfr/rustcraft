@@ -132,7 +132,8 @@ fn guest_joins_and_leaves() {
     let Some(Event::Teleport(p)) = tp else { panic!("no teleport") };
     guest.link.send_accept_teleport(p.id, p.pos, p.yaw, p.pitch).unwrap();
     guest.link.send_player_loaded().unwrap();
-    // The guest receives chunks and sees the host (list and entity).
+    // The guest receives chunks and sees the host (list and entity), once it says where it is again
+    // with the host's chunk there, as every client does each second.
     // The host's own identifier, whoever the world was last played by.
     let host_uuid = rc_client::offline_uuid("AgentSolo");
     let (mut chunks, mut listed, mut entity) = (0, false, false);
@@ -140,9 +141,16 @@ fn guest_joins_and_leaves() {
     while clock.ticks() < 15 * 20 && !(chunks > 8 && listed && entity) {
         let Some(e) = clock.next(&guest) else { break };
         match e {
-            Event::Chunk(_) => chunks += 1,
+            Event::Chunk(_) => {
+                chunks += 1;
+                guest.link.send_move(rc_client::link::Move::Status, true, false).unwrap();
+            }
             Event::PlayerInfo(u) => listed |= u.entries.iter().any(|x| x.uuid == host_uuid),
-            Event::Entity(rc_client::EntityEvent::Add(a)) => entity |= a.uuid == host_uuid,
+            // The packets of a player who comes in sight are applied together.
+            Event::Bundle(all) => {
+                let host = |e: &Event| matches!(e, Event::Entity(rc_client::EntityEvent::Add(a)) if a.uuid == host_uuid);
+                entity |= all.iter().any(host);
+            }
             Event::Disconnected(r) => panic!("guest disconnected: {r}"),
             _ => {}
         }

@@ -1,0 +1,8 @@
+# Every recipe of a crafting grid: what is shown, what is taken, what remains.
+before = "../../before/items.txt"
+
+# A chest of birch for one of oak.
+[fault]
+scene = "shaped"
+replace = 'put 1 acacia_planks'
+by = 'put 1 birch_planks'

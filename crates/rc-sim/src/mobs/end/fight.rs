@@ -1025,7 +1025,9 @@ impl Server {
                             Some(crate::mobs::recent::vibration::Src::Other),
                             None,
                         );
-                        self.proj.blast_by_next = Some(self.mobs.end.crystals[i].uuid);
+                        let uuid = self.mobs.end.crystals[i].uuid;
+                        self.proj.blast_by_next = Some(uuid);
+                        self.proj.blast_name_next = Some(self.thing_display("minecraft:end_crystal", uuid, None));
                         self.explode_with(
                             None,
                             None,

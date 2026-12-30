@@ -1,0 +1,7 @@
+# The rule on natural healing.
+region 4 -61 4 12 -54 12
+gamerule natural_health_regeneration false
+damage AgentS6 9 minecraft:magic
+tick 100
+gamerule natural_health_regeneration true
+tick 100

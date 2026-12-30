@@ -6,6 +6,7 @@
 use rc_physics::Aabb;
 
 use super::{DEG, PKind, Proj, ProjectilePaths, Sabotage, lerp_rotation};
+use crate::mobs::aquatic::splash::{Splash, sound_speed};
 use crate::mobs::mob::{Ent, Passenger};
 use crate::mobs::mth::atan2;
 use crate::mobs::recent::vibration::Src;
@@ -359,7 +360,9 @@ impl Server {
         }
         if self.game_mode != 3 && self.ent_alive(Ent::Player) && !with_owner(self.player_id, self.player_seat_or_vehicle()) {
             let b = self.player_aabb();
-            if b.intersects(area) && !p.pierced.contains(&self.player_id) {
+            // An arrow passes through the shooter it may not hurt, as through any other player.
+            let spared = || p.kind.arrow_like() && p.owner == Some(self.uuid) && self.refuses_player_damage(&self.name);
+            if b.intersects(area) && !p.pierced.contains(&self.player_id) && !spared() {
                 visit(Target::Living(Ent::Player), b, self.pos);
             }
         }
@@ -579,8 +582,19 @@ impl Server {
         let mut v = p.vel;
         let (water, lava, _) =
             rc_physics::scan_fluids_entity(&w, &self.phys, &b, p.pos, p.pos[1], pushed, self.fast_lava(), &mut v);
-        p.vel = v;
-        p.in_water = water > 0.0;
+        let before = std::mem::replace(&mut p.vel, v);
+        let was_in_water = std::mem::replace(&mut p.in_water, water > 0.0);
+        if p.in_water && !was_in_water && !p.first_tick {
+            let splash = Splash {
+                category: if p.kind == PKind::ShulkerBullet { 5 } else { 6 },
+                pos: p.pos,
+                speed: sound_speed(before, 0.2),
+                width: p.kind.size().0 as f32,
+                silent: p.kept.silent,
+            };
+            let source = Src::Projectile(self.proj_owner(p));
+            self.thing_splash(splash, &mut p.rng, Some(source));
+        }
         if p.fire > 0 {
             // Burning hurts once a second, out of lava (which hurts in the crossed-block pass).
             if p.fire % 20 == 0 && lava <= 0.0 {

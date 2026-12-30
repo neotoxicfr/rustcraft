@@ -1,0 +1,8 @@
+# Eighteen of food heals a point every four seconds, seventeen none.
+region 4 -61 4 12 -54 12
+effect give AgentS6 minecraft:hunger 100000 199
+settle 29
+effect clear AgentS6 minecraft:hunger
+tick 1
+damage AgentS6 9 minecraft:magic
+tick 400

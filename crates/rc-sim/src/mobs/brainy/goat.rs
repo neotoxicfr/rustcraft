@@ -115,6 +115,7 @@ pub fn finalize(s: &mut Server, m: &mut Mob) {
 pub fn age_boundary(m: &mut Mob) {
     m.bm.boundary_baby = m.is_baby();
     m.attrs.attack.base = if m.is_baby() { 1.0 } else { 2.0 };
+    m.attrs.attack.saved = true;
 }
 
 /// Baby goat: memories, screaming inherited from a randomly chosen parent (`m` itself for a

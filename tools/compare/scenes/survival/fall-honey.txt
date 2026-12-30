@@ -1,0 +1,40 @@
+# Ten blocks onto honey: a fifth of the damage.
+region 4 -61 4 12 -54 12
+fill 7 -61 7 9 -61 9 minecraft:honey_block
+tick 2
+tp AgentS6 8.5 -50.0625 8.5
+tick 1
+client move 8.5 -50.1409 8.5 air
+tick 1
+client move 8.5 -50.296132 8.5 air
+tick 1
+client move 8.5 -50.52665936 8.5 air
+tick 1
+client move 8.5 -50.8309761728 8.5 air
+tick 1
+client move 8.5 -51.207606649344 8.5 air
+tick 1
+client move 8.5 -51.655104516357 8.5 air
+tick 1
+client move 8.5 -52.17205242603 8.5 air
+tick 1
+client move 8.5 -52.757061377509 8.5 air
+tick 1
+client move 8.5 -53.408770149959 8.5 air
+tick 1
+client move 8.5 -54.12584474696 8.5 air
+tick 1
+client move 8.5 -54.906977852021 8.5 air
+tick 1
+client move 8.5 -55.75088829498 8.5 air
+tick 1
+client move 8.5 -56.656320529081 8.5 air
+tick 1
+client move 8.5 -57.622044118499 8.5 air
+tick 1
+client move 8.5 -58.646853236129 8.5 air
+tick 1
+client move 8.5 -59.729566171407 8.5 air
+tick 1
+client move 8.5 -60.0625 8.5 ground
+tick 20

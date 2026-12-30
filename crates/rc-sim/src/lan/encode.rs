@@ -422,9 +422,10 @@ impl Server {
                     let id = if rot.is_some() { ids.move_entity_pos_rot } else { ids.move_entity_pos };
                     out.push(pk(id, |w| {
                         write_varint(w, m.id);
-                        let (n, steps): (i32, Vec<(i32, [i16; 3])>) = match d {
-                            Delta::Linear(v) => (0, vec![(0, *v)]),
-                            Delta::Steps(s) => (s.len() as i32, s.clone()),
+                        let (n, steps): (i32, &[(i32, [i16; 3])]) = match d {
+                            Delta::Linear(v) => (0, &[(0, *v)]),
+                            Delta::Step(ticks, v) => (1, &[(*ticks, *v)]),
+                            Delta::Steps(s) => (s.len() as i32, s),
                         };
                         write_varint(w, (n << 1) | i32::from(m.on_ground));
                         if n == 0 {
@@ -432,7 +433,7 @@ impl Server {
                                 x.encode(w);
                             }
                         } else {
-                            for (t, v) in &steps {
+                            for (t, v) in steps {
                                 write_varint(w, *t);
                                 for x in v {
                                     x.encode(w);
@@ -522,13 +523,16 @@ impl Server {
                 write_varint(w, *id);
                 yaw.encode(w);
             })),
-            // Damage: type kept, causes and source position unknown (absent).
-            EntityEvent::Damage { id, source } => out.push(pk(ids.damage_event, |w| {
-                write_varint(w, *id);
-                write_varint(w, *source);
-                write_varint(w, 0);
-                write_varint(w, 0);
-                false.encode(w);
+            EntityEvent::Damage(d) => out.push(pk(ids.damage_event, |w| {
+                write_varint(w, d.id);
+                write_varint(w, d.source);
+                for entity in [d.cause, d.direct] {
+                    write_varint(w, entity.map_or(0, |id| id.wrapping_add(1)));
+                }
+                d.pos.is_some().encode(w);
+                for c in d.pos.iter().flatten() {
+                    c.encode(w);
+                }
             })),
             EntityEvent::Passengers { vehicle, passengers } => out.push(pk(ids.set_passengers, |w| {
                 write_varint(w, *vehicle);
@@ -1069,6 +1073,24 @@ impl Server {
                         s.weight.encode(w);
                     }
                 }))
+            }
+            Event::Misc(rc_client::misc::Misc::ServerData { motd, icon }) => out.push(pk(ids.server_data, |w| {
+                text(w, motd);
+                icon.is_some().encode(w);
+                if let Some(i) = icon {
+                    write_varint(w, i.len() as i32);
+                    w.extend_from_slice(i);
+                }
+            })),
+            Event::Misc(rc_client::misc::Misc::CombatEnter) => out.push(pk(ids.player_combat_enter, |_| {})),
+            Event::Misc(rc_client::misc::Misc::CombatEnd { duration }) => {
+                out.push(pk(ids.player_combat_end, |w| write_varint(w, *duration)))
+            }
+            // Read by the client all in one go.
+            Event::Bundle(all) => {
+                out.push(pk(ids.bundle_delimiter, |_| {}));
+                all.iter().for_each(|e| self.encode_event(st, e, out));
+                out.push(pk(ids.bundle_delimiter, |_| {}));
             }
             // G3-F08: screen effects imposed by `/posteffect` (list of identifiers).
             Event::Misc(rc_client::misc::Misc::PostEffects(list)) => out.push(pk(ids.post_effects, |w| {

@@ -1,0 +1,2 @@
+--seed 987654321 --preset minecraft:normal --dimension minecraft:the_nether --chunks 0 0 7 7
+order replayed

@@ -1,0 +1,2 @@
+setblock 0 -60 2 cartography_table
+every cartography

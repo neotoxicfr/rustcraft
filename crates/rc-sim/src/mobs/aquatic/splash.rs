@@ -5,7 +5,9 @@
 //! entering the water, except on the entity's very first tick. The splash particles
 //! are not sent by the server, but their draws on the entity's random source are reproduced.
 
+use super::super::jrand::JRand;
 use super::super::mob::Mob;
+use super::super::recent::vibration::Src;
 use super::super::species::Kind;
 use crate::server::Server;
 
@@ -99,6 +101,16 @@ pub fn grounded_step(m: &Mob, climbing: bool) -> bool {
     (m.on_ground || climbing) && !m.aqua.swimming
 }
 
+/// A thing on its way into the water.
+pub(crate) struct Splash {
+    /// Of its sounds: 5 hostile, 6 neutral, 8 ambient.
+    pub category: i32,
+    pub pos: [f64; 3],
+    pub speed: f32,
+    pub width: f32,
+    pub silent: bool,
+}
+
 impl Server {
     /// Swim sound: modulator 0.35 (mob alone, without a steering rider).
     pub(crate) fn mob_swim_sound(&mut self, m: &mut Mob) {
@@ -125,6 +137,19 @@ impl Server {
             m.rng.next_double();
         }
         self.mob_game_event(m, "minecraft:splash");
+    }
+
+    /// Splash of a thing which enters the water (cart, item, projectile), `speed` as `sound_speed`
+    /// gives it: the sound, the draws of the particles (nothing is sent), then the event.
+    pub(crate) fn thing_splash(&mut self, thing: Splash, rng: &mut JRand, source: Option<Src>) {
+        let pitch = 1.0 + (rng.next_float() - rng.next_float()) * 0.4;
+        if !thing.silent {
+            self.world_sound("minecraft:entity.generic.splash", thing.category, thing.pos, thing.speed, pitch);
+        }
+        for _ in 0..splash_particles(thing.width) * 5 {
+            rng.next_double();
+        }
+        self.game_event_src("minecraft:splash", thing.pos, source, None);
     }
 }
 

@@ -1,0 +1,9 @@
+# A campfire, a soul one, one put out.
+region 4 -61 4 12 -54 12
+setblock 8 -60 8 minecraft:campfire[lit=true]
+tp AgentS6 8.5 -59.5625 8.5
+tick 25
+setblock 8 -60 8 minecraft:soul_campfire[lit=true]
+tick 25
+setblock 8 -60 8 minecraft:campfire[lit=false]
+tick 20

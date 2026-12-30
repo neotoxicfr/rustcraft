@@ -215,8 +215,10 @@ fn others(p: &Probe, ty: &str) -> Vec<i32> {
     let fangs = p.s.mobs.ill.fangs.iter().filter(|f| !f.removed && ty == "minecraft:evoker_fangs").map(|f| f.id);
     let crystals = &p.s.mobs.end.crystals;
     let crystals = crystals.iter().filter(|c| !c.removed && ty == "minecraft:end_crystal").map(|c| c.id);
+    let ominous = p.s.mobs.spawners.blocks.items.iter();
+    let ominous = ominous.filter(|o| !o.removed && ty == "minecraft:ominous_item_spawner").map(|o| o.id);
     let mut ids: Vec<i32> =
-        kept.chain(carts).chain(sims.map(|e| e.id)).chain(items).chain(fangs).chain(crystals).collect();
+        kept.chain(carts).chain(sims.map(|e| e.id)).chain(items).chain(fangs).chain(crystals).chain(ominous).collect();
     ids.sort_unstable();
     ids
 }

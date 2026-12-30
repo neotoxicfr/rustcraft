@@ -65,7 +65,7 @@ pub(crate) fn step(p: &mut Probe, ticks: usize) {
             guest.net.keep_time = Some(never);
         }
         p.s.game_tick();
-        p.s.lan_tick();
+        p.s.lan_guests_tick();
         p.s.tick += 1;
     }
 }
@@ -343,7 +343,10 @@ fn a_guest_who_joins_is_told_the_orbs_and_items_on_the_ground() {
     // Moved since the last send.
     p.s.life.drops[0].pos[0] += 0.5;
     let _ = g.packets.try_iter().count();
-    p.s.as_player(Some(0), |s| s.lan_show_others());
+    p.s.as_player(Some(0), |s| {
+        s.reannounce_items_to_current_client();
+        s.reannounce_orbs();
+    });
     let told = guest_told(&p, &g);
     assert!(is_told_added(&told, orb), "the orb: {told:?}");
     let at = |id: i32| told.iter().find_map(|t| matches!(t, Told::Added(of, _) if *of == id).then(|| t.clone()));
@@ -530,6 +533,7 @@ fn open_with_sculk(tag: &str, guest: [f64; 3]) -> (Probe, std::path::PathBuf, Gu
 fn a_guest_on_a_shrieker_is_warned_for_itself() {
     let at = [2, -60, 0];
     let (mut p, _dir, _g) = open_with_sculk("m09-shrieker-step", [2.5, -59.5, 0.5]);
+    step(&mut p, 1); // its weight
     let _ = run(&mut p, "setblock 2 -60 0 minecraft:sculk_shrieker[can_summon=true]");
     step(&mut p, 1);
     assert_eq!(p.s.prop(at, rc_data::PropKey::Shrieking), Some("true"), "the guest's step");

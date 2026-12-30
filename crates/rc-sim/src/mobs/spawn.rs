@@ -361,7 +361,12 @@ impl Server {
         let uuid = (uuid & !(0xF000u128 << 64) | (0x4000u128 << 64)) & !(0xC000_0000_0000_0000u128)
             | 0x8000_0000_0000_0000u128;
         let mut m = Mob::new(kind, id, uuid, pos, yaw, rng);
-        m.head_yaw = (uuid as u32 >> 8) as f32 / 16_777_216.0 * std::f32::consts::TAU;
+        m.head_yaw = if kind.is_cube() {
+            // A cube has drawn that angle, for the direction it turns to (`first_direction`).
+            m.cube.dir * std::f32::consts::PI / 180.0
+        } else {
+            (uuid as u32 >> 8) as f32 / 16_777_216.0 * std::f32::consts::TAU
+        };
         m.head_yaw_o = 0.0;
         m.body_yaw = 0.0;
         self.end_reserve_parts(kind); // F15: ids of the dragon's parts
@@ -369,10 +374,14 @@ impl Server {
         m
     }
 
-    /// New mob read from a compound that only names its species: its yaw, its head and its body
-    /// are at 0, exactly south.
+    /// New mob about to be read from a compound (summon, spawners), or read from one that only names
+    /// its species: its yaw, its head and its body are at 0, exactly south. The angle it is made with is
+    /// drawn all the same, then lost.
     pub(crate) fn new_mob_facing_south(&mut self, kind: Kind, pos: [f64; 3]) -> Mob {
         let mut m = self.new_mob(kind, pos, 0.0);
+        if !kind.is_cube() {
+            let _ = m.rng.next_float(); // a cube has drawn it already
+        }
         m.head_yaw = 0.0;
         m
     }
@@ -1510,7 +1519,7 @@ impl Server {
 
     /// Animals placed at the generation of a new chunk (§ 2.8):
     /// "creature" list and biome probability at the chunk's corner (at the world ceiling); chunk
-    /// decoration random source for the draws, world random source for the spawn rules.
+    /// decoration random source for the draws, that of the region for the spawn rules and the mobs.
     pub(crate) fn spawn_original_mobs(&mut self, c: (i32, i32)) {
         let Some(seed) = self.generator.as_ref().filter(|g| g.mob_gen).map(|g| g.seed) else { return };
         if !self.rule("minecraft:spawn_mobs", true) {
@@ -1534,6 +1543,10 @@ impl Server {
         let mut g = JRand::new(seed);
         let (a, b) = (g.next_long() | 1, g.next_long() | 1);
         let mut g = JRand::new((i64::from(xo).wrapping_mul(a)).wrapping_add(i64::from(zo).wrapping_mul(b)) ^ seed);
+        // The rules and the mobs draw from the generator of the region, new at this step.
+        let region = self.generator.as_ref().and_then(|g| g.built_generator(&self.dim.name));
+        let region = region.map(|dg| dg.region_random(c.0, c.1));
+        let own = region.map(|region| self.mobs.rng.enter_region(region));
         while g.next_float() < prob {
             if total <= 0 {
                 continue;
@@ -1601,6 +1614,9 @@ impl Server {
                 m.head_yaw = m.yaw;
                 m.body_yaw = m.yaw;
             }
+        }
+        if let Some(own) = own {
+            self.mobs.rng.leave_region(own);
         }
     }
 

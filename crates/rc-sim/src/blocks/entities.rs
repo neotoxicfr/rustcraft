@@ -11,11 +11,13 @@ use rc_proto::nbt::Nbt;
 
 use super::{Dir, Kind, P, above, below, flag, rel};
 use crate::blocks::rules::*;
+use crate::commands::loose_ents::Loose;
 use crate::common_fields::{GLOWING, Kept, OwnTick};
 use crate::drops::Common;
 use crate::mobs::mob::Ent;
 use crate::mobs::recent::vibration::Src;
 use crate::server::Server;
+use crate::vitals::Thing;
 
 /// Ticker family of a block entity read with its chunk (from its id).
 #[derive(Clone, Copy)]
@@ -569,17 +571,20 @@ impl Server {
 
     /// Priming of a TNT at `p`.
     pub(crate) fn tnt_prime(&mut self, p: P) {
-        self.spawn_tnt(p, 80, None);
+        self.spawn_tnt(p, false, None);
     }
 
     /// Priming attributed to `by` (the explosion will be attributed to them).
     pub(crate) fn tnt_prime_by(&mut self, p: P, by: Option<crate::mobs::mob::Ent>) {
-        self.spawn_tnt(p, 80, by);
+        self.spawn_tnt(p, false, by);
     }
 
-    fn spawn_tnt(&mut self, p: P, fuse: i32, owner: Option<crate::mobs::mob::Ent>) {
+    /// Primed TNT in place of the block `p`; `blown_up`: by an explosion, with a short fuse (10 to 29
+    /// ticks) drawn after the angle it leaves at.
+    fn spawn_tnt(&mut self, p: P, blown_up: bool, owner: Option<crate::mobs::mob::Ent>) {
         // A full turn as the game writes it: 2π rounded to a float, then widened.
         let rot = self.bs.rng.next_double() * f64::from(std::f32::consts::TAU);
+        let fuse = if blown_up { self.bs.rng.next_int_bound(80 / 4) + 80 / 8 } else { 80 };
         let id = self.alloc_entity();
         let pos = [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
         let vel = [-rot.sin() * 0.02, 0.2f32 as f64, -rot.cos() * 0.02];
@@ -744,7 +749,7 @@ impl Server {
                 continue;
             }
             self.to_audience(crate::lan::Audience::of(e.observers), || {
-                self.track_turned(&mut e.track, e.id, e.pos, e.vel, e.on_ground, interval, e.rot, exact);
+                self.track_turned(&mut e.track, e.id, e.pos, e.vel, e.on_ground, interval, e.rot, false, exact);
                 if burnt {
                     let values = vec![(8, rc_proto_v777::entity::Meta::Int(e.sent_fuse))];
                     let _ = self.send(Event::Entity(EntityEvent::Data { id: e.id, values }));
@@ -862,6 +867,7 @@ impl Server {
         }
         if bounced {
             self.bounced_off(e.pos, support, self.get(below), true, Src::Other);
+            e.track.look_next(20);
         }
         if e.on_ground {
             e.fall = 0.0;
@@ -1039,8 +1045,11 @@ impl Server {
             "minecraft:falling_block"
         };
         let damage = ((n as f32 * per).floor()).min(max as f32);
-        // Living mobs and player (neither creative nor spectator) in the block's box.
+        // Living entities (neither creative nor spectator) in the block's box: the mobs, the
+        // mannequins, the players.
         let bb = Self::entity_box(e);
+        let thing = Some(Thing::its_own(self.loose_display(Loose::Sim(e))));
+        let outer = self.proj.hitting.replace(e.id);
         let ids: Vec<i32> = self.mobs.list.iter().filter(|m| m.alive()).map(|m| m.id).collect();
         for id in ids {
             let Some(mb) = self.ent_bbox(crate::mobs::mob::Ent::Mob(id)) else { continue };
@@ -1049,15 +1058,18 @@ impl Server {
             }
             let Some(i) = self.mob_index(id) else { continue };
             let Some(mut o) = self.mobs.list.take(i) else { continue };
-            self.mob_hurt(&mut o, ty, damage, None, Some(e.pos));
+            self.with_thing_named(thing.clone(), |s| s.mob_hurt(&mut o, ty, damage, None, Some(e.pos)));
             self.mobs.list.put(i, o);
         }
-        if !matches!(self.game_mode, 1 | 3)
-            && !self.life.vit.dead
-            && self.ent_bbox(crate::mobs::mob::Ent::Player).is_some_and(|pb| pb.intersects(&bb))
-        {
-            self.hurt(ty, damage);
+        for (id, k) in self.deco_touching(&bb, false) {
+            if k == crate::decoration::DKind::Mannequin {
+                self.deco_hurt(id, ty, damage, None, Some(e.pos));
+            }
         }
+        for seat in self.seats_of_players_touching(&bb) {
+            self.as_player(seat, |s| s.falling_hurts_player(e.pos, thing.clone(), ty, damage));
+        }
+        self.proj.hitting = outer;
         if anvil && damage > 0.0 && self.bs.rng.next_float() < 0.05 + n as f32 * 0.05 {
             let next = match block.as_str() {
                 "minecraft:anvil" => Some("minecraft:chipped_anvil"),
@@ -1073,6 +1085,15 @@ impl Server {
                     e.kind = EntKind::Falling(v.set(d, PropKey::Facing, &facing));
                 }
             }
+        }
+    }
+
+    /// The installed player struck by the block fallen at `from`, which is `thing`.
+    fn falling_hurts_player(&mut self, from: [f64; 3], thing: Option<Thing>, ty: &str, damage: f32) {
+        if !matches!(self.game_mode, 1 | 3) {
+            let kb = Some((from[0] - self.pos[0], from[2] - self.pos[2]));
+            self.prog.dmg_src.pos = Some(from);
+            self.with_thing_named(thing, |s| s.player_hurt_kb(ty, damage, kb));
         }
     }
 
@@ -1162,6 +1183,7 @@ impl Server {
         }
         if bounced {
             self.bounced_off(e.pos, support, self.get(below), false, Src::Other);
+            e.track.look_next(10);
         }
         if e.on_ground {
             e.fall = 0.0;
@@ -1196,6 +1218,7 @@ impl Server {
                 self.sim_show_to_commands(e);
                 let owner = self.living_owner(e.owner);
                 self.blast_direct_next(owner, e.id, |s| s.sim_entity_nbt(e)); // L10-COMBAT
+                self.proj.blast_name_next = owner.is_none().then(|| self.loose_display(Loose::Sim(e)));
                 // In water: state at the end of the previous tick, like the game.
                 self.tnt_explode(e.id, c, e.power, owner, wet, e.used_portal);
                 if seat.is_some() {
@@ -1316,12 +1339,11 @@ impl Server {
         Nbt::Compound(f)
     }
 
-    /// TNT block blown up by an explosion: primed with a short fuse (10 to 29 ticks), owned by
+    /// TNT block blown up by an explosion: primed with a short fuse, owned by
     /// the explosion's author (`owner`: the living entity behind it, see `explode_with`).
     pub(crate) fn tnt_was_exploded(&mut self, p: P, owner: Option<crate::mobs::mob::Ent>) {
         if self.rule("minecraft:tnt_explodes", true) {
-            let r = self.bs.rng.next_int_bound(80 / 4) + 80 / 8;
-            self.spawn_tnt(p, r, owner);
+            self.spawn_tnt(p, true, owner);
         }
     }
 

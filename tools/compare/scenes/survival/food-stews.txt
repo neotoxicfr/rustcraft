@@ -1,0 +1,26 @@
+# Suspicious stew, milk, an ominous bottle, potions.
+region 4 -61 4 12 -54 12
+effect give AgentS6 minecraft:hunger 100000 199
+settle 69
+effect clear AgentS6 minecraft:hunger
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:suspicious_stew[suspicious_stew_effects=[{id:"poison",duration:100},{id:"night_vision",duration:60}]]
+tick 1
+client use main
+tick 40
+item replace entity AgentS6 weapon.mainhand with minecraft:milk_bucket
+tick 1
+client use main
+tick 35
+item replace entity AgentS6 weapon.mainhand with minecraft:ominous_bottle[ominous_bottle_amplifier=3]
+tick 1
+client use main
+tick 40
+item replace entity AgentS6 weapon.mainhand with minecraft:potion[potion_contents={potion:"minecraft:strong_healing"}]
+tick 1
+client use main
+tick 35
+item replace entity AgentS6 weapon.mainhand with minecraft:potion[potion_contents={custom_effects:[{id:"saturation",duration:1,amplifier:2}]}]
+tick 1
+client use main
+tick 35

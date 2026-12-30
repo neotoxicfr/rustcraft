@@ -1,0 +1,14 @@
+# Regeneration at two strengths, hunger, saturation.
+region 4 -61 4 12 -54 12
+damage AgentS6 18 minecraft:magic
+gamerule natural_health_regeneration false
+effect give AgentS6 minecraft:regeneration 6 0
+tick 125
+damage AgentS6 18 minecraft:magic
+tick 1
+effect give AgentS6 minecraft:regeneration 4 1
+tick 85
+effect give AgentS6 minecraft:hunger 20 2
+tick 410
+effect give AgentS6 minecraft:saturation 2 0
+tick 45

@@ -86,6 +86,7 @@ pub struct PlayerCtx {
     pub swimming: bool,
     /// Steps (distance walked, next step) and feet water at the last movement.
     pub steps: (f32, f32, bool),
+    pub chime: crate::player_footsteps::Chime,
     pub stingers: (i32, i32),
     pub ride: crate::mobs::mounts::riding::PlayerRide,
     pub cube_last: Option<[f64; 3]>,
@@ -114,12 +115,6 @@ pub struct PlayerCtx {
 }
 
 impl PlayerCtx {
-    /// Its client has loaded the world (or 60 ticks went by since it entered): same rule as
-    /// `Server::player_ready` for the installed player.
-    pub(crate) fn world_loaded(&self, tick: u64) -> bool {
-        self.loaded || tick >= self.joined_tick + 60
-    }
-
     /// What it rides: a mob, a minecart, a boat, a cushion or any other entity.
     pub(crate) fn vehicle_id(&self) -> Option<i32> {
         self.ride.vehicle.or(self.pcart.vehicle).or(self.seat)
@@ -194,6 +189,7 @@ impl Server {
         swap(&mut m.rec.player_move_dist, &mut c.steps.0);
         swap(&mut m.rec.player_next_step, &mut c.steps.1);
         swap(&mut m.rec.player_in_water, &mut c.steps.2);
+        swap(&mut m.rec.player_chime, &mut c.chime);
         swap(&mut m.wild.player_stingers, &mut c.stingers.0);
         swap(&mut m.wild.remove_stinger_time, &mut c.stingers.1);
         swap(&mut m.mounts.riding, &mut c.ride);
@@ -226,10 +222,13 @@ impl Server {
         mode: Option<i32>,
     ) -> Result<PlayerCtx, crate::Error> {
         let pdata = PlayerData::read(&self.world, uuid)?;
-        let spawn = self.level.spawn_pos;
         let client_world = self.login_world(pdata.dimension.as_deref());
-        let pos =
-            pdata.pos.unwrap_or_else(|| [f64::from(spawn[0]) + 0.5, f64::from(spawn[1]), f64::from(spawn[2]) + 0.5]);
+        // A first visit: somewhere around the spawn point, as saved.
+        let spawn = self.level.spawn_pos;
+        let pos = pdata.pos.unwrap_or_else(|| self.in_world(&client_world, |s| s.spawn_point_around(spawn).0));
+        // The game's new player takes a seed, in a scene of the comparison probe.
+        #[cfg(test)]
+        crate::compare_probe::next_seed();
         let [yaw, pitch] = pdata.rotation.unwrap_or([self.level.spawn_yaw, self.level.spawn_pitch]);
         let game_mode = mode.unwrap_or_else(|| pdata.game_mode.unwrap_or(self.level.game_type));
         let mut known = BTreeSet::new();
@@ -314,6 +313,7 @@ impl Server {
             shoulder_loaded: false,
             swimming: false,
             steps: (0.0, 0.0, false),
+            chime: Default::default(),
             stingers: (0, 0),
             ride: Default::default(),
             cube_last: None,

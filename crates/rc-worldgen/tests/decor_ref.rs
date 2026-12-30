@@ -661,7 +661,7 @@ fn climate_shortcuts_match_exact() {
     assert!(sure > n / 4 && cold_high > 1000, "cases not varied enough: {sure} / {cold_high}");
 }
 
-/// Compares the draws of a feature with those of the probe (`DecorProbe rng:<feature>` produces the `.rng`).
+/// Compares the draws of a feature with those of the probe (`.rng`: made outside the repository).
 /// `DECOR_CASE=<case> DECOR_RNG=minecraft:<feature> cargo test … --test decor_ref rng_trace -- --ignored --nocapture`
 #[test]
 #[ignore = "debugging"]

@@ -377,7 +377,8 @@ fn jigsaw_piece_writes_junctions_and_liquids() {
     let Some(Nbt::List(ch)) = n.get("starts").and_then(|x| x.get(&id)).and_then(|x| x.get("Children")) else { panic!() };
     let mut junctions = 0;
     for c in ch {
-        assert_eq!(c.get("liquid_settings").and_then(Nbt::as_str), Some("apply_waterlogging"));
+        // The default, which the game does not write.
+        assert_eq!(c.get("liquid_settings"), None);
         let Some(Nbt::List(j)) = c.get("junctions") else { panic!("junctions") };
         junctions += j.len();
         for k in j {

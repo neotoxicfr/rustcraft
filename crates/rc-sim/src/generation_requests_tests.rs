@@ -11,6 +11,7 @@ use super::*;
 use crate::dims::{END, NETHER, PORTAL_TICKET_LOADED_RADIUS};
 use crate::generation::{Out, start_before_registries};
 use crate::mobs::tests_spawn_paths::add_guest;
+use crate::server::in_sent_view;
 
 /// Anti-hang guard of the waits (never the normal path).
 const GUARD: Duration = Duration::from_secs(300);
@@ -482,7 +483,8 @@ fn a_changed_spectator_rule_reaches_every_world() {
     let hosts = others(generator(&s)).len();
     let loaded = (3, -400);
     let release_nether = s.in_world(NETHER, |s| {
-        s.load_now(&[loaded]);
+        // With those around it, without which a chunk is sent to nobody.
+        s.load_now(&square(loaded, 1));
         hold_generator(s)
     });
     let _connection = add_guest(&mut s, "Guest", middle_of((0, -400)));
