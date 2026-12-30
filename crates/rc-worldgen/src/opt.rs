@@ -467,18 +467,6 @@ switch!(
     "RUSTCRAFT_OPT_VEIN_TOP_BOUND"
 );
 switch!(
-    /// Cave top material: biomes read from the chunks already computed around (the source only
-    /// outside them), instead of recomputing the climate at each call. Read by the caves step.
-    cave_top_from_chunk_biomes,
-    "RUSTCRAFT_OPT_CAVE_TOP_FROM_CHUNK_BIOMES"
-);
-switch!(
-    /// Cave top material: surface depth and preliminary surface of each column kept from the
-    /// surface step of the same chunk.
-    cave_top_column_memo,
-    "RUSTCRAFT_OPT_CAVE_TOP_COLUMN_MEMO"
-);
-switch!(
     /// Block tables: "same block" compared by block identifier numbered at interning, not by name.
     base_block_ids,
     "RUSTCRAFT_OPT_BASE_BLOCK_IDS"

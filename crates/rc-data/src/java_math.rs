@@ -25,36 +25,45 @@ pub type SinTable = [f32; SIN_TABLE_LEN];
 /// game does: its sine takes a double.
 #[inline]
 pub fn sin(x: f64) -> f32 {
-    lookup(table_index(x * SIN_TABLE_SCALE))
+    sin_from(selected_table(), x)
 }
 
 /// The game's tabulated cosine: the sine table read a quarter turn further.
 #[inline]
 pub fn cos(x: f64) -> f32 {
-    lookup(table_index(x * SIN_TABLE_SCALE + QUARTER_TURN_STEPS))
+    entry_from(selected_table(), cos_index(x))
 }
 
 /// [`sin`] through an explicit source (equivalence tests and benches).
 #[inline]
 pub fn sin_with(x: f64, source: SinSource) -> f32 {
-    entry_from(source.table(), table_index(x * SIN_TABLE_SCALE))
+    sin_from(source.table(), x)
 }
 
 /// [`cos`] through an explicit source (equivalence tests and benches).
 #[inline]
 pub fn cos_with(x: f64, source: SinSource) -> f32 {
-    entry_from(source.table(), table_index(x * SIN_TABLE_SCALE + QUARTER_TURN_STEPS))
+    entry_from(source.table(), cos_index(x))
 }
 
-/// Index the game reads: the steps truncated to a long (saturated, NaN gives 0), low 16 bits.
+/// The sine of a negative angle is the opposite of the one of its absolute value (a NaN counts as
+/// negative), so both signs read the nearest entry.
+#[inline]
+fn sin_from(table: Option<&'static SinTable>, x: f64) -> f32 {
+    let value = entry_from(table, table_index(x.abs() * SIN_TABLE_SCALE));
+    if x >= 0.0 { value } else { -value }
+}
+
+#[inline]
+fn cos_index(x: f64) -> usize {
+    table_index(x.abs() * SIN_TABLE_SCALE + QUARTER_TURN_STEPS)
+}
+
+/// Index the game reads for a positive number of steps: the nearest one as a long (saturated, NaN
+/// gives 0), low 16 bits.
 #[inline]
 fn table_index(steps: f64) -> usize {
-    (steps as i64 & 0xFFFF) as usize
-}
-
-#[inline]
-fn lookup(i: usize) -> f32 {
-    entry_from(selected_table(), i)
+    ((steps + 0.5) as i64 & 0xFFFF) as usize
 }
 
 #[inline]
@@ -110,7 +119,21 @@ impl SinSource {
 /// Entry `i` computed by the C library with the game's formula.
 #[inline]
 pub fn library_entry(i: usize) -> f32 {
-    (i as f64 / SIN_TABLE_SCALE).sin() as f32
+    match quarter_turn_entry(i) {
+        Some(exact) => exact,
+        None => (i as f64 / SIN_TABLE_SCALE).sin() as f32,
+    }
+}
+
+/// The quarter turns, exact in the table: their angles are only near the multiples of π/2.
+#[inline]
+const fn quarter_turn_entry(i: usize) -> Option<f32> {
+    match i {
+        0 | 0x8000 => Some(0.0),
+        0x4000 => Some(1.0),
+        0xC000 => Some(-1.0),
+        _ => None,
+    }
 }
 
 /// Table filled by the C library at first use, shared by every caller.
@@ -131,7 +154,10 @@ const fn frozen_sin_table() -> SinTable {
     let mut table = [0.0f32; SIN_TABLE_LEN];
     let mut i = 0;
     while i < SIN_TABLE_LEN {
-        table[i] = sin_of_table_angle(i as f64 / SIN_TABLE_SCALE) as f32;
+        table[i] = match quarter_turn_entry(i) {
+            Some(exact) => exact,
+            None => sin_of_table_angle(i as f64 / SIN_TABLE_SCALE) as f32,
+        };
         i += 1;
     }
     table

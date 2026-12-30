@@ -5,12 +5,12 @@
 //! Everything is prepared once per world and dimension; the per-chunk calls are `&self` and
 //! shareable between threads (parallelism is the caller's business).
 
-use std::borrow::{Borrow, Cow};
+use std::borrow::Borrow;
 use std::path::Path;
 use std::sync::Arc;
 
 use crate::{Error, PackOverlay};
-use crate::biome::{BiomeSource, ChunkBiomes, ClimateList, SectionBiomes, block_biomes, quantize};
+use crate::biome::{BiomeSource, ChunkBiomes, ClimateList, quantize};
 use crate::blend::{Blend, OldChunk};
 use crate::data::{DataPack, full_id};
 use crate::decor::{DecorStats, Decorator};
@@ -485,17 +485,6 @@ fn parse_param(j: &Json) -> Option<(i64, i64)> {
     }
 }
 
-/// The biome of every block of the chunk `at` ([`block_biomes`]), under the biomes `cache`, those of
-/// the source where it has none.
-fn chunk_block_biomes(t: &TerrainGenerator, at: (i32, i32), cache: &BiomeCache) -> Vec<SectionBiomes> {
-    let around: [Cow<'_, ChunkBiomes>; 9] = std::array::from_fn(|i| {
-        let p = (at.0 + i as i32 % 3 - 1, at.1 + i as i32 / 3 - 1);
-        cache.chunks.get(&p).map_or_else(|| Cow::Owned(t.chunk_biomes(p.0, p.1)), Cow::Borrowed)
-    });
-    let quarts = std::array::from_fn(|i| &around[i].data[..]);
-    block_biomes(t.zoom_seed, at, around[4].min_qy, around[4].height_q, quarts)
-}
-
 impl DimGen {
     /// Generator of one of the game's dimensions (`minecraft:overworld`…), at its usual height.
     pub fn new(w: &WorldData, spec: &GenSpec, dimension: &str, seed: i64) -> Result<Self, Error> {
@@ -911,8 +900,8 @@ impl DimGen {
         cache: &BiomeCache,
         structures: Option<&dyn StructureDensity>,
     ) -> DecoChunk {
-        let p = t.generate(cx, cz, cache, structures);
-        let c = self.convert_noise_terrain(t, &p, cache);
+        let mut p = t.generate(cx, cz, cache, structures);
+        let c = self.convert_noise_terrain(t, &mut p, cache);
         if self.conversion.reuse_proto_buffer {
             p.recycle_blocks();
         }
@@ -977,7 +966,7 @@ impl DimGen {
     /// Decoration chunk of the proto-chunk `p` of the noise generator `t`: network states,
     /// generation maps, biomes, fluid marks and final maps (public for the conversion bench).
     #[doc(hidden)]
-    pub fn convert_noise_terrain(&self, t: &TerrainGenerator, p: &ProtoTerrain, cache: &BiomeCache) -> DecoChunk {
+    pub fn convert_noise_terrain(&self, t: &TerrainGenerator, p: &mut ProtoTerrain, cache: &BiomeCache) -> DecoChunk {
         let (cx, cz) = (p.cx, p.cz);
         let mut c = DecoChunk::new(cx, cz, self.min_y, self.height);
         let final_maps = self.convert_noise_blocks(&p.blocks, &mut c);
@@ -989,7 +978,12 @@ impl DimGen {
             Some(b) => c.biomes.copy_from_slice(&b.data),
             None => c.biomes.copy_from_slice(&t.chunk_biomes(cx, cz).data),
         }
-        c.block_biomes = chunk_block_biomes(t, (cx, cz), cache).into_iter().map(Some).collect();
+        let mut each = std::mem::take(&mut p.block_biomes);
+        if each.is_empty() {
+            // A world outside the height of its noise.
+            each = t.chunk_block_biomes((cx, cz), cache);
+        }
+        c.block_biomes = each.into_iter().map(Some).collect();
         for &m in &p.post_processing {
             let sec = (m >> 16) as i32;
             let (x, y, z) = ((m & 15) as i32, ((m >> 4) & 15) as i32, ((m >> 8) & 15) as i32);
@@ -1050,7 +1044,7 @@ impl DimGen {
             .get_or_init(|| {
                 let p = self.old_terrain_parts.as_ref()?;
                 let height = (self.min_y, self.height);
-                let t = TerrainGenerator::with_blending(&p.0, &p.1, p.2.clone(), self.seed, height, true).ok()?;
+                let t = TerrainGenerator::with_blending(&p.0, &p.1, p.2.clone(), self.seed, height, height, true).ok()?;
                 let states: Option<Vec<State>> =
                     (0..t.blocks.len()).map(|i| self.blocks.state_from_str(t.blocks.name(i as u16))).collect();
                 (t.biome_names == self.biome_names && states? == self.to_state).then(|| Box::new(t))
@@ -1070,7 +1064,6 @@ impl DimGen {
     ) {
         use rayon::prelude::*;
         let Kind::Noise(t) = &self.kind else { return };
-        near.as_they_are = true;
         let around = |(x, z): (i32, i32), reach: i32| {
             (-reach..=reach).flat_map(move |dx| (-reach..=reach).map(move |dz| (x + dx, z + dz)))
         };
@@ -1146,7 +1139,7 @@ impl DimGen {
             whole.end_retro();
             return Some(whole);
         }
-        let p = t.generate_blended((cx, cz), biomes, beard, blend);
+        let mut p = t.generate_blended((cx, cz), biomes, beard, blend);
         let b = &self.blocks;
         if self.conversion.skip_air_sections {
             // The old blocks of the band are overwritten, plain air sections included.
@@ -1158,9 +1151,8 @@ impl DimGen {
         }
         let band = 16 * ((hi - lo) >> 2) as usize;
         c.biomes[..band].copy_from_slice(&biomes.chunks.get(&(cx, cz))?.data[..band]);
-        let Kind::Noise(whole_height) = &self.kind else { return None };
         c.block_biomes.resize((c.height >> 4) as usize, None);
-        let below = chunk_block_biomes(whole_height, (cx, cz), biomes).into_iter().take(((hi - lo) >> 4) as usize);
+        let below = std::mem::take(&mut p.block_biomes).into_iter().take(((hi - lo) >> 4) as usize);
         for (kept, new) in c.block_biomes.iter_mut().zip(below) {
             *kept = Some(new);
         }
@@ -1233,8 +1225,8 @@ impl DimGen {
     ) -> Option<DecoChunk> {
         let Kind::Noise(ordinary) = &self.kind else { return None };
         let t = if blend.is_some() { self.blending_gen().unwrap_or(ordinary) } else { ordinary };
-        let p = t.generate_blended((cx, cz), cache, structures, blend);
-        let c = self.convert_noise_terrain(t, &p, cache);
+        let mut p = t.generate_blended((cx, cz), cache, structures, blend);
+        let c = self.convert_noise_terrain(t, &mut p, cache);
         if self.conversion.reuse_proto_buffer {
             p.recycle_blocks();
         }

@@ -77,13 +77,13 @@ fn unquantize_inverse(f: f32) -> Option<i64> {
     (guess - 2..=guess + 2).find(|l| (*l as f32) / 10_000.0 == f)
 }
 
-/// Distance of a target to one parameter's bounds. Differences, squares and sums of the distance
+/// Distance of a target to one parameter's bounds, the upper one excluded: 1 on it. Differences, squares and sums of the distance
 /// functions wrap modulo 2⁶⁴ explicitly, like the game's `long`: a build that checks overflow
 /// (debug, tests) gives the same result as the release build, and nothing changes while the
 /// operations do not overflow (see [`SMALL`]).
 #[inline]
 fn param_distance(p: Param, t: i64) -> i64 {
-    let above = t.wrapping_sub(p.1);
+    let above = t.wrapping_sub(p.1).wrapping_add(1);
     let below = p.0.wrapping_sub(t);
     if above > 0 { above } else { below.max(0) }
 }
@@ -118,6 +118,8 @@ pub struct Tree {
     root: u32,
     /// All bounds within `±SMALL` (see [`SMALL`]).
     small: bool,
+    /// No leaf is ever nearer than this: the distance the offsets alone leave (1 for an offset of 0).
+    floor: i64,
 }
 
 /// No-overflow regime: bounds and target within `±2²⁹`, hence differences `≤ 2³⁰`, squares `≤ 2⁶⁰` and
@@ -132,7 +134,8 @@ fn small_space(s: &Space) -> bool {
 /// Search paths (switches `RUSTCRAFT_OPT_BTREE_*`), all with the same result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TreePaths {
-    /// Distance of the candidate carried with it; stop at a zero distance (no-overflow regime).
+    /// Distance of the candidate carried with it; stop at the smallest distance a leaf can have
+    /// (no-overflow regime).
     pub early: bool,
     /// Flattened tree: contiguous children, i32 bounds as a structure of arrays.
     pub soa: bool,
@@ -174,8 +177,10 @@ struct Flat {
     orig: Vec<u32>,
     of_old: Vec<u32>,
     /// AVX2 batches allowed: bounds within `±SMALL` and `lo ≤ hi` everywhere (then
-    /// `max(t − hi, lo − t, 0)` is exactly the distance of a parameter).
+    /// `max(t + 1 − hi, lo − t, 0)` is exactly the distance of a parameter).
     simd: bool,
+    /// [`Tree::floor`].
+    floor: i64,
 }
 
 impl Flat {
@@ -220,7 +225,7 @@ impl Flat {
             lo[d].extend([0; 8]);
             hi[d].extend([0; 8]);
         }
-        Some(Flat { lo, hi, first, count, orig: order, of_old, simd })
+        Some(Flat { lo, hi, first, count, orig: order, of_old, simd, floor: tree.floor })
     }
 
     /// Same computation as [`space_distance`] (differences and squares in i64).
@@ -236,7 +241,7 @@ impl Flat {
 
     /// Search of the original tree on the internal node `node`, same tests in the same order.
     /// `EARLY`: `cand_d` is the distance of `cand` (otherwise recomputed like the old code) and, in
-    /// no-overflow regime (`small`), a zero distance ends the search. `batch`: distances of the
+    /// no-overflow regime (`small`), the smallest possible distance ends the search. `batch`: distances of the
     /// children in AVX2 (target `t32`). `SAB`: sabotage for the tests (`≥` instead of `>` at the
     /// two comparisons: a tie changes the winner).
     #[allow(clippy::too_many_arguments)]
@@ -259,7 +264,7 @@ impl Flat {
         let mut min = if EARLY { cand_d } else { cand.map_or(i64::MAX, |c| self.dist(c as usize, t)) };
         let mut closest = cand;
         for (j, &dj) in dists.iter().enumerate().take(k) {
-            if EARLY && small && min == 0 {
+            if EARLY && small && min <= self.floor {
                 break;
             }
             let c = a + j;
@@ -299,11 +304,11 @@ fn simd_dists<const SKIP_DEPTH: bool>(f: &Flat, a: usize, k: usize, t: &[i32; 7]
                 if SKIP_DEPTH && d == column_search::DEPTH {
                     continue;
                 }
-                let tv = _mm256_set1_epi32(td);
+                let (tv, past) = (_mm256_set1_epi32(td), _mm256_set1_epi32(td + 1));
                 let (lo, hi) = (&f.lo[d][a + j..a + j + 8], &f.hi[d][a + j..a + j + 8]);
                 // SAFETY: slices of 8 i32 (32 bytes) checked above, unaligned read.
                 let (lo, hi) = unsafe { (_mm256_loadu_si256(lo.as_ptr().cast()), _mm256_loadu_si256(hi.as_ptr().cast())) };
-                let x = _mm256_max_epi32(_mm256_max_epi32(_mm256_sub_epi32(tv, hi), _mm256_sub_epi32(lo, tv)), zero);
+                let x = _mm256_max_epi32(_mm256_max_epi32(_mm256_sub_epi32(past, hi), _mm256_sub_epi32(lo, tv)), zero);
                 even = _mm256_add_epi64(even, _mm256_mul_epi32(x, x));
                 let xo = _mm256_srli_epi64(x, 32);
                 odd = _mm256_add_epi64(odd, _mm256_mul_epi32(xo, xo));
@@ -372,7 +377,9 @@ impl Tree {
         let mut ids: Vec<u32> = (0..nodes.len() as u32).collect();
         let root = Self::build(&mut nodes, &mut ids);
         let small = nodes.iter().all(|n| small_space(n.space()));
-        Tree { nodes, root, small }
+        let offset = |n: &Node| param_distance(n.space()[6], 0);
+        let least = nodes.iter().filter(|n| matches!(n, Node::Leaf { .. })).map(offset).min().unwrap_or(0);
+        Tree { nodes, root, small, floor: least.wrapping_mul(least) }
     }
 
     fn push_sub(nodes: &mut Vec<Node>, children: Vec<u32>) -> u32 {
@@ -436,12 +443,12 @@ impl Tree {
 
     /// [`Self::search`] on an internal node, candidate distance carried (`cand_d` = distance of
     /// `cand`, `i64::MAX` without candidate: invariant held by the old code, which recomputes it);
-    /// in no-overflow regime (`small`), a zero distance is unbeatable and ends the search.
+    /// in no-overflow regime (`small`), the smallest possible distance ends the search.
     fn search_carry(&self, node: u32, t: &[i64; 7], cand: Option<u32>, cand_d: i64, small: bool) -> (Option<u32>, i64) {
         let Node::Sub { children, .. } = &self.nodes[node as usize] else { unreachable!("leaf") };
         let (mut min, mut closest) = (cand_d, cand);
         for &c in children {
-            if small && min == 0 {
+            if small && min <= self.floor {
                 break;
             }
             let cn = &self.nodes[c as usize];
@@ -1695,7 +1702,7 @@ mod tests {
             space[1] = (humidity, humidity);
             space
         };
-        let list = ClimateList::new(vec![(at(0), "a".into()), (at(1000), "b".into()), (at(9000), "c".into())]);
+        let list = ClimateList::new(vec![(at(0), "a".into()), (at(1001), "b".into()), (at(9000), "c".into())]);
         for p in path_sets() {
             let (mut s, tie) = (Searcher::default(), [0, 500, 0, 0, 0, 0]);
             let fresh = list.find_entry_with(tie, &mut Searcher::default(), p);
@@ -1709,17 +1716,47 @@ mod tests {
     /// far beyond the no-overflow regime must not panic where overflow is checked.
     #[test]
     fn distances_wrap_like_a_long() {
-        // `t - hi` wraps to -6 (not above), `lo - t` wraps to 1: the game computes the same.
+        // `t - hi + 1` wraps to -5 (not above), `lo - t` wraps to 1: the game computes the same.
         assert_eq!(param_distance((i64::MIN, i64::MIN + 5), i64::MAX), 1);
-        let mut space = [(0, 0); 7];
+        let mut space = [(0, 1); 7];
         space[0] = (i64::MIN, i64::MIN + 5);
         assert_eq!(space_distance(&space, &[i64::MAX, 0, 0, 0, 0, 0, 0]), 1);
-        // (2^40)² = 2^80 wraps to 0; a distance of 1 on the third parameter then gives 1.
-        space[0] = (0, 0);
-        space[1] = (0, 0);
+        // (2^40)² = 2^80 wraps to 0; a distance of 2 on the third parameter then gives 4.
+        space[0] = (0, 1);
+        space[1] = (0, 1);
         space[2] = (-3, 3);
         assert_eq!(space_distance(&space, &[1 << 40, 1 << 40, 0, 0, 0, 0, 0]), 0);
-        assert_eq!(space_distance(&space, &[1 << 40, 1 << 40, 4, 0, 0, 0, 0]), 1);
+        assert_eq!(space_distance(&space, &[1 << 40, 1 << 40, 4, 0, 0, 0, 0]), 4);
+    }
+
+    /// The upper bound of an interval is outside it: a target on the bound two biomes share is in the
+    /// second one only, whichever comes first in the list, and through every path.
+    #[test]
+    fn the_bound_two_biomes_share_belongs_to_the_upper_one() {
+        assert_eq!([-1, 0, 999, 1000, 1001].map(|t| param_distance((0, 1000), t)), [1, 0, 0, 1, 2]);
+        assert_eq!([-1, 0, 1].map(|t| param_distance((0, 0), t)), [1, 1, 2]);
+        let range = |lo: i64, hi: i64, name: &str| {
+            let mut space = [(-10_000, 10_000); 7];
+            space[2] = (lo, hi);
+            space[6] = (0, 0);
+            (space, name.to_owned())
+        };
+        for flip in [false, true] {
+            let mut entries = vec![range(-10_000, -1900, "lower"), range(-1900, 10_000, "upper")];
+            if flip {
+                entries.reverse();
+            }
+            let list = ClimateList::new(entries);
+            let upper = usize::from(!flip);
+            for p in path_sets() {
+                let at = |c: i64, s: &mut Searcher| list.find_entry_with([0, 0, c, 0, 0, 0], s, p);
+                assert_eq!(at(-1900, &mut Searcher::default()), upper, "{p:?} {flip}");
+                // Even when the last leaf is the lower one: this is no tie.
+                let mut s = Searcher::default();
+                assert_eq!(at(-1901, &mut s), 1 - upper, "{p:?} {flip}");
+                assert_eq!(at(-1900, &mut s), upper, "{p:?} {flip}");
+            }
+        }
     }
 
     /// Checkerboard: cells of 2^(scale + 2) quarts, Euclidean remainder, duplicates kept in the list,
