@@ -87,12 +87,16 @@ fn chars(gui: &Gui, text: &Nbt) -> Vec<StyledChar> {
 
 /// The game with all its fonts, and one more: a TrueType font of a single glyph, a triangle that fills half of 8 units by 8.
 fn whole_game(install: &rc_data::Install) -> Assets {
+    let index = need(install.asset_index(), "asset index (fonts)").expect("asset index");
+    with_a_triangle(install, Some((index.0.as_path(), index.1.as_path())))
+}
+
+/// The fonts of the client alone without `index`.
+fn with_a_triangle(install: &rc_data::Install, index: Option<(&std::path::Path, &std::path::Path)>) -> Assets {
     let font = scratch(std::env::temp_dir().join("rc-triangle-font"));
     let providers = r#"{"providers":[{"type":"ttf","file":"minecraft:triangle.ttf","size":8.0}]}"#;
     write(&font, &[("assets/minecraft/font/default.json", providers)]);
     std::fs::write(font.join("assets/minecraft/font/triangle.ttf"), triangle_font()).expect("font");
-    let index = need(install.asset_index(), "asset index (fonts)").expect("asset index");
-    let index = Some((index.0.as_path(), index.1.as_path()));
     Assets::for_install(&install.client_jar, &[font], index).expect("game")
 }
 
@@ -540,8 +544,9 @@ fn compared(found: &[u8], expected: &[u8], limit: u8) -> (usize, usize) {
     (drawn, found.iter().zip(expected).filter(far).count())
 }
 
-/// The programs of the game draw the texts of the world like ours, those that a wall hides too. A few pixels are away: the
-/// soft edges of the glyphs of a TrueType font, which the game sorts by distance (ours stay in the order of the text).
+/// The programs of the game draw the texts of the world like ours, those that a wall hides too. A few pixels are away, 35
+/// on both cards, the same as in 26.3: the soft edges of the glyphs of a TrueType font, where an outline or a shadow lies
+/// under the text. Fewer layers of it show through in the game; its sorting by distance only accounts for some of that.
 #[test]
 fn the_programs_of_the_game_draw_the_same_texts_of_the_world() {
     let Some(install) = installed() else { return };
@@ -556,8 +561,31 @@ fn the_programs_of_the_game_draw_the_same_texts_of_the_world() {
             world.prepare(&mut theirs.gui, &card, &mut theirs.up, true);
             let found = world.draw(&mut theirs, true, wall);
             let (drawn, far) = compared(&found, &expected, 3);
+            eprintln!("{:?}, wall {wall}: {far} pixels of {drawn} away", card.0);
             assert!(drawn > least, "{:?}, wall {wall}: {drawn} pixels drawn", card.0);
             assert!(far * 200 < drawn, "{:?}, wall {wall}: {far} pixels of {drawn} away", card.0);
+        }
+    }
+}
+
+/// What a glyph of a TrueType font covers in part lets what is behind it show, through the walls too: where it covers a
+/// half, a white one is a grey of 128, laid by half over the background of 32, 64 and 96. That grey hid the background
+/// before 26.4.1. By the packs and by us.
+#[test]
+fn soft_edges_blend_through_the_walls() {
+    let Some(install) = installed() else { return };
+    let shaders = accepted_pack(&install, &witness_pack(&install, "soft-edges"));
+    for card in cards() {
+        let mut theirs = Screen::new(&card, with_a_triangle(&install, None), &shaders, DRAWN);
+        let mut ours = our_gui(&theirs.env);
+        let Some(mut world) = World::new(&card) else { return };
+        for by_packs in [false, true] {
+            let gui = if by_packs { &mut theirs.gui } else { &mut ours };
+            world.stack((gui, &mut theirs.up), &card, &string(""), &[(Through::Display, -1.0)], by_packs);
+            let found = world.draw(&mut theirs, by_packs, 1.0);
+            let near = |texel: &&[u8; 4]| texel[..3].iter().zip([80, 96, 112]).all(|(a, b)| a.abs_diff(b) <= 2);
+            let blended = found.as_chunks::<4>().0.iter().filter(near).count();
+            assert!(blended > 100, "{:?}, by the packs: {by_packs}: {blended} pixels", card.0);
         }
     }
 }
