@@ -690,7 +690,8 @@ fn track_modifiers(key: &str) -> Option<&'static [&'static str]> {
         | "gameplay/creaking_active"
         | "gameplay/bees_stay_in_hive"
         | "gameplay/monsters_burn"
-        | "gameplay/can_pillager_patrol_spawn" => BOOLEAN,
+        | "gameplay/can_pillager_patrol_spawn"
+        | "visual/has_sky_occluder" => BOOLEAN,
         "visual/ambient_particles" => &["append"],
         "gameplay/natural_mob_spawns" => &["overlay"],
         "visual/moon_phase"

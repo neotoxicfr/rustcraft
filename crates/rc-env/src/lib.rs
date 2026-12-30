@@ -94,9 +94,11 @@ pub enum Attr {
     FastLava,
     /// `gameplay/piglins_zombify`: boolean (0/1), true by default.
     PiglinsZombify,
+    /// `visual/has_sky_occluder`: boolean (0/1), something hides the bottom of the sky.
+    HasSkyOccluder,
 }
 
-pub const ATTRS: usize = 28;
+pub const ATTRS: usize = 29;
 
 impl Attr {
     pub const ALL: [Attr; ATTRS] = [
@@ -128,6 +130,7 @@ impl Attr {
         Attr::WaterEvaporates,
         Attr::FastLava,
         Attr::PiglinsZombify,
+        Attr::HasSkyOccluder,
     ];
 
     fn def(self) -> &'static Def {
@@ -190,6 +193,7 @@ const DEFS: [Def; ATTRS] = [
     Def { name: "gameplay/water_evaporates", kind: Kind::Step, default: float(0.0), min: 0.0, max: 1.0 },
     Def { name: "gameplay/fast_lava", kind: Kind::Step, default: float(0.0), min: 0.0, max: 1.0 },
     Def { name: "gameplay/piglins_zombify", kind: Kind::Step, default: float(1.0), min: 0.0, max: 1.0 },
+    Def { name: "visual/has_sky_occluder", kind: Kind::Step, default: float(0.0), min: 0.0, max: 1.0 },
 ];
 
 #[inline]
