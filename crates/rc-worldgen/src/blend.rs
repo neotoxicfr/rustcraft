@@ -203,7 +203,7 @@ impl OldChunk {
             }
             Some(Edge {
                 density: density_column(&terrain, c, (x, z), heights[i].floor() as i32, b, blocks),
-                biomes: biome_column(&terrain, c, (x >> 2, z >> 2)),
+                biomes: biome_column(&terrain, c, (x, z), finished),
             })
         });
         OldChunk { terrain, heights, edges }
@@ -288,12 +288,19 @@ fn density_column(
     column
 }
 
-fn biome_column(t: &OldTerrain, c: &DecoChunk, (qx, qz): (i32, i32)) -> Box<[u16]> {
+/// Biomes of the column (x, z), one per quart. A full chunk only knows those of its blocks: the game
+/// reads them two blocks further on each axis, and turns back past the side of the chunk, so the far
+/// columns (block 15) get the biomes of block 1.
+fn biome_column(t: &OldTerrain, c: &DecoChunk, (x, z): (i32, i32), finished: bool) -> Box<[u16]> {
     let quarts = c.height >> 2;
+    let (x, z) = if finished { ((x + 2) & 15, (z + 2) & 15) } else { (x, z) };
     (0..t.sections() as i32 * 4)
         .map(|i| {
             let qy = (t.min_section * 4 + i - (c.min_y >> 2)).clamp(0, quarts - 1);
-            c.biomes[((qy * 4 + qz) * 4 + qx) as usize]
+            match c.block_biomes.get((qy >> 2) as usize) {
+                Some(Some(biomes)) if finished => biomes.get(((((qy & 3) * 4 + 2) * 16 + z) * 16 + x) as usize),
+                _ => c.biomes[((qy * 4 + (z >> 2)) * 4 + (x >> 2)) as usize],
+            }
         })
         .collect()
 }

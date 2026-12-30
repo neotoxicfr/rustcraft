@@ -1362,7 +1362,7 @@ mod tests {
     /// settings): the caves reach up to the height of the generator, but nothing above the world is
     /// read nor written, and the aquifer of a chunk has no cells that high. Under hills the caves
     /// left above the top asked the aquifer for a cell outside its grid (panic). The caves are
-    /// now those of the whole world cut at the top.
+    /// those of the whole world, cut 7 blocks under the top like those of a world as high as its noise.
     #[test]
     fn caves_stop_at_the_top_of_a_world_lower_than_its_noise() {
         let Some(w) = crate::structure::tests::world_data() else { return };
@@ -1372,7 +1372,7 @@ mod tests {
             TerrainGenerator::new(&w.pack, &settings, source, 1, min_y, 384).unwrap()
         };
         let (whole, low) = (generator(-64), generator(-256));
-        let low_top = 127;
+        let low_top = 127 - 7;
         assert_eq!((low.gc.min_y, low.gc.depth), (whole.gc.min_y, whole.gc.depth), "other caves drawn");
         // Hills of the seed 1.
         let targets: Vec<(i32, i32)> = (-210..-194).flat_map(|x| (-36..-28).map(move |z| (x, z))).collect();

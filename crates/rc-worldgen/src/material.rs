@@ -2080,6 +2080,7 @@ impl MaterialSystem {
                 && blocks.is_plain_solid(b)
                 && end <= lowest
                 && self.y_bands[band].0 >= chunk.min_y
+                && end <= chunk.max_y() + 1
             {
                 mask |= 1 << band;
             }
