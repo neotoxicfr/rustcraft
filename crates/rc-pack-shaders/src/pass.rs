@@ -63,11 +63,12 @@ impl Pass {
         let format = Format { component: Component::Unorm8, count: 4 };
         Pipeline {
             name: name.to_owned(),
-            required: true,
+            required: u32::MAX,
             vertex: self.vertex.clone(),
             fragment: self.fragment.clone(),
             defines: Vec::new(),
             resources,
+            inputs: Vec::new(),
             vertex_buffers: Vec::new(),
             targets: vec![Some(ColorTarget { format, blend: None, write_mask: 0b1111 })],
             depth: None,
