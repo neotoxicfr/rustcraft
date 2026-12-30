@@ -281,9 +281,9 @@ impl World for Stream {
     }
 }
 
-/// A body across a source and running water is pushed by each of them, like by two fluids.
+/// A body across a source and running water is pushed once: both are the same water.
 #[test]
-fn sources_and_running_water_push_apart() {
+fn sources_and_running_water_push_once() {
     let mut t = tables();
     t.fluids.source[WATER as usize] = true;
     let pushed = |x: f64| {
@@ -294,7 +294,7 @@ fn sources_and_running_water_push_apart() {
     };
     assert!((pushed(0.5) - 0.014).abs() < 1.0e-12, "source: {}", pushed(0.5));
     assert!((pushed(1.5) - 0.014).abs() < 1.0e-12, "running: {}", pushed(1.5));
-    assert!((pushed(1.0) - 0.028).abs() < 1.0e-12, "both: {}", pushed(1.0));
+    assert!((pushed(1.0) - 0.014).abs() < 1.0e-12, "both: {}", pushed(1.0));
 }
 
 /// Against the wall of a pool, only a player that jumps climbs out of it.

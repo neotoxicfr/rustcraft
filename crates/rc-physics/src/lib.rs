@@ -1019,9 +1019,8 @@ fn scan_fluids_rule(
     let (mut water, mut lava) = (0.0f64, 0.0f64);
     let (ex, ez) = (pos[0].floor() as i32, pos[2].floor() as i32);
     let mut eyes = false;
-    // Current of each fluid, its sources apart from its running part: sum of the flows, count,
-    // greatest height seen so far.
-    let mut current = [([0.0f64; 3], 0u32, 0.0f64); 4];
+    // Current of the water, then of the lava: sum of the flows, count, greatest height seen so far.
+    let mut current = [([0.0f64; 3], 0u32, 0.0f64); 2];
     let st = |x: i32, y: i32, z: i32| state_of(w, [x, y, z]);
     for x in lo[0]..=hi[0] {
         for y in lo[1]..=hi[1] {
@@ -1037,9 +1036,9 @@ fn scan_fluids_rule(
                     continue;
                 }
                 let depth = top - pos[1];
-                let (level, i) = match f {
-                    Fluid::Water => (&mut water, 0),
-                    _ => (&mut lava, 2),
+                let (level, c) = match f {
+                    Fluid::Water => (&mut water, &mut current[0]),
+                    _ => (&mut lava, &mut current[1]),
                 };
                 *level = level.max(depth);
                 // Eye in water: height seen by the camera (source under a sturdy ceiling = 1).
@@ -1052,8 +1051,6 @@ fn scan_fluids_rule(
                     eyes = true;
                 }
                 if pushed {
-                    let running = !t.fluids.source.get(s as usize).copied().unwrap_or(false);
-                    let c = &mut current[i + usize::from(running)];
                     c.2 = c.2.max(depth);
                     let mut flow = t.fluids.flow(&st, f, x, y, z);
                     if c.2 < 0.4 {
@@ -1071,7 +1068,7 @@ fn scan_fluids_rule(
         let lava_scale = if fast_lava { 0.007 } else { 0.002_333_333_333_333_333_5 };
         // One push a tick, all the currents together.
         let mut push = [0.0f64; 3];
-        for ((sum, n, _), scale) in current.into_iter().zip([0.014, 0.014, lava_scale, lava_scale]) {
+        for ((sum, n, _), scale) in current.into_iter().zip([0.014, lava_scale]) {
             if n == 0 || l2(sum) < f64::from(1.0e-5f32) {
                 continue;
             }
