@@ -948,7 +948,11 @@ impl Server {
         // At the position, raised by 0, random velocity.
         let pos = [m.pos()[0], m.pos()[1], m.pos()[2]];
         let r = &mut self.mobs.rng;
+        #[cfg(test)]
+        crate::compare_probe::own_draws(6);
         let v = [r.next_double() * 0.2 - 0.1, 0.2, r.next_double() * 0.2 - 0.1];
+        #[cfg(test)]
+        crate::compare_probe::own_draws_end(false);
         self.spawn_item(pos, v, s, 10);
     }
 

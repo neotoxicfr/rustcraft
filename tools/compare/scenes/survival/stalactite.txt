@@ -1,0 +1,7 @@
+# A stalactite falling on the head.
+region 4 -61 4 12 -49 12
+setblock 8 -49 8 minecraft:stone
+setblock 8 -50 8 minecraft:pointed_dripstone[vertical_direction=down,thickness=tip]
+tick 2
+setblock 8 -49 8 minecraft:air
+tick 40

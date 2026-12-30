@@ -1,0 +1,26 @@
+# Instant health and damage, absorption worn away, resistance, health boost.
+region 4 -61 4 12 -54 12
+effect give AgentS6 minecraft:instant_damage 1 1
+tick 25
+effect give AgentS6 minecraft:instant_health 1 0
+tick 5
+effect give AgentS6 minecraft:absorption 30 1
+tick 2
+damage AgentS6 3
+tick 25
+damage AgentS6 9 minecraft:magic
+tick 25
+effect give AgentS6 minecraft:resistance 30 1
+damage AgentS6 10
+tick 25
+effect give AgentS6 minecraft:resistance 30 4
+damage AgentS6 10
+tick 5
+damage AgentS6 4 minecraft:out_of_world
+tick 25
+effect clear AgentS6
+effect give AgentS6 minecraft:health_boost 5 1
+effect give AgentS6 minecraft:instant_health 1 5
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+tick 120

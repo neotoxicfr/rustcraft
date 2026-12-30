@@ -1213,6 +1213,10 @@ impl Server {
             let _ = self.on_player(e, |sv| sv.teleport_to_location(s, E::Player, TeleportTo { look, ..to }));
             return self.touched(e);
         }
+        // Dead for long enough to have left the world: named by the reply, moved nowhere.
+        if e == E::Player && self.life.vit.removed_after_death() {
+            return self.touched(e);
+        }
         let TeleportTo { pos, rel, rot: rot_src, rot_rel, look } = to;
         let rot = rot_src.map(|[y, pi]| [crate::mobs::mth::wrap(y), crate::mobs::mth::wrap(pi)]);
         // Facing computed from the source's anchor (feet except `anchored eyes`).

@@ -1,0 +1,7 @@
+# Under water until it kills: the air, then two points a second.
+region 4 -61 4 12 -54 12
+fill 5 -60 5 11 -55 11 minecraft:glass
+fill 6 -60 6 10 -56 10 minecraft:water
+tp AgentS6 8.5 -60 8.5
+random mid
+tick 700

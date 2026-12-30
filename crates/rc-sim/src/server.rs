@@ -1103,18 +1103,32 @@ impl Server {
 
     /// Absolute teleport (§ 4.1): next number, expected position.
     pub(crate) fn teleport_to(&mut self, pos: [f64; 3]) {
-        self.begin_teleport(pos);
+        self.begin_teleport(pos, 0);
         self.send_teleport();
     }
 
     /// Server teleport of the player (every send): next id, position set and expected; like the
     /// game, the tick's movements are forgotten and the old position is reset (the crossed-block
-    /// pass does not sweep the path).
-    pub(crate) fn begin_teleport(&mut self, pos: [f64; 3]) {
+    /// pass does not sweep the path). Its velocity restarts from the movement its client last made,
+    /// on the axes `relative` keeps, from zero on the others.
+    pub(crate) fn begin_teleport(&mut self, pos: [f64; 3], relative: i32) {
+        let (known, x) = (self.proj_player.known_move, rc_proto_v777::play::relative::DELTA_X);
+        self.mobs.player_vel = std::array::from_fn(|k| if relative & (x << k) != 0 { known[k] } else { 0.0 });
         self.teleport_id = if self.teleport_id == i32::MAX { 0 } else { self.teleport_id + 1 };
         self.pos = pos;
         self.teleport = Some((self.teleport_id, pos, self.tick));
         self.inside_forget_player();
+    }
+
+    /// A movement packet came: is a teleport still to be accepted, which makes it count for its look
+    /// only? The first of these packets more than 20 ticks after the teleport says it again, under
+    /// the next number.
+    pub(crate) fn still_awaits_teleport(&mut self) -> bool {
+        let Some((_, pos, at)) = self.teleport else { return false };
+        if self.tick > at + 20 {
+            self.teleport_to(pos);
+        }
+        true
     }
 
     pub(crate) fn send_teleport(&self) {
@@ -1582,15 +1596,29 @@ impl Server {
                     self.pos = pos;
                     self.last_good = pos;
                     self.teleport = None;
+                    // Counted as a movement to there which does not say it stands on the ground.
+                    if !self.player_riding_any() && self.life.vit.sleeping.is_none() {
+                        // What held its body lets it go, and it is known to stand still.
+                        let _ = self.player_told_movement([0.0; 3]);
+                        self.on_ground = false;
+                        self.proj_player.horizontal_collision = false;
+                        self.after_move(pos, false);
+                        self.note_known_movement([0.0; 3]);
+                    }
                 }
             }
             Input::Move { pos, rot, on_ground, horizontal_collision } => {
                 if self.kicked_for_movement(pos, rot) {
                     return;
                 }
+                // Neither its place nor its look counts while its client loads the world or shows
+                // the death screen.
+                if !self.player_ready() {
+                    return;
+                }
                 // The game updates the player's waypoint connections on each accepted movement
                 // packet (loaded client, no teleport awaited), even one that changes nothing.
-                if self.loaded && self.teleport.is_none() {
+                if !self.still_awaits_teleport() {
                     self.waypoints.note_movement_packet(self.player_id);
                 }
                 let (before, was) = (self.pos, self.on_ground);
@@ -1599,7 +1627,8 @@ impl Server {
                 self.after_move(before, was); // S2: fall, exhaustion
                 self.progress_after_move(before, was); // S9: statistics, blocks crossed
                 self.rec_player_moved(before); // F14: step vibrations, shrieker
-                if pos.is_some() {
+                // Refused, or not listened to until a teleport is accepted: what was known stays.
+                if pos.is_some() && self.teleport.is_none() {
                     self.proj_known_move(before); // S8: known movement (shots)
                 }
             }
@@ -1612,7 +1641,9 @@ impl Server {
             }
             Input::Loaded => self.loaded = true,
             Input::Keys(k) => {
-                self.sneaking = k & 32 != 0;
+                if self.player_ready() {
+                    self.sneaking = k & 32 != 0;
+                }
                 self.prog.keys = k; // S9: `input` predicate
             }
             Input::PickBlock { pos, with_data } => self.pick_block(pos, with_data),
@@ -1650,9 +1681,11 @@ impl Server {
         self.ack = Some(self.ack.map_or(seq, |a| a.max(seq)));
     }
 
-    /// "Loaded" player (§ 2.6): `player_loaded` received or 60 ticks elapsed.
+    /// "Loaded" player (§ 2.6): `player_loaded` received or 60 ticks elapsed. Dead, it no longer is
+    /// until it respawns: what its client goes on sending (its fall, its look, an item dropped)
+    /// is ignored, and the player stays where it died.
     pub(crate) fn player_ready(&self) -> bool {
-        self.loaded || self.tick >= self.joined_tick + 60
+        !self.life.vit.dead && (self.loaded || self.tick >= self.joined_tick + 60)
     }
 
     /// One tick: clocks, world (broadcast of the changed blocks before the block events, deferred
@@ -1718,12 +1751,6 @@ impl Server {
         }
         self.stage_log.lap(TickStage::Blocks);
         self.bs.handling_tick = false;
-        if let Some((_, _, at)) = self.teleport
-            && self.tick > at + 20
-        {
-            self.teleport = self.teleport.map(|(n, p, _)| (n, p, self.tick));
-            self.send_teleport();
-        }
         // The players' velocities their hurts asked for, with the entity tracking: before anything
         // moves this tick, after the players' own tick of the last one.
         self.send_requested_velocities();

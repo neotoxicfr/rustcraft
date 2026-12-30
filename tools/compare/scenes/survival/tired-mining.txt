@@ -1,0 +1,15 @@
+# What a block mined costs.
+region 4 -61 4 12 -54 12
+random mid
+setblock 9 -59 8 minecraft:dirt
+setblock 9 -60 8 minecraft:oak_log
+item replace entity AgentS6 weapon.mainhand with minecraft:diamond_axe
+tick 5
+client dig 9 -59 8 west start
+tick 25
+client dig 9 -59 8 west stop
+tick 3
+client dig 9 -60 8 west start
+tick 12
+client dig 9 -60 8 west stop
+tick 30

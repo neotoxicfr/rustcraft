@@ -1,0 +1,28 @@
+# Movements the server refuses, said on the ground or in the air, and a look which counts as a movement of nothing.
+region 4 -61 4 12 -50 12
+fill 10 -60 4 10 -57 12 minecraft:stone
+tp AgentS6 8.5 -60 8.5
+tick 3
+client move 11.5 -60 8.5 ground
+tick 3
+client move 11.5 -60 8.5 air
+tick 3
+tp AgentS6 8.5 -57 8.5
+tick 1
+client move 8.5 -57.5 8.5 air
+tick 1
+client move 11.5 -58 8.5 ground
+tick 3
+tp AgentS6 8.5 -57 8.5
+tick 1
+client move 11.5 -58 8.5 air
+tick 3
+client move 8.5 -60 8.5 ground
+tick 3
+fill 7 -60 7 9 -58 9 minecraft:cobweb
+tp AgentS6 8.5 -59.5 8.5
+tick 2
+client look 90 30
+tick 1
+client look 80 30
+tick 3

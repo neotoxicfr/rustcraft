@@ -6,6 +6,7 @@
 use rc_client::{EntityEvent, Event};
 use rc_physics::Aabb;
 use rc_physics::body::{Body, Follow};
+use rc_physics::{cos_t as cos, sin_t as sin};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::{AddEntity, Meta};
 
@@ -747,16 +748,16 @@ impl Server {
 
     /// Item thrown by the player: in front of them, or at random (death).
     pub(crate) fn drop_from_player_with(&mut self, stack: Stack, randomly: bool) {
-        let eye = self.player_eye_h();
-        let pos = [self.pos[0], self.pos[1] + eye - 0.3, self.pos[2]];
+        // The game's single-precision constants and its table of sines.
+        let pos = [self.pos[0], self.player_eye_y() - f64::from(0.3f32), self.pos[2]];
         let r = &mut self.life.rng;
         let vel = if randomly {
             let pow = r.next_float() * 0.5;
             let dir = r.next_float() * std::f32::consts::TAU;
-            [f64::from(-dir.sin() * pow), 0.2, f64::from(dir.cos() * pow)]
+            [f64::from(-sin(dir) * pow), f64::from(0.2f32), f64::from(cos(dir) * pow)]
         } else {
-            let (sx, cx) = (self.pitch.to_radians().sin(), self.pitch.to_radians().cos());
-            let (sy, cy) = (self.yaw.to_radians().sin(), self.yaw.to_radians().cos());
+            let (pitch, yaw) = (self.pitch.to_radians(), self.yaw.to_radians());
+            let (sx, cx, sy, cy) = (sin(pitch), cos(pitch), sin(yaw), cos(yaw));
             let dir = r.next_float() * std::f32::consts::TAU;
             let pow2 = 0.02 * r.next_float();
             let jitter = (r.next_float() - r.next_float()) * 0.1;
@@ -1173,7 +1174,7 @@ impl Server {
             id: self.player_id,
             pos: self.pos,
             eye: self.player_eye_h(),
-            spectator: self.game_mode == 3 || !self.player_ready(),
+            spectator: self.game_mode == 3 || self.player_is_hidden(),
             dead: self.life.vit.dead,
         });
         for c in self.lan_others_here() {
@@ -1181,7 +1182,7 @@ impl Server {
                 id: c.player_id,
                 pos: c.pos,
                 eye: crate::mobs::guest_dims(c).2,
-                spectator: c.game_mode == 3 || !c.world_loaded(self.tick),
+                spectator: c.game_mode == 3,
                 dead: c.vit.dead,
             });
         }
@@ -1557,7 +1558,7 @@ impl Server {
     /// After the walk: pickup by the installed player (its own tick, after the world: the host,
     /// or the first guest of a world ticked away from the host's), then removals. The other LAN
     /// guests pick up in their own tick (`lan::guest_tick`). A player hidden from the world
-    /// (absent, or gone during its tick) is not ready and picks up nothing.
+    /// (absent, or gone during its tick) picks up nothing.
     pub(crate) fn drops_post(&mut self) {
         self.pick_up_touched_drops();
         self.remove_gone_drops();
@@ -1565,9 +1566,9 @@ impl Server {
 
     /// The current player's pickups, like the game's player tick: every item its box inflated by
     /// 1 / 0.5 / 1 touches, then one touched orb drawn at random. Nothing for a dead player, a
-    /// spectator or a player whose client has not loaded the world yet.
+    /// spectator or a player hidden from this world; one whose client still loads it does pick up.
     pub(crate) fn pick_up_touched_drops(&mut self) {
-        if self.life.vit.dead || self.game_mode == 3 || !self.player_ready() {
+        if self.life.vit.dead || self.game_mode == 3 || self.player_is_hidden() {
             return;
         }
         let mut drops = std::mem::take(&mut self.life.drops);
@@ -2384,10 +2385,12 @@ impl Server {
             // durability (so it is broken too).
             s.count -= 1;
             crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(max));
-            self.slots[slot] = (s.count > 0).then_some(s);
-            self.use_stack_emptied(slot); // bow, brush, shield broken mid-use
             // W8c: break event of the equipment slot; any slot of the bag is the main hand's.
             let k = (1..8).find(|&k| crate::player::equipment_slot(self.held, k) == slot).unwrap_or(0);
+            // What it gave its wearer stops at once, before the equipment is looked at again.
+            self.drop_stack_mods(&s, crate::attrs::SLOTS[k]);
+            self.slots[slot] = (s.count > 0).then_some(s);
+            self.use_stack_emptied(slot); // bow, brush, shield broken mid-use
             let event = crate::mobs::gear::BREAK_EVENTS[k];
             let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event }));
         } else {

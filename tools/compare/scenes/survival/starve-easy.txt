@@ -1,0 +1,11 @@
+# No food left, easy: health down to 10, a point every four seconds.
+region 4 -61 4 12 -54 12
+gamerule natural_health_regeneration false
+difficulty easy
+effect give AgentS6 minecraft:hunger 100000 199
+settle 101
+effect clear AgentS6 minecraft:hunger
+tick 1
+damage AgentS6 8 minecraft:magic
+random mid
+tick 420

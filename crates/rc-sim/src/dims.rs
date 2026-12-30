@@ -27,8 +27,9 @@ pub(crate) mod rel {
     pub const Y_ROT: i32 = 1 << 3;
     pub const X_ROT: i32 = 1 << 4;
     pub const ROTATION: i32 = Y_ROT | X_ROT;
+    pub const ROTATE_DELTA: i32 = 1 << 8;
     /// Velocity kept (three axes) and rotated with the yaw.
-    pub const DELTA: i32 = (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8);
+    pub const DELTA: i32 = (1 << 5) | (1 << 6) | (1 << 7) | ROTATE_DELTA;
 }
 
 /// Entity an entity packet is about; `None` for a removal list (entities of a world).
@@ -1588,6 +1589,7 @@ impl Server {
 
     /// Player passage to `t` (same dimension: simple teleportation).
     pub(crate) fn teleport_player(&mut self, t: Transition) {
+        self.life.vit.moved_once_accepted = false;
         self.player_remove_vehicle(); // no longer a passenger
         if t.dim == self.dim.name {
             self.send_relative_teleport(t.pos, t.yaw, t.pitch, t.relative);
@@ -1603,7 +1605,12 @@ impl Server {
     pub(crate) fn send_relative_teleport(&mut self, pos: [f64; 3], yaw: f32, pitch: f32, relative: i32) {
         let ayaw = if relative & rel::Y_ROT != 0 { self.yaw + yaw } else { yaw };
         let apitch = if relative & rel::X_ROT != 0 { self.pitch + pitch } else { pitch };
-        self.begin_teleport(pos);
+        self.begin_teleport(pos, relative);
+        // The momentum kept turns with the view, whose pitch no portal changes.
+        if relative & rel::ROTATE_DELTA != 0 {
+            let turn = f64::from(self.yaw - ayaw).to_radians() as f32;
+            self.mobs.player_vel = crate::mobs::leash::y_rot(self.mobs.player_vel, turn);
+        }
         self.yaw = ayaw;
         self.pitch = apitch;
         let _ = self.send(Event::Teleport(rc_proto_v777::play::PlayerPosition {
@@ -1666,7 +1673,10 @@ impl Server {
         let _ = self.send(Event::Abilities(self.abilities()));
         self.send_level_info();
         self.life_send_inventory();
-        let _ = self.send(Event::HeldSlot(self.held));
+        // Not after the end credits: the client of a new player starts from the first slot.
+        if keep == KEEP_ALL_DATA {
+            let _ = self.send(Event::HeldSlot(self.held));
+        }
         if t.sound {
             let _ = self.send(Event::LevelEvent { kind: 1032, pos: [0, 0, 0], data: 0, global: false });
         }

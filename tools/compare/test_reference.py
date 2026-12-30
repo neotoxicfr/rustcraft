@@ -73,6 +73,31 @@ tick 1
 execute as @a if score @s food > @s before run setblock 0 -60 4 minecraft:stone
 tick 1
 """
+# What a client sends: a fall of 4 blocks, a loaf eaten, a death and the way back.
+CLIENT = """
+distance 3
+gamerule respawn_radius 0
+tp @a 8.5 -56 8.5
+gamemode survival @a
+load -1 -1 1 1
+watch player
+region 0 -60 0 0 -60 0
+tick 1
+client move 8.5 -58 8.5 air
+tick 1
+client move 8.5 -60 8.5 ground
+client look 90 45
+tick 1
+give @a bread
+effect give @a minecraft:hunger 1 255
+tick 20
+client use main
+tick 33
+kill @a
+tick 1
+client respawn
+tick 2
+"""
 # A natural world, in which the chunks met on the way are generated during the scene.
 WILD = (
     """
@@ -253,24 +278,27 @@ class Repeatable(InFolder):
         world = self.generate("flat", "minecraft:flat")
         doors, mistake = self.write("doors.txt", DOORS), self.write("mistake.txt", MISTAKE)
         silent, value = self.write("silent.txt", "tick 1\n"), self.write("value.txt", "random low\n")
+        unknown = self.write("unknown.txt", "client jump\n")
         played = {}
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors), self.assertRaisesRegex(SystemExit, "failed"):
-            for name, passed, _, _ in reference.play(world, [mistake, silent, value, doors], self.dir / "a"):
+            for name, passed, _, _ in reference.play(world, [mistake, silent, value, unknown, doors], self.dir / "a"):
                 played[name] = passed
         # The mistake is told, with its place, and the scenes after it are played all the same.
-        self.assertEqual(played, {"mistake": False, "silent": False, "value": False, "doors": True})
+        self.assertEqual(played, {"mistake": False, "silent": False, "value": False, "unknown": False, "doors": True})
         self.assertIn("mistake.txt, line 2, summon minecraft:no_such_animal", errors.getvalue())
         self.assertIn("records nothing", errors.getvalue())
         self.assertIn("value.txt, line 1, random low: ", errors.getvalue())
+        self.assertIn("unknown.txt, line 1, client jump: ", errors.getvalue())
         self.assertFalse((self.dir / "a/mistake.txt").exists())
         self.assertFalse((self.dir / "a/silent.txt").exists())
         self.assertFalse((self.dir / "a/worlds").exists())
 
         player = self.write("player.txt", PLAYER)
         imposed = self.write("imposed.txt", IMPOSED)
-        passed = {"player": True, KINDS.stem: True, "imposed": True, "doors": True}
-        self.assertEqual(self.play(world, [player, KINDS, imposed, doors], "b"), passed)
+        client = self.write("client.txt", CLIENT)
+        passed = {"player": True, KINDS.stem: True, "client": True, "imposed": True, "doors": True}
+        self.assertEqual(self.play(world, [player, KINDS, client, imposed, doors], "b"), passed)
         self.assertEqual(self.play(world, [KINDS], "c"), {KINDS.stem: True})
         kinds = (self.dir / "b" / f"{KINDS.stem}.txt").read_bytes()
         self.assertEqual(kinds, (self.dir / "c" / f"{KINDS.stem}.txt").read_bytes())
@@ -285,6 +313,15 @@ class Repeatable(InFolder):
             "221 b 0 -60 4 minecraft:stone",
         ):
             self.assertIn(f"\n{change}\n", lived)
+
+        does = [dict(zip(w[2::2], w[3::2])) for w in map(str.split, (self.dir / "b/client.txt").read_text().splitlines()) if w[1] == "p"]
+        self.assertEqual([p["health"] for p in does[:4]], ["41a00000"] * 3 + ["41980000"])
+        self.assertEqual([does[3][name] for name in ("yaw", "pitch", "ground")], ["42b40000", "42340000", "true"])
+        self.assertEqual([p["using"] for p in (does[24], does[56])], ["31", "0"])
+        self.assertIn("0=minecraft:bread*1~0", does[23]["items"])
+        self.assertEqual(does[56]["items"], "none")
+        self.assertEqual(does[57]["said"], "died:death.attack.genericKill(AgentS6)|chat:death.attack.genericKill(AgentS6)")
+        self.assertEqual([p["health"] for p in does[57:]], ["00000000", "41a00000", "41a00000"])
 
         lit = re.findall(r"^(\d+) e minecraft:tnt ", (self.dir / "b/imposed.txt").read_text(), re.MULTILINE)
         burnt = [sum(40 * i < int(tick) <= 40 * (i + 1) for tick in lit) for i in range(3)]

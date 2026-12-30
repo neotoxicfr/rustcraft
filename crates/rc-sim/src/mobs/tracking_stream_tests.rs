@@ -310,9 +310,12 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// Then ECART-CP-02R: the cubes start with a direction of their own (alone d2ff7fbe…4715, 339,873)
 /// and the rabbits towards the origin of the world (alone 12bfc5c7…1c48, 336,102); without either
 /// cd792151…c26c, 337,204 comes back (measured).
+/// Then ECART-CP-09: the player's simulated body says whether it stands on the ground, so a hit lifts
+/// the player who does; with the body keeping that flag to itself 99bf28ee…521e, 346,407 comes back
+/// (measured).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("99bf28eea6b23c3ea70708d429cd01e21f3c610c03a5fa71f2f3e95b851c521e", 346_407);
+    ("75927afd87bef7044c481a0d00f56ab9d554d051336cf57b7f1fe4674c01b46a", 346_407);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).

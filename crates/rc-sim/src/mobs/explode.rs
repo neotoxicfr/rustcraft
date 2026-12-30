@@ -18,6 +18,7 @@ use crate::player::Stack;
 use crate::progress::pred::Who;
 use crate::server::Server;
 use crate::tag_bits::TagId;
+use crate::vitals::Thing;
 
 /// Player behind a hit's damage (an explosion, a projectile, `damage … by` a player), read
 /// before any other player is installed.
@@ -236,6 +237,8 @@ impl Server {
         let by_next = self.proj.blast_by_next.take();
         let exploding = source.map(|m| m.uuid).or(by_next);
         let outer_by = std::mem::replace(&mut self.proj.blast_by, exploding);
+        let name = self.proj.blast_name_next.take();
+        let outer_name = std::mem::replace(&mut self.proj.blast_name, name);
         // Direct source in water: the exploding mob, otherwise the value
         // set by the caller (TNT, projectile), consumed here.
         let direct_wet = source.map_or(self.deco.blast_wet, |m| m.in_water);
@@ -277,7 +280,8 @@ impl Server {
         #[allow(clippy::neg_cmp_op_on_partial_ord)]
         let reaches_entities = !(radius < 1.0e-5);
         if reaches_entities {
-            self.explosion_hits_mobs(center, double, exclude, by, ty, paths);
+            let thing = self.proj.blast_name.clone().map(Thing::Nobodys);
+            self.with_thing_named(thing, |s| s.explosion_hits_mobs(center, double, exclude, by, ty, paths));
             // The current player, then the other players of the local network: hurt and pushed like
             // the host (W8c: the direct cause is the explosion's, whoever is installed).
             let cause = match (source, blast) {
@@ -324,6 +328,7 @@ impl Server {
         }
         self.proj.blast_ent = outer_ent;
         self.proj.blast_by = outer_by;
+        self.proj.blast_name = outer_name;
         if direct.is_none() {
             self.proj.direct_hit = outer_hit;
         }
@@ -696,7 +701,8 @@ impl Server {
                 }
             }
             (None, None) => {
-                self.hurt(ty, dmg);
+                let thing = self.proj.blast_name.clone().map(Thing::Nobodys);
+                self.with_thing_named(thing, |s| s.hurt(ty, dmg));
             }
         }
         // Noted after the hit, which got a sleeper up beside its bed.

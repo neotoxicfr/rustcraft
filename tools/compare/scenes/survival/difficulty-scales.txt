@@ -1,0 +1,16 @@
+# Damage which follows the difficulty.
+region 4 -61 4 12 -54 12
+difficulty easy
+damage AgentS6 6 minecraft:mob_attack
+tick 21
+difficulty hard
+damage AgentS6 6 minecraft:mob_attack
+tick 21
+difficulty peaceful
+damage AgentS6 6 minecraft:mob_attack
+tick 21
+difficulty normal
+damage AgentS6 6 minecraft:sonic_boom
+tick 21
+damage AgentS6 5 minecraft:explosion
+tick 5

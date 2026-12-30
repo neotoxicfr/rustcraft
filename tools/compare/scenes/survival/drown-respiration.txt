@@ -1,0 +1,10 @@
+# Respiration, the draw at its lowest value then its highest.
+region 4 -61 4 12 -54 12
+fill 5 -60 5 11 -55 11 minecraft:glass
+fill 6 -60 6 10 -56 10 minecraft:water
+tp AgentS6 8.5 -60 8.5
+item replace entity AgentS6 armor.head with minecraft:iron_helmet[enchantments={respiration:3}]
+random min
+tick 30
+random max
+tick 60

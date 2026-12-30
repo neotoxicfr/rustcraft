@@ -114,12 +114,6 @@ pub struct PlayerCtx {
 }
 
 impl PlayerCtx {
-    /// Its client has loaded the world (or 60 ticks went by since it entered): same rule as
-    /// `Server::player_ready` for the installed player.
-    pub(crate) fn world_loaded(&self, tick: u64) -> bool {
-        self.loaded || tick >= self.joined_tick + 60
-    }
-
     /// What it rides: a mob, a minecart, a boat, a cushion or any other entity.
     pub(crate) fn vehicle_id(&self) -> Option<i32> {
         self.ride.vehicle.or(self.pcart.vehicle).or(self.seat)

@@ -1,0 +1,26 @@
+# A cake slice by slice, refused when full.
+region 4 -61 4 12 -54 12
+effect give AgentS6 minecraft:hunger 100000 199
+settle 85
+effect clear AgentS6 minecraft:hunger
+tick 1
+setblock 9 -60 8 minecraft:cake
+tick 1
+client click 9 -60 8 west main
+tick 5
+client click 9 -60 8 west main
+tick 5
+client click 9 -60 8 west main
+tick 5
+client click 9 -60 8 west main
+tick 5
+client click 9 -60 8 west main
+tick 5
+client click 9 -60 8 west main
+tick 5
+client click 9 -60 8 west main
+tick 5
+client click 9 -60 8 west main
+tick 5
+client click 9 -60 8 west main
+tick 5

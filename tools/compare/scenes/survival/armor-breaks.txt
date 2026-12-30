@@ -1,0 +1,11 @@
+# Armour which breaks, unbreaking at both ends of the draw.
+region 4 -61 4 12 -54 12
+random min
+item replace entity AgentS6 armor.head with minecraft:leather_helmet[damage=54]
+item replace entity AgentS6 armor.chest with minecraft:iron_chestplate[damage=100,enchantments={unbreaking:3}]
+tick 1
+damage AgentS6 5 minecraft:cactus
+tick 21
+random max
+damage AgentS6 5 minecraft:cactus
+tick 21

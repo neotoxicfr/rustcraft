@@ -431,6 +431,8 @@ mod tests_ecarts_m27; // vehicles: boarding, blocks stepped on, bounces, collisi
 #[cfg(test)]
 mod tests_ecarts_m19; // `/data`, text data, selector rotations, `/spectate`, `/datapack`, refused reloads
 #[cfg(test)]
+mod tests_ecarts_cp09; // survival of the player: order of its tick, body on the server's side, death, respawn
+#[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
 #[cfg(test)]
 mod tests_ecarts_m16; // spawners read all their data, riders and vehicles of every family, spawn yaw

@@ -639,7 +639,7 @@ fn a_bottle_takes_the_dragons_breath() {
 #[test]
 fn a_chorus_fruit_keeps_the_momentum() {
     let (mut p, _dir) = new_world("m17-chorus");
-    p.s.mobs.player_vel = [0.3, -0.5, 0.1];
+    p.s.proj_player.known_move = [0.3, -0.5, 0.1]; // told by its client
     let _ = p.take_events();
     let moved = (0..32).any(|_| {
         p.s.pos = [0.5, G, 0.5];

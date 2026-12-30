@@ -1,0 +1,62 @@
+# The text of each death: stalagmite, starve, sting, sweet berry bush, thorns, thrown, trident, unattributed fireball, wind charge, wither, wither skull, bad respawn point, campfire, spear, sulfur cube hot.
+region 0 -61 0 16 -54 16
+damage AgentS6 100 minecraft:stalagmite
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:starve
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:sting
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:sweet_berry_bush
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:thorns
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:thrown
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:trident
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:unattributed_fireball
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:wind_charge
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:wither
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:wither_skull
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:bad_respawn_point
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:campfire
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:spear
+tick 2
+client respawn
+tick 3
+damage AgentS6 100 minecraft:sulfur_cube_hot
+tick 2
+client respawn
+tick 3

@@ -244,11 +244,12 @@ fn bench_projectile_hit_on_player() {
     let id =
         p.s.mobs.list.iter().find(|m| m.kind == crate::mobs::species::Kind::Skeleton).map(|m| m.id).expect("skeleton");
     eprintln!("{BENCH}: size of a mob {} bytes", std::mem::size_of::<crate::mobs::mob::Mob>());
+    let arrow = p.s.test_proj(crate::projectiles::PKind::Arrow);
     for (label, paths) in [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)] {
         FORCED_PROJECTILE_PATHS.set(Some(paths));
         let hit = per_call(2000, &mut || {
             p.s.life.vit.cooldown = 0;
-            p.s.proj_damage(Ent::Player, "minecraft:arrow", 2.0, Some(Ent::Mob(id)), (0.1, 0.0));
+            p.s.proj_damage(&arrow, Ent::Player, "minecraft:arrow", 2.0, Some(Ent::Mob(id)), (0.1, 0.0));
         });
         let _ = p.take_events();
         report_call(&format!("hit-on-player/{label}"), hit);

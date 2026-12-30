@@ -81,6 +81,8 @@ mod tests_ecarts_m43; // the player hurt named to a criterion
 #[cfg(test)]
 mod tests_ecarts_m41; // the messages of the players as the guests read and hear them
 #[cfg(test)]
+mod tests_ecarts_cp09; // a guest under a falling block, a dead one
+#[cfg(test)]
 mod tests_ecarts_m12; // thorns, fire and credits between players
 #[cfg(test)]
 mod tests_ecarts_m14; // the arm swing of a player as the others see it
@@ -1564,12 +1566,6 @@ impl Server {
     }
 
     fn guest_tick(&mut self) {
-        if let Some((_, _, at)) = self.teleport
-            && self.tick > at + 20
-        {
-            self.teleport = self.teleport.map(|(n, p, _)| (n, p, self.tick));
-            self.send_teleport();
-        }
         // Standing alone first in a world away from the host's, its phases ran in that world's
         // entity walk, like the host's in its own.
         if !self.take_world_part_ticked() {
@@ -1613,7 +1609,6 @@ impl Server {
         self.life.vit.warden_tracker.tick(); // F14
         self.player_world_rest();
         self.vitals_tick();
-        self.player_velocity_tick();
         self.mobs_player_tick(); // S4: hand, memory, parrots, swimming, darts
         if self.player_stands_here() {
             self.rec_world_tick(); // Sensors and shriekers stepped on

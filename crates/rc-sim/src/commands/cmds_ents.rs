@@ -706,11 +706,16 @@ impl Server {
         }
         // Position of the source: given, otherwise that of the direct entity.
         let src = at.or_else(|| direct.map(|d| self.e_pos(d)));
+        // A projectile pushes along its flight, wherever it is (but a potion and a rocket).
+        let flight = direct.and_then(|d| if let E::Other(i) = d { self.projectile_push(i) } else { None });
         let by = match causing {
             Some(E::Player) => Some(Ent::Player),
             Some(E::Mob(i)) => Some(Ent::Mob(i)),
             _ => None,
         };
+        // Neither a player nor a mob behind it: the thing named in the command, itself its author.
+        let thing = causing.or(direct).filter(|c| matches!(c, E::Item(_) | E::Orb(_) | E::Other(_)));
+        let thing = thing.filter(|_| matches!(e, E::Player | E::Mob(_))).map(|c| self.thing_of_command(c));
         let take = |s: &mut Self, i: i32| {
             let k = s.mobs.index_of(i)?;
             s.mobs.list.take(k).map(|m| (k, m))
@@ -721,7 +726,7 @@ impl Server {
                 self.on_player(e, |sv| sv.damage_with_source(E::Player, ty, amount, direct, causing, at)).unwrap_or(false)
             }
             E::Player => {
-                let dir = src.map_or((0.0, 0.0), |p| (p[0] - self.pos[0], p[2] - self.pos[2]));
+                let dir = crate::mobs::combat::hurt_knockback_dir(flight, src, self.pos);
                 // The attacking mob lives in the command's world: taken out of its list there.
                 if let Some(Ent::Mob(i)) = by
                     && let Some((k, m)) = take(self, i)
@@ -732,12 +737,14 @@ impl Server {
                 }
                 // A player author (this player itself or another one): named and remembered.
                 let author = causing.and_then(|c| self.player_author(c));
-                self.hurt_player_from_command(|sv| sv.command_hurt_by(ty, amount, author.as_ref(), dir))
+                self.with_thing_named(thing, |s| {
+                    s.hurt_player_from_command(|sv| sv.command_hurt_by(ty, amount, author.as_ref(), dir))
+                })
             }
             E::Mob(i) => {
                 let Some((k, mut m)) = take(self, i) else { return false };
                 self.mobs.rec.direct_source = by.map(|_| direct == causing);
-                let r = self.mob_hurt(&mut m, ty, amount, by, src);
+                let r = self.with_thing_named(thing, |s| s.mob_hurt_dir(&mut m, ty, amount, by, src, flight));
                 self.mobs.rec.direct_source = None;
                 self.mobs.list.put(k, m);
                 r

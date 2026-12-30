@@ -689,7 +689,6 @@ impl Server {
         if self.on_ground {
             self.pos[1] += self.player_carried([0.0, f64::from(1.199_999_9_f32), 0.0])[1];
             self.on_ground = false;
-            self.life.attrs.motion.told_on_ground(false);
         }
         self.send_living_flags();
         self.play_sound(&sound, 7, self.pos, 1.0, 1.0);

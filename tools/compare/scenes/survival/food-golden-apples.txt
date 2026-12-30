@@ -1,0 +1,15 @@
+# Golden apples: healing and absorption, with a full stomach.
+region 4 -61 4 12 -54 12
+damage AgentS6 12 minecraft:magic
+item replace entity AgentS6 weapon.mainhand with minecraft:golden_apple
+tick 1
+client use main
+tick 140
+damage AgentS6 5
+tick 21
+item replace entity AgentS6 weapon.mainhand with minecraft:enchanted_golden_apple
+tick 1
+client use main
+tick 120
+damage AgentS6 9 minecraft:in_fire
+tick 21

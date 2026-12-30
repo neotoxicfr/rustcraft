@@ -1,0 +1,144 @@
+# What a ladder costs, up then down.
+region 4 -61 4 12 -54 12
+fill 9 -60 8 9 -50 8 minecraft:stone
+fill 8 -60 8 8 -51 8 minecraft:ladder[facing=west]
+tp AgentS6 8.5 -60 8.5
+tick 1
+client move 8.5 -59.8824 8.5 air
+tick 1
+client move 8.5 -59.7648 8.5 air
+tick 1
+client move 8.5 -59.6472 8.5 air
+tick 1
+client move 8.5 -59.5296 8.5 air
+tick 1
+client move 8.5 -59.412 8.5 air
+tick 1
+client move 8.5 -59.2944 8.5 air
+tick 1
+client move 8.5 -59.1768 8.5 air
+tick 1
+client move 8.5 -59.0592 8.5 air
+tick 1
+client move 8.5 -58.9416 8.5 air
+tick 1
+client move 8.5 -58.824 8.5 air
+tick 1
+client move 8.5 -58.7064 8.5 air
+tick 1
+client move 8.5 -58.5888 8.5 air
+tick 1
+client move 8.5 -58.4712 8.5 air
+tick 1
+client move 8.5 -58.3536 8.5 air
+tick 1
+client move 8.5 -58.236 8.5 air
+tick 1
+client move 8.5 -58.1184 8.5 air
+tick 1
+client move 8.5 -58.0008 8.5 air
+tick 1
+client move 8.5 -57.8832 8.5 air
+tick 1
+client move 8.5 -57.7656 8.5 air
+tick 1
+client move 8.5 -57.648 8.5 air
+tick 1
+client move 8.5 -57.5304 8.5 air
+tick 1
+client move 8.5 -57.4128 8.5 air
+tick 1
+client move 8.5 -57.2952 8.5 air
+tick 1
+client move 8.5 -57.1776 8.5 air
+tick 1
+client move 8.5 -57.06 8.5 air
+tick 1
+client move 8.5 -56.9424 8.5 air
+tick 1
+client move 8.5 -56.8248 8.5 air
+tick 1
+client move 8.5 -56.7072 8.5 air
+tick 1
+client move 8.5 -56.5896 8.5 air
+tick 1
+client move 8.5 -56.472 8.5 air
+tick 1
+client move 8.5 -56.3544 8.5 air
+tick 1
+client move 8.5 -56.2368 8.5 air
+tick 1
+client move 8.5 -56.1192 8.5 air
+tick 1
+client move 8.5 -56.0016 8.5 air
+tick 1
+client move 8.5 -55.884 8.5 air
+tick 1
+client move 8.5 -55.7664 8.5 air
+tick 1
+client move 8.5 -55.6488 8.5 air
+tick 1
+client move 8.5 -55.5312 8.5 air
+tick 1
+client move 8.5 -55.4136 8.5 air
+tick 1
+client move 8.5 -55.296 8.5 air
+tick 1
+client move 8.5 -55.446 8.5 air
+tick 1
+client move 8.5 -55.596 8.5 air
+tick 1
+client move 8.5 -55.746 8.5 air
+tick 1
+client move 8.5 -55.896 8.5 air
+tick 1
+client move 8.5 -56.046 8.5 air
+tick 1
+client move 8.5 -56.196 8.5 air
+tick 1
+client move 8.5 -56.346 8.5 air
+tick 1
+client move 8.5 -56.496 8.5 air
+tick 1
+client move 8.5 -56.646 8.5 air
+tick 1
+client move 8.5 -56.796 8.5 air
+tick 1
+client move 8.5 -56.946 8.5 air
+tick 1
+client move 8.5 -57.096 8.5 air
+tick 1
+client move 8.5 -57.246 8.5 air
+tick 1
+client move 8.5 -57.396 8.5 air
+tick 1
+client move 8.5 -57.546 8.5 air
+tick 1
+client move 8.5 -57.696 8.5 air
+tick 1
+client move 8.5 -57.846 8.5 air
+tick 1
+client move 8.5 -57.996 8.5 air
+tick 1
+client move 8.5 -58.146 8.5 air
+tick 1
+client move 8.5 -58.296 8.5 air
+tick 1
+client move 8.5 -58.446 8.5 air
+tick 1
+client move 8.5 -58.596 8.5 air
+tick 1
+client move 8.5 -58.746 8.5 air
+tick 1
+client move 8.5 -58.896 8.5 air
+tick 1
+client move 8.5 -59.046 8.5 air
+tick 1
+client move 8.5 -59.196 8.5 air
+tick 1
+client move 8.5 -59.346 8.5 air
+tick 1
+client move 8.5 -59.496 8.5 air
+tick 1
+client move 8.5 -59.646 8.5 air
+tick 1

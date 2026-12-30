@@ -1,0 +1,6 @@
+# A full stomach heals up to a point every half second as long as saturation lasts.
+region 4 -61 4 12 -54 12
+effect give AgentS6 minecraft:saturation 1 20
+tick 1
+damage AgentS6 15 minecraft:magic
+tick 300

@@ -1319,9 +1319,9 @@ impl Server {
         m.old = tick_start;
     }
 
-    /// Same effect for the player on the ground, except when sneaking.
+    /// Same effect for the player on the ground, dead or alive, except when sneaking.
     pub(crate) fn player_step_on(&mut self) {
-        if !self.on_ground || self.game_mode == 3 || self.life.vit.dead {
+        if !self.on_ground || self.game_mode == 3 {
             return;
         }
         let p = self.on_pos(self.pos, self.player_support(), 0.2);
@@ -2102,7 +2102,8 @@ impl Server {
     /// precision like the game's sizes; boxes shrunk by 1e-7). The standing box is tried first,
     /// so the usual open air costs a single test.
     fn player_headroom(&self) -> Headroom {
-        let world = self.world_for_room(self.room_for_player());
+        let room = self.world_for_room(self.room_for_player());
+        let world = self.met_by_player(&room, self.pos);
         let scale = self.life.attrs.scale();
         let half_width = f64::from(0.6f32 * scale / 2.0);
         let p = self.pos;

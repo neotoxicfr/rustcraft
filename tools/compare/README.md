@@ -67,6 +67,13 @@ COMPARE_WORLD=$PWD/target/compare/flat COMPARE_OUT=$PWD/target/compare/ours \
 `COMPARE_SCRIPT` takes several scenes, separated like the folders of `PATH`; whole paths, as the test runs
 in the folder of its crate.
 
+A scene which says `watch player` records the player as well, and `client ...` makes its client walk, fall,
+eat, sleep or respawn (`scenes/survival`): nothing moves the player by itself, a fall is written tick by tick.
+Twenty ticks after its death the player leaves the world, and the game lets the chunks around it go; the
+respawn reads them again, their entities under other numbers. A scene which goes that far first kills what lies there.
+Our side keeps those chunks; its record leaves out what stands in them meanwhile, as the game's does. **This hides a
+real difference**: chunks read again two ticks after the respawn there, never left here.
+
 ## What makes two runs identical
 
 The game takes seven things from outside its world; the reference fixes each of them
@@ -103,7 +110,8 @@ A difference proves nothing where our side draws from another place:
 
 - `@e[sort=random]`;
 - the player's own draws (its level's here), and what the effects which break out of it set off (a wind burst
-  at its death: a generator apart here);
+  at its death: a generator apart here): `random min` covers them;
+- the place where a player without a bed comes back: `gamerule respawn_radius 0` leaves one;
 - what an item or an experience orb draws after its creation (its push out of a block, an orb thrown up by
   lava, the pitch of their sounds): from its number and its age here, from its own generator in the game;
 - the draws of an armour stand or a mannequin: the generator of the entity in the game, a sequence of sounds here;

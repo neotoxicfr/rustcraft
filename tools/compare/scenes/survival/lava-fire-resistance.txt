@@ -1,0 +1,10 @@
+# Lava with fire resistance, which ends there; then in creative.
+region 4 -61 4 12 -54 12
+fill 7 -61 7 9 -60 9 minecraft:lava
+effect give AgentS6 minecraft:fire_resistance 2 0
+tp AgentS6 8.5 -60 8.5
+tick 60
+gamemode creative AgentS6
+tick 10
+gamemode survival AgentS6
+tick 5

@@ -1,0 +1,40 @@
+# Ten blocks onto hay: a fifth of the damage.
+region 4 -61 4 12 -54 12
+fill 7 -61 7 9 -61 9 minecraft:hay_block
+tick 2
+tp AgentS6 8.5 -50.0 8.5
+tick 1
+client move 8.5 -50.0784 8.5 air
+tick 1
+client move 8.5 -50.233632 8.5 air
+tick 1
+client move 8.5 -50.46415936 8.5 air
+tick 1
+client move 8.5 -50.7684761728 8.5 air
+tick 1
+client move 8.5 -51.145106649344 8.5 air
+tick 1
+client move 8.5 -51.592604516357 8.5 air
+tick 1
+client move 8.5 -52.10955242603 8.5 air
+tick 1
+client move 8.5 -52.694561377509 8.5 air
+tick 1
+client move 8.5 -53.346270149959 8.5 air
+tick 1
+client move 8.5 -54.06334474696 8.5 air
+tick 1
+client move 8.5 -54.844477852021 8.5 air
+tick 1
+client move 8.5 -55.68838829498 8.5 air
+tick 1
+client move 8.5 -56.593820529081 8.5 air
+tick 1
+client move 8.5 -57.559544118499 8.5 air
+tick 1
+client move 8.5 -58.584353236129 8.5 air
+tick 1
+client move 8.5 -59.667066171407 8.5 air
+tick 1
+client move 8.5 -60.0 8.5 ground
+tick 20

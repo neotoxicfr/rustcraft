@@ -784,11 +784,8 @@ impl Server {
         }
     }
 
-    /// Effects tick (end of the player's base tick).
+    /// Effects tick (end of the player's base tick); those of a dead player run down too.
     pub(crate) fn effects_tick(&mut self) {
-        if self.life.vit.dead {
-            return;
-        }
         let ids: Vec<String> = self.life.fx.list.iter().map(|e| e.id.clone()).collect();
         for id in ids {
             let Some(mut e) = self.life.fx.get(&id).cloned() else { continue };

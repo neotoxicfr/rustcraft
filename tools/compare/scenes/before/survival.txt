@@ -1,0 +1,16 @@
+# Played before each scene of survival/: a player in survival on the flat world, where nothing else happens.
+gamerule spawn_mobs false
+gamerule spawn_wandering_traders false
+gamerule advance_time false
+gamerule advance_weather false
+gamerule random_tick_speed 0
+# Without a bed, a single place to come back to.
+gamerule respawn_radius 0
+gamerule send_command_feedback false
+difficulty normal
+time set noon
+distance 4
+tp AgentS6 8.5 -60 8.5 0 0
+load -1 -1 1 1
+gamemode survival AgentS6
+watch player

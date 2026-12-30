@@ -642,7 +642,7 @@ impl Server {
 
     /// Maps of the inventory then packets.
     pub(crate) fn maps_tick(&mut self) {
-        if self.life.vit.dead || !self.player_ready() {
+        if self.life.vit.dead || self.player_is_hidden() {
             return;
         }
         self.map_post_process();

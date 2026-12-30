@@ -1,0 +1,13 @@
+# Outside the border: more damage the further.
+region 4 -61 4 18 -56 12
+worldborder center 8 8
+worldborder set 10
+worldborder warning distance 0
+worldborder damage buffer 1
+worldborder damage amount 0.5
+tp AgentS6 13.5 -60 8.5
+tick 25
+tp AgentS6 17.5 -60 8.5
+tick 25
+tp AgentS6 8.5 -60 8.5
+tick 5

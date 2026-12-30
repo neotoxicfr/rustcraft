@@ -407,7 +407,7 @@ fn sleep_timer_after_each_wake_up() {
     assert!(p.s.use_bed([2, -60, 0]));
     p.s.life.vit.sleep_timer = 100;
     p.run("setblock 3 -60 0 minecraft:air\nsetblock 2 -60 0 minecraft:air\n");
-    p.s.sleep_tick();
+    p.s.lost_bed_tick();
     assert!(p.s.life.vit.sleeping.is_none(), "up, bed gone");
     assert_eq!(p.s.life.vit.sleep_timer, 0, "bed gone: 0");
     finish(p, dir);

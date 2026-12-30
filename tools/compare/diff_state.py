@@ -1,4 +1,4 @@
-"""Compares two records of a scene, every block and every entity at every tick (development tool,
+"""Compares two records of a scene, every block, every entity and the player at every tick (development tool,
 `tools/compare/README.md`; the lines of a record: `reference.py`).
 
     python -I tools/compare/diff_state.py REFERENCE OURS
@@ -19,6 +19,10 @@ from pathlib import Path
 FIELDS = {"pos": ("x", "y", "z"), "mot": ("x", "y", "z"), "rot": ("yaw", "pitch"), "ground": ("",), "hp": ("",), "rng": ("",)}
 VALUES = [(name, axis) for name, axes in FIELDS.items() for axis in axes]
 FLOATS = [i for i, (name, _) in enumerate(VALUES) if name not in ("ground", "rng")]
+# Those of the player are named in its line.
+PLAYER_FLOATS = set(
+    "x y z yaw pitch health absorption saturation exhaustion fall last_hurt progress".split()
+)
 PLUS_ZERO = {"8000000000000000": "0" * 16, "80000000": "0" * 8}
 
 
@@ -39,6 +43,8 @@ class Record:
     blocks: dict = field(default_factory=dict)
     # Values of each entity, by (kind, rank among those of its kind), then by (tick, record of the tick).
     entities: dict = field(default_factory=dict)
+    # Fields of the player, by (tick, record of the tick).
+    player: dict = field(default_factory=dict)
     # What happens after the first record: blocks changed, entities which come or are not as the tick before.
     events: int = 0
 
@@ -79,6 +85,16 @@ def read(text: str) -> Record:
                 record.events += values != last and when != first
                 there[key] = rank, values
                 record.entities.setdefault((kind, rank), {})[when] = values
+            elif letter == "p":
+                if len(words) % 2:
+                    raise ValueError("a field of the player has no value")
+                last = next(reversed(record.player.values()), None)
+                # A tick can hold two records: the player ends each of them.
+                again = (tick, sum(1 for t, _ in record.player if t == tick))
+                record.player[again] = fields = dict(zip(words[::2], words[1::2]))
+                for name in PLAYER_FLOATS & fields.keys():
+                    fields[name] = PLUS_ZERO.get(fields[name], fields[name])
+                record.events += last is not None and last != fields
             else:
                 raise ValueError(f"unknown line {letter!r}")
         except ValueError as e:
@@ -132,6 +148,17 @@ def compare(reference: str, ours: str) -> Comparison:
                 elif u != v and name not in seen:
                     seen.add(name)
                     differs(f"{kind}.{name}", when[0], f"{where} {axis}".strip(), shown(name, u), shown(name, v))
+    for when in sorted(a.player.keys() | b.player.keys()):
+        x, y = a.player.get(when), b.player.get(when)
+        if x is None or y is None:
+            differs("player.present", when[0], "player", *(str(side is not None).lower() for side in (x, y)))
+            continue
+        for name in dict.fromkeys([*x, *y]):
+            u, v = x.get(name, "-"), y.get(name, "-")
+            if u != v and "-" in (u, v):
+                not_held.add(f"player.{name}" + (" (by the game)" if u == "-" else ""))
+            elif u != v:
+                differs(f"player.{name}", when[0], "player", *(shown(name, w) if name in PLAYER_FLOATS else w for w in (u, v)))
     return Comparison(dict(sorted(found.items(), key=lambda f: f[1].tick)), sorted(not_held), a.events)
 
 

@@ -1,0 +1,12 @@
+# The rule on drowning, and creative.
+region 4 -61 4 12 -54 12
+gamerule drowning_damage false
+fill 5 -60 5 11 -55 11 minecraft:glass
+fill 6 -60 6 10 -56 10 minecraft:water
+tp AgentS6 8.5 -60 8.5
+tick 380
+gamemode creative AgentS6
+tick 20
+gamerule drowning_damage true
+gamemode survival AgentS6
+tick 60

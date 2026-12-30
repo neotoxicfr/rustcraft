@@ -1,0 +1,17 @@
+# Cactus, berries (only while moving) and a wither rose.
+region 4 -61 4 12 -54 12
+setblock 8 -61 8 minecraft:sand
+setblock 8 -60 8 minecraft:cactus
+tp AgentS6 7.8 -60 8.5
+tick 25
+setblock 8 -60 8 minecraft:air
+setblock 8 -61 8 minecraft:grass_block
+setblock 8 -60 8 minecraft:sweet_berry_bush[age=3]
+tp AgentS6 8.5 -60 8.5
+tick 5
+client move 8.6 -60 8.5 ground
+tick 1
+client move 8.6 -60 8.501 ground
+tick 15
+setblock 8 -60 8 minecraft:wither_rose
+tick 60

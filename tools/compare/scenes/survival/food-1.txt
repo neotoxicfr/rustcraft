@@ -1,0 +1,78 @@
+# What each food gives: apple, baked potato, beef, beetroot, bread, carrot, cod, cooked beef, cooked chicken.
+region 4 -61 4 12 -54 12
+effect give AgentS6 minecraft:hunger 100000 199
+settle 69
+effect clear AgentS6 minecraft:hunger
+tick 1
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:apple
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:baked_potato
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:beef
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:beetroot
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:bread
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:carrot
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:cod
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:cooked_beef
+tick 1
+client use main
+tick 33
+effect give AgentS6 minecraft:hunger 100 199
+settle 45
+effect clear AgentS6
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:cooked_chicken
+tick 1
+client use main
+tick 33

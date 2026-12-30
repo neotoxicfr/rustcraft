@@ -359,7 +359,9 @@ impl Server {
         }
         if self.game_mode != 3 && self.ent_alive(Ent::Player) && !with_owner(self.player_id, self.player_seat_or_vehicle()) {
             let b = self.player_aabb();
-            if b.intersects(area) && !p.pierced.contains(&self.player_id) {
+            // An arrow passes through the shooter it may not hurt, as through any other player.
+            let spared = || p.kind.arrow_like() && p.owner == Some(self.uuid) && self.refuses_player_damage(&self.name);
+            if b.intersects(area) && !p.pierced.contains(&self.player_id) && !spared() {
                 visit(Target::Living(Ent::Player), b, self.pos);
             }
         }

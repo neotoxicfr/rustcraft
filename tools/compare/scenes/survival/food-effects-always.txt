@@ -1,0 +1,32 @@
+# Foods whose effect the draw decides, at its lowest value.
+region 4 -61 4 12 -54 12
+random min
+effect give AgentS6 minecraft:hunger 100000 199
+settle 69
+effect clear AgentS6 minecraft:hunger
+tick 1
+item replace entity AgentS6 weapon.mainhand with minecraft:chicken
+tick 1
+client use main
+tick 40
+effect clear AgentS6
+item replace entity AgentS6 weapon.mainhand with minecraft:rotten_flesh
+tick 1
+client use main
+tick 40
+effect clear AgentS6
+item replace entity AgentS6 weapon.mainhand with minecraft:poisonous_potato
+tick 1
+client use main
+tick 40
+effect clear AgentS6
+item replace entity AgentS6 weapon.mainhand with minecraft:pufferfish
+tick 1
+client use main
+tick 40
+effect clear AgentS6
+item replace entity AgentS6 weapon.mainhand with minecraft:spider_eye
+tick 1
+client use main
+tick 40
+effect clear AgentS6

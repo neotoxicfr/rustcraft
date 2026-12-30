@@ -156,7 +156,10 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// (92f68cb9…1abf, 714), and the zombie of a chicken sits behind its middle; both taken out
 /// a05fc693…f5fb, 714 comes back (measured). Then ECART-AM-7: the player file holds the `UUID` of its
 /// player, the only cause of the change (without that key 71c2aba7…eb96, 714; measured).
-const EXPECTED_NEW: (&str, usize) = ("54582a9fd7a25cdca270a299ccd1bdadb6a1be148ef732454cf18d1122b81dc7", 714);
+/// Then ECART-CP-09: the body the server simulates for the player says whether it stands on the ground:
+/// its own data are the only ones to change; with the body keeping that flag to itself 54582a9f…1dc7,
+/// 714 comes back (measured).
+const EXPECTED_NEW: (&str, usize) = ("d49a0149e6b0ffcd02d8ff34051082805710d81bd3a198516df14402d4abb8c6", 714);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official

@@ -112,6 +112,27 @@ class Records(unittest.TestCase):
         other = text(line(4, "pig", 1), "4 b 0 0 0 minecraft:air", line(4, "pig", 1, x=3.0))
         self.assertEqual(self.differences(one, other), {"pig.pos": (4, "pig 1 x", "2.0", "3.0", 1)})
 
+    def test_every_field_of_the_player(self):
+        def player(tick: int, health: float, said="nothing", z=0.0) -> str:
+            return f"{tick} p z {double(z)} health {single(health)} food 20 said {said}"
+
+        one = text(player(1, 20), player(2, 20), player(3, 17.5, "chat:key(a;b)"))
+        self.assertEqual(diff_state.read(one).events, 1)
+        self.assertEqual(self.differences(one, text(player(1, 20, z=-0.0), *one.splitlines()[1:])), {})
+        other = text(player(1, 20), player(2, 19), player(3, 17.5), player(4, 17.5))
+        self.assertEqual(
+            self.differences(one, other),
+            {
+                "player.health": (2, "player", "20.0", "19.0", 1),
+                "player.said": (3, "player", "chat:key(a;b)", "nothing", 1),
+                "player.present": (4, "player", "false", "true", 1),
+            },
+        )
+        found = diff_state.compare("1 p air 300 bed none", "1 p air -")
+        self.assertEqual((found.differences, found.not_held), ({}, ["player.air", "player.bed"]))
+        with self.assertRaisesRegex(ValueError, "no value"):
+            diff_state.read("1 p health")
+
     def test_what_our_side_does_not_hold_is_told(self):
         found = diff_state.compare(text(line(1, "item", 1)), text(line(1, "item", 1, rng="-")))
         self.assertEqual((found.differences, found.not_held), ({}, ["item.rng"]))
