@@ -17856,3 +17856,12 @@ their model. After the four changes below: redstone 3,540 to 3,256 (-8 %), dropp
 - `RUSTCRAFT_OPT_SHELF_BOUNDS_KEPT`: the box of the model of a stack on a shelf is kept like the layouts on the ground.
 - Left: the faces of a slime block are drawn one by one, from the farthest to the nearest, where v0.0.7 drew all the
   slime blocks at once in no order.
+## CP-06 (fidelity): neighbours read for a guest (to be measured on the quiet bench)
+
+A cost, not a gain.
+
+- `lan_send_chunks` (`crates/rc-sim/src/lan/mod.rs`): a chunk leaves for a guest once the eight around it
+  are there, so a batch reads them too, on the server's thread: 25 chunks instead of 9 for the first one.
+  When the simulation distance is shorter than the view, the ring beyond the view is read as well, which
+  nothing else asks for. Switch: `RUSTCRAFT_OPT_LOADED_SQUARE=0` (it also takes away the loaded square). To
+  be measured: longest tick as a guest arrives in a saved world, view 12, simulation 12 then 5.

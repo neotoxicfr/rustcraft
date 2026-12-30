@@ -347,7 +347,9 @@ impl Server {
                 min: [f.pos[0] - 0.25 - 0.2, f.pos[1], f.pos[2] - 0.25 - 0.2],
                 max: [f.pos[0] + 0.25 + 0.2, f.pos[1] + 0.8, f.pos[2] + 0.25 + 0.2],
             };
+            let outer = self.proj.hitting.replace(f.id);
             self.fangs_damage(f, &bb);
+            self.proj.hitting = outer;
         }
         if !f.sent_spike {
             self.tell_holders(f.observers, Event::Entity(EntityEvent::Event { id: f.id, event: 4 }));

@@ -33,6 +33,7 @@ use rc_text::{Arg, Component, Content};
 
 use crate::blocks::entities::EntKind;
 use crate::blocks::level::Sim;
+use crate::compare_guest::Guests;
 use crate::mobs::jrand::{JRand, NO_SEED};
 use crate::mobs::{Mobs, PlayerPose};
 use crate::nbtio;
@@ -82,6 +83,30 @@ thread_local! {
     /// Seed of the entity being created, and its generator while it draws.
     static OWN_SEED: Cell<Option<i64>> = const { Cell::new(None) };
     static OWN: RefCell<Option<JRand>> = const { RefCell::new(None) };
+    /// When the scene began, and the time it has lasted, which only goes by from tick to tick.
+    static CLOCK: Cell<Option<(Instant, Duration)>> = const { Cell::new(None) };
+}
+
+/// Time of the scene; `None` outside one.
+pub(crate) fn now() -> Option<Instant> {
+    CLOCK.get().map(|(start, lasted)| start + lasted)
+}
+
+/// Date of the scene, in milliseconds: the reference's, 15 June 2026 at noon when it begins.
+pub(crate) fn date() -> Option<i64> {
+    CLOCK.get().map(|(_, lasted)| 1_781_524_800_000 + lasted.as_millis() as i64)
+}
+
+/// The world opens to guests. The two sides of a comparison do not take as many ticks to load their
+/// chunks: the clock and the count of ticks go to the next minute, from which they agree. Gives when
+/// the scene began.
+pub(crate) fn publish(s: &mut Server) -> Instant {
+    let ticks = (s.tick / 1200 + 1) * 1200;
+    // A tick is counted when it begins in the game, when it ends here.
+    s.tick = ticks + 1;
+    let start = CLOCK.get().map_or_else(Instant::now, |(start, _)| start);
+    CLOCK.set(Some((start, TICK * ticks as u32)));
+    start
 }
 
 /// The seed of a generator created during a scene, `None` outside one.
@@ -207,7 +232,11 @@ impl LevelRandom {
 
 // ---- scenes ----
 
-/// A script played by one player whose client accepts the teleports and does what `client` says.
+/// Time a tick takes on the scene's clock.
+const TICK: Duration = Duration::from_millis(50);
+
+/// A script played by one player whose client accepts the teleports and does what `client` says, and
+/// by the guests it calls.
 struct Scene {
     s: Server,
     session: rc_client::Session,
@@ -216,6 +245,7 @@ struct Scene {
     /// Every level, sorted by name: the order in which they take their seeds.
     levels: Vec<String>,
     region: Option<Region>,
+    guests: Guests,
     tick: u32,
     out: String,
     /// `client` lines, sent once the client has answered.
@@ -272,18 +302,20 @@ impl Scene {
         }
         each_level(&mut s, |_, _, mobs| mobs.halloween = Some(false));
         LEVELS.set(levels.iter().map(|n| (n.clone(), JRand::new(next_seed().unwrap_or_default()))).collect());
+        // The player of the reference has no client: no skin parts.
+        s.model = (0, 1);
         s.join();
         s.on_view_request(12);
         let now = Instant::now();
-        let (clock, tick, region) = (Schedule::new(now), 0, None);
         let mut scene = Scene {
             s,
             session,
-            clock,
+            clock: Schedule::new(now),
             last_turn: now,
             levels,
-            region,
-            tick,
+            region: None,
+            guests: Guests::default(),
+            tick: 0,
             out: String::new(),
             actions: Vec::new(),
             sequence: 0,
@@ -291,6 +323,7 @@ impl Scene {
             said: Vec::new(),
             kept: Default::default(),
         };
+        CLOCK.set(Some((now, Duration::ZERO)));
         scene.share_generators();
         scene
     }
@@ -352,11 +385,12 @@ impl Scene {
                 packet(&words)?;
                 self.actions.push(words);
             }
-            "settle" => (0..count(line)?).for_each(|_| self.step()),
+            "guest" => self.guests.play(&mut self.s, line)?,
+            "settle" => (0..count(line)?).try_for_each(|_| self.step())?,
             "tick" | "wait" => {
                 for _ in 0..count(line)? {
-                    self.step();
                     self.tick += 1;
+                    self.step()?;
                     self.record();
                 }
             }
@@ -380,13 +414,15 @@ impl Scene {
     }
 
     /// One tick, then the chunks it asked for, whatever the load of the machine.
-    fn step(&mut self) {
+    fn step(&mut self) -> Result<(), String> {
         IMPOSED_DRAWS.set(0);
+        CLOCK.set(CLOCK.get().map(|(start, lasted)| (start, lasted + TICK)));
         self.answer_as_client();
         for words in std::mem::take(&mut self.actions) {
             self.act(&words);
         }
         self.session.link.send_tick_end().expect("client");
+        self.guests.act()?;
         self.share_generators();
         assert!(self.s.run_turn(&mut self.clock, &mut self.last_turn), "world closed");
         let started = Instant::now();
@@ -408,6 +444,7 @@ impl Scene {
         // The commands of the scene read and write the light like the packets do.
         self.s.join_light(crate::light_async::Site::Packets);
         self.said = self.session.events.try_iter().filter_map(|e| heard(&e)).collect();
+        self.guests.receive(self.tick, &mut self.out)
     }
 
     fn answer_as_client(&mut self) {
@@ -458,7 +495,7 @@ impl Scene {
         self.s.cmd.ticking.set_frozen(true);
         let mut complete = false;
         for turn in 0.. {
-            self.step();
+            self.step()?;
             let missing = (z0..=z1)
                 .flat_map(|z| (x0..=x1).map(move |x| (x, z)))
                 .find(|&c| !self.s.chunk_present(c) || !self.s.entities_tick_in(c));

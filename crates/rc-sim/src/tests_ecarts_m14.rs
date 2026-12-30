@@ -400,6 +400,7 @@ fn hit_reach_follows_the_player_and_the_border() {
     let creative = mob(&mut p, Kind::HappyGhast, |m| m.set_pos([0.5, G, 10.0]));
     assert!(!struck(&mut p, creative, None), "seven and a half blocks in survival");
     p.s.game_mode = 1;
+    p.s.sync_attributes();
     assert!(struck(&mut p, creative, None), "seven and a half blocks in creative");
 }
 

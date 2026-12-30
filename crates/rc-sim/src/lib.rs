@@ -8,6 +8,7 @@
 
 mod blocks;
 mod fluid_use;
+mod player_footsteps; // footsteps of a player as the others hear them
 mod arm_swing; // the arm swing of a player: when one may start, who sees it
 pub mod chunk;
 mod chunk_disk;
@@ -340,6 +341,8 @@ mod tests_ecarts_m24; // saves: LZ4 chunks, storage failures told to the host, l
 mod tests_ecarts_zs1; // living zone around the players on every view and simulation distance
 #[cfg(test)]
 mod tests_ecarts_zs2; // the whole square loaded around the players, sent or not
+#[cfg(test)]
+mod compare_guest; // players who come by the network in a scene of `compare_probe`
 #[cfg(test)]
 mod compare_probe; // scenes of the reference server played here, same record (`tools/compare`)
 #[cfg(test)]

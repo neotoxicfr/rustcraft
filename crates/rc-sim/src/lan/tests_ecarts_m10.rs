@@ -265,7 +265,7 @@ fn waypoint_commands_act_on_the_world_they_run_in() {
     t.s.waypoints_tick();
     assert!(about(&host_waypoints(&t), guest).is_empty(), "moved in another world");
     assert_eq!(about(&guest_waypoints(&t, &g[1].from), guest), [(WaypointOp::Update, WaypointPos::Block([1, 80, 0]))]);
-    t.s.waypoints.note_movement_packet(t.s.player_id);
+    t.s.note_movement();
     t.s.waypoints_tick();
     assert_eq!(about(&host_waypoints(&t), guest), [(WaypointOp::Update, WaypointPos::Block([1, 80, 0]))]);
 
@@ -319,12 +319,13 @@ fn an_arriving_player_shows_after_its_first_tick() {
     let _g = join(&mut t, "Guest0", 2);
     let guest = uuid_of_guest(&t, 0);
     let pass = |t: &mut T| {
-        t.s.waypoints.note_movement_packet(t.s.player_id);
+        t.s.note_movement();
         t.s.waypoints_tick();
         about(&host_waypoints(t), guest).len()
     };
-    assert_eq!(pass(&mut t), 0, "before its first tick");
-    t.s.tick += 1;
+    t.s.note_movement();
+    t.s.waypoints_sync();
+    assert!(about(&host_waypoints(&t), guest).is_empty(), "before its first tick");
     let loading = |t: &T| !t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap().loaded;
     assert!(loading(&t));
     assert_eq!(pass(&mut t), 1, "its client still loading");
@@ -355,12 +356,11 @@ fn a_dead_player_leaves_the_locator_bar() {
     assert_eq!(about(&host_waypoints(&t), guest), [GONE]);
     assert_eq!(about(&guest_waypoints(&t, &g[0].from), host), [GONE], "its own bar");
     t.s.as_guest(0, |s| s.perform_respawn());
-    t.s.waypoints_tick();
+    t.s.waypoints_sync();
     let place = |t: &T| WaypointPos::Block(crate::mobs::mth::block_of(t.s.pos));
     assert_eq!(about(&guest_waypoints(&t, &g[0].from), host), [(WaypointOp::Track, place(&t))], "at once for the respawned");
     assert!(about(&host_waypoints(&t), guest).is_empty(), "new entity, not ticked yet");
-    t.s.tick += 1;
-    t.s.waypoints.note_movement_packet(t.s.player_id);
+    t.s.note_movement();
     t.s.waypoints_tick();
     assert_eq!(about(&host_waypoints(&t), guest).len(), 1);
 }

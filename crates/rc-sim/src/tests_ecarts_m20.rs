@@ -521,6 +521,8 @@ fn a_modifier_given_by_equipment_effect_or_mode_is_removed() {
 
     let range = |op: &str| format!("attribute @s minecraft:block_interaction_range {op}");
     p.s.game_mode = 1;
+    assert_eq!(result(&mut p, &range("get 10")), 45, "from the player's own tick on");
+    p.s.sync_attributes();
     assert_eq!(result(&mut p, &range("get 10")), 50);
     result(&mut p, &range("modifier remove minecraft:creative_mode_block_range"));
     assert_eq!(result(&mut p, &range("get 10")), 45);
@@ -1122,7 +1124,7 @@ fn a_player_wears_body_armor_and_a_saddle() {
     result(&mut p, "item replace entity @s hotbar.0 from entity Guest armor.body");
     assert_eq!(p.s.slots[36], Some(stack("wolf_armor", 1)));
 
-    p.s.lan_broadcast_players();
+    p.s.lan_guests_tick();
     let guest = p.s.as_player(Some(0), |s| s.player_id);
     let shown = p.take_events().into_iter().find_map(|e| match e {
         Event::Entity(rc_client::EntityEvent::Equipment { id, slots }) if id == guest => Some(slots),

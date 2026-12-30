@@ -381,6 +381,9 @@ pub struct Proj {
     pub(crate) own_tick: crate::common_fields::OwnTick,
 }
 
+/// The source of a damage as a command names it: the author, the entity that touched, the place.
+pub type CommandSource = (Option<i32>, Option<i32>, Option<[f64; 3]>);
+
 /// State of the open world's projectiles (exchanged with the dimension, like mobs).
 #[derive(Debug, Default)]
 pub struct Projs {
@@ -403,6 +406,13 @@ pub struct Projs {
     /// During the damage dealt by a projectile: that projectile, the direct entity the
     /// `player_hurt_entity` and kill criteria describe (copied only while one of them is open).
     pub direct_hit: Option<Box<Proj>>,
+    /// During the damage dealt through an entity (projectile, blast, fangs, cloud, falling block):
+    /// that entity, which the clients are told of.
+    pub hitting: Option<i32>,
+    /// During `/damage`: what it names.
+    pub command_source: Option<CommandSource>,
+    /// Entity about to explode that is not a projectile: taken by the explosion as `hitting`.
+    pub blast_id_next: Option<i32>,
     /// L10-COMBAT: entity about to explode that is not a projectile (crystal, primed TNT, TNT
     /// minecart), with its compound: taken by the explosion as the direct entity of its damage.
     pub blast_next: Option<(i32, rc_proto::nbt::Nbt)>,

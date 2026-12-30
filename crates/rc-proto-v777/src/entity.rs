@@ -52,11 +52,13 @@ impl PositionPath {
     }
 }
 
-/// Delta relative to a base: linear or stepwise (units of 1/4096 block).
+/// Delta relative to a base: linear or stepwise (units of 1/4096 block). `Step`: the steps of a
+/// server, one, without a list; read back as `Steps`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Delta {
     Linear([i16; 3]),
     Steps(Vec<(i32, [i16; 3])>),
+    Step(i32, [i16; 3]),
 }
 
 /// Coordinate in delta units (1/4096 block), rounded like the game: to nearest, halves
@@ -76,6 +78,7 @@ impl Delta {
     pub fn path(&self, base: [f64; 3]) -> PositionPath {
         match self {
             Delta::Linear(d) => PositionPath { linear: true, steps: vec![(apply_delta(base, *d), 0)] },
+            Delta::Step(ticks, d) => PositionPath { linear: false, steps: vec![(apply_delta(base, *d), *ticks)] },
             Delta::Steps(list) => {
                 let mut at = base;
                 let steps = list
@@ -556,17 +559,27 @@ pub fn read_entity_event(r: &mut Reader<'_>) -> Result<(i32, i8)> {
     Ok((i32::decode(r)?, i8::decode(r)?))
 }
 
-/// `damage_event`: entity hit and damage type (index of the `damage_type` registry); causes
-/// and source position read and ignored.
-pub fn read_damage_event(r: &mut Reader<'_>) -> Result<(i32, i32)> {
-    let id = read_varint(r)?;
-    let source = read_varint(r)?;
-    read_varint(r)?;
-    read_varint(r)?;
-    if bool::decode(r)? {
-        vec3d(r)?;
-    }
-    Ok((id, source))
+/// `damage_event`: an entity hurt, and by what.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DamageEvent {
+    pub id: i32,
+    /// Damage type (index of the `damage_type` registry).
+    pub source: i32,
+    /// Entity responsible for the damage (the archer).
+    pub cause: Option<i32>,
+    /// Entity that touched (the arrow; the author itself for a blow).
+    pub direct: Option<i32>,
+    /// Place of a damage that comes from no entity.
+    pub pos: Option<[f64; 3]>,
+}
+
+/// `damage_event`: entity hit, damage type, the two entities behind it (id + 1, 0 for none), place.
+pub fn read_damage_event(r: &mut Reader<'_>) -> Result<DamageEvent> {
+    let (id, source) = (read_varint(r)?, read_varint(r)?);
+    let entity = |id: i32| (id != 0).then(|| id.wrapping_sub(1));
+    let (cause, direct) = (entity(read_varint(r)?), entity(read_varint(r)?));
+    let pos = if bool::decode(r)? { Some(vec3d(r)?) } else { None };
+    Ok(DamageEvent { id, source, cause, direct, pos })
 }
 
 /// `hurt_animation`: entity, direction of the hit (degrees).
@@ -609,11 +622,12 @@ mod tests {
 
     #[test]
     fn damage_event_keeps_type() {
-        // Entity 300 (2-byte varint), type 17 (drowning), causes 0 and 0, with source position.
-        let mut b = vec![0xac, 0x02, 17, 0, 0, 1];
+        // Entity 300 (2-byte varint), type 17 (drowning), no author, touched by entity 0, with a place.
+        let mut b = vec![0xac, 0x02, 17, 0, 1, 1];
         b.extend([0u8; 24]);
         let mut r = Reader::new(&b);
-        assert_eq!(read_damage_event(&mut r).unwrap(), (300, 17));
+        let read = read_damage_event(&mut r).unwrap();
+        assert_eq!(read, DamageEvent { id: 300, source: 17, cause: None, direct: Some(0), pos: Some([0.0; 3]) });
         assert!(r.is_empty());
     }
 

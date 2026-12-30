@@ -209,6 +209,7 @@ impl Server {
         if t == Ent::Player {
             // A rocket's blast pushes away from the rocket, not along its flight.
             self.prog.dmg_src.along_flight = ty != "minecraft:fireworks";
+            self.prog.dmg_src.cause = self.id_of(by);
         }
         match t {
             Ent::Player => match by {
@@ -270,7 +271,7 @@ impl Server {
     /// Push of a living entity: a player's own client is told of it only if it was also hurt.
     pub(crate) fn push_ent(&mut self, t: Ent, d: [f64; 3]) {
         match t {
-            Ent::Player => self.player_add_velocity(d),
+            Ent::Player => self.player_push(d),
             Ent::Mob(id) => {
                 if let Some(i) = self.mob_index(id)
                     && let Some(m) = self.mobs.list.get_mut(i)
@@ -609,6 +610,7 @@ impl Server {
                     // Responsible mob (witch, dragon): difficulty, named author; knockback
                     // from the origin (potion, cloud), random without it.
                     let kb = origin.map(|o| (o[0] - self.pos[0], o[2] - self.pos[2]));
+                    self.prog.dmg_src.cause = self.id_of(causing);
                     match causing {
                         Some(Ent::Mob(o)) if self.mob_ref(o).is_some() => {
                             self.player_hurt_by_mob_id(o, ty, n as f32, kb)

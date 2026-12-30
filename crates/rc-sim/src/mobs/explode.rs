@@ -234,6 +234,11 @@ impl Server {
         let outer_hit = if direct.is_none() { self.proj.direct_hit.take() } else { None };
         let me = self.proj.blast_next.take();
         let outer_ent = std::mem::replace(&mut self.proj.blast_ent, me);
+        // What the clients are told touched: the exploding entity (never one of its victims), or the
+        // projectile being resolved.
+        let outer_hitting = self.proj.hitting;
+        let blast_id = self.proj.blast_id_next.take();
+        self.proj.hitting = source.map(|m| m.id).or(blast_id).or(exclude).or(outer_hitting);
         let by_next = self.proj.blast_by_next.take();
         let exploding = source.map(|m| m.uuid).or(by_next);
         let outer_by = std::mem::replace(&mut self.proj.blast_by, exploding);
@@ -332,6 +337,7 @@ impl Server {
         if direct.is_none() {
             self.proj.direct_hit = outer_hit;
         }
+        self.proj.hitting = outer_hitting;
         // 3. Blocks destroyed (shuffled, loot grouped by 16).
         if griefing {
             // Beehives: emergency exit if the direct source is a TNT, a creeper, a wither skull,
@@ -719,7 +725,7 @@ impl Server {
         let power = (1.0 - dist) * f64::from(exposure) * (1.0 - r);
         let kb = dir.map(|v| v * power);
         // Flying in creative: pushed on the server, nothing in its packet.
-        self.player_add_velocity(kb);
+        self.player_push(kb);
         ((!(self.game_mode == 1 && self.flying)).then_some(kb), hit)
     }
 

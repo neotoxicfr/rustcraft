@@ -484,7 +484,7 @@ impl Server {
         touched |= self.dragon_touches_players(m, &area, |s, m| {
             let (xd, zd) = (s.pos[0] - xm, s.pos[2] - zm);
             let dd = (xd * xd + zd * zd).max(0.1);
-            s.player_add_velocity([xd / dd * 4.0, f64::from(0.2f32), zd / dd * 4.0]);
+            s.player_push([xd / dd * 4.0, f64::from(0.2f32), zd / dd * 4.0]);
             let stamp = s.mobs.player_hurt_by.map_or(0, |h| h.1);
             let allowed = s.teams_allow_damage(Party::Mob(m), Party::Player);
             if !d.phase.sitting() && stamp < s.mobs.player_ticks - 2 && allowed {

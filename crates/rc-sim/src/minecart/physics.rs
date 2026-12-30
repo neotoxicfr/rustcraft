@@ -646,7 +646,7 @@ impl Server {
             }
             if bounced {
                 self.bounced_off(c.pos, c.support, effect_st, true, Src::Other);
-                c.needs_sync = true;
+                c.track.look_next();
             }
             c.vel = v;
         }

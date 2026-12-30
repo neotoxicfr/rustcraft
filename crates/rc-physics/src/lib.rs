@@ -1405,10 +1405,13 @@ pub struct Player {
     boxes: Vec<Aabb>,
     /// Block landed on after a fall since the last tick's report ([`Signals::landed_on`]).
     landed_on: Option<([i32; 3], f64)>,
-    /// The body a server simulates for a player (`server_tick`).
+    /// Simulated by a server that receives its positions ([`Player::server_tick`]): a movement without
+    /// any vertical part says nothing of the ground.
     server_side: bool,
     /// Slides along a honey block's side since the last tick's report ([`Signals::honey_slides`]).
     honey_slides: u8,
+    /// Bounced off a block since the flag was last taken: a server tells the others where.
+    pub bounced: bool,
 }
 
 impl Player {
@@ -1469,6 +1472,7 @@ impl Player {
             landed_on: None,
             server_side: false,
             honey_slides: 0,
+            bounced: false,
             attrs: DEFAULTS.iter().map(|&(n, v)| (n.to_owned(), Attr { base: v, modifiers: Vec::new() })).collect(),
         }
     }
@@ -2086,11 +2090,11 @@ impl Player {
         }
     }
 
-    fn jump_from_ground(&mut self, w: &dyn World, t: &Tables) {
+    fn jump_from_ground(&mut self, w: &dyn World, t: &Tables) -> bool {
         let factor = self.block_jump_factor(w, t);
         let p = self.attr("minecraft:jump_strength") as f32 * factor + self.jump_boost_power();
         if p <= 1.0e-5 {
-            return;
+            return false;
         }
         self.vel[1] = f64::from(p).max(self.vel[1]);
         if self.sprinting {
@@ -2098,6 +2102,7 @@ impl Player {
             self.vel[0] += f64::from(-sin_t(r) * 0.2);
             self.vel[2] += f64::from(cos_t(r) * 0.2);
         }
+        true
     }
 
     /// The speeds too small to count, forgotten at the start of the AI step: the two horizontal
@@ -2163,10 +2168,10 @@ impl Player {
     }
 
     /// The jump a server recognizes in its player's movement (it left the ground upwards): the
-    /// velocity of a jump from where the body stands.
-    pub fn server_jump(&mut self, w: &dyn World, t: &Tables) {
+    /// velocity of a jump from where the body stands. False if it has no strength to jump.
+    pub fn server_jump(&mut self, w: &dyn World, t: &Tables) -> bool {
         self.update_support(&self.ctx(w, t));
-        self.jump_from_ground(w, t);
+        self.jump_from_ground(w, t)
     }
 
     /// Jump boost bonus: 0.1 × (amplifier + 1).
@@ -2723,6 +2728,7 @@ impl Player {
         if cz {
             out[2] = -v[2] * r;
         }
+        let mut bounced = r > 0.0 && (cx || cz);
         if self.vertical_collision {
             let g = self.effective_gravity();
             if self.on_ground {
@@ -2741,7 +2747,9 @@ impl Player {
                 (0.0, 1.0)
             };
             out[1] = (gc - v[1]) * drag * r;
+            bounced |= r > 0.0;
         }
+        self.bounced |= bounced;
         if out.iter().all(|c| c.is_finite()) {
             self.vel = out;
         }

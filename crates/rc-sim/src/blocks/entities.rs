@@ -749,7 +749,7 @@ impl Server {
                 continue;
             }
             self.to_audience(crate::lan::Audience::of(e.observers), || {
-                self.track_turned(&mut e.track, e.id, e.pos, e.vel, e.on_ground, interval, e.rot, exact);
+                self.track_turned(&mut e.track, e.id, e.pos, e.vel, e.on_ground, interval, e.rot, false, exact);
                 if burnt {
                     let values = vec![(8, rc_proto_v777::entity::Meta::Int(e.sent_fuse))];
                     let _ = self.send(Event::Entity(EntityEvent::Data { id: e.id, values }));
@@ -867,6 +867,7 @@ impl Server {
         }
         if bounced {
             self.bounced_off(e.pos, support, self.get(below), true, Src::Other);
+            e.track.look_next(20);
         }
         if e.on_ground {
             e.fall = 0.0;
@@ -1048,6 +1049,7 @@ impl Server {
         // mannequins, the players.
         let bb = Self::entity_box(e);
         let thing = Some(Thing::its_own(self.loose_display(Loose::Sim(e))));
+        let outer = self.proj.hitting.replace(e.id);
         let ids: Vec<i32> = self.mobs.list.iter().filter(|m| m.alive()).map(|m| m.id).collect();
         for id in ids {
             let Some(mb) = self.ent_bbox(crate::mobs::mob::Ent::Mob(id)) else { continue };
@@ -1064,13 +1066,10 @@ impl Server {
                 self.deco_hurt(id, ty, damage, None, Some(e.pos));
             }
         }
-        if !self.life.vit.dead && self.ent_bbox(crate::mobs::mob::Ent::Player).is_some_and(|pb| pb.intersects(&bb)) {
-            self.falling_hurts_player(e.pos, thing.clone(), ty, damage);
+        for seat in self.seats_of_players_touching(&bb) {
+            self.as_player(seat, |s| s.falling_hurts_player(e.pos, thing.clone(), ty, damage));
         }
-        // The other players of the local network, each on their side.
-        for (id, ..) in self.other_players_in(&bb) {
-            self.on_other_player(id, None, |s| s.falling_hurts_player(e.pos, thing.clone(), ty, damage));
-        }
+        self.proj.hitting = outer;
         if anvil && damage > 0.0 && self.bs.rng.next_float() < 0.05 + n as f32 * 0.05 {
             let next = match block.as_str() {
                 "minecraft:anvil" => Some("minecraft:chipped_anvil"),
@@ -1093,6 +1092,7 @@ impl Server {
     fn falling_hurts_player(&mut self, from: [f64; 3], thing: Option<Thing>, ty: &str, damage: f32) {
         if !matches!(self.game_mode, 1 | 3) {
             let kb = Some((from[0] - self.pos[0], from[2] - self.pos[2]));
+            self.prog.dmg_src.pos = Some(from);
             self.with_thing_named(thing, |s| s.player_hurt_kb(ty, damage, kb));
         }
     }
@@ -1183,6 +1183,7 @@ impl Server {
         }
         if bounced {
             self.bounced_off(e.pos, support, self.get(below), false, Src::Other);
+            e.track.look_next(10);
         }
         if e.on_ground {
             e.fall = 0.0;

@@ -40,6 +40,7 @@ fn entity_event_subject(e: &EntityEvent) -> Option<i32> {
         EntityEvent::Move(m) => Some(m.id),
         EntityEvent::Teleport(t) => Some(t.id),
         EntityEvent::Sync(s) => Some(s.id),
+        EntityEvent::Damage(d) => Some(d.id),
         EntityEvent::Passengers { vehicle: id, .. }
         | EntityEvent::Head { id, .. }
         | EntityEvent::Motion { id, .. }
@@ -48,7 +49,6 @@ fn entity_event_subject(e: &EntityEvent) -> Option<i32> {
         | EntityEvent::Event { id, .. }
         | EntityEvent::Swing { id, .. }
         | EntityEvent::Hurt { id, .. }
-        | EntityEvent::Damage { id, .. }
         | EntityEvent::Effect { id, .. }
         | EntityEvent::RemoveEffect { id, .. }
         | EntityEvent::Animate { id, .. } => Some(*id),

@@ -40,8 +40,10 @@ use crate::tests_g3f13::{finish, open};
 /// below the eyes in single precision moves the start of seven thrown items by 1.2e-8 of a block,
 /// nothing else (with it in double precision 0x2718_c170_8f63_d46f comes back, measured). Then
 /// ECART-CP-11: the experience of a furnace is thrown before its recipes are awarded; thrown after them,
-/// 0x7eb3_2c13_d7d0_aa3b comes back (measured).
-const SERVER_TRACE_FINGERPRINT: u64 = 0x972c_fba3_f1b6_ebd7;
+/// 0x7eb3_2c13_d7d0_aa3b comes back (measured). Then ECART-CP-06: the player is told its first three
+/// attributes and no absorption, and the game time before the tick; without these 0x972c_fba3_f1b6_ebd7
+/// comes back (measured).
+const SERVER_TRACE_FINGERPRINT: u64 = 0xddba_a12f_5f60_a119;
 
 const CHEST: [i32; 3] = [2, -60, 0];
 const FEEDER: [i32; 3] = [2, -59, 0];

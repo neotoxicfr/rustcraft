@@ -452,6 +452,8 @@ pub struct Combat {
     entries: Vec<CombatEntry>,
     last_damage_time: u64,
     in_combat: bool,
+    /// Age at which the fight began.
+    since: u64,
     taking_damage: bool,
     /// Last climbing block (forgotten on the ground).
     pub climbable: Option<[i32; 3]>,
@@ -471,25 +473,29 @@ fn with_thing(author: Option<Attacker>, thing: Option<Thing>) -> (Option<Attacke
 
 impl Combat {
     /// End of a combat (300 ticks without a hit) or of a series of hits (100), or death: list
-    /// emptied. `now`: age of the tracked entity in ticks.
-    pub(crate) fn recheck(&mut self, now: u64, alive: bool) {
+    /// emptied. `now`: age of the tracked entity in ticks. How long a combat that ends lasted.
+    pub(crate) fn recheck(&mut self, now: u64, alive: bool) -> Option<u64> {
         let reset: u64 = if self.in_combat { 300 } else { 100 };
         if self.taking_damage && (!alive || now.saturating_sub(self.last_damage_time) > reset) {
             self.taking_damage = false;
-            self.in_combat = false;
             self.entries.clear();
+            return std::mem::take(&mut self.in_combat).then(|| now - self.since);
         }
+        None
     }
 
-    /// Hit recorded (after a recheck by the caller); a living author starts a combat.
-    fn push(&mut self, entry: CombatEntry, now: u64, alive: bool) {
+    /// Hit recorded (after a recheck by the caller); a living author starts a combat:
+    /// whether it did.
+    fn push(&mut self, entry: CombatEntry, now: u64, alive: bool) -> bool {
         let enter = entry.attacker.as_ref().is_some_and(|a| a.living);
         self.entries.push(entry);
         self.last_damage_time = now;
         self.taking_damage = true;
-        if !self.in_combat && alive && enter {
-            self.in_combat = true;
+        let starts = !self.in_combat && alive && enter;
+        if starts {
+            (self.in_combat, self.since) = (true, now);
         }
+        starts
     }
 }
 
@@ -696,6 +702,7 @@ impl Server {
     /// Damage taken by the player (§ 2.2-2.3, without attacker); true if it landed.
     pub(crate) fn hurt(&mut self, ty: &str, amount: f32) -> bool {
         let src = std::mem::take(&mut self.prog.dmg_src); // W8c: source (shield)
+        let at = self.pos;
         if self.hurt_refused(ty) {
             return false;
         }
@@ -830,8 +837,21 @@ impl Server {
             match in_use.as_ref().filter(|_| blocked) {
                 Some(ba) => self.blocked_sound(ba),
                 None => {
-                    let _ = self.send(Event::Entity(EntityEvent::Hurt { id: self.player_id, yaw: 0.0 }));
+                    if let Some(e) = self.damage_told(self.player_id, ty, src.cause, src.pos) {
+                        self.send_to_observers_of_current_player(Event::Entity(EntityEvent::Damage(e)));
+                        let _ = self.send_to_current(Event::Entity(EntityEvent::Damage(e)));
+                    }
                 }
+            }
+        }
+        if full && (!blocked || dealt > 0.0) {
+            // Any full hurt, fire and hunger included, sends the player its velocity at the next
+            // tracking; drowning does not, nor a hit parried whole.
+            if !self.damage_tag(ty, "no_impact") {
+                self.request_player_velocity();
+            }
+            if !self.damage_tag(ty, "no_knockback") {
+                self.default_knockback(&src, at, blocked);
             }
         }
         if self.life.vit.health <= 0.0 {
@@ -839,19 +859,15 @@ impl Server {
             if !self.death_protection(ty) {
                 // G5-F04: second sound of a full hit of thorns.
                 if full {
+                    self.play_sound_for_others("minecraft:entity.player.death", 7, self.pos, 1.0, 1.0);
                     self.thorns_hit_sound(ty, 7, self.pos);
                 }
                 self.die(ty);
             }
         } else if full && !blocked {
-            let pitch = 1.0 + (self.life.rng.next_float() - self.life.rng.next_float()) * 0.2;
-            self.play_sound(info.hurt_sound, 7, self.pos, 1.0, pitch);
+            // Its own client plays it on the damage event.
+            self.play_sound_for_others(info.hurt_sound, 7, self.pos, 1.0, 1.0);
             self.thorns_hit_sound(ty, 7, self.pos);
-        }
-        // Any full hurt, fire and hunger included, sends the player its velocity at the next
-        // tracking; drowning does not, nor a hit parried whole.
-        if full && (!blocked || dealt > 0.0) && !self.damage_tag(ty, "no_impact") {
-            self.request_player_velocity();
         }
         // Effects on injury (infestation): any hit that landed. The silverfish appear in the world
         // handed to the hit, like the game's.
@@ -863,8 +879,26 @@ impl Server {
         }
         self.prog.hurt_parts = Some((received, dealt, blocked));
         self.s9_player_hurt(ty, (received, dealt), d, pre_absorb - d, parried); // S9, W8c: parried part
-        self.send_health();
+        // A guest hears of it at the end of its own tick, like in the game; the host's own tick may be past.
+        if self.lan.as_ref().is_some_and(|l| l.active.is_some()) {
+            self.note_health();
+        } else {
+            self.send_health();
+        }
         !blocked || dealt > 0.0
+    }
+
+    /// The knockback any full hurt gives the installed player, from where the hit of source `src`,
+    /// received at `at`, came; its client is told which way to shake unless a shield took a part.
+    fn default_knockback(&mut self, src: &crate::item_use::DmgSrc, at: [f64; 3], blocked: bool) {
+        let (xd, zd) = self.knockback_once_up(src.push, at, src.along_flight);
+        self.player_knockback(0.4, xd, zd);
+        if !blocked {
+            // A turn of half a circle falls just short of 180, as measured on the game: one constant.
+            let degrees = crate::mobs::mth::atan2(zd, xd) * f64::from(180.0f32 / std::f32::consts::PI);
+            let yaw = (degrees - f64::from(self.yaw)) as f32;
+            let _ = self.send_to_current(Event::Entity(EntityEvent::Hurt { id: self.player_id, yaw }));
+        }
     }
 
     /// Displayed name of a mob: custom name or type, team, "entity"
@@ -896,7 +930,10 @@ impl Server {
     pub(crate) fn combat_recheck(&mut self) {
         let age = self.life.vit.age;
         let alive = !self.life.vit.dead;
-        self.life.combat.recheck(age, alive);
+        if let Some(lasted) = self.life.combat.recheck(age, alive) {
+            let duration = lasted as i32;
+            let _ = self.send_to_current(Event::Misc(rc_client::misc::Misc::CombatEnd { duration }));
+        }
     }
 
     /// Runs `hit`, the damage of `thing`, without a mob or a player behind it: the death message
@@ -957,7 +994,9 @@ impl Server {
         };
         let age = self.life.vit.age;
         let alive = !self.life.vit.dead;
-        self.life.combat.push(entry, age, alive);
+        if self.life.combat.push(entry, age, alive) {
+            let _ = self.send_to_current(Event::Misc(rc_client::misc::Misc::CombatEnter));
+        }
     }
 
     /// Most significant fall of a hit list.
@@ -1205,11 +1244,18 @@ impl Server {
         self.life.vit.fire = self.life.vit.fire.min(0);
         self.life.vit.on_fire_sent = false;
         self.life.vit.ticks_frozen = 0;
+        self.combat_recheck(); // the end of its fight, told after its death
         self.life.vit.last_death = Some((
             self.dim.name.clone(),
             [self.pos[0].floor() as i32, self.pos[1].floor() as i32, self.pos[2].floor() as i32],
         ));
         self.broadcast_menus();
+    }
+
+    /// The entity's health (data 9), told at the tracking pass: the other players see a dead player
+    /// fall over, a guest is told its own too. Not the host: its client has the packet of its health.
+    fn note_health(&mut self) {
+        self.note_own_entity_value(9, rc_proto_v777::entity::Meta::Float(self.life.vit.health));
     }
 
     pub(crate) fn send_health(&mut self) {
@@ -1219,10 +1265,7 @@ impl Server {
             let _ = self.send(Event::Health { health: v.health, food: v.food, saturation: v.saturation });
             self.life.vit.sent_health = Some(now);
         }
-        // The entity's health (data 9) the other players see: a dead player falls over. Its own
-        // client holds its health from the packet above (the game's copy of data 9 to it carries
-        // the same value a tick later: nothing to see).
-        self.note_own_entity_value(9, rc_proto_v777::entity::Meta::Float(self.life.vit.health));
+        self.note_health();
         let v = &self.life.vit;
         if v.sent_xp != Some(v.xp_total) {
             let _ = self.send(Event::Experience { progress: v.xp_progress, level: v.xp_level, total: v.xp_total });
@@ -2016,7 +2059,11 @@ impl Server {
 
     /// World point in the active dimension: free column around, radius `respawn_radius`.
     pub(crate) fn world_spawn_point(&mut self) -> ([f64; 3], f32, f32) {
-        let s = self.level.effective_spawn_pos();
+        self.spawn_point_around(self.level.effective_spawn_pos())
+    }
+
+    /// [`Self::world_spawn_point`] around `s`.
+    pub(crate) fn spawn_point_around(&mut self, s: [i32; 3]) -> ([f64; 3], f32, f32) {
         let (yaw, pitch) = (self.level.spawn_yaw, self.level.spawn_pitch);
         let at = |p: [i32; 3]| [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
         // World in adventure: no search, height only corrected.
@@ -2043,7 +2090,13 @@ impl Server {
         let n = (side * side).min(1024) as i32;
         let coprime = if n <= 16 { n - 1 } else { 17 };
         // Offset drawn on a thread-local random source in the game (not reproducible): player's random source.
+        #[cfg(not(test))]
         let offset = self.life.rng.next_int_bound(n.max(1));
+        #[cfg(test)]
+        let offset = match crate::compare_probe::next_seed() {
+            Some(seed) => crate::mobs::jrand::JRand::new(seed).next_int_bound(n.max(1)),
+            None => self.life.rng.next_int_bound(n.max(1)),
+        };
         for i in 0..n {
             let v = (offset + coprime * i) % n;
             let (cx, cz) = (s[0] + v % (2 * r + 1) - r, s[2] + v / (2 * r + 1) - r);
@@ -2325,12 +2378,19 @@ impl Server {
         self.game_mode = mode;
         // Effect particles hang on the mode (none for a spectator): sent again if they change.
         self.life.fx.dirty = true;
-        if mode != 1 && mode != 3 {
-            self.flying = false;
-        }
-        if mode == 3 {
-            self.flying = true;
-        }
+        self.flying = match mode {
+            3 => true,
+            // A spectator back in creative mode flies on, unless it is about to touch the ground.
+            1 => self.flying && !self.in_players_world(|s| s.free_and_near_the_ground()),
+            _ => false,
+        };
+        // Told before the mode, then again after it.
+        let _ = self.send(Event::Abilities(self.abilities()));
+        use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
+        let _ = self.send(Event::PlayerInfo(InfoUpdate {
+            actions: action::UPDATE_GAME_MODE,
+            entries: vec![InfoEntry { uuid: self.uuid, game_mode: Some(mode), ..Default::default() }],
+        }));
         let _ = self.send(Event::GameEvent { kind: 3, param: mode as f32 });
         if mode != 3 {
             // Out of spectator, the camera comes back to the player's own eyes.
@@ -2346,17 +2406,20 @@ impl Server {
             self.cushion_stand_up();
         }
         let _ = self.send(Event::Abilities(self.abilities()));
-        use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
-        let _ = self.send(Event::PlayerInfo(InfoUpdate {
-            actions: action::UPDATE_GAME_MODE,
-            entries: vec![InfoEntry { uuid: self.uuid, game_mode: Some(mode), ..Default::default() }],
-        }));
         // A spectator no longer counts among the active sleeping players of the world the player
         // stands in, even when the command runs in another one (`execute in`).
         self.in_players_world(Server::update_sleeping_list);
         // Nor does it always load chunks (`spectators_generate_chunks`).
         self.in_players_world(Server::generation_follows_players);
         self.send_attributes();
+    }
+
+    /// Nothing solid in the player's box, something less than a block under it.
+    fn free_and_near_the_ground(&self) -> bool {
+        let world = self.world_for_room(self.room_for_player());
+        let body = self.player_aabb();
+        rc_physics::is_free(&world, &body.deflate(1.0e-7))
+            && rc_physics::collide::resolve(&world, &body, [0.0, -1.0, 0.0], false, 0.0)[1] > -1.0
     }
 }
 

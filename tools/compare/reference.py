@@ -5,7 +5,7 @@ without window, account, download or dedicated server (development tool, `tools/
                                              [--dimension minecraft:overworld] [--chunks X0 Z0 X1 Z1]
         creates WORLD and generates the box of chunks; the order in which the game decorated them, a
         `dimension x z` line each, goes to WORLD.order
-    python -I tools/compare/reference.py scene WORLD SCENE... --out FOLDER [--before SCENE] [--keep]
+    python -I tools/compare/reference.py scene WORLD SCENE... --out FOLDER [--before SCENE] [--keep] [--guest PROGRAM]
         plays each scene in its own copy of WORLD, all in one start of the game; FOLDER receives
         NAME.txt for each scene and the game's log, java.log. --before: a script played first in each
         copy; --keep: the copies are saved and stay in FOLDER/worlds
@@ -48,6 +48,14 @@ player stays where it was put, even in the air, and once dead stays dead.
                                 glide                     opens the elytra
                                 wake                      leaves the bed
                                 respawn                   leaves the death screen
+    guest NAME join           a player comes by the network. Its client is Rustcraft's, played step by step
+                              (`crates/rc-client/examples/scripted.rs`): both sides of a comparison are asked
+                              the same things. It comes into the world with the next tick
+    guest NAME walk DX DY DZ  from the next tick on, it moves by so much a tick, whatever stands in its way;
+                              `0 0 0` stops it
+    guest NAME ground 0       it says it stands on nothing any more (a jump if it goes up), until ground 1
+    guest NAME look YAW PITCH, keys N (the bits of the keys held), sprint 1 (or 0)
+    guest NAME leave
     settle N                  N ticks, not recorded
     tick N (or wait N)        N ticks, recorded
 
@@ -90,6 +98,8 @@ the bits of the game's own, and the state of the entity's generator after the ti
 `TICK p NAME VALUE NAME VALUE...`, holds its place, health, food, air, fire, frost, fall, bed, experience,
 effects (`ID:AMPLIFIER:TICKS`), items (`SLOT=ID*COUNT~DAMAGE`), respawn point, the time of day and what the
 tick showed it (`chat:`, `bar:` above the hotbar, `died:` on the death screen; the keys of the texts).
+With guests, a line per packet too, recorded tick or not, `TICK n GUEST WAY PHASE TYPE BYTES`: `<` for the
+server's, sent during the tick, `>` for the client's, taken in at its start.
 
 Two runs give the same bytes: seeds, dates, clock and orders are fixed (`tools/compare/README.md`),
 and a tick only starts when the work of the one before is over. A scene gives the same record alone or
@@ -219,7 +229,7 @@ def command(java: str, classpath: str, built: Path, *args) -> list[str]:
     ]
 
 
-def run(log: Path, *args, scenes: str = "", limit: float = LIMIT):
+def run(log: Path, *args, scenes: str = "", limit: float = LIMIT, guest: Path | None = None):
     """Runs the reference server; gives each line it reports, as its words, and fails if it does."""
     java, classpath = installed()
     # The game writes a folder of logs where it runs.
@@ -233,6 +243,7 @@ def run(log: Path, *args, scenes: str = "", limit: float = LIMIT):
         with subprocess.Popen(
             command(java, classpath, built, *args),
             cwd=work,
+            env=os.environ | ({"REFERENCE_GUEST": str(guest.resolve())} if guest else {}),
             stdin=given,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -276,8 +287,8 @@ def scene_list(scenes: list[Path], out: Path, before: Path | None) -> str:
     )
 
 
-def play(world: Path, scenes: list[Path], out: Path, before: Path | None = None, keep: bool = False):
-    """Plays the scenes; gives (name, passed, ticks, seconds) for each."""
+def play(world: Path, scenes: list[Path], out: Path, before: Path | None = None, keep: bool = False, guest: Path | None = None):
+    """Plays the scenes; gives (name, passed, ticks, seconds) for each. `guest`: the program of the guests' clients."""
     if not (world / "level.dat").is_file():
         raise SystemExit(f"{world}: no world there")
     out = out.resolve()
@@ -290,7 +301,7 @@ def play(world: Path, scenes: list[Path], out: Path, before: Path | None = None,
     for record in unfinished:
         record.unlink(missing_ok=True)
     try:
-        for word, *rest in run(out / "java.log", "scene", world.resolve(), *(["keep"] if keep else []), scenes=listed):
+        for word, *rest in run(out / "java.log", "scene", world.resolve(), *(["keep"] if keep else []), scenes=listed, guest=guest):
             if word == "error":
                 print(*rest, file=sys.stderr)
             elif word == "scene":
@@ -334,6 +345,7 @@ def main(argv=None) -> None:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--before", type=Path)
     p.add_argument("--keep", action="store_true")
+    p.add_argument("--guest", type=Path, help="the program of the guests' clients, built")
     p = modes.add_parser("gen", help="create a world and generate chunks")
     p.add_argument("world", type=Path)
     p.add_argument("--seed", type=int, default=1)
@@ -348,7 +360,7 @@ def main(argv=None) -> None:
     a = parser.parse_args(argv)
     match a.mode:
         case "scene":
-            for name, passed, ticks, seconds in play(a.world, a.scenes, a.out, a.before, a.keep):
+            for name, passed, ticks, seconds in play(a.world, a.scenes, a.out, a.before, a.keep, a.guest):
                 print(f"{name:32} {'ok' if passed else 'FAILED':6} {ticks:6} ticks {seconds:7.2f} s", flush=True)
         case "gen":
             generate(a.world, a.seed, a.preset, a.structures, a.dimension, a.chunks)

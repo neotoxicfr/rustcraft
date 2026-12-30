@@ -2,14 +2,22 @@
 //! players have not been sent yet.
 //!
 //! Every value the server writes for the installed player's own entity passes here
-//! (`Server::send_to_players`): the player's own client still receives it at once; the other
-//! players receive the changes of a tick together, one packet per player at the tracking pass
-//! (`lan_broadcast_players`), the way the game's tracker packs every changed value of an entity
-//! into a single packet per tick. An observer paired later is told every value that differs from
-//! the entity defaults, like the game's pairing, whatever was sent before it arrived.
+//! (`Server::send_to_players`). The host's client, linked in memory, receives it at once; the
+//! others, the guest it is about included, receive the changes together, one packet per player at
+//! the tracking pass of the next tick (`lan_broadcast_players`), the way the game's tracker packs
+//! every changed value of an entity into a single packet per tick, for the player itself as well as
+//! for those who see it. An observer paired later is told every value that differs from the entity
+//! defaults, like the game's pairing, as the last packet left it: what changed since follows.
 
 use rc_proto_v777::entity::Meta;
 use rc_proto_v777::play::Attribute;
+
+/// The shared flags a player's packets change at once: shift key, sprint, gliding.
+pub(crate) const BY_PACKET: i8 = by_packet(true, true, true);
+
+pub(crate) const fn by_packet(sneaking: bool, sprinting: bool, gliding: bool) -> i8 {
+    (sneaking as i8) << 1 | (sprinting as i8) << 3 | (gliding as i8) << 7
+}
 
 /// Value a client gives synced value `index` of a new player entity (the defaults the game
 /// defines for an entity, a living entity, an avatar and a player). `None`: an index the player
@@ -44,8 +52,7 @@ fn put_in_index_order(list: &mut Vec<(u8, Meta)>, index: u8, value: Meta) {
 /// Synced values of one player's entity: what the clients hold, what the observers still miss.
 #[derive(Debug, Default)]
 pub(crate) struct PlayerEntityData {
-    /// Values that differ from the entity defaults, in index order: what a client that knows the
-    /// entity holds, and what an observer paired now is told.
+    /// Values that differ from the entity defaults, in index order, as the server has them now.
     held: Vec<(u8, Meta)>,
     /// Values written since the last tracking pass, in index order, the last write of an index
     /// only; kept while the world is open to other players.
@@ -53,12 +60,38 @@ pub(crate) struct PlayerEntityData {
     /// The entity was replaced since the last tracking pass (respawn): the observers drop it and
     /// are paired with the new one.
     replaced: bool,
-    /// Synced attributes sent to the player's own client since the last tracking pass, in id
-    /// order, the last send of an attribute only; kept while the world is open to other players.
+    /// Synced attributes that changed since the last tracking pass, in id order, the last change of
+    /// an attribute only; kept while the world is open to other players.
     unsent_attributes: Vec<Attribute>,
+    /// `held` at the last packet to the observers: what one paired now is told.
+    told: Vec<(u8, Meta)>,
 }
 
 impl PlayerEntityData {
+    /// The entity starts being tracked: who sees it from now on is told it as it is.
+    pub(crate) fn start_telling(&mut self) {
+        self.told.clone_from(&self.held);
+    }
+
+    /// The shared flags go to everyone again, although the clients may already hold them.
+    pub(crate) fn tell_flags_again(&mut self) {
+        let now = self.shared_flags();
+        put_in_index_order(&mut self.unsent, 0, Meta::Byte(now));
+    }
+
+    fn shared_flags(&self) -> i8 {
+        match self.held.first() {
+            Some((0, Meta::Byte(now))) => *now,
+            _ => 0,
+        }
+    }
+
+    /// The bits of `mask` in the shared flags become those of `flags`, for the next packet.
+    pub(crate) fn set_shared_flags(&mut self, mask: i8, flags: i8) {
+        let now = self.shared_flags();
+        self.record(&[(0, Meta::Byte(now & !mask | flags & mask))], true);
+    }
+
     /// Values written for the entity; `for_observers`: those that change what the clients hold are
     /// kept for the next tracking pass too (the game only marks a value that differs).
     pub(crate) fn record(&mut self, values: &[(u8, Meta)], for_observers: bool) {
@@ -94,14 +127,17 @@ impl PlayerEntityData {
         }
     }
 
-    /// What an observer paired now is told: the values that differ from the defaults, in index
-    /// order.
+    /// What an observer paired now is told: the values that differed from the defaults at the last
+    /// packet, in index order.
     pub(crate) fn pairing_values(&self) -> &[(u8, Meta)] {
-        &self.held
+        &self.told
     }
 
-    /// The values written since the last tracking pass, for the observers already paired.
+    /// The values written since the last tracking pass, told now to the player and its observers.
     pub(crate) fn take_unsent(&mut self) -> Vec<(u8, Meta)> {
+        if !self.unsent.is_empty() {
+            self.start_telling();
+        }
         std::mem::take(&mut self.unsent)
     }
 
@@ -114,7 +150,7 @@ impl PlayerEntityData {
         self.replaced = true;
     }
 
-    /// Attributes just sent to the player's own client, for the observers' next tracking pass.
+    /// Attributes that changed, for the next tracking pass.
     pub(crate) fn record_attributes(&mut self, sent: &[Attribute]) {
         for a in sent {
             match self.unsent_attributes.binary_search_by_key(&a.id, |b| b.id) {
@@ -136,17 +172,17 @@ impl PlayerEntityData {
 }
 
 impl crate::server::Server {
-    /// Synced value `index` of the installed player's own entity told to the other players only
-    /// (at the tracking pass, when it changed): its own client already knows it (its pose, its
-    /// shift key, its health from the health packet) and is not sent this copy.
+    /// Synced value `index` of the installed player's own entity told at the tracking pass, when it
+    /// changed. The host is not sent this copy: its client already knows it (its pose, its shift
+    /// key, its health from the health packet).
     pub(crate) fn note_own_entity_value(&self, index: u8, value: Meta) {
         let world_open = self.lan.is_some();
         self.entity_data.borrow_mut().record(&[(index, value)], world_open);
     }
 
-    /// Attributes of the installed player just sent to its own client: told to the other players
-    /// at the next tracking pass, like the game's tracker sends a changed attribute to the
-    /// players tracking the entity as well as to the player itself.
+    /// Attributes of the installed player that changed: told at the next tracking pass, like the
+    /// game's tracker sends a changed attribute to the players tracking the entity as well as to the
+    /// player itself.
     pub(crate) fn note_own_attributes(&self, sent: &[Attribute]) {
         if self.lan.is_some() {
             self.entity_data.borrow_mut().record_attributes(sent);
@@ -174,8 +210,10 @@ mod tests {
     fn values_back_to_their_default_are_no_longer_held() {
         let mut d = PlayerEntityData::default();
         d.record(&[(9, Meta::Float(20.0)), (1, Meta::Int(250))], false);
+        d.start_telling();
         assert_eq!(d.pairing_values(), &[(1, Meta::Int(250)), (9, Meta::Float(20.0))], "index order");
         d.record(&[(1, Meta::Int(300))], false);
+        d.start_telling();
         assert_eq!(d.pairing_values(), &[(9, Meta::Float(20.0))], "full air is the default");
         assert!(d.holds(1, &Meta::Int(300)) && d.holds(9, &Meta::Float(20.0)) && !d.holds(9, &Meta::Float(1.0)));
         assert!(d.take_unsent().is_empty(), "nothing kept for observers in a closed world");
@@ -197,6 +235,7 @@ mod tests {
         let mut d = PlayerEntityData::default();
         d.record(&[(9, Meta::Float(0.0)), (12, Meta::Int(3))], true);
         d.replace_entity();
+        d.start_telling();
         assert!(d.pairing_values().is_empty() && d.take_unsent().is_empty());
         assert!(d.take_replaced());
         assert!(!d.take_replaced(), "told once");

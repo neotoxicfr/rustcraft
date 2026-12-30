@@ -99,7 +99,7 @@ fn step(s: &mut Server, n: usize) {
     for _ in 0..n {
         s.game_tick();
         if s.lan.is_some() {
-            s.lan_tick();
+            s.lan_guests_tick();
         }
         s.tick += 1;
     }

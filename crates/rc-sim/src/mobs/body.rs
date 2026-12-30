@@ -217,6 +217,8 @@ pub(crate) enum Headroom {
 pub(crate) struct PoseRoom {
     pub headroom: Headroom,
     pub last: PlayerPose,
+    /// The pose it had when that tick began.
+    pub before: PlayerPose,
 }
 
 impl PlayerPose {
@@ -636,15 +638,15 @@ impl Server {
         m.vel[2] += v[2] * f64::from(c) + v[0] * f64::from(s);
     }
 
-    /// Collisions, flags, fall, step, speed factor.
-    pub(crate) fn mob_move(&mut self, m: &mut Mob, delta: [f64; 3]) {
+    /// Collisions, flags, fall, step, speed factor. What the collisions left of the movement.
+    pub(crate) fn mob_move(&mut self, m: &mut Mob, delta: [f64; 3]) -> [f64; 3] {
         if super::illagers::no_physics(m) {
             // Placed as is: no collision, no landing, and the slowdown of a cobweb neither
             // applies nor is forgotten.
             m.add_pos(delta);
             m.horizontal_collision = false;
             m.vertical_collision = false;
-            return;
+            return delta;
         }
         let delta = slowed_by_last_tick(m, delta);
         let moved = self.move_and_collide(m, delta);
@@ -659,6 +661,7 @@ impl Server {
         let f = self.speed_factor(m);
         m.vel[0] *= f64::from(f);
         m.vel[2] *= f64::from(f);
+        moved.allowed
     }
 
     /// Movement against the collisions, then position, collision flags and supporting block.
@@ -863,6 +866,8 @@ impl Server {
         // Bounce off a wall, the ground or a ceiling: the shelf mushroom's sound (at the block
         // below that affects the movement), the `bounce` event.
         if bounced {
+            // The server works out no bounce of a mount a player pilots by itself.
+            m.track.bounced |= !Self::player_controls(m);
             if self.data.block_of(effect_state).is_some_and(|b| b.name == "minecraft:shelf_mushroom") {
                 let below = self.mob_below(m, 0.500_001);
                 self.block_sound(below, "minecraft:block.shelf_mushroom.bounce", 1.0, 1.0);
@@ -2085,8 +2090,9 @@ impl Server {
     pub(crate) fn update_player_pose(&mut self) {
         let last = self.life.vit.pose_room.last;
         let headroom = self.player_headroom();
-        let pose = PlayerPose::resolve(self.pose_wish(), PoseRoom { headroom, last });
-        self.life.vit.pose_room = PoseRoom { headroom, last: pose };
+        let room = PoseRoom { headroom, last, before: last };
+        let pose = PlayerPose::resolve(self.pose_wish(), room);
+        self.life.vit.pose_room = PoseRoom { last: pose, ..room };
         self.note_own_entity_value(6, rc_proto_v777::entity::Meta::Pose(pose.network_id()));
     }
 

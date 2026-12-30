@@ -54,7 +54,7 @@ fn anchor_blast_hurts_mobs() {
     let (mut boom, mut pushed, mut hurt_by_blast) = (false, false, false);
     drain_until(&s, 4, |e| {
         match e {
-            Event::Entity(EntityEvent::Hurt { id, .. }) if *id == zombie && !boom => hurt_by_blast = true,
+            Event::Entity(EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id, .. })) if *id == zombie && !boom => hurt_by_blast = true,
             Event::Explode(_) => boom = true,
             Event::Entity(EntityEvent::Motion { id, velocity }) if *id == zombie && boom && velocity[0] > 0.05 => {
                 pushed = true

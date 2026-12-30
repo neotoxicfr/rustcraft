@@ -477,8 +477,12 @@ impl Server {
                 Ok(1) => {
                     self.life.vit.sprinting = true;
                     self.life.attrs.sprint_started();
+                    self.send_attributes(); // its speed goes with the flag, in the same tracking
                 }
-                Ok(2) => self.life.vit.sprinting = false,
+                Ok(2) => {
+                    self.life.vit.sprinting = false;
+                    self.send_attributes();
+                }
                 Ok(6) => self.start_fall_flying(),    // S8: elytra
                 Ok(a) => self.mount_command(a, data), // F04: mount jump, inventory
                 _ => {}

@@ -31,6 +31,8 @@ mod seq;
 use std::sync::Arc;
 
 pub use conn::connect;
+#[doc(hidden)]
+pub use conn::scripted;
 use rc_proto::BlockPos;
 use rc_proto_v777::chunk::ChunkPacket;
 use rc_proto_v777::config::{DimensionHeight, Login, SpawnInfo};
@@ -484,8 +486,8 @@ pub enum EntityEvent {
     Swing { id: i32, hand: i32, kind: i32, duration: i32 },
     /// `hurt_animation`: shake and direction of the hit (living).
     Hurt { id: i32, yaw: f32 },
-    /// `damage_event`: entity hit, damage type (index of the `damage_type` registry).
-    Damage { id: i32, source: i32 },
+    /// `damage_event`: entity hurt, and by what.
+    Damage(rc_proto_v777::entity::DamageEvent),
     Passengers { vehicle: i32, passengers: Vec<i32> },
     Effect { id: i32, effect: i32, amplifier: i32, duration: i32, flags: i8 },
     RemoveEffect { id: i32, effect: i32 },

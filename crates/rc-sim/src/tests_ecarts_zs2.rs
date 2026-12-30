@@ -217,9 +217,9 @@ fn a_spectator_who_loads_nothing_gets_no_square() {
     }
     assert_eq!(p.s.chunks.keys().copied().collect::<HashSet<_>>(), at_first, "loaded by the spectating host");
 
-    // Chunks up to x = 9 are there: five of them (x = 9, z from -2 to 2) are in the guest's view, behind
-    // more missing ones than a first batch holds.
-    let _keep = add_guest(&mut p.s, "Guest", [12.0 * 16.0 + 8.5, -60.0, 8.5]);
+    // Chunks up to x = 9 are there: those of x = 8 (z from -1 to 1) are in the guest's view with all those
+    // around them there too, behind more missing ones than a first batch holds.
+    let _keep = add_guest(&mut p.s, "Guest", [11.0 * 16.0 + 8.5, -60.0, 8.5]);
     fn guest(s: &mut Server) -> &mut crate::lan::Guest {
         &mut s.lan.as_mut().expect("LAN open").guests[0]
     }
@@ -230,7 +230,7 @@ fn a_spectator_who_loads_nothing_gets_no_square() {
     }
     assert_eq!(p.s.chunks.keys().copied().collect::<HashSet<_>>(), at_first, "loaded by the spectating guest");
     let sent = &guest(&mut p.s).ctx.as_ref().expect("guest state").sent;
-    assert_eq!(*sent, (-2..=2).map(|z| (9, z)).collect(), "chunks the guest is sent");
+    assert_eq!(*sent, (-1..=1).map(|z| (8, z)).collect(), "chunks the guest is sent");
 
     // Out of spectator mode, it loads its square.
     guest(&mut p.s).ctx.as_mut().expect("guest state").game_mode = 1;
@@ -239,7 +239,7 @@ fn a_spectator_who_loads_nothing_gets_no_square() {
         p.s.poll_gen();
         p.s.lan_tick();
     });
-    assert!(square((12, 0), 7).all(|c| loaded(&p.s, c)), "square around the guest");
+    assert!(square((11, 0), 7).all(|c| loaded(&p.s, c)), "square around the guest");
     p.s.lan_close();
     finish(p, dir);
 }

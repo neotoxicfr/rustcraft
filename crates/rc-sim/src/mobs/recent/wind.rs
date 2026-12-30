@@ -278,11 +278,11 @@ impl Server {
         self.send_explosion(ex, player_kb, &peers);
         for (who, kb) in peers {
             if let Some(kb) = kb {
-                self.as_player(who, |sv| sv.player_add_velocity(kb));
+                self.as_player(who, |sv| sv.player_push(kb));
             }
         }
         if let Some(kb) = player_kb {
-            self.player_add_velocity(kb);
+            self.player_push(kb);
         }
     }
 

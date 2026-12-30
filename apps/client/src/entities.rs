@@ -2084,19 +2084,17 @@ impl Entities {
                     e.start_swing(hand, kind, duration);
                 }
             }
-            // Shake (`hurt_animation`): the direction changes only here. On a server, it always follows
-            // a `damage_event` of the same tick (limbs already thrown); singleplayer sends
-            // only it, hence the limbs thrown here too.
+            // Shake (`hurt_animation`): the direction changes only here. It always follows a
+            // `damage_event` of the same tick (limbs already thrown).
             EntityEvent::Hurt { id, yaw } => {
                 if let Some(e) = self.get_mut(id).filter(|e| e.class != Kind::Other) {
                     e.hurt_time = 10;
                     e.hurt_dir = yaw;
-                    e.walk_speed = 1.5;
                 }
             }
             // Damage (`damage_event`): shake and limbs thrown, direction unchanged (the injury sound
             // of the local player is played by `entity_events.rs`).
-            EntityEvent::Damage { id, .. } => {
+            EntityEvent::Damage(rc_proto_v777::entity::DamageEvent { id, .. }) => {
                 if let Some(e) = self.get_mut(id).filter(|e| e.class != Kind::Other) {
                     e.hurt_time = 10;
                     e.walk_speed = 1.5;

@@ -675,7 +675,11 @@ impl Server {
             Some(t) => Some(self.arg_entity(s, &t, false)?),
             None => direct,
         };
+        // What the clients are told of the source is what the command names, whatever the type.
+        let id = |x: Option<E>| x.map(|x| self.ent_id(x));
+        self.proj.command_source = Some((id(causing), id(direct), at));
         let ok = self.damage_with_source(e, &ty, amount, direct, causing, at);
+        self.proj.command_source = None;
         if !ok {
             return Err(Fail(tr!("commands.damage.invulnerable")));
         }
@@ -790,14 +794,7 @@ impl Server {
         if let Some(a) = author {
             return self.player_hurt_by_author(a, ty, amount, Some(dir));
         }
-        let full = self.life.vit.cooldown <= 10 || self.dmg_tag(ty, "minecraft:bypasses_cooldown");
-        let at = self.pos;
-        let hurt = self.hurt(ty, amount);
-        if hurt && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
-            let (xd, zd) = self.knockback_once_up(Some(dir), at, false);
-            self.player_knockback(0.4, xd, zd);
-        }
-        hurt
+        self.player_hurt_kb(ty, amount, Some(dir))
     }
 
     /// `tick query|rate|freeze|unfreeze|step|sprint`.

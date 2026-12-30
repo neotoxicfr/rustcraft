@@ -751,7 +751,7 @@ impl Server {
         let v = eff * f64::from(self.mobs.rng.next_float()) * 0.5;
         match t {
             Ent::Player => {
-                self.player_add_velocity([hx, v, hz]);
+                self.player_push([hx, v, hz]);
                 self.request_player_velocity();
             }
             Ent::Mob(id) => {

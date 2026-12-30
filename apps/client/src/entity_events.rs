@@ -260,7 +260,7 @@ impl crate::App {
     pub(crate) fn entity_event_fx(&mut self, ev: &rc_client::EntityEvent) {
         match *ev {
             rc_client::EntityEvent::Event { id, event } => self.on_entity_event(id, event),
-            rc_client::EntityEvent::Damage { id, source } => self.on_damage_event(id, source),
+            rc_client::EntityEvent::Damage(d) => self.on_damage_event(d.id, d.source),
             _ => {}
         }
     }

@@ -268,7 +268,8 @@ impl Server {
             } else if without_physics(&o) {
                 o.add_pos(d);
             } else {
-                self.mob_move(&mut o, d);
+                let moved = self.mob_move(&mut o, d);
+                o.track.replay(moved);
             }
             self.mobs.list.put(i, o);
         }

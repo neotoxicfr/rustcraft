@@ -1,0 +1,51 @@
+# A guest gets effects, attributes and other modes by commands, and is hurt; the first player and another guest see it.
+gamerule advance_weather false
+gamerule spawn_mobs false
+gamerule random_tick_speed 0
+gamerule spawn_wandering_traders false
+gamerule respawn_radius 2
+gamerule natural_health_regeneration false
+time set noon
+distance 4
+tp AgentS6 4.5 -60 4.5 0 0
+load 0 0 4 4
+region 0 -61 0 0 -61 0
+seed 1000
+nextid 100
+guest Watcher join
+tick 40
+guest Changed join
+tick 70
+gamemode survival Changed
+tick 5
+effect give Changed minecraft:speed 30 1
+tick 5
+effect give Changed minecraft:absorption 30 0
+tick 5
+effect clear Changed
+tick 5
+attribute Changed minecraft:scale base set 1.5
+tick 4
+attribute Changed minecraft:scale base reset
+tick 5
+damage Changed 3 minecraft:generic
+tick 25
+damage Changed 3 minecraft:generic
+tick 25
+damage Changed 3 minecraft:player_attack by Watcher
+tick 25
+gamemode creative Changed
+tick 5
+gamemode spectator Changed
+tick 5
+# The others stop seeing a spectator, and see the player again, when it moves.
+guest Changed walk 0.1 0 0
+tick 3
+guest Changed walk 0 0 0
+tick 5
+gamemode survival Changed
+tick 5
+guest Changed walk 0.1 0 0
+tick 3
+guest Changed walk 0 0 0
+tick 10

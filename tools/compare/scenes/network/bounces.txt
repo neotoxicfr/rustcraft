@@ -1,0 +1,56 @@
+# A guest watches another one bounce on slime, on each parity of the tracker. The heights are whole sixteenths, so
+# that each landing ends exactly on the block, as a client which collides with it does.
+gamerule advance_weather false
+gamerule spawn_mobs false
+gamerule random_tick_speed 0
+gamerule spawn_wandering_traders false
+gamerule respawn_radius 2
+time set noon
+distance 4
+tp AgentS6 4.5 -60 4.5 0 0
+load 0 0 4 4
+region 0 -61 0 0 -61 0
+fill -2 -61 -2 12 -61 2 minecraft:slime_block
+seed 1000
+nextid 100
+guest Watcher join
+tick 40
+guest Jumper join
+tick 45
+# Its client says it lands, so that each rise is a jump for the server too. Nine ticks a turn: both parities.
+guest Jumper ground 0
+guest Jumper walk 0 0.375 0
+tick 3
+guest Jumper walk 0 -0.1875 0
+tick 5
+guest Jumper ground 1
+tick 1
+guest Jumper ground 0
+guest Jumper walk 0 0.375 0
+tick 3
+guest Jumper walk 0 -0.1875 0
+tick 5
+guest Jumper ground 1
+tick 1
+# It never says so: only the body the server simulates knows of the bounce.
+guest Jumper ground 0
+guest Jumper walk 0.125 0.375 0
+tick 3
+guest Jumper walk 0.125 -0.1875 0
+tick 6
+guest Jumper walk 0.125 0.375 0
+tick 3
+guest Jumper walk 0.125 -0.1875 0
+tick 6
+guest Jumper walk 0.125 0.375 0
+tick 3
+guest Jumper walk 0.125 -0.1875 0
+tick 6
+guest Jumper walk 0.125 0.375 0
+tick 3
+guest Jumper walk 0.125 -0.1875 0
+tick 5
+guest Jumper ground 1
+tick 1
+guest Jumper walk 0 0 0
+tick 20

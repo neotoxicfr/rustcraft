@@ -387,8 +387,8 @@ fn client_information_sets_model_parts() {
     let evs = events(&t);
     assert!(
         evs.iter().any(|e| matches!(e, Event::Entity(EntityEvent::Data { id: i, values })
-            if *i == id && values == &vec![(16, Meta::Byte(0x7f))])),
-        "skin parts missing on arrival"
+            if *i == id && values == &vec![(9, Meta::Float(20.0)), (16, Meta::Byte(0x7f))])),
+        "health and skin parts missing on arrival"
     );
     t.s.handle(Input::ClientInfo { view: 2, skin_parts: 0x3f, main_hand: 0 });
     let evs = events(&t);

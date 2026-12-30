@@ -233,7 +233,7 @@ impl Server {
         let res = self.player_attribute("minecraft:knockback_resistance");
         let (p, kb) = smash_power(d, res, mult);
         if p > 0.0 {
-            self.player_add_velocity([kb[0], f64::from(0.7f32), kb[1]]);
+            self.player_push([kb[0], f64::from(0.7f32), kb[1]]);
             self.send_player_velocity();
         }
     }
