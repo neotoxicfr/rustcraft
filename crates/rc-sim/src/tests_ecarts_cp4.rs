@@ -97,6 +97,42 @@ fn structure_mobs_draw_from_their_region() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The cat of a village has its follow bonus in its template: it keeps it, and the next draw of the region is
+/// its hand.
+#[test]
+fn a_mob_which_has_its_follow_bonus_draws_none() {
+    let Some((mut s, dir)) = open_new_world("cp4-follow-bonus", 1) else { return };
+    let region = Rng::xoroshiro(20261011);
+    let mut by_hand = region.clone();
+    let left = by_hand.next_float() < 0.05;
+    let bonus = Nbt::Compound(vec![
+        ("id".into(), Nbt::String("minecraft:random_spawn_bonus".into())),
+        ("amount".into(), Nbt::Double(-0.049_836_381_764_253_01)),
+        ("operation".into(), Nbt::String("add_multiplied_base".into())),
+    ]);
+    let follow = Nbt::Compound(vec![
+        ("id".into(), Nbt::String("minecraft:follow_range".into())),
+        ("base".into(), Nbt::Double(16.0)),
+        ("modifiers".into(), Nbt::List(vec![bonus])),
+    ]);
+    let e = Nbt::Compound(vec![
+        ("id".into(), Nbt::String("minecraft:iron_golem".into())),
+        ("Pos".into(), Nbt::List(s.pos.iter().map(|&v| Nbt::Double(v)).collect())),
+        ("attributes".into(), Nbt::List(vec![follow])),
+        ("rc_finalize_structure".into(), Nbt::Compound(vec![("random".into(), Nbt::LongArray(region.state()))])),
+    ]);
+    s.next_entity += 1;
+    let id = s.next_entity;
+    let id = s.adopt_with_passengers(id, &e, None).expect("adopted");
+    let m = s.mobs.list.get(s.mob_index(id).expect("indexed")).expect("mob");
+    let kept: Vec<f64> = m.attrs.follow.mods.iter().map(|m| m.1).collect();
+    assert_eq!((kept, m.left_handed), (vec![-0.049_836_381_764_253_01], left));
+    let after = s.mobs.region_rng.as_ref().expect("left where the mob ends").state();
+    assert_eq!(after, by_hand.state(), "one draw");
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A chunk not finished yet names the blocks to tick in full, the plain names of our table included:
 /// without its namespace the cave air of a mineshaft would be read as no block at all by other tools.
 #[test]
