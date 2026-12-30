@@ -2,6 +2,7 @@
 //! test world (`RUSTCRAFT_SOLO_WORLD`, zone 200..231).
 
 use rc_client::{EntityEvent, Event};
+use rc_packets::play::SoundRef;
 use rc_proto::nbt::Nbt;
 
 use super::end::phases::Phase;
@@ -416,4 +417,96 @@ fn a_hit_on_a_piloted_vehicle_goes_to_its_pilot() {
     let c = p.s.cart_ref(id).expect("still there");
     assert_eq!((c.vel, c.track.sync_velocity), ([0.0; 3], false));
     assert_eq!(told(&p), [id]);
+}
+
+fn sounds(p: &Probe) -> Vec<String> {
+    let reg = p.s.data.registry("minecraft:sound_event").expect("sounds");
+    let name = |e| match e {
+        Event::Sound(s) => Some(match s.sound {
+            SoundRef::Id(i) => reg.entries.get(i as usize).cloned().unwrap_or_default(),
+            SoundRef::Named(n) => n,
+        }),
+        _ => None,
+    };
+    p.take_events().into_iter().filter_map(name).collect()
+}
+
+/// A silent mob keeps quiet when thorns prick it, when it breaks an egg or strikes with a mace; the
+/// egg's pitch is then not even drawn.
+#[test]
+fn a_silent_mob_makes_none_of_these_sounds() {
+    let Some(mut p) = world("2641-silent") else { return };
+    let at = [216.5, -59.0, 216.5];
+    let cell = [216, -59, 216];
+    for silent in [false, true] {
+        let heard = |p: &Probe, name: &str| {
+            let all = sounds(p);
+            assert_eq!(all.iter().any(|s| s == name), !silent, "{name}, silent {silent}: {all:?}");
+        };
+        let mut m = mob(&mut p, Kind::Zombie, at);
+        m.x.silent = silent;
+        let _ = p.take_events();
+        assert!(p.s.mob_hurt(&mut m, "minecraft:thorns", 1.0, None, None));
+        heard(&p, "minecraft:enchant.thorns.hit");
+
+        cmd(&mut p, "setblock 216 -59 216 minecraft:turtle_egg");
+        let _ = p.take_events();
+        let draws = p.s.mobs.rng.clone().next_float();
+        p.s.egg_eat(&mut m, cell, true, 61);
+        assert_eq!(p.s.mobs.rng.clone().next_float() == draws, silent, "pitch drawn, silent {silent}");
+        heard(&p, "minecraft:entity.turtle.egg_break");
+
+        let struck = crate::mace::Struck {
+            ent: Ent::Player,
+            uuid: 1,
+            pos: at,
+            bbox: m.bbox(),
+            on_ground: false,
+            on_pos: [216, -60, 216],
+        };
+        p.s.mob_smash(&mut m, &struck);
+        heard(&p, "minecraft:item.mace.smash_air");
+    }
+}
+
+/// An effect that has a sound of its own is heard on the mob that catches it, not on one that has it
+/// already, nor on a silent one.
+#[test]
+fn an_effect_is_heard_on_the_mob_that_catches_it() {
+    let Some(mut p) = world("2641-effect-sound") else { return };
+    let mut m = mob(&mut p, Kind::Zombie, [216.5, -59.0, 216.5]);
+    let caught = |m: &mut Mob, id: &str, time: i32| {
+        let _ = p.take_events();
+        assert!(p.s.add_mob_effect(m, crate::effects::Inst::new(id, time, 0)));
+        sounds(&p)
+    };
+    assert_eq!(caught(&mut m, "minecraft:trial_omen", 100), ["minecraft:event.mob_effect.trial_omen"]);
+    assert!(caught(&mut m, "minecraft:trial_omen", 200).is_empty(), "already caught");
+    assert!(caught(&mut m, "minecraft:speed", 100).is_empty(), "no sound of its own");
+    m.x.silent = true;
+    assert!(caught(&mut m, "minecraft:raid_omen", 100).is_empty(), "silent");
+}
+
+/// The sounds of a variant may be left out or written in full: without one the mob keeps quiet (and
+/// draws no pitch), it does not take the usual sound of its species.
+#[test]
+fn a_variant_may_leave_a_sound_out() {
+    let Some(mut p) = world("2641-variant-sound") else { return };
+    p.s.life.pack.insert_test_file(
+        "pig_sound_variant/classic",
+        r#"{"adult_sounds":{"ambient_sound":{"sound_id":"test:oink"}},"baby_sounds":{}}"#,
+    );
+    let mut m = mob(&mut p, Kind::Pig, [216.5, -59.0, 216.5]);
+    let classic = |e: &String| e == "minecraft:classic";
+    m.sound_variant = p.s.regs.entries("minecraft:pig_sound_variant").iter().position(classic).expect("classic") as i32;
+    assert_eq!(p.s.variant_sound(&m, "ambient_sound").as_deref(), Some("test:oink"));
+    assert_eq!(p.s.variant_sound(&m, "death_sound").as_deref(), Some(""));
+    let _ = p.take_events();
+    let draws = m.rng.clone().next_float();
+    p.s.make_sound(&mut m, "");
+    assert_eq!(m.rng.clone().next_float(), draws, "pitch drawn");
+    assert!(sounds(&p).is_empty());
+    // A cat never names a step: the block it walks on is heard.
+    let cat = mob(&mut p, Kind::Cat, [216.5, -59.0, 216.5]);
+    assert_eq!(p.s.variant_sound(&cat, "step_sound"), None);
 }

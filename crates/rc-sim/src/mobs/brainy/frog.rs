@@ -439,7 +439,9 @@ pub fn tadpole_interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) ->
             "minecraft:item.golden_dandelion.unuse"
         };
         let p = m.block_pos().map(|v| f64::from(v) + 0.5);
-        s.world_sound(snd, 7, p, 1.0, 1.0);
+        if !m.x.silent {
+            s.world_sound(snd, 7, p, 1.0, 1.0);
+        }
         return Some(true);
     }
     super::bucket_pickup(s, m, slot, item)

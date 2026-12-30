@@ -261,7 +261,9 @@ impl Server {
             "minecraft:item.golden_dandelion.unuse"
         };
         let p = m.block_pos().map(|v| f64::from(v) + 0.5);
-        self.world_sound(s, 7, p, 1.0, 1.0);
+        if !m.x.silent {
+            self.world_sound(s, 7, p, 1.0, 1.0);
+        }
         true
     }
 

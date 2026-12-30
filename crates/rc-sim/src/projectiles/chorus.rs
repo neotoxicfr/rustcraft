@@ -77,7 +77,9 @@ impl Server {
                 } else {
                     ("minecraft:item.chorus_fruit.teleport", 7)
                 };
-                self.play_sound(snd, cat, m.pos(), 1.0, 1.0);
+                if !m.x.silent {
+                    self.play_sound(snd, cat, m.pos(), 1.0, 1.0);
+                }
                 if trail {
                     self.chorus_trail(old, m.pos());
                 }
