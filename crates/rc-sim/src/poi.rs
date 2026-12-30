@@ -1181,7 +1181,9 @@ impl Server {
         // Generator of the wandering trader (same family).
         self.trader_save_job(jobs);
         let Pois { dirty, too_old, .. } = &mut self.mobs.poi;
-        let dirty: Vec<(i32, i32)> = dirty.drain().filter(|c| !too_old.contains(c)).collect();
+        let mut dirty: Vec<(i32, i32)> = dirty.drain().filter(|c| !too_old.contains(c)).collect();
+        // The set gives another order in each process: the same world is written the same way.
+        dirty.sort_unstable();
         let min_sec = self.dim.height.min_y >> 4;
         let n = self.dim.height.sections as i32;
         for (cx, cz) in dirty {

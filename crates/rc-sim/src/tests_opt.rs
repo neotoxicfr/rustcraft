@@ -384,8 +384,9 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// Then ECART-CP-04 (see `EXPECTED_NEW`): the first animals (with them back on the world's generator
 /// 41f22083…87ae, 376), the ticks of the shape updates, the pieces and the chest minecarts; all undone
 /// cab928e6…7026, 376 comes back (measured).
-/// Then 26.4.1, its data and its generation (see `EXPECTED_NEW`).
-const EXPECTED_MECH: (&str, usize) = ("b28030e592ffbe4bf8094426a8ef71cd548fb2d028448aed979b7aee1acc4f68", 390);
+/// Then 26.4.1, its data and its generation (see `EXPECTED_NEW`). The changed chunks of `poi/`, two at once here,
+/// were written in the order of a set, another one in each process: sorted.
+const EXPECTED_MECH: (&str, usize) = ("a039d55c6351af9575e03cc1007b1ee8a40257aa56e5e43d1365dd026b3751d3", 390);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
