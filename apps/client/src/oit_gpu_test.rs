@@ -3,9 +3,9 @@
 //! water plane seen at a grazing angle (a depth range far beyond the 10 precise blocks), an additive
 //! beam, an opaque wall and clouds in their own depth goes through the whole chain (bounds, culling,
 //! coefficients, accumulation, composition) with the shaders and writes of each form. Color and
-//! depth of every frame must equal those of the form before (RGBA32F bounds, wavelet loops,
+//! depth of every frame must equal those of the form before (RGBA32F bounds,
 //! projection written by the queue on every frame) byte for byte; the frames change the field of
-//! view, keep it, then change it back. Sabotages, each seen: a wavelet level left out, the far
+//! view, keep it, then change it back. Sabotages, each seen: the bin of a fragment left out, the far
 //! bound read with the wrong sign, a projection left stale.
 //!
 //! Without a GPU the test skips itself; under `RUSTCRAFT_OPT_REQUIRE=1` it is a failure.
@@ -550,7 +550,6 @@ fn transparency_forms_render_identically_on_gpu() {
     }
     let exact = Options { compact_bounds: false, ..Options::NEW };
     let forms = [
-        Options { unrolled_wavelet: true, ..Options::OLD },
         Options { projection_on_change: true, ..Options::OLD },
         exact,
         Options { compact_bounds: true, ..Options::OLD },
@@ -570,12 +569,9 @@ fn transparency_forms_render_identically_on_gpu() {
     // Against the exact forms: any byte changed shows the sabotage.
     let sabotages = [
         (
-            "middle wavelet level left out",
+            "own bin left out",
             Form {
-                family_edit: Some((
-                    "vec4<f32>(mean, value.z, middle_left, middle_right)",
-                    "vec4<f32>(mean, value.z, 0.0, 0.0)",
-                )),
+                family_edit: Some(("vec4<f32>(1.0, 2.0, 3.0, 4.0)", "vec4<f32>(0.0, 1.0, 2.0, 3.0)")),
                 ..Form::new(exact)
             },
         ),
@@ -633,7 +629,6 @@ fn transparency_forms_cost() {
     let forms = [
         ("before", Options::OLD),
         ("compact bounds", Options { compact_bounds: true, ..Options::OLD }),
-        ("unrolled wavelet", Options { unrolled_wavelet: true, ..Options::OLD }),
         ("all", Options::NEW),
     ];
     let mut runs: Vec<Run<'_>> =
@@ -641,7 +636,7 @@ fn transparency_forms_cost() {
     for run in &mut runs {
         run.time_frames(5);
     }
-    let mut best = [f64::MAX; 4];
+    let mut best = [f64::MAX; 3];
     for _ in 0..7 {
         for (i, run) in runs.iter_mut().enumerate() {
             best[i] = best[i].min(run.time_frames(30) / 30.0);

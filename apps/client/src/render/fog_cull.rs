@@ -18,7 +18,7 @@
 //!   fog too, and the section left out used to stand in front of them. While one is drawn as far
 //!   as a hidden section can stand, every section is drawn, under every switch ([`FrameDraws`]);
 //! - improved transparency: a fog-coloured translucent fragment that a hidden section used to
-//!   cover enters the depth bounds and the wavelet transmittance of its pixel, which then weighs
+//!   cover enters the depth bounds and the transmittance of its pixel, which then weighs
 //!   the nearer translucent fragments by a slightly different approximation. Every section is
 //!   drawn under that option until screenshots settle it (its own switch below).
 //!

@@ -164,18 +164,18 @@ fn vertices_have_the_bytes_of_the_game() {
     let width = floats(&[2.5]);
     let cases: [(&str, u32, &[&Vec<u8>]); 13] = [
         ("panorama", 12, &[&position]),
-        ("gui", 16, &[&position, &color]),
+        ("gui_default", 16, &[&position, &color]),
         ("celestial", 20, &[&position, &uv]),
-        ("debug_points", 20, &[&position, &color, &width]),
+        ("debug_primitive_points", 20, &[&position, &color, &width]),
         ("leash", 20, &[&position, &color, &light]),
         ("gui_textured", 24, &[&position, &uv, &color]),
-        ("gui_text", 24, &[&position, &uv, &color]),
-        ("lines", 24, &[&position, &color, &normal, &width]),
-        ("solid_terrain", 28, &[&position, &color, &uv, &light]),
-        ("weather", 28, &[&position, &uv, &color, &light]),
-        ("text", 28, &[&position, &uv, &light, &color]),
+        ("text_gui", 24, &[&position, &uv, &color]),
+        ("lines_solid", 24, &[&position, &color, &normal, &width]),
+        ("beacon_beam__opaque", 28, &[&position, &color, &uv, &light]),
+        ("particles_weather", 28, &[&position, &uv, &color, &light]),
+        ("text_world", 28, &[&position, &uv, &light, &color]),
         ("entity_solid", 36, &[&position, &color, &uv, &overlay, &light, &normal]),
-        ("item_cutout", 44, &[&position, &color, &uv, &overlay, &light, &glint, &normal]),
+        ("item_cutout_glint_special", 44, &[&position, &color, &uv, &overlay, &light, &glint, &normal]),
     ];
     let mut seen = Vec::new();
     for (name, size, parts) in cases {
@@ -188,12 +188,12 @@ fn vertices_have_the_bytes_of_the_game() {
         assert_eq!(bytes, [&[7; 3], one.as_slice(), &one].concat(), "{name}");
         seen.push(layout);
     }
-    // Nothing left out: every pipeline has one of these formats, or no vertices.
-    for pipeline in &table.pipelines {
+    // Nothing left out: every pipeline has one of these formats, or no vertices. Those of the terrain are in a buffer.
+    for pipeline in table.pipelines.iter().filter(|pipeline| pipeline.vertex != "minecraft:core/terrain") {
         let layout = Layout::of(pipeline).unwrap_or_else(|why| panic!("{}: {why}", pipeline.name));
         assert!(layout.stride == 0 || seen.contains(&layout), "{}: {layout:?}", pipeline.name);
     }
-    let mut strange = named(&table, "gui").clone();
+    let mut strange = named(&table, "gui_default").clone();
     strange.vertex_buffers[0].attributes[1].name = "Colour".into();
     assert!(Layout::of(&strange).is_err());
 }
@@ -220,24 +220,24 @@ fn indices_follow_the_order_of_the_game() {
 const COUNTS: [(Family, (usize, usize)); 21] = [
     (Family::Interface, (10, 0)),
     (Family::InterfaceText, (2, 0)),
-    (Family::ScreenEffects, (2, 0)),
+    (Family::ScreenEffects, (1, 0)),
     (Family::Panorama, (1, 0)),
-    (Family::Sky, (5, 0)),
-    (Family::Clouds, (2, 6)),
+    (Family::Sky, (6, 0)),
+    (Family::Clouds, (3, 3)),
     (Family::Weather, (1, 3)),
     (Family::WorldBorder, (1, 3)),
-    (Family::Lines, (5, 3)),
-    (Family::Debug, (4, 12)),
+    (Family::Lines, (4, 6)),
+    (Family::Debug, (3, 9)),
     (Family::Lightning, (2, 6)),
     (Family::Leash, (1, 0)),
     (Family::Beams, (2, 3)),
-    (Family::Portals, (2, 0)),
+    (Family::Portals, (3, 0)),
     (Family::Cracks, (1, 3)),
     (Family::Particles, (2, 3)),
     (Family::WorldText, (6, 12)),
-    (Family::Entities, (25, 21)),
-    (Family::Items, (6, 12)),
-    (Family::Terrain, (8, 6)),
+    (Family::Entities, (22, 21)),
+    (Family::Items, (9, 12)),
+    (Family::Terrain, (64, 48)),
     (Family::Light, (1, 0)),
 ];
 
@@ -256,23 +256,23 @@ fn every_pipeline_has_its_family() {
     let names = |family: Option<Family>| families[&family].join(" ");
     assert_eq!(
         names(None),
-        "animate_sprite_blit animate_sprite_interpolate blit_depth blit_depth_bounds blit_depth_during_depth_bounds \
-         entity_outline_blit integrate_depth oit_composite oit_depth_bounds_cull tracy_blit"
+        "animate_sprite_blit animate_sprite_interpolate blit_depth_bounds blit_sky entity_outline_blit integrate_depth oit_composite oit_depth_bounds_cull tracy_blit"
     );
     assert_eq!(
         names(Some(Family::Interface)),
-        "crosshair gui gui_invert gui_nausea_overlay gui_opaque_textured_background gui_text_highlight \
-         gui_textured gui_textured_premultiplied_alpha mojang_logo vignette"
+        "gui_crosshair gui_default gui_invert gui_mojang_logo gui_nausea_overlay gui_opaque_textured_background \
+         gui_text_highlight gui_textured gui_textured_premultiplied_alpha gui_vignette"
     );
-    assert_eq!(names(Some(Family::InterfaceText)), "gui_text gui_text_grayscale");
-    assert_eq!(names(Some(Family::Sky)), "celestial end_sky sky stars sunrise_sunset");
-    assert_eq!(names(Some(Family::ScreenEffects)), "block_screen_effect fire_screen_effect");
+    assert_eq!(names(Some(Family::InterfaceText)), "text_gui text_gui_grayscale");
+    assert_eq!(names(Some(Family::Sky)), "celestial end_sky sky_disc sky_occluder stars sunrise_sunset");
+    assert_eq!(names(Some(Family::ScreenEffects)), "screen_effect");
     assert_eq!(
         names(Some(Family::Weather)),
-        "oit_accumulate_weather oit_depth_bounds_weather oit_transmittance_weather weather"
+        "oit_accumulate_particles_weather oit_depth_bounds_particles_weather oit_transmittance_particles_weather \
+         particles_weather"
     );
     let count = |(family, names): (&Option<Family>, &Vec<&str>)| {
-        let improved = names.iter().filter(|name| name.starts_with("oit_") && **name != "oit_water_mask").count();
+        let improved = names.iter().filter(|name| name.starts_with("oit_")).count();
         Some(((*family)?, (names.len() - improved, improved)))
     };
     assert_eq!(families.iter().filter_map(count).collect::<BTreeMap<_, _>>(), BTreeMap::from(COUNTS));
@@ -297,16 +297,18 @@ fn the_warning_knows_the_families_that_are_drawn() {
     }
 }
 
-/// Two programs that work together are both the pack's or both the game's, in all their pipelines; a family that even the
+/// Two programs that work together are both the pack's or both the game's, in all their pipelines of improved transparency
+/// and in all the others; a family that even the
 /// game's programs do not draw is left to ours.
 #[test]
 fn a_family_is_whole_or_not_there() {
-    let pipeline = |name: &str, vertex: &str, fragment: &str, required| Pipeline {
+    let pipeline = |name: &str, vertex: &str, fragment: &str, staged: bool| Pipeline {
         name: format!("minecraft:pipeline/{name}"),
-        required,
+        required: 0,
         vertex: vertex.into(),
         fragment: fragment.into(),
-        defines: Vec::new(),
+        defines: if staged { vec![("OIT".into(), None)] } else { Vec::new() },
+        inputs: Vec::new(),
         resources: Vec::new(),
         vertex_buffers: Vec::new(),
         targets: Vec::new(),
@@ -317,10 +319,10 @@ fn a_family_is_whole_or_not_there() {
         push_constants: 0,
     };
     let list = [
-        pipeline("a", "v", "f", true),
-        pipeline("b", "v", "f", true),
-        pipeline("c", "v", "g", true),
-        pipeline("d", "w", "g", false),
+        pipeline("a", "v", "f", false),
+        pipeline("b", "v", "f", false),
+        pipeline("c", "v", "g", false),
+        pipeline("d", "v", "g", true),
     ];
     let list: Vec<&Pipeline> = list.iter().collect();
     let game = Sources { includes: BTreeMap::from([("game".into(), String::new())]), ..Default::default() };
@@ -350,14 +352,14 @@ fn a_family_is_whole_or_not_there() {
     assert_eq!(run(&[], &["a", "b", "c", "d"]), (all("a:pack b:pack c:pack d:pack", ""), false));
     assert_eq!(run(&["b"], &[]), (all("a:game b:game c:pack d:pack", "f v"), true));
     assert_eq!(run(&["a", "c"], &[]), (all("a:game b:game c:game d:pack", "f g v"), true));
-    // The game does without an optional one.
-    assert_eq!(run(&["d"], &["d"]), (all("a:pack b:pack c:pack", ""), false));
+    // A fault of improved transparency alone leaves the rest to the pack.
+    assert_eq!(run(&["d"], &[]), (all("a:pack b:pack c:pack d:game", "g v"), true));
     assert_eq!(run(&["c"], &["c"]), (Err("minecraft:pipeline/c: spoiled".into()), true));
 }
 
 /// Shaders of `pack`, that the game accepts.
 pub(crate) fn accepted_pack(install: &Install, pack: &Path) -> Arc<PackShaderSources> {
-    let judge = |replaced: &_| verdict_of_the_game(install, replaced);
+    let judge = |replaced: &_| verdict_of_the_game(install, replaced, crate::pack_shaders::USUAL);
     let (shaders, ()) = judged_beside(&over(install, pack), judge, || Some(())).expect("accepted");
     shaders.expect("shaders of the pack")
 }
@@ -405,7 +407,8 @@ fn nothing_is_made_for_what_the_packs_do_not_touch() {
     }
 }
 
-/// The witness pack replaces every program: every pipeline of every family is made by the card, on both systems.
+/// The witness pack replaces every program: every pipeline of every family is made by the card, on both systems, except
+/// those of the terrain for the options that are not ours.
 #[test]
 fn every_pipeline_of_the_game_is_made() {
     let (Some(install), Some(table)) = (installed(), table()) else { return };
@@ -424,8 +427,19 @@ fn every_pipeline_of_the_game_is_made() {
             family(p).is_some_and(|family| !packs.family(family).is_some_and(|made| made.contains_key(short(p))))
         };
         let missing: Vec<&str> = table.pipelines.iter().filter(missing).map(short).collect();
-        if device.features().contains(wgpu::Features::POLYGON_MODE_LINE | wgpu::Features::FLOAT32_BLENDABLE) {
-            assert_eq!((made, missing), (185, vec![]), "{backend:?}");
+        if device.features().contains(wgpu::Features::FLOAT32_BLENDABLE) {
+            assert_eq!((made, missing.len()), (175, 102), "{backend:?}: {missing:?}");
+            assert!(missing.iter().all(|name| name.contains("terrain_")), "{backend:?}: {missing:?}");
+            assert_eq!(
+                packs.families[&Family::Terrain].keys().map(|name| name.as_str()).collect::<Vec<_>>().join(" "),
+                "oit_accumulate_terrain_translucent_multi_draw oit_accumulate_terrain_translucent_multi_draw_check_water_mask \
+                 oit_depth_bounds_terrain_translucent_multi_draw \
+                 oit_depth_bounds_terrain_translucent_multi_draw_check_water_mask \
+                 oit_transmittance_terrain_translucent_multi_draw \
+                 oit_transmittance_terrain_translucent_multi_draw_check_water_mask terrain_cutout_multi_draw \
+                 terrain_solid_multi_draw terrain_translucent_multi_draw terrain_translucent_multi_draw_check_water_mask",
+                "{backend:?}"
+            );
         }
     }
 }
@@ -584,7 +598,7 @@ fn the_card_draws_what_was_recorded() {
 
         // Order, limits, transformation and tint; the way back to no limits; a face seen from behind.
         let found = canvas.show(&[here], |pencils, draws| {
-            let gui = pencils.get(Family::Interface, "gui");
+            let gui = pencils.get(Family::Interface, "gui_default");
             let push = |draws: &mut Draws, scissor, place, color| {
                 draws.push(here, gui, &[], scissor, Vertices::Interface(&face(place, 0.0, color)));
             };
@@ -664,13 +678,13 @@ fn the_card_draws_what_was_recorded() {
                 ..Default::default()
             };
             let trace = [2.0, 2.0, 14.0, 14.0].map(end);
-            draws.push(lists[0], pencils.get(Family::Lines, "lines"), &[], None, Vertices::World(&trace));
+            draws.push(lists[0], pencils.get(Family::Lines, "lines_solid"), &[], None, Vertices::World(&trace));
             let around = [[8.0, 8.0], [0.0, 0.0], [0.0, 16.0], [16.0, 16.0], [16.0, 0.0], [0.0, 0.0]];
             let fan = around.map(|[x, y]| Vertex { position: [x, y, -0.5], color: GREEN, ..Default::default() });
-            let fans = pencils.get(Family::Debug, "debug_triangle_fan");
+            let fans = pencils.get(Family::Debug, "debug_primitive_triangle_fan");
             draws.push(lists[1], fans, &[], None, Vertices::World(&fan));
             let faces = [face([0.0, 0.0, 16.0, 1.0], 0.0, BLUE), face([0.0, 7.0, 16.0, 9.0], -0.5, WHITE)];
-            let quads = pencils.get(Family::Debug, "debug_quads");
+            let quads = pencils.get(Family::Debug, "debug_primitive_quads");
             draws.push(lists[1], quads, &[], None, Vertices::World(faces.as_flattened()));
         });
         assert_image(&what("trace, fan and faces"), &found, |x, y| match (x, y) {
@@ -745,7 +759,7 @@ fn vertices_have_the_numbers_of_the_game() {
             draws.set(Block::Transforms(Transforms { offset: [0.2, 0.4, 0.6], ..Default::default() }));
             // Other values right after them.
             draws.set(Block::Projection(one_unit_a_pixel(2.0)));
-            let [plain, textured] = ["gui", "gui_textured"].map(|name| pencils.get(Family::Interface, name));
+            let [plain, textured] = ["gui_default", "gui_textured"].map(|name| pencils.get(Family::Interface, name));
             let column = |n: f32| face([n * 2.0, 0.0, n * 2.0 + 2.0, 16.0], 0.0, WHITE);
             draws.push(here, plain, &[], None, Vertices::Interface(&column(0.0)));
             draws.push(here, textured, &[], None, Vertices::Interface(&column(1.0)));
@@ -768,7 +782,7 @@ fn vertices_have_the_numbers_of_the_game() {
 
         let found = canvas.show(&[here], |pencils, draws| {
             draws.set(Block::Transforms(Transforms { offset: [0.2, 0.4, 0.6], ..Default::default() }));
-            let [plain, textured] = ["gui", "gui_textured"].map(|name| pencils.get(Family::Interface, name));
+            let [plain, textured] = ["gui_default", "gui_textured"].map(|name| pencils.get(Family::Interface, name));
             let column = |n: f32| face([n * 2.0, 0.0, n * 2.0 + 2.0, 16.0], 0.0, WHITE);
             draws.push(here, textured, &[], None, Vertices::World(&column(0.0)));
             draws.push(here, plain, &[], None, Vertices::World(&column(1.0)));
@@ -821,7 +835,7 @@ fn assert_textured_faces_are_the_game_s(shaders: &PackShaderSources, spoiled: &B
             let texture = [Texture { name: "Sampler0", view: &view, sampling: Sampling::default() }];
             let textured = pencils.get(Family::Interface, "gui_textured");
             draws.push(here, textured, &texture, None, Vertices::Own(&left));
-            draws.push(here, pencils.get(Family::Interface, "gui"), &[], None, Vertices::Own(&right));
+            draws.push(here, pencils.get(Family::Interface, "gui_default"), &[], None, Vertices::Own(&right));
         });
         // The numbers 0 and 2.
         assert_image(&format!("{backend:?}"), &found, |x, _| if x < 8 { GREEN } else { [1, 0, 0, 255] });

@@ -156,7 +156,7 @@ fn a_text_of_the_screens_is_laid_out_like_in_the_game() {
     let found = screen.faces(|g| {
         g.text(queue, &plain("H"), 10.0, 20.0, 0xff12_3456, true, 0);
     });
-    let [("gui_text", None, face)] = found.as_slice() else { panic!("{found:?}") };
+    let [("text_gui", None, face)] = found.as_slice() else { panic!("{found:?}") };
     assert_eq!(corners(&face[..4]), around([11.0, 21.0, 8.0, 8.0]));
     assert_eq!(corners(&face[4..]), around([10.0, 20.0, 8.0, 8.0]));
     assert_eq!([0, 4].map(|i| face[i].color), [[4, 13, 21, 255], [0x12, 0x34, 0x56, 255]]);
@@ -170,7 +170,7 @@ fn a_text_of_the_screens_is_laid_out_like_in_the_game() {
     let found = screen.faces(|g| {
         g.text(queue, &line, 10.0, 20.0, WHITE, true, 0);
     });
-    let [("gui_text", None, face)] = found.as_slice() else { panic!("{found:?}") };
+    let [("text_gui", None, face)] = found.as_slice() else { panic!("{found:?}") };
     let lines = &face[8..];
     let from_the_bottom = |[x, y]: [f32; 2]| [[x, y + 1.0], [x + 7.0, y + 1.0], [x + 7.0, y], [x, y]];
     let wanted = [[10.0, 24.5], [9.0, 23.5], [10.0, 29.0], [9.0, 28.0]].map(from_the_bottom);
@@ -181,7 +181,7 @@ fn a_text_of_the_screens_is_laid_out_like_in_the_game() {
     let found = screen.faces(|g| {
         g.text(queue, &plain(HALF), 10.0, 20.0, WHITE, true, 0);
     });
-    let [("gui_text", None, face)] = found.as_slice() else { panic!("{found:?}") };
+    let [("text_gui", None, face)] = found.as_slice() else { panic!("{found:?}") };
     let [shadow, main] = [corners(&face[..4]), corners(&face[4..])];
     assert_eq!(shadow, main.map(|[x, y]| [x + 0.5, y + 0.5]));
     assert_eq!((main[0], main[2][1]), ([10.0, 20.0], 28.0));
@@ -191,7 +191,7 @@ fn a_text_of_the_screens_is_laid_out_like_in_the_game() {
     let found = screen.faces(|g| {
         g.text(queue, &plain(GREY), 10.0, 20.0, WHITE, false, 0);
     });
-    let [("gui_text_grayscale", None, face)] = found.as_slice() else { panic!("{found:?}") };
+    let [("text_gui_grayscale", None, face)] = found.as_slice() else { panic!("{found:?}") };
     assert_eq!(corners(face), around([10.0, 19.0, 8.0, 8.0]));
     assert_eq!(screen.gui.pages_of_packs(), [(256, false), (256, true)]);
 
@@ -202,7 +202,7 @@ fn a_text_of_the_screens_is_laid_out_like_in_the_game() {
     });
     assert_eq!(
         found.iter().map(|(name, _, face)| (*name, face.len() / 4 > 0)).collect::<Vec<_>>(),
-        [("gui_text", true); 2]
+        [("text_gui", true); 2]
     );
     assert_eq!(found.iter().map(|(.., face)| face.len() / 4).sum::<usize>(), 226);
     assert_eq!(screen.gui.pages_of_packs(), [(256, false), (256, true), (256, false)]);
@@ -221,7 +221,7 @@ fn a_text_is_cut_as_a_whole() {
         g.text(&card.2, &plain("HHHH"), 40.0, 20.0, WHITE, false, 0);
         g.set_clip(None);
     });
-    let [("gui_text", Some(_), face)] = found.as_slice() else { panic!("{found:?}") };
+    let [("text_gui", Some(_), face)] = found.as_slice() else { panic!("{found:?}") };
     assert_eq!(face.len(), 4 * 4);
 }
 
@@ -237,7 +237,7 @@ fn an_object_in_a_text_is_a_face_of_its_image() {
         let found = screen.faces(|g| {
             g.text(&card.2, &line, 10.0, 20.0, WHITE, true, 0);
         });
-        let [("gui_text", None, face)] = found.as_slice() else { panic!("{found:?}") };
+        let [("text_gui", None, face)] = found.as_slice() else { panic!("{found:?}") };
         face.clone()
     };
     let place = |face: &[Vertex]| [face[0].uv, face[2].uv].map(|uv| uv.map(|at| at * 64.0));
