@@ -69,6 +69,10 @@ fn sky_list(sky: &[[i32; 3]]) -> &[[i32; 3]] {
 struct Mirror {
     mode: Mode,
     split: bool,
+    /// The chunks around those sent are loaded but never sent.
+    border: bool,
+    /// Ticks at which [`lit_from_outside`] was the only cell of its layer to differ.
+    lichen: usize,
     grid: rc_world::ChunkGrid,
     relight: Vec<[i32; 3]>,
     sky: Vec<[i32; 3]>,
@@ -95,10 +99,12 @@ struct Ctx<'a> {
 }
 
 impl Mirror {
-    fn new(mode: Mode, split: bool) -> Self {
+    fn new(mode: Mode, split: bool, border: bool) -> Self {
         Mirror {
             mode,
             split,
+            border,
+            lichen: 0,
             grid: rc_world::ChunkGrid::new(8),
             relight: Vec::new(),
             sky: Vec::new(),
@@ -222,7 +228,9 @@ impl Mirror {
             for (kind, a, b) in [("sky", &mine.sky_light, &theirs.sky), ("block", &mine.block_light, &theirs.block)] {
                 for (i, (p, q)) in a.iter().zip(b.iter()).enumerate() {
                     let n = layer_cells(p, q);
-                    if n > 0 {
+                    if self.border && n == 1 && (x, z, kind, i) == (2, -1, "block", 7) && lit_from_outside(p, q) {
+                        self.lichen += 1;
+                    } else if n > 0 {
                         self.diff += n;
                         self.fault.get_or_insert_with(|| format!("tick {tick}: ({x}, {z}) {kind} {i}: {n} cells"));
                     }
@@ -230,6 +238,15 @@ impl Mirror {
             }
         }
     }
+}
+
+/// Cell (41, 47, -16), at the edge of chunk (2, -1): the glow lichen two blocks past it, in a chunk never
+/// sent, gives it 1 on the server. A client relights with the emitters it knows: ours gives it 0 as soon as
+/// a change around has its zone resolved. The official client keeps the level it was sent as long as no
+/// light that goes away touches the cell: a known difference.
+fn lit_from_outside(mine: &LightLayer, theirs: &LightLayer) -> bool {
+    let at = |l: &LightLayer| l.as_ref().map_or(0, |l| l[(15 << 8 | 9) / 2] >> 4);
+    (at(mine), at(theirs)) == (0, 1)
 }
 
 /// Cells that differ between two layers; different presence: all.
@@ -246,16 +263,16 @@ fn layer_cells(a: &LightLayer, b: &LightLayer) -> usize {
 
 /// The scenario in a new thread (reproducible server randoms, see `tests_light_update_sections`).
 /// Mirrors after the scenario, and the number of ticks after which the client had everything.
-fn run(sky_sabotage: bool) -> Option<(Vec<Mirror>, usize)> {
+fn run(sky_sabotage: bool, border: bool) -> Option<(Vec<Mirror>, usize)> {
     std::thread::spawn(move || {
         SKY_SABOTAGE.with(|c| c.set(sky_sabotage));
-        run_here()
+        run_here(border)
     })
     .join()
     .unwrap_or_else(|p| std::panic::resume_unwind(p))
 }
 
-fn run_here() -> Option<(Vec<Mirror>, usize)> {
+fn run_here(border: bool) -> Option<(Vec<Mirror>, usize)> {
     let data = Arc::new(need(rc_testdata::version_data(), "game data cache")?);
     need(crate::registries::client_jar(&data), "client jar")?;
     let dir = std::env::temp_dir().join(format!("rc-sim-m05-{}-{:?}", std::process::id(), std::thread::current().id()));
@@ -279,10 +296,9 @@ fn run_here() -> Option<(Vec<Mirror>, usize)> {
     }
     s.loaded = true;
     s.teleport = None;
-    // Every chunk loaded is sent: a client relights with the emitters it knows. With a border left out,
-    // the glow lichen of a chunk never sent, two blocks past it, lit a cell of the server which the
-    // clients darkened as soon as water flowed beside it (terrain of 26.4.1).
-    s.queue.clone_from(&list);
+    // Every chunk loaded is sent, or a border is left out: see `lit_from_outside`.
+    let sent = |c: &i32| !border || (-1..=3).contains(c);
+    s.queue = list.into_iter().filter(|(x, z)| sent(x) && sent(z)).collect();
     s.send_chunks();
     let mut mirrors: Vec<Mirror> = [
         (Mode::Old, false),
@@ -297,7 +313,7 @@ fn run_here() -> Option<(Vec<Mirror>, usize)> {
         (Mode::LocalMasked, false),
     ]
     .into_iter()
-    .map(|(m, sp)| Mirror::new(m, sp))
+    .map(|(m, sp)| Mirror::new(m, sp, border))
     .collect();
     // Tables built like the client (`apps/client/src/main.rs`).
     let light = rc_light::LightTables::new(&data);
@@ -391,7 +407,18 @@ fn run_here() -> Option<(Vec<Mirror>, usize)> {
 
 #[test]
 fn solo_cut_relight_equivalent() {
-    let Some((mirrors, settled_ticks)) = run(false) else { return };
+    cut_relight_equivalent(false);
+}
+
+/// The same with a border of chunks loaded and never sent, as around every player: one cell only may
+/// differ from the server ([`lit_from_outside`]).
+#[test]
+fn solo_cut_relight_equivalent_at_the_border() {
+    cut_relight_equivalent(true);
+}
+
+fn cut_relight_equivalent(border: bool) {
+    let Some((mirrors, settled_ticks)) = run(false, border) else { return };
     eprintln!("C2-M05: {settled_ticks} ticks after which the client had every block and light of the server");
     for m in &mirrors {
         eprintln!(
@@ -410,6 +437,7 @@ fn solo_cut_relight_equivalent() {
     assert!(settled_ticks > 100, "too few ticks compared with the server: {settled_ticks}");
     for m in mirrors.iter().filter(|m| m.mode.takes_light() && m.mode != Mode::CutWithoutMarker) {
         assert_eq!(m.fault, None, "{}: layers different from the server", m.name());
+        assert_eq!(m.lichen > 0, border, "{}: the cell lit from outside, {} ticks", m.name(), m.lichen);
     }
     // At every tick, settled or not, the cut shows exactly the light of the client that
     // relights everything (the official client's way).
@@ -443,7 +471,7 @@ fn solo_cut_relight_equivalent() {
 /// the sabotage is then without effect, and the two layers must stay equal.
 #[test]
 fn solo_sky_bit_sabotage_seen() {
-    let Some((mirrors, _)) = run(true) else { return };
+    let Some((mirrors, _)) = run(true, false) else { return };
     let get = |mode: Mode| mirrors.iter().find(|m| m.mode == mode && !m.split).unwrap();
     if rc_data::env_str!("RUSTCRAFT_OPT_SKYBIT").map(str::trim) == Some("0") {
         assert_eq!(get(Mode::Local).digests, get(Mode::LocalMasked).digests, "SKYBIT=0: sky list read anyway");
