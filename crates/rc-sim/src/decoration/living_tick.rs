@@ -13,7 +13,7 @@ use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
 
 use super::{DKind, flag, mannequin, set_dbl};
-use crate::inside_blocks::{DecoMove, Who};
+use crate::inside_blocks::{DecoMove, Move, Who};
 use crate::nbtio;
 use crate::server::Server;
 
@@ -101,13 +101,6 @@ impl Step {
     }
 }
 
-/// A landing after a fall: the fall before this move (its dust) and with it (its damage).
-#[derive(Clone, Copy)]
-struct Landing {
-    fall_before_move: f64,
-    fall: f64,
-}
-
 /// Climbing a ladder, vines or scaffolding: at most 0.15 a tick sideways and downwards.
 fn climbing_speed(v: [f64; 3]) -> [f64; 3] {
     let max = f64::from(0.15f32);
@@ -170,9 +163,6 @@ impl Server {
         if self.deco.live[i].removed {
             return;
         }
-        if wet.lava > 0.0 {
-            self.living_scale_fall(i, 0.5);
-        }
         // Under the world: 4 points every tick, which kills an armor stand at once (the damage
         // bypasses its invulnerability) and hurts a mannequin whenever its hurt cooldown allows.
         if pos[1] < f64::from(self.dim.height.min_y - 64) {
@@ -211,7 +201,7 @@ impl Server {
     }
 
     /// Fluids touched (box shrunk by 0.001, the eyes' cell), at the start of the tick: the
-    /// currents push its velocity, water makes it forget its fall and splashes on entering
+    /// currents push its velocity, water splashes on entering
     /// (never on its first tick: it was not out of the water before).
     fn living_fluids(&mut self, i: usize, stand: bool, first_tick: bool) -> Wet {
         let Some(e) = self.live_nbt(i) else { return Wet::default() };
@@ -224,18 +214,12 @@ impl Server {
         let in_water = water > 0.0;
         let live = &mut self.deco.live[i];
         let splash = in_water && !live.was_in_water && !first_tick;
-        live.was_in_water = in_water;
+        (live.was_in_water, live.in_lava) = (in_water, lava > 0.0);
         if splash {
             self.living_splash(i, body.vel, body.pos);
         }
-        let forget_fall = in_water && body.fall != 0.0;
-        if vel != body.vel || forget_fall {
-            self.deco_edit_at(i, |n| {
-                set_dbl(n, "Motion", vel);
-                if forget_fall {
-                    nbtio::set(n, "fall_distance", Nbt::Double(0.0));
-                }
-            });
+        if vel != body.vel {
+            self.deco_edit_at(i, |n| set_dbl(n, "Motion", vel));
         }
         Wet { water, lava, eyes_in_water }
     }
@@ -269,15 +253,6 @@ impl Server {
         self.game_event_src("minecraft:splash", pos, Some(crate::mobs::recent::vibration::Src::Other), None);
     }
 
-    /// Fall distance multiplied by `k` (in lava: halved each tick).
-    fn living_scale_fall(&mut self, i: usize, k: f64) {
-        let Some(e) = self.live_nbt(i) else { return };
-        let fall = fall_distance(e);
-        if fall != 0.0 {
-            self.deco_edit_at(i, |n| nbtio::set(n, "fall_distance", Nbt::Double(fall * k)));
-        }
-    }
-
     /// No movement of its own: only its small speeds cancelled (the currents' push stays and
     /// adds up, as in the game). Its movement for the block pass: none.
     fn living_still(&mut self, i: usize, stand: bool, pos: [f64; 3]) -> DecoMove {
@@ -298,8 +273,8 @@ impl Server {
 
     /// Its own movement: in water or lava the fluid's drag and sinking, otherwise the air's
     /// (climbing held to 0.15, friction of the block under it, gravity). The move itself runs the
-    /// game's fall check (the fluids where it arrived, the landing), the restitution after a
-    /// collision (the bounces) and the speed factor of the block it is in or on.
+    /// restitution after a collision (the bounces) and the speed factor of the block it is in or
+    /// on; the fall waits for the blocks crossed.
     fn living_travel(&mut self, i: usize, stand: bool, wet: Wet) -> DecoMove {
         let id = self.deco.live[i].id;
         let Some(e) = self.live_nbt(i) else {
@@ -322,14 +297,12 @@ impl Server {
         let friction = (!in_fluid && body.on_ground && slides(start)).then(|| self.living_block_friction(i, &body));
         let step = self.living_move(i, id, &body, start, stand);
         let mut moved = Body { pos: step.to, vel: step.vel, on_ground: step.landed, fall, ..body };
-        let (landing, lava) = self.living_fall_check(i, &step, &mut moved, wet);
         let mut support = None;
         let bounced = self.living_after_collision(i, &step, &mut moved, &mut support);
-        // In lava from the start of its tick: the drag of the lava's height where it arrived.
         let vel = if wet.water > 0.0 {
-            self.living_water_drag(id, &moved, falling, step.horizontal(), body.pos[1])
+            self.living_water_drag(&moved, falling, step.horizontal())
         } else if wet.lava > 0.0 {
-            self.living_lava_drag(id, &moved, lava, falling, step.horizontal(), body.pos[1])
+            Self::living_lava_drag(&moved, wet.lava, falling)
         } else {
             // Against a wall: it climbs a ladder, or out of powder snow it was in at its last
             // pass when its boots let it walk on it.
@@ -353,10 +326,6 @@ impl Server {
                 nbtio::set(n, "OnGround", Nbt::Byte(i8::from(step.landed)));
                 nbtio::set(n, "fall_distance", Nbt::Double(moved.fall));
             });
-        }
-        if let Some(landing) = landing {
-            let support = *support.get_or_insert_with(|| self.living_support(&moved));
-            self.living_landed(i, stand, landing, support);
         }
         if bounced {
             self.deco.live[i].track.bounced = true;
@@ -429,30 +398,6 @@ impl Server {
         let vertical = wanted[1] != mv[1];
         let blocked = [(wanted[0] - mv[0]).abs() >= 1.0e-5, (wanted[2] - mv[2]).abs() >= 1.0e-5];
         Step { to, vel, wanted, dy: mv[1], vertical, landed: vertical && wanted[1] < 0.0, blocked }
-    }
-
-    /// The fall check of the move: outside water before it, the fluids looked at again where it
-    /// arrived (their push lands on the speed it moved with, water makes it forget its fall); the
-    /// fall then counted outside water (each drop in single precision, like the game's), and
-    /// forgotten on landing. The landing, when it fell, and the lava's height it is in now.
-    fn living_fall_check(&mut self, i: usize, step: &Step, moved: &mut Body, wet: Wet) -> (Option<Landing>, f64) {
-        let mut lava = wet.lava;
-        if wet.water <= 0.0 {
-            let (in_water, lava_now) = self.living_fluids_after_move(i, moved);
-            lava = lava_now;
-            if in_water {
-                moved.fall = 0.0;
-            }
-        }
-        let fall_before_move = moved.fall;
-        if !self.deco.live[i].was_in_water && step.dy < 0.0 {
-            moved.fall -= f64::from(step.dy as f32);
-        }
-        let landing = (step.landed && moved.fall > 0.0).then_some(Landing { fall_before_move, fall: moved.fall });
-        if step.landed {
-            moved.fall = 0.0;
-        }
-        (landing, lava)
     }
 
     /// After a collision, the game's restitution then the block's speed factor. A blocked axis
@@ -544,48 +489,20 @@ impl Server {
         self.game_event_src("minecraft:bounce", b.pos, Some(crate::mobs::recent::vibration::Src::Other), None);
     }
 
-    /// Fluids looked at again after a move that did not start in water: their push added to the
-    /// speed it moved with, and the splash on entering water (its first tick is over by then).
-    /// In water now (its fall forgotten), and the height of the lava it is in.
-    fn living_fluids_after_move(&mut self, i: usize, b: &mut Body) -> (bool, f64) {
-        let mut vel = b.vel;
-        let w = self.world();
-        let (water, lava, _) = rc_physics::scan_fluids_entity(
-            &w,
-            &self.phys,
-            &b.bbox(),
-            b.pos,
-            b.pos[1] + b.eye_height,
-            true,
-            self.fast_lava(),
-            &mut vel,
-        );
-        let in_water = water > 0.0;
-        let live = &mut self.deco.live[i];
-        let splash = in_water && !live.was_in_water;
-        live.was_in_water = in_water;
-        if splash {
-            self.living_splash(i, b.vel, b.pos);
-        }
-        b.vel = vel;
-        (in_water, lava)
-    }
-
-    /// Water: × 0.8 on every axis (a living entity's slowdown), the sinking adjusted near rest,
-    /// and the climb out against a wall.
-    fn living_water_drag(&self, id: i32, b: &Body, falling: bool, horizontal: bool, old_y: f64) -> [f64; 3] {
+    /// Water: × 0.8 on every axis (a living entity's slowdown), the sinking adjusted near rest.
+    /// Neither jumping nor swimming, it never climbs out against a wall.
+    fn living_water_drag(&self, b: &Body, falling: bool, horizontal: bool) -> [f64; 3] {
         let mut v = b.vel;
         if horizontal && self.living_on_climbable(b.pos) {
             v[1] = 0.2;
         }
         let slow = f64::from(0.8f32);
-        let v = Self::fluid_falling(b.gravity, falling, [v[0] * slow, v[1] * f64::from(0.8f32), v[2] * slow]);
-        self.living_jump_out_of_fluid(id, b, v, horizontal, old_y)
+        Self::fluid_falling(b.gravity, falling, [v[0] * slow, v[1] * f64::from(0.8f32), v[2] * slow])
     }
 
     /// Lava: shallow (under the jump threshold) like water at half speed, deep halved; a quarter
-    /// of the gravity added; the climb out against a wall.
-    fn living_lava_drag(&self, id: i32, b: &Body, lava: f64, falling: bool, horizontal: bool, old_y: f64) -> [f64; 3] {
+    /// of the gravity added.
+    fn living_lava_drag(b: &Body, lava: f64, falling: bool) -> [f64; 3] {
         let mut v = if lava <= b.fluid_jump_threshold() {
             Self::fluid_falling(b.gravity, falling, [b.vel[0] * 0.5, b.vel[1] * f64::from(0.8f32), b.vel[2] * 0.5])
         } else {
@@ -594,38 +511,51 @@ impl Server {
         if b.gravity != 0.0 {
             v[1] -= b.gravity / 4.0;
         }
-        self.living_jump_out_of_fluid(id, b, v, horizontal, old_y)
-    }
-
-    /// Against a wall, with room and no liquid where its box would be once lifted 0.6 above the
-    /// height it started the move at (`old_y`), carried by its new speed: lifted at 0.3.
-    fn living_jump_out_of_fluid(&self, id: i32, b: &Body, v: [f64; 3], horizontal: bool, old_y: f64) -> [f64; 3] {
-        if !horizontal {
-            return v;
-        }
-        let room = b.bbox().offset(v[0], v[1] + f64::from(0.6f32) - b.pos[1] + old_y, v[2]);
-        if self.room_free(Self::room_for_object(id, b.pos), &room) && !self.box_has_liquid(&room) {
-            return [v[0], f64::from(0.3f32), v[2]];
-        }
         v
     }
 
-    /// Landing after a fall: the landing dust (on the fall before this move), the block's fall
-    /// rule, the fall damage with its sounds (the armor stand takes none of it but still sounds)
-    /// and the `hit_ground` event (the supporting block's state).
-    fn living_landed(&mut self, i: usize, stand: bool, landing: Landing, support: Option<[i32; 3]>) {
+    /// Its fall once the blocks its movement crossed have acted, then its landing.
+    pub(crate) fn deco_falls(&mut self, moved: &DecoMove) {
+        let Some(e) = self.live_nbt(moved.index) else { return };
+        let (before, on_ground) = (fall_distance(e), flag(e, "OnGround"));
+        let dy = moved.to[1] - moved.from[1];
+        if before == 0.0 && dy >= 0.0 {
+            return;
+        }
+        let live = &self.deco.live[moved.index];
+        let (stand, water, lava) = (live.kind == DKind::Stand, live.was_in_water, live.in_lava);
+        let way = match moved.wanted {
+            Some(wanted) => Move::wanted(moved.from, moved.to, wanted),
+            None => Move::straight(moved.from, moved.to),
+        };
+        let (bbox, to) = (moved.bbox(), moved.to);
+        let crossed = self.crossed_by_fall(&[way], |p| bbox.offset(p[0] - to[0], p[1] - to[1], p[2] - to[2]), |_| false);
+        let fall = if crossed.forgotten { 0.0 } else { before };
+        let fall = rc_physics::fall_after(fall, dy, crossed.water || water, lava);
+        let left = if on_ground { 0.0 } else { fall };
+        if left != before {
+            self.deco_edit_at(moved.index, |n| nbtio::set(n, "fall_distance", Nbt::Double(left)));
+        }
+        if on_ground && fall > 0.0 {
+            let support = rc_physics::support_of(&self.world(), &bbox, to);
+            self.living_landed(moved.index, stand, fall, support);
+        }
+    }
+
+    /// Landing after a fall: the landing dust, the block's fall rule, the fall damage with its
+    /// sounds (the armor stand takes none of it but still sounds) and the `hit_ground` event (the
+    /// supporting block's state).
+    fn living_landed(&mut self, i: usize, stand: bool, fall: f64, support: Option<[i32; 3]>) {
         let Some(e) = self.live_nbt(i).cloned() else { return };
         let (id, pos) = (self.deco.live[i].id, nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default());
         let ty = if stand { "minecraft:armor_stand" } else { "minecraft:mannequin" };
         let on = self.on_pos(pos, support, 0.2);
         let on_state = self.st(on);
         let safe = self.living_attribute(&e, ty, "minecraft:safe_fall_distance", 3.0);
-        if landing.fall_before_move > 0.0 {
-            self.fall_dust(pos, on, landing.fall_before_move, safe);
-        }
+        self.fall_dust(pos, on, fall, safe);
         // Turtle eggs crack before the damage (a living entity that is no player: the rule).
         self.turtle_egg_crush_by_living(on, 3);
-        if let rc_physics::FallRule::Damage(dist, mult, dmg_ty) = self.phys.fall_rule(on_state, landing.fall, false) {
+        if let rc_physics::FallRule::Damage(dist, mult, dmg_ty) = self.phys.fall_rule(on_state, fall, false) {
             self.living_takes_fall(&e, id, dist, mult, dmg_ty);
         }
         let src = Some(crate::mobs::recent::vibration::Src::Other);
@@ -683,6 +613,7 @@ impl Server {
         let fire = self.deco_fire_at(i);
         if self.deco.switches.quiet_block_pass && fire == 0 && self.living_pass_is_quiet(&moved) {
             self.deco_contacts(&moved);
+            self.deco_falls(&moved);
             return;
         }
         let out = self.inside_blocks(&mut Who::Deco(moved));
@@ -740,8 +671,8 @@ impl Server {
         })
     }
 
-    /// Freezing after the pass: −2 outside powder snow (or when it cannot freeze); a frozen
-    /// mannequin takes 1 freezing damage every 40 ticks.
+    /// Freezing after the pass: −2 outside powder snow without the freezing effect (or when it
+    /// cannot freeze); a frozen mannequin takes 1 freezing damage every 40 ticks, 1.5 with the effect.
     fn living_freezing(&mut self, i: usize, stand: bool) {
         let frozen = self.deco_frozen_at(i);
         // Not freezing, the usual case: nothing thaws, nothing hurts.
@@ -749,13 +680,14 @@ impl Server {
             return;
         }
         let can = self.deco_can_freeze_at(i);
-        if (!self.deco.live[i].in_powder_snow || !can) && frozen > 0 {
+        let by_effect = self.live_nbt(i).is_some_and(|e| super::living_blocks::has_effect(e, "minecraft:freezing"));
+        if (!(self.deco.live[i].in_powder_snow || by_effect) || !can) && frozen > 0 {
             self.deco_set_frozen_at(i, (frozen - 2).max(0));
         }
         let fully = self.deco_frozen_at(i) >= crate::inside_blocks::FREEZE_REQUIRED;
         if !stand && can && fully && self.deco.live[i].tick_count % 40 == 0 {
             let id = self.deco.live[i].id;
-            self.mannequin_hurt(id, "minecraft:freeze", 1.0, None, None);
+            self.mannequin_hurt(id, "minecraft:freeze", if by_effect { 1.5 } else { 1.0 }, None, None);
         }
     }
 

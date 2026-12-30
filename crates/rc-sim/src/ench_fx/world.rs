@@ -117,8 +117,12 @@ impl Server {
     }
 
     /// `replace_disk`: the cells whose centre is within `radius` of the entity, on the layer of the
-    /// centre (a height of 0 or less adds the layers below).
+    /// centre (a height of 0 or less adds the layers below). A mob needs the rule `mob_griefing`.
     pub(super) fn fx_replace_disk(&mut self, hit: &mut Hit<'_>, e: &Value, lvl: i32, target: Role, at: [f64; 3]) {
+        let by_mob = matches!(hit.side(target), Some(Side::Mob(_) | Side::Other(E::Mob(_), _)));
+        if by_mob && !self.rule("minecraft:mob_griefing", true) {
+            return;
+        }
         let (c, off) = (cell_of(at), offset_of(e));
         let c: [i32; 3] = std::array::from_fn(|i| c[i] + off[i]);
         let dist = level_value(&e["radius"], lvl) as i32;

@@ -73,7 +73,7 @@ fn family(kind: &str) -> Option<Family> {
     Some(match kind {
         "arrow" | "spectral_arrow" => Family::Arrow { water: 0.6 },
         "trident" => Family::Arrow { water: 0.99 },
-        "snowball" | "egg" | "ender_pearl" => Family::Thrown { gravity: 0.03 },
+        "snowball" | "ice_ball" | "egg" | "ender_pearl" => Family::Thrown { gravity: 0.03 },
         "splash_potion" | "lingering_potion" => Family::Thrown { gravity: 0.05 },
         "experience_bottle" => Family::Thrown { gravity: 0.07 },
         "fireball" | "small_fireball" | "dragon_fireball" | "wither_skull" => {

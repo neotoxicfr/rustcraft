@@ -120,8 +120,8 @@ fn a_bounce_out_of_a_cobweb_keeps_a_finite_speed() {
     }
 }
 
-/// Thrown from the dry cell x 2 into the water of cell x 3, it splashes where it arrives: sound and
-/// game event both. A silent one only gives off the event. Before: both where it left from.
+/// Thrown from the dry cell x 2 into the water of cell x 3, it splashes where it arrived, at its next
+/// tick (since 26.4.1 a movement no longer reads the fluids again): sound and game event both. A silent one only gives off the event. Before: both where it left from.
 #[test]
 fn it_splashes_where_it_enters_the_water() {
     for silent in [false, true] {
@@ -132,6 +132,8 @@ fn it_splashes_where_it_enters_the_water() {
         ticks(&mut p, 1);
         let there = vector(&p, only(&p, DKind::Mannequin), "Pos");
         assert_eq!(there, [3.5, -60.0, 2.5], "it entered the water");
+        assert!(p.s.mobs.rec.vib.log.iter().all(|e| e.0 != "minecraft:splash"), "splash within the movement");
+        ticks(&mut p, 1);
         let splash = p.s.sound_id("minecraft:entity.generic.splash").expect("splash sound");
         let sounds: Vec<Option<[f64; 3]>> = p
             .take_events()

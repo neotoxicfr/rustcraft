@@ -109,18 +109,6 @@ fn support_share() -> bool {
     rc_data::opt_switch!("RUSTCRAFT_OPT_SUPPORTSHARE")
 }
 
-/// `RUSTCRAFT_OPT_FREEZE_SKIP_UNFROZEN` (default on): the freezing step reads the block under the
-/// feet and the freeze-immune armour only when a frozen mob needs them.
-fn freeze_skip_unfrozen() -> bool {
-    rc_data::opt_switch!("RUSTCRAFT_OPT_FREEZE_SKIP_UNFROZEN")
-}
-
-/// `RUSTCRAFT_OPT_FREEZESHARE` (default on): the freezing step reuses the cell 0.2 under the feet
-/// that the movement of the same tick computed for the same position and support.
-fn freeze_share() -> bool {
-    rc_data::opt_switch!("RUSTCRAFT_OPT_FREEZESHARE")
-}
-
 /// `RUSTCRAFT_OPT_STEPSOUNDREF` (default on): a mob's own step sound is borrowed when it is a
 /// fixed name instead of being copied into a new string at every step.
 fn step_sound_ref() -> bool {
@@ -159,8 +147,8 @@ pub struct BodyFx {
 /// replaced by a wall: the cell becomes the wall).
 pub type EffectAt = (i32, [f64; 3], Option<[i32; 3]>, [i32; 3]);
 
-/// Species whose fall check is empty in the game (flyers): the fall does not accumulate, no
-/// block is touched (farmland, bed bounce), no landing event.
+/// Species whose fall check is empty in the game (flyers): the fall adds up, but no block is
+/// touched (farmland, bed bounce) and there is no landing event.
 fn ignores_falls(k: Kind) -> bool {
     matches!(k, Kind::Bat | Kind::Allay | Kind::Bee | Kind::HappyGhast | Kind::Parrot | Kind::Ghast | Kind::Phantom)
 }
@@ -465,9 +453,7 @@ impl Server {
         m.lava_height = lava;
         m.in_water = water > 0.0;
         m.eyes_in_water = eyes;
-        if m.in_water {
-            m.fall_distance = 0.0; // extinguishing happens in the crossed-block pass
-        }
+        m.crossed_water = false;
     }
 
     /// The part of box `b` of a rider of `vehicle` that meets the fluids. In a boat that is not under
@@ -486,13 +472,6 @@ impl Server {
             b.min[1] = b.min[1].max(top - 0.001);
         }
         Some(b)
-    }
-
-    /// The mob touches water where it is now (nothing recorded, no current).
-    fn touches_water(&self, m: &Mob) -> bool {
-        let Some(b) = self.part_in_fluids(m.bbox(), m.mount.vehicle) else { return false };
-        let (w, pos) = (self.world(), m.pos());
-        rc_physics::scan_fluids_entity(&w, &self.phys, &b, pos, pos[1], false, false, &mut [0.0; 3]).0 > 0.0
     }
 
     /// Block under the feet that acts on movement.
@@ -652,10 +631,6 @@ impl Server {
         let moved = self.move_and_collide(m, delta);
         let effect_pos = self.mob_below(m, 0.2);
         m.body_fx.effect = Some((m.tick_count, m.pos(), m.support, effect_pos));
-        // The server works out no landing of a mount a player pilots by itself: its client tells.
-        if !Self::player_controls(m) {
-            self.land_and_fall(m, moved.allowed, effect_pos);
-        }
         self.bounce(m, delta, &moved, effect_pos);
         self.accumulate_steps(m, moved.allowed, effect_pos);
         let f = self.speed_factor(m);
@@ -685,11 +660,6 @@ impl Server {
             let allowed_len_sq = length_sq(allowed);
             if allowed_len_sq > 1.0e-7 || length_sq(delta) - allowed_len_sq < 1.0e-7 {
                 let from = m.pos();
-                // A fast fall through water or a fall-cancelling block (ladder, vines, cobweb…)
-                // within this move restarts the fall from zero, before the landing.
-                if m.fall_distance != 0.0 && self.move_resets_fall(from, allowed, |_| false) {
-                    m.fall_distance = 0.0;
-                }
                 m.add_pos(allowed);
                 m.inside.record(from, m.pos(), delta); // read back by the crossed-block pass
             }
@@ -769,45 +739,56 @@ impl Server {
         }
     }
 
-    /// Fall distance and landing: the strider in lava resets it, the flyers skip it all.
-    pub(crate) fn land_and_fall(&mut self, m: &mut Mob, allowed: [f64; 3], effect_pos: [i32; 3]) {
-        let lava_reset = super::nether::strider::fall_reset(m);
-        if lava_reset {
-            m.fall_distance = 0.0;
+    /// The fall of a mob once the blocks its movements `moves` crossed have acted, then its landing.
+    /// The server works out no fall of a mount a player pilots by itself: its client tells.
+    pub(crate) fn mob_falls_along(&mut self, m: &mut Mob, moves: &[crate::inside_blocks::Move]) {
+        // Going through everything (a vex), it is out of the block effects.
+        if super::illagers::no_physics(m) {
+            return;
         }
-        let falls = !ignores_falls(m.kind);
-        // Out of water until then, a mob that lands reads the water again where it is.
-        let mut in_water = m.in_water;
-        if falls && !in_water && m.on_ground && (m.fall_distance > 0.0 || allowed[1] < 0.0) {
-            in_water = self.touches_water(m);
-            if in_water {
+        let (dy, piloted) = (crate::inside_blocks::Move::rise(moves), Self::player_controls(m));
+        // Nothing fallen, nothing to add: the case of almost every pass.
+        if piloted || m.fall_distance != 0.0 || dy < 0.0 {
+            let (w, h) = m.dims_wh();
+            let crossed = self.crossed_by_fall(moves, |p| Mob::bbox_at(p, w, h), |_| false);
+            m.crossed_water |= crossed.water;
+            if crossed.forgotten {
                 m.fall_distance = 0.0;
             }
-        }
-        let before = m.fall_distance;
-        if falls && !in_water && allowed[1] < 0.0 && !lava_reset {
-            m.fall_distance -= f64::from(allowed[1] as f32);
-        }
-        // Landing dust: before the block's rule, on the fall from before this movement (none for
-        // the flyers, which skip the whole fall check).
-        if falls && m.on_ground && before > 0.0 {
-            self.fall_dust(m.pos(), effect_pos, before, m.attrs.safe_fall.value());
-        }
-        if falls && m.on_ground && !lava_reset {
-            if m.fall_distance > 0.0 {
-                let on = self.st(effect_pos);
-                let (w, h) = m.dims_wh();
-                // Once trampled, the mob is raised onto the dirt before its damage (fall sound
-                // and landing at the new height).
-                self.trample_farmland(effect_pos, on, m.fall_distance, Some(&mut *m), w, h);
-                self.turtle_egg_fall_on(effect_pos, Some(m.kind)); // turtle eggs crack before the damage
-                self.fall_on(m, on, m.fall_distance);
-                // Landing: state of the main supporting block, otherwise of the block at 0.2.
-                let st = self.st(m.support.unwrap_or(effect_pos));
-                self.mob_body_event(m, "minecraft:hit_ground", Some(st));
+            if !piloted {
+                self.mob_falls(m, dy);
             }
-            m.fall_distance = 0.0;
         }
+    }
+
+    /// Fall distance after movements that went `dy` up in all, then the landing: the strider in lava
+    /// forgets it, the flyers count it and never land.
+    pub(crate) fn mob_falls(&mut self, m: &mut Mob, dy: f64) {
+        let water = m.crossed_water || m.water_height > 0.0;
+        m.fall_distance = rc_physics::fall_after(m.fall_distance, dy, water, m.lava_height > 0.0);
+        if super::nether::strider::fall_reset(m) {
+            m.fall_distance = 0.0;
+            return;
+        }
+        if !m.on_ground || ignores_falls(m.kind) {
+            return;
+        }
+        if m.fall_distance > 0.0 {
+            let effect_pos = self.mob_below(m, 0.2);
+            // Landing dust: before the block's rule.
+            self.fall_dust(m.pos(), effect_pos, m.fall_distance, m.attrs.safe_fall.value());
+            let on = self.st(effect_pos);
+            let (w, h) = m.dims_wh();
+            // Once trampled, the mob is raised onto the dirt before its damage (fall sound
+            // and landing at the new height).
+            self.trample_farmland(effect_pos, on, m.fall_distance, Some(&mut *m), w, h);
+            self.turtle_egg_fall_on(effect_pos, Some(m.kind)); // turtle eggs crack before the damage
+            self.fall_on(m, on, m.fall_distance);
+            // Landing: state of the main supporting block, otherwise of the block at 0.2.
+            let st = self.st(m.support.unwrap_or(effect_pos));
+            self.mob_body_event(m, "minecraft:hit_ground", Some(st));
+        }
+        m.fall_distance = 0.0;
     }
 
     /// Velocity after a collision: the entity's own bounce (full sulfur cube) off walls, on the
@@ -1150,68 +1131,39 @@ impl Server {
             .or_else(|| m.kind.info().step_sound.map(Cow::Borrowed))
     }
 
-    /// Can freeze: not in `#immune_to_freezing`, no `#freeze_immune_wearables` piece worn.
+    /// Can freeze: not in `#immune_to_freezing`, not burning, no `#freeze_immune_wearables` piece worn.
     pub(crate) fn mob_can_freeze(&self, m: &Mob) -> bool {
         !m.kind.freeze_immune()
-            && !m.equipment[2..=6].iter().flatten().any(|s| self.item_tag(&s.id, "minecraft:freeze_immune_wearables"))
+            && (m.fire <= 0 || crate::inside_blocks::mob_fire_immune(m))
+            && !self.mob_wears_freeze_immune(m)
+    }
+
+    /// A `#freeze_immune_wearables` piece worn.
+    pub(crate) fn mob_wears_freeze_immune(&self, m: &Mob) -> bool {
+        m.equipment[2..=6].iter().flatten().any(|s| self.item_tag(&s.id, "minecraft:freeze_immune_wearables"))
     }
 
     /// Freezing (server side), after the crossed-block pass, which adds 1 per tick in powder
-    /// snow (up to 140): −2 outside snow or if the entity cannot freeze;
-    /// slowdown proportional to freezing above a block; 1 freezing damage every
-    /// 40 ticks once frozen.
+    /// snow (up to 140), like the freezing effect: −2 without either or if the entity cannot
+    /// freeze; slowdown proportional to freezing; 1 freezing damage every 40 ticks once frozen,
+    /// 1.5 with the effect.
     pub(crate) fn mob_freezing(&mut self, m: &mut Mob, in_snow: bool) {
         const REQUIRED: i32 = crate::inside_blocks::FREEZE_REQUIRED;
-        if !freeze_skip_unfrozen() {
-            return self.mob_freezing_reading_all(m, in_snow);
-        }
-        // Almost every mob is out of snow and not frozen: the armour, the block under the feet and
-        // the damage tick are only looked at when they can change something.
-        if !in_snow || !self.mob_can_freeze(m) {
+        m.x.in_powder_snow = in_snow && !self.mob_wears_freeze_immune(m);
+        let by_effect = m.x.effects.iter().any(|e| e.id == "minecraft:freezing");
+        // Almost every mob is out of snow and not frozen: the armour is only looked at when it can
+        // change something.
+        if !(in_snow || by_effect) || !self.mob_can_freeze(m) {
             m.ticks_frozen = (m.ticks_frozen - 2).max(0);
         }
         m.attrs.speed.remove_mod("minecraft:powder_snow");
-        if m.ticks_frozen > 0 && self.on_block_for_freezing(m) {
+        if m.ticks_frozen > 0 {
             let pct = m.ticks_frozen.min(REQUIRED) as f32 / REQUIRED as f32;
             m.attrs.speed.set_mod("minecraft:powder_snow", f64::from(-0.05 * pct), 0);
         }
         if m.tick_count % 40 == 0 && m.ticks_frozen >= REQUIRED && self.mob_can_freeze(m) {
-            self.mob_hurt(m, "minecraft:freeze", 1.0, None, None);
+            self.mob_hurt(m, "minecraft:freeze", if by_effect { 1.5 } else { 1.0 }, None, None);
         }
-    }
-
-    /// `mob_freezing` reading the armour and the block under the feet at every call (old path).
-    fn mob_freezing_reading_all(&mut self, m: &mut Mob, in_snow: bool) {
-        const REQUIRED: i32 = crate::inside_blocks::FREEZE_REQUIRED;
-        let can_freeze = self.mob_can_freeze(m);
-        if !in_snow || !can_freeze {
-            m.ticks_frozen = (m.ticks_frozen - 2).max(0);
-        }
-        m.attrs.speed.remove_mod("minecraft:powder_snow");
-        let on_block = self.on_block_for_freezing(m);
-        if m.ticks_frozen > 0 && on_block {
-            let pct = m.ticks_frozen.min(REQUIRED) as f32 / REQUIRED as f32;
-            m.attrs.speed.set_mod("minecraft:powder_snow", f64::from(-0.05 * pct), 0);
-        }
-        if m.tick_count % 40 == 0 && m.ticks_frozen >= REQUIRED && can_freeze {
-            self.mob_hurt(m, "minecraft:freeze", 1.0, None, None);
-        }
-    }
-
-    /// The block 0.2 under the feet is not air (air, cave air, void air): the freezing slowdown
-    /// applies. The cell is the one this tick's movement computed when the position and the
-    /// support have not changed since (`RUSTCRAFT_OPT_FREEZESHARE`).
-    fn on_block_for_freezing(&self, m: &Mob) -> bool {
-        let cell = match m.body_fx.effect {
-            Some((tick, pos, support, cell)) if freeze_share() && tick == m.tick_count && pos == m.pos() && support == m.support => {
-                cell
-            }
-            _ => self.mob_below(m, 0.2),
-        };
-        if super::env::mob_states_on() {
-            return !self.phys.is_air(self.st(cell));
-        }
-        !matches!(self.bname(cell), "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air")
     }
 
     /// Fall of a living entity (the mob `mob` being ticked, otherwise the player; box `w` × `h`)
@@ -1392,8 +1344,9 @@ impl Server {
                     m.vel[1] -= gravity / 4.0;
                 }
             }
-            // Leaving the fluid.
-            if m.horizontal_collision {
+            // Leaving the fluid: jumping, swimming or led by a rider only.
+            if m.horizontal_collision && (m.jumping || m.aqua.swimming || Self::is_steered(m))
+            {
                 let b = m.bbox().offset(m.vel[0], m.vel[1] + f64::from(0.6f32) - m.pos()[1] + y0, m.vel[2]);
                 if self.room_free(self.room_for_mob(m), &b) && !self.box_has_liquid(&b) {
                     m.vel[1] = f64::from(0.3f32);

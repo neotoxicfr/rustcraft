@@ -56,7 +56,12 @@ fn strider_boost() {
     let mut s = mob(Kind::Strider);
     assert!(strider::boost(&mut s));
     let total = s.neth.boost_total;
-    assert!((140..=980).contains(&total));
+    assert!((140..=700).contains(&total));
+    let mut saved = rc_proto::nbt::Nbt::Compound(Vec::new());
+    strider::save_boost(&s, &mut saved);
+    let mut again = mob(Kind::Strider);
+    strider::load_boost(&mut again, &saved);
+    assert_eq!((again.neth.boosting, again.neth.boost_total), (true, total), "boost lost with its mount");
     // Second boost refused while the first lasts.
     assert!(!strider::boost(&mut s));
     let mut peak = 0.0f32;
@@ -65,6 +70,7 @@ fn strider_boost() {
         peak = peak.max(strider::boost_factor(&s));
     }
     assert!(!s.neth.boosting, "boost finished after its duration");
+    assert_eq!(s.neth.boost_total, 0, "the duration shown to the clients is taken back");
     assert!(peak > 2.0 && peak <= 2.15, "maximum factor 1 + 1.15: {peak}");
     assert_eq!(strider::boost_factor(&s), 1.0);
 }

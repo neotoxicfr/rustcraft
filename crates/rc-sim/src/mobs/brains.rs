@@ -187,12 +187,19 @@ fn register_species_goals(_s: &Server, m: &mut Mob) {
             g.add(4, Goal::Surf(SGoal::move_to_block(Mtb::RemoveEgg, 1.0, 24, 3, 0)));
             g.add(8, look_player(8.0));
             g.add(8, look_around());
-            // Spear (zombie, husk, zombie villager armed with a spear), then melee, then
-            // nighttime village crossing (doors according to the door-breaking ability).
-            g.add(2, Goal::Spear(super::piglins::spear::SpearGoal::new()));
-            g.add(3, melee(1.0, false, Melee::Zombie { raise: 0 }));
-            g.add(6, Goal::Ill(IGoal::village_walk()));
-            g.add(7, stroll(1.0));
+            if m.kind == Kind::Frostbite {
+                // Ice balls, else melee; it walks into water like anywhere else.
+                g.add(1, Goal::Extra(super::variants::Xg::FrostbiteThrow(Default::default())));
+                g.add(2, melee(1.0, false, Melee::Zombie { raise: 0 }));
+                g.add(3, Goal::Stroll { speed: 1.0, interval: 120, prob: None, wanted: [0.0; 3] });
+            } else {
+                // Spear (zombie, husk, zombie villager armed with a spear), then melee, then
+                // nighttime village crossing (doors according to the door-breaking ability).
+                g.add(2, Goal::Spear(super::piglins::spear::SpearGoal::new()));
+                g.add(3, melee(1.0, false, Melee::Zombie { raise: 0 }));
+                g.add(6, Goal::Ill(IGoal::village_walk()));
+                g.add(7, stroll(1.0));
+            }
             t.add(1, hurt_by(true));
             t.add(2, nearest(Who::Player, true));
             t.add(3, nearest(Who::Villager, false));
@@ -945,8 +952,8 @@ impl Server {
         if let Some(with_item) = self.leash_interact(m, slot) {
             return (true, with_item);
         }
-        // Then the own interaction; if it does nothing, the item acts on the mob.
-        let used = self.mob_interact(m, slot, &item) || self.item_on_mob(m, slot);
+        // Then the own interaction.
+        let used = self.mob_interact(m, slot, &item);
         if used {
             self.game_event_at("minecraft:entity_interact", m.pos(), Some(Ent::Player));
         }
@@ -1032,6 +1039,10 @@ impl Server {
                 self.hurt_item(slot, 1);
                 // The client cannot tell the sheep was ready: the server swings the arm.
                 self.mobs.interaction_swing = InteractSwing::ServerOnly;
+                return true;
+            }
+            Kind::Sheep if !m.sheared && self.item_tag(&item, "minecraft:sheep_wool_dyes") => {
+                self.sheep_dye(m, slot);
                 return true;
             }
             // Bogged: shearing (mushrooms dropped at box height, saved state).

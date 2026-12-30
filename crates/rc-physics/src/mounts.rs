@@ -385,8 +385,8 @@ impl Mount {
         self.do_move(self.vel, w, t, 0.0);
         // The game runs the pass twice for a boat: with the movements of the tick, then along the
         // straight line from its start (slime and bubbles act twice).
-        self.block_effects(w, t);
-        self.block_effects(w, t);
+        self.block_effects(w, t, true);
+        self.block_effects(w, t, false);
         Out { paddles: Some(self.paddles), ..Out::default() }
     }
 
@@ -417,11 +417,8 @@ impl Mount {
 
     fn tick_living(&mut self, p: &Pilot, w: &dyn World, t: &Tables) -> Out {
         let mut out = Out::default();
-        // Base tick: fluids and currents; lava cushions the fall.
+        // Base tick: fluids and currents.
         self.update_fluids(w, t);
-        if self.lava_height > 0.0 {
-            self.fall_distance *= 0.5;
-        }
         // Stop thresholds of the mobs.
         for a in [0, 2] {
             if self.vel[a].abs() < 0.003 {
@@ -436,7 +433,7 @@ impl Mount {
         self.tick_ridden(p, input, w, t, &mut out);
         let speed = self.ridden_speed(p);
         self.travel(input, speed, w, t);
-        self.block_effects(w, t);
+        self.block_effects(w, t, true);
         // End of the own tick.
         match self.kind {
             Kind::Equine { .. } if !self.standing => self.allow_slide = false,
@@ -807,7 +804,7 @@ impl Mount {
                 self.vel[1] + f64::from(0.6f32) - self.pos[1] + y0,
                 self.vel[2],
             );
-            if is_free(w, &b) {
+            if is_free(w, &b) && !crate::box_has_fluid(w, t, &b) {
                 self.vel[1] = f64::from(0.3f32);
             }
         }
@@ -841,9 +838,6 @@ impl Mount {
             crate::scan_fluids_entity(w, t, &b, self.pos, self.pos[1], pushed, self.fast_lava, &mut self.vel);
         self.water_height = water;
         self.lava_height = lava;
-        if water > 0.0 && self.is_living() {
-            self.fall_distance = 0.0;
-        }
     }
 
     fn speed_factor(&self, w: &dyn World, t: &Tables) -> f32 {
@@ -871,11 +865,6 @@ impl Mount {
         let start = self.bounding_box();
         let m = collide::resolve(w, &start, d, self.on_ground, step);
         if l2(m) > 1.0e-7 || l2(d) - l2(m) < 1.0e-7 {
-            // A fast fall through water or a fall-cancelling block within this move restarts the
-            // fall from zero, before the landing.
-            if self.fall_distance != 0.0 && crate::move_resets_fall(w, t, self.pos, m, |_| false) {
-                self.fall_distance = 0.0;
-            }
             let from = self.pos;
             for (p, v) in self.pos.iter_mut().zip(m) {
                 *p += v;
@@ -888,33 +877,6 @@ impl Mount {
         self.vertical_collision = d[1] != m[1];
         self.on_ground = self.vertical_collision && d[1] < 0.0;
         self.support = if self.on_ground { support_of(w, &self.bounding_box(), self.pos) } else { None };
-        // Fall (the boat also remembers the last vertical speed).
-        if self.kind == Kind::Boat {
-            self.boat.remember_vertical_speed(self.vel[1]);
-            let below = Self::state(w, [self.block_pos()[0], self.block_pos()[1] - 1, self.block_pos()[2]]);
-            if self.on_ground {
-                self.fall_distance = 0.0;
-            } else if t.fluids.fluid(below) != Fluid::Water && m[1] < 0.0 {
-                self.fall_distance -= m[1];
-            }
-        } else if self.kind == Kind::Strider && self.lava_height > 0.0 {
-            self.fall_distance = 0.0; // a strider in lava never falls
-        } else if self.kind != Kind::HappyGhast {
-            // Out of water until then, the fluids are read again where the movement ended; the
-            // descent of this movement counts out of water, before the landing.
-            if self.water_height <= 0.0 {
-                self.update_fluids(w, t);
-                if m[1] < 0.0 && self.water_height <= 0.0 {
-                    self.fall_distance -= m[1];
-                }
-            }
-            if self.on_ground {
-                if self.fall_distance > 0.0 {
-                    self.landed_on = Some((self.below(t, w, 0.2), self.fall_distance));
-                }
-                self.fall_distance = 0.0;
-            }
-        }
         if (d[1].abs() > 0.0 && self.vertical_collision) || self.horizontal_collision {
             self.restitute(cx, cz, m, w, t);
         }
@@ -925,7 +887,9 @@ impl Mount {
 
     /// The block it stands on (slime holds it back) then the blocks its movements crossed since the
     /// last pass, those without a movement being the line from its place at the start of the tick.
-    fn block_effects(&mut self, w: &dyn World, t: &Tables) {
+    /// Then, if `falls`, the fall of these movements and the landing.
+    fn block_effects(&mut self, w: &dyn World, t: &Tables, falls: bool) {
+        let on = self.below(t, w, 0.2);
         if self.on_ground {
             let vy = self.vel[1].abs();
             if vy < 0.1 && t.inside(Self::state(w, self.below(t, w, 0.2))) == inside::SLIME {
@@ -943,8 +907,35 @@ impl Mount {
         let (r, height) = (self.width / 2.0, self.height);
         let box_at = |p: [f64; 3]| Aabb { min: [p[0] - r, p[1], p[2] - r], max: [p[0] + r, p[1] + height, p[2] + r] };
         each_crossed_block(&moves, box_at, &mut seen, w, t, |k, c, precise| self.inside_effect(k, c, precise, w, t));
+        if falls {
+            let dy = moves.iter().map(|m| m.1[1] - m.0[1]).sum::<f64>();
+            if self.fall_distance > 0.0 || dy < 0.0 {
+                let crossed = crate::crossed_by_fall(moves.iter().copied(), box_at, |_| false, &mut seen, w, t);
+                if crossed.forgotten {
+                    self.fall_distance = 0.0;
+                }
+                let water = crossed.water || self.water_height > 0.0;
+                self.fall_distance = crate::fall_after(self.fall_distance, dy, water, self.lava_height > 0.0);
+            }
+            self.land(on);
+        }
         moves.clear();
         (self.moves, self.seen) = (moves, seen);
+    }
+
+    /// End of the fall on the ground, on the block `on`. A boat only remembers its last vertical
+    /// speed; a strider in lava never falls, a happy ghast never lands.
+    fn land(&mut self, on: [i32; 3]) {
+        match self.kind {
+            Kind::HappyGhast => return,
+            Kind::Boat => self.boat.remember_vertical_speed(self.vel[1]),
+            Kind::Strider if self.lava_height > 0.0 => self.fall_distance = 0.0,
+            _ if self.on_ground && self.fall_distance > 0.0 => self.landed_on = Some((on, self.fall_distance)),
+            _ => {}
+        }
+        if self.on_ground {
+            self.fall_distance = 0.0;
+        }
     }
 
     fn inside_effect(&mut self, k: u8, c: [i32; 3], precise: bool, w: &dyn World, t: &Tables) {

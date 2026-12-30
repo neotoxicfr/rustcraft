@@ -584,10 +584,11 @@ fn a_summoned_mob_faces_south_exactly() {
     finish(p, dir);
 }
 
-/// The mobs of a natural group look a random way, but their head stays to the south but for a few
-/// degrees and their body too, until they walk or look at something. Before: both turned at once.
+/// The mobs of a natural group look a random way, their head another one, anywhere on the circle
+/// (up to 26.3: to the south but for a few degrees), and their body stays to the south until they walk or
+/// look at something. Before: all turned at once.
 #[test]
-fn a_naturally_spawned_mob_keeps_its_head_to_the_south() {
+fn a_naturally_spawned_mob_keeps_its_body_to_the_south() {
     let (mut p, dir) = open("m16-natural-facing");
     cmd(&mut p, "gamerule spawn_mobs true");
     p.s.mobs.list.iter_mut().for_each(|m| m.removed = true);
@@ -599,11 +600,12 @@ fn a_naturally_spawned_mob_keeps_its_head_to_the_south() {
     let born: Vec<&Mob> = p.s.mobs.list.iter().filter(|m| !m.removed).collect();
     assert!(born.len() >= 3, "setup: {} animals", born.len());
     for m in &born {
-        assert!((0.0..std::f32::consts::TAU).contains(&m.head_yaw), "head of {:?}: {}", m.kind, m.head_yaw);
+        assert!((0.0..360.0).contains(&m.head_yaw), "head of {:?}: {}", m.kind, m.head_yaw);
         // A slime that took another size than the smallest turned as a whole to its head.
         let body = if m.kind == Kind::Slime && m.cube.size != 1 { m.head_yaw } else { 0.0 };
         assert_eq!(m.body_yaw, body, "body of {:?}", m.kind);
     }
+    assert!(born.iter().any(|m| m.head_yaw > 10.0), "every head to the south");
     assert!(born.iter().any(|m| m.head_yaw != 0.0), "heads a few degrees off");
     assert!(born.iter().any(|m| m.yaw > std::f32::consts::TAU), "yaws of any value");
     finish(p, dir);

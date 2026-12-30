@@ -97,7 +97,7 @@ fn expected_slide_draws(rng: &mut crate::mobs::jrand::JRand, n: usize) -> (usize
 }
 
 /// A zombie falling along the side of a honey column slides: its speed is the honey rule's,
-/// its fall forgotten, and the world's random decides the slide sound and particles (event 53),
+/// its fall forgotten but for this movement, and the world's random decides the slide sound and particles (event 53),
 /// one draw in five each, once per slide (the second honey cell its box spans sees it already
 /// slowed). Before, a mob fell past honey as past any block.
 #[test]
@@ -124,7 +124,7 @@ fn mob_slides_down_honey_with_its_effects() {
         let _ = w.p.s.inside_blocks(&mut Who::Mob(&mut m));
         let want = rc_physics::honey_slide(pos, [0.02, -0.4, 0.0], false, m.width(), column).expect("slides");
         assert_eq!(m.vel, want, "honey speed");
-        assert_eq!(m.fall_distance, 0.0, "fall forgotten");
+        assert!((m.fall_distance - 0.4).abs() < 1.0e-9, "fall kept: {}", m.fall_distance);
         evs.extend(w.p.take_events());
     }
     let (sounds, particles) = expected_slide_draws(&mut expected, rounds);

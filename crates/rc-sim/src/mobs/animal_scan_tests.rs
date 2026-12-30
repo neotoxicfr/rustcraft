@@ -284,9 +284,8 @@ fn compare_visible(s: &mut Server) -> Seen {
     seen
 }
 
-/// A path restarted from a moved path leaves the same navigation as from a copied one: the
-/// paths compared and, among them, the restarts that were accepted (a refusal on both sides is
-/// the same answer too, but proves nothing of the navigation it leaves).
+/// A nautilus or a dolphin sent again along the path it already follows keeps its time to move; along
+/// another one it starts counting again: the paths tried and, among them, those that were accepted.
 fn compare_path_restart(s: &mut Server) -> (usize, usize) {
     let (mut compared, mut accepted) = (0, 0);
     for i in slots_of(s, &[Kind::Nautilus, Kind::Dolphin]) {
@@ -294,13 +293,15 @@ fn compare_path_restart(s: &mut Server) -> (usize, usize) {
         let at = m.block_pos();
         let target = [(at[0] + 6).min(38), -62, at[2].clamp(-6, 6) - 3];
         if let Some(path) = s.create_path(&mut m, target, 0) {
-            m.nav.path = Some(path);
-            let (mut moved, mut copied) = (m.clone(), m.clone());
-            let p = moved.nav.path.take();
-            let started = s.move_to_path(&mut moved, p, 1.0);
-            let p = copied.nav.path.clone();
-            assert_eq!(started, s.move_to_path(&mut copied, p, 1.0), "mob {}: other path start", m.id);
-            assert_eq!(format!("{:?}", moved.nav), format!("{:?}", copied.nav), "mob {}: other navigation", m.id);
+            m.nav.last_stuck_check = -7;
+            m.nav.path = Some(path.clone());
+            let (mut kept, mut other) = (m.clone(), m.clone());
+            let started = s.move_to_path(&mut kept, Some(path.clone()), 1.0);
+            assert_eq!(kept.nav.last_stuck_check, -7, "mob {}: the same path gave it time", m.id);
+            other.nav.path = None;
+            assert_eq!(started, s.move_to_path(&mut other, Some(path), 1.0), "mob {}: other path start", m.id);
+            let checked = if started { other.nav.tick } else { -7 };
+            assert_eq!(other.nav.last_stuck_check, checked, "mob {}: a new path", m.id);
             compared += 1;
             accepted += usize::from(started);
         }

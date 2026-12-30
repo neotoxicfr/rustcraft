@@ -555,7 +555,7 @@ fn shared_layers_scene(k: &Kit) -> Vec<Entity> {
         }
         e.meta.insert(0, Meta::Byte(0));
         let data = [i % types as i32, i % professions as i32, 1 + i % 5];
-        e.meta.insert(if e.kind == "villager" { 19 } else { 20 }, Meta::Villager(data));
+        e.meta.insert(if e.kind == "villager" { 19 } else { 21 }, Meta::Villager(data));
         if i % 7 == 0 {
             e.meta.insert(16, Meta::Bool(true));
         }

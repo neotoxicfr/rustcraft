@@ -543,12 +543,12 @@ impl Server {
         }
     }
 
-    /// The stand dies, its death attributed to `author` (none: the stand itself, the source of
-    /// its `entity_die` event).
+    /// The stand dies by the hand of `author`, itself the source of its `entity_die` event.
     pub(super) fn stand_kill(&mut self, id: i32, pos: [f64; 3], author: Option<Ent>) {
         self.deco_remove(id);
-        self.game_event_src("minecraft:entity_die", pos, Some(event_source(author)), None);
-        self.catalyst_hears_decoration_death(pos, author, true);
+        let src = crate::mobs::recent::vibration::Src::Broken { by: author, stand: true };
+        self.game_event_src("minecraft:entity_die", pos, Some(src), None);
+        self.catalyst_hears_stand_death(pos);
     }
 
     /// Oak plank fragments.

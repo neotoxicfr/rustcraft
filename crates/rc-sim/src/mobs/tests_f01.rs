@@ -330,7 +330,7 @@ fn zombie_converts_villager() {
             Event::Entity(EntityEvent::Add(a)) if a.kind == zv => zv_id = Some(a.id),
             Event::Entity(EntityEvent::Data { id, values }) if Some(*id) == zv_id => {
                 farmer |= values.iter().any(|(i, v)| {
-                    *i == 20 && matches!(v, rc_packets::entity::Meta::Villager([_, p, 2]) if *p == farmer_id)
+                    *i == 21 && matches!(v, rc_packets::entity::Meta::Villager([_, p, 2]) if *p == farmer_id)
                 });
             }
             _ => {}

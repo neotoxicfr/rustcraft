@@ -134,9 +134,12 @@ impl Server {
         let g = f64::from(0.2f32);
         let grown = rc_physics::Aabb { min: b.min.map(|v| v - g), max: b.max.map(|v| v + g) };
         if grown.intersects(&tb) {
-            self.mob_attack(m, t);
+            // It goes back up whatever happens, but only bites what it sees.
             m.x.swoop = false;
-            self.mob_level_event(m, 1039, m.block_pos(), 0);
+            if self.line_of_sight(m, t) {
+                self.mob_attack(m, t);
+                self.mob_level_event(m, 1039, m.block_pos(), 0);
+            }
         } else if m.horizontal_collision || m.hurt_time > 0 {
             m.x.swoop = false;
         }

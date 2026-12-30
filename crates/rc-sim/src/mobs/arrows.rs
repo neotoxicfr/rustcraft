@@ -57,7 +57,7 @@ impl Server {
         let zd = tp[2] - m.pos()[2];
         let dist = (xd * xd + zd * zd).sqrt();
         let unc = (14 - diff * 4) as f32;
-        a.shoot([xd, yd + dist * f64::from(0.2f32), zd], 1.6, unc);
+        a.shoot([xd, yd + dist * 0.2, zd], 1.6, unc);
         self.proj_spawn(a, &ammo);
         let p = 1.0 / (m.rng.next_float() * 0.4 + 0.8);
         self.mob_sound(m, "minecraft:entity.skeleton.shoot", 1.0, p);

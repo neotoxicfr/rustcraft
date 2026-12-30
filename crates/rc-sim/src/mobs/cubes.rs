@@ -27,7 +27,7 @@ use crate::server::Server;
 const MOON: [f32; 8] = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
 const SLIME_SALT: i64 = 987_234_911;
 /// "Body" equipment slot (item absorbed by the sulfur cube).
-const BODY: usize = 6;
+pub(crate) const BODY: usize = 6;
 
 /// Sulfur cube archetype (`sulfur_cube_archetype/*.json`).
 #[derive(Debug, Clone)]
@@ -44,12 +44,15 @@ pub struct Archetype {
     pub contact: Option<(String, Value, bool)>,
     pub kb: (f32, f32),
     pub sound: Sounds,
+    /// Effects tied to where the cube stands, like those of an enchantment (`location_changed`).
+    pub located: Vec<Value>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Sounds {
-    pub hit: String,
-    pub push: String,
+    /// `None`: hit or pushed in silence.
+    pub hit: Option<String>,
+    pub push: Option<String>,
     pub push_threshold: f32,
     pub push_cooldown: f32,
 }
@@ -57,8 +60,8 @@ pub struct Sounds {
 impl Default for Sounds {
     fn default() -> Sounds {
         Sounds {
-            hit: "minecraft:entity.sulfur_cube.regular.hit".into(),
-            push: "minecraft:entity.sulfur_cube.regular.push".into(),
+            hit: Some("minecraft:entity.sulfur_cube.regular.hit".into()),
+            push: Some("minecraft:entity.sulfur_cube.regular.push".into()),
             push_threshold: 0.2,
             push_cooldown: 0.5,
         }
@@ -127,10 +130,10 @@ impl Default for CubeState {
     }
 }
 
-/// The direction a cube turns to from its first tick, until its goals choose another: the angle, in
-/// radians, that every creature is made with, brought to degrees for the cubes alone.
+/// The direction a cube turns to from its first tick, until its goals choose another: the angle that
+/// every creature is made with, in degrees, taken for radians by the cubes alone.
 pub(crate) fn first_direction(rng: &mut super::jrand::JRand) -> f32 {
-    let made_with = rng.next_float() * std::f32::consts::TAU;
+    let made_with = rng.next_float() * 360.0;
     180.0 * made_with / std::f32::consts::PI
 }
 
@@ -1033,9 +1036,11 @@ impl Server {
         let pv = [dir[0] * speed, up * speed, dir[2] * speed];
         m.needs_sync = true;
         let thr = f64::from(m.cube.sounds.push_threshold);
-        if pv[0] * pv[0] + pv[1] * pv[1] + pv[2] * pv[2] > thr * thr && m.cube.push_sound_cd <= 0 {
+        if pv[0] * pv[0] + pv[1] * pv[1] + pv[2] * pv[2] > thr * thr
+            && m.cube.push_sound_cd <= 0
+            && let Some(s) = m.cube.sounds.push.clone()
+        {
             m.cube.push_sound_cd = (m.cube.sounds.push_cooldown * 20.0) as i32;
-            let s = m.cube.sounds.push.clone();
             self.cube_sound(m, &s, 1.0, 1.0);
         }
         for (v, p) in m.vel.iter_mut().zip(pv) {
@@ -1203,8 +1208,9 @@ impl Server {
         };
         m.vel = sulfur_kb_velocity(m.vel, &k);
         m.needs_sync = true;
-        let s = m.cube.sounds.hit.clone();
-        self.cube_sound(m, &s, 1.0, 1.0);
+        if let Some(s) = m.cube.sounds.hit.clone() {
+            self.cube_sound(m, &s, 1.0, 1.0);
+        }
     }
 
     // ----- Absorbed item, archetypes -----
@@ -1224,7 +1230,7 @@ impl Server {
         out
     }
 
-    fn matching_archetypes(&mut self, s: &Stack) -> Vec<Archetype> {
+    pub(crate) fn matching_archetypes(&mut self, s: &Stack) -> Vec<Archetype> {
         let all = self.archetypes();
         all.into_iter()
             .filter(|a| {
@@ -1290,6 +1296,7 @@ impl Server {
                 m.cube.applied.push(a.id.clone());
             }
         }
+        self.cube_item_location(m, previous);
     }
 
     /// Pickup of an absorbable block on the ground (range 1; 0; 1).
@@ -1402,9 +1409,15 @@ impl Server {
                 return Some(false);
             }
             self.sulfur_prime(m, false);
+            let r = &mut self.bs.rng;
             if item == "minecraft:flint_and_steel" {
+                let pitch = r.next_float() * 0.4 + 0.8;
+                let at = m.block_pos().map(|v| f64::from(v) + 0.5);
+                self.play_sound("minecraft:item.flintandsteel.use", 7, at, 1.0, pitch);
                 self.hurt_item(slot, 1);
             } else {
+                let pitch = (r.next_float() - r.next_float()) * 0.2 + 1.0;
+                self.block_sound(m.block_pos(), "minecraft:item.firecharge.use", 1.0, pitch);
                 self.sulfur_consume(slot);
             }
             // "Used" statistic of the item held AFTER the use, like the game: the last fire
@@ -1446,7 +1459,7 @@ impl Server {
     /// One `item` into the cube, given by hand or by a dispenser: a small cube takes nothing, a
     /// full one only another item, and drops the one it had. True if it took it.
     pub(crate) fn sulfur_swallow(&mut self, m: &mut Mob, item: &Stack) -> bool {
-        if m.is_baby() {
+        if m.is_baby() || m.is_primed() {
             return false;
         }
         let full = m.equipment[BODY].clone();
@@ -1470,9 +1483,9 @@ impl Server {
     pub(super) fn sulfur_shear(&mut self, m: &mut Mob) {
         if let Some(removed) = self.mob_set_item_slot(m, BODY, None) {
             self.sulfur_eject(m, removed);
+            self.cube_sound(m, "minecraft:entity.sulfur_cube.eject", 1.0, 1.0);
+            m.cube.pickup_timer = 100;
         }
-        self.cube_sound(m, "minecraft:entity.sulfur_cube.eject", 1.0, 1.0);
-        m.cube.pickup_timer = 100;
     }
 
     fn sulfur_consume(&mut self, slot: usize) {
@@ -1630,11 +1643,12 @@ fn parse_archetype(id: &str, v: &Value) -> Archetype {
             k["vertical_power"].as_f64().unwrap_or(0.06) as f32,
         ),
         sound: Sounds {
-            hit: s["hit_sound"].as_str().map_or(d.hit, str::to_owned),
-            push: s["push_sound"].as_str().map_or(d.push, str::to_owned),
+            hit: if s.is_object() { s["hit_sound"].as_str().map(str::to_owned) } else { d.hit },
+            push: if s.is_object() { s["push_sound"].as_str().map(str::to_owned) } else { d.push },
             push_threshold: s["push_sound_impulse_threshold"].as_f64().map_or(d.push_threshold, |x| x as f32),
             push_cooldown: s["push_sound_cooldown"].as_f64().map_or(d.push_cooldown, |x| x as f32),
         },
+        located: v["location_based_effects"].as_array().cloned().unwrap_or_default(),
     }
 }
 

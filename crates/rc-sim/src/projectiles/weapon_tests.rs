@@ -129,7 +129,7 @@ fn a_bow_taking_the_place_of_the_item_in_use_does_not_shoot() {
     assert!(p.s.life.vit.using.is_some(), "use not started");
     p.s.slots[slot] = Some(stack("minecraft:bow", 1));
     assert!(!p.s.proj_release(), "release handled as the bow's");
-    p.s.on_hand_action(5);
+    p.s.on_hand_action(6);
     assert!(p.s.life.vit.using.is_none(), "use not ended");
     assert!(p.s.proj.list.is_empty(), "arrow shot by a bow never drawn");
     assert_eq!(p.s.slots[9].as_ref().map(|s| s.count), Some(5));

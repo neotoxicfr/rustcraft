@@ -344,6 +344,11 @@ impl App {
                             eprintln!("explosion: knockback {impulse:?}, velocity {:?}", self.player.vel);
                         }
                     }
+                    // Knockback or explosion on the vehicle the local player pilots, moved here.
+                    rc_client::EntityEvent::Motion { id, velocity } => self.riding.vehicle_thrown(id, |_| velocity),
+                    rc_client::EntityEvent::Push { id, impulse } => {
+                        self.riding.vehicle_thrown(id, |v| std::array::from_fn(|i| v[i] + impulse[i]));
+                    }
                     // The local player's own arm: its effects change how long it swings.
                     rc_client::EntityEvent::Swing { id, hand, kind, duration } if id == self.player_id => {
                         let duration = self.own_swing_ticks(duration);

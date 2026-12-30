@@ -286,7 +286,7 @@ fn destroy_blocks(s: &mut Server, m: &mut Mob) {
         }
     }
     if destroyed {
-        s.level_event(1022, b, 0);
+        s.mob_level_event(m, 1022, b, 0);
     }
 }
 
@@ -320,7 +320,8 @@ pub fn before_hurt(s: &Server, m: &mut Mob, ty: &str, by: Option<Ent>) -> Option
     if m.wither.inv > 0 && !s.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
         return Some(false);
     }
-    // Armor: arrows, tridents and wind charges have no effect (direct source).
+    // Armor: arrows, tridents and wind charges have no effect (direct source); the ice balls, thrown
+    // like harmless things, are stopped where they hit.
     if powered(m) && matches!(ty, "minecraft:arrow" | "minecraft:trident" | "minecraft:wind_charge") {
         return Some(false);
     }

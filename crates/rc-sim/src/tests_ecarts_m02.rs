@@ -509,6 +509,8 @@ fn build_limit_is_told_for_what_would_be_placed() {
         ("minecraft:water_bucket", 2),
         ("minecraft:cod_bucket", 2),
         ("minecraft:powder_snow_bucket", 2),
+        ("minecraft:flint_and_steel", 2),
+        ("minecraft:fire_charge", 2),
         ("minecraft:sulfur_cube_bucket", 0),
         ("minecraft:bucket", 0),
         ("minecraft:stick", 0),

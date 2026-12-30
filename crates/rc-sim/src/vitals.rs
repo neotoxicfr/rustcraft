@@ -56,8 +56,11 @@ pub struct Vitals {
     pub sent_frozen: Option<i32>,
     pub fire: i32,
     pub fall: f64,
-    /// In water when its fluids were last read (own tick, then each movement out of water).
+    /// In water and in lava when its fluids were last read (own tick), and whether its movements
+    /// went through water since: what its fall goes by.
     pub in_water: bool,
+    pub in_lava: bool,
+    pub crossed_water: bool,
     /// Impulse context (wind charge jump): impact point whose height bounds the next fall, and
     /// grace ticks before a landing can forget it.
     pub impulse_impact: Option<[f64; 3]>,
@@ -206,6 +209,8 @@ impl Vitals {
         let health = float(p, "Health").unwrap_or(20.0);
         Vitals {
             health,
+            in_lava: false,
+            crossed_water: false,
             food: int(p, "foodLevel").unwrap_or(20) as i32,
             saturation: float(p, "foodSaturationLevel").unwrap_or(5.0),
             exhaustion: float(p, "foodExhaustionLevel").unwrap_or(0.0),
@@ -722,8 +727,8 @@ impl Server {
                 _ => d,
             };
         }
-        // Exactly zero (snowball, egg, pearl, peaceful difficulty) is no hit for a player.
-        if d == 0.0 {
+        // Exactly zero (egg, pearl, peaceful difficulty) is no hit for a player, except a snowball's.
+        if d == 0.0 && !src.lands_at_zero {
             return false;
         }
         // Any hit not refused above wakes a sleeper, even one the shield or the invulnerability
@@ -737,8 +742,8 @@ impl Server {
         // W8c: blocking item (shield), before the invulnerability window.
         let in_use = self.using_blocks_attacks();
         let parried = self.apply_item_blocking(ty, d, &src);
-        d -= parried;
-        let blocked = parried > 0.0;
+        let blocked = parried.is_some();
+        d -= parried.unwrap_or(0.0);
         // A hit that damages helmets (falling block, anvil, stalactite) wears a worn head piece
         // (⌊d/4⌋, at least 1) and loses a quarter, like any living entity.
         if self.slots[5].is_some() && self.damage_tag(ty, "damages_helmet") {
@@ -1473,10 +1478,6 @@ impl Server {
         }
         self.life.inside_old = Some(from);
         if let Some((to, wanted)) = self.player_velocity_tick() {
-            let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-            if self.life.vit.fall != 0.0 && self.player_move_resets_fall(from, d) {
-                self.life.vit.fall = 0.0;
-            }
             self.life.inside.record(from, to, wanted);
             self.pos = to;
         }
@@ -1549,7 +1550,7 @@ impl Server {
     }
 
     /// The player's own tick forgets its fall where it is: riding anything (whatever it fell from
-    /// before getting on), in creative flight, touching water, or climbing out of any liquid. The
+    /// before getting on), in creative flight, or climbing out of any liquid. The
     /// movements received since then count from zero: the last small descent down a ladder is
     /// still a landing.
     fn own_tick_cancels_fall(&mut self) {
@@ -1558,7 +1559,7 @@ impl Server {
         }
         let cancelled = self.player_riding_any() || self.flying || {
             let (water, lava, _) = self.player_fluids();
-            water > 0.0 || (lava <= 0.0 && self.player_on_climbable())
+            water <= 0.0 && lava <= 0.0 && self.player_on_climbable()
         };
         if cancelled {
             self.life.vit.fall = 0.0;
@@ -1578,8 +1579,8 @@ impl Server {
         // Lava touching the player's box, not only at its feet.
         let (water, lava, _) = self.player_fluids();
         let in_lava = lava > 0.0;
-        self.life.vit.in_water = water > 0.0;
-        // Game order: entity fire, lava that cushions the fall, void; then suffocation and
+        (self.life.vit.in_water, self.life.vit.in_lava, self.life.vit.crossed_water) = (water > 0.0, in_lava, false);
+        // Game order: entity fire, void; then suffocation and
         // drowning. The crossed blocks come later in the tick (`block_effects`).
         if self.life.vit.fire > 0 {
             if self.life.vit.fire % 20 == 0 && !in_lava {
@@ -1592,9 +1593,6 @@ impl Server {
         // or rain stays shown one more tick, and an invulnerable player's capped counter shows
         // its one tick.
         self.life.vit.on_fire_sent = self.life.vit.fire > 0;
-        if in_lava {
-            self.life.vit.fall *= 0.5;
-        }
         if self.pos[1] < f64::from(self.dim.height.min_y - 64) {
             self.hurt("minecraft:out_of_world", 4.0);
         }
@@ -1640,33 +1638,33 @@ impl Server {
         self.player_freezing(inside.in_powder_snow);
     }
 
-    /// Can freeze: neither a spectator nor wearing an armor piece in `#freeze_immune_wearables`.
+    /// Can freeze: neither a spectator, nor burning, nor wearing an armor piece in
+    /// `#freeze_immune_wearables`.
     pub(crate) fn player_can_freeze(&self) -> bool {
         self.game_mode != 3
+            && self.life.vit.fire <= 0
             && !(2..=6)
                 .filter_map(|k| self.equip_stack(k))
                 .any(|s| self.item_tag(&s.id, "minecraft:freeze_immune_wearables"))
     }
 
     /// Player freezing (like the mobs), after the crossed-block pass, which adds 1 per tick in
-    /// powder snow (up to 140): −2 outside snow or if it cannot freeze; slowdown in proportion
-    /// above a block; 1 freeze damage every 40 ticks once frozen; counter sent to the client
-    /// (data 7: frost overlay).
+    /// powder snow (up to 140), like the freezing effect: −2 without either or if it cannot
+    /// freeze; slowdown in proportion; 1 freeze damage every 40 ticks once frozen, 1.5 with the
+    /// effect; counter sent to the client (data 7: frost overlay).
     fn player_freezing(&mut self, in_snow: bool) {
         const REQUIRED: i32 = crate::inside_blocks::FREEZE_REQUIRED;
         let can_freeze = self.player_can_freeze();
+        let by_effect = self.fx().get("minecraft:freezing").is_some();
         let v = &mut self.life.vit;
-        if !in_snow || !can_freeze {
+        if !(in_snow || by_effect) || !can_freeze {
             v.ticks_frozen = (v.ticks_frozen - 2).max(0);
         }
-        // Slowed down in proportion while the block 0.2 under the feet is not air.
-        let frozen = v.ticks_frozen;
-        let slowed = frozen > 0 && !self.phys.is_air(self.st(self.player_on_pos().1));
-        let taken = -0.05 * (frozen.min(REQUIRED) as f32 / REQUIRED as f32);
-        self.life.attrs.set_frost(if slowed { f64::from(taken) } else { 0.0 });
+        let taken = -0.05 * (v.ticks_frozen.min(REQUIRED) as f32 / REQUIRED as f32);
+        self.life.attrs.set_frost(f64::from(taken));
         let v = &mut self.life.vit;
         if v.age.is_multiple_of(40) && v.ticks_frozen >= REQUIRED && can_freeze {
-            self.hurt("minecraft:freeze", 1.0);
+            self.hurt("minecraft:freeze", if by_effect { 1.5 } else { 1.0 });
         }
         let t = self.life.vit.ticks_frozen;
         if self.life.vit.sent_frozen != Some(t) && (self.life.vit.sent_frozen.is_some() || t != 0) {
@@ -1713,14 +1711,14 @@ impl Server {
         }
         let d = [self.pos[0] - before[0], self.pos[1] - before[1], self.pos[2] - before[2]];
         // A packet that moves nothing still lands a falling player (ground reached where it was).
-        if d == [0.0; 3] && !(self.on_ground && self.life.vit.fall > 0.0) {
+        if d == [0.0; 3] && self.life.vit.fall == 0.0 {
             self.impulse_after_move(0.0);
             return;
         }
-        // A fast fall through water or a fall-cancelling block (ladder, vines, cobweb…) within
-        // this move restarts the fall from zero, before the landing.
-        if self.life.vit.fall != 0.0 && self.player_move_resets_fall(before, d) {
-            self.life.vit.fall = 0.0;
+        // Water, a portal or a fall-cancelling block (ladder, vines, cobweb…) met on the way down
+        // acts before the descent counts.
+        if d[1] < 0.0 {
+            self.player_crossed_by_fall(&[crate::inside_blocks::Move::straight(before, self.pos)]);
         }
         self.movement_exhaustion(was_on_ground, d);
         self.fall_after_move(d[1]);
@@ -1739,14 +1737,28 @@ impl Server {
         self.impulse_after_move(d[1]);
     }
 
-    /// [`Server::move_resets_fall`] for the player: the End's portals forget its fall too, and a
-    /// Nether portal when the rules make it act at once.
-    pub(crate) fn player_move_resets_fall(&self, before: [f64; 3], d: [f64; 3]) -> bool {
-        self.move_resets_fall(before, d, |s| {
-            self.phys.is_end_portal(s)
-                || (self.state_name(s) == "minecraft:nether_portal"
-                    && self.mob_rule_int("minecraft:players_nether_portal_default_delay", 80) == 0)
-        })
+    /// What the player's movements `moves` crossed that forgets its fall: the blocks that cancel
+    /// falls, the End's portals, a Nether portal when the rules make it act at once; the water met
+    /// counts until its fluids are read again.
+    pub(crate) fn player_crossed_by_fall(&mut self, moves: &[crate::inside_blocks::Move]) {
+        let nether = (self.mob_rule_int("minecraft:players_nether_portal_default_delay", 80) == 0)
+            .then(|| self.default_state("minecraft:nether_portal"))
+            .map(|s| self.view().block(s));
+        let (feet, bbox) = (self.pos, self.player_aabb());
+        let mut seen = std::mem::take(&mut self.contact.fall_cells);
+        let crossed = rc_physics::crossed_by_fall(
+            moves.iter().map(crate::inside_blocks::Move::parts),
+            |p| bbox.offset(p[0] - feet[0], p[1] - feet[1], p[2] - feet[2]),
+            |s| self.phys.is_end_portal(s) || nether.is_some_and(|n| self.view().block(s) == n),
+            &mut seen,
+            &self.world(),
+            &self.phys,
+        );
+        self.contact.fall_cells = seen;
+        self.life.vit.crossed_water |= crossed.water;
+        if crossed.forgotten {
+            self.life.vit.fall = 0.0;
+        }
     }
 
     /// After a movement: the impulse context is forgotten (once the grace has elapsed) on the
@@ -1812,24 +1824,14 @@ impl Server {
         self.life.vit.exhaust(rate * cm * 0.01, invul);
     }
 
-    /// The fall after a movement of `dy`: its descent added (converted to 32-bit float like in the
-    /// game) unless the player touches water, which forgets the fall, or was in water until this
-    /// movement; then the landing.
+    /// The fall after a movement of `dy`: its descent added, water (in it at its last tick, or met
+    /// since) forgets it all, lava halves it; then the landing.
     pub(crate) fn fall_after_move(&mut self, dy: f64) {
         if self.life.vit.fall == 0.0 && dy >= 0.0 {
             return; // nothing fallen, nothing to add
         }
-        if !self.life.vit.in_water && self.player_fluids().0 > 0.0 {
-            self.life.vit.in_water = true;
-        }
-        if self.life.vit.in_water {
-            self.life.vit.fall = 0.0;
-            return;
-        }
-        let before = self.life.vit.fall;
-        if dy < 0.0 {
-            self.life.vit.fall -= f64::from(dy as f32);
-        }
+        let vit = &mut self.life.vit;
+        vit.fall = rc_physics::fall_after(vit.fall, dy, vit.in_water || vit.crossed_water, vit.in_lava);
         if self.on_ground {
             // Effect block: 0.2 below the feet, in the column of the main supporting block (fall
             // rule, dust, trampling; edge of a full block above a field: the full block).
@@ -1838,18 +1840,16 @@ impl Server {
             let effect_st = self.state_at(effect).unwrap_or(0);
             // G5-F04: landing after a smash on a target on the ground: up to 200 block particles
             // on top of the block (50 per block of fall), before the dust.
-            if self.life.vit.extra_fall_particles && before > 0.0 {
+            let fall = self.life.vit.fall;
+            if self.life.vit.extra_fall_particles && fall > 0.0 {
                 let top = [f64::from(effect[0]) + 0.5, f64::from(effect[1]) + 1.0, f64::from(effect[2]) + 0.5];
-                let n = (50.0 * before).clamp(0.0, 200.0) as i32;
+                let n = (50.0 * fall).clamp(0.0, 200.0) as i32;
                 self.block_particles(effect_st, top, [0.3; 3], 0.15, n);
                 self.life.vit.extra_fall_particles = false;
             }
-            // Landing dust, before the block's rule, on the fall from before this movement.
-            if before > 0.0 {
-                self.fall_dust(self.pos, effect, before, self.safe_fall_distance());
-            }
-            let fall = self.life.vit.fall;
             if fall > 0.0 {
+                // Landing dust, before the block's rule.
+                self.fall_dust(self.pos, effect, fall, self.safe_fall_distance());
                 // Honey block: the player's own client plays the slide sound, the others hear it
                 // from here; event 54 (jump particles) goes out to everyone, player included.
                 let honey = self.phys.is_honey(effect_st);
@@ -2172,17 +2172,17 @@ impl Server {
         None
     }
 
-    /// Hand actions (`player_action` 3 drop all, 4 drop one, 5 release, 6 swap).
+    /// Hand actions (`player_action` 4 drop all, 5 drop one, 6 release, 7 give up the use, 8 swap).
     pub(crate) fn on_hand_action(&mut self, action: i32) {
-        if self.game_mode == 3 && action != 5 {
+        if self.game_mode == 3 && !matches!(action, 6 | 7) {
             return;
         }
         match action {
-            3 | 4 => {
+            4 | 5 => {
                 self.mobs.attack_ticker = 0;
                 let slot = 36 + self.held as usize;
                 let Some(mut s) = self.slots[slot].take() else { return };
-                let out = if action == 3 || s.count <= 1 {
+                let out = if action == 4 || s.count <= 1 {
                     s
                 } else {
                     let one = Stack { count: 1, ..s.clone() };
@@ -2199,8 +2199,8 @@ impl Server {
                     self.life.vit.using = None;
                 }
             }
-            5 => self.stop_using(),
-            6 => {
+            6 | 7 => self.stop_using(),
+            8 => {
                 let main = 36 + self.held as usize;
                 self.slots.swap(main, 45);
                 // Each hand reacts to what it receives: a shield sounds in the off hand.
@@ -2304,11 +2304,16 @@ impl Server {
             return;
         }
         let (sound, drink) = (c.sound.clone(), c.is_drink());
+        if sound.is_empty() {
+            return;
+        }
         let r = &mut self.life.rng;
-        let eat_volume = if r.next_bool() { 0.5 } else { 1.0 };
-        let eat_pitch = 1.0 + 0.2 * (r.next_float() - r.next_float());
-        let drink_pitch = r.next_float() * 0.1 + 0.9;
-        let (volume, pitch) = if drink { (0.5, drink_pitch) } else { (eat_volume, eat_pitch) };
+        let (volume, pitch) = if drink {
+            (0.5, r.next_float() * 0.1 + 0.9)
+        } else {
+            let volume = if r.next_bool() { 0.5 } else { 1.0 };
+            (volume, 1.0 + 0.2 * (r.next_float() - r.next_float()))
+        };
         self.play_sound_for_others(&sound, 7, self.pos, volume, pitch);
     }
 
@@ -2335,8 +2340,8 @@ impl Server {
         // The consumption sound first, to the others (the player's own client plays it).
         self.consume_sound_for_others(slot, None);
         if let Some((nutrition, sat, _)) = self.life.items.food(&s) {
-            // Food: the consumable's sound is broadcast to everyone (the eater included), neutral
-            // category, volume 1, triangular pitch around 1 (spread 0.4), before the burp.
+            // Food: the consumable's sound, if it has one, made by the eater like the burp that
+            // follows (its own client plays both): volume 1, triangular pitch around 1 (spread 0.4).
             let sound = match &cons["sound"] {
                 serde_json::Value::String(t) => Some(t.as_str()),
                 o => o["sound_id"].as_str(),
@@ -2344,13 +2349,13 @@ impl Server {
             if let Some(sound) = sound {
                 let rng = &mut self.life.rng;
                 let pitch = 1.0 + 0.4 * (rng.next_float() - rng.next_float());
-                self.play_sound(sound, 6, self.pos, 1.0, pitch);
+                self.play_sound_for_others(sound, 7, self.pos, 1.0, pitch);
             }
             let v = &mut self.life.vit;
             v.food = (v.food + nutrition).clamp(0, 20);
             v.saturation = (v.saturation + sat).clamp(0.0, v.food as f32);
             let pitch = self.life.rng.next_float() * 0.1 + 0.9;
-            self.play_sound("minecraft:entity.player.burp", 7, self.pos, 0.5, pitch);
+            self.play_sound_for_others("minecraft:entity.player.burp", 7, self.pos, 0.5, pitch);
         }
         self.consume_effects(&s); // S7: potions, milk, golden apple…
         self.s9_consumed(&s); // S9: statistic, `consume_item`

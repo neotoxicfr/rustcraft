@@ -933,6 +933,8 @@ impl Server {
         if look {
             m.head_yaw_o = yaw;
             m.body_yaw = yaw;
+        } else {
+            m.look_forced = true;
         }
     }
 

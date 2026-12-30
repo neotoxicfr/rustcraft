@@ -13,7 +13,9 @@ use serde_json::Value;
 use super::{Hit, Role, Side, slot_matches};
 use crate::attrs::EquipMod;
 use crate::commands::args;
+use crate::mobs::cubes::{Archetype, BODY};
 use crate::mobs::mob::{Mob, SLOT_NAMES, intern};
+use crate::mobs::species::Kind;
 use crate::player::Stack;
 use crate::progress::pred::Ctx;
 use crate::projectiles::ench::level_value;
@@ -40,6 +42,13 @@ struct Worn {
     active: Vec<(usize, String, usize)>,
     /// Modifiers of a mob's attributes that the simulation does not model.
     mods: Vec<EquipMod>,
+}
+
+impl Worn {
+    /// Itself, unless it holds nothing.
+    fn kept(self: Box<Worn>) -> Option<Box<Worn>> {
+        (self.items.iter().any(Option::is_some) || !self.active.is_empty()).then_some(self)
+    }
 }
 
 impl WornEffects {
@@ -116,9 +125,58 @@ impl Server {
             let mut wearer = Hit { ty: "", victim: Side::Mob(m), attacker: None, proj: None, direct: false };
             self.worn_location_effects(&mut wearer, &mut state, items, moved);
         }
+        if m.kind == Kind::SulfurCube && m.alive() && (state.last != Some(place) || grounded && !state.grounded) {
+            let item = m.equipment[BODY].clone();
+            self.cube_located_effects(m, &mut state, item.as_ref(), None);
+        }
         state.last = Some(place);
         state.grounded = grounded;
         m.worn = state;
+    }
+
+    /// The item a sulfur cube swallowed changed: the effects its archetypes had where it stands stop,
+    /// and those of the archetypes `previous` did not have start.
+    pub(crate) fn cube_item_location(&mut self, m: &mut Mob, previous: Option<&Stack>) {
+        let mut state = std::mem::take(&mut m.worn);
+        let former = previous.map(|s| self.matching_archetypes(s)).unwrap_or_default();
+        if let Some(mut worn) = state.worn.take() {
+            let mut wearer = Hit { ty: "", victim: Side::Mob(m), attacker: None, proj: None, direct: false };
+            for a in &former {
+                for (rank, x) in a.located.iter().enumerate() {
+                    if let Some(i) = worn.active.iter().position(|(_, id, r)| *id == a.id && *r == rank) {
+                        worn.active.remove(i);
+                        self.stop_worn(&mut wearer, &mut worn, &x["effect"], 1, BODY);
+                    }
+                }
+            }
+            state.worn = worn.kept();
+        }
+        let item = m.equipment[BODY].clone();
+        self.cube_located_effects(m, &mut state, item.as_ref(), Some(&former));
+        m.worn = state;
+    }
+
+    /// The effects the archetypes of `item`, that the sulfur cube `m` swallowed, have where it
+    /// stands; but those of `former`.
+    fn cube_located_effects(
+        &mut self,
+        m: &mut Mob,
+        state: &mut WornEffects,
+        item: Option<&Stack>,
+        former: Option<&[Archetype]>,
+    ) {
+        let Some(item) = item else { return };
+        let mut now = self.matching_archetypes(item);
+        now.retain(|a| !a.located.is_empty() && !former.is_some_and(|f| f.iter().any(|b| b.id == a.id)));
+        if now.is_empty() {
+            return;
+        }
+        let mut worn = state.worn.take().unwrap_or_default();
+        let mut wearer = Hit { ty: "", victim: Side::Mob(m), attacker: None, proj: None, direct: false };
+        for a in &now {
+            self.located_effects(&mut wearer, &mut worn, BODY, &a.id, &a.located, 1, true);
+        }
+        state.worn = worn.kept();
     }
 
     fn worn_tick_effects(&mut self, wearer: &mut Hit<'_>, items: &[Option<Stack>; 8]) {
@@ -184,7 +242,7 @@ impl Server {
             }
             worn.items[k] = item;
         }
-        state.worn = (worn.items.iter().any(Option::is_some) || !worn.active.is_empty()).then_some(worn);
+        state.worn = worn.kept();
     }
 
     /// `location_changed` effects of the item of slot `k`: each one whose conditions hold acts, and
@@ -194,17 +252,34 @@ impl Server {
             let Some(def) = self.life.pack.get("enchantment", &id) else { continue };
             let Some(Value::Array(list)) = def["effects"].get("minecraft:location_changed") else { continue };
             let in_its_slot = slot_matches(&def, SLOT_NAMES[k]);
-            for (rank, x) in list.iter().enumerate() {
-                let known = worn.active.iter().position(|(slot, ench, r)| *slot == k && *ench == id && *r == rank);
-                if in_its_slot && self.worn_condition(wearer, x, lvl, Some(known.is_some())) {
-                    if known.is_none() {
-                        worn.active.push((k, id.clone(), rank));
-                    }
-                    self.act_worn(wearer, worn, &x["effect"], lvl, k, known.is_none());
-                } else if let Some(i) = known {
-                    worn.active.remove(i);
-                    self.stop_worn(wearer, worn, &x["effect"], lvl, k);
+            self.located_effects(wearer, worn, k, &id, list, lvl, in_its_slot);
+        }
+    }
+
+    /// The effects `list` that `id` (an enchantment, or the archetype of a sulfur cube) has where
+    /// its wearer stands: each one whose conditions hold acts, and becomes active; one that no
+    /// longer holds stops.
+    #[allow(clippy::too_many_arguments)]
+    fn located_effects(
+        &mut self,
+        wearer: &mut Hit<'_>,
+        worn: &mut Worn,
+        k: usize,
+        id: &str,
+        list: &[Value],
+        lvl: i32,
+        in_its_slot: bool,
+    ) {
+        for (rank, x) in list.iter().enumerate() {
+            let known = worn.active.iter().position(|(slot, ench, r)| *slot == k && ench == id && *r == rank);
+            if in_its_slot && self.worn_condition(wearer, x, lvl, Some(known.is_some())) {
+                if known.is_none() {
+                    worn.active.push((k, id.to_owned(), rank));
                 }
+                self.act_worn(wearer, worn, &x["effect"], lvl, k, known.is_none());
+            } else if let Some(i) = known {
+                worn.active.remove(i);
+                self.stop_worn(wearer, worn, &x["effect"], lvl, k);
             }
         }
     }

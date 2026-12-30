@@ -139,7 +139,8 @@ fn flint_and_steel_is_heard_by_everyone() {
     let (mut t, g) = host_beside_acting_guest("flintsound", &[(tnt, "minecraft:tnt")]);
     t.s.as_guest(0, |sv| {
         let slot = hold_one(sv, "minecraft:flint_and_steel");
-        assert!(sv.use_igniter(slot, "minecraft:flint_and_steel", [0, FLOOR, 5], crate::blocks::Dir::Up));
+        let lit = sv.use_igniter(slot, "minecraft:flint_and_steel", [0, FLOOR, 5], crate::blocks::Dir::Up);
+        assert_eq!(lit, Some(true));
     });
     let flint = sound_id(&t, "minecraft:item.flintandsteel.use");
     assert_eq!((host_sound_ids(&t), guest_sound_ids(&t, &g)), (vec![flint], vec![flint]), "fire");
@@ -214,7 +215,7 @@ fn click_sounds_on_mobs_reach_the_other_players_only() {
 }
 
 /// Bread eaten by the guest: 6 chewing sounds (every 4 ticks once 21.875 % of the 32 ticks have
-/// passed) and one at the end reach the host only; the food's own sound goes to everyone.
+/// passed), one at the end and the food's own, then the burp, reach the host only.
 #[test]
 fn eating_sounds_reach_the_other_players() {
     let (mut t, g) = host_beside_acting_guest("eatsounds", &[]);
@@ -232,12 +233,14 @@ fn eating_sounds_reach_the_other_players() {
     let eat = sound_id(&t, "minecraft:entity.generic.eat");
     let count = |v: &[i32]| v.iter().filter(|&&s| s == eat).count();
     assert_eq!(count(&host), 8, "host: 6 while chewing, 1 at the end, the food's own");
-    assert_eq!(count(&guest), 1, "guest: only the food's own sound");
+    assert_eq!(count(&guest), 0, "guest: its client plays them");
+    let burp = sound_id(&t, "minecraft:entity.player.burp");
+    assert_eq!((host.last(), guest.contains(&burp)), (Some(&burp), false), "the burp");
 }
 
 /// A stick given a drinkable consumable of 0.8 s and a food component by its stack's patch is
 /// consumed like the game reads that stack: 16 ticks, the patched sound every 4 ticks once
-/// 21.875 % have passed (3 times), once at the end, then the food's own to everyone. Before,
+/// 21.875 % have passed (3 times), once at the end, then the food's own. Before,
 /// the server read the item's default components: a stick could not be consumed at all.
 #[test]
 fn a_stack_patched_consumable_is_the_one_consumed_and_heard() {
@@ -267,7 +270,7 @@ fn a_stack_patched_consumable_is_the_one_consumed_and_heard() {
     let drink = sound_id(&t, "minecraft:entity.generic.drink");
     let count = |v: &[i32]| v.iter().filter(|&&s| s == drink).count();
     assert_eq!(count(&host), 5, "host: 3 while drinking, 1 at the end, the food's own");
-    assert_eq!(count(&guest), 1, "guest: only the food's own sound");
+    assert_eq!(count(&guest), 0, "guest: its client plays them");
     t.s.as_guest(0, |sv| {
         let slot = 36 + sv.held as usize;
         assert!(sv.slots[slot].is_none(), "the stick was consumed");

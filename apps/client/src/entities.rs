@@ -62,6 +62,7 @@ const NON_LIVING: &[&str] = &[
     "eye_of_ender",
     "firework_rocket",
     "snowball",
+    "ice_ball",
     "egg",
     "ender_pearl",
     "splash_potion",

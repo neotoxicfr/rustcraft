@@ -11,6 +11,7 @@ use rc_packets::entity::Meta;
 
 use super::riding::player_pilots;
 use super::{BUBBLE_TIME, TIME_TO_EJECT};
+use crate::inside_blocks::Move;
 use crate::minecart::Cart;
 use crate::mobs::mob::{Ent, Passenger};
 use crate::mobs::recent::vibration::Src;
@@ -69,16 +70,26 @@ impl Server {
         if c.removed {
             return;
         }
-        if player_pilots(c) {
+        let start = c.pos;
+        let moved = if player_pilots(c) {
             // Its pilot's client is the authority: the server holds it still.
             c.vel = [0.0; 3];
             c.boat.float.rotation = 0.0;
+            None
         } else {
             c.set_paddles(false, false);
             self.boat_float(c);
-            self.cart_move_without_effects(c, c.vel);
-        }
+            let (from, wanted) = (c.pos, c.vel);
+            self.cart_move_without_effects(c, wanted);
+            // Held still, what it moved is where the water put it.
+            Some(if c.pos == from { Move::straight(start, c.pos) } else { Move::wanted(from, c.pos, wanted) })
+        };
         self.cart_block_effects(c);
+        if let Some(moved) = moved
+            && !c.removed
+        {
+            self.boat_falls(c, moved);
+        }
         self.cart_block_effects(c);
         if c.removed {
             return;
@@ -89,8 +100,7 @@ impl Server {
     }
 
     /// The base tick of an entity, for a boat: fluids (currents, splash, lava), fire (one damage a
-    /// second out of lava: a boat is not fire immune), half the fall in lava, below the world, then
-    /// its lead.
+    /// second out of lava: a boat is not fire immune), below the world, then its lead.
     fn boat_base_tick(&mut self, c: &mut Cart) {
         c.boarding_cooldown -= i32::from(c.boarding_cooldown > 0);
         self.cart_fluids(c);
@@ -99,9 +109,6 @@ impl Server {
                 self.cart_hurt(c, "minecraft:on_fire", 1.0, None);
             }
             c.fire -= 1;
-        }
-        if c.in_lava {
-            c.fall_distance *= 0.5;
         }
         if c.pos[1] < f64::from(self.dim.height.min_y - 64) {
             self.cart_discard(c);
@@ -127,21 +134,6 @@ impl Server {
         let gravity = if c.no_gravity { 0.0 } else { 0.04 };
         c.boat.float.float(&mut body, gravity, false, &self.world(), &self.phys);
         (c.pos, c.vel) = (body.pos, body.vel);
-    }
-
-    /// The fall check of a boat's move: its vertical speed kept, its fall forgotten on the
-    /// ground and not counted over water; no landing effect, never fall damage.
-    pub(crate) fn boat_fall_check(&mut self, c: &mut Cart, moved_y: f64) {
-        c.boat.float.remember_vertical_speed(c.vel[1]);
-        if c.on_ground {
-            c.fall_distance = 0.0;
-            return;
-        }
-        let below = [c.block_pos()[0], c.block_pos()[1] - 1, c.block_pos()[2]];
-        // Fluid kind 1: water.
-        if moved_y < 0.0 && self.fluid_at(below).kind != 1 {
-            c.fall_distance -= f64::from(moved_y as f32);
-        }
     }
 
     // ---------- Bubble columns ----------

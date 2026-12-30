@@ -208,6 +208,7 @@ impl App {
             let cx = entity_motion::MotionContext {
                 me,
                 fast_lava: lava,
+                game_time: self.env.env.clocks.game_time,
                 spectator: &spectator,
                 particles: ps,
                 stepped_on: &mut on_ore,

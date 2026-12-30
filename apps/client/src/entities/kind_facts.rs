@@ -199,7 +199,7 @@ fn motion_family(name: &str) -> MotionFamily {
     match name {
         "arrow" | "spectral_arrow" => MotionFamily::Arrow,
         "trident" => MotionFamily::Trident,
-        "snowball" | "egg" | "ender_pearl" => MotionFamily::ThrownLight,
+        "snowball" | "ice_ball" | "egg" | "ender_pearl" => MotionFamily::ThrownLight,
         "splash_potion" | "lingering_potion" => MotionFamily::ThrownPotion,
         "experience_bottle" => MotionFamily::ExperienceBottle,
         "fireball" | "small_fireball" | "dragon_fireball" | "wither_skull" => MotionFamily::Fireball,

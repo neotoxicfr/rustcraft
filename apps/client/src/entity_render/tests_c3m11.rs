@@ -546,7 +546,7 @@ fn kind_table_matches_predicates() {
             (K_MANNEQUIN, n == "mannequin"),
             (
                 K_SPEAR_MOB,
-                matches!(n, "zombie" | "husk" | "zombie_villager" | "drowned" | "zombified_piglin")
+                matches!(n, "zombie" | "husk" | "zombie_villager" | "drowned" | "frostbite" | "zombified_piglin")
                     || matches!(n, "piglin" | "piglin_brute")
                     || is_skeleton(n),
             ),

@@ -819,8 +819,8 @@ fn the_client_is_told_the_end_of_its_sprint() {
     assert_eq!(flags, [Meta::Byte(8), Meta::Byte(0)]);
 }
 
-/// A freezing player is slowed down in proportion while there is a block under its feet, like the
-/// mobs. Before: the powder snow never slowed the player that had left it.
+/// A freezing player is slowed down in proportion, on the ground or not, like the mobs. Before: the
+/// powder snow never slowed the player that had left it.
 #[test]
 fn freezing_slows_the_player_down() {
     let (mut p, _dir) = new_world("m20-freezing");
@@ -838,7 +838,7 @@ fn freezing_slows_the_player_down() {
     p.s.pos[1] += 10.0;
     p.s.life.vit.ticks_frozen = 72;
     ticks(&mut p, 1);
-    assert_eq!(result(&mut p, speed), 10000, "above the air");
+    assert_eq!(result(&mut p, speed), 7500, "above the air too");
     p.s.pos[1] -= 10.0;
     p.s.life.vit.ticks_frozen = 1;
     ticks(&mut p, 1);

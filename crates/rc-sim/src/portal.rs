@@ -348,11 +348,11 @@ impl Server {
     }
 
     /// Flint and steel or fire charge, held in hand slot `slot`, on a block (/ use of a fire
-    /// charge on a block); true if the item was used (or failed: the action is consumed).
-    pub(crate) fn use_igniter(&mut self, slot: usize, item: &str, clicked: P, face: Dir) -> bool {
+    /// charge on a block): whether it lit something; `None` for any other item.
+    pub(crate) fn use_igniter(&mut self, slot: usize, item: &str, clicked: P, face: Dir) -> Option<bool> {
         let flint = item == "minecraft:flint_and_steel";
         if !flint && item != "minecraft:fire_charge" {
-            return false;
+            return None;
         }
         let s = self.get(clicked);
         let v = self.view();
@@ -410,7 +410,7 @@ impl Server {
         } else {
             self.mobs.interaction_swing = InteractSwing::None;
         }
-        true
+        Some(used)
     }
 
     /// Sound of a flint and steel (category of the players) or of a fire charge (blocks) used at `p`:

@@ -681,8 +681,12 @@ pub struct Mob {
     pub water_height: f64,
     pub lava_height: f64,
     pub in_water: bool,
+    /// Its movements went through water since its fluids were last read: its fall is forgotten.
+    pub crossed_water: bool,
     pub eyes_in_water: bool,
-    pub was_eyes_in_water: bool,
+    /// Turned by the `rotate` command since its last tick: the coming one neither turns it nor its
+    /// head.
+    pub look_forced: bool,
     pub support: Option<[i32; 3]>,
     /// Piston pushes accumulated during the tick (cap of 0.51 per axis).
     pub piston_deltas: rc_physics::piston::PistonDeltas,
@@ -1004,8 +1008,9 @@ impl Mob {
             water_height: 0.0,
             lava_height: 0.0,
             in_water: false,
+            crossed_water: false,
             eyes_in_water: false,
-            was_eyes_in_water: false,
+            look_forced: false,
             support: None,
             piston_deltas: Default::default(),
             stuck: [0.0; 3],
@@ -1634,20 +1639,22 @@ impl Mob {
             k if super::recent::handles(k) => super::recent::define_data(self),
             k if super::end::handles(k) => super::end::define_data(self),
             Kind::Wither => super::wither::define_data(self),
-            Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned => {
+            Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned | Kind::Frostbite => {
                 self.define(16, Meta::Bool(false));
                 self.define(17, Meta::Int(0));
                 self.define(18, Meta::Bool(false));
+                // Turning into another species in powder snow.
+                self.define(19, Meta::Bool(false));
                 if self.kind == Kind::ZombieVillager {
                     // Profession drawn by the entity's random source at construction (15 professions).
                     let prof = self.rng.next_int_bound(15);
                     if !self.x.vdata_final {
                         self.villager = [super::variants::PLAINS_ID, prof, 1];
                     }
-                    self.define(19, Meta::Bool(false));
+                    self.define(20, Meta::Bool(false));
                     // Initial value = drawn data (the client only receives it if it changes).
-                    self.define(20, Meta::Villager([super::variants::PLAINS_ID, prof, 1]));
-                    self.define(21, Meta::Bool(false));
+                    self.define(21, Meta::Villager([super::variants::PLAINS_ID, prof, 1]));
+                    self.define(22, Meta::Bool(false));
                 }
             }
             Kind::Skeleton | Kind::Bogged => self.define(16, Meta::Bool(false)),
@@ -1788,13 +1795,14 @@ impl Mob {
         }
         self.set(15, Meta::Byte(mf));
         match self.kind {
-            Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned => {
+            Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned | Kind::Frostbite => {
                 self.set(16, Meta::Bool(self.baby));
                 self.set(18, Meta::Bool(self.x.conv_time >= 0));
+                self.set(19, Meta::Bool(self.x.frost_conv >= 0));
                 if self.kind == Kind::ZombieVillager {
-                    self.set(19, Meta::Bool(self.x.cure_time >= 0));
-                    self.set(20, Meta::Villager(self.villager));
-                    self.set(21, Meta::Bool(self.x.vdata_final));
+                    self.set(20, Meta::Bool(self.x.cure_time >= 0));
+                    self.set(21, Meta::Villager(self.villager));
+                    self.set(22, Meta::Bool(self.x.vdata_final));
                 }
             }
             Kind::Skeleton => self.set(16, Meta::Bool(self.x.conv_time >= 0)),
@@ -2053,6 +2061,7 @@ impl Mob {
             k if super::end::handles(k) => super::end::load(self, e),
             Kind::Wither => super::wither::load(self, e),
             Kind::Slime | Kind::MagmaCube | Kind::SulfurCube => self.cube_load(e),
+            Kind::Pig => super::nether::strider::load_boost(self, e),
             _ => {}
         }
         super::variants::load_extra(self, e);
@@ -2159,7 +2168,7 @@ impl Mob {
             }
         }
         match self.kind {
-            Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned => {
+            Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned | Kind::Frostbite => {
                 set(&mut e, "IsBaby", Nbt::Byte(i8::from(self.baby)))
             }
             Kind::Creeper => {
@@ -2202,6 +2211,7 @@ impl Mob {
             k if super::end::handles(k) => super::end::save(self, &mut e),
             Kind::Wither => super::wither::save(self, &mut e),
             Kind::Slime | Kind::MagmaCube | Kind::SulfurCube => self.cube_save(&mut e),
+            Kind::Pig => super::nether::strider::save_boost(self, &mut e),
             _ => {}
         }
         super::variants::save_extra(self, &mut e);

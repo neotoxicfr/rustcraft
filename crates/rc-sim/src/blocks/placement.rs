@@ -246,8 +246,8 @@ impl Server {
             return true;
         }
         // S6: flint and steel, fire charge, Eye of Ender on a frame.
-        if self.use_igniter(slot, &stack.id, clicked, face) {
-            return true;
+        if let Some(lit) = self.use_igniter(slot, &stack.id, clicked, face) {
+            return lit;
         }
         if stack.id == "minecraft:ender_eye" && self.use_ender_eye(slot, clicked) {
             self.award_stat("minecraft:used", &stack.id, 1);

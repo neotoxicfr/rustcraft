@@ -272,7 +272,7 @@ pub fn post_tick(s: &mut Server, m: &mut Mob) {
         if flag(m, FACEPLANTED) && s.mobs.rng.next_float() < 0.2 {
             let p = m.block_pos();
             let st = s.st(p);
-            s.level_event(2001, p, st as i32);
+            s.mob_breaks(m, p, st);
         }
     }
     if flag(m, CROUCHING) {

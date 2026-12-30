@@ -613,6 +613,11 @@ impl Server {
                 _ => ends = true,
             }
         }
+        let freezing = has_effect(e, "minecraft:freezing") && self.deco_can_freeze_at(i);
+        if freezing {
+            self.deco_set_frozen_at(i, (self.deco_frozen_at(i) + 1).min(crate::inside_blocks::FREEZE_REQUIRED));
+        }
+        let Some(e) = self.live_nbt(i) else { return };
         if ends {
             let mut effects = crate::effects::saved(e);
             let before: Vec<String> = effects.iter().map(|x| x.id.clone()).collect();

@@ -221,6 +221,11 @@ impl Server {
                 }
             }
         }
+        // Standing on brittle ice, it wears it like someone walking there.
+        let below = [m.block_pos()[0], m.block_pos()[1] - 1, m.block_pos()[2]];
+        if m.end.attach == 0 && self.bname(below) == "minecraft:brittle_ice" {
+            self.step_on_block(below, false, Some(m.kind));
+        }
         m.end.peek_o = m.end.peek_amount;
         let target = m.end.peek as f32 * 0.01;
         let cur = m.end.peek_amount;

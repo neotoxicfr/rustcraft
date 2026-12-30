@@ -273,7 +273,10 @@ pub(super) const SCENARIOS: [Scenario; 3] = [
 /// measured).
 /// The first one again with 26.4.1 (0x9a9b_c327_269e_10ed before): only the layer of the walk
 /// changes, which holds numbers of states; written as names, it is the one of the 26.3 code (measured).
-const TRACES_BEFORE: [u64; 3] = [0x7100_d8c2_d7aa_eafa, 0xc1fd_84f3_3f9c_7f94, 0xd63f_4ec8_3e66_cd98];
+/// The two others then followed the creatures of 26.4.1: a new path leaves the stuck counter alone and
+/// the first yaw is the random times 360; with both put back 0xc1fd_84f3_3f9c_7f94 and
+/// 0xd63f_4ec8_3e66_cd98 come back (checked).
+const TRACES_BEFORE: [u64; 3] = [0x7100_d8c2_d7aa_eafa, 0x7d8b_119e_41c8_9517, 0xec63_0326_7e81_e66b];
 
 /// The village of an ongoing raid moves two sections east: with the new bell claimed before the
 /// raid's tick, the same raid goes on, its centre in the closest village section; claimed only

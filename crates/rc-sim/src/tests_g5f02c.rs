@@ -275,8 +275,8 @@ fn player_fall_multiplier() {
 }
 
 /// Damaging landing on grass: block fall sound (½, ¾) after the player's sound; grass dust,
-/// 150 × (0.2 + 1/15) = 40 shards at speed 0.15 (fall from before the movement: 4 blocks); fall
-/// in a single movement: no dust.
+/// 150 × (0.2 + 2/15) = 50 shards at speed 0.15 (the fall of 5 blocks, its last movement counted,
+/// even in a single one).
 #[test]
 fn player_block_sound_and_dust() {
     let mut w = world("sound-dust");
@@ -287,10 +287,10 @@ fn player_block_sound_and_dust() {
     // The player's own client plays its fall sounds: the server tells only the others.
     assert_eq!(sounds(&w, &evs, "minecraft:block.grass.fall"), vec![], "block sound sent back to the player");
     let d = dust(&w, &evs);
-    assert_eq!(d, vec![(grass as i32, 40, [8.5, f64::from(Y), 8.5], [0.15; 3])], "dust missing or wrong");
+    assert_eq!(d, vec![(grass as i32, 50, [8.5, f64::from(Y), 8.5], [0.15; 3])], "dust missing or wrong");
     land(&mut w, 0.0, 5.0);
     let evs = w.p.take_events();
-    assert!(dust(&w, &evs).is_empty(), "dust on the fall of the last movement");
+    assert_eq!(dust(&w, &evs).first().map(|d| d.1), Some(50), "the fall of the last movement counts");
 }
 
 /// Dust brought back to the edge of the effect block when the entity is not above it: player at
@@ -318,6 +318,7 @@ fn mob_dust() {
     m.fall_distance = 5.0;
     let _ = w.p.take_events();
     w.p.s.mob_move(&mut m, [0.0, -1.0, 0.0]);
+    w.p.s.inside_blocks(&mut crate::inside_blocks::Who::Mob(&mut m));
     assert!(m.on_ground);
     let evs = w.p.take_events();
     let d = dust(&w, &evs);

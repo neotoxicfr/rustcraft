@@ -25,6 +25,9 @@ pub enum Src {
     Projectile(Option<Ent>),
     /// Ground item (dampens if it is wool), with the profile of the player who threw it.
     Item { player: Option<u128>, dampens: bool },
+    /// Decoration that just died (armor stand or not), with whoever broke it: who hears it blames
+    /// that one.
+    Broken { by: Option<Ent>, stand: bool },
     /// Other entity (falling block, TNT…).
     Other,
 }
@@ -33,6 +36,15 @@ impl Src {
     pub fn living(self) -> Option<Ent> {
         match self {
             Src::Living(e) => Some(e),
+            _ => None,
+        }
+    }
+
+    /// Whom a listener holds responsible: the living source, or who broke the decoration.
+    pub fn responsible(self) -> Option<Ent> {
+        match self {
+            Src::Living(e) => Some(e),
+            Src::Broken { by, .. } => by,
             _ => None,
         }
     }
@@ -68,6 +80,7 @@ impl VibInfo {
             Some(Src::Living(Ent::Player)) => (self.src, self.src_uuid) = (None, None),
             Some(Src::Projectile(Some(Ent::Player))) => (self.src, self.owner_uuid) = (Some(Src::Projectile(None)), None),
             Some(Src::Item { dampens, .. }) => self.src = Some(Src::Item { player: None, dampens }),
+            Some(Src::Broken { by: Some(Ent::Player), stand }) => self.src = Some(Src::Broken { by: None, stand }),
             _ => {}
         }
     }

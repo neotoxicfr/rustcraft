@@ -223,7 +223,7 @@ fn use_vibrations() {
     let (mut p, dir) = open("vib");
     hold(&mut p, stack("minecraft:shield", 1));
     assert!(p.s.w8c_use_item(0));
-    p.s.on_hand_action(5);
+    p.s.on_hand_action(6);
     assert_eq!(logged(&p, "minecraft:item_interact_start"), 1);
     assert_eq!(logged(&p, "minecraft:item_interact_finish"), 1);
     let mut quiet = stack("minecraft:shield", 1);
@@ -234,7 +234,7 @@ fn use_vibrations() {
     );
     hold(&mut p, quiet);
     assert!(p.s.w8c_use_item(0));
-    p.s.on_hand_action(5);
+    p.s.on_hand_action(6);
     assert_eq!(logged(&p, "minecraft:item_interact_start"), 1, "silent item that vibrates");
     assert_eq!(logged(&p, "minecraft:item_interact_finish"), 1);
     // Bone meal: vibration of the remaining stack only.
@@ -451,7 +451,7 @@ fn emptied_use_stack_does_not_vibrate() {
     p.s.life.vit.using = Some((0, USE_DURATION - 20));
     assert!(p.s.proj_release());
     assert!(p.s.slots[slot].is_none(), "trident not thrown");
-    p.s.on_hand_action(5);
+    p.s.on_hand_action(6);
     assert_eq!(logged(&p, finish_ev), 0, "thrown trident that vibrates");
     // Bow at one durability point: broken by the shot.
     let mut bow = stack("minecraft:bow", 1);
@@ -470,7 +470,7 @@ fn emptied_use_stack_does_not_vibrate() {
     p.s.use_stack_emptied(slot);
     p.s.vitals_tick();
     assert!(p.s.life.vit.using.is_some(), "use stopped on the hand emptied by the use");
-    p.s.on_hand_action(5);
+    p.s.on_hand_action(6);
     assert_eq!(logged(&p, finish_ev), 0, "last eye that vibrates");
     // Stack moved out of the hand (not emptied by the use): end at the next tick, with vibration.
     hold(&mut p, stack("minecraft:shield", 1));
@@ -501,7 +501,7 @@ fn broken_brush_does_not_vibrate() {
     p.s.brush_use_tick(0, 196);
     assert_eq!(p.s.state_name(p.s.get(pos)), "minecraft:sand", "brushing not completed");
     assert!(p.s.slots[slot].is_none(), "brush not broken");
-    p.s.on_hand_action(5);
+    p.s.on_hand_action(6);
     assert_eq!(logged(&p, "minecraft:item_interact_start"), 1);
     assert_eq!(logged(&p, "minecraft:item_interact_finish"), 0, "broken brush that vibrates");
     finish(p, dir);
@@ -547,7 +547,7 @@ fn removed_use_effects_is_silent() {
     crate::items::set_component(&mut s, "!minecraft:use_effects", Nbt::Compound(Vec::new()));
     hold(&mut p, s);
     assert!(p.s.w8c_use_item(0));
-    p.s.on_hand_action(5);
+    p.s.on_hand_action(6);
     assert_eq!(logged(&p, "minecraft:item_interact_start"), 0);
     assert_eq!(logged(&p, "minecraft:item_interact_finish"), 0);
     finish(p, dir);

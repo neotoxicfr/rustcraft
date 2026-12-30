@@ -409,13 +409,13 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
     None
 }
 
-/// Lightning (a single effect per lightning): one oxidation step removed.
+/// Lightning (a single effect per lightning): one oxidation step removed, but from a waxed golem.
 pub fn thunder_hit(m: &mut Mob, bolt: u128) {
     if m.golem.last_bolt == Some(bolt) {
         return;
     }
     m.golem.last_bolt = Some(bolt);
-    if m.golem.weather != 0 {
+    if m.golem.weather != 0 && m.golem.next_weather != -2 {
         m.golem.next_weather = -1;
         m.golem.weather -= 1;
     }

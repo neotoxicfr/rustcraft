@@ -35,6 +35,10 @@ fn block(p: &Probe, at: [i32; 3]) -> String {
     state_string(&p.s, p.s.st(at))
 }
 
+fn block_named(p: &Probe, name: &str) -> String {
+    state_string(&p.s, p.s.default_state(name))
+}
+
 fn stack(id: &str) -> Option<Stack> {
     Some(Stack { id: id.into(), count: 1, components: None })
 }
@@ -60,6 +64,14 @@ fn fall_after_tick(p: &mut Probe, at: [f64; 3], fall: f64) -> f64 {
     place(p, at);
     p.s.life.vit.fall = fall;
     p.s.vitals_tick();
+    p.s.life.vit.fall
+}
+
+/// The same once the next movement packet of its client has come, still at `at`: the fluids act on the fall
+/// when a movement is counted.
+fn fall_after_packet(p: &mut Probe, at: [f64; 3], fall: f64) -> f64 {
+    fall_after_tick(p, at, fall);
+    p.s.after_move(at, false);
     p.s.life.vit.fall
 }
 
@@ -160,16 +172,16 @@ fn any_water_forgets_the_fall() {
         "minecraft:water",
     ] {
         set(&mut p, [5, Y, 5], b);
-        assert_eq!(fall_after_tick(&mut p, at, 10.0), 0.0, "tick in {b}");
+        assert_eq!(fall_after_packet(&mut p, at, 10.0), 0.0, "tick in {b}");
         assert_eq!(lost_landing(&mut p, [5.5, G, 5.5], 20.0, 0.5), 0.0, "landing in {b}");
         assert_eq!(p.s.life.vit.fall, 0.0, "landing in {b}");
     }
     // Feet in the next cell, the box over the edge of the water.
     let edge = [4.8, G, 5.5];
     assert_eq!(block(&p, [4, Y, 5]), "minecraft:air", "setup: dry feet");
-    assert_eq!(fall_after_tick(&mut p, edge, 10.0), 0.0, "edge of the water");
+    assert_eq!(fall_after_packet(&mut p, edge, 10.0), 0.0, "edge of the water");
     assert_eq!(lost_landing(&mut p, edge, 20.0, 0.5), 0.0, "landing at the edge of the water");
-    assert_eq!(fall_after_tick(&mut p, [4.6, G + 0.1, 5.5], 10.0), 10.0, "beside the water");
+    assert_eq!(fall_after_packet(&mut p, [4.6, G + 0.1, 5.5], 10.0), 10.0, "beside the water");
 }
 
 /// A movement that goes up ends the fall, after the landing it may also be.
@@ -232,7 +244,7 @@ fn powder_snow_slows_and_forgets_the_fall() {
 fn lava_touching_the_box_halves_the_fall() {
     let mut p = world("m01-lava");
     set(&mut p, [5, Y, 5], "minecraft:lava");
-    assert_eq!(fall_after_tick(&mut p, [4.8, G + 0.1, 5.5], 10.0), 5.0);
+    assert_eq!(fall_after_packet(&mut p, [4.8, G + 0.1, 5.5], 10.0), 5.0);
 }
 
 /// Cobweb, berry bush and powder snow end a wind charge jump whose grace has elapsed.
@@ -697,6 +709,7 @@ fn a_mob_landing_in_shallow_water_is_unhurt() {
         let mut z = mob(&mut p, Kind::Zombie, [5.5, G + 0.92, 5.5]);
         z.fall_distance = 10.0;
         p.s.mob_move(&mut z, [0.0, -0.95, 0.0]);
+        p.s.inside_blocks(&mut crate::inside_blocks::Who::Mob(&mut z));
         assert!(z.on_ground && z.fall_distance == 0.0, "setup: landed in {block}");
         assert_eq!(z.health < z.max_health(), hurt, "{block}");
     }
@@ -769,15 +782,21 @@ fn portals_forget_a_fast_fall() {
     let mut p = world("m01-portals");
     let (from, d) = ([5.5, G + 1.5, 5.5], [0.0, -1.5, 0.0]);
     let forgets = |p: &mut Probe, block: &str| {
-        set(p, [5, Y, 5], block);
-        p.s.player_move_resets_fall(from, d)
+        if self::block(p, [5, Y, 5]) != self::block_named(p, block) {
+            set(p, [5, Y, 5], block);
+        }
+        p.s.life.vit.fall = 10.0;
+        p.s.pos = [from[0] + d[0], from[1] + d[1], from[2] + d[2]];
+        let way = crate::inside_blocks::Move::straight(from, p.s.pos);
+        p.s.player_crossed_by_fall(&[way]);
+        p.s.life.vit.fall == 0.0
     };
     assert!(forgets(&mut p, "minecraft:end_portal"));
     assert!(forgets(&mut p, "minecraft:end_gateway"));
     assert!(!forgets(&mut p, "minecraft:air"));
     assert!(!forgets(&mut p, "minecraft:nether_portal"));
     run(&mut p, "gamerule players_nether_portal_default_delay 0");
-    assert!(p.s.player_move_resets_fall(from, d));
+    assert!(forgets(&mut p, "minecraft:nether_portal"));
 }
 
 /// No critical hit from a trapdoor that serves as a ladder, nor blinded; one while gliding through
