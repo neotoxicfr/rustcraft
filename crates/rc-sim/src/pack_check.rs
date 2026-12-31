@@ -2738,6 +2738,18 @@ mod tests {
             // Numbers.
             (rolls(&score("this")), false),
             (rolls(&score("attacker")), true),
+            (rolls(r#"{"type":"score","target":{"type":"context","target":"attacker"},"score":"s"}"#), true),
+            // A fixed name or a storage asks for nothing, whatever is written next to it.
+            (rolls(r#"{"type":"score","target":{"type":"fixed","name":"n","target":"attacker"},"score":"s"}"#), false),
+            (
+                table(
+                    "chest",
+                    &entry(&format!(
+                        r#"{stone},"modifier":{{"type":"copy_custom_data","source":{{"type":"storage","source":"t:a","target":"attacker"}},"ops":[]}}"#
+                    )),
+                ),
+                false,
+            ),
             (rolls(&unless("killed_by_player", &score("attacker"), "1")), false),
             (rolls(&unless("killed_by_player", "1", &score("attacker"))), true),
             (rolls(&unless("survives_explosion", "1", &score("attacker"))), false),

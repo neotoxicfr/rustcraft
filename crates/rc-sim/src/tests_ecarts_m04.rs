@@ -443,6 +443,8 @@ fn dispenser_puts_a_chest_on_a_tamed_donkey() {
 fn dispenser_brushes_an_armadillo() {
     let mut p = dispenser_world("m04-brush");
     mob(&mut p, Kind::Armadillo, IN_FRONT, |m| m.age = -1000);
+    // One that is dying is passed over.
+    mob(&mut p, Kind::Armadillo, IN_FRONT, |m| m.health = 0.0);
     let armadillo = mob(&mut p, Kind::Armadillo, IN_FRONT, |_| {});
     let shot = shoot(&mut p, stack("minecraft:brush", 1));
     assert_eq!((shot.events, shot.thrown), (DONE.to_vec(), vec![("minecraft:armadillo_scute".to_owned(), 1)]));
