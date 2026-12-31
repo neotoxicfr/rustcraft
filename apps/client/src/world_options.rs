@@ -12,7 +12,7 @@ use rc_text::StyledChar;
 use crate::gui::Gui;
 use crate::menus::{Action, Confirm, Id};
 use crate::options::{Options, Val};
-use crate::widgets::{Entry, Event, Kind, List, Panel, TextField, Widget, chars, tr};
+use crate::widgets::{Event, Kind, List, Panel, TextField, Widget, chars, tr};
 
 mod narration;
 mod social;

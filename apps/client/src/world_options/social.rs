@@ -160,7 +160,7 @@ fn profile_row(gui: &Gui, w: &mut World, l: &mut List, top: i32, p: Player, onli
     let mut b = Widget::new(PROFILE + i, area, l.x + MARGIN + 1, top + 2, 24, 24, Vec::new())
         .with_tooltip(gui, &t(gui, "gui.friends.player_options"))
         .saying(|s| {
-            let what = tr(&gui.lang, "gui.friends.narration.button.player_options", &[p.name.clone()]);
+            let what = tr(&gui.lang, "gui.friends.narration.button.player_options", std::slice::from_ref(&p.name));
             s.title = Some(tr(&gui.lang, "gui.narrate.button", &[what]));
             s.before = format!("{}. {status}. ", p.name);
         });
@@ -715,7 +715,7 @@ fn draw_profile(
     (uuid, name): (u128, &str),
     (x, y): (i32, i32),
     (state, color): (&str, u32),
-    heads: &mut dyn FnMut(&mut Gui, &wgpu::Queue, (usize, u128), (i32, i32)),
+    heads: Heads<'_>,
 ) {
     gui.fill(x as f32, y as f32, (x + 26) as f32, (y + 26) as f32, 0xff00_0000);
     heads(gui, q, (PROFILE_HEAD, uuid), (x + 1, y + 1));
@@ -735,7 +735,7 @@ pub(crate) fn draw(
     w: &World,
     panel: &Panel,
     (look, time): (Look, f64),
-    heads: &mut dyn FnMut(&mut Gui, &wgpu::Queue, (usize, u128), (i32, i32)),
+    heads: Heads<'_>,
 ) {
     let (sw, sh) = (gui.width as i32, gui.height as i32);
     let white = 0xffff_ffff;
@@ -807,7 +807,7 @@ pub(crate) fn draw_rows(
     w: &World,
     l: &List,
     (look, time): (Look, f64),
-    heads: &mut dyn FnMut(&mut Gui, &wgpu::Queue, (usize, u128), (i32, i32)),
+    heads: Heads<'_>,
 ) {
     let x = l.x + MARGIN;
     let requests = id == Id::Friends && w.friends_page == 1;
@@ -872,7 +872,7 @@ pub(crate) fn draw_rows(
     for (k, line) in w.text.iter().enumerate() {
         crate::widgets::centered(gui, q, line, cx, y + 4 + 9 * k as i32, 0xffff_ffff);
     }
-    let on_link = |m| l.y as f32 <= m.1 && m.1 < (l.y + l.h) as f32 && link_at(gui, &w.text, cx, y + 4, m);
+    let on_link = |m: (f32, f32)| l.y as f32 <= m.1 && m.1 < (l.y + l.h) as f32 && link_at(gui, &w.text, cx, y + 4, m);
     let hovered = look.mouse.is_some_and(on_link);
     crate::widgets::button_cursor(hovered, true);
 }

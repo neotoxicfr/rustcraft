@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use winit::event::{Ime, WindowEvent};
 
@@ -383,7 +383,7 @@ impl App {
         }
         let start = Instant::now();
         let fade_in = !self.packs.recovering;
-        self.packs.reload = Some(Reload { rx: Some(rx), progress, start, done: None, shown: 0.0, fade_in });
+        self.packs.reload = Some(Reload { rx: Some(rx), progress, start, done: None, shown: 0.0, moved: start, fade_in });
     }
 
     /// On every frame, before drawing: resources ready → applied; end of the fade.
@@ -648,7 +648,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+
 
     /// Opacity of the loading screen on the frames that follow the application of the resources
     /// (60 Hz, 2.3 s): with the fade started after the application it does not depend on how long

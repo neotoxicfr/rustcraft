@@ -1352,7 +1352,7 @@ mod env_tests {
 
 /// Skins received since the last frame: heads of the interface, then entities (`er`, in a world).
 pub(crate) fn take_skins(
-    skins: &skins::Skins,
+    skins: &crate::skins::Skins,
     spectator: &mut spectator::SpectatorUi,
     tab_list: &mut tablist::TabList,
     gui: &mut gui::Gui,
