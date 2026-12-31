@@ -673,8 +673,8 @@ pub enum Kind {
     Button,
     /// Cycle button "name: value" (§ 1.4): returns [`Event::Cycle`].
     Cycle,
-    /// Icon button (15 × 15 sprite centred; tooltip only if given).
-    Icon(&'static str),
+    /// Icon button (square sprite of that size centred; tooltip only if given).
+    Icon(&'static str, i32),
     /// Text and icon button: scrolling message on the left, sprite (width, height) at 2 px from the
     /// right edge.
     IconText(&'static str, i32, i32),
@@ -733,8 +733,6 @@ pub struct Widget {
     pub kind: Kind,
     /// In the scrolling list: `y` in content coordinates.
     pub in_list: bool,
-    /// Seconds the mouse or the focus stays on it before its tooltip shows.
-    pub tooltip_delay: f64,
 }
 
 impl Widget {
@@ -755,7 +753,6 @@ impl Widget {
             alpha: 1.0,
             kind,
             in_list: false,
-            tooltip_delay: 0.0,
         }
     }
 
@@ -855,8 +852,8 @@ pub struct List {
     /// List background and separators drawn (false for the statistics lists).
     pub background: bool,
     pub separators: bool,
-    /// Pixels hidden at the top of the area (social interactions).
-    pub clip_top: i32,
+    /// Pixels between the rows and the scroll bar.
+    pub bar_gap: i32,
     /// How far a row reaches above and below its components. `None`: scrolling pane without rows
     /// (dialogs), whose components all keep their tooltip on focus, in view or not, like the game.
     pub row_margin: Option<(i32, i32)>,
@@ -887,7 +884,7 @@ impl List {
             focused: false,
             background: true,
             separators: true,
-            clip_top: 0,
+            bar_gap: 8,
             row_margin: Some((0, 0)),
             keyboard_reveal: None,
             rows: Vec::new(),
@@ -925,7 +922,7 @@ impl List {
     }
 
     fn bar_x(&self) -> i32 {
-        self.row_left() + self.row_width + 6 + 2
+        self.row_left() + self.row_width + self.bar_gap
     }
 
     fn bar_height(&self) -> i32 {
@@ -937,7 +934,7 @@ impl List {
     }
 
     /// Screen ordinate of a content ordinate.
-    fn screen_y(&self, y: i32) -> i32 {
+    pub(crate) fn screen_y(&self, y: i32) -> i32 {
         self.y - self.scroll.floor() as i32 + y
     }
 
@@ -1029,8 +1026,6 @@ pub struct Panel {
     pub(crate) last_click: ClickTimer,
     /// Text field held by the mouse (the selection follows the drag).
     drag_field: Option<usize>,
-    /// Component asking for its tooltip, and since when (`Widget::tooltip_delay`).
-    tooltip_since: Option<(u32, f64)>,
 }
 
 impl Panel {
@@ -1070,11 +1065,6 @@ impl Panel {
         self.set_focus(None, false);
     }
 
-    /// The component under the mouse became another one: its tooltip waits for its delay again.
-    pub(crate) fn restart_tooltip(&mut self) {
-        self.tooltip_since = None;
-    }
-
     /// Screen rectangle of a component (list: scrolling applied).
     pub fn rect(&self, w: &Widget) -> (i32, i32, i32, i32) {
         match (&self.list, w.in_list) {
@@ -1102,7 +1092,7 @@ impl Panel {
         m.0 >= x && m.0 < x + ww && m.1 >= y && m.1 < y + hh
     }
 
-    fn at(&self, m: (f32, f32)) -> Option<usize> {
+    pub(crate) fn at(&self, m: (f32, f32)) -> Option<usize> {
         (0..self.widgets.len()).rev().find(|&i| self.hit(i, m))
     }
 
@@ -1316,7 +1306,7 @@ impl Panel {
         let (id, wx, ww) = (self.widgets[i].id, self.rect(&self.widgets[i]).0, self.widgets[i].w);
         let (wy, wh) = (self.rect(&self.widgets[i]).1, self.widgets[i].h);
         match &mut self.widgets[i].kind {
-            Kind::Button | Kind::Icon(_) | Kind::IconText(..) | Kind::Sprite(_) => {
+            Kind::Button | Kind::Icon(..) | Kind::IconText(..) | Kind::Sprite(_) => {
                 self.clicks += 1;
                 out.push(Event::Press(id));
             }
@@ -1427,7 +1417,7 @@ impl Panel {
                     }
                     let id = self.widgets[i].id;
                     match &mut self.widgets[i].kind {
-                        Kind::Button | Kind::Icon(_) | Kind::IconText(..) | Kind::Sprite(_) => {
+                        Kind::Button | Kind::Icon(..) | Kind::IconText(..) | Kind::Sprite(_) => {
                             self.clicks += 1;
                             out.push(Event::Press(id));
                         }
@@ -1544,7 +1534,7 @@ impl Panel {
         self.request_cursor(mouse);
         if let Some(l) = &self.list {
             draw_list_back(gui, q, l);
-            gui.set_clip(Some([l.x as f32, (l.y + l.clip_top) as f32, (l.x + l.w) as f32, (l.y + l.h) as f32]));
+            gui.set_clip(Some([l.x as f32, l.y as f32, (l.x + l.w) as f32, (l.y + l.h) as f32]));
             rows(gui, q, l);
             for i in 0..self.widgets.len() {
                 let w = &self.widgets[i];
@@ -1561,8 +1551,7 @@ impl Panel {
                 self.draw_widget(gui, q, i, time);
             }
         }
-        let target = self.tooltip_target(mouse);
-        if let (Some((i, by_mouse)), true) = (target, self.tooltip_due(target.map(|t| t.0), time)) {
+        if let Some((i, by_mouse)) = self.tooltip_target(mouse) {
             let w = &self.widgets[i];
             draw_tooltip(gui, q, w.shown_tooltip(), self.rect(w), mouse.filter(|_| by_mouse));
         }
@@ -1576,21 +1565,6 @@ impl Panel {
             .as_ref()
             .zip(mouse)
             .and_then(|(l, m)| l.entry_at(m).or_else(|| l.component_row_at(&self.widgets, m)));
-    }
-
-    /// The tooltip of component `i` (the one asking for it, if any) shows at `time` (seconds): asked
-    /// for as long as its delay.
-    fn tooltip_due(&mut self, i: Option<usize>, time: f64) -> bool {
-        let Some(w) = i.and_then(|i| self.widgets.get(i)) else {
-            self.tooltip_since = None;
-            return false;
-        };
-        let since = match self.tooltip_since {
-            Some((id, since)) if id == w.id => since,
-            _ => time,
-        };
-        self.tooltip_since = Some((w.id, since));
-        time - since >= w.tooltip_delay
     }
 
     /// Component whose tooltip is displayed, and whether the mouse places it: the focused one if the
@@ -1661,7 +1635,7 @@ impl Panel {
         let tint = a | 0x00ff_ffff;
         let text_color = if w.active { tint } else { a | 0x00a0_a0a0 };
         match &w.kind {
-            Kind::Button | Kind::Cycle | Kind::Icon(_) | Kind::IconText(..) => {
+            Kind::Button | Kind::Cycle | Kind::Icon(..) | Kind::IconText(..) => {
                 let sprite = if !w.active {
                     crate::gui::Pre::BUTTON_DISABLED
                 } else if hovered || focused {
@@ -1671,9 +1645,9 @@ impl Panel {
                 };
                 gui.sprite_pre(sprite, xf, yf, wf, hf, tint);
                 match w.kind {
-                    Kind::Icon(icon) => {
-                        let (ix, iy) = centered_icon((x, y, ww, hh), (15, 15));
-                        gui.sprite(icon, ix as f32, iy as f32, 15.0, 15.0, tint);
+                    Kind::Icon(icon, size) => {
+                        let (ix, iy) = centered_icon((x, y, ww, hh), (size, size));
+                        gui.sprite(icon, ix as f32, iy as f32, size as f32, size as f32, tint);
                     }
                     Kind::IconText(icon, sw, sh) => {
                         let (mid, zone, (ix, iy)) = icon_text_layout((x, y, ww, hh), (sw, sh));
@@ -2641,7 +2615,7 @@ mod tests {
         assert_eq!(centered_icon((10, 10, 20, 20), (15, 15)), (13, 13));
         assert_eq!(icon_text_layout((0, 50, 150, 20), (16, 16)), (75, [2, 50, 130, 70], (132, 52)));
         assert_eq!(icon_text_layout((0, 50, 150, 20), (15, 15)).2, (133, 53));
-        let w = Widget::new(1, Kind::Icon("icon/language"), 0, 0, 20, 20, chars("Language"));
+        let w = Widget::new(1, Kind::Icon("icon/language", 15), 0, 0, 20, 20, chars("Language"));
         assert!(w.shown_tooltip().is_empty());
     }
 

@@ -327,10 +327,12 @@ pub(crate) fn asks_block_list(uuid: u128) -> bool {
     uuid != 0 && !is_local(uuid)
 }
 
-/// Account limited to chat between friends: only friends (active friends list) are read. Rustcraft
-/// keeps no friends list: no player is a friend, so all the others are hidden.
+/// Account limited to chat between friends: the messages of the players that the last friends list
+/// read does not hold are hidden.
 pub fn friend_only_restricted(uuid: u128) -> bool {
-    crate::session::user_properties().flag(crate::session::flag::CHAT_FRIENDS_ONLY) && !is_local(uuid)
+    crate::session::user_properties().flag(crate::session::flag::CHAT_FRIENDS_ONLY)
+        && !is_local(uuid)
+        && !crate::friends::is_friend(uuid)
 }
 
 /// Is a system message displayed? Sender guessed from the raw text (known `<username>`):

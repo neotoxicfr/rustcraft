@@ -1699,7 +1699,7 @@ fn chosen_dimensions(
 }
 
 /// Digit of a key on the top row.
-fn digit(k: KeyCode) -> Option<usize> {
+pub(crate) fn digit(k: KeyCode) -> Option<usize> {
     [
         KeyCode::Digit0,
         KeyCode::Digit1,

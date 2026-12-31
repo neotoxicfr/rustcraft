@@ -975,19 +975,24 @@ fn the_search_of_the_creative_screen_holds_the_shortcut_once_clicked() {
     assert!(!c.typing(&data), "opened again");
 }
 
-/// Social interactions, a search nobody matches: the action of a tab clicked comes before the focus
-/// leaves the field, so "nobody found" is only said when the tab already had the focus.
+/// Other players, a search nobody matches: the action of a tab clicked comes before the focus leaves
+/// the field, so "nobody found" is only said when another component had it. The tab shown does nothing.
 #[test]
 fn a_tab_clicked_while_searching_does_not_say_that_nobody_was_found() {
     let Some(s) = Stage::new() else { return };
-    // Identifier of this test only: the hidden players are shared by the whole process.
+    // Identifier of this test only: the muted players are shared by the whole process.
     let uuid = 0x4d34_3100_0000_4000_8000_0000_0000_0001;
     rc_client::chat::set_hidden(uuid, true);
     let mut o = options(1);
+    const FIELD: (f32, f32) = (150.0, 62.0);
+    const ALL: (f32, f32) = (80.0, 29.0);
+    const MUTED: (f32, f32) = (140.0, 29.0);
+    const BLOCKED: (f32, f32) = (210.0, 29.0);
     let searching = |o: &mut Options| {
         let mut menus = Menus::new(Vec::new());
         menus.world.set_players(vec![crate::world_options::Player { uuid, name: "Amy".into() }]);
         menus.open(Id::Social, false);
+        menus.press(&s.gui, o, FIELD, 0, false);
         menus.typed(&s.gui, o, "zzz");
         menus
     };
@@ -995,28 +1000,32 @@ fn a_tab_clicked_while_searching_does_not_say_that_nobody_was_found() {
         let text = |a| if let crate::menus::Action::Say(t) = a { Some(t) } else { None };
         actions.into_iter().filter_map(text).collect()
     };
-    let nobody = s.t("gui.socialInteractions.search_empty");
-    const HIDDEN: (f32, f32) = (140.0, 55.0);
-    const BLOCKED: (f32, f32) = (210.0, 55.0);
+    let nobody = s.t("gui.player_interactions.search.no_results");
     let click = |menus: &mut Menus, o: &mut Options, m| said(menus.press(&s.gui, o, m, 0, false));
     let mut menus = searching(&mut o);
-    assert_eq!(click(&mut menus, &mut o, HIDDEN), [""; 0], "someone is hidden");
-    assert_eq!(click(&mut menus, &mut o, HIDDEN), [nobody.as_str()], "the tab had the focus");
+    assert_eq!(click(&mut menus, &mut o, MUTED), [""; 0], "someone is muted");
+    assert_eq!(click(&mut menus, &mut o, MUTED), [""; 0], "tab already shown");
+    assert_eq!(click(&mut menus, &mut o, ALL), [nobody.as_str()], "a tab had the focus");
     let mut menus = searching(&mut o);
-    assert_eq!(click(&mut menus, &mut o, BLOCKED), [s.t("gui.socialInteractions.empty_blocked")]);
-    // By the keyboard: from the field back to the tab before it.
+    let link = s.t("gui.player_interactions.empty_blocked.link");
+    assert_eq!(click(&mut menus, &mut o, BLOCKED), [s.with("gui.player_interactions.empty_blocked", &[&link])]);
+    // By the keyboard: from the field back to the order button, then to the tab shown, whose neighbour
+    // is shown by the arrow that reaches it.
     let mut menus = searching(&mut o);
-    assert_eq!(said(menus.key(&s.gui, &mut o, KeyCode::Tab, ModifiersState::SHIFT)), [""; 0]);
-    assert_eq!(said(menus.key(&s.gui, &mut o, KeyCode::Enter, NONE)), [nobody]);
+    let mut key = |k, mods| said(menus.key(&s.gui, &mut o, k, mods));
+    assert_eq!(key(KeyCode::Tab, ModifiersState::SHIFT), [""; 0]);
+    assert_eq!(key(KeyCode::Enter, NONE), [nobody.as_str()], "other order");
+    assert_eq!(key(KeyCode::Tab, ModifiersState::SHIFT), [""; 0]);
+    assert_eq!(key(KeyCode::ArrowRight, NONE), [nobody.as_str()]);
     rc_client::chat::set_hidden(uuid, false);
 }
 
-/// Social interactions, the only players hidden have left: the page is empty and shows "nobody hidden",
-/// but someone is, so nothing is said, on the tab nor at each letter of the search.
+/// Other players, the only ones muted have left: the page is empty and shows "nobody muted", but
+/// someone is, so nothing is said, on the tab nor at each letter of the search.
 #[test]
-fn a_hidden_player_who_left_keeps_the_empty_page_quiet() {
+fn a_muted_player_who_left_keeps_the_empty_page_quiet() {
     let Some(s) = Stage::new() else { return };
-    // Identifiers of this test only: the hidden players are shared by the whole process.
+    // Identifiers of this test only: the muted players are shared by the whole process.
     let gone = 0x4d34_3100_0000_4000_8000_0000_0000_0002;
     rc_client::chat::set_hidden(gone, true);
     let mut o = options(1);
@@ -1026,14 +1035,14 @@ fn a_hidden_player_who_left_keeps_the_empty_page_quiet() {
     let count = |actions: Vec<crate::menus::Action>| {
         actions.iter().filter(|a| matches!(a, crate::menus::Action::Say(_))).count()
     };
-    let tab = count(menus.press(&s.gui, &mut o, (140.0, 55.0), 0, false));
-    // Past the next tab, back to the field, then a letter.
+    let tab = count(menus.press(&s.gui, &mut o, (140.0, 29.0), 0, false));
+    // The order, the field, then a letter: the two other tabs are not on the way.
     for _ in 0..2 {
         menus.key(&s.gui, &mut o, KeyCode::Tab, NONE);
     }
     let letter = count(menus.typed(&s.gui, &mut o, "z"));
     assert_eq!([tab, letter], [0, 0]);
-    // The letter went to the field: from the tab before it, nobody is found.
+    // The letter went to the field: from the order before it, nobody is found.
     menus.key(&s.gui, &mut o, KeyCode::Tab, ModifiersState::SHIFT);
     assert_eq!(count(menus.key(&s.gui, &mut o, KeyCode::Enter, NONE)), 1);
     rc_client::chat::set_hidden(gone, false);

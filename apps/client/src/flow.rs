@@ -154,7 +154,21 @@ impl App {
             // Debug options (F3+F6): alone over the panorama, drawn below.
             _ if debug_options => {}
             crate::reload::ScreenOutsideWorld::Menus => {
-                self.menus.draw(&mut r.gui, &q, &self.options, mouse, time, &mut |_, _, _, _| {});
+                let shown = self.menus.top().filter(|id| crate::world_options::is_social(*id));
+                if shown.is_some_and(crate::world_options::is_overlay) {
+                    // Friends opened from the title screen: it stays around the panel.
+                    self.front.draw(&mut r.gui, &q, &self.options, None, time);
+                }
+                if shown.is_some() {
+                    let er = r.entities.as_mut();
+                    crate::app_frame::take_skins(&self.skins, &mut self.spectator, &mut self.tab_list, &mut r.gui, &q, er);
+                }
+                let (faces, tab_list, assets) = (&self.spectator, &mut self.tab_list, &self.assets);
+                let mut heads = |gui: &mut crate::gui::Gui, q: &wgpu::Queue, row: (usize, u128), (x, y): (i32, i32)| {
+                    let default = |u| crate::spectator::default_face(assets, u);
+                    tab_list.social_head(gui, q, row, faces.face(row.1), &default, (x, y, 24));
+                };
+                self.menus.draw(&mut r.gui, &q, &self.options, mouse, time, &mut heads);
             }
             crate::reload::ScreenOutsideWorld::Front if dialog_open => {}
             crate::reload::ScreenOutsideWorld::Front => self.front.draw(&mut r.gui, &q, &self.options, mouse, time),
@@ -877,6 +891,8 @@ impl App {
         eprintln!("singleplayer: opening {}", dir.display());
         // World name (F3+L archive, quick play log: folder and level name).
         self.debug.logs.place = rc_sim::level::Level::read(dir).map(|l| l.name).unwrap_or_default();
+        // Title of the other players once it is open to the LAN: its announcement to the network.
+        self.menus.world.server_name = format!("{name} - {}", self.debug.logs.place);
         let id = dir.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         self.quick_log.set_world(crate::quickplay::Kind::Singleplayer, &id, Some(&self.debug.logs.place));
         // Like the game, the integrated server speaks the client's language from its first text.

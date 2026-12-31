@@ -961,6 +961,7 @@ impl Front {
                             out.push(Action::Menu(vec![menus::Id::Options, menus::Id::Accessibility]))
                         }
                         Event::Press(QUIT) => out.push(Action::Quit),
+                        Event::Press(FRIENDS) => out.push(Action::Menu(vec![menus::Id::Friends])),
                         Event::Press(CREDITS) => out.push(Action::Menu(vec![menus::Id::Credits])),
                         _ => {}
                     }
@@ -1414,7 +1415,7 @@ fn end_portal_background(gui: &mut Gui) {
 }
 
 /// Friends button of the title screen, first of the three icons under the buttons: same rule as
-/// the pause menu (greyed without a tooltip as long as the friends list is unavailable).
+/// the pause menu (greyed without a tooltip when the friends list is unavailable).
 fn title_friends(m: &dyn rc_text::Metrics, t: &dyn Fn(&str) -> String, (w, h): (i32, i32), available: bool) -> Widget {
     let x = w / 2 - (3 * 20 + 2 * 4) / 2;
     crate::menus::friends_button(m, t, FRIENDS, (x, h / 4 + 48 + 72), available)
@@ -1460,13 +1461,13 @@ fn title_widgets(gui: &Gui, (w, h): (i32, i32), demo: Option<bool>, refusal: Opt
     v.push(friends);
     // Tooltips specific to the common language and accessibility buttons.
     v.push(
-        Widget::new(LANGUAGE, Kind::Icon("icon/language"), icon(2), icons_y, 20, 20, chars(&t("options.language")))
+        Widget::new(LANGUAGE, Kind::Icon("icon/language", 15), icon(2), icons_y, 20, 20, chars(&t("options.language")))
             .with_tooltip(gui, &t("options.language.tooltip")),
     );
     v.push(
         Widget::new(
             ACCESSIBILITY,
-            Kind::Icon("icon/accessibility"),
+            Kind::Icon("icon/accessibility", 15),
             icon(3),
             icons_y,
             20,

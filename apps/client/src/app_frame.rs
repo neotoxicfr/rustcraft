@@ -801,19 +801,7 @@ impl App {
                     items.set_head_skin(&r.queue, key, &img);
                 }
             }
-            for (uuid, s) in self.skins.poll() {
-                // Without skin (cape or elytra alone): the icons keep the default skin.
-                if let Some((image, _, _)) = &s.skin {
-                    // Interface icons of the player heads: skin of the head's identity.
-                    if let Some(items) = r.gui.items.as_mut() {
-                        items.set_head_skin(&r.queue, uuid, image);
-                    }
-                    self.spectator.skin(uuid, image);
-                    self.tab_list.skin(uuid, image);
-                    r.gui.objects.skin(uuid, image);
-                }
-                er.set_skin(uuid, s.skin, s.cape, s.elytra);
-            }
+            take_skins(&self.skins, &mut self.spectator, &mut self.tab_list, &mut r.gui, &r.queue, Some(er));
             entity_render::podium_track(&mut self.entities, &|| {
                 let w = crate::particles::TickWorld {
                     grid: &self.world.grid,
@@ -1359,5 +1347,31 @@ mod env_tests {
         let mut place = Some(("a".to_owned(), [1, 1, 1]));
         assign_place(&mut place, &Some(("b".to_owned(), [2, 2, 2])));
         assert_eq!(place, Some(("b".to_owned(), [2, 2, 2])));
+    }
+}
+
+/// Skins received since the last frame: heads of the interface, then entities (`er`, in a world).
+pub(crate) fn take_skins(
+    skins: &skins::Skins,
+    spectator: &mut spectator::SpectatorUi,
+    tab_list: &mut tablist::TabList,
+    gui: &mut gui::Gui,
+    queue: &wgpu::Queue,
+    mut er: Option<&mut entity_render::EntityRenderer>,
+) {
+    for (uuid, s) in skins.poll() {
+        // Without skin (cape or elytra alone): the icons keep the default skin.
+        if let Some((image, _, _)) = &s.skin {
+            // Interface icons of the player heads: skin of the head's identity.
+            if let Some(items) = gui.items.as_mut() {
+                items.set_head_skin(queue, uuid, image);
+            }
+            spectator.skin(uuid, image);
+            tab_list.skin(uuid, image);
+            gui.objects.skin(uuid, image);
+        }
+        if let Some(er) = &mut er {
+            er.set_skin(uuid, s.skin, s.cape, s.elytra);
+        }
     }
 }

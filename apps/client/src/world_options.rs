@@ -1,6 +1,6 @@
 //! Screens opened from the pause menu and the Options screen (`docs/specs/option-menus.md` § 3.12–3.15):
 //! world options (difficulty, lock, game mode, rules, local network), in-game game rules,
-//! chat restrictions, credits and attributions, social interactions, confirmations.
+//! chat restrictions, credits and attributions, other players and friends (`social.rs`), confirmations.
 //!
 //! The screens live in the stack of [`crate::menus::Menus`]; this module builds their
 //! components, handles their events and draws their texts. The world state seen by these
@@ -15,7 +15,11 @@ use crate::options::{Options, Val};
 use crate::widgets::{Entry, Event, Kind, List, Panel, TextField, Widget, chars, tr};
 
 mod narration;
+mod social;
 pub(crate) use narration::narrate;
+pub(crate) use social::{
+    Heads, Look, clicked, ctrl_tab, draw as draw_social, draw_portrait, draw_rows, heads_wanted, is_overlay, key,
+};
 
 /// Game state read by the screens (updated by the application at each tick).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -50,7 +54,7 @@ struct Settings {
 }
 
 /// Known player (server player list).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Player {
     pub uuid: u128,
     pub name: String,
@@ -64,9 +68,10 @@ pub struct World {
     pub rules: Option<Vec<(String, String)>>,
     /// Button added by the server to the pause menu: label (external title of the dialog).
     pub pause_extra: Option<Vec<StyledChar>>,
-    /// Online players, local player, server name (social interactions).
+    /// Online players, local player, name of the server or of the world (other players).
     pub players: Vec<Player>,
     pub local: u128,
+    pub local_name: String,
     pub server_name: String,
     /// `servers.dat` entry of the current connection (name, address): code of conduct.
     pub server: Option<(String, String)>,
@@ -102,14 +107,28 @@ pub struct World {
     port_err: Option<&'static str>,
     // Modified rules: full id, entered text.
     pub(crate) edits: Vec<(String, String)>,
-    // Social interactions: tab (0 all, 1 hidden, 2 blocked), players shown.
+    // Other players: tab (0 all, 1 muted, 2 blocked), order, players shown.
     social_page: u8,
+    sort: social::Sort,
+    /// Nobody on the page, whatever the search.
+    nobody: bool,
     /// The search field had the focus before the last input: the action of a button clicked comes
     /// before the focus leaves the field.
     pub(crate) searching: bool,
     shown: Vec<u128>,
-    /// Tab and lower-case search the players shown were chosen for; `None`: to choose.
-    shown_for: Option<(u8, String)>,
+    /// Tab, lower-case search and order the players shown were chosen for; `None`: to choose.
+    shown_for: Option<(u8, String, social::Sort)>,
+    /// Rows of the list of players or friends, and lines of the text it holds.
+    lines: Vec<social::Line>,
+    text: Vec<Vec<StyledChar>>,
+    /// Player whose options are open.
+    profile: Player,
+    // Friends: tab (0 friends, 1 requests), last list read, whether requests may be received.
+    friends_page: u8,
+    friends_state: rc_client::friends::State,
+    friends: rc_client::friends::FriendList,
+    friends_version: Option<(u32, bool)>,
+    requests_allowed: bool,
     /// Labels of the keys named by the demo welcome: forward, left, back, right, jump, inventory.
     pub demo_keys: [String; 6],
     /// Names of the players known during the session.
@@ -126,17 +145,6 @@ pub struct World {
 const CHAT_LOG: usize = 1024;
 
 impl World {
-    /// Line above the players: the server and how many they are.
-    fn server_label(&self, gui: &Gui) -> String {
-        let n = self.players.len();
-        let key = if n > 1 {
-            "gui.socialInteractions.server_label.multiple"
-        } else {
-            "gui.socialInteractions.server_label.single"
-        };
-        tr(&gui.lang, key, &[self.server_name.clone(), n.to_string()])
-    }
-
     /// New connection: the players met and the chat log start empty.
     pub fn new_connection(&mut self) {
         self.spotted.clear();
@@ -165,53 +173,6 @@ impl World {
         }
     }
 
-    /// Players of a social interactions tab, before the search filter: "All" = online players,
-    /// then those met this connection and the senders of the chat log (both offline);
-    /// "Hidden" and "Blocked" = online players only.
-    fn social_players(&self, page: u8, hidden: &[u128]) -> Vec<Player> {
-        match page {
-            0 => {
-                let mut out = self.players.clone();
-                // Newest message first: the name of the oldest message of a sender wins.
-                let mut senders: Vec<&Player> = Vec::new();
-                for p in self.chat_log.iter().rev().flatten() {
-                    match senders.iter_mut().find(|s| s.uuid == p.uuid) {
-                        Some(s) => *s = p,
-                        None => senders.push(p),
-                    }
-                }
-                for p in self.spotted.iter().chain(senders) {
-                    if !out.iter().any(|o| o.uuid == p.uuid) {
-                        out.push(p.clone());
-                    }
-                }
-                out
-            }
-            1 => self.players.iter().filter(|p| hidden.contains(&p.uuid)).cloned().collect(),
-            _ => self.players.iter().filter(|p| rc_client::session::is_blocked(p.uuid)).cloned().collect(),
-        }
-    }
-
-    /// Order of the list: local player, players who sent a signed message, the others, then the
-    /// version-2 identifiers; within each, names starting with a letter, a digit or `_` first,
-    /// then by name ignoring case.
-    fn sort_social(&self, list: &mut [Player]) {
-        let recent: hashbrown::HashSet<u128> = self.chat_log.iter().flatten().map(|p| p.uuid).collect();
-        let rank = |p: &Player| {
-            if p.uuid == self.local {
-                0
-            } else if (p.uuid >> 76) & 0xf == 2 {
-                4
-            } else if recent.contains(&p.uuid) {
-                2
-            } else {
-                3
-            }
-        };
-        let plain_start =
-            |p: &Player| p.name.chars().next().filter(|_| !p.name.trim().is_empty()).is_some_and(|c| c == '_' || c.is_ascii_alphanumeric());
-        list.sort_by_cached_key(|p| (rank(p), !plain_start(p), fold_case(&p.name)));
-    }
 }
 
 /// Name compared ignoring case like the game: each character upper-cased then lower-cased,
@@ -365,9 +326,9 @@ impl World {
         self.edits.clear();
     }
 
-    /// Online players (also remembered for the hidden tab). While the social interactions are open,
+    /// Online players (also remembered for the muted tab). While the other players are shown,
     /// the rows stay where they are: one who left is greyed, one who arrives is added at the end if
-    /// the tab "All" is shown or if the player is hidden or blocked, and the search accepts the name.
+    /// the tab "All" is shown or if the player is muted or blocked, and the search accepts the name.
     pub fn set_players(&mut self, players: Vec<Player>) {
         for p in &players {
             if let Some(s) = self.seen.iter_mut().find(|s| s.uuid == p.uuid) {
@@ -376,9 +337,11 @@ impl World {
                 self.seen.push(p.clone());
             }
         }
-        if let Some((page, search)) = &self.shown_for {
+        if let Some((page, search, _)) = &self.shown_for {
             for p in &players {
-                let arrives = !self.players.iter().any(|o| o.uuid == p.uuid) && !self.shown.contains(&p.uuid);
+                let arrives = p.uuid != self.local
+                    && !self.players.iter().any(|o| o.uuid == p.uuid)
+                    && !self.shown.contains(&p.uuid);
                 if arrives
                     && (*page == 0 || rc_client::chat::is_hidden(p.uuid) || rc_client::session::is_blocked(p.uuid))
                     && p.name.to_lowercase().contains(search.as_str())
@@ -390,9 +353,9 @@ impl World {
         self.players = players;
     }
 
-    /// Social interactions opened: tab "All", players to choose.
+    /// Other players or friends opened: first tab, first order, players to choose.
     pub(crate) fn social_opened(&mut self) {
-        self.social_page = 0;
+        (self.social_page, self.friends_page, self.sort) = (0, 0, social::Sort::default());
         self.shown_for = None;
     }
 
@@ -618,18 +581,14 @@ const C_ATTRIBUTION: u32 = 225;
 const C_LICENSES: u32 = 226;
 /// Restrictions: "account settings" action (chat refused by the account).
 const R_ACCOUNT: u32 = 227;
-const S_TAB: u32 = 230;
-const S_BLOCKING: u32 = 233;
 /// Rule `i` displayed: button or field.
 const RULE: u32 = 3000;
-/// Player `i` displayed: hide / show, report.
-const S_HIDE: u32 = 4000;
-const S_REPORT: u32 = 5000;
 
 const ATTRIBUTION_URL: &str = "https://aka.ms/MinecraftJavaAttribution";
 const LICENSES_URL: &str = "https://aka.ms/MinecraftJavaLicenses";
 const BLOCKING_URL: &str = "https://aka.ms/javablocking";
 const ACCOUNT_SETTINGS_URL: &str = "https://aka.ms/JavaAccountSettings";
+pub(crate) const PRIVACY_URL: &str = "https://aka.ms/MinecraftJavaXboxPrivacyAndSafety";
 const BUY_URL: &str = "https://aka.ms/BuyMinecraftJava";
 
 /// Stack change requested of `Menus`.
@@ -646,7 +605,12 @@ pub(crate) enum Step {
 
 /// Screens of this module.
 pub(crate) fn owns(id: Id) -> bool {
-    matches!(id, Id::WorldOptions | Id::GameRules | Id::Restrictions | Id::Credits | Id::Social | Id::Confirm(_))
+    matches!(id, Id::WorldOptions | Id::GameRules | Id::Restrictions | Id::Credits | Id::Confirm(_)) || is_social(id)
+}
+
+/// Screens of `social.rs`.
+pub(crate) fn is_social(id: Id) -> bool {
+    matches!(id, Id::Social | Id::Friends | Id::PlayerOptions)
 }
 
 /// Title of a screen (`None`: drawn by the screen itself).
@@ -656,9 +620,16 @@ pub(crate) fn title(id: Id) -> Option<&'static str> {
         Id::GameRules => "editGamerule.title",
         Id::Restrictions => "restrictions_screen.title",
         Id::Credits => "credits_and_attribution.screen.title",
-        Id::Social => "gui.socialInteractions.title",
+        Id::Social => "gui.player_interactions.title",
+        Id::Friends => "gui.friends.title",
+        Id::PlayerOptions => "gui.player_options.title",
         _ => return None,
     })
+}
+
+/// Title made from the state of the world instead of [`title`].
+pub(crate) fn own_title(id: Id, gui: &Gui, w: &World) -> Option<String> {
+    (id == Id::Social).then(|| w.players_title(gui))
 }
 
 /// Screen drawn over the previous one (pop-up window).
@@ -703,7 +674,9 @@ pub(crate) fn build(id: Id, gui: &Gui, o: &Options, w: &mut World, search: &str)
             ];
             (v, None)
         }
-        Id::Social => build_social(gui, w, search, sw, sh),
+        Id::Social => social::build_players(gui, w, search, sw, sh),
+        Id::Friends => social::build_friends(gui, w, search, sw, sh),
+        Id::PlayerOptions => social::build_options(gui, w, sw, sh),
         Id::Confirm(c) => (build_confirm(c, gui, w, sw, sh), None),
         _ => (Vec::new(), None),
     }
@@ -1180,123 +1153,6 @@ fn build_confirm(c: Confirm, gui: &Gui, w: &World, sw: i32, sh: i32) -> Vec<Widg
     v
 }
 
-/// Social interactions: tabs, search, players (36 per row), blocking link, "Done".
-fn build_social(gui: &Gui, w: &mut World, search: &str, sw: i32, sh: i32) -> (Vec<Widget>, Option<List>) {
-    let window_h = (sh - 128 - 16).max(52);
-    let list_end = 80 + window_h - 8;
-    let margin_x = (sw - 238) / 2;
-    let mut l = List::new(0, 88, sw, list_end - 88, 220, 36);
-    l.row_margin = Some((8, 8));
-    l.background = false;
-    l.separators = false;
-    l.custom_rows = true;
-    l.clip_top = 4;
-    let (left, right) = (l.row_left(), l.row_left() + 220);
-    let bw = 220 / 3;
-    let tabs = [
-        (left, "gui.socialInteractions.tab_all"),
-        ((left + right - bw) / 2 + 1, "gui.socialInteractions.tab_hidden"),
-        (right - bw + 1, "gui.socialInteractions.tab_blocked"),
-    ];
-    let mut v = Vec::new();
-    for (k, (x, key)) in tabs.iter().enumerate() {
-        let text = if k as u8 == w.social_page { format!("§n{}", t(gui, key)) } else { t(gui, key) };
-        v.push(Widget::button(S_TAB + k as u32, *x, 45, bw, &text));
-    }
-    let mut field = TextField::new(chars(&format!("§7§o{}", t(gui, "gui.socialInteractions.search_hint"))));
-    field.replace(search.chars().collect(), usize::MAX);
-    field.max_len = 16;
-    v.push(Widget::new(SEARCH, Kind::Field(Box::new(field)), margin_x + 28, 74, 200, 15, Vec::new()));
-    if w.social_page == 2 {
-        v.push(Widget::button(
-            S_BLOCKING,
-            sw / 2 - 100,
-            64 + window_h,
-            200,
-            &t(gui, "gui.socialInteractions.blocking_hint"),
-        ));
-    }
-    v.push(Widget::button(DONE, (sw - 200) / 2, sh - 26, 200, &t(gui, "gui.done")));
-    // Players of the tab, filtered and sorted: chosen when the tab or the search changes; until then
-    // the rows stay in place, whoever arrives, leaves or is hidden (`World::set_players`).
-    let hidden = rc_client::chat::hidden_players();
-    let search_field = v.iter().position(|x| x.id == SEARCH);
-    if let Some(i) = search_field {
-        v[i].say(|s| s.label = Some(t(gui, "gui.socialInteractions.search_hint")));
-    }
-    let wanted = (w.social_page, search.to_lowercase());
-    if w.shown_for.as_ref() != Some(&wanted) {
-        let mut list = w.social_players(w.social_page, &hidden);
-        list.retain(|p| p.name.to_lowercase().contains(&wanted.1));
-        w.sort_social(&mut list);
-        w.shown = list.iter().map(|p| p.uuid).collect();
-        for p in list {
-            if !w.seen.iter().any(|s| s.uuid == p.uuid) {
-                w.seen.push(p);
-            }
-        }
-        w.shown_for = Some(wanted);
-    }
-    if w.shown.is_empty()
-        && !search.is_empty()
-        && let Some(i) = search_field
-    {
-        v[i].say(|s| s.after = format!(", {}", t(gui, "gui.socialInteractions.search_empty")));
-    }
-    let mut top = 0;
-    for (i, &uuid) in w.shown.iter().enumerate() {
-        l.entries.push(Entry { top, h: 36, label: chars(w.name_of(uuid)) });
-        if uuid != w.local {
-            let by = 2 + top + 8;
-            let is_hidden = hidden.contains(&uuid);
-            let (sprite, key, tip) = if is_hidden {
-                (
-                    "social_interactions/unmute_button",
-                    "gui.socialInteractions.show",
-                    "gui.socialInteractions.tooltip.show",
-                )
-            } else {
-                (
-                    "social_interactions/mute_button",
-                    "gui.socialInteractions.hide",
-                    "gui.socialInteractions.tooltip.hide",
-                )
-            };
-            let mut hb =
-                Widget::new(S_HIDE + i as u32, Kind::Sprite(sprite), right - 26 - 24, by, 20, 20, chars(&t(gui, key)))
-                    .with_tooltip(gui, &t(gui, tip));
-            hb.in_list = true;
-            let name = w.name_of(uuid);
-            let before = narration::player_row(gui, w, uuid, is_hidden);
-            let tip = if is_hidden { "show" } else { "hide" };
-            let tip = tr(&gui.lang, &format!("gui.socialInteractions.narration.{tip}"), &[name.to_owned()]);
-            hb.say(|s| (s.before, s.hint) = (before.clone(), Some(tip)));
-            hb.tooltip_delay = 0.5;
-            v.push(hb);
-            // Report: service unavailable (offline).
-            let mut rb = Widget::new(
-                S_REPORT + i as u32,
-                Kind::Sprite("social_interactions/report_button"),
-                right - 26,
-                by,
-                20,
-                20,
-                chars(&t(gui, "gui.socialInteractions.report")),
-            )
-            .with_tooltip(gui, &t(gui, "gui.socialInteractions.tooltip.report.disabled"));
-            rb.active = false;
-            rb.in_list = true;
-            rb.say(|s| s.before = before);
-            rb.tooltip_delay = 0.5;
-            v.push(rb);
-        }
-        l.rows.push((2 + top, 36));
-        top += 36;
-    }
-    l.content = top + 4;
-    (v, Some(l))
-}
-
 /// Event of a component of these screens.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn handle(
@@ -1456,29 +1312,7 @@ pub(crate) fn handle(
             w.url = if *b == C_ATTRIBUTION { ATTRIBUTION_URL } else { LICENSES_URL }.to_owned();
             Step::Open(Id::Confirm(Confirm::Link))
         }
-        (Id::Social, Event::Press(b)) if (S_TAB..S_TAB + 3).contains(b) => {
-            w.social_page = (b - S_TAB) as u8;
-            out.extend(narration::empty_page(gui, w, search, w.searching).map(Action::Say));
-            w.shown_for = None;
-            Step::Rebuild
-        }
-        (Id::Social, Event::Press(S_BLOCKING)) => {
-            w.url = BLOCKING_URL.to_owned();
-            Step::Open(Id::Confirm(Confirm::Link))
-        }
-        (Id::Social, Event::Edit(SEARCH)) => {
-            out.extend(narration::empty_page(gui, w, search, true).map(Action::Say));
-            Step::Rebuild
-        }
-        (Id::Social, Event::Press(b)) if (S_HIDE..S_REPORT).contains(b) => {
-            let Some(&uuid) = w.shown.get((b - S_HIDE) as usize) else { return Step::None };
-            let hide = !rc_client::chat::is_hidden(uuid);
-            rc_client::chat::set_hidden(uuid, hide);
-            out.push(Action::HidePlayer(hide, w.name_of(uuid).to_owned()));
-            // The other button of the pair takes its place, with a tooltip of its own.
-            panel.restart_tooltip();
-            Step::Rebuild
-        }
+        _ if is_social(id) => social::handle(id, e, gui, w, search, out),
         _ => {
             let _ = o;
             Step::None
@@ -1553,9 +1387,7 @@ pub(crate) fn draw(id: Id, gui: &mut Gui, q: &wgpu::Queue, w: &World, panel: &Pa
             let y = (36 + 30).min(sh - 33 - 22);
             let text = chars(&t(gui, "editGamerule.inGame.downloadingGamerules"));
             crate::widgets::centered(gui, q, &text, sw / 2, y, 0xffff_ffff);
-            const DOTS: [&str; 4] = ["O o o", "o O o", "o o O", "o O o"];
-            let dots = chars(DOTS[((time * 1000.0) as u64 / 300 % 4) as usize]);
-            crate::widgets::centered(gui, q, &dots, sw / 2, y + 13, 0xff80_8080);
+            crate::widgets::centered(gui, q, &chars(social::dots(time)), sw / 2, y + 13, 0xff80_8080);
         }
         Id::Confirm(Confirm::LockDifficulty | Confirm::DemoIntro) => {
             // Window background around the content (margin 18).
@@ -1571,111 +1403,7 @@ pub(crate) fn draw(id: Id, gui: &mut Gui, q: &wgpu::Queue, w: &World, panel: &Pa
                 0xffff_ffff,
             );
         }
-        Id::Social => {
-            let window_h = (sh - 128 - 16).max(52);
-            let margin_x = (sw - 238) / 2;
-            gui.sprite(
-                "social_interactions/background",
-                (margin_x + 3) as f32,
-                64.0,
-                236.0,
-                (window_h + 16) as f32,
-                0xffff_ffff,
-            );
-            gui.sprite("icon/search", (margin_x + 13) as f32, 76.0, 12.0, 12.0, 0xffff_ffff);
-            let server = chars(&w.server_label(gui));
-            gui.text(q, &server, (margin_x + 8) as f32, 35.0, 0xffff_ffff, true, 0);
-            let list_end = 80 + window_h - 8;
-            if w.shown.is_empty() {
-                let searching =
-                    panel.get(SEARCH).is_some_and(|x| matches!(&x.kind, Kind::Field(f) if !f.text.is_empty()));
-                let key = if searching {
-                    Some("gui.socialInteractions.search_empty")
-                } else if w.social_page == 1 {
-                    Some("gui.socialInteractions.empty_hidden")
-                } else if w.social_page == 2 {
-                    Some("gui.socialInteractions.empty_blocked")
-                } else {
-                    None
-                };
-                if let Some(k) = key {
-                    let text = chars(&format!("§7{}", t(gui, k)));
-                    crate::widgets::centered(gui, q, &text, sw / 2, (72 + list_end) / 2, 0xffff_ffff);
-                }
-            }
-        }
         _ => {}
-    }
-}
-
-/// State written under the name of a player.
-fn social_status(is_blocked: bool, is_hidden: bool, online: bool) -> Option<&'static str> {
-    match (is_blocked, is_hidden, online) {
-        (true, _, false) => Some("gui.socialInteractions.status_blocked_offline"),
-        (_, true, false) => Some("gui.socialInteractions.status_hidden_offline"),
-        (true, _, true) => Some("gui.socialInteractions.status_blocked"),
-        (_, true, true) => Some("gui.socialInteractions.status_hidden"),
-        (false, false, false) => Some("gui.socialInteractions.status_offline"),
-        _ => None,
-    }
-}
-
-/// Draws the 24 × 24 head of a player: (row, player), top left corner.
-pub type Heads<'a> = &'a mut dyn FnMut(&mut Gui, &wgpu::Queue, (usize, u128), (i32, i32));
-
-/// Parts of the row of a player at `(x, y)`: 2 pixels of margin around a background of 216 × 32.
-#[derive(Debug, PartialEq)]
-struct SocialRow {
-    /// Left, top, right, bottom.
-    back: [i32; 4],
-    head: (i32, i32),
-    text_x: i32,
-    name_y: i32,
-    /// Second line, when the player has a status.
-    status_y: Option<i32>,
-}
-
-fn social_row(x: i32, y: i32, status: bool) -> SocialRow {
-    SocialRow {
-        back: [x + 2, y + 2, x + 218, y + 34],
-        head: (x + 6, y + 6),
-        text_x: x + 34,
-        name_y: if status { y + 9 } else { y + 13 },
-        status_y: status.then_some(y + 21),
-    }
-}
-
-/// Player rows (background, head, name, state) in the clip of the list.
-pub(crate) fn draw_social_rows(gui: &mut Gui, q: &wgpu::Queue, w: &World, l: &List, heads: Heads<'_>) {
-    // `RUSTCRAFT_OPT_HIDDEN_ROW_LOOKUP`: hidden state read per visible row instead of one copy of
-    // the list per frame (`=0`). The lookup skips its lock while nobody is hidden (the usual case),
-    // so it no longer loses there (docs/perf.md, D-M05).
-    let per_row = rc_data::opt_switch!("RUSTCRAFT_OPT_HIDDEN_ROW_LOOKUP");
-    let hidden = if per_row { Vec::new() } else { rc_client::chat::hidden_players() };
-    for (i, uuid) in w.shown.iter().enumerate() {
-        let Some((x, y, _, rh)) = l.entry_rect(i) else { continue };
-        if y + rh < l.y || y > l.y + l.h {
-            continue;
-        }
-        let online = w.players.iter().any(|p| p.uuid == *uuid);
-        let is_hidden = if per_row { rc_client::chat::is_hidden(*uuid) } else { hidden.contains(uuid) };
-        // Last known block list: a refresh in progress never holds the frame.
-        let is_blocked = rc_client::session::is_blocked_last_known(*uuid);
-        let status = social_status(is_blocked, is_hidden, online);
-        let bg = if status.is_some() { 0xff30_3030 } else { 0xff4a_4a4a };
-        let row = social_row(x, y, status.is_some());
-        let [x0, y0, x1, y1] = row.back.map(|v| v as f32);
-        gui.fill(x0, y0, x1, y1, bg);
-        if let (Some(k), Some(line)) = (status, row.status_y) {
-            let s = chars(&format!("§o{}", t(gui, k)));
-            gui.text(q, &s, row.text_x as f32, line as f32, 0x8cff_ffff, true, 0);
-        }
-        heads(gui, q, (i, *uuid), row.head);
-        gui.text(q, &chars(w.name_of(*uuid)), row.text_x as f32, row.name_y as f32, 0xffff_ffff, true, 0);
-        if !online {
-            let (hx, hy) = (row.head.0 as f32, row.head.1 as f32);
-            gui.fill(hx, hy, hx + 24.0, hy + 24.0, 0xbe00_0000);
-        }
     }
 }
 
@@ -1735,11 +1463,27 @@ impl crate::App {
             host: self.solo.as_ref().map(rc_sim::Handle::host_state).unwrap_or_default(),
         };
         self.menus.set_world(ctx);
-        let top = self.menus.top();
-        self.menus.world.local = self.local_uuid;
-        let social = top == Some(Id::Social);
-        if (social || top == Some(Id::Pause)) && self.refresh_social_players() && social {
-            self.menus.rebuild();
+        let shown = self.menus.top().filter(|id| is_social(*id));
+        let w = &mut self.menus.world;
+        if self.menus.outside {
+            if shown.is_some() && w.local_name != self.front.username {
+                w.local_name.clone_from(&self.front.username);
+                w.local = crate::launch::profile(&w.local_name).0;
+            }
+        } else {
+            w.local = self.local_uuid;
+            if w.local_name != self.local_name {
+                w.local_name.clone_from(&self.local_name);
+            }
+        }
+        rc_client::friends::poll(shown.is_some());
+        if let Some(id) = shown {
+            let players = self.refresh_social_players();
+            let friends = read_friends(&mut self.menus.world);
+            if players || friends {
+                self.menus.rebuild();
+            }
+            self.ask_heads(id);
         }
         let w = &mut self.menus.world;
         // Server button in the pause menu (pause dialog or server links).
@@ -1784,6 +1528,19 @@ impl crate::App {
         players.sort_by_key(|p| p.uuid);
         self.menus.world.set_players(players);
         true
+    }
+
+    /// Skins of the players shown whom the game does not list, friends above all: asked once each to
+    /// the profile service, like the game. Only real accounts have one.
+    fn ask_heads(&mut self, id: Id) {
+        for uuid in heads_wanted(id, &self.menus.world) {
+            if (uuid >> 76) & 0xf == 4
+                && !self.players.map.contains_key(&uuid)
+                && self.spectator.face(uuid).is_none()
+            {
+                self.skins.request_head(uuid, format!("id:{uuid:032x}"));
+            }
+        }
     }
 
     /// External title of a dialog of the registry (otherwise its title).
@@ -1858,11 +1615,7 @@ impl crate::App {
             Action::Credits => self.open_credits(),
             Action::OpenUrl(url) => open_url(&url),
             Action::HidePlayer(hidden, name) => {
-                let key = if hidden {
-                    "gui.socialInteractions.hidden_in_chat"
-                } else {
-                    "gui.socialInteractions.shown_in_chat"
-                };
+                let key = if hidden { "gui.player_options.mute.feedback" } else { "gui.player_options.unmute.feedback" };
                 let c = rc_text::Component::translate(key, vec![rc_text::Arg::Text(name)]);
                 self.chat.add_client_told(c, None);
             }
@@ -1995,6 +1748,11 @@ impl RulesEditor {
 #[path = "tests_ecarts_m36_world.rs"]
 mod tests_ecarts_m36_world;
 
+/// Friends list last read, if it changed.
+fn read_friends(w: &mut World) -> bool {
+    w.set_friends(rc_client::friends::version(), rc_client::friends::requests_allowed())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2028,29 +1786,32 @@ mod tests {
         l.into_iter().map(|p| p.name).collect()
     }
 
-    /// "All" tab: online players, players met and chat senders (offline); local player
-    /// first, then senders, then the others with plain names before the rest, version-2
-    /// identifiers last; "Hidden" lists online hidden players only.
+    /// "All" tab: online players, players met and chat senders (offline), without the local player;
+    /// plain names before the rest, version-2 identifiers last; those online first unless the order is
+    /// the name alone. "Muted" lists the online ones only.
     #[test]
     fn social_tabs_list_and_sort_like_the_game() {
         let mut w = World { local: 1, ..Default::default() };
         let v2 = 2u128 << 76 | 9;
         w.set_players(vec![player(1, "zed"), player(2, "bob"), player(3, "Alice"), player(4, "~tilde"), player(v2, "Aaron")]);
-        w.spotted(5, "carl".into());
+        w.spotted(5, "amos".into());
         w.chat_line();
-        w.chat_sender(6, "dave".into());
+        w.chat_sender(6, "Dave".into());
         w.chat_line();
         w.chat_sender(2, "bob".into());
         w.chat_line();
-        assert_eq!(names(&w, 0, &[]), ["zed", "bob", "dave", "Alice", "carl", "~tilde", "Aaron"]);
-        assert_eq!(names(&w, 1, &[2, 5]), ["bob"], "hidden: online ones only");
+        assert_eq!(names(&w, 0, &[]), ["Alice", "bob", "amos", "Dave", "~tilde", "Aaron"]);
+        w.sort = social::Sort::Name;
+        assert_eq!(names(&w, 0, &[]), ["Alice", "amos", "bob", "Dave", "~tilde", "Aaron"]);
+        w.sort = social::Sort::Presence;
+        assert_eq!(names(&w, 1, &[2, 5]), ["bob"], "muted: online ones only");
         // The log keeps 1024 lines: the oldest sender drops out.
         for _ in 0..1022 {
             w.chat_line();
         }
-        assert_eq!(names(&w, 0, &[]), ["zed", "bob", "Alice", "carl", "~tilde", "Aaron"]);
+        assert_eq!(names(&w, 0, &[]), ["Alice", "bob", "amos", "~tilde", "Aaron"]);
         w.new_connection();
-        assert_eq!(names(&w, 0, &[]), ["zed", "Alice", "bob", "~tilde", "Aaron"]);
+        assert_eq!(names(&w, 0, &[]), ["Alice", "bob", "~tilde", "Aaron"]);
     }
 
     #[test]

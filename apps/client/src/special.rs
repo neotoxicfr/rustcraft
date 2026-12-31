@@ -43,6 +43,9 @@ pub enum ModelReq {
     /// Smithing mannequin (§ 3.6): equipment (entity indices: 1 left hand, 2 feet,
     /// 3 legs, 4 chest, 5 head).
     Stand { rect: [f32; 4], equipment: Vec<(usize, ItemStack)> },
+    /// Player shown by the options of a player, whether or not it is in sight: only its skin is
+    /// known. `ticks`: time of its idle motion.
+    Portrait { uuid: u128, rect: [f32; 4], mouse: (f32, f32), ticks: u32 },
 }
 
 #[derive(Default)]
@@ -74,7 +77,10 @@ fn give_storage_back(queue: &Mutex<Vec<ModelReq>>, mut handled: Vec<ModelReq>) {
 
 /// Request for a 3D model at this place of the interface (above what precedes).
 pub fn request_model(gui: &mut Gui, req: ModelReq) {
-    let (ModelReq::Entity { rect, .. } | ModelReq::Book { rect, .. } | ModelReq::Stand { rect, .. }) = &req;
+    let (ModelReq::Entity { rect, .. }
+    | ModelReq::Book { rect, .. }
+    | ModelReq::Stand { rect, .. }
+    | ModelReq::Portrait { rect, .. }) = &req;
     gui.models_in(*rect);
     let mut m = MODELS.lock().unwrap_or_else(|p| p.into_inner());
     // Without an entity renderer, the requests are never consumed: bound.
@@ -166,6 +172,55 @@ fn mannequin<'a>(
     Some(e)
 }
 
+/// Id reserved for the portrait of a player (never assigned by the server).
+const PORTRAIT_ID: i32 = i32::MIN + 8;
+
+thread_local! {
+    /// Portrait of the last player asked for.
+    static PORTRAIT: RefCell<Option<Entity>> = const { RefCell::new(None) };
+}
+
+/// The player `uuid` standing with nothing on, every part of its skin shown. Made by the first call,
+/// then again for another player or if the entity types changed.
+fn portrait<'a>(kept: &'a mut Option<Entity>, all: &mut Entities, uuid: u128) -> Option<&'a mut Entity> {
+    let player = |name: &String| name.strip_prefix("minecraft:").unwrap_or(name) == "player";
+    let kept_kind = kept.as_ref().and_then(|e| all.type_names.get(usize::try_from(e.kind_id).ok()?));
+    if !kept_kind.is_some_and(player) || kept.as_ref().is_some_and(|e| e.uuid != uuid) {
+        let add = rc_packets::entity::AddEntity {
+            id: PORTRAIT_ID,
+            uuid: 0,
+            kind: all.type_names.iter().position(player).map_or(-1, |i| i as i32),
+            pos: [0.0; 3],
+            velocity: [0.0; 3],
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
+            data: 0,
+        };
+        all.apply(rc_client::EntityEvent::Add(Box::new(add)));
+        *kept = all.map.remove(&PORTRAIT_ID);
+        let e = kept.as_mut()?;
+        e.uuid = uuid;
+        e.meta.insert(16, rc_packets::entity::Meta::Byte(0x7f));
+    }
+    kept.as_mut()
+}
+
+/// Where a portrait of 160 stands and looks: root of its model, then body, head and pitch angles.
+fn portrait_pose(rect: [f32; 4], mouse: (f32, f32)) -> (glam::Mat4, [f32; 3]) {
+    use glam::Mat4;
+    // 45 % of the height for a block; the feet at the middle, moved by half the box of 1.8.
+    let size = 0.45 * (rect[3] - rect[1]);
+    let lift = 1.8 / 2.0 + 0.0625;
+    let (cx, cy) = ((rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0);
+    // The cursor is followed from the eyes, at 1.62.
+    let eyes = cy + (lift - 1.62) * size;
+    let xa = ((cx - mouse.0) * 0.0025).atan() * 20.0;
+    let ya = ((eyes - mouse.1) * 0.0025).atan() * 20.0;
+    let rot = Mat4::from_rotation_z(std::f32::consts::PI) * Mat4::from_rotation_x(ya.to_radians());
+    (gui_root(cx, cy, size, lift, rot), [180.0 + xa, 180.0 + 2.0 * xa, -ya])
+}
+
 /// Pushes to the entity renderer the models requested by the frame (after the hand).
 pub fn push_models(
     er: &mut crate::entity_render::EntityRenderer,
@@ -222,6 +277,16 @@ pub fn push_models(
                     if let Some(e) = mannequin(kept, all, equipment) {
                         er.push_gui_entity(e, root, items);
                     }
+                });
+            }
+            ModelReq::Portrait { uuid, rect, mouse, ticks } => {
+                let (root, [body, head, pitch]) = portrait_pose(rect, mouse);
+                PORTRAIT.with_borrow_mut(|kept| {
+                    let Some(e) = portrait(kept, all, uuid) else { return };
+                    (e.body, e.body_o, e.pitch, e.pitch_o) = (body, body, pitch, pitch);
+                    (e.head, e.head_o, e.yaw, e.yaw_o) = (head, head, head, head);
+                    e.age = ticks as _;
+                    er.push_gui_entity(e, root, items);
                 });
             }
         }
@@ -1086,6 +1151,27 @@ mod tests {
         assert_eq!((other.kind.as_str(), other.kind_id), ("armor_stand", 0), "types changed");
         assert_ne!(other.meta.stamp(), stamp);
         assert!(all.map.is_empty(), "the mannequin is not an entity of the world");
+    }
+
+    /// The portrait is one player with every part of its skin, made again for another player only, and
+    /// never in the table of the world; it follows the mouse by a fraction of a degree a pixel.
+    #[test]
+    fn portrait_is_a_player_of_its_own() {
+        let mut all = Entities { type_names: vec!["minecraft:pig".into(), "minecraft:player".into()], ..Default::default() };
+        let mut kept = None;
+        let first = portrait(&mut kept, &mut all, 7).expect("portrait");
+        assert_eq!((first.kind.as_str(), first.uuid, first.meta_byte(16)), ("player", 7, 0x7f));
+        let stamp = first.meta.stamp();
+        assert_eq!(portrait(&mut kept, &mut all, 7).expect("portrait").meta.stamp(), stamp);
+        assert_eq!(portrait(&mut kept, &mut all, 8).expect("portrait").uuid, 8);
+        assert!(all.map.is_empty());
+        let rect = [100.0, 20.0, 210.0, 180.0];
+        // Eyes 47.34 above the middle: (0.9625 − 1.62) × 72.
+        let (_, straight) = portrait_pose(rect, (155.0, 100.0 - 47.34));
+        assert!(straight.iter().zip([180.0, 180.0, 0.0]).all(|(a, b)| (a - b).abs() < 1e-3), "{straight:?}");
+        // 40 pixels to the left: atan(0.1) × 20 degrees for the body, twice for the head.
+        let (_, [body, head, _]) = portrait_pose(rect, (115.0, 100.0));
+        assert!((body - 181.993_37).abs() < 1e-3 && (head - 183.986_74).abs() < 1e-3, "{body} {head}");
     }
 
     /// Every quantity reads as before; those a stack can hold are not written again.

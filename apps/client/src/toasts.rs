@@ -683,13 +683,13 @@ mod tests {
         assert_eq!(p.poll(1000.0 + hour * 24.0), s("greaterThan24Hours", 24));
     }
 
-    /// Timed tutorial notification (social interactions, 8 s): bar proportional to the time,
+    /// Timed tutorial notification (other players, 8 s): bar proportional to the time,
     /// removal after the delay, whatever the configured notification duration.
     #[test]
     fn timed_tutorial_toast_hides_after_its_time() {
         let mut t = Toast::Tutorial(Box::new(TutorialToast {
             id: 1,
-            icon: "toast/social_interactions",
+            icon: "pause_menu/other_players",
             lines: Vec::new(),
             progressable: true,
             progress: 0.0,
