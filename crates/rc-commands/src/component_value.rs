@@ -473,6 +473,11 @@ pub(crate) fn read(shape: &Shape, v: &Nbt, d: Known<'_>) -> Read {
         Shape::TypedData(registry) => free_data(v, d).then(|data| typed_data(registry, v, data, d)),
         Shape::Kinds(kinds) => kind(kinds, v, d),
         Shape::HiddenEffect => record(EFFECT_DETAILS, v, d),
+        Shape::FloatProvider(kinds) => match number_in(v, d) {
+            Some(n) => Read::ok(Nbt::Float(n.as_f32())),
+            None => Read::err(NOT_A_NUMBER).or_else(|| kind(kinds, v, d).then(float_provider)),
+        },
+        Shape::Reals(n) => reals(v, *n, d),
         Shape::BlockPos => ints(v, 3, d),
         Shape::BlockProperties => entries(v, |k, v| block_property(k, v, d), |k| format!("'{k}'")),
         Shape::Bounds(reals) => bounds(v, *reals, d),
@@ -935,6 +940,47 @@ fn kind(kinds: &Kinds, v: &Nbt, d: Known<'_>) -> Read {
     let mut wrong = Wrong::default();
     let complete = record_into(fields, map, v, d, &mut out, &mut wrong);
     Read { value: complete.then_some(Nbt::Compound(out)), error: wrong.message() }
+}
+
+/// A provider of reals once its fields are read: its bounds in order; a constant is written as
+/// its number.
+fn float_provider(v: Nbt) -> Read {
+    let of = |key: &str| v.get(key).and_then(number).map(Num::as_f32);
+    match (v.get("type").and_then(Nbt::as_str).unwrap_or_default(), of("min"), of("max")) {
+        ("minecraft:constant", ..) => match of("value") {
+            Some(f) => Read::ok(Nbt::Float(f)),
+            None => Read::ok(v),
+        },
+        ("minecraft:uniform", ..) => match (of("min_inclusive"), of("max_exclusive")) {
+            (Some(min), Some(max)) if max <= min => {
+                Read::err(format!("Max must be larger than min, min: {}, max: {}", jf(min), jf(max)))
+            }
+            _ => Read::ok(v),
+        },
+        (_, Some(min), Some(max)) if max < min => {
+            Read::err(format!("Max must be larger than min: [{}, {}]", jf(min), jf(max)))
+        }
+        ("minecraft:trapezoid", Some(min), Some(max)) if of("plateau").is_some_and(|p| p > max - min) => {
+            Read::err(format!("Plateau can at most be the full span: [{}, {}]", jf(min), jf(max)))
+        }
+        _ => Read::ok(v),
+    }
+}
+
+/// `n` reals in double precision.
+fn reals(v: &Nbt, n: usize, d: Known<'_>) -> Read {
+    list(v, 0, NO_MAX, |e| read(&Shape::Double, e, d)).then(|l| {
+        let Nbt::List(mut l) = l else { return Read::ok(l) };
+        let wrong = format!("Input is not a list of {n} elements");
+        match l.len() {
+            len if len == n => Read::ok(Nbt::List(l)),
+            len if len > n => {
+                l.truncate(n);
+                Read::partial(Nbt::List(l), wrong)
+            }
+            _ => Read::err(wrong),
+        }
+    })
 }
 
 /// A property of a block, by their names.
