@@ -116,7 +116,7 @@ mod tests {
         assert_eq!(g.pending(), Some([1, 2, 3]));
         g.store([1, 2, 3], vec![a.clone()]);
         assert_eq!(g.pending(), None);
-        assert_eq!(g.request([1, 2, 3]), [a.clone()]);
+        assert_eq!(g.request([1, 2, 3]), std::slice::from_ref(&a));
         assert_eq!(g.pending(), None);
         // New position: the old lines stay displayed until computed.
         assert_eq!(g.request([1, 2, 4]), [a]);
