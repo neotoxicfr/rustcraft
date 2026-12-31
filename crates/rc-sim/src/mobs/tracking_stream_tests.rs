@@ -337,8 +337,10 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// of 26.4.1 the former current changes nothing here (checked).
 /// Then by the stare, the spat item and the gift of a cat, aimed with that same table; without it there
 /// "ae9553f9…4ce6", 344,043 comes back (checked).
+/// Then the player pushes from where its own tick took its body; from the place its client gives
+/// "a5469c77…801d", 344,043 comes back (checked).
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("a5469c77eb3a8d6e081eff0b5bb01918945c8ed73c7680cdc7c0556e6150801d", 344_043);
+    ("7f242d49fef109937ddd3ae92cb05a728749c031212bdd1fda95b00a27b3983d", 341_362);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).

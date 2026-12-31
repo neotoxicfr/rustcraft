@@ -812,6 +812,29 @@ fn a_new_mode_hides_at_once_and_reaches_with_the_tick() {
     assert_eq!(flags, Some(0));
 }
 
+/// Two players in each other's way move apart, half a block between them: 0.05 × √0.5 each. Not a
+/// spectator, nor one asleep. Fails on the code before (nothing between two players).
+#[test]
+fn two_players_push_each_other() {
+    let (mut t, _g) = beside_the_host("cp06-push");
+    let at = t.s.pos;
+    let pushed = |t: &mut T, prepare: fn(&mut crate::server::Server)| {
+        t.s.as_guest(0, |s| {
+            (s.pos, s.mobs.player_vel, s.game_mode, s.life.vit.sleeping) = ([at[0] + 0.5, at[1], at[2]], [0.0; 3], 0, None);
+            prepare(s);
+        });
+        t.s.mobs.player_vel = [0.0; 3];
+        t.s.player_pushes_mobs();
+        [t.s.mobs.player_vel[0], t.s.as_guest(0, |s| s.mobs.player_vel[0])]
+    };
+    let push = 0.5f64.sqrt() * f64::from(0.05f32);
+    let found = pushed(&mut t, |_| {});
+    assert!((found[0] + push).abs() < 1e-12 && (found[1] - push).abs() < 1e-12, "{found:?}");
+    assert_eq!(pushed(&mut t, |s| s.game_mode = 3), [0.0; 2], "spectator");
+    assert_eq!(pushed(&mut t, |s| s.life.vit.sleeping = Some([0, 0, 0])), [0.0; 2], "asleep");
+    assert_eq!(pushed(&mut t, |s| s.pos[0] += 1.0), [0.0; 2], "out of reach");
+}
+
 /// A flight refused to a guest: the flags its client got wrong come back in the very tick, once. Fails on
 /// the code before (a tick later).
 #[test]

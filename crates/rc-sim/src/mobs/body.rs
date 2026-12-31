@@ -1979,13 +1979,15 @@ impl Server {
         }
     }
 
-    /// The player pushes the mobs and the mannequins they touch (in the AI step on the server side).
+    /// The player pushes the mobs, the mannequins and the other players they touch (in the AI step on
+    /// the server side).
     pub(crate) fn player_pushes_mobs(&mut self) {
         if self.game_mode == 3 || self.life.vit.dead {
             return;
         }
-        let pb = self.player_aabb();
-        let ppos = self.pos;
+        // Where its own tick took its body: the place its client gives is put back after the pushes.
+        let ppos = self.life.attrs.motion.swing().unwrap_or(self.pos);
+        let pb = self.player_pose().bbox_at(ppos, self.life.attrs.scale());
         let team = self.push_team(None);
         // Slots of the mobs touched, in the buffer kept by `Mobs`.
         let mut touched = std::mem::take(&mut self.mobs.push_slots);
@@ -2022,6 +2024,33 @@ impl Server {
             {
                 self.player_pushed_apart(xa, za);
             }
+        }
+        self.player_pushes_players(ppos, &pb, team, root);
+    }
+
+    /// The other players in the box `pb` of the installed one, at `at`, whose root vehicle is `root`:
+    /// each of the two moves aside in the velocity the server keeps for it. A sleeper pushes nobody.
+    fn player_pushes_players(&mut self, at: [f64; 3], pb: &rc_physics::Aabb, team: PushTeamFilter, root: i32) {
+        if self.lan.is_none() {
+            return;
+        }
+        let touched: smallvec::SmallVec<[_; 4]> = self
+            .kept_players()
+            .filter(|(_, c)| {
+                c.game_mode != 3
+                    && !c.vit.dead
+                    && c.vit.sleeping.is_none()
+                    && guest_box(c).intersects(pb)
+                    && self.stands_here(&c.client_world)
+                    && (c.flying || !self.climbs_at(super::mth::block_of(c.pos)))
+                    && self.root_of(c.player_id, c.vehicle_id()) != root
+                    && self.push_team_allows_player(team, &c.name)
+            })
+            .filter_map(|(seat, c)| Some((seat, Self::entity_push_amount(c.pos, at)?)))
+            .collect();
+        for (seat, (xa, za)) in touched {
+            self.as_player(seat, |s| s.player_pushed_apart(-xa, -za));
+            self.player_pushed_apart(xa, za);
         }
     }
 

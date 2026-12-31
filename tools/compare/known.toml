@@ -40,6 +40,30 @@ reason = "chunks as near of the player leave in the order of our queue, those of
 date = 2026-12-24
 
 [[known]]
+scene = "network/bounces"
+fields = ["sound.order"]
+reason = "the icons of the locator bar are told once a tick, after the players: the game tells them as the movement packet comes in, before the footstep, the time and the player shown again, all read in the same tick by the client (internal orders are free where no player perceives them and no server detects them, decision of 24 October 2026)"
+date = 2027-01-01
+
+[[known]]
+scene = "network/effects-and-modes"
+fields = ["set_time.order"]
+reason = "the icons of the locator bar are told once a tick, after the players: the game tells them as the movement packet comes in, before the footstep, the time and the player shown again, all read in the same tick by the client (internal orders are free where no player perceives them and no server detects them, decision of 24 October 2026)"
+date = 2027-01-01
+
+[[known]]
+scene = "network/two-guests"
+fields = ["sound.order"]
+reason = "the icons of the locator bar are told once a tick, after the players: the game tells them as the movement packet comes in, before the footstep, the time and the player shown again, all read in the same tick by the client (internal orders are free where no player perceives them and no server detects them, decision of 24 October 2026)"
+date = 2027-01-01
+
+[[known]]
+scene = "network/enter-walk-leave"
+fields = ["level_chunk_with_light.tick", "chunk_batch_finished.bytes"]
+reason = "the edge of the view that comes in with a step is read from the disk: the game sends what its threads have made ready, the rest a tick later, ours is ready at once"
+date = 2027-01-01
+
+[[known]]
 scene = "worldgen/987654321-nether"
 fields = ["region: block_states soul_sand / netherrack, chunk 2 2, 13 in all", "region: biomes soul_sand_valley / nether_wastes, chunk 2 2, 1 in all"]
 reason = "a cell as near to two biomes: the game keeps that of the search its thread made before, one or the other for the same seed according to the chunks made around; the 13 blocks are its ground"

@@ -306,8 +306,10 @@ fn crowd_on_course(n: usize, ticks: i32) -> (String, usize) {
 /// 24,968 comes back, with any one of them missing it does not (checked).
 /// Then the sine of 26.4.1, read at the nearest entry of its table; with the former one alone
 /// "f536810a…368e", 24,608 comes back (checked).
+/// Then the player pushes from where its own tick took its body; from the place its client gives
+/// "d874524d…5128", 24,771 comes back (checked).
 const CROWD_ON_COURSE: (&str, usize) =
-    ("d874524dfc116612b3e4d889c6ad4fcf936f6056d47c73a388ed40cf1db85128", 24_771);
+    ("d927930ff85e41806f9214a9c1bc1e62a5da6a0d670d3065e2b477e298242a67", 24_621);
 
 /// 1,000 mobs, 400 ticks on the course: same bodies and sounds as the stored fingerprint, in a
 /// fresh thread (the per-thread test seed restarts there).

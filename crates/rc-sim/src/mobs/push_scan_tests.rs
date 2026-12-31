@@ -464,8 +464,10 @@ fn crowded_pen_after(ticks: i32) -> (String, usize) {
 /// "d899b03a…f584", 728 comes back, with one of them missing it does not (checked).
 /// Then the sine of 26.4.1, read at the nearest entry of its table; with the former one alone
 /// "6c0d59de…6812", 737 comes back (checked).
+/// Then the player pushes from where its own tick took its body; from the place its client gives
+/// "e3ccaf01…0454", 748 comes back (checked).
 /// Recorded on Windows, and compared there only.
-const CROWDED_PEN: (&str, usize) = ("e3ccaf01c1c11687e96b51bced9498296de640ae98ab8410a5662713d7cf0454", 748);
+const CROWDED_PEN: (&str, usize) = ("ac5d081eee22d06ecf495ddc7eeb9176f42d6134f54ec8bd91be6dd32584f2fe", 753);
 
 /// 1,000 mobs, 200 ticks with the cramming rule at 3: same mobs, minecarts and player as the
 /// stored fingerprint, in a fresh thread (the per-thread test seed restarts there).
