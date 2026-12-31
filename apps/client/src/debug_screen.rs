@@ -1602,8 +1602,6 @@ mod tests {
             max_fps: 120,
             afk_limit: true,
             minimized: false,
-            focused: true,
-            exclusive_fullscreen: false,
             in_world: false,
         };
         assert_eq!(fps_line(59, limiter.limit(&input), " (fifo)", "60"), "59 fps T: 60 (fifo) @60Hz");

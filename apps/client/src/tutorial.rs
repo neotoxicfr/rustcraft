@@ -180,7 +180,7 @@ impl crate::App {
         let Some(gui) = self.renderer.as_ref().map(|r| &r.gui) else { return };
         let title = Component::translate("tutorial.socialInteractions.title", vec![]);
         let desc =
-            Component::translate("tutorial.socialInteractions.description", vec![key(&self.options, &gui.lang, "socialInteractions")]);
+            Component::translate("tutorial.socialInteractions.description", vec![key(&self.options, &gui.lang, "otherPlayers")]);
         self.fx.tutorial.next_id += 1;
         let id = self.fx.tutorial.next_id;
         self.toasts.tutorial(gui, id, "toast/social_interactions", &title, &desc, true, 8000);

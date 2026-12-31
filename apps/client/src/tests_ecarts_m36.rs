@@ -91,7 +91,7 @@ fn keys_open_what_they_are_bound_to() {
     assert_eq!(opened(&binds, Input::Mouse(MIDDLE)), [Opens::SpectatorMenu]);
     assert!(binds.matching(Input::Mouse(MIDDLE)).any(|i| i == keys::PICK), "and still picks a block");
     o.set("key_key.advancements", Val::S("key.mouse.4".into()));
-    o.set("key_key.socialInteractions", Val::S("key.mouse.5".into()));
+    o.set("key_key.otherPlayers", Val::S("key.mouse.5".into()));
     o.set("key_key.spectatorHotbar", Val::S("key.keyboard.m".into()));
     binds.sync(&o);
     assert_eq!(opened(&binds, Input::Mouse(3)), [Opens::Advancements], "side button");
@@ -118,6 +118,9 @@ fn debug_combination_keeps_the_key_from_the_game() {
     assert!(combination(&o, &n, true, true) && !combination(&o, &n, true, false), "{n}: selector");
     o.set("key_key.debug.profiling", Val::S("key.keyboard.j".into()));
     assert!(!combination(&o, l, true, true), "bound elsewhere");
+    // A key the game has no name for is not the key of the unbound combinations.
+    o.set("key_key.debug.clearChat", Val::S("key.keyboard.unknown".into()));
+    assert!(!combination(&o, "key.keyboard.unknown", true, true), "unbound");
 }
 
 /// Order of a key event: the F3 combinations, then the open screens, then the actions of the game,
