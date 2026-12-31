@@ -1768,9 +1768,33 @@ impl Server {
         // The guest a world away from the host's ticks with is told of like the others, from its seat.
         let seat = self.installed_seat();
         self.switch_installed_player(None);
+        self.sync_guests_reaches();
         self.lan_tell_players_moves();
         self.send_requested_velocities();
         self.switch_installed_player(seat);
+    }
+
+    /// The reaches of the mode of this world's guests, which their world part gives them before the
+    /// changes of the tick are told: ours comes with their own tick, after them.
+    fn sync_guests_reaches(&mut self) {
+        let Some(reach) = self.data.registry_id("minecraft:attribute", "minecraft:block_interaction_range") else {
+            return;
+        };
+        let world = self.dim.name.as_str();
+        let waits = |g: &Guest| {
+            g.joined
+                && g.ctx.as_deref().is_some_and(|c| {
+                    c.client_world == world
+                        && !c.vit.removed_after_death()
+                        && c.attrs.reaches_wait(c.game_mode == 1, reach as i32)
+                })
+        };
+        let Some(l) = &self.lan else { return };
+        let waiting: SmallVec<[usize; GUEST_SEATS]> =
+            l.guests.iter().enumerate().filter(|(_, g)| waits(g)).map(|(k, _)| k).collect();
+        for i in waiting {
+            self.as_guest(i, Server::sync_reaches);
+        }
     }
 
     /// Changes of the players of this world since its last tick, to those who see them. An observer

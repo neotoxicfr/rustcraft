@@ -133,8 +133,8 @@ fn an_arrival_describes_the_world_to_nobody_else() {
 }
 
 /// Nothing more is told of a guest at rest than the game does: its attributes looked at by the first
-/// tick once, all three, and no absorption. Fails on the code before (no attribute; an absorption of
-/// zero).
+/// tick once, its reaches at the end of the world's tick, its speed after its own, and no absorption.
+/// Fails on the code before (all three after its own tick).
 #[test]
 fn a_new_player_is_told_its_first_attributes_and_no_absorption() {
     let mut t = open("cp06-attributes");
@@ -143,22 +143,24 @@ fn a_new_player_is_told_its_first_attributes_and_no_absorption() {
     let first = guest_packets(&g);
     let i = ids(&t);
     assert!(!first.iter().any(|p| id_of(p) == i.update_attributes), "with its first tick only");
-    let mut packets = Vec::new();
-    for _ in 0..4 {
-        server_tick(&mut t);
-        packets.extend(guest_packets(&g));
-    }
     let own = t.s.lan.as_ref().and_then(|l| l.guests[0].ctx.as_ref()).expect("the guest").player_id;
-    let told = attributes(&t, &packets, own);
+    let mut packets = Vec::new();
+    let mut told = Vec::new();
+    for tick in 1..=4 {
+        server_tick(&mut t);
+        let of_tick = guest_packets(&g);
+        told.extend(attributes(&t, &of_tick, own).into_iter().map(|a| (tick, a)));
+        packets.extend(of_tick);
+    }
     let id =
         |name: &str| t.s.data.registry("minecraft:attribute").and_then(|r| r.entries.iter().position(|e| e == name));
     let id = |name: &str| id(name).expect("an attribute") as i32;
+    let reaches = ["minecraft:block_interaction_range", "minecraft:entity_interaction_range"];
     let expected = [
-        id("minecraft:block_interaction_range"),
-        id("minecraft:entity_interaction_range"),
-        id("minecraft:movement_speed"),
+        (1, reaches.map(|name| (id(name), 0)).to_vec()),
+        (3, vec![(id("minecraft:movement_speed"), 0)]),
     ];
-    assert_eq!(told, [expected.map(|id| (id, 0)).to_vec()]);
+    assert_eq!(told, expected);
     let data = packets.iter().filter(|p| id_of(p) == i.set_entity_data);
     let of_own = data.filter(|p| rc_proto::varint::read_varint(&mut Reader::new(body(p))).ok() == Some(own));
     let of_own: Vec<_> = of_own.map(|p| body(p)[1..].to_vec()).collect();
@@ -781,10 +783,11 @@ fn a_sprint_is_told_with_its_speed() {
     assert_eq!(sprint_of_next_tick(&mut t, &g, guest), [(Some(2), Some(1)); 2]);
 }
 
-/// The longer reaches of the creative mode wait for the player's own tick; that a spectator cannot be
-/// seen does not. Fails on the code before (the other way round).
+/// The longer reaches of the creative mode come with the player's world part, before the changes of the
+/// tick are told; that a spectator cannot be seen, at once. Fails on the code before (the reaches a
+/// tick later).
 #[test]
-fn a_new_mode_hides_at_once_and_reaches_a_tick_later() {
+fn a_new_mode_hides_at_once_and_reaches_with_the_tick() {
     let (mut t, g) = beside_the_host("cp06-mode");
     let id = guest_id(&t);
     let reaches = ["minecraft:block_interaction_range", "minecraft:entity_interaction_range"]
@@ -792,10 +795,10 @@ fn a_new_mode_hides_at_once_and_reaches_a_tick_later() {
     // The flags changed as well: the attributes would go in this tick.
     t.s.as_guest(0, |s| (s.set_game_mode(1), s.sneaking = true));
     server_tick(&mut t);
-    assert_eq!(attributes(&t, &guest_packets(&g), id), [] as [Vec<_>; 0]);
+    assert_eq!(attributes(&t, &guest_packets(&g), id), [reaches.to_vec()]);
     t.s.as_guest(0, |s| s.sneaking = false);
     server_tick(&mut t);
-    assert_eq!(attributes(&t, &guest_packets(&g), id), [reaches.to_vec()]);
+    assert_eq!(attributes(&t, &guest_packets(&g), id), [] as [Vec<_>; 0]);
     for _ in 0..3 {
         server_tick(&mut t);
     }

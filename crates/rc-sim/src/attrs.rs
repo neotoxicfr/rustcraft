@@ -33,9 +33,9 @@ const fn a(name: &'static str, default: f64, min: f64, max: f64, synced: bool) -
 }
 
 /// Attributes the first tick of a new player looks at: the game tells them then, unchanged ones
-/// included.
+/// included. The reaches first, with its world part, then its speed.
 const FIRST_TOLD: [&str; 3] =
-    ["minecraft:movement_speed", "minecraft:block_interaction_range", "minecraft:entity_interaction_range"];
+    ["minecraft:block_interaction_range", "minecraft:entity_interaction_range", "minecraft:movement_speed"];
 
 /// Attributes of game 26.3 (bounds and synchronisation from the registry).
 pub(crate) const ATTRS: &[AttrDef] = &[
@@ -420,6 +420,12 @@ pub struct EquipAttrs {
 }
 
 impl EquipAttrs {
+    /// Has the next world part of a player in creative mode or not something to tell of its reaches,
+    /// the first being attribute `reach`?
+    pub(crate) fn reaches_wait(&self, creative: bool, reach: i32) -> bool {
+        self.creative_ranges != creative || !self.sent.contains_key(&reach)
+    }
+
     /// The client recreated its player (respawn): everything must be sent again.
     pub fn forget_sent(&mut self) {
         self.sent.clear();
@@ -785,20 +791,27 @@ impl Server {
     /// the attributes a first tick looks at told once, whatever their value.
     pub(crate) fn sync_attributes(&mut self) {
         self.life.attrs.creative_ranges = self.game_mode == 1;
-        self.tell_changed_attributes(true);
+        self.tell_changed_attributes(&FIRST_TOLD);
+    }
+
+    /// The reaches of a guest's mode alone, at the end of the tick of its world: the changes of the
+    /// tick are told then, before its own tick.
+    pub(crate) fn sync_reaches(&mut self) {
+        self.life.attrs.creative_ranges = self.game_mode == 1;
+        self.tell_changed_attributes(&FIRST_TOLD[..2]);
     }
 
     /// Player attributes changed since the last send, told as soon as a packet, a command or an
     /// effect changes them: `/attribute`, sprint, effects. The reaches of a new mode and the
-    /// equipment wait for the player's own tick, like the game's.
+    /// equipment wait for the player's tick, like the game's.
     pub(crate) fn send_attributes(&mut self) {
-        self.tell_changed_attributes(false);
+        self.tell_changed_attributes(&[]);
     }
 
     /// Sends the transmissible attributes that changed since the last send (base or
     /// modifiers); an attribute that went back to its default state is sent without modifiers.
     /// Compared in place: a tick without a change allocates nothing.
-    fn tell_changed_attributes(&mut self, own_tick: bool) {
+    fn tell_changed_attributes(&mut self, looked_at: &[&str]) {
         use rc_packets::play::{Attribute, Modifier};
         let Some(reg) = self.data.registry("minecraft:attribute") else { return };
         let mut out: Vec<Attribute> = Vec::new();
@@ -811,7 +824,7 @@ impl Server {
                 None => (crate::effects::player_base_or(d.name, d.default), Default::default()),
             };
             // Those the first tick of a player looks at are told once, whatever their value.
-            let first = own_tick && !self.life.attrs.sent.contains_key(&id) && FIRST_TOLD.contains(&d.name);
+            let first = looked_at.contains(&d.name) && !self.life.attrs.sent.contains_key(&id);
             let changed = if !first && base == told_base && self.player_mods_are(d.name, told_mods) {
                 None
             } else {

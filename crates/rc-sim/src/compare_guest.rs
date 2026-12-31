@@ -56,8 +56,6 @@ impl Guests {
                     }
                     (shared, tx)
                 });
-                // The game draws the challenge of the login.
-                crate::compare_probe::next_seed();
                 let (guest, arrival) = enter(name, shared)?;
                 joined.send(arrival).map_err(|e| e.to_string())?;
                 self.list.push(guest);
