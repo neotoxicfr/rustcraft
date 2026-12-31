@@ -25,6 +25,8 @@ pub struct Received {
     pub trim_materials: Vec<String>,
     trim_patterns: Vec<String>,
     songs: Vec<String>,
+    /// Entries of the other registries (id order), read in the components of the stacks only.
+    others: HashMap<String, Vec<String>>,
     /// Tags per registry: registry → (tag → ids).
     tags: HashMap<String, Vec<(String, Vec<i32>)>>,
     /// Incremented on every change (compared with the last parameter set, § 3.1).
@@ -57,7 +59,10 @@ impl Received {
             "minecraft:trim_material" => self.trim_materials = names(),
             "minecraft:trim_pattern" => self.trim_patterns = names(),
             "minecraft:jukebox_song" => self.songs = names(),
-            _ => return,
+            _ => {
+                self.others.insert(name.to_owned(), names());
+                return;
+            }
         }
         self.generation += 1;
     }
@@ -86,7 +91,7 @@ impl Received {
             "minecraft:trim_material" => &self.trim_materials,
             "minecraft:trim_pattern" => &self.trim_patterns,
             "minecraft:jukebox_song" => &self.songs,
-            _ => &[],
+            _ => self.others.get(registry).map_or(&[], Vec::as_slice),
         }
     }
 
