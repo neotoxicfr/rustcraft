@@ -552,6 +552,9 @@ fn escape_in_the_game_gives_no_focus() {
         let out = m.key(&gui, &mut o, k, NO_MOD);
         assert!(m.top() == Some(Id::Pause) && out.is_empty(), "{k:?} presses nothing");
     }
+    // Enter and Space are uses of the keyboard, even without effect; the click makes the mouse the
+    // last input again.
+    assert!(std::mem::take(&mut m.stack[0].panel.keyboard));
     m.handle(&gui, &mut o, vec![Event::Press(OPTIONS)]);
     m.layout(&gui, &o);
     assert_eq!((m.top(), focus(&m)), (Some(Id::Options), None));
