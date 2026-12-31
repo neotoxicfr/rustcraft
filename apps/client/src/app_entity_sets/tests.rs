@@ -534,6 +534,13 @@ fn below_line_keys_are_kept_while_their_stamp_holds() {
     place(&mut s, [3.5, 64.0, 2.5]);
     frame(&s, &mut keys, &other_lang);
     assert_eq!(keys.built, 7, "forgotten while away");
+    // Name distance under the line's: the line alone in between, at the place of the name.
+    s.ents.map.get_mut(&20).expect("player").tag_dist = 2.0;
+    assert_eq!(frame(&s, &mut keys, &other_lang), 1, "line only");
+    place(&mut s, [1.5, 64.0, 0.0]);
+    assert_eq!(frame(&s, &mut keys, &other_lang), 2, "both");
+    place(&mut s, [23.5, 64.0, 0.0]);
+    assert_eq!(frame(&s, &mut keys, &other_lang), 0, "neither");
 }
 
 /// The glowing outlines, the ghosts (spectator or not) and the rare kinds read from the kept
@@ -691,7 +698,11 @@ fn name_tag_distance_comes_from_attribute() {
     assert!(shown(&zombie, 63.9 * 63.9, CTX) && !shown(&zombie, 64.0 * 64.0, CTX));
     zombie.tag_dist = 100.0;
     assert!(shown(&zombie, 90.0 * 90.0, CTX));
+    // Under the distance of the line below (10 by default): the line alone from 8 to 10, then nothing.
     zombie.tag_dist = 8.0;
+    assert_eq!((name_reach(&zombie), zombie.below_dist), (8.0, 10.0));
+    assert!(shown(&zombie, 9.0 * 9.0, CTX) && !shown(&zombie, 10.0 * 10.0, CTX));
+    zombie.below_dist = 4.0;
     assert!(!shown(&zombie, 9.0 * 9.0, CTX));
     // Invisible living entity without a team: hidden (except spectator); hidden interface: hidden.
     zombie.tag_dist = 64.0;

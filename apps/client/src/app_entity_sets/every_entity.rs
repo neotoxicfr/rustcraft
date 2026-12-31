@@ -4,7 +4,7 @@
 
 use super::{
     EARS_TAG_RAISE, PickedTag, TagFrame, TagSink, drawn_on_way, frame_item_name, holder_name, mannequin_description,
-    team_holder,
+    name_reach, tag_reach, team_holder,
 };
 use crate::{entities, entity_render, nametag, players, scoreboard, stack};
 
@@ -125,7 +125,9 @@ pub(super) fn push_tags(
             sink.push(*id ^ 0x4000_0000, NameRef::Text(&key), line_chars, anchor, discrete, light);
             anchor.y += 9.0 * 1.15 * 0.025;
         }
-        sink.push(*id, source, chars, anchor, discrete, light);
+        if dist2 < name_reach(e).powi(2) {
+            sink.push(*id, source, chars, anchor, discrete, light);
+        }
     }
 }
 
@@ -150,11 +152,11 @@ fn tag_shown(
     let named = matches!(e.meta.get(&2), Some(rc_packets::entity::Meta::Text(Some(_))));
     let by_name = e.meta_bool(3) || (named && c.picked);
     match e.kind.as_str() {
-        "armor_stand" => d2 < e.tag_dist * e.tag_dist && e.meta_bool(3),
+        "armor_stand" => d2 < tag_reach(e).powi(2) && e.meta_bool(3),
         "item_frame" | "glow_item_frame" => d2 < 64.0 * 64.0 && !c.hud_hidden && c.picked && frame_named(),
         k if e.class == entities::Kind::Other || k == "ender_dragon" => d2 < 64.0 * 64.0 && by_name,
         _ => {
-            if d2 >= e.tag_dist * e.tag_dist || (e.flags() & 0x02 != 0 && d2 >= 1024.0) {
+            if d2 >= tag_reach(e).powi(2) || (e.flags() & 0x02 != 0 && d2 >= 1024.0) {
                 return false;
             }
             let invisible = e.flags() & 0x20 != 0;

@@ -244,8 +244,8 @@ interface ticks (HUD counter).
   one, not only players). No score → no line.
 - Camera–entity distance² < (attribute `below_name_distance`)² (default 10; fixed 10 for a
   non-living entity).
-- Only drawn if the name tag itself is displayed (the attachment point is only computed in that
-  case). Drawing: `entities.md` § 1.8 (line first, name shifted by 0.25875 block).
+- Only drawn if the rules of the name tag show it (§ 8), whatever the distance of the name: with
+  `name_tag_distance` under `below_name_distance`, the line stands alone in between. Drawing: `entities.md` § 1.8 (line first, name shifted by 0.25875 block).
 - Special case: the mannequin shows its description in this place instead of a score.
 
 ## 8. Team rules for name tags (check of `entities.md` § 1.8)
