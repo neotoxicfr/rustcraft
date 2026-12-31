@@ -235,21 +235,25 @@ fn the_second_half_hides_the_water_in_a_boat() {
 /// The boat of a pack hides our own water as ours does, while the terrain is ours: its depths are laid in the frame.
 #[test]
 fn the_boat_of_a_pack_hides_our_water() {
+    const DEPTHS: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
     let Some(install) = installed() else { return };
     let Some(loaded) = accepted(&witness_pack(&install, "boat")) else { return };
     let Some(mut k) = kit() else { return };
     ready(&mut k, &loaded.1);
     let mut packs = families_on_card(&k, &loaded, FORMAT, &[Family::Entities]);
     let boat = spawn(&k, "oak_boat", 24, close);
+    let device = k.gpu.0.clone();
+    k.r.keep_water_mask_apart(&device, true);
     k.draw(&boat);
-    let whole = by_us(&mut k, FORMAT, Part::World);
+    let ours = by_us(&mut k, DEPTHS, Part::Water);
     k.draw(&boat);
-    let ours = by_us(&mut k, FORMAT, Part::Backwards);
-    k.draw(&boat);
-    let (theirs, _) = by_the_packs(&mut k, &mut packs, FORMAT, Part::Backwards);
-    assert!(compared(&whole, &ours).1 > 40, "nothing hidden");
-    let (pixels, far) = compared(&ours, &theirs);
-    assert!(pixels > 40 && far <= 4, "{far} pixels of {pixels}");
+    let (theirs, _) = by_the_packs(&mut k, &mut packs, DEPTHS, Part::Water);
+    let [ours, theirs] = [&ours, &theirs].map(|image| {
+        image.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect::<Vec<_>>()
+    });
+    let hidden = ours.iter().filter(|depth| **depth > 0.0).count();
+    let far = ours.iter().zip(&theirs).filter(|(a, b)| (*a - *b).abs() > 1e-4).count();
+    assert!(hidden > 40 && far <= 4, "{far} pixels of {hidden}");
 }
 
 /// Places of the glint on the needle side of a compass, by hand: the place in the model, divided by what the item is

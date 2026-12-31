@@ -82,8 +82,8 @@ pub(super) fn view() -> View<'static> {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Part {
     World,
-    /// Its two halves the wrong way round: what hides the water hides the inside of the boat.
-    Backwards,
+    /// What hides the water, in the depth of a pass without colours.
+    Water,
     Hand,
     Screen,
     Silhouettes,
@@ -120,10 +120,7 @@ pub(super) fn by_the_packs(
                 r.draw_with_packs(packs, (0, Half::Solid), camera, pass);
                 r.draw_with_packs(packs, (0, Half::Blended), camera, pass);
             }
-            Part::Backwards => {
-                r.draw_with_packs(packs, (0, Half::Blended), camera, pass);
-                r.draw_with_packs(packs, (0, Half::Solid), camera, pass);
-            }
+            Part::Water => packs.hide_water(pass),
             Part::Hand => r.draw_with_packs(packs, (1, Half::Both), camera, pass),
             Part::Screen => r.draw_with_packs(packs, (3, Half::Both), camera, pass),
             Part::Silhouettes => {
@@ -141,7 +138,7 @@ pub(super) fn by_us(k: &mut Kit, format: wgpu::TextureFormat, part: Part) -> Vec
         let r = &k.r;
         move |_: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| match part {
             Part::World => r.draw(pass, Half::Both),
-            Part::Backwards => [Half::Blended, Half::Solid].iter().for_each(|half| r.draw(pass, *half)),
+            Part::Water => r.draw_water_mask(pass),
             Part::Hand => r.draw_hand(pass),
             Part::Screen => r.draw_gui(pass),
             Part::Silhouettes => r.draw_glow(pass),

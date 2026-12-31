@@ -33,7 +33,7 @@ numbers below come from that list.
 | Fidelity to the official game | every audit mission is fixed and merged; what is left are minor details, and the differences found by playing the same scenes in both games ([tools/compare](tools/compare/README.md)) |
 | Performance work | **133 of 236** missions of the current optimisation pass done, each one measured |
 | Tests | about **7,800** automated tests, many of them compared bit for bit with the official game |
-| Conversion of older worlds | every world since 1.2.1 is upgraded to 26.3 as the game does it; one from before 1.2 is refused, as the game does too |
+| Conversion of older worlds | every world since 1.2.1 is upgraded to 26.4.1 as the game does it; one from before 1.2 is refused, as the game does too |
 | Narrator | done: screens, chat, announcements; voice of Linux not tried yet |
 | Shaders and screen effects of resource packs | done, terrain included; Rustcraft says when it leaves some of them out. OptiFine and Iris shader packs are something else and are not supported |
 | Render distance beyond 32 chunks, distant terrain | planned as extra options, off by default; not started |

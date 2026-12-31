@@ -33,7 +33,7 @@ de cette liste.
 | Fidélité au jeu officiel | toutes les missions d'audit sont corrigées et intégrées ; il reste des détails mineurs, et les différences trouvées en jouant les mêmes scènes dans les deux jeux ([tools/compare](tools/compare/README.md)) |
 | Optimisation | **133 missions sur 236** de la passe d'optimisation en cours faites, chacune mesurée |
 | Tests | environ **7 800** tests automatiques, dont beaucoup comparés bit à bit avec le jeu officiel |
-| Conversion des anciens mondes | tous les mondes depuis la 1.2.1 sont mis à niveau en 26.3 comme le fait le jeu ; un monde d'avant la 1.2 est refusé, comme dans le jeu |
+| Conversion des anciens mondes | tous les mondes depuis la 1.2.1 sont mis à niveau en 26.4.1 comme le fait le jeu ; un monde d'avant la 1.2 est refusé, comme dans le jeu |
 | Narrateur | fait : écrans, discussion, annonces |
 | Shaders et effets d'écran des packs de ressources | faits, terrain compris ; Rustcraft prévient quand il en laisse de côté. Les packs de shaders OptiFine et Iris sont autre chose et ne sont pas pris en charge |
 | Distance de rendu au-delà de 32 chunks, terrain lointain | prévus en options supplémentaires, désactivées par défaut ; pas commencés |
