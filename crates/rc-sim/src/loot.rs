@@ -1173,7 +1173,7 @@ impl Loot<'_> {
         self.apply(f, s, ctx, rng)
     }
 
-    /// Item functions (one, a list, or an `item_modifier` reference).
+    /// Item functions (one, a list, or a reference to an `item_modifier` or to a `#tag` of them).
     pub(crate) fn apply(&self, f: &Value, mut s: Stack, ctx: &Ctx<'_>, rng: &mut dyn Rand) -> Stack {
         match f {
             Value::Null => s,
@@ -1181,6 +1181,14 @@ impl Loot<'_> {
                 for x in a {
                     s = self.apply(x, s, ctx, rng);
                 }
+                s
+            }
+            Value::String(id) if id.starts_with('#') => {
+                self.pack.every_holder("item_modifier", f, &mut |x| {
+                    let taken = std::mem::replace(&mut s, Stack { id: String::new(), count: 0, components: None });
+                    s = self.apply(x, taken, ctx, rng);
+                    true
+                });
                 s
             }
             Value::String(id) => match self.pack.enter("item_modifier", id) {
@@ -1290,13 +1298,7 @@ impl Loot<'_> {
                             }
                         }
                     }
-                    "sequence" => {
-                        self.pack.every_holder("item_modifier", &f["functions"], &mut |x| {
-                            let taken = std::mem::replace(&mut s, Stack { id: String::new(), count: 0, components: None });
-                            s = self.apply(x, taken, ctx, rng);
-                            true
-                        });
-                    }
+                    "sequence" => s = self.apply(&f["functions"], s, ctx, rng),
                     // Final empty stack: a following function does not revive it.
                     "discard" => {
                         s.id = DISCARDED.to_owned();

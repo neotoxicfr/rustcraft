@@ -1093,6 +1093,7 @@ impl Server {
                 Err(Fail(tr!("commands.function.error.parse", id.to_owned(), command, msg)))
             }
             Err((_, super::Wrong::Misplaced(why))) => {
+                let why = format!("Failed to validate function '{id}': {why}");
                 Err(Fail(tr!("commands.function.error.validation", id.to_owned(), why)))
             }
         }

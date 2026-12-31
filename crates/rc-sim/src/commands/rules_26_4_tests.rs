@@ -118,6 +118,7 @@ fn functions_with_a_wrong_definition_are_refused() {
         assert_eq!(p.s.cmd.functions.contains_key(&format!("r:{name}")), loaded, "{name}");
     }
     refused(&mut p, r#"function r:late {x:1,who:"attacker"}"#, "commands.function.error.validation");
+    refused(&mut p, r#"function r:late {x:1,who:"attacker"}"#, "Failed to validate function 'r:late': ");
     refused(&mut p, r#"function r:late {x:1,who:"nope"}"#, "commands.function.error.parse");
     let (.., chat) = operator(&mut p, r#"function r:late {x:1,who:"this"}"#);
     assert!(!chat.contains("commands.function.error"), "{chat}");
@@ -163,7 +164,8 @@ fn effects_are_given_and_cleared_by_tag() {
     crate::tests_g3f13::finish(p, dir);
 }
 
-/// Tags of predicates and of item modifiers written in definitions. Before: always empty.
+/// Tags of predicates and of item modifiers written in definitions, or as the definition itself.
+/// Before: always empty, and a tag of modifiers as a definition changed nothing.
 #[test]
 fn definitions_name_tags_of_predicates_and_modifiers() {
     let files = [
@@ -171,11 +173,42 @@ fn definitions_name_tags_of_predicates_and_modifiers() {
         ("r/predicate/no.json", r#"{"type":"minecraft:random_chance","chance":0}"#),
         ("r/tags/predicate/good.json", r#"{"values":["r:yes"]}"#),
         ("r/tags/predicate/mixed.json", r#"{"values":["r:yes","r:no"]}"#),
+        ("r/item_modifier/three.json", r#"{"type":"minecraft:set_count","count":3}"#),
+        ("r/item_modifier/two_more.json", r#"{"type":"minecraft:set_count","count":2,"add":true}"#),
+        ("r/tags/item_modifier/five.json", r#"{"values":["r:three","r:two_more"]}"#),
     ];
     let (mut p, dir) = with_pack("rules-tags", &files);
     assert_eq!(value(&mut p, r##"execute if predicate {type:"all_of",terms:"#r:good"}"##), 1);
     assert!(!operator(&mut p, r##"execute if predicate {type:"all_of",terms:"#r:mixed"}"##).0);
     assert_eq!(value(&mut p, r##"execute if predicate {type:"any_of",terms:"#r:mixed"}"##), 1);
+    // In the order of the tag: three, then two more.
+    let hand = 36 + p.s.held as usize;
+    for modifier in [r##""#r:five""##, r##"{type:"sequence",functions:"#r:five"}"##] {
+        value(&mut p, "item replace entity @s weapon.mainhand with minecraft:stone 1");
+        value(&mut p, &format!("item modify entity @s weapon.mainhand {modifier}"));
+        assert_eq!(p.s.slots[hand].as_ref().map(|s| s.count), Some(5), "{modifier}");
+    }
+    let entry = r#"{type:"item",name:"stone"}"#;
+    for table in [
+        format!(r##"{{pools:[{{rolls:1,entries:[{entry}]}}],modifier:"#r:five"}}"##),
+        format!(r##"{{pools:[{{rolls:1,entries:[{entry}],modifier:"#r:five"}}]}}"##),
+        r##"{pools:[{rolls:1,entries:[{type:"item",name:"stone",modifier:"#r:five"}]}]}"##.to_owned(),
+    ] {
+        value(&mut p, "item replace entity @s weapon.mainhand with minecraft:air");
+        value(&mut p, &format!("loot replace entity @s weapon.mainhand loot {table}"));
+        assert_eq!(p.s.slots[hand].as_ref().map(|s| s.count), Some(5), "{table}");
+    }
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// A provider that does not read as an identifier is a value: `+5` is a number, `5` the element
+/// `minecraft:5`. Before: `+5` was read, then refused as an unknown element.
+#[test]
+fn a_signed_number_is_a_provider() {
+    let (mut p, dir) = new_world("rules-signed");
+    assert_eq!(value(&mut p, "compute default integer +5"), 5);
+    assert!(operator(&mut p, "compute default float +2.5").0);
+    refused(&mut p, "compute default integer 5", "argument.resource_or_id.no_such_element");
     crate::tests_g3f13::finish(p, dir);
 }
 

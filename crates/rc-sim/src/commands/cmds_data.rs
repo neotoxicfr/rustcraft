@@ -1245,7 +1245,8 @@ impl Server {
         let reg = provider_registry(float);
         let text = p.arg(seg, "provider").unwrap_or_default();
         let t = text.trim();
-        let (name, provider) = if t.starts_with('{') || t.starts_with('[') {
+        // Like the argument: an identifier as soon as it reads as one (`5`), or else a value (`+5`).
+        let (name, provider) = if crate::pack_check::id(t).is_none() {
             let n = snbt::parse(t).map_err(|_| Fail(tr!("argument.resource_or_id.failed_to_parse", t.to_owned())))?;
             (None, super::cmds_s9b::nbt_to_json(&n))
         } else {
