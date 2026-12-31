@@ -1,10 +1,10 @@
 //! What a data reload refuses. The game reads eight folders of the pack stack again (loot tables,
 //! predicates, number providers, item modifiers, slot sources, advancements, recipes) and keeps
 //! nothing of the reload when a single file of them is wrong: unreadable JSON, a missing field, an
-//! unknown type, item or tag, a definition that names one the stack does not hold, or that
-//! reaches itself. The files are only checked here, against the fields the game reads; their
-//! content is loaded where it is used. Item components, texts and particles are read by the same
-//! code as in the commands.
+//! unknown type, item or tag, a definition that names one the stack does not hold, that reaches
+//! itself, or that reads what its situation does not give (`context.rs`). The files are only
+//! checked here, against the fields the game reads; their content is loaded where it is used. Item
+//! components, texts and particles are read by the same code as in the commands.
 
 use hashbrown::{HashMap, HashSet};
 use std::collections::BTreeMap;
@@ -15,6 +15,8 @@ use rc_proto::nbt::Nbt;
 use serde_json::{Map, Value};
 
 use crate::registries::{Jar, Tags};
+
+mod context;
 
 /// What a field holds.
 enum Kind {
@@ -98,8 +100,6 @@ enum Kind {
     Fields(&'static [Field]),
     /// `{type, …}`, the type being an entry of the registry.
     Typed(&'static str, Types),
-    /// Read, but the definitions it names are not followed.
-    Apart(&'static Kind),
     /// The first, or else the second.
     Or(&'static Kind, &'static Kind),
 }
@@ -301,6 +301,7 @@ const ENTITY: &[(&str, Kind)] = &[
             opt("body", ITEM_FILTER),
             opt("mainhand", ITEM_FILTER),
             opt("offhand", ITEM_FILTER),
+            opt("saddle", ITEM_FILTER),
         ]),
     ),
     ("periodic_tick", POSITIVE),
@@ -394,7 +395,7 @@ const CONDITIONS: Types = &[
     ),
     ("match_block", BLOCK_FILTER),
     ("match_tool", &[opt("predicate", ITEM_FILTER)]),
-    ("random_chance", &[req("chance", Kind::Apart(&FLOAT))]),
+    ("random_chance", &[req("chance", FLOAT)]),
     (
         "random_chance_with_enchanted_bonus",
         &[
@@ -829,7 +830,7 @@ const MODIFIERS: Types = &[
     ("set_name", &[opt("name", Kind::Message), opt("target", Kind::Word(&["custom_name", "item_name"]))]),
     ("set_ominous_bottle_amplifier", &[req("amplifier", INT)]),
     ("set_potion", &[req("id", Kind::Entry(POTION))]),
-    ("set_random_dyes", &[req("number_of_dyes", Kind::Apart(&INT))]),
+    ("set_random_dyes", &[req("number_of_dyes", INT)]),
     ("set_random_potion", &[opt("options", Kind::Entries(POTION))]),
     (
         "set_stew_effect",
@@ -1032,6 +1033,8 @@ const TRIGGERS: Types = &[
 type Checked = Result<(), String>;
 /// A definition: its folder and its id.
 type Definition = (&'static str, String);
+/// Tags of the folders read again: folder → tag → ids.
+type FolderTags = HashMap<&'static str, BTreeMap<String, Vec<String>>>;
 
 /// What a reload does not read again.
 pub(crate) struct Frozen<'a> {
@@ -1053,9 +1056,7 @@ struct Check<'a> {
     /// Ids of the definitions of the new stack, by folder.
     ids: HashMap<&'static str, HashSet<String>>,
     /// Tags of the folders read again: tag → ids.
-    folder_tags: HashMap<&'static str, BTreeMap<String, Vec<String>>>,
-    /// Definitions named by the one being checked.
-    named: Vec<Definition>,
+    folder_tags: FolderTags,
 }
 
 /// The first reason to refuse the pack stack `jar` on a reload, if any; `tags`: those of the new
@@ -1076,7 +1077,7 @@ pub(crate) fn refusal(jar: &Jar, frozen: Frozen<'_>, tags: &Tags) -> Option<Stri
         // Only their names are asked for.
         names.set_tags(registry, tags.iter().map(|tag| ((*tag).to_owned(), Vec::new().into())).collect());
     }
-    let mut check = Check { frozen, names, tags, ids: HashMap::new(), folder_tags: HashMap::new(), named: Vec::new() };
+    let mut check = Check { frozen, names, tags, ids: HashMap::new(), folder_tags: HashMap::new() };
     let mut files = Vec::new();
     for folder in FOLDERS {
         let mut here = jar.resources_in(folder);
@@ -1087,14 +1088,17 @@ pub(crate) fn refusal(jar: &Jar, frozen: Frozen<'_>, tags: &Tags) -> Option<Stri
         }
         files.extend(here.into_iter().map(|(id, _, bytes)| ((folder, id), bytes)));
     }
-    let mut names: HashMap<Definition, Vec<Definition>> = HashMap::with_capacity(files.len());
+    let mut read: HashMap<Definition, Value> = HashMap::with_capacity(files.len());
     for ((folder, id), bytes) in files {
-        if let Err(why) = parse(bytes).and_then(|v| v.map_or(Ok(()), |v| check.file(folder, &v))) {
-            return Some(format!("{folder} {id}: {why}"));
+        let v = match parse(bytes).and_then(|v| v.as_ref().map_or(Ok(()), |v| check.file(folder, v)).map(|()| v)) {
+            Ok(v) => v,
+            Err(why) => return Some(format!("{folder} {id}: {why}")),
+        };
+        if let Some(v) = v.filter(|_| context::FOLLOWED.contains(&folder)) {
+            read.insert((folder, id), v);
         }
-        names.insert((folder, id), std::mem::take(&mut check.named));
     }
-    reaches_itself(&names).map(|(folder, id)| format!("{folder} {id}: reaches itself"))
+    context::refusal(&read, &check.folder_tags)
 }
 
 /// The JSON of a file; `None` for one the game reads and our reader cannot (a number too large, a
@@ -1109,31 +1113,6 @@ fn parse(bytes: &[u8]) -> Result<Option<Value>, String> {
             if ours.iter().any(|o| why.contains(o)) { Ok(None) } else { Err(why) }
         }
     }
-}
-
-/// A definition that names itself, directly or through others.
-fn reaches_itself(names: &HashMap<Definition, Vec<Definition>>) -> Option<&Definition> {
-    // Definitions already followed to their end.
-    let mut done: HashSet<&Definition> = HashSet::new();
-    for start in names.keys() {
-        let mut path: Vec<(&Definition, usize)> = vec![(start, 0)];
-        while let Some((at, next)) = path.last_mut() {
-            let at = *at;
-            let Some(named) = names.get(at).and_then(|named| named.get(*next)) else {
-                done.insert(at);
-                path.pop();
-                continue;
-            };
-            *next += 1;
-            if path.iter().any(|(on_path, _)| *on_path == named) {
-                return Some(named);
-            }
-            if !done.contains(named) {
-                path.push((named, 0));
-            }
-        }
-    }
-    None
 }
 
 /// The id `s` with its namespace, if it is one.
@@ -1466,17 +1445,8 @@ impl Check<'_> {
                 let v = object(v)?;
                 self.fields_of_type(v, "type", v, registry, types).map(drop)
             }
-            Kind::Apart(of) => {
-                let named = self.named.len();
-                let read = self.kind(of, v);
-                self.named.truncate(named);
-                read
-            }
             Kind::Or(first, second) => {
-                // The definitions named by a reading that fails do not count.
-                let named = self.named.len();
                 self.kind(first, v).or_else(|why| {
-                    self.named.truncate(named);
                     self.kind(second, v).map_err(|other| if v.is_object() { other } else { why })
                 })
             }
@@ -1564,7 +1534,6 @@ impl Check<'_> {
         if !self.ids[folder].contains(&named) {
             return Err(format!("{folder} {named} does not exist"));
         }
-        self.named.push((folder, named));
         Ok(())
     }
 
@@ -1578,9 +1547,8 @@ impl Check<'_> {
             Value::Array(all) => all.iter().try_for_each(|v| self.one(folder, v)),
             Value::String(s) if s.starts_with('#') => {
                 let tag = id(&s[1..]).ok_or_else(|| format!("{s} is not a tag"))?;
-                let members = self.folder_tags[folder].get(&tag).ok_or_else(|| format!("missing tag #{tag}"))?;
-                self.named.extend(members.iter().map(|m| (folder, m.clone())));
-                Ok(())
+                let known = self.folder_tags[folder].contains_key(&tag);
+                if known { Ok(()) } else { Err(format!("missing tag #{tag}")) }
             }
             _ => self.one(folder, v),
         }
@@ -2725,5 +2693,69 @@ mod tests {
         ];
         let refused = with(&v, &loop_.each_ref().map(|(path, json)| (*path, json.as_str())));
         assert!(refused.is_some_and(|r| r.contains("reaches itself")));
+    }
+
+    /// Since 26.4.1 a loot table that reads what its situation does not give refuses the reload,
+    /// unless a condition the situation can never meet guards it.
+    #[test]
+    fn a_table_only_reads_what_its_situation_gives() {
+        let v = vanilla();
+        let bonus = r#""modifier":{"type":"apply_bonus","enchantment":"fortune","formula":"ore_drops"}"#;
+        let stone = r#""type":"item","name":"stone""#;
+        let score = |who: &str| format!(r#"{{"type":"score","target":"{who}","score":"s"}}"#);
+        // A pool of one entry, in a table of this type.
+        let table = |kind: &str, pool: &str| format!(r#"{{"type":"{kind}","pools":[{{"rolls":1,{pool}}}]}}"#);
+        let entry = |entry: &str| format!(r#""entries":[{{{entry}}}]"#);
+        let tool = r#""condition":{"type":"match_tool"}"#;
+        let no_tool = r#""condition":{"type":"inverted","term":{"type":"match_tool"}}"#;
+        let blown = r#""condition":{"type":"inverted","term":{"type":"survives_explosion"}}"#;
+        let unless = |never: &str, met: &str, not: &str| {
+            format!(r#"{{"type":"conditional","condition":{{"type":"{never}"}},"on_true":{met},"on_false":{not}}}"#)
+        };
+        let rolls = |rolls: &str| format!(r#"{{"type":"minecraft:chest","pools":[{{"rolls":{rolls},"entries":[]}}]}}"#);
+        for (json, refused) in [
+            (table("block", &entry(&format!("{stone},{bonus}"))), false),
+            (table("minecraft:fishing", &entry(&format!("{stone},{bonus}"))), false),
+            (table("chest", &entry(&format!("{stone},{bonus}"))), true),
+            (table("empty", &entry(&format!("{stone},{bonus}"))), true),
+            // No type, or an unknown one: everything is given.
+            (table("t:own", &entry(&format!("{stone},{bonus}"))), false),
+            (format!(r#"{{{bonus}}}"#), false),
+            (format!(r#"{{"type":"chest",{bonus}}}"#), true),
+            // Never met in a chest: the pool, or the modifier, is not looked at.
+            (table("chest", &format!("{tool},{}", entry(&format!("{stone},{bonus}")))), false),
+            (table("chest", &format!("{no_tool},{}", entry(&format!("{stone},{bonus}")))), true),
+            (table("chest", &format!("{blown},{}", entry(&format!("{stone},{bonus}")))), false),
+            (table("block", &format!("{blown},{}", entry(&format!("{stone},{bonus}")))), false),
+            (table("chest", &entry(&format!(r#""type":"group","children":[],{tool},{bonus}"#))), false),
+            // The modifier of an item is read whatever its condition.
+            (table("chest", &entry(&format!("{stone},{tool},{bonus}"))), true),
+            (table("chest", &entry(r#""type":"slots","slot_source":{"type":"slot_range","slots":"weapon"}"#)), true),
+            (
+                table("chest", &entry(r#""type":"slots","slot_source":{"type":"slot_range","source":"this","slots":"weapon"}"#)),
+                false,
+            ),
+            // Numbers.
+            (rolls(&score("this")), false),
+            (rolls(&score("attacker")), true),
+            (rolls(&unless("killed_by_player", &score("attacker"), "1")), false),
+            (rolls(&unless("killed_by_player", "1", &score("attacker"))), true),
+            (rolls(&unless("survives_explosion", "1", &score("attacker"))), false),
+            // Another table is read in the situation of the one that names it.
+            (table("block", &entry(r#""type":"loot_table","value":"t:mined""#)), false),
+            (table("chest", &entry(r#""type":"loot_table","value":"t:mined""#)), true),
+            (table("chest", &entry(&format!(r#""type":"loot_table","value":"t:mined",{tool}"#))), true),
+        ] {
+            let mined = table("block", &entry(&format!("{stone},{bonus}")));
+            let why = with(&v, &[("loot_table/a", &json), ("loot_table/mined", &mined)]);
+            assert_eq!(why.is_some(), refused, "{json}\n{why:?}");
+            assert!(why.is_none_or(|why| why.contains("loot_table t:a") && why.contains("context")), "{json}");
+        }
+        // Definitions of their own may read everything.
+        let alone = format!(r#"{{"type":"sequence","functions":[{{{}]}}"#, &bonus[r#""modifier":{"#.len()..]);
+        assert_eq!(with(&v, &[("item_modifier/a", &alone)]), None);
+        // The chance of a draw is not followed.
+        let chance = r#"{"type":"random_chance","chance":{"type":"conditional","condition":"t:a","on_true":1}}"#;
+        assert_eq!(with(&v, &[("predicate/a", chance)]), None);
     }
 }

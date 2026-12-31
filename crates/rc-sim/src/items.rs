@@ -461,7 +461,7 @@ impl Items {
         if worn == 0 { 0 } else { worn.clamp(0, self.max_damage(s).max(0)) }
     }
 
-    /// Worn to its end: no entity drops it.
+    /// Worn to its end: no entity drops it, no command nor loot makes it.
     pub fn broken(&self, s: &Stack) -> bool {
         self.damageable(s) && self.damage(s) >= self.max_damage(s)
     }
@@ -512,7 +512,8 @@ impl Items {
 
     /// Strict check of a stack after a component patch: not both damageable and stackable,
     /// quantity within the maximum, every stack held by a container, bundle or loaded
-    /// crossbow within its own maximum, a bundle weight that can be computed.
+    /// crossbow within its own maximum, a bundle weight that can be computed, and not worn to its
+    /// end (since 26.4.1).
     pub fn valid_strict(&self, s: &Stack) -> bool {
         self.strict_error(s).is_none()
     }
@@ -548,7 +549,13 @@ impl Items {
             return Some(e);
         }
         let max = self.max_stack(s);
-        (s.count > max).then(|| format!("Item stack with stack size of {} was larger than maximum: {max}", s.count))
+        if s.count > max {
+            return Some(format!("Item stack with stack size of {} was larger than maximum: {max}", s.count));
+        }
+        self.broken(s).then(|| {
+            let (damage, max) = (self.damage(s), self.max_damage(s));
+            format!("Item stack damage {damage} was equal to or greater than maximum: {max}")
+        })
     }
 
     /// `food` component of the stack (its patch, otherwise its item's): nutrition, saturation,
