@@ -1190,6 +1190,7 @@ fn build_social(gui: &Gui, w: &mut World, search: &str, sw: i32, sh: i32) -> (Ve
     l.background = false;
     l.separators = false;
     l.custom_rows = true;
+    l.selectable = false;
     l.clip_top = 4;
     let (left, right) = (l.row_left(), l.row_left() + 220);
     let bw = 220 / 3;
@@ -1811,11 +1812,18 @@ impl crate::App {
         use crate::widgets::Cursor;
         use winit::window::CursorIcon;
         let want = crate::widgets::take_cursor();
-        let want = if self.options.b("allowCursorChanges") { want } else { Cursor::Arrow };
+        let hidden = want == Cursor::Hidden;
+        let want = if self.options.b("allowCursorChanges") || hidden { want } else { Cursor::Arrow };
         if want == self.menus.world.cursor {
             return;
         }
-        self.menus.world.cursor = want;
+        let was_hidden = std::mem::replace(&mut self.menus.world.cursor, want) == Cursor::Hidden;
+        if hidden || was_hidden {
+            let free = !self.grabbed || crate::launch::background();
+            if let Some(r) = &self.renderer {
+                r.window.set_cursor_visible(!hidden && free);
+            }
+        }
         let icon = match want {
             Cursor::Arrow => CursorIcon::Default,
             Cursor::Hand => CursorIcon::Pointer,
@@ -1824,6 +1832,7 @@ impl crate::App {
             Cursor::ResizeEw => CursorIcon::EwResize,
             Cursor::ResizeNs => CursorIcon::NsResize,
             Cursor::ResizeAll => CursorIcon::AllScroll,
+            Cursor::Hidden => return,
         };
         if let Some(r) = &self.renderer {
             r.window.set_cursor(icon);

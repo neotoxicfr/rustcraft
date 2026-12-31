@@ -173,7 +173,8 @@ impl SignEdit {
         let (ctrl, shift) = (mods.control_key(), mods.shift_key());
         let shortcut = ctrl && !shift && !mods.alt_key();
         let n = self.lines[self.line].len();
-        self.keyboard |= crate::widgets::keyboard_input(k);
+        // Its input takes every other key.
+        self.keyboard |= k == KeyCode::Tab;
         match k {
             KeyCode::Escape => return true,
             _ if self.key_presses_done(k) => return true,
