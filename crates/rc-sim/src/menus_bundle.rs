@@ -46,6 +46,10 @@ impl Frac {
     fn times(self, k: i32) -> Option<Frac> {
         Frac::bounded(self.n.checked_mul(i128::from(k))?, self.d)
     }
+    /// Whether a bundle of this weight still takes something.
+    pub(crate) fn is_below_one(self) -> bool {
+        self.n < self.d
+    }
     /// Integer part of `self / o` (division of one fraction by another, then integer part).
     fn div_floor(self, o: Frac) -> i128 {
         (self.n * o.d) / (self.d * o.n)
@@ -81,12 +85,38 @@ pub(crate) fn weight(items: &Items, s: &Stack) -> Option<Frac> {
     Some(Frac::new(1, i128::from(items.max_stack(s))))
 }
 
-fn contents_weight(items: &Items, list: &[Stack]) -> Option<Frac> {
+pub(crate) fn contents_weight<'a>(items: &Items, list: impl IntoIterator<Item = &'a Stack>) -> Option<Frac> {
     let mut w = Frac::ZERO;
     for s in list {
         w = w.add(weight(items, s)?.times(s.count)?)?;
     }
     Some(w)
+}
+
+/// The weight `w` of a bundle once `s` is out of it, whole.
+pub(crate) fn weight_without(items: &Items, w: Frac, s: &Stack) -> Option<Frac> {
+    w.sub(weight(items, s)?.times(s.count)?)
+}
+
+/// The weight `w` of a bundle once `s` is in it, whole; `None` when it does not take it.
+pub(crate) fn weight_with(items: &Items, w: Frac, s: &Stack) -> Option<Frac> {
+    let w = w.add(weight(items, s).filter(|_| fits(s))?.times(s.count)?)?;
+    (w.n <= w.d).then_some(w)
+}
+
+/// The identical stacks of a bundle put together, each group where its last one was.
+pub(crate) fn merge(items: &Items, list: &mut Vec<Stack>) {
+    let mut at = 0;
+    while at < list.len() {
+        let twin = if stackable(items, &list[at]) { (at + 1..list.len()).find(|&k| same(&list[k], &list[at])) } else { None };
+        match twin {
+            Some(k) => {
+                list[k].count += list[at].count;
+                list.remove(at);
+            }
+            None => at += 1,
+        }
+    }
 }
 
 /// Can go into a bundle: everything except shulker boxes.

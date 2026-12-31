@@ -807,7 +807,7 @@ fn copy_custom_data(f: &Value, mut s: Stack, src: &Nbt) -> Stack {
 /// Writes the stacks a holding component carries: `container` keeps the positions up to the
 /// last non-empty stack (more than 256 slots: nothing changes), a bundle takes what its
 /// weight allows, a loaded crossbow its non-empty stacks.
-fn store_held(items: &Items, mut s: Stack, key: &str, list: Vec<Stack>) -> Stack {
+pub(crate) fn store_held(items: &Items, mut s: Stack, key: &str, list: Vec<Stack>) -> Stack {
     match key {
         "minecraft:container" => {
             let n = list.iter().rposition(|x| !empty(x)).map_or(0, |i| i + 1);

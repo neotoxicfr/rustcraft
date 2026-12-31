@@ -41,6 +41,7 @@ pub mod scores;
 pub mod select;
 pub mod select_candidates;
 pub mod team_members;
+pub(crate) mod slot_sources;
 pub mod snbt;
 pub mod src;
 pub mod suggest;
