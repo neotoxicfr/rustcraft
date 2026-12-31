@@ -819,16 +819,15 @@ impl EntityRenderer {
         }
     }
 
-    /// Decorated pot (§ 4.7): base, then each face with its pattern; Y wobble after a
-    /// block event (both styles, like the game).
+    /// Decorated pot (§ 4.7): base, then each face with its pattern; wobble after a
+    /// block event ([`pot_wobble`]).
     pub(super) fn push_pot(&mut self, e: &BlockEntity, t: Mat4, light: u32, f: &BlockFrame<'_>) -> bool {
         let around = |m: Mat4, p: Vec3| Mat4::from_translation(p) * m * Mat4::from_translation(-p);
         let mut m = t * around(Mat4::from_rotation_y(deg(180.0 - y_rot(e.props.facing))), Vec3::splat(0.5));
-        if let Some((start, dur)) = e.anim.wobble {
-            let p = ((f.game_time - start) as f32 + f.pt) / dur as f32;
+        if let Some((start, took)) = e.anim.wobble {
+            let p = ((f.game_time - start) as f32 + f.pt) / if took { 7.0 } else { 10.0 };
             if (0.0..=1.0).contains(&p) {
-                let turn = table_sin(-p * 3.0 * PI) * 0.125 * (1.0 - p);
-                m *= around(Mat4::from_rotation_y(turn), Vec3::new(0.5, 0.0, 0.5));
+                m *= around(pot_wobble(took, p), Vec3::new(0.5, 0.0, 0.5));
             }
         }
         let white = 0xffff_ffff;
@@ -1292,6 +1291,18 @@ impl EntityRenderer {
     }
 }
 
+/// Wobble of a decorated pot around the middle of its foot, `p` of the way through: it rocks when it took the item, and
+/// shakes its head when it did not.
+fn pot_wobble(took: bool, p: f32) -> Mat4 {
+    if took {
+        let turn = p * (2.0 * PI);
+        let x = 1.5 * (table_cos(turn) + 0.5) * table_sin(turn / 2.0);
+        Mat4::from_rotation_x(x / 64.0) * Mat4::from_rotation_z(table_sin(turn) / 64.0)
+    } else {
+        Mat4::from_rotation_y(table_sin(p * 3.0 * PI) * 0.125 * (1.0 - p))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1303,6 +1314,20 @@ mod tests {
         for (i, sprite) in DEFAULT_SKIN_SPRITES.iter().enumerate() {
             let dir = if i < 9 { "slim" } else { "wide" };
             assert_eq!(*sprite, format!("entity/player/{dir}/{}", SKINS[i % 9]));
+        }
+    }
+
+    /// Values of the game's formula worked out by hand a quarter and a sixth of the way through.
+    #[test]
+    fn a_pot_rocks_when_it_takes_and_shakes_when_it_refuses() {
+        let near = |a: Vec3, b: [f32; 3]| assert!((a - Vec3::from(b)).abs().max_element() < 1e-4, "{a} not {b:?}");
+        near(pot_wobble(true, 0.25).transform_vector3(Vec3::Y), [-0.015_624, 0.999_844, 0.008_285]);
+        near(pot_wobble(false, 1.0 / 6.0).transform_vector3(Vec3::X), [0.994_58, 0.0, -0.103_98]);
+        near(pot_wobble(false, 0.5).transform_vector3(Vec3::X), [0.998_047, 0.0, 0.062_459]);
+        for took in [false, true] {
+            for p in [0.0, 1.0] {
+                near(pot_wobble(took, p).transform_vector3(Vec3::ONE), [1.0; 3]);
+            }
         }
     }
 }

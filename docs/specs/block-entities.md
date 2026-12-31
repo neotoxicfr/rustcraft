@@ -288,10 +288,10 @@ No block-entity rendering (§ 0): colour = block, two halves = two block models.
   the pottery pattern component, otherwise `decorated_pot_side` (brick or empty).
 - Orientation: `Ry(180 − rot_y(facing))` around (0.5, 0.5, 0.5).
 - Wobble (after `block_event`): `p = (game_time − start + pt) / duration` (duration 7 or 10
-  depending on the style received). If `0 ≤ p ≤ 1`: `Ry(sin(−3πp) × 0.125 × (1 − p))` (radians)
-  around (0.5, 0, 0.5). **Quirk of the official game**: the style is never passed to the drawing
-  step, so the "positive" variant (tilt in X/Z) is never drawn; both styles give this Y rotation,
-  only the duration differs. To be reproduced as is.
+  depending on the style received). If `0 ≤ p ≤ 1`, around (0.5, 0, 0.5), in radians: positive (item
+  taken), with `d = 2πp`: `Rx(1.5 × (cos d + 0.5) × sin(d/2) / 64)` then `Rz(sin(d) / 64)`; negative:
+  `Ry(sin(3πp) × 0.125 × (1 − p))`. Up to 26.3 the style never reached the drawing step: both turned
+  around Y, the other way.
 - No crack drawn on the pot.
 
 ### 4.8 Campfire (`campfire`), shelf (`shelf`), vault, brushable block: items put on display
