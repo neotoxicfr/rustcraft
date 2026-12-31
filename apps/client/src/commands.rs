@@ -1011,11 +1011,10 @@ impl CommandUi {
     }
 }
 
-/// Left edge of the suggestion list or usage box: the abscissa of its start position, raised to 0
-/// then lowered to the field's right edge minus the box width, in that order like the game's
-/// integer clamp (a box wider than the field may start left of the screen).
+/// Left edge of the suggestion list or usage box: the abscissa of its start position, lowered to
+/// the field's right edge minus the box width, never left of the screen.
 fn box_left(start_x: f32, field_left: f32, inner: f32, box_width: f32) -> f32 {
-    start_x.max(0.0).min(field_left + inner - box_width)
+    start_x.min(field_left + inner - box_width).max(0.0)
 }
 
 /// General error: the single error, otherwise unknown command or argument.
@@ -1040,13 +1039,13 @@ fn gray(text: &str) -> Component {
 }
 
 /// Suggestion box of a command block field (left 100, 292 inner): starts at its position, bounded
-/// by the field's right edge, never below 0 unless the box is wider than the field (game order).
+/// by the field's right edge, never below 0, even when the box is wider than the field.
 #[test]
 fn suggestion_box_bounded_by_the_field_right_edge() {
     assert_eq!(box_left(130.0, 100.0, 292.0, 50.0), 130.0);
     assert_eq!(box_left(2000.0, 100.0, 292.0, 50.0), 342.0);
     assert_eq!(box_left(-5.0, 100.0, 292.0, 50.0), 0.0);
-    assert_eq!(box_left(130.0, 100.0, 292.0, 500.0), -108.0);
+    assert_eq!(box_left(130.0, 100.0, 292.0, 500.0), 0.0);
 }
 
 /// The server counts its range in UTF-16 units, where a character outside the basic plane is two:

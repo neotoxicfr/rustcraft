@@ -87,6 +87,8 @@ pub(crate) mod suggestion_equivalence_tests;
 mod command_data_sharing_tests;
 #[cfg(test)]
 mod command_parity_tests; // effect icon, recipe displays, stopwatches, comparators, damage, language, strict stacks, ride
+#[cfg(test)]
+mod rules_26_4_tests; // definitions held by commands, effects by tag, `^ ^`, names, suggestions
 
 use std::collections::{BTreeMap, BTreeSet};
 
