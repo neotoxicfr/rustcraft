@@ -438,13 +438,55 @@ impl Server {
         }
         let unread = || Fail(tr!("argument.resource_or_id.failed_to_parse", t.to_owned()));
         if t.starts_with(['{', '[']) {
-            return Ok(SlotArg::Source(nbt_to_json(&snbt::parse(t).map_err(|_| unread())?), None));
+            let source = nbt_to_json(&snbt::parse(t).map_err(|_| unread())?);
+            self.check_source(&source, &unread)?;
+            return Ok(SlotArg::Source(source, None));
         }
         let id = args::id(t);
         if self.life.pack.get("slot_source", &id).is_none() {
             return Err(unread());
         }
-        Ok(SlotArg::Source(Value::String(id.clone()), Some(id)))
+        let source = Value::String(id.clone());
+        self.check_source(&source, &unread)?;
+        Ok(SlotArg::Source(source, Some(id)))
+    }
+
+    /// A source that is badly written (`unread`), or that reads what a command does not give, is refused
+    /// before anything moves: taken for a source without slots, `item override` would empty its target.
+    fn check_source(&self, source: &Value, unread: &dyn Fn() -> Fail) -> Result<(), Fail> {
+        let inner = || self.check_source(&source["slot_source"], unread);
+        let written = |good: bool| if good { Ok(()) } else { Err(unread()) };
+        match source {
+            Value::String(id) => {
+                let members = match id.strip_prefix('#') {
+                    Some(tag) => self.life.pack.tag("slot_source", tag).to_vec(),
+                    None => vec![id.clone()],
+                };
+                members.iter().try_for_each(|id| {
+                    self.check_source(&*self.life.pack.enter("slot_source", id).ok_or_else(unread)?, unread)
+                })
+            }
+            Value::Array(terms) => terms.iter().try_for_each(|term| self.check_source(term, unread)),
+            _ => match source["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
+                "empty" => Ok(()),
+                "group" => self.check_source(&source["terms"], unread),
+                "slot_range" => {
+                    written(source["slots"].as_str().is_some_and(|s| rc_commands::args::slot_count(s).is_some()))?;
+                    match &source["source"] {
+                        Value::Null => Ok(()),
+                        Value::String(s) if s == "container" || s == "this" => Ok(()),
+                        _ => Err(Fail(tr!("argument.resource.validation_failed"))),
+                    }
+                }
+                "filtered" => written(source["item_filter"].is_object()).and_then(|()| inner()),
+                "limit_slots" => written(whole(&source["limit"]).is_some_and(|n| n > 0)).and_then(|()| inner()),
+                "contents" => {
+                    let holds = |key: &str| HOLDERS.contains(&args::id(key).as_str());
+                    written(source["component"].as_str().is_some_and(holds)).and_then(|()| inner())
+                }
+                _ => Err(unread()),
+            },
+        }
     }
 
     /// Does `act` on every slot of `source`; number of slots that got through its filters.

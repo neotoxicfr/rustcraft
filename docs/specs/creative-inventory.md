@@ -424,7 +424,9 @@ on first access and rewritten entirely on each save:
   when they are shown or loaded: a save writes the other rows as they were in the (converted) file.
 - File from an earlier version (`DataVersion` absent = 1343): converted when it is read
   (`datafix.md`), the file itself only being written by a save. Rustcraft: a file that cannot be
-  converted shows empty rows, and the first save keeps it as `hotbar.nbt.unconverted`.
+  converted shows empty rows, and the first save keeps a copy as
+  `hotbar.nbt.unconverted` (`.unconverted2`… after an earlier one), like a file that cannot be read or that
+  held a component left out.
 - The Rustcraft of 26.3 wrote the components it had no saved form for as
   `rustcraft:network/<component>` (network bytes, with the numbers of 26.3). In a file of data version
   5023 they are read with these numbers before the conversion (`hotbars/numbers_26_3.rs`); a component

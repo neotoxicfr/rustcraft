@@ -17,7 +17,7 @@ const LOST: &str = "rustcraft:lost";
 
 /// Entries that came after 26.3, by registry: to be completed when the game's version changes.
 #[rustfmt::skip]
-const SINCE: &[(&str, &[&str])] = &[
+pub(super) const SINCE: &[(&str, &[&str])] = &[
     ("minecraft:item", &[
         "minecraft:calcite_pillar", "minecraft:calcite_slab", "minecraft:calcite_stairs",
         "minecraft:calcite_wall", "minecraft:polished_calcite", "minecraft:polished_calcite_slab",
@@ -82,9 +82,12 @@ impl RegistryIds for Numbers<'_> {
     }
 }
 
-/// Every stack of the file in the form the 26.3 game saves; a component that cannot be is left out.
-pub(super) fn to_saved_form(file: &mut Nbt, names: &Names<'_>) {
+/// Every stack of the file in the form the 26.3 game saves; a component that cannot be is left out: was
+/// there one?
+pub(super) fn to_saved_form(file: &mut Nbt, names: &Names<'_>) -> bool {
+    let mut left_out = false;
     super::for_each_components(file, |components| {
+        let all = components.len();
         let read = std::mem::take(components).into_iter().filter_map(|(key, value)| {
             let (Some(name), Nbt::ByteArray(bytes)) = (key.strip_prefix(SAVED_AS_NETWORK), &value) else {
                 return Some((key, value));
@@ -93,7 +96,9 @@ pub(super) fn to_saved_form(file: &mut Nbt, names: &Names<'_>) {
             (!leave_out_lost(&mut value)).then(|| (name.to_owned(), value))
         });
         *components = read.collect();
+        left_out |= components.len() < all;
     });
+    left_out
 }
 
 /// Leaves out the components of the held stacks that name [`LOST`]; is it named elsewhere in `v`?

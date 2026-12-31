@@ -126,18 +126,25 @@ fn for_each_components(file: &mut Nbt, mut f: impl FnMut(&mut Vec<(String, Nbt)>
     }
 }
 
-/// The saved rows as the current version writes them; `None`: no file, or not one that can be read.
-/// `Err`: written by an older version, and not converted.
-fn read_file(path: &std::path::Path, names: &Names<'_>) -> Result<Option<Nbt>, rc_datafix::Outcome> {
-    let named = std::fs::read(path).ok().and_then(|b| rc_proto::nbt::read_named(&mut Reader::new(&b)).ok().flatten());
-    let Some((_, mut file)) = named else { return Ok(None) };
-    if rc_datafix::data_version(&file, FileKind::Hotbar) == numbers_26_3::DATA_VERSION {
-        numbers_26_3::to_saved_form(&mut file, names);
-    }
+/// The saved rows as the current version writes them, and whether the file held anything else, which a save
+/// would lose: rows that cannot be read or converted, a component left out.
+fn read_file(path: &std::path::Path, names: &Names<'_>) -> (Nbt, bool) {
+    let none = || Nbt::Compound(Vec::new());
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) => return (none(), e.kind() != std::io::ErrorKind::NotFound),
+    };
+    let Ok(Some((_, mut file))) = rc_proto::nbt::read_named(&mut Reader::new(&bytes)) else { return (none(), true) };
+    let mut left_out = rc_datafix::data_version(&file, FileKind::Hotbar) == numbers_26_3::DATA_VERSION
+        && numbers_26_3::to_saved_form(&mut file, names);
     // Numbers of a version that is not known: another item could come out of them.
-    for_each_components(&mut file, |components| components.retain(|(key, _)| !key.starts_with(SAVED_AS_NETWORK)));
+    for_each_components(&mut file, |components| {
+        let all = components.len();
+        components.retain(|(key, _)| !key.starts_with(SAVED_AS_NETWORK));
+        left_out |= components.len() < all;
+    });
     let outcome = rc_datafix::upgrade(FileKind::Hotbar, &mut file, &rc_datafix::Context::default());
-    if outcome.readable() { Ok(Some(file)) } else { Err(outcome) }
+    if outcome.readable() { (file, left_out) } else { (none(), true) }
 }
 
 /// What the rows of the hotbars tab read besides the saved file and the version data, which never
@@ -227,7 +234,7 @@ pub struct Hotbars {
     raw: Option<Nbt>,
     /// The file read and written: `hotbar.nbt` of the game folder unless a test gives its own.
     file: Option<PathBuf>,
-    /// The file could not be converted: it is kept beside the one a save writes.
+    /// The rows do not hold all of the file: it is kept beside the one a save writes.
     unconverted: bool,
     /// Rows of the hotbars tab and what they were made from; forgotten when a row is saved.
     tab_rows: Option<(TabRowsInputs, Vec<Option<ItemStack>>)>,
@@ -249,12 +256,12 @@ impl Hotbars {
 
     fn raw(&mut self, names: &Names<'_>) -> &Nbt {
         if self.raw.is_none() {
-            let read = read_file(&self.path(), names).unwrap_or_else(|outcome| {
-                eprintln!("hotbar.nbt not converted: {outcome:?}");
-                self.unconverted = true;
-                None
-            });
-            self.raw = Some(read.unwrap_or_else(|| Nbt::Compound(Vec::new())));
+            let (rows, unconverted) = read_file(&self.path(), names);
+            if unconverted {
+                eprintln!("hotbar.nbt not read in full");
+            }
+            self.unconverted = unconverted;
+            self.raw = Some(rows);
         }
         self.raw.as_ref().expect("just read")
     }
@@ -333,8 +340,22 @@ impl Hotbars {
             std::io::Write::write_all(&mut f, &w)?;
             f.sync_all()
         });
+        // A copy, so that the file stays where it is if the new one cannot be placed; never over an
+        // earlier one.
         let keep_unconverted = || {
-            if self.unconverted { std::fs::rename(&p, next_to(&p, ".unconverted")) } else { Ok(()) }
+            if !self.unconverted {
+                return Ok(());
+            }
+            let mut kept = next_to(&p, ".unconverted");
+            for n in 2.. {
+                if !kept.exists() {
+                    break;
+                }
+                kept = next_to(&p, &format!(".unconverted{n}"));
+            }
+            std::fs::copy(&p, &kept).map(drop).inspect_err(|_| {
+                let _ = std::fs::remove_file(&kept);
+            })
         };
         let placed = written.and_then(|()| keep_unconverted()).and_then(|()| std::fs::rename(&beside, &p));
         self.unconverted &= placed.is_err();

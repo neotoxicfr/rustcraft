@@ -150,6 +150,36 @@ fn a_source_without_a_slot_is_refused() {
     assert_eq!(hotbar(&p)[2], "apple 1", "the source of the pack");
 }
 
+/// A source badly written, or that reads what a command does not give, is refused: taken for a source
+/// without slots, `item override` emptied its target.
+#[test]
+fn a_source_badly_written_moves_nothing() {
+    let (mut p, _dir) = new_world("slot-source-wrong");
+    let unread = "argument.resource_or_id.failed_to_parse";
+    for (wrong, key) in [
+        ("{type:slot_rnge,slots:\"hotbar.*\"}".to_owned(), unread),
+        ("{type:slot_range,slots:\"hotbr.*\"}".to_owned(), unread),
+        ("{type:slot_range}".to_owned(), unread),
+        (format!("{{type:filtered,slot_source:{HOTBAR}}}"), unread),
+        ("{type:filtered,item_filter:{}}".to_owned(), unread),
+        (first(HOTBAR, 0), unread),
+        (contents(HOTBAR, "damage"), unread),
+        (format!("[{HOTBAR},{{}}]"), unread),
+        ("[\"x:none\"]".to_owned(), unread),
+        (
+            "{type:slot_range,source:attacker,slots:\"hotbar.*\"}".to_owned(),
+            "argument.resource.validation_failed",
+        ),
+    ] {
+        fill_hotbar(&mut p, &[("dirt", 1), ("stone", 2)]);
+        refused(&mut p, &format!("item override entity @s hotbar.* from entity @s {wrong}"), key);
+        refused(&mut p, &format!("item override entity @s {wrong} with apple"), key);
+        assert_eq!(hotbar(&p)[..3], ["dirt 1", "stone 2", "-"], "{wrong}");
+    }
+    assert_eq!(result(&mut p, "item override entity @s hotbar.0 from entity @s {type:empty}"), 1);
+    assert_eq!(hotbar(&p)[..2], ["-", "stone 2"], "the empty source is one");
+}
+
 /// The stacks a stack holds are read, changed, replaced and added in place: a shulker box keeps its
 /// positions and takes stacks up to 256 slots, a bundle what its weight allows.
 #[test]

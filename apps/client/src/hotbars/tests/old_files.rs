@@ -190,18 +190,46 @@ fn network_bytes_of_another_version_are_left_out() {
     }
 }
 
-/// A file that could not be converted is kept beside the one a save writes.
+/// A file the rows do not hold in full is kept beside the one a save writes, never over an earlier one.
 #[test]
-fn a_file_that_is_not_converted_is_kept() {
+fn a_file_that_is_not_read_in_full_is_kept() {
     let Some(world) = world() else { return };
     let names = Names::of(&world.data, &world.received, true);
-    let (mut hotbars, file, bytes) = file_of("rc-hotbar-unconverted", 5023, &[]);
-    hotbars.raw = Some(Nbt::Compound(Vec::new()));
-    hotbars.unconverted = true;
-    hotbars.save(0, &world.row(), &names).expect("saved");
-    let kept = next_to(&file, ".unconverted");
-    assert_eq!(std::fs::read(&kept).expect("kept"), bytes);
-    hotbars.save(1, &world.row(), &names).expect("saved again");
-    assert_eq!(std::fs::read(&kept).expect("kept"), bytes, "kept once");
-    assert_eq!(Hotbars::at(file).row(1, &names).to_vec(), world.row());
+    let raw = ("rustcraft:network/minecraft:container", Nbt::ByteArray(vec![1, 1, 0xF4, 0x07, 64, 0, 0]));
+    let (_, file, left_out) =
+        file_of("rc-hotbar-unconverted", 5141, &[saved("minecraft:shulker_box", 1, vec![raw])]);
+    let kept = |suffix| std::fs::read(next_to(&file, suffix)).ok();
+    for (bytes, suffix) in [(left_out, ".unconverted"), (b"damaged".to_vec(), ".unconverted2")] {
+        std::fs::write(&file, &bytes).expect("hotbar.nbt written");
+        let mut hotbars = Hotbars::at(file.clone());
+        hotbars.save(0, &world.row(), &names).expect("saved");
+        assert_eq!(kept(suffix), Some(bytes));
+        hotbars.save(1, &world.row(), &names).expect("saved again");
+        assert_eq!(Hotbars::at(file.clone()).row(1, &names).to_vec(), world.row());
+    }
+    assert_eq!(kept(".unconverted3"), None, "kept once");
+
+    let mut hotbars = Hotbars::at(file.clone());
+    hotbars.save(2, &world.row(), &names).expect("saved");
+    assert_eq!(kept(".unconverted3"), None, "a file read in full is not kept");
+}
+
+/// The table of the entries that came after 26.3 leaves the sizes its registries had: it is to be completed
+/// with each version of the game.
+#[test]
+fn the_registries_of_26_3_keep_their_sizes() {
+    let Some(world) = world() else { return };
+    let names = Names::of(&world.data, &world.received, true);
+    for (registry, size) in [
+        ("minecraft:item", 1658),
+        ("minecraft:block", 1286),
+        ("minecraft:data_component_type", 122),
+        ("minecraft:entity_type", 161),
+        ("minecraft:mob_effect", 40),
+        ("minecraft:potion", 46),
+    ] {
+        let (_, since) = numbers_26_3::SINCE.iter().find(|(r, _)| *r == registry).expect("registry");
+        let then = names.entries(registry).iter().filter(|n| !since.contains(&n.as_str())).count();
+        assert_eq!((then, names.entries(registry).len()), (size, size + since.len()), "{registry}");
+    }
 }
