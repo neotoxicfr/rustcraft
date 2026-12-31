@@ -12,6 +12,17 @@ struct OitBounds {
     @location(1) opaque: f32,
 };
 
+// Same, of a fragment that brings its own depth.
+struct OitBoundsAt {
+    @location(0) depths: vec2<f32>,
+    @location(1) opaque: f32,
+    @builtin(frag_depth) depth: f32,
+};
+
+fn oit_bounds_at(b: OitBounds, depth: f32) -> OitBoundsAt {
+    return OitBoundsAt(b.depths, b.opaque, depth);
+}
+
 // Bounds as the culled target keeps them: (nearest depth, minus the farthest depth).
 alias OitBoundsValue = vec2<f32>;
 

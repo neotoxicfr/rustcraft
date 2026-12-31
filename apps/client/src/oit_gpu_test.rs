@@ -1,7 +1,7 @@
 //! Proof on a real GPU of the forms of improved transparency: a scene of stained glass panes
 //! (holes discarded at the bounds stage, one pane nearly opaque, one tilted across the others), a
 //! water plane seen at a grazing angle (a depth range far beyond the 10 precise blocks), an additive
-//! beam, an opaque wall and clouds in their own depth goes through the whole chain (bounds, culling,
+//! beam, an opaque wall and clouds far away goes through the whole chain (bounds, culling,
 //! coefficients, accumulation, composition) with the shaders and writes of each form. Color and
 //! depth of every frame must equal those of the form before (RGBA32F bounds,
 //! projection written by the queue on every frame) byte for byte; the frames change the field of
@@ -114,7 +114,7 @@ impl Quad {
 }
 
 /// The scene's quads, in draw order: the opaque wall, the water (terrain pass), the panes and
-/// beam (elements pass), the clouds (their own pass).
+/// beam then the clouds (elements pass).
 struct Scene {
     quads: Vec<Quad>,
     wall: std::ops::Range<u32>,
@@ -226,7 +226,6 @@ struct Run<'a> {
     oit: Oit,
     up: Uploader,
     surfaces: Set,
-    clouds: Set,
     wall: wgpu::RenderPipeline,
     camera: wgpu::Buffer,
     scene_bind: wgpu::BindGroup,
@@ -260,9 +259,8 @@ impl<'a> Run<'a> {
         let scene_layout = scene_layout(device);
         let module = family_module(device, form);
         let groups = [Some(&scene_layout)];
-        let spec = |label| Spec::new(label, &groups, &module, "vs", &[], "fs");
-        let surfaces = oit.layouts.set(device, &spec("test surfaces"));
-        let clouds = oit.layouts.set(device, &spec("test clouds").bounds_write());
+        let spec = Spec::new("test surfaces", &groups, &module, "vs", &[], "fs");
+        let surfaces = oit.layouts.set(device, &spec);
         let wall = wall_pipeline(device, &scene_layout, &module);
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -293,7 +291,6 @@ impl<'a> Run<'a> {
             oit,
             up,
             surfaces,
-            clouds,
             wall,
             camera,
             scene_bind,
@@ -318,7 +315,7 @@ impl<'a> Run<'a> {
         let s = self.scene;
         for stage in Stage::ALL {
             let f = self.oit.frame(stage);
-            for (first, range) in [(true, &s.water), (false, &s.elements)] {
+            for (first, range) in [(true, &s.water), (false, &s.elements), (false, &s.clouds)] {
                 let mut pass = self.oit.begin(&mut enc, stage, &self.depth_view, first, "test surfaces", None);
                 f.set(&mut pass, &self.surfaces);
                 pass.set_bind_group(0, &self.scene_bind, &[]);
@@ -327,10 +324,6 @@ impl<'a> Run<'a> {
             if stage == Stage::Bounds {
                 self.oit.cull(&mut enc, &self.depth_view, None);
             }
-            let mut pass = self.oit.begin_clouds(&mut enc, stage, None);
-            f.set(&mut pass, &self.clouds);
-            pass.set_bind_group(0, &self.scene_bind, &[]);
-            pass.draw(0..6, s.clouds.clone());
         }
         self.oit.composite(&mut enc, &self.color_view, &self.depth_view, None);
         enc

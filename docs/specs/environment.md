@@ -383,9 +383,13 @@ Triangle fan, 10 vertices, in camera-relative coordinates (only the view rotatio
 Plain colour = `sky_color` (probe, alpha 1).
 Sky fog: `v = max(lin(ds, 0, sky_end), lin(dc, sky_end, sky_end))` then `rgb = lerp(v, sky_color, fog.rgb)` (fog.a = 1), with ds and dc computed at the fan's vertices then interpolated: centre ds = dc = 16; edge ds ≈ 512.25, dc = 512. With the defaults (sky_end = min(R, 512)), any fragment whose interpolated dc exceeds sky_end takes exactly the fog colour. For a pixel-exact rendering, **this mesh and this interpolation** must be reproduced, not a distance computed per pixel.
 
-### 8.3 Dark disc
+### 8.3 Sky occluder
 
-Same mesh with y = −16 and negative x (vertices `(−512·cos a, −16, 512·sin a)`), drawn in opaque black, shifted by +12 in y by the view matrix (the fog distances are still computed on the unshifted position). Drawn after the celestial bodies, only if `eyeY(pt) − horizon < 0` and the player is not underwater; `horizon = 63` (or the world's `y_min` if the world is flat).
+26.4 has no dark disc any more. After the celestial bodies, one full-screen quad hides the bottom of the sky with the fog color, its opacity rising between two angles under the horizon: from −1° to −8° in the open; two other pairs of angles below the bottom of the world (15°, 10°) and underwater (40°, 20°). Code: `sky.rs`, `sky.wgsl`.
+
+### 8.3 bis Improved fog
+
+Option `improvedFog` (on by default). The sky is drawn first in its own image and copied behind the terrain at the end. Where the fog ends, the terrain takes the color of that image instead of the fog color: with `e` the spherical ramp of the environment and `r` the cylindrical one of the render distance, `v = max(e, r)` and `through = max(smoothstep(0.9, 1, e), r)`; a fragment of color `c` gives `mix(c, mix(fog, behind, through), v)`. A section that appears comes out of what is behind it too. `behind` = the sky, and over it the clouds farther than the fragment. Code: `render/backdrop.rs`, `terrain.wgsl`.
 
 ### 8.4 Underwater
 

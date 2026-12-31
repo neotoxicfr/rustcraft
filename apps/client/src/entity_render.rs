@@ -2895,6 +2895,9 @@ pub struct EntityRenderer {
     translucent: wgpu::RenderPipeline,
     eyes: wgpu::RenderPipeline,
     water_mask: wgpu::RenderPipeline,
+    /// Same without any colour, and whether the caller draws it apart ([`Self::keep_water_mask_apart`]).
+    water_mask_alone: Option<wgpu::RenderPipeline>,
+    water_mask_apart: bool,
     /// Additive blend (lightning).
     additive: wgpu::RenderPipeline,
     /// Cutout with dissolve (dying dragon).
@@ -3729,6 +3732,8 @@ impl EntityRenderer {
             eyes: culled("entity eyes", "fs_eyes", blend, false),
             // Water mask: depth only (shader without discard, no colour written).
             water_mask: pipeline_masked("water mask", "fs_eyes", None, true, wgpu::ColorWrites::empty()),
+            water_mask_alone: None,
+            water_mask_apart: false,
             // Lightning: depth written, back faces culled.
             additive: culled("additive entities", "fs_bolt", additive_blend, true),
             dissolve: pipeline("dissolving entities", "fs_dissolve", None, true),
@@ -4126,16 +4131,16 @@ impl EntityRenderer {
                     };
                     v.push((m.into(), t.into(), Pass::Cutout, Wool::None));
                 }
-                v
-            }
-            "giant" => one("minecraft:giant#main", "entity/zombie/zombie"),
-            "zombified_piglin" | "piglin" | "piglin_brute" => {
-                // Translucent body; the brute is always adult.
                 // The frozen shell of the frostbite: the adult only.
                 if k == "frostbite" && !baby {
                     let (m, t) = ("minecraft:frostbite#outer", "entity/zombie/frostbite_outer_layer");
                     v.push((m.into(), t.into(), Pass::Cutout, Wool::None));
                 }
+                v
+            }
+            "giant" => one("minecraft:giant#main", "entity/zombie/zombie"),
+            "zombified_piglin" | "piglin" | "piglin_brute" => {
+                // Translucent body; the brute is always adult.
                 let b = baby && k != "piglin_brute";
                 let m = if b { format!("minecraft:{k}_baby#main") } else { format!("minecraft:{k}#main") };
                 let t = if b { format!("entity/piglin/{k}_baby") } else { format!("entity/piglin/{k}") };
@@ -5532,12 +5537,12 @@ impl EntityRenderer {
                 if let Some(h) = head_m {
                     // The jaw or the ears of a head worn by a rider follow the steps of its mount.
                     let steps = e.mount_view().map_or(walk_pos, |v| v.walk_pos_at(pt));
+                    let h = h * head_item_frame(&e.kind, state.baby);
                     self.push_head(e, m, h, items, packed, steps);
                 }
                 if e.kind == "player" {
                     self.push_shoulder_parrots(e, m, &state, packed);
                 }
-                    let h = h * head_item_frame(&e.kind, state.baby);
                 if avatar {
                     self.push_stuck(e, base, packed);
                     let skin = self.arena[layers].first().map_or([0.0; 4], |r| r.rect);
@@ -5830,12 +5835,12 @@ impl EntityRenderer {
     /// heads by their model (kind-specific lift, scale 1.1875; jaw and ears
     /// following the walk; player head with the skin of its profile), other items by their model
     /// in the "head" context (0.625, flipped). Villager: head lowered; piglins: widened.
+    /// `head`: with [`head_item_frame`].
     fn push_head(
         &mut self,
         e: &Entity,
         m: Mat4,
         head: Mat4,
-    /// `head`: with [`head_item_frame`].
         models: Option<&rc_assets::item::ItemModels>,
         light: u32,
         walk: f32,
@@ -7275,7 +7280,7 @@ impl EntityRenderer {
                 3 => Half::Last,
                 _ => Half::Blended,
             };
-            if half != Half::Both && half != of {
+            if half != Half::Both && half != of || of == Half::Last && self.water_mask_apart && !hand {
                 continue;
             }
             // Beams (opaque) after the cutouts and the dissolve, in the world pass.

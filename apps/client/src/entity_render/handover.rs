@@ -677,9 +677,6 @@ impl EntityRenderer {
         replay(Family::Entities, Stage::Translucent, pass);
         ours(Half::Blended, pass);
         replay(Family::Items, Stage::Translucent, pass);
-        if part == WORLD {
-            packs.hide_water(pass);
-        }
         ours(Half::Last, pass);
     }
 

@@ -27,7 +27,6 @@ fn with_packs(rig: &Rig, view: &View, packs: &mut PackShaders, occluder: Option<
         fog,
         sky: view.sky_color,
         dome: view.parts.dome,
-        disc: false,
         occluder,
         bodies: view.frame,
         far: view.far,
@@ -108,7 +107,7 @@ fn the_sky_of_a_pack_that_changes_nothing_is_ours() {
         let mut ours = rig.sky_draw(SkyOrder::BeforeTerrain);
         ours.sky = Sky::with_order(&rig.device, &rig.queue, FORMAT, &assets, SkyOrder::BeforeTerrain);
         let mut views = views();
-        views.retain(|(view, _)| !["leaves against the sky", "cave", "horizon"].contains(&view.name));
+        views.retain(|(view, _)| !["leaves against the sky", "cave"].contains(&view.name));
         // The moon in each of its phases, right in front of the eyes.
         let night = views.iter().find(|(v, _)| v.name == "night").expect("night").0.clone();
         for moon_phase in 0..8 {
@@ -117,13 +116,8 @@ fn the_sky_of_a_pack_that_changes_nothing_is_ours() {
             views.push((view.clone(), View { frame: SkyFrame { rain: 1.0, ..frame }, ..view }));
         }
         for (view, without) in views {
-            // Our dark disc has no program any more: what hides the bottom of the sky is tested below.
-            let [view, without] = [view, without].map(|view| View {
-                quads: Vec::new(),
-                parts: SkyParts { dark_disc: false, ..view.parts },
-                ..view
-            });
-            let found = with_packs(&rig, &view, &mut packs, None);
+            let [view, without] = [view, without].map(|view| View { quads: Vec::new(), ..view });
+            let found = with_packs(&rig, &view, &mut packs, view.parts.occluder.then_some(view.hidden));
             let expected = rig.render(&view, &mut ours);
             let shown = unlike(&expected, &rig.render(&without, &mut ours), 0);
             let (far, near) = (unlike(&found, &expected, 8), unlike(&found, &expected, 1));
@@ -141,7 +135,7 @@ fn the_sky_of_a_pack_that_changes_nothing_is_ours() {
 }
 
 /// The colour of the fog covers the sky from the second angle over the horizon down, nothing changes from the first one
-/// up, and one goes into the other smoothly in between.
+/// up, and one goes into the other smoothly in between: in our sky and with the programs of the game.
 #[test]
 fn the_bottom_of_the_sky_is_hidden_between_two_angles() {
     let Some(install) = installed() else { return };
@@ -151,9 +145,17 @@ fn the_bottom_of_the_sky_is_hidden_between_two_angles() {
         let mut packs = loaded((&device, &queue), &shaders, &folder, &[Family::Sky]).expect("sky");
         let rig = Rig::new(device, queue, (256, 144));
         let view = View { pitch: 0.0, quads: Vec::new(), ..day() };
-        let bare = with_packs(&rig, &view, &mut packs, None);
-        for [start, end] in [[-1.0, -8.0], [40.0, 20.0], [15.0, 10.0]] {
-            let found = with_packs(&rig, &view, &mut packs, Some([start, end]));
+        let mut ours = rig.sky_draw(SkyOrder::AfterOpaque);
+        let uncovered = View { parts: SkyParts { occluder: false, ..view.parts }, ..view.clone() };
+        let bares = [with_packs(&rig, &view, &mut packs, None), rig.render(&uncovered, &mut ours)];
+        let angles = [[-1.0, -8.0], [40.0, 20.0], [15.0, 10.0]];
+        for ([start, end], of_ours) in angles.into_iter().flat_map(|angles| [(angles, false), (angles, true)]) {
+            let bare = &bares[usize::from(of_ours)];
+            let found = if of_ours {
+                rig.render(&View { hidden: [start, end], ..view.clone() }, &mut ours)
+            } else {
+                with_packs(&rig, &view, &mut packs, Some([start, end]))
+            };
             let mut seen = [0; 3];
             for (i, (found, bare)) in found.as_chunks::<4>().0.iter().zip(bare.as_chunks::<4>().0).enumerate() {
                 // From the middle of the image, for a field of view of 70 degrees over 144 rows.

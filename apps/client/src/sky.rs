@@ -18,9 +18,9 @@
 //!   16-bit index list, faces read from storage by vertex number; `0` 6 vertices per instance.
 //! - `RUSTCRAFT_OPT_PACKED_SHADER_CONSTANTS`: cube corners, shades and quad corners of the
 //!   cloud shader as bit constants; `0` constant arrays copied and indexed per vertex.
-//! - `RUSTCRAFT_OPT_SKYUNIF`: 7 uniforms in a buffer with 256-byte slots, one write of the
+//! - `RUSTCRAFT_OPT_SKYUNIF`: the uniforms in a buffer with 256-byte slots, one write of the
 //!   range changed per frame, unchanged values skipped; `0` one buffer and one write each.
-//! - `RUSTCRAFT_OPT_SKY_AFTER_OPAQUE` ([`SkyOrder`]): dome, glow, bodies, stars, dark disc and End
+//! - `RUSTCRAFT_OPT_SKY_AFTER_OPAQUE` ([`SkyOrder`]): dome, glow, bodies, stars, what hides their bottom and End
 //!   sky drawn after the opaque and cutout terrain, at the farthest depth and depth tested, so that
 //!   the terrain hides them before they are shaded; `0` drawn first, neither tested nor written.
 
@@ -33,7 +33,7 @@ use crate::render::upload::{self, Uploader};
 use crate::sky_mesh::cloud_builder::{FaceBuilder, ParallelBuild, Speculation, Spiral, next_cell};
 use crate::sky_mesh::{self, CloudKey, CloudMap, CloudPlace, CloudSide};
 
-/// When the sky (dome, glow, bodies, stars, dark disc, End sky) is drawn in the world pass.
+/// When the sky (dome, glow, bodies, stars, what hides their bottom, End sky) is drawn in the world pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkyOrder {
     /// First, with neither depth test nor write: the terrain then paints over it (old path).
@@ -191,10 +191,10 @@ impl SkyDepth {
     }
 }
 
-/// Sky uniforms: seven buffers (old path) or seven slots of one buffer.
+/// Sky uniforms: a buffer per element (old path) or a slot of one buffer.
 enum Unif {
     Split(Vec<wgpu::Buffer>),
-    Slots(Box<upload::Slots<7>>),
+    Slots(Box<upload::Slots<ELEMENTS>>),
 }
 
 const MESH_ATTRS: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x4];
@@ -289,6 +289,7 @@ struct SkyUniform {
 }
 
 /// Elements drawn (one uniform each).
+const ELEMENTS: usize = 8;
 const FAN: usize = 0;
 const SUN: usize = 1;
 const MOON: usize = 2;
@@ -296,9 +297,11 @@ const STARS: usize = 3;
 const CLOUDS: usize = 4;
 const END_BOX: usize = 5;
 const END_FLASH: usize = 6;
+const OCCLUDER: usize = 7;
 
 pub struct Sky {
     fan_pipe: wgpu::RenderPipeline,
+    occluder_pipe: wgpu::RenderPipeline,
     body_pipe: wgpu::RenderPipeline,
     star_pipe: wgpu::RenderPipeline,
     cloud_pipe: wgpu::RenderPipeline,
@@ -346,12 +349,8 @@ pub struct Sky {
     /// Sun, phases of the moon and end flash, one per layer.
     bodies: wgpu::Texture,
     /// What is to be drawn in the current frame (set by `prepare`).
-    draw: [bool; 7],
+    draw: [bool; ELEMENTS],
     star_vb_len: u32,
-    /// Layout of group 0, for the improved-transparency pipelines (made on demand).
-    layout: wgpu::BindGroupLayout,
-    /// Detailed and flat clouds, improved transparency.
-    oit: Option<[crate::oit::Set; 2]>,
 }
 
 impl Sky {
@@ -502,10 +501,10 @@ impl Sky {
             ],
         });
         let unif = if opts.unif {
-            Unif::Slots(Box::new(upload::Slots::new(device, ["sky"; 7], true, true)))
+            Unif::Slots(Box::new(upload::Slots::new(device, ["sky"; ELEMENTS], true, true)))
         } else {
             Unif::Split(
-                (0..7)
+                (0..ELEMENTS)
                     .map(|_| {
                         device.create_buffer(&wgpu::BufferDescriptor {
                             label: Some("sky"),
@@ -519,7 +518,7 @@ impl Sky {
                     .collect(),
             )
         };
-        let binds = (0..7)
+        let binds = (0..ELEMENTS)
             .map(|i| {
                 let buf = match &unif {
                     Unif::Split(b) => b[i].as_entire_binding(),
@@ -612,6 +611,9 @@ impl Sky {
             make_cull(label, (vs, Some(buffer)), fs, &pl, blend, opts.body_depth(), Some(wgpu::Face::Back))
         };
         let fan_pipe = make("glow", "vs_fan", "fs_fan", &wgpu::vertex_attr_array![0 => Float32x4], 16, translucent);
+        let depth = opts.body_depth();
+        let occluder_pipe =
+            make_cull("bottom of the sky", ("vs_occluder", None), "fs_occluder", &pl, translucent, depth, None);
         let body_attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2];
         let body_pipe = make("celestial bodies", "vs_body", "fs_body", &body_attributes, 20, additive);
         let star_pipe = make("stars", "vs_star", "fs_star", &wgpu::vertex_attr_array![0 => Float32x3], 12, additive);
@@ -681,6 +683,7 @@ impl Sky {
             cloud_map.as_ref().filter(|_| opts.speculative_faces()).and_then(|m| Speculation::start(Arc::clone(m)));
         Sky {
             fan_pipe,
+            occluder_pipe,
             body_pipe,
             star_pipe,
             cloud_pipe,
@@ -716,32 +719,9 @@ impl Sky {
             cloud_eye: None,
             has_bodies: assets.celestial.len() >= 9,
             bodies: celestial,
-            draw: [false; 7],
+            draw: [false; ELEMENTS],
             star_vb_len: stars.len() as u32,
-            layout,
-            oit: None,
         }
-    }
-
-    /// Cloud pipelines for improved transparency (once).
-    pub fn ensure_oit(&mut self, device: &wgpu::Device, layouts: &crate::oit::Layouts) {
-        if self.oit.is_some() {
-            return;
-        }
-        let source = self.opts.shader_source();
-        let module = layouts.module(device, "clouds (transparency)", &source, include_str!("sky_oit.wgsl"));
-        let groups = [Some(&self.layout), Some(&self.cloud_faces_layout)];
-        let groups = if self.opts.indexed_faces() { &groups[..] } else { &groups[..1] };
-        let (vs, buffer) = self.opts.cloud_input();
-        let buffers = [buffer];
-        let buffers = if buffers[0].is_some() { &buffers[..] } else { &[] };
-        let spec = |label| crate::oit::Spec::new(label, groups, &module, vs, buffers, "fs_cloud");
-        // Detailed clouds: back faces culled, bounds written into their own depth
-        // (only the closest face counts afterwards); flat: two faces, no write.
-        self.oit = Some([
-            layouts.set(device, &spec("clouds (transparency)").cull(true).bounds_write()),
-            layouts.set(device, &spec("flat clouds (transparency)")),
-        ]);
     }
 
     /// Clouds are to be drawn in the frame.
@@ -756,14 +736,6 @@ impl Sky {
             CloudInst::Mesh => (vb, self.cloud_n, 1),
             _ => (vb, self.cloud_verts, self.cloud_n),
         })
-    }
-
-    /// Clouds, stage `f` of improved transparency.
-    pub fn draw_clouds_oit(&self, pass: &mut wgpu::RenderPass<'_>, f: crate::oit::Frame<'_>) {
-        if let (Some(_), Some(sets)) = (self.cloud_draw(), &self.oit) {
-            f.set(pass, &sets[usize::from(self.cloud_flat)]);
-            self.record_cloud_draw(pass);
-        }
     }
 
     /// Draw of the frame's clouds with the pipeline already set: indexed faces read from storage
@@ -908,6 +880,24 @@ impl Sky {
         });
     }
 
+    /// What hides the bottom of the sky in the next frame, before [`Self::prepare`]: the angles over the horizon, in
+    /// degrees, where it starts and ends, and its colour, that of the fog.
+    pub fn hide_bottom(&mut self, queue: &wgpu::Queue, sky_vp: Mat4, occluder: Option<([f32; 2], [f32; 4])>) {
+        self.draw[OCCLUDER] = occluder.is_some();
+        if let Some(([start, end], color)) = occluder {
+            self.write(queue, OCCLUDER, sky_vp.inverse(), color, [start, end, 0.0, 0.0]);
+        }
+    }
+
+    /// What hides the bottom of the sky, over the dome and the bodies.
+    pub fn draw_occluder(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.draw[OCCLUDER] {
+            pass.set_pipeline(&self.occluder_pipe);
+            pass.set_bind_group(0, &self.binds[OCCLUDER], &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
+
     /// Uniforms and mesh of the frame's clouds. `sky_vp`: projection × view without translation;
     /// `bodies`: sky pass allowed (Overworld); `eye`: camera.
     #[allow(clippy::too_many_arguments)]
@@ -922,7 +912,9 @@ impl Sky {
         eye: [f64; 3],
     ) {
         let rad = |d: f32| d * (std::f32::consts::PI / 180.0);
-        self.draw = [false; 7];
+        let occluder = std::mem::take(&mut self.draw[OCCLUDER]);
+        self.draw = [false; ELEMENTS];
+        self.draw[OCCLUDER] = occluder;
         self.clouds_shown = None;
         if let Some((flash, ax, ay)) = f.end {
             if self.has_end {
@@ -1030,7 +1022,7 @@ impl Sky {
         }
     }
 
-    /// Glow, sun, moon, stars (after the dome, before the dark disk).
+    /// Glow, sun, moon, stars (after the dome, before what hides the bottom of the sky).
     pub fn draw_bodies(&self, pass: &mut wgpu::RenderPass<'_>) {
         if self.draw[FAN] {
             pass.set_pipeline(&self.fan_pipe);
@@ -1241,7 +1233,7 @@ fn t_main(@builtin(global_invocation_id) id: vec3<u32>) {
         );
     }
 
-    /// Both constant variants (alone and with the improved-transparency entries) are valid WGSL.
+    /// Both constant variants are valid WGSL.
     #[test]
     fn sky_shader_variants_are_valid() {
         for packed_constants in [false, true] {
@@ -1250,11 +1242,6 @@ fn t_main(@builtin(global_invocation_id) id: vec3<u32>) {
             for e in ["vs_cloud", "vs_cloud_face", "vs_cloud_cell", "vs_cloud_indexed", "fs_cloud"] {
                 assert!(m.entry_points.iter().any(|p| p.name == e), "{e} absent");
             }
-            crate::terrain_shader::tests::validate(&format!(
-                "{src}\n{}\n{}",
-                crate::oit::Options::NEW.common_source(),
-                include_str!("sky_oit.wgsl")
-            ));
         }
     }
 
@@ -1334,7 +1321,7 @@ fn t_unif() {
             });
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: None,
-                bind_group_layouts: &[Some(&sky.layout), Some(&out_layout)],
+                bind_group_layouts: &[Some(&sky.fan_pipe.get_bind_group_layout(0)), Some(&out_layout)],
                 ..Default::default()
             });
             let pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -1373,7 +1360,7 @@ fn t_unif() {
 
     /// Snapshot of the frame, read back from the GPU.
     fn snapshot(sky: &Sky, probe: &UnifProbe, device: &wgpu::Device, queue: &wgpu::Queue) -> Shot {
-        let unif = (0..7).filter(|&i| sky.draw[i]).map(|i| probe.read(device, queue, &sky.binds[i])).collect();
+        let unif = (0..ELEMENTS).filter(|&i| sky.draw[i]).map(|i| probe.read(device, queue, &sky.binds[i])).collect();
         let verts = match sky.cloud_draw() {
             None => Vec::new(),
             Some((vb, verts, n)) => {
@@ -1534,9 +1521,14 @@ fn t_unif() {
         let mut oit = oit.map(|options| {
             let mut o = crate::oit::Oit::with_options(device, format, options);
             o.ensure(device, (SIZE, SIZE), &depth);
-            sky.ensure_oit(device, &o.layouts);
             o
         });
+        let mut backdrop = crate::render::backdrop::Backdrop::new(device, format);
+        if let Some(o) = &oit {
+            let reads = crate::render::backdrop::Reads { clouds: true, ..Default::default() };
+            backdrop.prepare(device, (SIZE, SIZE), reads);
+            backdrop.ensure_oit(device, &o.layouts);
+        }
         let proj = crate::render::perspective(70.0, 1.0, 0.05, 2000.0);
         let out = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -1596,13 +1588,14 @@ fn t_unif() {
             }
             if let Some(o) = &oit {
                 use crate::oit::Stage;
+                sky.draw_clouds(&mut backdrop.begin_clouds(&mut enc, None));
                 for stage in Stage::ALL {
-                    drop(o.begin(&mut enc, stage, &depth, true, "clear", None));
+                    let mut pass = o.begin(&mut enc, stage, &depth, true, "clouds", None);
+                    backdrop.draw_clouds_oit(&mut pass, o.frame(stage));
+                    drop(pass);
                     if stage == Stage::Bounds {
                         o.cull(&mut enc, &depth, None);
                     }
-                    let mut pass = o.begin_clouds(&mut enc, stage, None);
-                    sky.draw_clouds_oit(&mut pass, o.frame(stage));
                 }
                 o.composite(&mut enc, &color_view, &depth, None);
             }
@@ -1642,6 +1635,7 @@ fn t_unif() {
             NEW,
         ];
         let blend = device.features().contains(wgpu::Features::FLOAT32_BLENDABLE);
+        let mut classic = Vec::new();
         for oit in [false, true] {
             if oit && rc_testdata::need(blend.then_some(()), "float target blending (FLOAT32_BLENDABLE)").is_none() {
                 return;
@@ -1653,6 +1647,15 @@ fn t_unif() {
                 assert!(covered > 200, "view {n} (transparency {oit}): {covered} cloud pixels");
             }
             assert!(want[0] != want[1], "different views, different images");
+            // Alone over the background, the clouds are the same with and without improved transparency.
+            if oit {
+                for (n, (staged, classic)) in want.iter().zip(&classic).enumerate() {
+                    let far = |(a, b): (&Vec<u8>, &Vec<u8>)| a.iter().zip(b).filter(|(a, b)| a.abs_diff(**b) > 3).count();
+                    assert_eq!(far((staged, classic)), 0, "view {n}: clouds of improved transparency");
+                }
+            } else {
+                classic = want.clone();
+            }
             for opts in variants {
                 let got = render_clouds(&device, &queue, opts, oit);
                 for (n, (g, w)) in got.iter().zip(&want).enumerate() {

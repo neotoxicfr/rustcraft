@@ -147,7 +147,6 @@ impl View {
             fog,
             sky: [0.3, 0.5, 1.0, 1.0],
             dome: !self.end && shows("sky"),
-            disc: false,
             occluder: None,
             bodies,
             far: 512.0,

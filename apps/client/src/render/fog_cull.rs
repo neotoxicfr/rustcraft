@@ -262,8 +262,9 @@ fn steepest_slope(env: &FrameEnv, fog_end: f32, paths: FogCullPaths) -> Option<f
     if paths.against_sky {
         return Some(f64::INFINITY);
     }
-    // The dark disc under the horizon and the End sky are not fog-coloured anywhere a section hides.
-    let dome_alone = env.dome && !env.disc && env.bodies.end.is_none();
+    // The End sky is not fog-coloured anywhere a section hides; what hides the bottom of the dome has the
+    // colour of the fog.
+    let dome_alone = env.dome && env.bodies.end.is_none();
     (paths.below_sky_rim && dome_alone).then(|| sky_rim_slope(env.fog.sky_end))
 }
 

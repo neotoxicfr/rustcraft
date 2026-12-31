@@ -645,6 +645,11 @@ impl Options {
         changed
     }
 
+    /// Whether the option is on; `default` when there is no such option.
+    pub fn b_or(&self, key: &str, default: bool) -> bool {
+        self.at(key).map_or(default, |v| matches!(v, Val::B(true)))
+    }
+
     pub fn b(&self, key: &str) -> bool {
         matches!(self.at(key), Some(Val::B(true)))
     }
