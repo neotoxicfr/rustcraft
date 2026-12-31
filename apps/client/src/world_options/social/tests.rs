@@ -101,7 +101,7 @@ fn empty_pages_of_players() {
     assert_eq!(shown(&mut w, ""), t(&gui, "gui.player_interactions.empty"));
     w.social_page = 2;
     let link = t(&gui, "gui.player_interactions.empty_blocked.link");
-    let blocked = tr(&gui.lang, "gui.player_interactions.empty_blocked", &[link]);
+    let blocked = tr(&gui.lang, "gui.player_interactions.empty_blocked", &[link]).replace('\n', " ");
     assert_eq!(shown(&mut w, ""), blocked);
     assert!(w.text.iter().flatten().any(|c| c.style.underlined), "link");
     w.social_page = 0;
@@ -205,7 +205,7 @@ fn friends_page_shows_the_list_read() {
     w.friends = FriendList::default();
     build_friends(&gui, &mut w, "", 640, 360);
     let link = t(&gui, "gui.friends.empty_state.link");
-    assert_eq!(text(&w), tr(&gui.lang, "gui.friends.empty_state", &[link]));
+    assert_eq!(text(&w), tr(&gui.lang, "gui.friends.empty_state", &[link]).replace('\n', " "));
     w.friends_state = State::Loading;
     let p = panel(build_friends(&gui, &mut w, "", 640, 360));
     assert!(w.text.is_empty() && !of(&p, SEARCH).active, "being read");
@@ -217,7 +217,7 @@ fn friends_page_shows_the_list_read() {
     ] {
         w.friends_state = state;
         build_friends(&gui, &mut w, "", 640, 360);
-        assert_eq!(text(&w), t(&gui, &format!("gui.friends.error.{key}")));
+        assert_eq!(text(&w), t(&gui, &format!("gui.friends.error.{key}")).replace('\n', " "));
     }
 }
 
@@ -245,7 +245,7 @@ fn requests_page_shows_both_ways() {
     w.friends = FriendList::default();
     assert_eq!(shown(&mut w), t(&gui, "gui.friends.pending.empty"));
     w.requests_allowed = false;
-    assert_eq!(shown(&mut w), t(&gui, "gui.friends.pending.disabled"));
+    assert_eq!(shown(&mut w), t(&gui, "gui.friends.pending.disabled").replace('\n', " "));
 }
 
 /// Options of a player: places, texts by what it is to the account, and the mute button.
@@ -313,4 +313,34 @@ fn nothing_writes_to_the_account() {
         check(build_options(&gui, &w, 640, 360));
     }
     assert_eq!(inert, 2 + 3 + 2 + 3 + 2);
+}
+
+/// Friends opened from the pause menu with the keyboard: the mouse cursor is back as soon as the mouse
+/// is used in the panel, whatever the menu below was last given. Its key closes it, not while a text
+/// is typed.
+#[test]
+fn friends_over_the_pause_menu() {
+    use crate::menus::Menus;
+    use crate::widgets::{Cursor, take_cursor};
+    let Some((mut gui, queue)) = interface() else { return };
+    let mut o = Options::default();
+    let mut menus = Menus::new(Vec::new());
+    menus.open(Id::Pause, true);
+    let cursor = |menus: &mut Menus, gui: &mut Gui, o: &Options| {
+        take_cursor();
+        menus.draw(gui, &queue, o, Some((320.0, 5.0)), 0.0, &mut |_, _, _, _| {});
+        take_cursor()
+    };
+    assert_eq!(cursor(&mut menus, &mut gui, &o), Cursor::Hidden, "pause menu, opened with the keyboard");
+    menus.open(Id::Friends, true);
+    assert_eq!(cursor(&mut menus, &mut gui, &o), Cursor::Hidden, "and so is the panel");
+    menus.motion(&gui, &mut o, (300.0, 5.0));
+    menus.motion(&gui, &mut o, (320.0, 5.0));
+    assert_eq!(cursor(&mut menus, &mut gui, &o), Cursor::Arrow, "the mouse is back");
+    assert!(menus.friends_key(&mut o).is_some());
+    assert_eq!(menus.top(), Some(Id::Pause));
+    assert!(menus.friends_key(&mut o).is_some());
+    assert_eq!(menus.top(), Some(Id::Friends));
+    menus.open(Id::Options, false);
+    assert!(menus.friends_key(&mut o).is_none(), "another screen");
 }

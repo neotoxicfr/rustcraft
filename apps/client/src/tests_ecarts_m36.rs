@@ -88,6 +88,7 @@ fn keys_open_what_they_are_bound_to() {
     let key = Input::Key;
     assert_eq!(opened(&binds, key(KeyCode::KeyL)), [Opens::Advancements]);
     assert_eq!(opened(&binds, key(KeyCode::KeyP)), [Opens::Social]);
+    assert_eq!(opened(&binds, key(KeyCode::KeyO)), [Opens::Friends]);
     assert_eq!(opened(&binds, Input::Mouse(MIDDLE)), [Opens::SpectatorMenu]);
     assert!(binds.matching(Input::Mouse(MIDDLE)).any(|i| i == keys::PICK), "and still picks a block");
     o.set("key_key.advancements", Val::S("key.mouse.4".into()));

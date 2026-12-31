@@ -1073,11 +1073,15 @@ impl Panel {
         self.set_focus(i, true);
     }
 
-    /// Initial focus (§ 1.11): first component if the last input is the keyboard.
+    /// Initial focus (§ 1.11): first component if the last input is the keyboard. The screen was opened
+    /// with Enter or Space, not Tab: a slider is highlighted without being adjusted yet.
     pub fn initial_focus(&mut self, keyboard: bool) {
         self.keyboard = keyboard;
         if keyboard {
             self.tab(false);
+            if let Some(Kind::Slider { adjusting, .. }) = self.focus.map(|i| &mut self.widgets[i].kind) {
+                *adjusting = false;
+            }
         }
     }
 
@@ -2819,6 +2823,26 @@ mod tests {
         p.key(KeyCode::ArrowDown, none, &mut ev);
         p.press((50.0, 50.0), 0, false, &mut ev);
         assert!(p.typing(), "click");
+    }
+
+    /// A screen opened with Enter whose first component is a slider: the arrow goes on to the next
+    /// component, the value stays. Enter then starts the adjustment.
+    #[test]
+    fn a_slider_that_has_the_initial_focus_is_not_adjusted_yet() {
+        let slider = Kind::Slider { value: 0.5, steps: 0, adjusting: false };
+        let adjusted = |p: &Panel| matches!(p.widgets[0].kind, Kind::Slider { adjusting: true, .. });
+        let mut p = Panel::new(vec![
+            Widget::new(1, slider, 0, 0, 100, 20, Vec::new()),
+            Widget::button(2, 110, 0, 100, "b"),
+        ]);
+        let mut ev = Vec::new();
+        p.initial_focus(true);
+        assert_eq!((p.focus, adjusted(&p)), (Some(0), false));
+        p.key(KeyCode::ArrowRight, ModifiersState::empty(), &mut ev);
+        assert_eq!((p.focus, ev.is_empty()), (Some(1), true));
+        p.initial_focus(false);
+        p.focus_widget(1);
+        assert!(adjusted(&p), "focus given by the mouse or Tab");
     }
 
     /// Wheel over a list with nothing to scroll: it goes to the button under the mouse.

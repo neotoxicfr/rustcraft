@@ -860,8 +860,8 @@ fn a_link_is_read_before_it_opens() {
     let text = Component::text;
     let plain = crate::server_list::Column::question(text("Title"), text("Text"), Vec::new());
     let hear = |c: &crate::server_list::Column| Ears::new().hear(&s.gui.lang, OPENED, |out| c.narrate(out));
-    assert_eq!(hear(&plain), "Title. Text");
-    assert_eq!(hear(&plain.with_warning(text("Beware"))), "Title. Text. Beware");
+    assert_eq!(hear(&plain), s.opened("Title. Text"));
+    assert_eq!(hear(&plain.with_warning(text("Beware"))), s.opened("Title. Text. Beware"));
 }
 
 /// Other players: the title with the server, then a row by its player and what its button does.

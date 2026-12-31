@@ -158,14 +158,20 @@ fn read() -> (Result<FriendList, State>, Option<Duration>) {
         authlog(format!("friends list: HTTP {status}"));
         return (Err(failure(status)), None);
     }
-    let retry = r.headers().get("Retry-After").and_then(|v| v.to_str().ok()?.trim().parse().ok());
+    let retry = r.headers().get("Retry-After").and_then(|v| delay(v.to_str().ok()?));
     let body = r.body_mut().with_config().limit(1 << 22).read_to_string().ok();
     let list = match body.as_deref() {
         Some("") => Some(last().1),
         Some(b) => serde_json::from_str(b).ok().map(|v| parse(&v)),
         None => None,
     };
-    (list.ok_or(State::Failed), retry.map(Duration::from_secs))
+    (list.ok_or(State::Failed), retry)
+}
+
+/// Delay the service asks for, in seconds: zero is no delay asked for, a day is the longest obeyed.
+fn delay(seconds: &str) -> Option<Duration> {
+    let seconds: u64 = seconds.trim().parse().ok()?;
+    (seconds > 0).then(|| Duration::from_secs(seconds.min(86_400)))
 }
 
 /// State after a refusal of the service.
@@ -216,6 +222,13 @@ mod tests {
         let states = [400, 401, 403, 404, 429, 500, 503].map(failure);
         use State::*;
         assert_eq!(states, [NoProfile, Unauthorized, Unavailable, Failed, Unavailable, Unavailable, Unavailable]);
+    }
+
+    #[test]
+    fn delay_asked_for_by_the_service() {
+        let read = ["120", " 30 ", "0", "-5", "soon", "18446744073709551615"].map(delay);
+        let s = |n| Some(Duration::from_secs(n));
+        assert_eq!(read, [s(120), s(30), None, None, None, s(86_400)]);
     }
 
     #[test]

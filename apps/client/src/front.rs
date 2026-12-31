@@ -781,6 +781,11 @@ impl Front {
         self.in_world && self.is_open() || self.stack.iter().any(leads_to_world)
     }
 
+    /// The title screen is on top.
+    pub(crate) fn on_title(&self) -> bool {
+        matches!(self.stack.last(), Some(Screen::Title(_)))
+    }
+
     /// The top screen gives way to one opened over it (F3+F6): the title screen and those Escape
     /// closes, neither the questions nor the waits.
     pub fn gives_way(&self) -> bool {
