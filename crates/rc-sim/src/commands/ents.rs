@@ -930,11 +930,11 @@ impl Server {
         m.head_yaw = yaw;
         m.pitch = pitch;
         m.pitch_o = pitch;
+        // Its look control does not turn it back this tick.
+        m.look_forced = true;
         if look {
             m.head_yaw_o = yaw;
             m.body_yaw = yaw;
-        } else {
-            m.look_forced = true;
         }
     }
 

@@ -434,19 +434,10 @@ pub fn parse(ty: &ArgType, r: &mut Reader<'_>, data: &Data, src: Source) -> Resu
                 }
             }
         }
-        A::ResourceSelector(reg) => {
-            let s0 = r.cursor;
+        A::ResourceSelector(_) => {
+            // The elements are looked up when the command runs: a pattern that finds none reads.
             while r.can_read() && (is_id_char(r.peek()) || matches!(r.peek(), '*' | '?')) {
                 r.skip();
-            }
-            let mut pat = r.slice(s0, r.cursor);
-            if !pat.contains(':') {
-                pat = format!("minecraft:{pat}");
-            }
-            if let Some(entries) = data.registry(reg)
-                && !entries.iter().any(|e| glob(&pat, e))
-            {
-                return Err(r.err("argument.resource_selector.not_found", vec![pat, reg.clone()]));
             }
         }
         A::TemplateMirror => enum_word(r, &MIRRORS, "argument.enum.invalid", false)?,
@@ -1864,6 +1855,8 @@ mod tests {
             run(&ArgType::Integer(Bounds { min: Some(1), max: Some(64) }), "65", &d),
             Err("argument.integer.big")
         );
+        // A pattern reads whatever it finds: the command says so when it runs.
+        d.set_registry("x", vec!["minecraft:bar".into()]);
         assert_eq!(run(&ArgType::ResourceSelector("x".into()), "foo*", &d), Ok(4));
         assert!(glob("minecraft:a*b?", "minecraft:axxbc"));
         assert!(!glob("minecraft:a*b", "minecraft:axxbc"));

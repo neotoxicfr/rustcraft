@@ -214,6 +214,9 @@ impl SharedLines {
     }
 }
 
+/// Longest command line of a function, continuations joined (UTF-16 units).
+const MAX_LINE: usize = 2_000_000;
+
 pub(crate) fn compile_with(
     raw: &[&str],
     lvl: Option<&Level>,
@@ -223,8 +226,6 @@ pub(crate) fn compile_with(
 ) -> Result<Function, String> {
     let mut lines = Vec::new();
     let mut params: Vec<String> = Vec::new();
-    // Told once every line is read: one that cannot be comes first.
-    let mut misplaced = None;
     let mut i = 0;
     while i < raw.len() {
         let number = i + 1;
@@ -238,6 +239,11 @@ pub(crate) fn compile_with(
             line.push_str(rc_text::java_trim(raw[i]));
         }
         i += 1;
+        let units = line.encode_utf16().count();
+        if units > MAX_LINE {
+            let start: String = line.chars().take(512).collect();
+            return Err(format!("Command too long: {units} characters, contents: {start}..."));
+        }
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -269,12 +275,9 @@ pub(crate) fn compile_with(
             Ok(r) => lines.push(FunctionLine::Command(r)),
             Err(Wrong::Unreadable(msg)) => return Err(format!("Whilst parsing command on line {number}: {msg}")),
             Err(Wrong::Misplaced(why)) => {
-                misplaced.get_or_insert_with(|| format!("Command on line {number} is not valid: {why}"));
+                return Err(format!("Command on line {number} is not valid: {why}"));
             }
         }
-    }
-    if let Some(why) = misplaced {
-        return Err(why);
     }
     if !params.is_empty() {
         lines.shrink_to_fit();

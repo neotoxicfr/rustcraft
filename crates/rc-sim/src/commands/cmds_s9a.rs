@@ -130,7 +130,10 @@ impl Server {
         let tree = self.prog.tree.clone();
         let adv_id = p.arg(seg, "advancement").map(|a| args::id(&a));
         let target = match &adv_id {
-            Some(id) => Some(tree.get(id).ok_or_else(|| Fail(tr!("advancement.advancementNotFound", id.clone())))?),
+            Some(id) => Some(
+                tree.get(id)
+                    .ok_or_else(|| Fail(tr!("argument.resource.not_found", id.clone(), "minecraft:advancement")))?,
+            ),
             None => None,
         };
         // Criterion alone.

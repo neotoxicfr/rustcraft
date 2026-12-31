@@ -1176,7 +1176,7 @@ impl Server {
 
     /// Every modifier an attribute holds (saved, equipment, effects, mode), as the lookups of
     /// `/attribute … modifier` see them.
-    fn attr_all_mods(&self, e: E, attr: &str) -> Vec<(String, f64, i32)> {
+    pub(super) fn attr_all_mods(&self, e: E, attr: &str) -> Vec<(String, f64, i32)> {
         match e {
             E::Player => self.player_mods(attr),
             E::Other(i) => {

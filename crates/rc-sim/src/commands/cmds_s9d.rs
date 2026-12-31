@@ -544,7 +544,7 @@ impl Server {
         let id = args::id(&p.arg(seg, "structure").unwrap_or_default());
         let Some((wd, dg)) = self.structured_gen() else { return Err(Fail(tr!("commands.place.structure.failed"))) };
         if !dg.structures.as_ref().is_some_and(|sg| sg.defs.iter().any(|d| d.id == id)) {
-            return Err(Fail(tr!("commands.place.structure.invalid", id)));
+            return Err(Fail(tr!("argument.resource.not_found", id, "minecraft:worldgen/structure")));
         }
         let pos = self.place_position(s, p.arg(seg, "pos"))?;
         let Some(st) = dg.structure_start_anywhere(&id, pos[0] >> 4, pos[2] >> 4) else {
@@ -573,7 +573,7 @@ impl Server {
             .structured_gen()
             .is_some_and(|(_, dg)| dg.structures.as_ref().is_some_and(|sg| sg.pools.get(&pool).is_some()));
         if !known {
-            return Err(Fail(tr!("commands.place.jigsaw.invalid", pool)));
+            return Err(Fail(tr!("argument.resource.not_found", pool, "minecraft:worldgen/template_pool")));
         }
         let pos = self.place_position(s, p.arg(seg, "position"))?;
         if !self.chunk_loaded_xz(pos[0], pos[2]) {
@@ -585,7 +585,7 @@ impl Server {
                 Ok(1)
             }
             Some(false) => Err(Fail(tr!("commands.place.jigsaw.failed"))),
-            None => Err(Fail(tr!("commands.place.jigsaw.invalid", pool))),
+            None => Err(Fail(tr!("argument.resource.not_found", pool, "minecraft:worldgen/template_pool"))),
         }
     }
 

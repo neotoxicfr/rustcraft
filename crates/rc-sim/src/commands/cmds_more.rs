@@ -191,9 +191,9 @@ pub(crate) fn bars_job(world: &std::path::Path, bars: &[Bar]) -> crate::save::Jo
 }
 
 /// Special recipe type (never added to the book).
-fn special(v: &serde_json::Value) -> bool {
+pub(super) fn special(v: &serde_json::Value) -> bool {
     let t = v.get("type").and_then(serde_json::Value::as_str).unwrap_or("");
-    t.starts_with("minecraft:crafting_special_") || t == "minecraft:crafting_decorated_pot"
+    t.starts_with("minecraft:crafting_special_") || matches!(t, "minecraft:crafting_decorated_pot" | "minecraft:brewing")
 }
 
 impl Server {
@@ -232,8 +232,9 @@ impl Server {
         let all: Vec<String> = match &which {
             Some(r) => {
                 let id = args::id(r);
-                if self.life.pack.get("recipe", &id).is_none() {
-                    return Err(Fail(tr!("recipe.notFound", id)));
+                // A special recipe is refused like an unknown one: the book never holds it.
+                if self.life.pack.get("recipe", &id).is_none_or(|v| special(&v)) {
+                    return Err(Fail(tr!("argument.resource.not_found", id, "minecraft:recipe")));
                 }
                 vec![id]
             }
