@@ -1106,6 +1106,7 @@ mod tests {
         let (it, ctx, cases) = (game.items(), game.ctx(), game.cases());
         let lines = vec![crate::gui::plain("Bundle"), crate::gui::plain("§7A line of lore")];
         let mut guis = [false, true].map(|_| tests_opt::gui(&e, tests_opt::ALL));
+        let lines = super::ItemTooltip::of_texts(lines, false, None, &guis[0]);
         let base = e.assets.read("assets/minecraft/lang/en_us.json").unwrap_or_default();
         let french = r#"{"item.minecraft.bundle.full": "Plein", "item.minecraft.bundle.empty": "Vide",
             "item.minecraft.bundle.empty.description": "Peut contenir un ensemble d'objets différents", "item.minecraft.bundle": "Sac"}"#;
@@ -1126,7 +1127,7 @@ mod tests {
                 }
                 gui.begin(1600, 900);
                 let mouse = (120 + (frame % 4) as i32 * 40, 90);
-                super::draw_tooltip_with(gui, &e.queue, &it, &ctx, &lines, items, *selected, mouse, None, keep == 1);
+                super::draw_tooltip_with(gui, &e.queue, &it, &ctx, &lines, items, *selected, mouse, keep == 1);
                 layers.push(tests_opt::layer_bytes(gui));
             }
             let first = layers[0].iter().zip(&layers[1]).position(|(a, b)| a != b);
@@ -1157,13 +1158,14 @@ mod tests {
         let (it, ctx, cases) = (game.items(), game.ctx(), game.cases());
         let lines = vec![crate::gui::plain("Bundle")];
         let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        let lines = super::ItemTooltip::of_texts(lines, false, None, &gui);
         for pass in 0..2 {
             for (label, case) in [("full, item chosen", 1), ("partly filled", 3), ("empty", 4)] {
                 let (items, selected) = &cases[case];
                 for (name, keep) in [("rebuilt", false), ("kept", true)] {
                     let once = |gui: &mut crate::gui::Gui| {
                         gui.begin(1600, 900);
-                        super::draw_tooltip_with(gui, &e.queue, &it, &ctx, &lines, items, *selected, (200, 100), None, keep);
+                        super::draw_tooltip_with(gui, &e.queue, &it, &ctx, &lines, items, *selected, (200, 100), keep);
                     };
                     (0..200).for_each(|_| once(&mut gui));
                     let frames = 10_000;

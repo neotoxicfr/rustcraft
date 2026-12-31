@@ -47,7 +47,7 @@ pub(crate) struct ItemTooltip {
 }
 
 impl ItemTooltip {
-    fn of_texts(
+    pub(crate) fn of_texts(
         texts: Vec<Vec<StyledChar>>,
         folded: bool,
         style: Option<String>,
