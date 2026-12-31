@@ -169,6 +169,17 @@ impl OldTerrain {
     }
 }
 
+/// How far an old chunk has been made: what is left of its generation to read its edges from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OldStage {
+    /// It still has the biomes of its cells.
+    Undecorated,
+    /// It only has the biomes of its blocks.
+    Decorated,
+    /// It has no generation height map any more either.
+    Full,
+}
+
 /// One edge column of an old chunk.
 #[derive(Debug, Clone, PartialEq)]
 struct Edge {
@@ -187,10 +198,8 @@ pub struct OldChunk {
 }
 
 impl OldChunk {
-    /// Reads the edges of `c` that face the new sides `new`. `finished`: the chunk is full (its
-    /// surface is then looked for from the top of the old terrain, otherwise from its generation
-    /// height map).
-    pub fn read(terrain: OldTerrain, c: &DecoChunk, new: NewSides, finished: bool, b: &Blocks, blocks: &EdgeBlocks) -> Self {
+    /// Reads the edges of `c`, made up to `stage`, that face the new sides `new`.
+    pub fn read(terrain: OldTerrain, c: &DecoChunk, new: NewSides, stage: OldStage, b: &Blocks, blocks: &EdgeBlocks) -> Self {
         let mut heights = terrain.heights.unwrap_or([NO_HEIGHT; 16]);
         let edges = std::array::from_fn(|i| {
             let (qx, qz) = EDGES[i];
@@ -199,11 +208,11 @@ impl OldChunk {
             }
             let (x, z) = ((qx * 4).min(15), (qz * 4).min(15));
             if heights[i] == NO_HEIGHT {
-                heights[i] = surface_height(&terrain, c, (x, z), finished, b, blocks) as f32;
+                heights[i] = surface_height(&terrain, c, (x, z), stage, b, blocks) as f32;
             }
             Some(Edge {
                 density: density_column(&terrain, c, (x, z), heights[i].floor() as i32, b, blocks),
-                biomes: biome_column(&terrain, c, (x, z), finished),
+                biomes: biome_column(&terrain, c, (x, z), stage),
             })
         });
         OldChunk { terrain, heights, edges }
@@ -229,15 +238,16 @@ fn state_at(c: &DecoChunk, x: i32, y: i32, z: i32) -> Option<State> {
     (y >= c.min_y && y < c.min_y + c.height).then(|| c.blocks[c.index(x, y, z)])
 }
 
+/// Looked for from the generation height map, from the top of the old terrain without one.
 fn surface_height(
     t: &OldTerrain,
     c: &DecoChunk,
     (x, z): (i32, i32),
-    finished: bool,
+    stage: OldStage,
     b: &Blocks,
     blocks: &EdgeBlocks,
 ) -> i32 {
-    let highest = if finished {
+    let highest = if stage == OldStage::Full || c.without_generation_surface {
         t.max_y()
     } else {
         t.max_y().min(i32::from(c.heights[Hm::WorldSurfaceWg as usize][(x + 16 * z) as usize]) - 1)
@@ -288,17 +298,18 @@ fn density_column(
     column
 }
 
-/// Biomes of the column (x, z), one per quart. A full chunk only knows those of its blocks: the game
-/// reads them two blocks further on each axis, and turns back past the side of the chunk, so the far
+/// Biomes of the column (x, z), one per quart. From its decoration on a chunk only knows those of its
+/// blocks: the game reads them two blocks further on each axis, and turns back past the side of the chunk, so the far
 /// columns (block 15) get the biomes of block 1.
-fn biome_column(t: &OldTerrain, c: &DecoChunk, (x, z): (i32, i32), finished: bool) -> Box<[u16]> {
+fn biome_column(t: &OldTerrain, c: &DecoChunk, (x, z): (i32, i32), stage: OldStage) -> Box<[u16]> {
+    let by_block = stage != OldStage::Undecorated;
     let quarts = c.height >> 2;
-    let (x, z) = if finished { ((x + 2) & 15, (z + 2) & 15) } else { (x, z) };
+    let (x, z) = if by_block { ((x + 2) & 15, (z + 2) & 15) } else { (x, z) };
     (0..t.sections() as i32 * 4)
         .map(|i| {
             let qy = (t.min_section * 4 + i - (c.min_y >> 2)).clamp(0, quarts - 1);
             match c.block_biomes.get((qy >> 2) as usize) {
-                Some(Some(biomes)) if finished => biomes.get(((((qy & 3) * 4 + 2) * 16 + z) * 16 + x) as usize),
+                Some(Some(biomes)) if by_block => biomes.get(((((qy & 3) * 4 + 2) * 16 + z) * 16 + x) as usize),
                 _ => c.biomes[((qy * 4 + (z >> 2)) * 4 + (x >> 2)) as usize],
             }
         })

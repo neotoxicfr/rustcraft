@@ -2162,7 +2162,10 @@ impl Mob {
             set(&mut e, "Age", Nbt::Int(self.age));
             set(&mut e, "ForcedAge", Nbt::Int(self.x.forced_age));
             set(&mut e, "AgeLocked", Nbt::Byte(i8::from(self.mount.age_locked)));
-            set(&mut e, "InLove", Nbt::Int(self.in_love));
+            // A villager or a trader ages like the animals, without their love.
+            if self.kind.is_animal() {
+                set(&mut e, "InLove", Nbt::Int(self.in_love));
+            }
             if let Some(player) = self.love_cause.as_deref() {
                 set(&mut e, "LoveCause", nbtio::uuid_nbt(*player));
             }

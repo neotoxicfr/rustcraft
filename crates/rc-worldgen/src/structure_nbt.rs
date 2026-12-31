@@ -357,7 +357,8 @@ pub(crate) fn piece_nbt(p: &Piece) -> Nbt {
                 // it: a shipwreck whose height was adjusted saves its box at that height. The box
                 // spans the position's Y up (rotations and mirrors stay horizontal).
                 let (pos, height_adjusted) = tp.position_and_adjusted();
-                let dy = pos[1] - bb.min[1];
+                let rise = if let TKind::Igloo { rise, .. } = &tp.kind { rise.get().copied() } else { None };
+                let dy = pos[1] - bb.min[1] + rise.unwrap_or(0);
                 bb = crate::template::BBox::new(
                     [bb.min[0], bb.min[1] + dy, bb.min[2]],
                     [bb.max[0], bb.max[1] + dy, bb.max[2]],
@@ -446,7 +447,7 @@ pub fn chunk_starts(
 }
 
 /// Piece whose saved fields change when it is placed: kept height and moved box (pyramid,
-/// temple, hut, shipwreck, ocean ruin, buried treasure), chest or spawner placed (stronghold, Nether
+/// temple, hut, igloo, shipwreck, ocean ruin, buried treasure), chest or spawner placed (stronghold, Nether
 /// fortress, mineshaft).
 fn has_placement_state(piece: &Nbt) -> bool {
     matches!(
@@ -455,6 +456,7 @@ fn has_placement_state(piece: &Nbt) -> bool {
             "minecraft:tedp"
                 | "minecraft:tejp"
                 | "minecraft:tesh"
+                | "minecraft:iglu"
                 | "minecraft:shipwreck"
                 | "minecraft:orp"
                 | "minecraft:shcc"
@@ -525,6 +527,7 @@ fn placement_changed(p: &Piece) -> bool {
         CodedPiece::Scattered(sp) => sp.state.lock().unwrap_or_else(PoisonError::into_inner).hpos >= 0,
         CodedPiece::Template(tp) => match &tp.kind {
             TKind::Shipwreck { adjusted, .. } => live(adjusted),
+            TKind::Igloo { rise, .. } => rise.get().is_some(),
             // Set down on the sea floor by each chunk it is placed in.
             TKind::OceanRuin { .. } => tp.position_and_adjusted().0[1] != UNPLACED_RUIN,
             _ => false,

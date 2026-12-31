@@ -437,7 +437,7 @@ pub fn schedule(r: &mut Region, s: State, p: [i32; 3], d: Dir, n: State) {
         Ticks::Leaves => {
             r.schedule_flow(p, s);
             let through = if b.in_tag(n, b.rules.prevents_leaf_decay) { 0 } else { b.get_int(n, b.p.distance).unwrap_or(7) };
-            if through != 0 || b.get_int(s, b.p.distance) != Some(1) {
+            if b.get_int(s, b.p.distance) != Some(through + 1) {
                 r.schedule_block_tick(p, block, 1);
             }
         }
@@ -981,7 +981,7 @@ pub fn after_template(r: &mut Region, placed: &[[i32; 3]], flags: u32) {
 mod tests {
     use super::{H4, update_by_name, update_keyed};
     use crate::chunkgen::WorldData;
-    use crate::decor_blocks::{Blocks, State};
+    use crate::decor_blocks::{Blocks, Dir, State};
     use crate::decor_region::{DecoChunk, LiveOp, Region, add};
     use crate::structure::tests::world_data;
     use crate::structure_place::{Placing, place_template};
@@ -1095,5 +1095,77 @@ mod tests {
             assert_eq!(r.get_p(below), want, "live world: {live}");
             assert_eq!(r.live_log.take().unwrap_or_default(), [], "journal, live world: {live}");
         }
+    }
+
+    /// A log or leaves put next to a pale moss carpet gives it the side it had not; the carpet goes with the
+    /// block under it.
+    #[test]
+    fn a_moss_carpet_climbs_the_log_put_next_to_it() {
+        let Some(w) = world_data() else { return };
+        let b = &*w.blocks;
+        let carpet = |sides: &str| state(b, &format!("minecraft:pale_moss_carpet[bottom=true,{sides}]"));
+        let plain = carpet("east=none,north=none,south=low,west=low");
+        let mut chunks = empty_chunks();
+        let mut r = region(&mut chunks, b);
+        let p = [8, 70, 8];
+        let log = state(b, "minecraft:pale_oak_log");
+        for (at, s) in [([8, 69, 8], "minecraft:pale_moss_block"), ([7, 70, 8], "minecraft:dirt"), ([8, 70, 9], "minecraft:dirt")] {
+            r.set_p(at, state(b, s), 2);
+        }
+        r.set_p([9, 70, 8], log, 2);
+        for update in [update_by_name, update_keyed] {
+            assert_eq!(update(&r, plain, p, Dir::East, log), carpet("east=low,north=none,south=low,west=low"));
+        }
+        let air = state(b, "minecraft:air");
+        r.set_p([8, 69, 8], air, 2);
+        for update in [update_by_name, update_keyed] {
+            assert_eq!(update(&r, plain, p, Dir::Down, air), air);
+        }
+    }
+
+    /// A villager of a template keeps the type its data gives, whatever the biome; one without data takes the
+    /// biome's.
+    #[test]
+    fn a_villager_of_a_template_keeps_its_type() {
+        use rc_proto::nbt::Nbt;
+        let Some(w) = world_data() else { return };
+        let mut chunks = empty_chunks();
+        let mut r = region(&mut chunks, &w.blocks);
+        let data = |ty: &str| Nbt::Compound(vec![("type".into(), Nbt::String(ty.into()))]);
+        let villager = |x: i32, more: Vec<(String, Nbt)>| crate::template::TEntity {
+            pos: [f64::from(x) + 0.5, 0.0, 0.5],
+            block_pos: [x, 0, 0],
+            nbt: Nbt::Compound([vec![("id".into(), Nbt::String("minecraft:villager".into()))], more].concat()),
+        };
+        let t = Template {
+            size: [2, 1, 1],
+            cats: vec![[1, 1]],
+            palettes: vec![vec![TBlock { pos: [0, 0, 0], state: state(&w.blocks, "minecraft:air"), nbt: None }]],
+            jigsaws: vec![Vec::new()],
+            entities: vec![
+                villager(0, vec![("VillagerData".into(), data("minecraft:plains"))]),
+                villager(1, Vec::new()),
+            ],
+        };
+        let types: std::sync::Arc<[&'static str]> = vec!["minecraft:taiga"; 256].into();
+        let s = Placing {
+            mirror: Mirror::None,
+            rot: Rot::None,
+            pivot: [0, 0, 0],
+            bbox: None,
+            procs: Vec::new().into(),
+            waterlog: false,
+            seed: None,
+            shared: false,
+            known_shape: true,
+            entities: Some(Some(types)),
+        };
+        let mut rng = crate::decor_rng::DecoRng::legacy(1);
+        let p = [4, 70, 4];
+        assert!(place_template(&mut r, &w.blocks, &w.templates.transforms, 1, &t, p, p, &s, &mut rng, 2));
+        let placed: Vec<Nbt> = r.chunks.iter().flat_map(|c| c.entities.clone()).collect();
+        let types: Vec<_> = placed.iter().map(|e| e.get("VillagerData").cloned()).collect();
+        assert_eq!(types, [Some(data("minecraft:plains")), Some(data("minecraft:taiga"))]);
+        assert!(placed.iter().all(|e| matches!(e.get("VillagerDataFinalized"), Some(Nbt::Byte(1)))));
     }
 }

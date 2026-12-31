@@ -478,10 +478,18 @@ public class TerrainProbe {
             }
             for (int[] c : chunks) list.add("overworld " + seed + " " + c[0] + " " + c[1]);
         }
-        for (String[] e : new String[][]{{"nether", "0", "0"}, {"nether", "-3", "2"}, {"nether", "40", "-25"}, {"end", "0", "0"}, {"end", "80", "-60"},
-            {"end", "-70", "3"}, {"large_biomes", "0", "0"}, {"amplified", "0", "0"}, {"amplified", "-3", "2"}}) {
-            list.add(e[0] + " 0 " + e[1] + " " + e[2]);
-        }
+        long b = SEEDS[1], c = SEEDS[2];
+        list.addAll(List.of("nether 0 0 0", "nether 0 -3 2", "nether 0 40 -25", "end 0 0 0", "end 0 80 -60", "end 0 -70 3",
+            "large_biomes 0 0 0", "amplified 0 0 0", "amplified 0 -3 2",
+            // Biomes the others do not have.
+            "overworld 0 162 -84", "overworld 0 -117 15", "overworld 0 18 3", "overworld 0 -75 99", "overworld 0 -21 -21",
+            "overworld 0 15 -48", "overworld 0 24 180", "overworld 0 -183 180", "overworld 0 42 -6", "overworld 0 -129 3",
+            "overworld 0 -93 60", "nether 0 3 3", "nether 0 15 18", "end 0 45 51", "end 0 45 48",
+            // Other seeds, far from the origin and on its negative side.
+            "nether " + b + " -24 30", "nether " + b + " -200000 150000", "nether " + c + " 3 -33", "nether " + c + " 125000 -90000",
+            "end " + b + " -48 48", "end " + b + " -200000 150000", "end " + c + " 18 69", "end " + c + " 125000 -90000",
+            "large_biomes " + b + " -200000 -150000", "large_biomes " + c + " -21 -37", "large_biomes " + c + " 150000 -200000",
+            "amplified " + b + " -200000 -150000", "amplified " + c + " -21 -37", "amplified " + c + " 150000 -200000"));
         Map<String, World> worlds = new HashMap<>();
         try (PrintWriter w = pw("terrain_list.txt")) {
             for (String l : list) w.println(l);

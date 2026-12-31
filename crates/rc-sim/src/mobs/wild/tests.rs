@@ -330,3 +330,25 @@ fn effective_thunder_level() {
     w.rain_level = 1.0;
     assert_eq!(w.thunder_eff(), 1.0);
 }
+
+/// What a fox spits out and what a cat brings in the morning lie in front of them, by the tabulated sines
+/// of the game (its values, for these angles).
+#[test]
+fn items_in_front_of_a_mob_follow_the_tabulated_sines() {
+    let (mut p, dir) = crate::tests_g3f13::open("item-in-front");
+    let s = &mut p.s;
+    let mut m = s.new_mob(Kind::Fox, [8.5, -59.0, 8.5], 0.0);
+    (m.yaw, m.pitch) = (37.3, 20.0);
+    s.life.drops.clear();
+    super::fox::spit_out(s, &m, crate::player::Stack { id: "minecraft:apple".into(), count: 1, components: None });
+    let at = s.life.drops.last().expect("spat out").pos;
+    assert_eq!(at, [8.5 - 0.569_422_125_816_345_2, -58.0, 8.5 + 0.747_511_744_499_206_5]);
+
+    let mut m = s.new_mob(Kind::Cat, [8.5, -59.0, 8.5], 0.0);
+    m.body_yaw = 37.3;
+    s.life.drops.clear();
+    s.cat_morning_gift(&mut m);
+    let (at, cat) = (s.life.drops.last().expect("a gift").pos, m.block_pos().map(f64::from));
+    assert_eq!(at, [cat[0] - f64::from(0.605_968_7f32), cat[1], cat[2] + f64::from(0.795_488_5f32)]);
+    crate::tests_g3f13::finish(p, dir);
+}

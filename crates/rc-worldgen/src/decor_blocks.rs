@@ -436,7 +436,8 @@ impl std::fmt::Debug for Blocks {
     }
 }
 
-/// Boxes flush with face d; lo..hi = coverage required on the other two axes.
+/// Whether the boxes that touch face `d` cover its square `[lo, hi]²` together (a stair's back is two boxes);
+/// `any_area`: whether they touch it at all.
 fn face_covers(aabbs: &[rc_data::Aabb], d: Dir, lo: f64, hi: f64, any_area: bool) -> bool {
     const E: f64 = 1e-7;
     let (a, u, v) = match d.axis() {
@@ -444,30 +445,34 @@ fn face_covers(aabbs: &[rc_data::Aabb], d: Dir, lo: f64, hi: f64, any_area: bool
         1 => (1, 0, 2),
         _ => (2, 0, 1),
     };
-    aabbs.iter().any(|b| {
-        let touches = if d.positive() { b.max[a] >= 1.0 - E } else { b.min[a] <= E };
-        if !touches {
-            return false;
-        }
-        if any_area {
-            return b.max[u] - b.min[u] > E && b.max[v] - b.min[v] > E;
-        }
+    let touching = || aabbs.iter().filter(|b| if d.positive() { b.max[a] >= 1.0 - E } else { b.min[a] <= E });
+    if any_area {
+        return touching().any(|b| b.max[u] - b.min[u] > E && b.max[v] - b.min[v] > E);
+    }
+    let covers = |b: &rc_data::Aabb| {
         b.min[u] <= lo + E && b.min[v] <= lo + E && b.max[u] >= hi - E && b.max[v] >= hi - E
+    };
+    if touching().any(covers) {
+        return true;
+    }
+    if touching().count() < 2 {
+        return false;
+    }
+    // Every cell the edges of the boxes cut the square into lies in one of them.
+    let cuts = |axis: usize| -> Vec<f64> {
+        let edges = touching().flat_map(|b| [b.min[axis], b.max[axis]]).filter(|e| (lo + E..hi - E).contains(e));
+        let mut cuts: Vec<f64> = edges.chain([lo, hi]).collect();
+        cuts.sort_unstable_by(f64::total_cmp);
+        cuts.windows(2).filter(|w| w[1] - w[0] > E).map(|w| (w[0] + w[1]) / 2.0).collect()
+    };
+    let (us, vs) = (cuts(u), cuts(v));
+    us.iter().all(|&x| {
+        vs.iter().all(|&y| touching().any(|b| b.min[u] <= x && x <= b.max[u] && b.min[v] <= y && y <= b.max[v]))
     })
 }
 
 fn face_full(aabbs: &[rc_data::Aabb], d: Dir) -> bool {
-    // A face is full if one box covers it entirely (case of all the useful shapes).
-    const E: f64 = 1e-7;
-    aabbs.iter().any(|b| {
-        let (a, lo, hi) = match d.axis() {
-            0 => (0, [1, 2], [1, 2]),
-            1 => (1, [0, 2], [0, 2]),
-            _ => (2, [0, 1], [0, 1]),
-        };
-        let touches = if d.positive() { b.max[a] >= 1.0 - E } else { b.min[a] <= E };
-        touches && b.min[lo[0]] <= E && b.min[lo[1]] <= E && b.max[hi[0]] >= 1.0 - E && b.max[hi[1]] >= 1.0 - E
-    })
+    face_covers(aabbs, d, 0.0, 1.0, false)
 }
 
 /// Blocks carrying a block entity (code registry; list restricted to what decoration places
@@ -498,6 +503,7 @@ const BLOCK_ENTITY_BLOCKS: &[&str] = &[
     "smoker",
     "brewing_stand",
     "bell",
+    "potent_sulfur",
     "campfire",
     "soul_campfire",
     "hopper",
@@ -1380,6 +1386,30 @@ mod tests {
         let t = fluid_tags(&d);
         assert_eq!(t["minecraft:only_empty"], 16);
         assert_eq!(t["minecraft:both"], 16 | 1 | 2);
+    }
+
+    /// The back of a stair is full though no box of it covers the face alone (ancient cities: the
+    /// sculk holds on to it); the open side is not.
+    #[test]
+    fn a_face_two_boxes_cover_together_is_full() {
+        let boxes = [
+            rc_data::Aabb { min: [0.0, 0.0, 0.0], max: [1.0, 0.5, 1.0] },
+            rc_data::Aabb { min: [0.0, 0.5, 0.5], max: [1.0, 1.0, 1.0] },
+        ];
+        let full: Vec<Dir> = Dir::ALL.into_iter().filter(|&d| face_full(&boxes, d)).collect();
+        assert_eq!(full, [Dir::Down, Dir::South]);
+        // Two halves of a face with a gap between them, or a corner missing, do not fill it.
+        assert!(!face_full(&[boxes[0], rc_data::Aabb { min: [0.0, 0.6, 0.0], max: [1.0, 1.0, 1.0] }], Dir::North));
+        assert!(!face_full(&[boxes[0], rc_data::Aabb { min: [0.0, 0.5, 0.0], max: [0.5, 1.0, 1.0] }], Dir::North));
+    }
+
+    /// Sulfur caves put potent sulfur, saved with its block entity.
+    #[test]
+    fn potent_sulfur_carries_a_block_entity() {
+        let Some(w) = crate::structure::tests::world_data() else { return };
+        let id = |n: &str| w.blocks.default_state(w.blocks.block_id(n).expect("block"));
+        assert!(w.blocks.facts(id("minecraft:potent_sulfur")).block_entity);
+        assert!(!w.blocks.facts(id("minecraft:sulfur")).block_entity);
     }
 
     /// A required cycle fails, an optional reference that cycles is dropped, and neither depends

@@ -50,3 +50,15 @@ scene = "worldgen/987654321-overworld"
 fields = ["entities: chunk 2 7"]
 reason = "cows under dark leaves, lit by the next chunks: the game places them or not, for the same seed, according to how many of these had their light"
 date = 2026-12-24
+
+[[known]]
+scene = "worldgen/old-26.3"
+fields = ["region: biomes lukewarm_ocean / warm_ocean, chunk 8 5, 39 in all", "region: biomes lukewarm_ocean / warm_ocean, chunk 9 5, 7 in all"]
+reason = "biomes of the border of a chunk of the old world: the game reads those of a decorated neighbour by cell or by block, according to whether it had read that one again before (chunk 8 5 asked for alone comes out as ours)"
+date = 2026-12-31
+
+[[known]]
+scene = "worldgen/old-26.3-moved"
+fields = ["region: biomes lukewarm_ocean / warm_ocean, chunk 8 5, 25 in all", "region: biomes lukewarm_ocean / warm_ocean, chunk 9 5, 11 in all", "region: biomes warm_ocean / lukewarm_ocean, chunk 8 4, 1 in all"]
+reason = "biomes of the border of a chunk of the old world: the game reads those of a decorated neighbour by cell or by block, according to whether it had read that one again before (chunk 8 5 asked for alone comes out as ours)"
+date = 2026-12-31

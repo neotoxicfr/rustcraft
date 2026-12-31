@@ -96,8 +96,11 @@ const PROP_FNV: u64 = 0x6b85_44a4_de81_2901;
 /// alone gives 0x6bff_ecbe_dedc_7129. Then a multiface block losing its last face becomes air
 /// (fidelity): the former one comes back without that rule (measured). Then the mushrooms of 26.4.1,
 /// which hold on any block that holds their centre: with the former rule 0xeb4a_6412_09fe_03ab comes back
-/// (measured).
-const SHAPE_FNV: u64 = 0xbf2f_62d8_98c0_1f53;
+/// (measured). Then the pale moss carpet, which had no rule at all, and the faces two boxes cover together
+/// (the back of a stair, which holds a lichen): 0xbf2f_62d8_98c0_1f53 comes back without both (measured).
+/// Then the crops, which have no light while a chunk is generated: 0x9239_9224_0d5a_a403 without them (measured).
+/// Then the chests, whose halves come apart or join: 0x030c_aebf_9802_5313 comes back without it (measured).
+const SHAPE_FNV: u64 = 0xf634_15aa_9c01_2517;
 
 /// All the index-based reads and writes of a state, for every property (and an absent one).
 fn prop_results(b: &Blocks) -> Vec<u64> {

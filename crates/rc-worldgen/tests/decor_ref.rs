@@ -284,7 +284,7 @@ impl<'t> Checker<'t> {
     }
 }
 
-/// Checks all the cases of a prefix; `force`: forced placement (feature and attempts read from the trace).
+/// Checks all the cases of a prefix; `force`: forced placement (features and attempts read from the trace).
 fn check_all(prefix: &str, force: bool) {
     let files = cases_with(prefix);
     if files.is_empty() {
@@ -293,7 +293,7 @@ fn check_all(prefix: &str, force: bool) {
     }
     let Some(w) = world() else { return };
     let b = &w.blocks;
-    let names = if prefix.starts_with("nether_") {
+    let names = if prefix.starts_with("nether_") || prefix.starts_with("nforce_") {
         &w.nether_names
     } else if prefix.starts_with("end_") {
         &w.end_names
@@ -305,6 +305,8 @@ fn check_all(prefix: &str, force: bool) {
     let (mut total_bad, mut total_order, mut total_final) = (0usize, 0usize, 0usize);
     let mut missing_all: BTreeMap<String, u32> = BTreeMap::new();
     let mut deco_cache: BTreeMap<i64, Decorator> = BTreeMap::new();
+    // What the game wrote for each forced feature: one that writes nothing proves nothing.
+    let mut written: BTreeMap<String, usize> = BTreeMap::new();
     for path in &files {
         let case = read_case(path, &source_index);
         let trace = read_trace(&path.with_extension("trace"));
@@ -324,9 +326,15 @@ fn check_all(prefix: &str, force: bool) {
         let stats = {
             let mut reg = region(&mut chunks, b, case.seed, case.dim);
             if force {
-                let name = trace.steps.first().map(|s| s.0.clone()).unwrap_or_default();
-                let n = trace.steps.len() as u32;
-                deco.force_traced(&mut reg, &name, n, |r, f| ck.step(r, b, deco.reg.placed_name(f).to_owned()))
+                let mut stats = rc_worldgen::decor::DecorStats::default();
+                for tries in trace.steps.chunk_by(|a, b| a.0 == b.0) {
+                    let n = tries.len() as u32;
+                    let of = deco.force_traced(&mut reg, &tries[0].0, n, |r, f| ck.step(r, b, deco.reg.placed_name(f).to_owned()));
+                    *written.entry(tries[0].0.clone()).or_insert(0) += tries.iter().map(|t| t.1.len()).sum::<usize>();
+                    stats.features_run += of.features_run;
+                    stats.missing.extend(of.missing);
+                }
+                stats
             } else {
                 deco.decorate_traced(&mut reg, |r, _s, f| ck.step(r, b, deco.reg.placed_name(f).to_owned()))
             }
@@ -374,6 +382,8 @@ fn check_all(prefix: &str, force: bool) {
     }
     eprintln!("set buckets that became trees (process total): {}", rc_worldgen::jset::treeified_count());
     eprintln!("total outside known limits: {total_bad} differences; missing {missing_all:?}");
+    let silent: Vec<_> = written.iter().filter(|w| *w.1 == 0).map(|w| w.0).collect();
+    assert!(silent.is_empty(), "forced features that write no block in the references: {silent:?}");
     assert_eq!(total_bad, 0, "decoration differences");
     assert_eq!(total_order, 0, "features out of order, or in the game's trace and never placed");
     assert_eq!(total_final, 0, "final blocks different from the game's");
@@ -566,6 +576,11 @@ fn end_pipeline_matches_reference() {
 #[test]
 fn forced_features_match_reference() {
     check_all("force_", true);
+}
+
+#[test]
+fn nether_forced_features_match_reference() {
+    check_all("nforce_", true);
 }
 
 /// Capture the geodes are forced on; [`GEODE_FNV`] holds for it alone, whatever `DECOR_CASE` says.

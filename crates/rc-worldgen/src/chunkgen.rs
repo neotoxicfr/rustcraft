@@ -439,9 +439,15 @@ impl std::fmt::Debug for OldSurroundings<'_> {
 
 type RetroGen = (Box<TerrainGenerator>, Vec<State>);
 
-/// Cave biomes kept by the regeneration below y = 0; the other quarts take the old
-/// biome of the column at y = 0.
-const RETAINED_RETRO_BIOMES: [&str; 3] = ["minecraft:lush_caves", "minecraft:dripstone_caves", "minecraft:deep_dark"];
+/// Cave biomes kept by the regeneration below y = 0 (tag `generated_in_below_zero_retrogen`); the other
+/// quarts take the old biome of the column at y = 0.
+const RETAINED_RETRO_BIOMES: [&str; 5] = [
+    "minecraft:lush_caves",
+    "minecraft:dripstone_caves",
+    "minecraft:deep_dark",
+    "minecraft:sulfur_caves",
+    "minecraft:ice_caves",
+];
 
 impl std::fmt::Debug for DimGen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1683,6 +1689,18 @@ mod tests {
         }
     }
 
+    /// The biomes the part below 0 of an old world keeps are those of the game's tag.
+    #[test]
+    fn biomes_kept_below_zero_are_those_of_the_tag() {
+        let Some(w) = world_data() else { return };
+        let names = dim(w, Some(1)).biome_names.clone();
+        let tag = crate::json::Json::Str("#minecraft:generated_in_below_zero_retrogen".into());
+        let kept = crate::structure::biome_set(&w.decor, Some(&tag), &names);
+        let ours: Vec<bool> = names.iter().map(|n| super::RETAINED_RETRO_BIOMES.contains(&n.as_str())).collect();
+        assert_eq!(ours.iter().filter(|k| **k).count(), 5, "all of them are generated");
+        assert_eq!(ours, kept);
+    }
+
     /// The start cache emptied at each insertion (another task's work, here made constant), on a
     /// swamp hut: the list its decoration holds stays the cache's, and the height kept when the hut
     /// was placed is recorded.
@@ -1728,5 +1746,31 @@ mod tests {
         assert_eq!(height(&chunks[4]), Some(-1), "recorded before any placement");
         dg.decorate(chunks.each_mut());
         assert!(height(&chunks[4]).is_some_and(|h| h >= 0), "kept height not recorded: {:?}", chunks[4].structures);
+    }
+
+    /// An igloo is drawn at height 90 and goes down to the ground when it is placed: its box is
+    /// recorded there, its position stays.
+    #[test]
+    fn an_igloo_is_recorded_where_it_was_placed() {
+        let Some(w) = world_data() else { return };
+        let dg = dim(w, Some(1234));
+        // A place the real game was asked about.
+        let ring: [(i32, i32); 9] = std::array::from_fn(|i| (-79 + i as i32 % 3 - 1, 35 + i as i32 / 3 - 1));
+        let mut cache = BiomeCache::default();
+        dg.prepare_biomes(&mut cache, &ring);
+        let mut chunks = ring.map(|(x, z)| {
+            let mut c = dg.terrain(x, z, &cache, None);
+            c.structures = Some(dg.structures_nbt(x, z));
+            c
+        });
+        let recorded = |c: &DecoChunk| {
+            let start = c.structures.as_ref()?.get("starts")?.get("minecraft:igloo")?;
+            let Some(Nbt::List(children)) = start.get("Children") else { return None };
+            let Some(Nbt::IntArray(bb)) = children[0].get("BB") else { return None };
+            Some((bb.clone(), children[0].get("TPY").and_then(Nbt::as_i64)))
+        };
+        assert_eq!(recorded(&chunks[4]), Some((vec![-1264, 90, 563, -1258, 94, 570], Some(90))));
+        dg.decorate(chunks.each_mut());
+        assert_eq!(recorded(&chunks[4]), Some((vec![-1264, 66, 563, -1258, 70, 570], Some(90))));
     }
 }

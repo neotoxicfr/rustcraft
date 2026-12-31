@@ -73,6 +73,19 @@ fn ticks_until_hostile(p: &mut Probe, id: i32, limit: u32) -> Option<u32> {
     None
 }
 
+/// The edge of the stare follows the tabulated sines of the game: 24 blocks away, 7e-7 of cosine too far
+/// at this yaw, where the sines of the library already said "stared at" (values of the game).
+#[test]
+fn the_edge_of_the_stare_is_the_one_of_the_game() {
+    let Some((mut p, _dir)) = probe("enderman-stare-edge") else { return };
+    let id = spawn_enderman(&mut p, [216.5, -59.0, 226.5]);
+    p.s.pitch = 0.0;
+    for (yaw, stared) in [(1.38f32, true), (1.381_55, false), (1.383, false)] {
+        p.s.yaw = yaw;
+        assert_eq!(p.s.player_looking_at(enderman(&p, id)), stared, "yaw {yaw}");
+    }
+}
+
 /// The player stares an enderman in the eyes 8 blocks away: after the wait of 5 reduced ticks
 /// (three passes of its target objective, every second tick), it takes the player as its target
 /// and becomes menacing (open mouth, stared-at flag). Fails on the code before (the objective

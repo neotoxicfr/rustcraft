@@ -1,0 +1,2 @@
+--seed 0 --preset minecraft:normal --dimension minecraft:overworld --chunks 6 67 10 71
+order replayed

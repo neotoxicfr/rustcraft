@@ -185,7 +185,7 @@ pub struct Mobs {
     /// World random for mobs (spawns, finalisations, sounds).
     pub rng: jrand::JRand,
     /// Where the last mob placed by a structure left the generator of its region.
-    region_rng: Option<rc_worldgen::rng::Rng>,
+    pub(crate) region_rng: Option<rc_worldgen::rng::Rng>,
     /// Functions enchantments asked for, run once the entities are back in their lists.
     pub(crate) enchantment_calls: Vec<crate::ench_fx::FunctionCall>,
     /// Player: last attacker (mob, timestamp), last mob hit.

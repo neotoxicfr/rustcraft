@@ -2864,8 +2864,10 @@ impl Server {
         if self.slots[5].as_ref().is_some_and(|s| self.item_tag(&s.id, "minecraft:gaze_disguise_equipment")) {
             return false;
         }
-        let (yr, pr) = (self.yaw.to_radians(), self.pitch.to_radians());
-        let look = [-(yr.sin() * pr.cos()) as f64, -(pr.sin()) as f64, (yr.cos() * pr.cos()) as f64];
+        // Tabulated sines, then a unit vector.
+        let look = super::cubes::view_vector(self.pitch, self.yaw);
+        let len = (look[0] * look[0] + look[1] * look[1] + look[2] * look[2]).sqrt();
+        let look = look.map(|v| v / len);
         let eye = self.player_eye_y();
         let to = [m.pos()[0] - self.pos[0], m.eye_y() - eye, m.pos()[2] - self.pos[2]];
         let dist = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();

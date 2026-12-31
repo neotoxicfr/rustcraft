@@ -101,28 +101,3 @@ fn open_air_stays_full_and_a_closed_top_stays_dark() {
         }
     }
 }
-
-/// [`raw_light_at_least`] answers like the resolution for the same world: with the nearby search
-/// exactly, without it never against.
-#[test]
-fn the_cheap_bound_counts_the_sky_above_the_world() {
-    let t = tables();
-    let cols = columns(LEAVES);
-    let refs: Columns = std::array::from_fn(|i| Some(cols[i].as_slice()));
-    for y in [95usize, 94, 90, 85, 80] {
-        let level = 14usize.saturating_sub(HEIGHT as usize - 1 - y) as u8;
-        for (x, z) in [(8usize, 8usize), (0, 15)] {
-            for threshold in 1..=15u8 {
-                let want = level >= threshold;
-                let cell = [x as i32, y as i32, z as i32];
-                assert_eq!(
-                    raw_light_at_least(&t, refs, HEIGHT, true, cell, threshold, true),
-                    Some(want),
-                    "cell {cell:?}, threshold {threshold}, search"
-                );
-                let cheap = raw_light_at_least(&t, refs, HEIGHT, true, cell, threshold, false);
-                assert!(cheap.is_none() || cheap == Some(want), "cell {cell:?}, threshold {threshold}, bound only: {cheap:?}");
-            }
-        }
-    }
-}

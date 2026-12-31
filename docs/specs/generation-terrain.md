@@ -609,8 +609,8 @@ Junction: `beard(Δx, Δy, Δz, Δy)·0.4` (Δ from the source on the ground).
 
 An *old chunk* carries a readable `blending_data`: `min_section` and `max_section` (its *area*, both
 required) and optionally `heights` (16 floats; any other length makes the whole field unreadable). The
-conversion gives one to every overworld chunk written before version 4997 (`datafix.md`), so **every
-chunk of a 26.2 world is an old one**: what follows is met by any such world explored further. It
+conversion gives one to every overworld chunk written before version 5122 (`datafix.md`), so **every
+chunk of a 26.3 world is an old one**: what follows is met by any such world explored further. It
 counts for its neighbours if it had at least its biomes. Computation: `rc-worldgen/src/blend.rs`;
 search and reading: `rc-sim/src/old_chunks.rs`. Flat worlds: only § 11.5 and § 11.6. The other
 dimensions, and the chunks of this version: only § 11.6.
@@ -623,7 +623,7 @@ south for (0..3,4); (0,0) if north, west or north-west is new; (4,0) if east and
 (4,4) if east, south and south-east are.
 - **Height**: the saved one, otherwise the first block of a list of eleven (podzol, gravel, grass, stone,
   coarse dirt, sand, red sand, mycelium, snow block, terracotta, dirt) from the top of the area down
-  (an unfinished chunk: from its `WORLD_SURFACE_WG` at most); none: the bottom of the area.
+  (from its `WORLD_SURFACE_WG` at most, as long as the chunk has one: a full one has none); none: the bottom of the area.
 - **Density**, one value per 8 blocks: average of 15 readings of +1 (ground) or −1, ground being
   neither leaves, logs nor giant mushroom, with a collision shape; then the two values around the
   height are replaced so that the density crosses zero there. Read times 0.1.
@@ -647,8 +647,14 @@ at 1 or less), mixed up to distance 3. Biomes: that of the closest column at 27 
 `(d_min + 12 · noise) / 28 ≤ 0.5`, the noise being that of `minecraft:offset` from the fixed seed 42.
 Neither the climate, nor the biomes read by the sources of caves, nor the heights structures ask for
 are bent. The surface reads the biomes the 3 × 3 chunks really have.
-The column of biomes of a full old chunk is that of the blocks two further on x, y and z, the chunk
-wrapping around: its far sides (block 15) give the biomes of block 1. An unfinished one gives its quarts.
+The column of biomes of a decorated old chunk, full or not, is that of the blocks two further on x, y
+and z, the chunk wrapping around: its far sides (block 15) give the biomes of block 1. One not decorated
+yet gives its quarts: the game drops them when the decoration begins.
+
+An unfinished chunk of any version which has its biomes and no terrain keeps them: its terrain is made from
+them, and its neighbours read them. Those of 26.3 come from another noise, and one ring of such chunks borders
+every explored area. Once finished, nothing says they were not of this version: a chunk made next to it in a later session
+reads, at the very border, the biomes this version draws there instead.
 
 ### 11.4 Carved caves
 With an old chunk in the 3 × 3, a cell is only carved **less than 4 blocks away** from the old area (its
@@ -657,7 +663,9 @@ position frayed by a noise of ±4). The caves of a new chunk next to an old one 
 ### 11.5 What an old chunk still lacks
 - `below_zero_retrogen`: the step its version had reached decides. Finished: only the part below 0
   (`generation-decoration.md` § 1.2), without first animals; terrain only: decorated over its whole
-  height like a new chunk; biomes only: a whole new terrain, under the old biomes above 0.
+  height like a new chunk; biomes only: a whole new terrain, under the old biomes above 0. Below 0, the
+  biomes of `generated_in_below_zero_retrogen` (the five of caves) stay where the noise puts them, the
+  old biome of the column at y = 0 takes the rest.
 - Structure starts: those the chunk recorded (§ 11.6), and for a chunk to complete those of the seed
   that hold between −64 and −1, the 12 blocks a structure that shapes the terrain reaches around
   itself included, and whose set has none yet.
@@ -723,8 +731,10 @@ outside the server the block tags are not bound
    (the blur only reads within ±1 quart); if doubt remains, do not apply it.
 6. **Asymmetric slope** (`gX ≤ −4` or `gZ ≥ 4`) and the effect of the extensions on the slopes of the
    following columns: read, not verified by world comparison.
-7. **Next to old chunks** (§ 11): written from the reading, never compared with chunks the official
-   server made next to old ones, structures that go on included.
+7. (Settled) **Next to old chunks** (§ 11): compared with chunks the official server made next to
+   and in worlds of 26.3 (same seed, then another one) and of before 1.18 (scenes `worldgen/old-*` of `tools/compare`).
+   One thing depends on the order of the game: a decorated chunk of the old world gives its neighbours
+   its quarts or, once it has been read again up to its decoration, the biomes of its blocks. We always give the quarts.
 8. **Biome of the caves**: read at the quart y = 0 of the source chunk's corner, without blur; the value cached
    per chunk in the region is the same computation (assumed).
 9. Content specific to 26.3 (`sulfur_caves`, `cinnabar`, `sulfur`, `dappled_forest`): rules taken

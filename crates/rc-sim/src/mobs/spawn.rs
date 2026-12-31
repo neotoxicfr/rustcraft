@@ -524,14 +524,20 @@ impl Server {
             }
             group.size += 1;
         }
-        // Tracking bonus, left-handed.
+        // Tracking bonus, left-handed. One that has its bonus keeps it, and draws none (the cats and the
+        // golem of a village: their template gives it).
+        const BONUS: &str = "minecraft:random_spawn_bonus";
+        let own = m.attrs.follow.mods.iter().any(|m| m.0 == BONUS);
         let (bonus, left_handed) = match group.structure_draws.take() {
-            Some(drawn) => drawn,
+            Some((bonus, left)) => (Some(bonus), left),
             None => {
-                (self.mobs.rng.triangle(0.0, 0.114_850_000_000_000_01), self.mobs.rng.next_float() < 0.05)
+                let bonus = (!own).then(|| self.mobs.rng.triangle(0.0, 0.114_850_000_000_000_01));
+                (bonus, self.mobs.rng.next_float() < 0.05)
             }
         };
-        m.attrs.follow.set_perm_mod("minecraft:random_spawn_bonus", bonus, 1);
+        if let Some(bonus) = bonus.filter(|_| !own) {
+            m.attrs.follow.set_perm_mod(BONUS, bonus, 1);
+        }
         m.left_handed = left_handed;
         let conversion = reason == Reason::Conversion;
         if conversion {

@@ -3,7 +3,9 @@ without window, account, download or dedicated server (development tool, `tools/
 
     python -I tools/compare/reference.py gen WORLD [--seed 1] [--preset minecraft:flat] [--no-structures]
                                              [--dimension minecraft:overworld] [--chunks X0 Z0 X1 Z1]
-        creates WORLD and generates the box of chunks; the order in which the game decorated them, a
+                                             [--from OLD]
+        creates WORLD, or goes on with a copy of the world OLD (its seed and settings; a folder, or a name in
+        OLD_WORLDS, made by `tools/extractor/reference/old_worlds.py`), and generates the box of chunks; the order in which the game decorated them, a
         `dimension x z` line each, goes to WORLD.order
     python -I tools/compare/reference.py scene WORLD SCENE... --out FOLDER [--before SCENE] [--keep] [--guest PROGRAM]
         plays each scene in its own copy of WORLD, all in one start of the game; FOLDER receives
@@ -133,6 +135,7 @@ except ImportError:
 
 SOURCES = [ROOT / "tools/extractor/reference" / name for name in ("FixedSeeds.java", "RefServer.java", "DataScenes.java")]
 TARGET = ROOT / "target/compare"
+OLD_WORLDS = Path(os.environ.get("RUSTCRAFT_OLD_WORLDS") or Path(os.environ.get("LOCALAPPDATA", "."), "rustcraft-re", "old-worlds"))
 MARK = "[ref]\t"
 # A game which hangs must not hold an unattended run for ever.
 LIMIT = 1800
@@ -323,7 +326,11 @@ def generate(worlds: dict[Path, argparse.Namespace], log: Path) -> None:
         if world.exists():
             raise SystemExit(f"{world} exists already")
         world.parent.mkdir(parents=True, exist_ok=True)
-        listed += "\t".join(map(str, [world.resolve(), a.seed, a.preset, str(a.structures).lower(), a.dimension, *a.chunks])) + "\n"
+        preset = a.preset
+        if old := old_world(a):
+            shutil.copytree(old, world, ignore=shutil.ignore_patterns("session.lock"))
+            preset = "-"
+        listed += "\t".join(map(str, [world.resolve(), a.seed, preset, str(a.structures).lower(), a.dimension, *a.chunks])) + "\n"
     unfinished = {world.resolve() for world in worlds}
     try:
         for word, *rest in run(log, "gen", scenes=listed):
@@ -334,6 +341,15 @@ def generate(worlds: dict[Path, argparse.Namespace], log: Path) -> None:
         # Half a world would pass for a whole one.
         for world in unfinished:
             shutil.rmtree(world, ignore_errors=True)
+
+
+def old_world(a: argparse.Namespace) -> Path | None:
+    """The world to go on with."""
+    if a.old is None:
+        return None
+    if not (OLD_WORLDS / a.old / "level.dat").is_file():
+        raise SystemExit(f"{OLD_WORLDS / a.old}: no world there (tools/extractor/reference/old_worlds.py makes it)")
+    return OLD_WORLDS / a.old
 
 
 def asked_world(words: str) -> argparse.Namespace:
@@ -349,6 +365,7 @@ def world_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--no-structures", dest="structures", action="store_false")
     p.add_argument("--dimension", default="minecraft:overworld")
     p.add_argument("--chunks", type=int, nargs=4, default=[0, 0, 0, 0], metavar=("X0", "Z0", "X1", "Z1"))
+    p.add_argument("--from", dest="old", metavar="OLD")
 
 
 def serve(world: Path, port: int, seconds: int) -> None:

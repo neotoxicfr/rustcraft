@@ -535,7 +535,8 @@ pub fn save(m: &Mob, e: &mut Nbt) {
     set(e, "EatingHaystack", Nbt::Byte(i8::from(m.mount.flag(FLAG_EATING))));
     set(e, "Bred", Nbt::Byte(i8::from(m.mount.flag(FLAG_BRED))));
     set(e, "Temper", Nbt::Int(m.mount.temper));
-    set(e, "Tame", Nbt::Byte(i8::from(m.mount.tamed())));
+    // Nobody has to tame a camel.
+    set(e, "Tame", Nbt::Byte(i8::from(m.mount.tamed() || is_camel(m.kind))));
     match m.mount.owner {
         Some(o) => set(e, "Owner", nbtio::uuid_nbt(o)),
         None => nbtio::remove(e, "Owner"),

@@ -702,10 +702,10 @@ fn template_pieces_save_what_the_official_reader_needs() {
 }
 
 /// The fields kept for the game's reader fit in the room of the largest template piece kind
-/// (the igloo's offset): no growth per piece.
+/// (the igloo's, how far it went to the ground): no growth per piece.
 #[test]
 fn template_piece_kind_keeps_its_size() {
-    assert_eq!(std::mem::size_of::<TKind>(), 16);
+    assert_eq!(std::mem::size_of::<TKind>(), 12);
 }
 
 /// Piece compounds of the generated starts of every structure in a square around the origin

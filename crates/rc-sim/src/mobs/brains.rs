@@ -1315,15 +1315,16 @@ impl Server {
 
     /// Random jump within ±5/±2/±5 (no particles, outside blocks forbidden to cats) then
     /// loot from the gift table in front of them.
-    fn cat_morning_gift(&mut self, m: &mut Mob) {
+    pub(super) fn cat_morning_gift(&mut self, m: &mut Mob) {
         let b = m.block_pos();
         let x = f64::from(b[0] + m.rng.next_int_bound(11) - 5);
         let y = f64::from(b[1] + m.rng.next_int_bound(5) - 2);
         let z = f64::from(b[2] + m.rng.next_int_bound(11) - 5);
         self.mob_random_teleport(m, [x, y, z], "minecraft:cat_does_not_teleport_to");
         let c = m.block_pos();
-        let yaw = m.body_yaw.to_radians();
-        let at = [f64::from(c[0]) - f64::from(yaw.sin()), f64::from(c[1]), f64::from(c[2]) + f64::from(yaw.cos())];
+        let yaw = m.body_yaw * super::mth::DEG;
+        let (sin, cos) = (super::mth::sin(yaw), super::mth::cos(yaw));
+        let at = [f64::from(c[0]) - f64::from(sin), f64::from(c[1]), f64::from(c[2]) + f64::from(cos)];
         let ctx = crate::loot::Ctx::default();
         let drops = super::surface::loot(self, "minecraft:gameplay/cat_morning_gift", &ctx);
         for d in drops {
