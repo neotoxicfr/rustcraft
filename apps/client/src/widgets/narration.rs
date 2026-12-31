@@ -13,8 +13,10 @@ pub(crate) fn text_of(text: &[StyledChar]) -> String {
 
 /// Elements that a screen draws besides its panel.
 pub(crate) enum Extra {
-    /// Tab bar, the first element of the screen.
+    /// Tab bar, before the other elements of the screen.
     Tabs {
+        /// Name of the bar, when the screen has several.
+        bar: Option<String>,
         names: Vec<String>,
         shown: usize,
         hovered: Option<usize>,
@@ -45,14 +47,22 @@ impl Extra {
         }
     }
 
-    fn narrate(&self, out: &mut Reader<'_>) {
+    pub(crate) fn narrate(&self, out: &mut Reader<'_>) {
         match self {
             Extra::Slots { group, .. } => group.narrate(out),
             // The tab under the mouse, otherwise the one shown.
-            Extra::Tabs { names, shown, hovered, focused, hint } => {
+            Extra::Tabs { bar, names, shown, hovered, focused, hint } => {
                 let k = hovered.unwrap_or(*shown);
                 let Some(name) = names.get(k) else { return };
-                position(&mut out.nest(), "narrator.position.tab", k, names.len());
+                match bar {
+                    None => position(&mut out.nest(), "narrator.position.tab", k, names.len()),
+                    Some(bar) if names.len() > 1 => {
+                        let index = [k + 1, names.len()].map(|n| n.to_string());
+                        let index = tr(out.lang, "narrator.position.tab.index", &index);
+                        out.nest().tr(Part::Position, "narrator.position.tab.named", &[bar.clone(), index]);
+                    }
+                    Some(_) => {}
+                }
                 out.tr(Part::Title, "gui.narrate.tab", std::slice::from_ref(name));
                 out.add(Part::Hint, hint.clone());
                 if *focused {

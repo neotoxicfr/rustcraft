@@ -21,7 +21,7 @@ const NONE: ModifiersState = ModifiersState::empty();
 pub(crate) const OPENED: Due = Due::Whole { back: false };
 const BACK: Due = Due::Whole { back: true };
 pub(crate) const KEYBOARD: Due = Due::Changed(Trigger::Keyboard);
-const MOUSE: Due = Due::Changed(Trigger::Mouse);
+pub(crate) const MOUSE: Due = Due::Changed(Trigger::Mouse);
 
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
@@ -354,7 +354,7 @@ fn the_rank_is_said_among_the_components_that_can_be_used() {
     // The tabs are the first element: the one under the mouse, else the one shown.
     let tabs = |hovered, focused| {
         let names = vec!["A".into(), "B".into()];
-        Extra::Tabs { names, shown: 0, hovered, focused, hint: "Hint".into() }
+        Extra::Tabs { bar: None, names, shown: 0, hovered, focused, hint: "Hint".into() }
     };
     p = Panel::new(vec![button(1)]);
     let heard = |tabs| Ears::new().hear(&lang, OPENED, |out| p.narrate_among(out, true, &[tabs], &|_, _| {}));

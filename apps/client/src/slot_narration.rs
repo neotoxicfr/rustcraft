@@ -132,7 +132,7 @@ pub(crate) fn of_buttons(
     group
 }
 
-fn go_to_another(lang: &rc_text::Lang, what: &str, direction: &str) -> String {
+pub(crate) fn go_to_another(lang: &rc_text::Lang, what: &str, direction: &str) -> String {
     let direction = tr(lang, &format!("narration.group_navigation.usage.direction.{direction}"), &[]);
     tr(lang, &format!("narration.group_navigation.usage.{what}"), &[direction])
 }

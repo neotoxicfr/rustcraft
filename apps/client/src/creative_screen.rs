@@ -461,18 +461,24 @@ impl CreativeScreen {
         let mut nodes = slot_focus::grouped(Kind::Player, slots);
         let target = |k: usize| Target::Button(TABS + k as u32);
         for row in [true, false] {
-            let of_row = |k: usize| data.creative.tabs.get(k).is_some_and(|t| (t.row == 0) == row);
-            let mut tabs: Vec<_> = data.creative.tabs.iter().enumerate().collect();
-            tabs.retain(|&(k, _)| of_row(k) && self.visible(data, k));
-            tabs.sort_by_key(|(_, t)| t.right);
+            let tabs = self.row_of_tabs(data, row);
+            let chosen = tabs.iter().any(|t| t.0 == self.tab).then(|| target(self.tab));
             let tabs = tabs.into_iter().map(|(k, t)| (target(k), tab_rect(t, (gx, gy)))).collect();
-            nodes.push(Node::tabs(0, of_row(self.tab).then(|| target(self.tab)), tabs));
+            nodes.push(Node::tabs(0, chosen, tabs));
         }
         if self.kind(data) == CreativeKind::Search {
             let [x, y, w, h] = Self::search_rect((gx, gy));
             nodes.push(Node::button(0, SEARCH, (x, y, w, h)));
         }
         nodes
+    }
+
+    /// Tabs of the top row or of the bottom one, from left to right.
+    fn row_of_tabs<'d>(&self, data: &'d rc_data::VersionData, top: bool) -> Vec<(usize, &'d rc_data::CreativeTab)> {
+        let mut tabs: Vec<_> = data.creative.tabs.iter().enumerate().collect();
+        tabs.retain(|&(k, t)| (t.row == 0) == top && self.visible(data, k));
+        tabs.sort_by_key(|(_, t)| t.right);
+        tabs
     }
 
     /// Down on the last rows of the grid, or Up on its first ones, scrolls it by a row under the

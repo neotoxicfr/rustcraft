@@ -140,8 +140,15 @@ rank is read.
 - Trades, patterns of the loom, recipes of the stonecutter and enchantments: each list is one element, even
   empty, read by its button (its place in the list, or in a grid of 4 columns; `narrator.select` for the one
   chosen); with the focus it tells the arrows that go through it (`narration.group_navigation.usage.*`).
-- Creative inventory: the slots of the grid say their tab and their place in its whole list
-  (`narration.creative_item.located`), the slot that destroys says only its name.
+- Recipe book: in the Tab order, its tabs (as in § 6), its search field, its filter, the variants menu when it is
+  open or else the recipes of the page, and the page arrows that can be used, each an element; then its button. The
+  recipes are one grid of 5 columns, the variants one of the width of their menu, read by one recipe
+  (`narration.recipe`, the tooltip below its name for the page); with the focus the menu also tells how to close it
+  (`narration.recipe.usage.close`).
+- Creative inventory: two rows of tabs, first, each an element while it has the tab shown or the mouse; the place
+  of the tab is said with the name of the row (`narrator.position.tab.named`). The slots of the grid say their
+  tab and their place in its whole list (`narration.creative_item.located`), the slot that destroys says only its
+  name.
 - No title (the sentence starts with ". "): connection, world loading, progress, poem, command block, jigsaw,
   game mode switcher.
 - Chat: `chat_screen.title`, `chat_screen.usage`, and the text being typed by `chat_screen.message`.

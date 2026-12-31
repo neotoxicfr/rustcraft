@@ -2087,7 +2087,7 @@ impl RecipeBook {
                 continue;
             };
             if over {
-                self.hovered = narration::Hovered::Recipe(stack.clone(), shown.len() > 1);
+                self.hovered = narration::Hovered::Recipe(k % 20, stack.clone(), shown.len() > 1);
             }
             let scale = (squeeze, squeeze);
             if identical_display {
@@ -2217,6 +2217,9 @@ impl RecipeBook {
             let highlight = if over { "_highlighted" } else { "" };
             gui.sprite(&format!("{base}{state}{highlight}"), x as f32, y as f32, 24.0, 24.0, WHITE);
             let Some((e, _)) = self.known_recipes.get(&id) else { continue };
+            if over && let Some(result) = ctx.resolve(e.display.result()).into_iter().next() {
+                self.hovered = narration::Hovered::Variant(i, result);
+            }
             for (column, row, display) in overlay_cells(&e.display) {
                 let stacks = ctx.resolve(display);
                 if stacks.is_empty() {

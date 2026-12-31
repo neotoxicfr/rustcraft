@@ -10,7 +10,7 @@ use crate::slot_narration::{self as slots, Around, Told};
 use crate::widgets::{Extra, Kind, Panel, Widget, tr};
 
 impl CreativeScreen {
-    /// The tabs, the search field, then the slots.
+    /// The two rows of tabs, the search field, then the slots.
     pub(crate) fn narrate(
         &self,
         gui: &Gui,
@@ -23,13 +23,8 @@ impl CreativeScreen {
         let lang = &gui.lang;
         out.title(&[&tr(lang, "container.creative_inventory", &[])]);
         let corner = super::origin(gui);
+        let mut extras: Vec<_> = ["top", "bottom"].iter().filter_map(|r| self.told_tabs(gui, data, around, r)).collect();
         let mut widgets = Vec::new();
-        for (k, t) in data.creative.tabs.iter().enumerate().filter(|&(k, _)| self.visible(data, k)) {
-            let (x, y, w, h) = super::tab_rect(t, corner);
-            let name = tr(lang, "gui.narrate.tab", &[tr(lang, &t.title, &[])]);
-            let tab = Widget::new(super::TABS + k as u32 + 1, Kind::Button, x, y, w, h, Vec::new());
-            widgets.push(tab.saying(|s| (s.title, s.usage) = (Some(name), Some([String::new(), String::new()]))));
-        }
         if self.kind(data) == CreativeKind::Search {
             let [x, y, w, h] = Self::search_rect(corner);
             let field = Widget::new(super::SEARCH + 1, Kind::Field(Box::new(self.search.clone())), x, y, w, h, Vec::new());
@@ -37,13 +32,33 @@ impl CreativeScreen {
         }
         let read = |key, place, focused| self.told_slot(gui, data, inv, rules, around, (key, place, focused));
         let groups = slots::groups(&self.nodes_from(corner, data), around, out, &read);
-        let extras: Vec<_> = groups.into_iter().map(|group| Extra::Slots { before: None, group }).collect();
+        extras.extend(groups.into_iter().map(|group| Extra::Slots { before: None, group }));
         let mut panel = Panel::new(widgets);
         if let Some(Target::Button(id)) = around.focus {
             panel.focus_widget(id + 1);
         }
         panel.hover_at(around.mouse);
         panel.narrate_among(out, true, &extras, &|_, _| {});
+    }
+
+    /// A row of tabs, an element while it has the tab shown or the mouse.
+    fn told_tabs(&self, gui: &Gui, data: &rc_data::VersionData, around: &Around<'_>, row: &str) -> Option<Extra> {
+        let tabs = self.row_of_tabs(data, row == "top");
+        let shown = tabs.iter().position(|&(k, _)| k == self.tab);
+        let (mx, my) = around.mouse.map_or((-1, -1), |(x, y)| (x.floor() as i32, y.floor() as i32));
+        let hovered = tabs.iter().position(|(_, t)| {
+            let (x, y, w, h) = super::tab_rect(t, super::origin(gui));
+            (x..x + w).contains(&mx) && (y..y + h).contains(&my)
+        });
+        shown.or(hovered)?;
+        Some(Extra::Tabs {
+            bar: Some(tr(&gui.lang, &format!("narration.tab_navigation.{row}"), &[])),
+            names: tabs.iter().map(|(_, t)| tr(&gui.lang, &t.title, &[])).collect(),
+            shown: shown.unwrap_or_default(),
+            hovered,
+            focused: tabs.iter().any(|&(k, _)| around.focus == Some(Target::Button(super::TABS + k as u32))),
+            hint: String::new(),
+        })
     }
 
     fn told_slot(
@@ -87,5 +102,34 @@ impl CreativeScreen {
             }
         };
         Told { title, usage: usage.filter(|_| !around.spectator), hint: slots::hint(stack, around) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests_ecarts_m41::{Ears, KEYBOARD, Stage};
+
+    /// A row of tabs says its name and the place of the tab in it, and counts only with the tab shown.
+    #[test]
+    fn a_row_of_tabs_says_its_name() {
+        let Some(s) = Stage::new() else { return };
+        let mut data = rc_data::VersionData::default();
+        for (row, title) in [(0, "itemGroup.tools"), (0, "itemGroup.combat"), (1, "itemGroup.search")] {
+            let kind = CreativeKind::Search;
+            data.creative.tabs.push(rc_data::CreativeTab { kind, row, title: title.into(), ..Default::default() });
+        }
+        let c = CreativeScreen { tab: 1, ..Default::default() };
+        let focus = Some(Target::Button(super::super::TABS + 1));
+        let (name_of, tooltip_of) = (&|_: &_| String::new(), &|_: &_| String::new());
+        let around = Around { focus, mouse: None, name_of, tooltip_of, enchantments: &[], spectator: false };
+        assert!(c.told_tabs(&s.gui, &data, &around, "bottom").is_none());
+        let top = c.told_tabs(&s.gui, &data, &around, "top").expect("row");
+        let heard = Ears::new().hear(&s.gui.lang, KEYBOARD, |out| top.narrate(out));
+        assert!(heard.starts_with(&s.with("gui.narrate.tab", &[&s.t("itemGroup.combat")])), "{heard}");
+        let place = s.with("narrator.position.tab.index", &["2", "2"]);
+        let row = s.t("narration.tab_navigation.top");
+        assert!(heard.contains(&s.with("narrator.position.tab.named", &[&row, &place])), "{heard}");
+        assert!(heard.contains(&s.t("narration.tab_navigation.usage")), "{heard}");
     }
 }
