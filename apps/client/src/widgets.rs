@@ -129,6 +129,9 @@ pub struct TextField {
     pub centered: bool,
     /// Drop shadow of the text (true by default).
     pub shadow: bool,
+    /// In a bidirectional language, the text is shown in its reading order (lines of a sign), what is
+    /// before the cursor apart from what is after it.
+    pub(crate) as_shown: bool,
     /// Part displayed at the last draw: first character, abscissa of the text from the edge
     /// of the frame, cumulated widths (unrounded) of the following characters; used for the click.
     drawn: std::cell::RefCell<(usize, i32, Vec<f32>)>,
@@ -163,6 +166,7 @@ impl TextField {
             ghost: None,
             centered: false,
             shadow: true,
+            as_shown: false,
             drawn: Default::default(),
             styled: Default::default(),
         }
@@ -1908,7 +1912,17 @@ pub(crate) fn draw_field_blink(
     (drawn.0, drawn.1) = (offset, tx - x);
     drop(drawn);
     let sh = t.shadow;
-    gui.text_forward(q, shown, tx as f32, ty as f32, color, sh);
+    if t.as_shown && gui.lang.bidirectional {
+        let (before, after) = shown.split_at(t.cursor.clamp(offset, end) - offset);
+        let mut x = tx;
+        for part in [before, after] {
+            let part = crate::sign_edit::shown_line(part.to_vec(), true);
+            gui.text_forward(q, &part, x as f32, ty as f32, color, sh);
+            x += rc_text::width(gui, &part);
+        }
+    } else {
+        gui.text_forward(q, shown, tx as f32, ty as f32, color, sh);
+    }
     // Cursor position like the game: one pixel after the text that precedes it (nothing if the
     // visible part is empty), one less in insertion (cursor before the end, or full field). Out of
     // the visible part it is not drawn; the selection and the IME then take the start of the text or

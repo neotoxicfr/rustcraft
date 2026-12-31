@@ -711,6 +711,7 @@ impl crate::App {
         let actions = match (&mut self.special.overlay, &self.renderer, m) {
             (Some(Overlay::Book(b)), Some(r), Some(m)) => return b.motion(&r.gui, m, mods.shift_key()),
             (Some(Overlay::Book(b)), _, None) => return b.release(),
+            (Some(Overlay::Sign(s)), _, m) => return s.drag(m),
             (Some(Overlay::Op(op)), Some(r), Some(m)) => {
                 op.drag_info(&r.gui, m);
                 op.motion(m, mods)
@@ -734,7 +735,7 @@ impl crate::App {
                 self.book_action(a);
             }
             Overlay::Sign(mut sg) => {
-                let done = sg.press(gui, m, b);
+                let done = sg.press(gui, m, b, self.mods.shift_key());
                 self.special.overlay = Some(Overlay::Sign(sg));
                 if done {
                     self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
@@ -760,8 +761,7 @@ impl crate::App {
             }
             Overlay::Sign(mut sg) => {
                 let gui = self.renderer.as_ref().map(|r| &r.gui);
-                let pressed = sg.key_presses_done(k);
-                let done = sg.key(gui, k, mods, text);
+                let (done, pressed) = sg.key(gui, k, mods, text);
                 let edited = sg.take_edit();
                 let (pos, front, lines) = (sg.pos, sg.front, sg.lines());
                 self.special.overlay = Some(Overlay::Sign(sg));

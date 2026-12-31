@@ -77,9 +77,6 @@ impl App {
     /// search text again (cursor at the end, no selection).
     pub(crate) fn screen_resized(&mut self) {
         self.bed.leave_focused = false;
-        if let Some(crate::special::Overlay::Sign(s)) = &mut self.special.overlay {
-            s.resized();
-        }
         if !(self.screens.open || self.creative_ui.open) {
             return;
         }
@@ -680,7 +677,7 @@ impl App {
     /// Enter or Space comes up there; the end of a drag does not depend on the keys held with it.
     pub(crate) fn creative_focus_release(&mut self, m: (f32, f32)) {
         let dragged = self.creative_ui.drag.as_ref().map(|d| d.0);
-        let button = dragged.map_or(key_button(self.mods.control_key(), false), |b| key_button(b == 1, b == 2));
+        let button = dragged.map_or_else(|| key_button(self.mods.control_key(), false), |b| key_button(b == 1, b == 2));
         self.creative_release_with(button, m);
     }
 

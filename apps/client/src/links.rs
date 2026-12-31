@@ -522,8 +522,8 @@ pub(crate) fn click_in_chat(
 ) -> ChatClick {
     // Only a click something takes counts for the next double click, which wants the same button.
     let now = Instant::now();
-    if cmd.click(chat, m) {
-        chat.last_click.accept(now, u8::from(!left));
+    if left && cmd.click(chat, m) {
+        chat.last_click.accept(now, 0);
         return ChatClick::Done;
     }
     if !left {

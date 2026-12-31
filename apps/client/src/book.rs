@@ -688,7 +688,8 @@ impl Book {
 
     fn has_next(&self) -> bool {
         match &self.mode {
-            Mode::Edit { .. } => true,
+            // Until the last of a hundred pages: going on makes the page.
+            Mode::Edit { .. } => self.page < 99,
             Mode::Read { .. } => self.page + 1 < self.count(),
         }
     }
