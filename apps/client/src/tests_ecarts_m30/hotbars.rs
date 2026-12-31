@@ -185,7 +185,7 @@ fn shown_components_give_the_network_bytes() {
                 string("lit"),
                 vec![1],
                 string("true"),
-                vec![1, 10, 0, 1, component("damage"), 3, 2],
+                vec![1, 10, 3, 0, 1, b'a', 0, 0, 0, 1, 0, 1, component("damage"), 3, 2],
                 vec![0, component("custom_name"), 10, 0, 1, predicate("damage"), 10, 0],
                 vec![0; 5],
             ]
