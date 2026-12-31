@@ -79,6 +79,41 @@ fn tab_goes_through_the_whole_dialog() {
     assert_eq!((focus(&s), s.values()[0].text.as_str()), (Some(MULTI), "a\\nb"));
 }
 
+/// Something like an e-mail address typed in an input, on one line or several: red text for good and a
+/// tooltip. The text the server put there is not looked at.
+#[test]
+fn an_address_typed_in_an_input_is_warned_of() {
+    let Some(gui) = interface() else { return };
+    let mut s = laid_out(
+        &gui,
+        r#"{"type":"notice","title":"T","inputs":[{"type":"text","key":"a","label":"L","initial":"a@b.c","max_length":99},
+        {"type":"text","key":"b","label":"L","max_length":99,"multiline":{"height":60}}]}"#,
+    );
+    let state = |s: &Screen, id: u32| {
+        let w = ui(s).panel.get(id).expect("input");
+        let color = match &w.kind {
+            crate::widgets::Kind::Field(t) => t.text_color,
+            _ => ui(s).multis[0].text_color,
+        };
+        (color, w.tooltip.is_empty())
+    };
+    const PLAIN: (u32, bool) = (0xffe0_e0e0, true);
+    const WARNED: (u32, bool) = (0xffff_0000, false);
+    s.ui.as_mut().expect("laid out").panel.focus_widget(super::INPUT);
+    assert_eq!(state(&s, super::INPUT), PLAIN, "written by the server");
+    s.key(&gui, KeyCode::KeyD, Some("d"), NONE, false);
+    assert_eq!(state(&s, super::INPUT), WARNED);
+    s.ui.as_mut().expect("laid out").panel.focus_widget(MULTI + 1);
+    s.ui.as_mut().expect("laid out").panel.focus_widget(MULTI);
+    for (text, wanted) in [("me@", PLAIN), ("host", PLAIN), (".", PLAIN), (" x", PLAIN), (" me@host.x", WARNED)] {
+        s.key(&gui, KeyCode::KeyX, Some(text), NONE, false);
+        assert_eq!(state(&s, MULTI), wanted, "{text}");
+    }
+    s.key(&gui, KeyCode::Backspace, None, NONE, false);
+    s.key(&gui, KeyCode::Backspace, None, NONE, false);
+    assert_eq!(state(&s, MULTI), WARNED, "for good");
+}
+
 /// A dialog that comes after a key such as Tab gives the focus to its first component at once.
 #[test]
 fn a_dialog_opened_with_the_keyboard_starts_focused() {

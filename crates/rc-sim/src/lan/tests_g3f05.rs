@@ -1215,16 +1215,45 @@ fn door_crack_to_nearby_players() {
     assert!(drain(&t).iter().any(|e| matches!(e, Event::BlockDestruction { .. })), "player near");
 }
 
-/// Singleplayer F3 "Biome builder" line: computed by the server at the requested block (world of
-/// seed 7, value read off this generator); nothing before the server's first loop turn.
+/// Singleplayer F3 generator facts: the debug functions of the Overworld, then the biome builder's
+/// categories, computed by the server at the requested block (world of seed 7, values read off this
+/// generator); nothing before the server's first loop turn.
 #[test]
-fn generator_biome_builder_line() {
+fn generator_facts_of_the_f3_screen() {
     let mut t = open("gendbg");
     let gd = t.s.gen_debug.clone();
     assert!(gd.request([0, 64, 0]).is_empty());
     t.s.locate_gen(); // generator built: F3 does not wait for it
     t.s.gen_debug_tick();
-    assert_eq!(gd.request([0, 64, 0]), ["Biome builder PV: Mid C: Ocean E: 3 T: 2 H: 0".to_owned()]);
+    let facts = gd.request([0, 64, 0]);
+    let facts: Vec<(&str, &str)> = facts.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    let (functions, builder) = facts.split_at(9);
+    let labels: Vec<&str> = functions.iter().map(|f| f.0).collect();
+    assert_eq!(
+        labels,
+        [
+            "Final Density",
+            "Temperature",
+            "Vegetation",
+            "Continents",
+            "Erosion",
+            "Depth",
+            "Ridges",
+            "Peaks/Valleys",
+            "Prelim Surface"
+        ]
+    );
+    assert!(functions.iter().all(|(_, v)| v.rsplit_once('.').is_some_and(|(_, d)| d.len() == 3)), "{functions:?}");
+    assert_eq!(
+        builder,
+        [
+            ("(BB) Peaks/Valleys", "Mid"),
+            ("(BB) Continents", "Ocean"),
+            ("(BB) Erosion", "3"),
+            ("(BB) Temperature", "2"),
+            ("(BB) Humidity", "0")
+        ]
+    );
 }
 
 /// Singleplayer F3: a chunk converted from an old world (it keeps `blending_data`) adds
@@ -1238,7 +1267,7 @@ fn generator_lines_tell_an_old_generation_chunk() {
     t.s.locate_gen(); // generator built: F3 does not wait for it
     t.s.gen_debug_tick();
     let current = gd.request([0, 64, 0]);
-    assert!(!current.is_empty() && !current.iter().any(|l| l.starts_with("Blending")), "{current:?}");
+    assert!(!current.is_empty() && !current.iter().any(|(name, _)| name == "Blending"), "{current:?}");
     let Some(Some(c)) = t.s.chunks.get_mut(&(0, 0)) else { panic!("chunk (0, 0) not loaded") };
     let Nbt::Compound(root) = &mut c.root else { panic!("chunk compound") };
     let blending = vec![("min_section".to_owned(), Nbt::Int(0)), ("max_section".to_owned(), Nbt::Int(16))];
@@ -1248,7 +1277,7 @@ fn generator_lines_tell_an_old_generation_chunk() {
     t.s.gen_debug_tick();
     let lines = gd.request([1, 64, 0]);
     assert_eq!(lines.len(), current.len() + 1, "{lines:?}");
-    assert_eq!(lines.last().map(String::as_str), Some("Blending: Old"), "{lines:?}");
+    assert_eq!(lines.last(), Some(&("Blending".to_owned(), "Old".to_owned())), "{lines:?}");
 }
 
 /// Hands swapped by the host: the guest receives event 55 and no update of the two hands;

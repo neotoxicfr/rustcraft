@@ -418,7 +418,7 @@ pub fn draw_hover(gui: &mut Gui, q: &wgpu::Queue, h: &HoverEvent, m: (f32, f32),
         && let Some(st) = tips.stack(id, *count, components.as_ref())
     {
         gui.next_layer();
-        crate::special::item_tooltip(gui, q, tips.items, tips.enchantments, &st, m);
+        crate::special::item_tooltip(gui, q, tips.items, tips.enchantments, &st, m, false);
         return;
     }
     let lines = hover_lines(gui, h, tips.items.data, crate::screens::advanced());

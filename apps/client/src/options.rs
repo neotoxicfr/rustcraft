@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use rc_packets::play::ClientInformation;
 use winit::keyboard::KeyCode;
 
-/// Data version written at the head of the file (26.3).
+/// Data version written at the head of the file.
 pub use rc_data::game::DATA_VERSION;
 
 /// Type of an option and its form in the file.
@@ -93,6 +93,8 @@ const DEFS: &[(&str, Ty, D)] = &[
     ("glintSpeed", UNIT, F(0.5)),
     ("glintStrength", UNIT, F(0.75)),
     ("preferredGraphicsBackend", Enum(&["default", "opengl", "vulkan"]), S("default")),
+    // Kept for the official game sharing the file; without effect here, so not on the video screen.
+    ("preferDXGIPresent", Bool, B(false)),
     ("graphicsPreset", Enum(PRESETS), S("fancy")),
     ("prioritizeChunkUpdates", Int(0, 2), I(0)),
     ("fullscreen", Bool, B(false)),
@@ -104,6 +106,7 @@ const DEFS: &[(&str, Ty, D)] = &[
     ("maxAnisotropyBit", Int(1, 3), I(2)),
     ("textureFiltering", Int(0, 2), I(0)),
     ("maxFps", Int(10, 260), I(120)),
+    ("improvedFog", Bool, B(true)),
     ("improvedTransparency", Bool, B(false)),
     ("inactivityFpsLimit", Enum(&["minimized", "afk"]), S("afk")),
     ("mipmapLevels", Int(0, 4), I(4)),
@@ -243,7 +246,7 @@ pub const KEYS: &[(&str, &str, Cat, i32)] = &[
     ("key.pickItem", "key.mouse.middle", Cat::Gameplay, 0),
     ("key.command", "key.keyboard.slash", Cat::Multiplayer, 0),
     ("key.friends", "key.keyboard.o", Cat::Multiplayer, 0),
-    ("key.socialInteractions", "key.keyboard.p", Cat::Multiplayer, 0),
+    ("key.otherPlayers", "key.keyboard.p", Cat::Multiplayer, 0),
     ("key.toggleGui", "key.keyboard.f1", Cat::Misc, 0),
     ("key.toggleSpectatorShaderEffects", "key.keyboard.f4", Cat::Misc, 0),
     ("key.screenshot", "key.keyboard.f2", Cat::Misc, 0),
@@ -253,6 +256,7 @@ pub const KEYS: &[(&str, &str, Cat, i32)] = &[
     ("key.spectatorOutlines", "key.keyboard.unknown", Cat::Spectator, 0),
     ("key.spectatorHotbar", "key.mouse.middle", Cat::Spectator, 0),
     ("key.swapOffhand", "key.keyboard.f", Cat::Inventory, 0),
+    ("key.repeatRecipeOrTrade", "key.keyboard.r", Cat::Inventory, 0),
     ("key.saveToolbarActivator", "key.keyboard.c", Cat::Creative, 0),
     ("key.loadToolbarActivator", "key.keyboard.x", Cat::Creative, 0),
     ("key.advancements", "key.keyboard.l", Cat::Misc, 0),
@@ -300,7 +304,7 @@ pub const MODEL_PARTS: [&str; 7] =
     ["cape", "jacket", "left_sleeve", "right_sleeve", "left_pants_leg", "right_pants_leg", "hat"];
 
 /// "Quality" settings: changing them switches the preset to Custom (§ 3.1).
-pub const QUALITY: [&str; 17] = [
+pub const QUALITY: [&str; 18] = [
     "biomeBlendRadius",
     "renderDistance",
     "prioritizeChunkUpdates",
@@ -314,6 +318,7 @@ pub const QUALITY: [&str; 17] = [
     "menuBackgroundBlurriness",
     "cloudRange",
     "cutoutLeaves",
+    "improvedFog",
     "improvedTransparency",
     "textureFiltering",
     "maxAnisotropyBit",
@@ -533,15 +538,25 @@ impl Default for Options {
 }
 
 impl Options {
-    /// Reading the text of `options.txt` (without preset); invalid lines ignored.
+    /// Reading the text of `options.txt` (without preset); invalid lines ignored. A file of an older
+    /// data version (none written: the oldest) is brought up to date like the game does: before 5117
+    /// the graphics API goes back to its default, before 5121 the key of the other players has its
+    /// old name.
     pub fn parse(text: &str) -> Options {
         let mut o = Options::default();
+        let version = text.lines().find_map(|l| l.strip_prefix("version:")).and_then(|v| v.trim().parse().ok());
+        let version: i32 = version.unwrap_or(0);
         for line in text.lines() {
             let Some((k, v)) = line.split_once(':') else {
                 if !line.trim().is_empty() {
                     eprintln!("options: line ignored '{line}'");
                 }
                 continue;
+            };
+            let k = match k {
+                "preferredGraphicsBackend" if version < 5117 => continue,
+                "key_key.socialInteractions" if version < 5121 => "key_key.otherPlayers",
+                k => k,
             };
             let Some(&i) = index().get(k) else { continue };
             match decode(def(i).0, v) {
@@ -738,6 +753,7 @@ impl Options {
         self.set("menuBackgroundBlurriness", int([2, 5, 5]));
         self.set("cloudRange", int([32, 64, 128]));
         self.set("cutoutLeaves", Val::B(k > 0));
+        self.set("improvedFog", Val::B(k > 0));
         self.set("improvedTransparency", Val::B(k == 2));
         self.set("weatherRadius", int([5, 10, 10]));
         self.set("maxAnisotropyBit", int([1, 1, 2]));
@@ -783,6 +799,10 @@ impl Options {
         f * f * f * 8.0
     }
 }
+
+/// Name of no key: an action nothing is bound to, and what [`key_name`] gives for a key the game
+/// has no name for.
+pub const UNBOUND: &str = "key.keyboard.unknown";
 
 /// Keyboard key names (`key.keyboard.*`) of winit's physical codes.
 pub fn key_name(k: KeyCode) -> &'static str {
@@ -865,7 +885,8 @@ mod tests {
     #[test]
     fn unclean_start_resets_fullscreen_and_api() {
         let mut o = Options::parse(
-            "startedCleanly:false
+            "version:5141
+startedCleanly:false
 fullscreen:true
 fullscreenResolution:1920x1080@60:24
 preferredGraphicsBackend:vulkan
@@ -881,7 +902,8 @@ preferredGraphicsBackend:vulkan
         o.begin_startup(false);
         assert_eq!(o.s("preferredGraphicsBackend"), "opengl");
         let mut o = Options::parse(
-            "startedCleanly:false
+            "version:5141
+startedCleanly:false
 preferredGraphicsBackend:vulkan
 ",
         );
@@ -892,7 +914,8 @@ preferredGraphicsBackend:vulkan
     #[test]
     fn clean_start_keeps_settings() {
         let mut o = Options::parse(
-            "fullscreen:true
+            "version:5141
+fullscreen:true
 preferredGraphicsBackend:vulkan
 ",
         );
@@ -987,6 +1010,45 @@ preferredGraphicsBackend:vulkan
         let mut d = Options::default();
         d.apply_preset();
         assert_eq!((d.i("renderDistance"), d.i("cloudRange"), d.i("textureFiltering")), (16, 64, 1));
+    }
+
+    /// Improved fog: off with the Fast preset, on with the two others and by default; a preset other
+    /// than Custom also puts improved transparency back at each startup.
+    #[test]
+    fn presets_set_the_improved_fog_and_transparency() {
+        let read = |preset: &str| {
+            let mut o = Options::parse(&format!(
+                "graphicsPreset:\"{preset}\"\nimprovedFog:false\nimprovedTransparency:true\n"
+            ));
+            o.apply_preset();
+            (o.b("improvedFog"), o.b("improvedTransparency"))
+        };
+        assert_eq!(read("fast"), (false, false));
+        assert_eq!(read("fancy"), (true, false));
+        assert_eq!(read("fabulous"), (true, true));
+        assert_eq!(read("custom"), (false, true), "kept as written");
+        assert!(Options::default().b("improvedFog"));
+        assert!(QUALITY.contains(&"improvedFog"), "changing it makes the preset Custom");
+    }
+
+    /// Old files: graphics API back to its default before 5117, renamed key before 5121.
+    #[test]
+    fn files_of_older_versions_are_brought_up_to_date() {
+        let text = |version: &str| {
+            Options::parse(&format!(
+                "{version}preferredGraphicsBackend:\"opengl\"\nkey_key.socialInteractions:key.keyboard.k\n"
+            ))
+        };
+        for (version, api, key) in [
+            ("", "default", "key.keyboard.k"),
+            ("version:5116\n", "default", "key.keyboard.k"),
+            ("version:5117\n", "opengl", "key.keyboard.k"),
+            ("version:5120\n", "opengl", "key.keyboard.k"),
+            ("version:5121\n", "opengl", "key.keyboard.p"),
+        ] {
+            let o = text(version);
+            assert_eq!((o.s("preferredGraphicsBackend"), o.s("key_key.otherPlayers")), (api, key), "{version}");
+        }
     }
 
     /// Fabulous: anisotropic filtering, or RGSS on a device whose anisotropy has known issues

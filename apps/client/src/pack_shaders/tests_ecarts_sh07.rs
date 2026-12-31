@@ -10,7 +10,7 @@ use super::*;
 use crate::blur::Blur;
 use crate::blur::tests::{TestFrame, difference, test_image};
 use crate::commands::CommandUi;
-use crate::debug_screen::post_line;
+use crate::debug_screen::effect_ids;
 use crate::misc::Misc;
 use crate::options::Options;
 use crate::pack_stack::{PackStack, VANILLA};
@@ -114,8 +114,8 @@ fn the_list_of_a_frame_with_packs() {
     let every_frame = number("minecraft:end_of_frame");
     let expected = [every_frame, Effect::Spider, number("mine:a/own"), Effect::Invert, number("creeper")];
     assert_eq!(list, expected);
-    let line = "Post: minecraft:end_of_frame, minecraft:spider, mine:a/own, minecraft:invert, minecraft:creeper";
-    assert_eq!(post_line(&list, Some(&packs)).as_deref(), Some(line));
+    let ids = "minecraft:end_of_frame, minecraft:spider, mine:a/own, minecraft:invert, minecraft:creeper";
+    assert_eq!(effect_ids(&list, Some(&packs)).as_deref(), Some(ids));
     misc.effects(Some(3), Some("creeper"), false, None, &mut list);
     assert_eq!(list, [Effect::Spider, Effect::Invert, Effect::Creeper], "without a pack");
 }

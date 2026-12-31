@@ -1653,12 +1653,11 @@ impl CreateWorld {
         gui.sprite_tiled("bg/header_separator", f(x0 + 3 * tw), f(TAB_H - 2), f(w), f(TAB_H), 32.0, 2.0, 0.0, 0.0);
         let hovered = mouse.and_then(|m| self.tab_at(w, m));
         self.tab_hover = hovered;
-        let focused = self.tabs.get(&self.panel);
+        let highlighted = if self.panel.keyboard { self.tabs.get(&self.panel) } else { hovered };
         for (i, key) in TABS.iter().enumerate() {
             let x = x0 + tw * i as i32;
             let selected = i == self.tab;
-            let hl = hovered == Some(i);
-            let s = match (selected, hl || focused == Some(i)) {
+            let s = match (selected, highlighted == Some(i)) {
                 (true, true) => "widget/tab_selected_highlighted",
                 (true, false) => "widget/tab_selected",
                 (false, true) => "widget/tab_highlighted",
@@ -1674,7 +1673,7 @@ impl CreateWorld {
             }
             let top = if selected { 0 } else { 3 };
             widgets::scrolling_text(gui, q, &label, x + 1, top, x + tw - 1, TAB_H, 0xffff_ffff, time);
-            if hl {
+            if hovered == Some(i) {
                 widgets::request_cursor(widgets::Cursor::Hand);
             }
         }

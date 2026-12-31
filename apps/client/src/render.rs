@@ -1253,7 +1253,14 @@ impl Renderer {
         v
     }
 
-    /// Terrain in grouped indirect draws (F3 line `Terrain Rendering`).
+    /// The mesh held of the column has something to draw.
+    pub fn draws_column(&self, key: (i32, i32)) -> bool {
+        self.columns.get(&key).is_some_and(|c| {
+            c.in_pack.is_some() || [c.face_alloc, c.fluid_alloc, c.trans_alloc].iter().any(|range| range.1 > 0)
+        })
+    }
+
+    /// Terrain in grouped indirect draws (F3 fact "Multi-draw").
     pub fn uses_indirect(&self) -> bool {
         self.indirect_ok
     }

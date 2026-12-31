@@ -269,9 +269,9 @@ impl FramePacing {
 
 impl crate::App {
     /// Shortest time between two frame starts, `None` = no limit: the frame limit (`maxFps`, 60
-    /// outside a world, 10 minimised or in exclusive fullscreen without focus, 30 then 10 after 1
-    /// and 10 min without input) and the cap that goes with vertical sync. Automatic captures are
-    /// not limited (measurements), except `RUSTCRAFT_FPSLIMIT=1`.
+    /// outside a world, 10 minimised, 30 then 10 after 1 and 10 min without input) and the cap that
+    /// goes with vertical sync. Automatic captures are not limited (measurements), except
+    /// `RUSTCRAFT_FPSLIMIT=1`.
     fn frame_period_in_force(&self) -> Option<Duration> {
         let r = self.renderer.as_ref()?;
         let forced = rc_data::env_str!("RUSTCRAFT_FPSLIMIT") == Some("1");

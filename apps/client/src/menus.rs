@@ -260,7 +260,7 @@ fn rows(id: Id, opts: &Options) -> Vec<Row> {
                     &[
                         ("default", "options.graphicsApi.default"),
                         ("opengl", "options.graphicsApi.opengl"),
-                        ("vulkan", "options.graphicsApi.vulkan"),
+                        ("vulkan", "options.graphicsApi.vulkanNonExperimental"),
                     ],
                 ),
             ]));
@@ -300,7 +300,7 @@ fn rows(id: Id, opts: &Options) -> Vec<Row> {
                 Slider("menuBackgroundBlurriness", "options.accessibility.menu_background_blurriness"),
                 Slider("cloudRange", "options.renderCloudsDistance"),
                 Bool("cutoutLeaves", "options.cutoutLeaves"),
-                Bool("improvedTransparency", "options.improvedTransparency"),
+                Slider("weatherRadius", "options.weatherRadius"),
                 Choice(
                     "textureFiltering",
                     "options.textureFiltering",
@@ -312,7 +312,8 @@ fn rows(id: Id, opts: &Options) -> Vec<Row> {
                 ),
                 // Inactive (value still shown) unless the filtering is anisotropic.
                 Slider(MAX_ANISOTROPY, "options.maxAnisotropy"),
-                Slider("weatherRadius", "options.weatherRadius"),
+                Bool("improvedFog", "options.improvedFog"),
+                Bool(IMPROVED_TRANSPARENCY, "options.improvedTransparency"),
             ]));
             r.push(Row::Header("options.video.preferences.header"));
             r.extend(pairs(&[
@@ -462,11 +463,6 @@ fn rows(id: Id, opts: &Options) -> Vec<Row> {
         ]),
         // Friends list: Microsoft account service, unavailable (like the game offline).
         Id::Online => {
-            let presence = match opts.s("sharePresence") {
-                "none" => "options.sharePresence.none",
-                "limited" => "options.sharePresence.limited",
-                _ => "options.sharePresence.all",
-            };
             let notif = if opts.b("inGameNotification") { "options.on" } else { "options.off" };
             vec![
                 Row::Header("options.online.friends.header"),
@@ -476,9 +472,8 @@ fn rows(id: Id, opts: &Options) -> Vec<Row> {
                 ),
                 Row::Pair(
                     OffValue("options.inGameNotification", notif),
-                    Some(OffValue("options.sharePresence", presence)),
+                    Some(Link("options.online.xboxSettings", "https://aka.ms/MinecraftJavaXboxPrivacyAndSafety")),
                 ),
-                Row::Big(Link("options.online.xboxSettings", "https://aka.ms/MinecraftJavaXboxPrivacyAndSafety")),
                 Row::Header("options.online.servers.header"),
                 Row::Big(Bool("allowServerListing", "options.allowServerListing")),
                 Row::Header("options.online.realms.header"),
@@ -1399,16 +1394,21 @@ impl Menus {
         }
         self.layout(gui, o);
         if let Some(s) = self.stack.last_mut()
-            && let Some(i) = s.waiting.take()
+            && let Some(i) = s.waiting
         {
-            let name = if k == KeyCode::Escape { "key.keyboard.unknown" } else { options::key_name(k) };
+            let name = if k == KeyCode::Escape { options::UNBOUND } else { options::key_name(k) };
+            // A key without a name binds nothing: the screen keeps waiting.
+            if name == options::UNBOUND && k != KeyCode::Escape {
+                return Vec::new();
+            }
+            s.waiting = None;
             o.set(&format!("key_{}", KEYS[i].0), Val::S(name.to_owned()));
             s.size = (-2, -2);
             return vec![Action::Save];
         }
         // Social interactions: their own key closes them, unless it goes to the search field.
         if self.stack.last().is_some_and(|s| s.id == Id::Social && !s.panel.typing())
-            && options::key_name(k) == o.s("key_key.socialInteractions")
+            && options::key_name(k) == o.s("key_key.otherPlayers")
         {
             let mut out = Vec::new();
             self.pop(o, &mut out);
@@ -1722,6 +1722,7 @@ fn opt_widget(gui: &Gui, o: &Options, opt: &Opt, id: u32, x: i32, y: i32, w: i32
     };
     // Tooltips specific to certain settings (`<key>.tooltip`).
     let tip = match *opt {
+        Opt::Bool(IMPROVED_TRANSPARENCY, _) => "options.improvedTransparency.oitWithCloudsInFog.tooltip".into(),
         // `….button` (new Realms): tooltip without this suffix.
         Opt::Bool(_, name) | Opt::Choice(_, name, _) | Opt::Slider(_, name) => {
             format!("{}.tooltip", name.strip_suffix(".button").unwrap_or(name))
@@ -1790,6 +1791,7 @@ fn wheel_scale(cur: i32, max: u32, dy: f64) -> Option<i32> {
 const GRAPHICS_API: &str = "preferredGraphicsBackend";
 const MAX_ANISOTROPY: &str = "maxAnisotropyBit";
 const DIRECTIONAL_AUDIO: &str = "directionalAudio";
+const IMPROVED_TRANSPARENCY: &str = "improvedTransparency";
 
 /// Tooltip of the directional audio switch: one per state.
 fn directional_audio_tooltip(o: &Options) -> &'static str {
@@ -1803,8 +1805,7 @@ fn restart_required(o: &Options) -> bool {
 }
 
 /// Graphics API tooltip: "restart required" if the value differs from that of the
-/// startup, the general text, then the Vulkan warning when it is chosen (empty
-/// lines between the blocks, like the game).
+/// startup, then the general text (an empty line between them, like the game).
 fn graphics_api_tooltip(gui: &Gui, o: &Options) -> String {
     let t = |k: &str| tr(&gui.lang, k, &[]);
     let mut lines = Vec::new();
@@ -1813,10 +1814,6 @@ fn graphics_api_tooltip(gui: &Gui, o: &Options) -> String {
         lines.push(String::new());
     }
     lines.push(t("options.graphicsApi.tooltip"));
-    if o.s(GRAPHICS_API) == "vulkan" {
-        lines.push(String::new());
-        lines.push(t("options.graphicsApi.tooltip.vulkan"));
-    }
     lines.join("\n")
 }
 
@@ -1997,7 +1994,7 @@ fn build(
                 let others: Vec<String> = (0..KEYS.len())
                     .filter(|&j| {
                         j != i
-                            && key != "key.keyboard.unknown"
+                            && key != options::UNBOUND
                             && bound(j) == key
                             && !(o.is_default(&format!("key_{}", KEYS[i].0))
                                 && o.is_default(&format!("key_{}", KEYS[j].0)))

@@ -1,6 +1,6 @@
-//! F3 view of the chunks the integrated server holds (`visualize_chunks_on_server`,
-//! `debug-f3.md` § 8): texts floating over the chunks around the camera, and the map of the F3
-//! screen. The server's side is `rc_sim::debug_chunks`.
+//! F3 views of the chunks the integrated server holds (`debug-f3.md` § 8): texts floating over the
+//! chunks around the camera (`visualize_chunks_on_server`), and the map of the F3 screen
+//! (`chunk_load_status`). The server's side is `rc_sim::debug_chunks`.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -103,13 +103,21 @@ fn take_snapshot(s: &Scene<'_>, server: &DebugChunks, dim: &str, now: Instant) -
     Snapshot { taken: now, chunks: chunks.map(|c| (c, s.grid.get(c.0, c.1).is_some())).collect() }
 }
 
-/// Map of the F3 screen in the middle of the screen: one cell of 4 pixels per chunk, one pixel
+/// Side of a chunk on the map, and from one chunk to the next.
+const CELL: i32 = 3;
+const STEP: i32 = CELL + 2;
+
+/// Side of the map of the chunks within `radius` of the player's.
+pub(crate) fn map_side(radius: i32) -> i32 {
+    (2 * radius + 1) * STEP - 1
+}
+
+/// Map of the F3 screen, top left corner at (x, y): one cell of 3 pixels per chunk, two pixels
 /// apart, over a red mark at the player's chunk.
-pub(crate) fn draw_map(gui: &mut Gui, width: f32, height: f32, map: &ChunkView) {
-    const CELL: i32 = 4;
-    const STEP: i32 = CELL + 1;
-    let (middle_x, middle_y) = (width as i32 / 2, height as i32 / 2);
-    let total = (2 * map.radius + 1) * STEP - 1;
+pub(crate) fn draw_map(gui: &mut Gui, x: i32, y: i32, map: &ChunkView) {
+    let half = map_side(map.radius) / 2;
+    let (middle_x, middle_y) = (x + half, y + half);
+    let total = (2 * map.radius + 1) * STEP - 2;
     let mark = STEP / 2 + 1;
     let mut square = |x: i32, y: i32, side: i32, color: u32| {
         gui.fill(x as f32, y as f32, (x + side) as f32, (y + side) as f32, color);
@@ -128,9 +136,8 @@ pub(crate) fn draw_map(gui: &mut Gui, width: f32, height: f32, map: &ChunkView) 
 impl App {
     /// Map of the F3 screen: the chunks the integrated server holds around the player (last answer;
     /// asked again every frame the entry shows).
-    pub(crate) fn debug_chunk_map(&self, in_world: bool) -> Option<Arc<ChunkView>> {
-        let shown = in_world && self.debug.is_on("visualize_chunks_on_server");
-        let solo = self.solo.as_ref().filter(|_| shown)?;
+    pub(crate) fn debug_chunk_map(&self) -> Option<Arc<ChunkView>> {
+        let solo = self.solo.as_ref()?;
         let chunk = |v: f64| (v.floor() as i32) >> 4;
         let center = (chunk(self.player.pos[0]), chunk(self.player.pos[2]));
         solo.debug_chunks.ask(Use::Map, &self.dimension, center, MAP_RADIUS);

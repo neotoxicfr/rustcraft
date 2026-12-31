@@ -79,13 +79,16 @@ pub const FULLSCREEN: usize = 22;
 pub const SPECTATOR_OUTLINES: usize = 23;
 pub const SPECTATOR_HOTBAR: usize = 24;
 pub const SWAP: usize = 25;
-pub const SAVE_TOOLBAR: usize = 26;
-pub const LOAD_TOOLBAR: usize = 27;
-pub const ADVANCEMENTS: usize = 28;
-pub const QUICK_ACTIONS: usize = 29;
-pub const HOTBAR: usize = 32;
+/// Repeats the last recipe or trade in the screens that have one.
+#[allow(dead_code, reason = "read by the inventory screens")]
+pub const REPEAT_RECIPE: usize = 26;
+pub const SAVE_TOOLBAR: usize = 27;
+pub const LOAD_TOOLBAR: usize = 28;
+pub const ADVANCEMENTS: usize = 29;
+pub const QUICK_ACTIONS: usize = 30;
+pub const HOTBAR: usize = 33;
 /// Game assignments tracked here (the F3 debug keys stay in `debug_keys.rs`).
-const N: usize = 41;
+const N: usize = 42;
 /// Screen, or menu of the spectator, that an action asks for in the game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Opens {
@@ -104,8 +107,8 @@ pub(crate) fn opens(i: usize) -> Option<Opens> {
     }
 }
 
-const DEBUG_OVERLAY: usize = 30;
-const DEBUG_MODIFIER: usize = 31;
+const DEBUG_OVERLAY: usize = 31;
+const DEBUG_MODIFIER: usize = 32;
 
 /// Named key (`key.keyboard.w`, `key.mouse.left`, `key.mouse.4`…); `None` if free.
 pub fn parse(name: &str) -> Option<Input> {
@@ -778,7 +781,7 @@ mod tests {
             (PLAYERLIST, "key.playerlist"),
             (PICK, "key.pickItem"),
             (COMMAND, "key.command"),
-            (SOCIAL, "key.socialInteractions"),
+            (SOCIAL, "key.otherPlayers"),
             (TOGGLE_GUI, "key.toggleGui"),
             (SPECTATOR_SHADER, "key.toggleSpectatorShaderEffects"),
             (SCREENSHOT, "key.screenshot"),
@@ -788,6 +791,7 @@ mod tests {
             (SPECTATOR_OUTLINES, "key.spectatorOutlines"),
             (SPECTATOR_HOTBAR, "key.spectatorHotbar"),
             (SWAP, "key.swapOffhand"),
+            (REPEAT_RECIPE, "key.repeatRecipeOrTrade"),
             (SAVE_TOOLBAR, "key.saveToolbarActivator"),
             (LOAD_TOOLBAR, "key.loadToolbarActivator"),
             (ADVANCEMENTS, "key.advancements"),

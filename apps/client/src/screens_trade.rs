@@ -358,7 +358,7 @@ pub fn draw_front(cx: &mut Ctx<'_, '_>, c: &Container) {
             None
         };
         if let Some(st) = st {
-            crate::special::item_tooltip(cx.gui, cx.queue, cx.it, cx.enchantments, &st, m);
+            crate::special::item_tooltip(cx.gui, cx.queue, cx.it, cx.enchantments, &st, m, false);
         }
         return;
     }

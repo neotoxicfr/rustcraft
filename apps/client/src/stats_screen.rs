@@ -487,6 +487,7 @@ impl StatsScreen {
             let rh = self.row_h();
             let mut l = List::new(0, HEADER, w, h - HEADER - FOOTER, ROW_WIDTH, rh);
             l.custom_rows = true;
+            l.selectable = self.tab != 1;
             l.background = false;
             l.separators = self.tab == 1;
             l.entries = (0..self.rows()).map(|i| Entry { top: i as i32 * rh, h: rh, label: Vec::new() }).collect();
@@ -738,7 +739,7 @@ impl StatsScreen {
         let texts = &mut self.texts;
         let sort = self.sort;
         let mut header_tip: Option<(usize, (i32, i32))> = None;
-        let mut item_tip: Option<(usize, (i32, i32))> = None;
+        let mut item_tip: Option<usize> = None;
         let lang = std::sync::Arc::clone(&gui.lang);
         self.panel.draw_with(gui, q, mouse, time, &mut |gui, q, l| {
             for i in 0..l.entries.len() {
@@ -805,7 +806,7 @@ impl StatsScreen {
                         if mouse.is_some_and(|(mx, my)| {
                             mx >= f(xc) && mx < f(xc + 18) && my >= f(top) && my < f(top + 18) && my >= f(l.y)
                         }) {
-                            item_tip = Some((i - 1, (xc + 18, top + 18)));
+                            item_tip = Some(i - 1);
                         }
                     }
                     _ => {
@@ -846,12 +847,11 @@ impl StatsScreen {
             let tip = chars(&tr(&gui.lang, &format!("stat_type.minecraft.{}", COLUMNS[c].2), &[]));
             widgets::draw_tooltip(gui, q, &[tip], (bx, by, 18, 18), mouse);
         }
-        if let Some((k, (ax, ay))) = item_tip {
+        if let Some(k) = item_tip
+            && let Some((mx, my)) = mouse
+        {
             let stack = &self.items[k].stack;
-            let advanced = crate::screens::advanced();
-            let tooltip = crate::tooltips::shared_cache::item_tooltip(stack, it, &[], gui, advanced, false);
-            // Anchor at the bottom-right corner of the slot, usual offset (+12, −12) included.
-            crate::screens::draw_tooltip(gui, q, &tooltip.lines, tooltip.width, ax, ay);
+            crate::special::item_tooltip(gui, q, it, &[], stack, (mx, my), true);
         }
     }
 
@@ -874,8 +874,8 @@ impl StatsScreen {
             let x = x0 + tw * i as i32;
             let selected = i == self.tab;
             let active = self.loaded && self.active[i] || i == 0;
-            let hl = hovered == Some(i) && active;
-            let s = match (selected, hl || focused == Some(i)) {
+            let highlighted = if self.panel.keyboard { focused } else { hovered.filter(|_| active) };
+            let s = match (selected, highlighted == Some(i)) {
                 (true, true) => "widget/tab_selected_highlighted",
                 (true, false) => "widget/tab_selected",
                 (false, true) => "widget/tab_highlighted",
@@ -904,13 +904,13 @@ impl StatsScreen {
             let top = if selected { 0 } else { 3 };
             widgets::scrolling_text(gui, q, label, x + 1, top, x + tw - 1, HEADER, color, time);
         }
-        if let Some(i) = hovered.or_else(|| focused.filter(|_| self.panel.keyboard))
+        if let Some(i) = if self.panel.keyboard { focused } else { hovered }
             && self.loaded
             && !self.active[i]
         {
             let tip = chars(&tr(&gui.lang, "gui.stats.none_found", &[]));
             let x = x0 + tw * i as i32;
-            widgets::draw_tooltip(gui, q, &[tip], (x, 0, tw, HEADER), mouse.filter(|_| hovered.is_some()));
+            widgets::draw_tooltip(gui, q, &[tip], (x, 0, tw, HEADER), mouse.filter(|_| !self.panel.keyboard));
         }
     }
 }

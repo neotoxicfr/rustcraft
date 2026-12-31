@@ -345,8 +345,8 @@ fn keys_still_click_with_an_item_held() {
     assert_eq!(outside, [Click { slot: -999, button: 2, mode: 3 }]);
 }
 
-/// A window resized makes the sign editor anew: "Done" has the focus if the last input was Tab or an
-/// arrow, whatever was typed since, and loses it if it was the mouse.
+/// A window resized makes the sign editor anew: "Done" has the focus if the last input was Tab,
+/// whatever was typed since, and loses it if it was the mouse.
 #[test]
 fn resized_sign_editor_gives_the_focus_by_the_last_input() {
     use crate::sign_edit::tests::sign_of;
@@ -356,7 +356,9 @@ fn resized_sign_editor_gives_the_focus_by_the_last_input() {
     assert!(!sign.key_presses_done(KeyCode::Space), "typed only");
     sign.key(None, KeyCode::ArrowDown, NONE, None);
     sign.key(None, KeyCode::KeyC, NONE, Some("c"));
-    assert!(!sign.key_presses_done(KeyCode::Space), "not before the resize");
+    sign.resized();
+    assert!(!sign.key_presses_done(KeyCode::Space), "the input of the sign takes the arrows");
+    sign.key(None, KeyCode::Tab, NONE, None);
     sign.resized();
     assert!(sign.key_presses_done(KeyCode::Space));
     let Some(e) = tests_opt::env() else { return };
