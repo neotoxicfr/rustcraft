@@ -15,6 +15,7 @@ use crate::hud::HotbarItems;
 use crate::kept_text::Kept;
 use crate::screens::{Cached, decorate, refresh};
 use crate::stack::{ComponentIds, StackRef};
+use crate::tooltips::shared_cache::ItemTooltip;
 
 /// Reduced fraction `n / d` (d > 0).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -550,7 +551,7 @@ fn draw_image(
     if let Some(name) = chosen {
         let anchor = selected_anchor(x, y, w, name.width);
         let lines = std::slice::from_ref(&name.chars);
-        crate::screens::draw_tooltip_ex(gui, queue, lines, name.width, anchor, true, name.style.as_deref());
+        crate::screens::draw_tooltip_ex(gui, queue, lines, name.width, anchor, 1, name.style.as_deref());
     }
 }
 
@@ -574,22 +575,21 @@ fn progress(gui: &mut Gui, queue: &wgpu::Queue, x: i32, y: i32, w: Frac, label: 
     }
 }
 
-/// Full tooltip of a container: first line, image, other lines.
+/// Full tooltip of a container: lines of the name, image, other lines.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_tooltip(
     gui: &mut Gui,
     queue: &wgpu::Queue,
     it: &HotbarItems<'_>,
     ctx: &Ctx<'_>,
-    lines: &[Vec<StyledChar>],
+    tooltip: &ItemTooltip,
     items: &[ItemStack],
     selected: i32,
     (mx, my): (i32, i32),
-    style: Option<&str>,
 ) {
     // `=0`: weight and texts of the tooltip rebuilt on every frame (old path).
     let keep = rc_data::opt_switch!("RUSTCRAFT_OPT_BUNDLE_TOOLTIP_CACHE");
-    draw_tooltip_with(gui, queue, it, ctx, lines, items, selected, (mx, my), style, keep);
+    draw_tooltip_with(gui, queue, it, ctx, tooltip, items, selected, (mx, my), keep);
 }
 
 /// [`draw_tooltip`]; `keep`: weight and texts kept between frames ([`tooltip_texts`]).
@@ -599,31 +599,32 @@ fn draw_tooltip_with(
     queue: &wgpu::Queue,
     it: &HotbarItems<'_>,
     ctx: &Ctx<'_>,
-    lines: &[Vec<StyledChar>],
+    tooltip: &ItemTooltip,
     items: &[ItemStack],
     selected: i32,
     (mx, my): (i32, i32),
-    style: Option<&str>,
     keep: bool,
 ) {
     let (texts, chosen) = tooltip_texts(gui, ctx, items, selected, keep);
+    let (lines, style) = (&tooltip.lines, tooltip.style.as_deref());
+    let (title, others) = lines.split_at(tooltip.title_lines.clamp(1, lines.len().max(1)).min(lines.len()));
     let tw = lines.iter().map(|l| rc_text::width(gui, l)).max().unwrap_or(0).max(96);
     let img = image_height(items, &texts);
-    // Name (10) + image + 10 per remaining line; the 2 px gap under the name is not in h.
-    let h = 10 + img + 10 * lines.len().saturating_sub(1) as i32;
+    // Name + image + 10 per remaining line; the 2 px gap under the name is not in h.
+    let h = img + 10 * lines.len().max(1) as i32;
     let (x, y) = crate::screens::tooltip_origin((mx, my), (tw, h), (gui.width as i32, gui.height as i32));
     let r = |v: i32| v as f32;
     gui.tooltip_layer();
     let (bg, frame) = crate::screens::tooltip_sprites(style);
     gui.sprite(&bg, r(x - 12), r(y - 12), r(tw + 24), r(h + 24), 0xffff_ffff);
     gui.sprite(&frame, r(x - 12), r(y - 12), r(tw + 24), r(h + 24), 0xffff_ffff);
-    if let Some(first) = lines.first() {
-        gui.text(queue, first, r(x), r(y), 0xffff_ffff, true, 0);
+    for (k, l) in title.iter().enumerate() {
+        gui.text(queue, l, r(x), r(y + 10 * k as i32), 0xffff_ffff, true, 0);
     }
-    let iy = y + 12;
+    let iy = y + 10 * title.len().max(1) as i32 + 2;
     draw_image(gui, queue, it, items, selected, (x, iy, tw), &texts, chosen.as_deref());
     let mut ty = iy + img;
-    for l in lines.iter().skip(1) {
+    for l in others {
         gui.text(queue, l, r(x), r(ty), 0xffff_ffff, true, 0);
         ty += 10;
     }

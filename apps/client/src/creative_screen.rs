@@ -11,7 +11,7 @@ use crate::hud::HotbarItems;
 use crate::inventory::PlayerInventory;
 use crate::kept_text::Kept;
 use crate::menu::{self, Kind};
-use crate::screens::{Cached, ScreenButton, SearchIndexKey, decorate, draw_tooltip, refresh};
+use crate::screens::{Cached, ScreenButton, SearchIndexKey, decorate, draw_text_tooltip, refresh};
 use crate::tooltips::shared_cache::{self, ExtendedTooltip};
 use crate::widgets::TextField;
 
@@ -997,11 +997,11 @@ impl CreativeScreen {
             let key = tab.map_or_else(|| "inventory.binSlot".to_owned(), |k| tabs[k].title.clone());
             let t = rc_text::styled_chars(&rc_text::flatten(&Component::translate(key, vec![]), &gui.lang));
             let w = rc_text::width(gui, &t);
-            return draw_tooltip(gui, queue, &[t], w, mx, my);
+            return draw_text_tooltip(gui, queue, &[t], w, mx, my);
         }
         let texts = self.screen_texts(gui, tabs);
         let line = tab.map_or(&texts.trash, |k| &texts.tab_titles[k]);
-        draw_tooltip(gui, queue, std::slice::from_ref(&line.chars), line.width, mx, my);
+        draw_text_tooltip(gui, queue, std::slice::from_ref(&line.chars), line.width, mx, my);
     }
 
     /// Item renders of the displayed slots, the tab icons and the carried stack, made again where
@@ -1111,18 +1111,18 @@ impl CreativeScreen {
             None => kept_contents(&mut hovered_contents, st, &ctx),
         };
         if inv.carried.is_none() || contents.is_some() {
-            let item_tooltip = shared_cache::item_tooltip(st, it, enchantments, gui, crate::screens::advanced(), true);
+            let advanced = crate::screens::advanced();
+            let item_tooltip = shared_cache::item_tooltip(st, it, enchantments, gui, advanced, true, true);
             let tooltip = ExtendedTooltip::refresh(&mut kept, item_tooltip, self.own_tooltip_inputs(h), gui, |lines| {
                 self.add_tab_and_tag_lines(lines, st, h, it.data, &gui.lang);
             });
-            let (lines, style) = (&tooltip.lines, tooltip.style.as_deref());
             match contents {
                 // Container (bundle): grid of the items under the name, chosen item marked.
-                Some(items) if !lines.is_empty() => {
+                Some(items) if !tooltip.lines.is_empty() => {
                     let sel = crate::bundle::selected(self.stack_key(h));
-                    crate::bundle::draw_tooltip(gui, queue, it, &ctx, lines, items, sel, m, style);
+                    crate::bundle::draw_tooltip(gui, queue, it, &ctx, tooltip, items, sel, m);
                 }
-                _ => crate::screens::draw_tooltip_ex(gui, queue, lines, tooltip.width, m, true, style),
+                _ => crate::screens::draw_item_tooltip(gui, queue, tooltip, m),
             }
         }
         (self.tooltip, self.hovered_contents) = (kept, hovered_contents);

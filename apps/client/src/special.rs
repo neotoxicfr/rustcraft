@@ -345,7 +345,7 @@ pub fn fake_stack(gui: &mut Gui, queue: &wgpu::Queue, it: &HotbarItems<'_>, st: 
     decorations(gui, queue, it, st, x as f32, y as f32, false);
 }
 
-/// Tooltip of a stack near the mouse.
+/// Tooltip of a stack near the mouse; `fold`: that of an item button, whose long lines are folded.
 pub fn item_tooltip(
     gui: &mut Gui,
     queue: &wgpu::Queue,
@@ -353,11 +353,12 @@ pub fn item_tooltip(
     enchantments: &[String],
     st: &ItemStack,
     m: (f32, f32),
+    fold: bool,
 ) {
     let advanced = crate::screens::advanced();
-    let tooltip = crate::tooltips::shared_cache::item_tooltip(st, it, enchantments, gui, advanced, false);
+    let tooltip = crate::tooltips::shared_cache::item_tooltip(st, it, enchantments, gui, advanced, false, fold);
     let m = (m.0.floor() as i32, m.1.floor() as i32);
-    crate::screens::draw_tooltip_ex(gui, queue, &tooltip.lines, tooltip.width, m, true, tooltip.style.as_deref());
+    crate::screens::draw_item_tooltip(gui, queue, &tooltip, m);
 }
 
 /// Plain-text tooltip near the mouse (lines at a step of 10, no gap under the 1st).
