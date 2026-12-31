@@ -22,7 +22,7 @@ fn f3_lines_never_hold_the_tick_for_the_generator() {
     screen.request([0, 64, 0]);
     s.gen_debug_tick();
     let before = screen.request([0, 64, 0]);
-    assert_eq!(before.len(), 1, "setup: {before:?}");
+    assert_eq!(before.len(), 14, "setup: {before:?}");
 
     let being_built = ThreadGenerator::default();
     s.generator.as_mut().expect("generation thread").thread_generator = being_built.clone();

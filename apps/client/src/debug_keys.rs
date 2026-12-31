@@ -414,11 +414,13 @@ impl crate::App {
             ("profilingChart", Chart::Profiler),
             ("fpsCharts", Chart::Fps),
             ("networkCharts", Chart::Network),
-            ("lightmapTexture", Chart::Lightmap),
         ] {
             if is(&o, a) {
                 self.debug.toggle_chart(c);
             }
+        }
+        if is(&o, "lightmapTexture") {
+            self.debug.toggle_lightmap();
         }
         if is(&o, "improvedTransparency") {
             let on = self.flip_option("improvedTransparency");

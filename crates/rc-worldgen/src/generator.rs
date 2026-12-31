@@ -117,6 +117,8 @@ pub struct NoiseSettings {
     /// Spawn search targets, raw. Always kept, whatever the switch: only the spawn search reads
     /// `RUSTCRAFT_OPT_NOISE_SETTINGS_READ_ONCE`, so two reads of the switch can never disagree.
     pub spawn_target: Option<Json>,
+    /// Functions whose value the F3 screen shows, with their labels.
+    pub debug_functions: Vec<(String, DfRef)>,
 }
 
 pub const ROUTER_FIELDS: [&str; 8] =
@@ -136,7 +138,12 @@ impl NoiseSettings {
                 .or_else(|| b.and_then(|b| b.get("Name")).and_then(Json::as_str))
                 .map_or_else(|| "minecraft:air".to_owned(), crate::data::full_id)
         };
+        let debug_functions = j.get("debug_functions").and_then(Json::as_array).unwrap_or_default().iter().map(|f| {
+            let label = f.get("label").and_then(Json::as_str).ok_or_else(|| bad("debug_functions"))?;
+            Ok((label.to_owned(), density::parse(f.get("function").ok_or_else(|| bad("debug_functions"))?)?))
+        });
         Ok(NoiseSettings {
+            debug_functions: debug_functions.collect::<Result<_, Error>>()?,
             min_y: noise.get("min_y").and_then(Json::as_i32).ok_or_else(|| bad("min_y"))?,
             height: noise.get("height").and_then(Json::as_i32).ok_or_else(|| bad("height"))?,
             sea_level: j.get("sea_level").and_then(Json::as_i32).ok_or_else(|| bad("sea_level"))?,
@@ -179,6 +186,8 @@ pub struct Generator {
     pub settings: NoiseSettings,
     pub program: Program,
     pub router: Router,
+    /// [`NoiseSettings::debug_functions`], in their order.
+    debug: Vec<Sid>,
     /// The functions read the old terrain of the context ([`crate::blend`]).
     blends: bool,
     defs: Arc<Defs>,
@@ -221,6 +230,7 @@ impl Generator {
                 chunk_surface_level: 0,
                 final_density: 0,
             },
+            debug: Vec::new(),
             blends,
             defs,
             positional,
@@ -241,7 +251,15 @@ impl Generator {
             chunk_surface_level: s[6],
             final_density: s[7],
         };
+        let debug = g.settings.debug_functions.clone();
+        g.debug = debug.iter().map(|(_, f)| g.compile_function(f)).collect::<Result<_, _>>()?;
         Ok(g)
+    }
+
+    /// Facts of the F3 screen at a block: label and value of each debug function.
+    pub fn debug_facts(&self, ctx: &mut Ctx, [x, y, z]: [i32; 3]) -> Vec<(String, String)> {
+        let labels = self.settings.debug_functions.iter().map(|(label, _)| label.clone());
+        labels.zip(self.debug.iter().map(|&s| format!("{:.3}", self.value(s, ctx, x, y, z)))).collect()
     }
 
     pub fn defs(&self) -> &Arc<Defs> {
@@ -758,8 +776,25 @@ mod tests {
             aquifers: None,
             material_rule: None,
             spawn_target: None,
+            debug_functions: vec![
+                ("Half".into(), df("0.0625")),
+                (
+                    "Height".into(),
+                    df(r#"{"type": "minecraft:gradient", "axis": "y", "from_coordinate": 0, "from_value": 0.0,
+                    "to_coordinate": 100, "to_value": -1.0}"#),
+                ),
+            ],
         };
         Generator::with_defs(defs, settings, 1)
+    }
+
+    /// Debug functions of the settings at a block: their labels, in order, and three decimals, a half
+    /// rounded to the even digit.
+    #[test]
+    fn debug_functions_are_read_at_the_block() {
+        let g = generator(&[], "0.0").expect("generator");
+        let facts = g.debug_facts(&mut crate::sampler::Ctx::cached(), [3, 25, -7]);
+        assert_eq!(facts, [("Half".into(), "0.062".into()), ("Height".into(), "-0.250".into())]);
     }
 
     const MISSING_NOISE: &str = r#"{"type": "minecraft:noise", "noise": "minecraft:absent", "xz_scale": 1, "y_scale": 1}"#;

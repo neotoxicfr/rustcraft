@@ -913,6 +913,7 @@ mod tests {
             aquifers: None,
             material_rule: None,
             spawn_target: None,
+            debug_functions: Vec::new(),
         };
         Generator::with_defs(Arc::new(defs), settings, 1).expect("generator")
     }
