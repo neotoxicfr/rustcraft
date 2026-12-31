@@ -1599,6 +1599,10 @@ pub(crate) mod tests {
         if bytes.len() != names.len() {
             return;
         }
+        // Of other code than this one: said, or refused, by `real_section`.
+        if !with_codec((false, false), || bytes.iter().enumerate().all(|(i, b)| dec_one(i, b))) {
+            return;
+        }
         fn dec_one(i: usize, b: &[u8]) -> bool {
             match i {
                 0 => decode::<crate::BlockModels>(b).is_some(),

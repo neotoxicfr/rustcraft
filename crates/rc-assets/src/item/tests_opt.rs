@@ -506,10 +506,14 @@ fn evaluation_of_test_definitions() {
 /// chest texture drawn from the definition, viewed entity, local time computed here; then with Shift
 /// read in the interface only. The two of the jar recorded again with that of 26.4.1: the 26.3 code
 /// gives the same values on it (measured).
+///
+/// The quads of the jar and the extrusion recorded again for one cause, the edges of flat items, which 26.4 draws as runs
+/// of pixels a little apart: with the code of the edges alone put back, both have their values before
+/// (`0x75c7_783b_94a6_f3d5`, `0xe2fe_268d_57f7_1f09`), and the models that are not flat items have the same quads.
 const FP_EVAL_TRIAL: u64 = 0x1869_6b97_03da_63cf;
 const FP_EVAL_JAR: u64 = 0x05f9_f831_b321_6207;
-const FP_QUADS_JAR: u64 = 0x75c7_783b_94a6_f3d5;
-const FP_EXTRUSION: u64 = 0xe2fe_268d_57f7_1f09;
+const FP_QUADS_JAR: u64 = 0xa3b8_b9ea_44cc_7ab0;
+const FP_EXTRUSION: u64 = 0x6343_1430_e307_92a7;
 
 #[test]
 fn evaluation_of_all_the_game_definitions() {
@@ -777,8 +781,24 @@ fn noise_image(w: u32, h: u32, seed: u64, fill: u64) -> Image {
     Image { width: w, height: h, rgba }
 }
 
+/// Sides of opaque pixels next to transparent ones, pixel by pixel, in all the frames: (kind, x, y).
+fn sides(img: &Image, frames: &[Image]) -> std::collections::BTreeSet<(u64, u32, u32)> {
+    let list = if frames.is_empty() { std::slice::from_ref(img) } else { frames };
+    let mut out = std::collections::BTreeSet::new();
+    for f in list {
+        let opaque = |x: u32, y: u32| {
+            x < img.width.min(f.width) && y < img.height.min(f.height) && f.rgba[(y * f.width + x) as usize * 4 + 3] != 0
+        };
+        for (x, y) in (0..img.height).flat_map(|y| (0..img.width).map(move |x| (x, y))).filter(|&(x, y)| opaque(x, y)) {
+            let around = [(x, y.wrapping_sub(1)), (x, y + 1), (x.wrapping_sub(1), y), (x + 1, y)];
+            out.extend((0..).zip(around).filter(|&(_, (x, y))| !opaque(x, y)).map(|(k, _)| (k, x, y)));
+        }
+    }
+    out
+}
+
 #[test]
-fn unfolded_pixels_identical_to_extrusion() {
+fn runs_of_pixels_cover_the_sides_of_the_pixels() {
     let mut cases = 0;
     let mut fp = Fp::new();
     for (i, &(w, h)) in [(1, 1), (2, 2), (16, 16), (7, 5), (32, 16), (64, 64)].iter().enumerate() {
@@ -792,19 +812,23 @@ fn unfolded_pixels_identical_to_extrusion() {
             ];
             for frames in &frame_sets {
                 for force in [false, true] {
-                    let mut old = Vec::new();
-                    extrude(&img, frames, 5, 2, force, &mut old);
                     let p = pack_layer(&img, frames, 5, 2, force);
+                    let covered = p.edges.iter().flat_map(|e| {
+                        let (y, x, k) = ((e >> 42) as u32, (e >> 22 & 0xf_ffff) as u32, e >> 20 & 3);
+                        (0..(e & 0xf_ffff) as u32).map(move |i| if k < 2 { (k, x + i, y) } else { (k, x, y + i) })
+                    });
+                    let covered: std::collections::BTreeSet<_> = covered.collect();
+                    assert_eq!(covered, sides(&img, frames), "{w}×{h} density {fill} frames {}", frames.len());
                     let mut new = Vec::new();
                     unfold(&p, &mut new);
-                    assert_eq!(old, new, "{w}×{h} density {fill} frames {} forced {force}", frames.len());
+                    assert_eq!(new.len(), 2 + p.edges.len());
                     fp.add(&new);
                     cases += 1;
                 }
             }
         }
     }
-    eprintln!("{cases} identical extruded layers, fingerprint {:016x}", fp.0);
+    eprintln!("{cases} extruded layers, fingerprint {:016x}", fp.0);
     if cfg!(windows) {
         assert_eq!(fp.0, FP_EXTRUSION, "extruded quads changed: {:016x}", fp.0);
     }
