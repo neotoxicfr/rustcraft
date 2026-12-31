@@ -128,7 +128,8 @@ fn near_plane_follows_the_fov_option() {
 }
 
 /// What hides the bottom of the sky, in the dimensions that ask for it: just under the horizon, over it in water and
-/// under the world, nothing in lava, where there is no sky.
+/// under the world, nothing in lava, where there is no sky. Under the world is where the player's eyes are, not the
+/// camera.
 #[test]
 fn the_bottom_of_the_sky_is_hidden_by_where_the_eye_is() {
     let Some(d) = rc_testdata::version_data() else { return };
@@ -141,16 +142,20 @@ fn the_bottom_of_the_sky_is_hidden_by_where_the_eye_is() {
         }
     }
     let w = WorldView { grid: &grid, min_y: MIN_Y, height: HEIGHT };
-    let angles = |dimension: &str, eye: [f64; 3]| {
+    let seen = |dimension: &str, eye: [f64; 3], player_eye_y: f64| {
         let mut e = EnvState::default();
         let rank = d.dimension_types.iter().position(|t| t.name == dimension).expect("dimension type") as i32;
         e.join(&d, &d.world_types(), rank, dimension, &["minecraft:plains".to_owned()], false);
+        e.player_eye_y = player_eye_y;
         e.frame(&w, &t, &d, eye, 0.0, 0.0, 16.0 / 9.0, 0.0, 0.016, 12, false).occluder
     };
+    let angles = |dimension: &str, eye: [f64; 3]| seen(dimension, eye, eye[1]);
     let overworld = "minecraft:overworld";
     assert_eq!(angles(overworld, [10.5, 90.0, 10.5]), Some([-1.0, -8.0]));
     assert_eq!(angles(overworld, [3.5, 64.2, 3.5]), Some([40.0, 20.0]));
     assert_eq!(angles(overworld, [10.5, -70.0, 10.5]), Some([15.0, 10.0]));
+    assert_eq!(seen(overworld, [10.5, -70.0, 10.5], -63.0), Some([-1.0, -8.0]));
+    assert_eq!(seen(overworld, [10.5, 90.0, 10.5], -64.1), Some([15.0, 10.0]));
     assert_eq!(angles(overworld, [16.5, 63.3, 16.5]), None);
     assert_eq!(angles("minecraft:the_end", [10.5, 90.0, 10.5]), None);
 }

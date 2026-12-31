@@ -42,6 +42,9 @@ pub(super) trait TerrainCommands {
     /// What is drawn between the cutout and the translucent terrain (cracks, entities, texts,
     /// effects, opaque particles, debug lines): it leaves every binding of the pass unknown.
     fn features(&mut self);
+    /// Group 2: what is behind the terrain, for all of its pipelines. Set by the pass at its start, and by the loop
+    /// after the features, that have their own group 2 (cubes of the invisible blocks).
+    fn backdrop_group(&mut self);
     fn pipeline(&mut self, layer: usize, fluid: bool);
     /// Group 1: the buffers of region `region`.
     fn region_group(&mut self, region: (i32, i32));
@@ -188,6 +191,7 @@ pub(super) fn encode_terrain_loop(
             TerrainLoop::WorldPass { .. } if layer == 2 && !features_drawn => {
                 features_drawn = true;
                 out.features();
+                out.backdrop_group();
                 bound.forget(paths);
             }
             _ => {}
@@ -235,6 +239,10 @@ impl TerrainCommands for TerrainPass<'_, '_> {
             r.draw_sky(pass, sky);
         }
         r.draw_opaque_features(pass);
+    }
+
+    fn backdrop_group(&mut self) {
+        self.pass.set_bind_group(2, &self.renderer.backdrop.bind, &[]);
     }
 
     fn pipeline(&mut self, layer: usize, fluid: bool) {

@@ -1443,14 +1443,16 @@ fn offset_nibbles(world: [i32; 3]) -> [u32; 3] {
 }
 
 /// Offset of the model on axis `axis` (x 0, y 1, z 2) for nibble `n` of the seed, like
-/// the game: horizontal (n / 15 − 0.5) × 0.5 bounded, vertical (n / 15 − 1) × bound (kind 2).
+/// the game: horizontal (n / 15 − 0.5) × 0.5 bounded, vertical (n / 15 − 1) × bound (kind 2). The terrain, and only
+/// it, holds the place of a block to the fifteenth of a block; the outline and the collisions keep the exact offset.
 fn offset_axis((kind, max_h, max_v): (u8, f32, f32), axis: usize, n: u32) -> f32 {
     let f = (n as f32 / 15.0) as f64;
-    match axis {
+    let exact = match axis {
         1 if kind == 2 => ((f - 1.0) * f64::from(max_v)) as f32,
         1 => 0.0,
         _ => ((f - 0.5) * 0.5).clamp(-f64::from(max_h), f64::from(max_h)) as f32,
-    }
+    };
+    (exact * 15.0 + 0.5).floor() / 15.0
 }
 
 /// Number of offset classes of the compact faces (4 bits, 0 = none).
@@ -2881,5 +2883,26 @@ mod candidate_tests {
         }
         assert_eq!(solid_mask_of_props(&grid), want);
         assert!(want.iter().any(|&w| w != 0) && want.iter().any(|&w| w != u64::MAX));
+    }
+}
+
+#[cfg(test)]
+mod offset_tests {
+    use super::offset_axis;
+
+    /// Values worked out by hand: exact offset, then nearest fifteenth.
+    #[test]
+    fn the_terrain_holds_offsets_to_the_fifteenth() {
+        let fifteenths = |axis, n| offset_axis((2, 0.25, 0.2), axis, n) * 15.0;
+        // Horizontal: n / 2 − 3.75 fifteenths.
+        for (n, expected) in [(0, -4.0), (1, -3.0), (2, -3.0), (7, 0.0), (8, 0.0), (9, 1.0), (15, 4.0)] {
+            assert!((fifteenths(0, n) - expected).abs() < 1e-5, "x, {n}: {}", fifteenths(0, n));
+            assert_eq!(fifteenths(0, n), fifteenths(2, n));
+        }
+        // Vertical: (n − 15) / 5 fifteenths.
+        for (n, expected) in [(0, -3.0), (2, -3.0), (3, -2.0), (7, -2.0), (8, -1.0), (12, -1.0), (13, 0.0), (15, 0.0)] {
+            assert!((fifteenths(1, n) - expected).abs() < 1e-5, "y, {n}: {}", fifteenths(1, n));
+        }
+        assert_eq!(offset_axis((1, 0.25, 0.2), 1, 0), 0.0);
     }
 }

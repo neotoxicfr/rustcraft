@@ -205,6 +205,8 @@ pub struct EnvState {
     /// Blindness (ticks left, −1 infinite) and camera darkness fade: tightened fog,
     /// sky not drawn.
     pub eye_effects: (Option<i32>, Option<f32>),
+    /// Height of the player's eyes, wherever the camera is: under the world, the bottom of the sky is hidden higher.
+    pub player_eye_y: f64,
     /// Cloud options: shown, range in chunks, "fast" (flat) (`None`: yes,
     /// `CLOUD_RANGE`, detailed).
     pub clouds: Option<(bool, i32, bool)>,
@@ -672,7 +674,7 @@ impl EnvState {
             flat,
         });
         let occluder =
-            (dome && get(Attr::HasSkyOccluder)[0] != 0.0).then(|| sky_occluder(eye[1] < f64::from(w.min_y), kind));
+            (dome && get(Attr::HasSkyOccluder)[0] != 0.0).then(|| sky_occluder(self.player_eye_y < f64::from(w.min_y), kind));
         let flash = self.flash.at(pt);
         let end = (self.skybox == 2 && !matches!(kind, FogKind::Lava | FogKind::PowderSnow) && !sky_blocked)
             .then_some((flash, self.flash.angle_x, self.flash.angle_y));
@@ -701,8 +703,8 @@ impl EnvState {
     }
 }
 
-/// Angles over the horizon, in degrees, where what hides the bottom of the sky starts and ends. `under`: the eye is under
-/// the world.
+/// Angles over the horizon, in degrees, where what hides the bottom of the sky starts and ends. `under`: the player's
+/// eyes are under the world.
 fn sky_occluder(under: bool, fog: FogKind) -> [f32; 2] {
     match (under, fog) {
         (true, _) => [15.0, 10.0],

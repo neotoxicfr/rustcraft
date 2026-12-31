@@ -203,6 +203,8 @@ impl App {
         self.shot = shot;
         let aspect = self.renderer.as_ref().map_or(16.0 / 9.0, |r| r.aspect());
         self.env.eye_effects = self.video.darkness.fog(self.partial() as f32);
+        let (before, feet) = (self.prev_pos[1], self.player.pos[1]);
+        self.env.player_eye_y = before + (feet - before) * self.partial() + self.player.eye_height();
         self.env.effects = environ::CameraEffects::read(&self.hud_extra.effects, &self.hud_extra.effect_names);
         let view = environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         let frame_env = self.env.frame(

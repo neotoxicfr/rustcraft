@@ -284,9 +284,12 @@ impl Renderer {
         if let Some(e) = &mut self.entities {
             e.keep_water_mask_apart(&self.device, oit_on || our_terrain);
         }
+        let clouds = oit_on && self.sky.has_clouds() && !self.drawn_by_packs(Family::Clouds);
+        // Without a sky nor clouds, what is behind the terrain has the colour of the fog: nothing to draw apart.
+        let something_behind = env.dome || env.bodies.end.is_some() || clouds;
         let reads = Reads {
-            sky: self.improved_fog && our_terrain && !self.show_panorama,
-            clouds: oit_on && self.sky.has_clouds() && !self.drawn_by_packs(Family::Clouds),
+            sky: self.improved_fog && our_terrain && !self.show_panorama && something_behind,
+            clouds,
             boats: !oit_on && our_terrain && self.hides_water(),
         };
         self.backdrop.prepare(&self.device, size, reads);

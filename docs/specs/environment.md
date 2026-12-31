@@ -385,11 +385,11 @@ Sky fog: `v = max(lin(ds, 0, sky_end), lin(dc, sky_end, sky_end))` then `rgb = l
 
 ### 8.3 Sky occluder
 
-26.4 has no dark disc any more. After the celestial bodies, one full-screen quad hides the bottom of the sky with the fog color, its opacity rising between two angles under the horizon: from −1° to −8° in the open; two other pairs of angles below the bottom of the world (15°, 10°) and underwater (40°, 20°). Code: `sky.rs`, `sky.wgsl`.
+26.4 has no dark disc any more. After the celestial bodies, one full-screen quad hides the bottom of the sky with the fog color, its opacity rising between two angles under the horizon: from −1° to −8° in the open; two other pairs of angles when the player's eyes, not the camera, are below the bottom of the world (15°, 10°) and underwater (40°, 20°). Code: `sky.rs`, `sky.wgsl`.
 
 ### 8.3 bis Improved fog
 
-Option `improvedFog` (on by default). The sky is drawn first in its own image and copied behind the terrain at the end. Where the fog ends, the terrain takes the color of that image instead of the fog color: with `e` the spherical ramp of the environment and `r` the cylindrical one of the render distance, `v = max(e, r)` and `through = max(smoothstep(0.9, 1, e), r)`; a fragment of color `c` gives `mix(c, mix(fog, behind, through), v)`. A section that appears comes out of what is behind it too. `behind` = the sky, and over it the clouds farther than the fragment. Code: `render/backdrop.rs`, `terrain.wgsl`.
+Option `improvedFog` (on by default). The sky is drawn first in its own image and copied behind the terrain at the end. Where the fog ends, the terrain takes the color of that image instead of the fog color: with `e` the spherical ramp of the environment and `r` the cylindrical one of the render distance, `v = max(e, r)` and `through = max(smoothstep(0.9, 1, e), r)`; a fragment of color `c` gives `mix(c, mix(fog, behind, through), v)`. A section that appears comes out of what is behind it too. `behind` = the sky, and over it the clouds farther than the fragment. Without a sky nor clouds to draw, `behind` is the fog color: nothing is drawn apart. Code: `render/backdrop.rs`, `terrain.wgsl`.
 
 ### 8.4 Underwater
 
