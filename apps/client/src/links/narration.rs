@@ -12,7 +12,7 @@ impl Confirm {
         }
         let t = |key: &str, args: &[String]| tr(&gui.lang, key, args);
         match &self.kind {
-            Kind::Link(url) => out.title(&[&t("chat.link.confirm", &[]), url]),
+            Kind::Link(url) => out.title(&[&t("chat.link.confirm", &[]), url, &t("chat.link.warning", &[])]),
             Kind::Command { command, key, .. } => {
                 let message = t(key, std::slice::from_ref(command));
                 out.title(&[&t("multiplayer.confirm_command.title", &[]), &message]);

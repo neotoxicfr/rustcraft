@@ -85,3 +85,26 @@ fn commands_button_in_demo_and_hardcore() {
         assert_eq!((b.active, shown), (active, tip(key)), "demo {demo}, hardcore {hardcore}, level {op_level}");
     }
 }
+
+/// Restrictions: an account that only reads its friends is told so in yellow, unless something else
+/// already refuses the messages of the players; the privacy settings stand beside "Done".
+#[test]
+fn restrictions_of_a_friends_only_account() {
+    let Some(gui) = interface() else { return };
+    let mut o = Options::default();
+    let messages = |o: &Options, friends_only| {
+        let (widgets, _) = build_restrictions(&gui, o, (true, friends_only), 640, 360);
+        let line = widgets.iter().rev().find(|w| matches!(w.kind, Kind::Label { .. })).expect("last line");
+        let color = line.msg.first().and_then(|c| c.style.color);
+        let button = |id| widgets.iter().find(|w| w.id == id).map(|w| (w.x, w.y, w.w)).expect("button");
+        assert_eq!([button(R_PRIVACY), button(DONE)], [(166, 334, 150), (324, 334, 150)]);
+        (crate::widgets::text_of(&line.msg), color)
+    };
+    let expected = |state: &str, color| {
+        (t(&gui, &format!("restrictions_screen.permission.receive_player_messages.{state}")), Some(color))
+    };
+    assert_eq!(messages(&o, false), expected("allowed", 0x55_ff55));
+    assert_eq!(messages(&o, true), expected("friends_only", 0xff_ff55));
+    o.set("chatVisibility", Val::I(1));
+    assert_eq!(messages(&o, true), expected("denied", 0xff_5555));
+}

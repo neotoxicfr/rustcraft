@@ -664,6 +664,8 @@ fn the_game_rules_are_read_by_row() {
         menus.key(&s.gui, &mut o, KeyCode::Tab, NONE);
         heard.push(ears.hear(&s.gui.lang, KEYBOARD, |out| menus.narrate(&s.gui, &o, false, out)));
     }
+    let search = s.with("gui.narrate.editBox", &[&s.t("gui.game_rule.search"), ""]);
+    assert!(heard.iter().any(|h| h.contains(&search)), "{search}\n{heard:#?}");
     let name = s.value("gamerule.minecraft.keep_inventory", "options.off");
     let rule = heard.iter().find(|h| h.contains(&s.button(&name)));
     let rule = rule.unwrap_or_else(|| panic!("{name}\n{heard:#?}"));
@@ -773,10 +775,18 @@ fn the_chat_says_how_to_use_it_then_what_is_typed() {
         Ears::new().hear(&s.gui.lang, OPENED, |out| crate::narrator_app::narrate_chat(typed, restricted, out))
     };
     let (title, usage) = (s.t("chat_screen.title"), s.t("chat_screen.usage"));
-    assert_eq!(hear("", false), [&*title, &usage].join(". "));
+    assert_eq!(hear("", None), [&*title, &usage].join(". "));
     let message = s.with("chat_screen.message", &["hello"]);
-    assert_eq!(hear("hello", false), [&*title, &message, &usage].join(". "));
-    assert_eq!(hear("", true), [&*title, &usage, &s.t("chat_screen.restricted.narration")].join(". "));
+    assert_eq!(hear("hello", None), [&*title, &message, &usage].join(". "));
+    use crate::chat::Restriction;
+    for (any, friends_only, key) in [
+        (true, false, "chat_screen.restricted.narration"),
+        (true, true, "chat_screen.restricted.narration"),
+        (false, true, "chat_screen.restricted_friends_only.narration"),
+    ] {
+        assert_eq!(hear("", Restriction::of(any, friends_only)), [&*title, &usage, &s.t(key)].join(". "));
+    }
+    assert_eq!(Restriction::of(false, false), None);
 }
 
 #[test]
@@ -843,8 +853,38 @@ fn a_link_is_read_before_it_opens() {
     let Some(s) = Stage::new() else { return };
     let mut confirm = crate::links::tests::link_confirmation("https://example.com");
     let heard = Ears::new().hear(&s.gui.lang, OPENED, |out| confirm.narrate(&s.gui, out));
-    let question = format!("{}. https://example.com", s.t("chat.link.confirm"));
+    let question =
+        format!("{}. https://example.com. {}. ", s.t("chat.link.confirm"), s.t("chat.link.warning"));
     assert!(heard.starts_with(&question), "{heard}");
+    // The same question out of a world, whose warning is optional.
+    let text = Component::text;
+    let plain = crate::server_list::Column::question(text("Title"), text("Text"), Vec::new());
+    let hear = |c: &crate::server_list::Column| Ears::new().hear(&s.gui.lang, OPENED, |out| c.narrate(out));
+    assert_eq!(hear(&plain), "Title. Text");
+    assert_eq!(hear(&plain.with_warning(text("Beware"))), "Title. Text. Beware");
+}
+
+/// Other players: the title with the server, then a row by its player and what its button does.
+#[test]
+fn a_player_is_said_with_its_state() {
+    let Some(s) = Stage::new() else { return };
+    let (mut ears, mut o) = (Ears::new(), options(1));
+    let mut menus = Menus::new(Vec::new());
+    menus.world.server_name = "Home".into();
+    menus.world.set_players(vec![crate::world_options::Player { uuid: 7, name: "Amy".into() }]);
+    menus.open(Id::Social, false);
+    let title = s.with("gui.player_interactions.title.full", &["Home"]);
+    let heard = ears.hear(&s.gui.lang, OPENED, |out| menus.narrate(&s.gui, &o, false, out));
+    assert!(heard.starts_with(&title), "{heard}");
+    // Tab shown, order, search, then the row.
+    let mut heard = String::new();
+    for _ in 0..4 {
+        menus.key(&s.gui, &mut o, KeyCode::Tab, NONE);
+        heard = ears.hear(&s.gui.lang, KEYBOARD, |out| menus.narrate(&s.gui, &o, false, out));
+    }
+    let button = s.with("gui.friends.narration.button.player_options", &["Amy"]);
+    let row = format!("Amy. {}. {}", s.t("gui.friends.presence.status.online"), s.button(&button));
+    assert!(heard.contains(&row), "{row}\n{heard}");
 }
 
 #[test]

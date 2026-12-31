@@ -505,9 +505,9 @@ pub struct Chat {
     pub test_mouse: Option<(f32, f32)>,
     /// Player message added last (signature to attach), even if delayed.
     last_was_queued: bool,
-    /// Restricted chat (`chatVisibility` setting, launcher, account): red underlined prompt
-    /// `chat_screen.restricted` above the messages, clickable towards the restrictions screen.
-    pub restricted: bool,
+    /// Restricted chat (`chatVisibility` setting, launcher, account): red underlined text of
+    /// `Restriction::prompt` above the messages, clickable towards the restrictions screen.
+    pub(crate) restricted: Option<Restriction>,
     /// Menus open on top of the chat (restrictions screen), set on every frame: the chat
     /// is then drawn closed (no field, no suggestions, no hover, no IME cursor), like the
     /// game whose chat screen is replaced.
@@ -1187,7 +1187,7 @@ impl Chat {
     /// `chat.queue` line (queue of delayed messages), with click and tooltip: like all the chat, only
     /// once a message has been displayed, or with the prompt of the restricted chat.
     fn queue_line(&self) -> Option<Component> {
-        if self.queue.is_empty() || self.lines.is_empty() && !(self.restricted && self.shown()) {
+        if self.queue.is_empty() || self.lines.is_empty() && !(self.restricted.is_some() && self.shown()) {
             return None;
         }
         let mut c = Component::translate("chat.queue", vec![rc_text::Arg::Text(self.queue.len().to_string())]);
@@ -1197,14 +1197,12 @@ impl Chat {
         Some(c)
     }
 
-    /// Prompt of the restricted chat (chat open): red underlined `chat_screen.restricted`, click towards
+    /// Prompt of the restricted chat (chat open): red underlined text, click towards
     /// the restrictions screen; wider than the chat, cut with "..." and the tooltip of the
     /// whole text, like the game.
     fn restricted_line(&self, gui: &Gui, max_w: f32) -> Option<Vec<StyledChar>> {
-        if !self.restricted || self.input.is_none() {
-            return None;
-        }
-        Some(restricted_prompt(gui, &gui.lang, max_w))
+        let prompt = self.restricted.filter(|_| self.input.is_some())?.prompt();
+        Some(restricted_prompt(gui, &gui.lang, prompt, max_w))
     }
 
     /// Top of the restricted chat prompt text: line above the `count` visible lines.
@@ -1214,9 +1212,40 @@ impl Chat {
     }
 }
 
+/// Why the open chat shows a prompt towards the restrictions screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Restriction {
+    /// By the chat setting, the launcher or the account.
+    Some,
+    /// Nothing else than an account that only reads its friends.
+    FriendsOnly,
+}
+
+impl Restriction {
+    /// `any`: a setting, the launcher or the account refuses something, which counts first.
+    pub(crate) fn of(any: bool, friends_only: bool) -> Option<Restriction> {
+        if any { Some(Restriction::Some) } else { friends_only.then_some(Restriction::FriendsOnly) }
+    }
+
+    fn prompt(self) -> &'static str {
+        match self {
+            Restriction::Some => "chat_screen.restricted",
+            Restriction::FriendsOnly => "chat_screen.restricted_friends_only",
+        }
+    }
+
+    /// Key of what the narrator says instead of the prompt.
+    pub(crate) fn narration(self) -> &'static str {
+        match self {
+            Restriction::Some => "chat_screen.restricted.narration",
+            Restriction::FriendsOnly => "chat_screen.restricted_friends_only.narration",
+        }
+    }
+}
+
 /// Text of the restricted chat prompt for a chat `max_w` wide.
-fn restricted_prompt(m: &dyn rc_text::Metrics, lang: &rc_text::Lang, max_w: f32) -> Vec<StyledChar> {
-    let mut c = Component::translate("chat_screen.restricted", Vec::new());
+fn restricted_prompt(m: &dyn rc_text::Metrics, lang: &rc_text::Lang, prompt: &str, max_w: f32) -> Vec<StyledChar> {
+    let mut c = Component::translate(prompt, Vec::new());
     c.style.color = Some(0xFF5555);
     c.style.underlined = Some(true);
     c.style.click =
@@ -1224,7 +1253,7 @@ fn restricted_prompt(m: &dyn rc_text::Metrics, lang: &rc_text::Lang, max_w: f32)
     let mut chars = rc_text::styled_chars(&rc_text::flatten(&c, lang));
     let max = max_w as i32;
     if rc_text::width(m, &chars) > max {
-        let hover = Arc::new(HoverEvent::Text(Component::translate("chat_screen.restricted", Vec::new())));
+        let hover = Arc::new(HoverEvent::Text(Component::translate(prompt, Vec::new())));
         let dots = crate::gui::plain("...");
         let room = (max - rc_text::width(m, &dots)) as f32;
         let (mut acc, mut keep) = (0.0, 0);
@@ -1793,12 +1822,12 @@ mod tests {
             }
         }
         let lang = rc_text::Lang::default();
-        let full = restricted_prompt(&Fixed, &lang, 320.0);
+        let full = restricted_prompt(&Fixed, &lang, Restriction::Some.prompt(), 320.0);
         let text: String = full.iter().map(|c| c.c).collect();
         assert_eq!(text, "chat_screen.restricted");
         assert!(full.iter().all(|c| c.style.color == Some(0xFF5555) && c.style.underlined && c.style.hover.is_none()));
         assert!(full.iter().all(|c| c.style.click.as_ref().is_some_and(|e| e.value == GO_TO_RESTRICTIONS)));
-        let cut = restricted_prompt(&Fixed, &lang, 60.0);
+        let cut = restricted_prompt(&Fixed, &lang, Restriction::Some.prompt(), 60.0);
         let text: String = cut.iter().map(|c| c.c).collect();
         assert_eq!(text, "chat_sc...");
         assert!(cut[..7].iter().all(|c| c.style.hover.is_some()) && cut[7..].iter().all(|c| c.style.click.is_none()));

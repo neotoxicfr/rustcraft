@@ -334,7 +334,8 @@ pub(crate) fn status_color(s: Option<rc_sim::prep::Status>) -> u32 {
             Some(Status::Empty) => 5_526_612,
             Some(Status::StructureStarts) => 10_066_329,
             Some(Status::StructureReferences) => 6_250_897,
-            Some(Status::Biomes) => 8_434_258,
+            Some(Status::NoiseBiomes) => 8_434_258,
+            Some(Status::Biomes) => 2_254_370,
             Some(Status::Terrain) => 3_159_410,
             Some(Status::Features) => 2_213_376,
             Some(Status::InitializeLight) => 13_421_772,
@@ -1933,6 +1934,8 @@ mod tests {
         assert_eq!(status_color(None), 0xff00_0000);
         assert_eq!(status_color(Some(Status::Full)), 0xffff_ffff);
         assert_eq!(status_color(Some(Status::Empty)), 0xff54_5454);
+        assert_eq!(status_color(Some(Status::NoiseBiomes)), 0xff80_b252);
+        assert_eq!(status_color(Some(Status::Biomes)), 0xff22_6622);
         assert_eq!(status_color(Some(Status::Light)), 0xffff_e0a0);
     }
 

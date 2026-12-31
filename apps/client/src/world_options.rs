@@ -581,6 +581,8 @@ const C_ATTRIBUTION: u32 = 225;
 const C_LICENSES: u32 = 226;
 /// Restrictions: "account settings" action (chat refused by the account).
 const R_ACCOUNT: u32 = 227;
+/// Restrictions: privacy and online settings of the account.
+const R_PRIVACY: u32 = 228;
 /// Rule `i` displayed: button or field.
 const RULE: u32 = 3000;
 
@@ -662,7 +664,7 @@ pub(crate) fn build(id: Id, gui: &Gui, o: &Options, w: &mut World, search: &str)
     match id {
         Id::WorldOptions => build_world_options(gui, w, sw, sh),
         Id::GameRules => build_rules(gui, w, search, sw, sh),
-        Id::Restrictions => build_restrictions(gui, o, w.ctx.solo, sw, sh),
+        Id::Restrictions => build_restrictions(gui, o, (w.ctx.solo, rc_client::session::chat_friends_only()), sw, sh),
         Id::Credits => {
             let y = (33 + 30).min(sh - 33 - 76);
             let x = (sw - 210) / 2;
@@ -897,9 +899,10 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
 /// "Cancel". Before the server's reply: waiting text only.
 fn build_rules(gui: &Gui, w: &World, search: &str, sw: i32, sh: i32) -> (Vec<Widget>, Option<List>) {
     let mut v = Vec::new();
-    let mut field = TextField::new(chars(&format!("§7§o{}", t(gui, "gui.game_rule.search"))));
+    let hint = t(gui, "gui.game_rule.search");
+    let mut field = TextField::new(chars(&format!("§7§o{hint}")));
     field.replace(search.chars().collect(), usize::MAX);
-    v.push(Widget::new(SEARCH, Kind::Field(Box::new(field)), sw / 2 - 100, 17, 200, 15, Vec::new()));
+    v.push(Widget::new(SEARCH, Kind::Field(Box::new(field)), sw / 2 - 100, 17, 200, 15, Vec::new()).named(hint));
     let fx = (sw - 308) / 2;
     let mut done = Widget::button(DONE, fx, sh - 26, 150, &t(gui, "gui.done"));
     done.active = !w.rules_invalid();
@@ -987,7 +990,13 @@ fn rule_at(gui: &Gui, w: &World, search: &str, i: u32) -> Option<String> {
 }
 
 /// Chat restrictions (`chatVisibility`) and the permissions that follow from them.
-fn build_restrictions(gui: &Gui, o: &Options, solo: bool, sw: i32, sh: i32) -> (Vec<Widget>, Option<List>) {
+fn build_restrictions(
+    gui: &Gui,
+    o: &Options,
+    (solo, friends_only): (bool, bool),
+    sw: i32,
+    sh: i32,
+) -> (Vec<Widget>, Option<List>) {
     let mut v = Vec::new();
     let vis = o.i("chatVisibility");
     let mut y = 33;
@@ -1044,8 +1053,12 @@ fn build_restrictions(gui: &Gui, o: &Options, solo: bool, sw: i32, sh: i32) -> (
         (send, recv) = (false, false);
     }
     let line = |id: &str, ok: bool| {
-        let k = format!("restrictions_screen.permission.{id}.{}", if ok { "allowed" } else { "denied" });
-        format!("{}{}", if ok { "§a" } else { "§c" }, t(gui, &k))
+        let (color, state) = match ok {
+            true if friends_only && id == "receive_player_messages" => ("§e", "friends_only"),
+            true => ("§a", "allowed"),
+            false => ("§c", "denied"),
+        };
+        format!("{color}{}", t(gui, &format!("restrictions_screen.permission.{id}.{state}")))
     };
     y += 4;
     let (mut lines, mut text) = (Vec::new(), Vec::new());
@@ -1063,7 +1076,9 @@ fn build_restrictions(gui: &Gui, o: &Options, solo: bool, sw: i32, sh: i32) -> (
         v.push(label(0, 0, y, sw, l, 0xffff_ffff, true));
         y += 9;
     }
-    v.push(Widget::button(DONE, (sw - 200) / 2, sh - 26, 200, &t(gui, "gui.done")));
+    let x = (sw - 308) / 2;
+    v.push(Widget::button(R_PRIVACY, x, sh - 26, 150, &t(gui, "options.online.xboxSettings")));
+    v.push(Widget::button(DONE, x + 158, sh - 26, 150, &t(gui, "gui.done")));
     let mut l = List::new(0, 33, sw, sh - 66, 250, 9);
     l.row_margin = None;
     (v, Some(l))
@@ -1300,8 +1315,8 @@ pub(crate) fn handle(
             Step::None
         }
         (Id::Restrictions, Event::Press(R_ACTION)) => Step::Open(Id::Chat),
-        (Id::Restrictions, Event::Press(R_ACCOUNT)) => {
-            w.url = ACCOUNT_SETTINGS_URL.to_owned();
+        (Id::Restrictions, Event::Press(b @ (R_ACCOUNT | R_PRIVACY))) => {
+            w.url = if *b == R_ACCOUNT { ACCOUNT_SETTINGS_URL } else { PRIVACY_URL }.to_owned();
             Step::Open(Id::Confirm(Confirm::Link))
         }
         (Id::Credits, Event::Press(C_CREDITS)) => {
