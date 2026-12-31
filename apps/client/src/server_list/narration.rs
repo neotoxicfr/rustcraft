@@ -95,11 +95,11 @@ impl DirectJoin {
 }
 
 impl Column {
-    /// Title and message, then the buttons.
+    /// Title, message and warning if any, then the buttons.
     pub(crate) fn narrate(&self, out: &mut Reader<'_>) {
-        let (title, message) =
-            (rc_text::plain_string(&self.title, out.lang), rc_text::plain_string(&self.message, out.lang));
-        out.title(&[&title, &message]);
+        let texts = [Some(&self.title), Some(&self.message), self.warning.as_ref()];
+        let texts: Vec<String> = texts.into_iter().flatten().map(|c| rc_text::plain_string(c, out.lang)).collect();
+        out.title(&texts.iter().map(String::as_str).collect::<Vec<_>>());
         self.panel.narrate(out, true);
     }
 }

@@ -12,6 +12,7 @@ pub mod cooldowns;
 pub mod misc;
 mod dns;
 pub mod extra;
+pub mod friends;
 pub mod ids;
 pub mod link;
 pub mod login_keys;

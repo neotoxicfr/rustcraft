@@ -301,7 +301,8 @@ impl crate::App {
         let account_ok = self.solo.is_some() || rc_client::session::player_chat_allowed();
         self.cmd.allowed = (vis == 0 && account_ok, vis != 2);
         // Restricted chat prompt: at least one restriction (setting, launcher, account).
-        self.chat.restricted = vis != 0 || !account_ok;
+        self.chat.restricted =
+            crate::chat::Restriction::of(vis != 0 || !account_ok, rc_client::session::chat_friends_only());
     }
 }
 

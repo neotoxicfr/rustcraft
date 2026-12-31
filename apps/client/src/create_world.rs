@@ -1698,7 +1698,7 @@ fn chosen_dimensions(
 }
 
 /// Digit of a key on the top row.
-fn digit(k: KeyCode) -> Option<usize> {
+pub(crate) fn digit(k: KeyCode) -> Option<usize> {
     [
         KeyCode::Digit0,
         KeyCode::Digit1,
@@ -2557,12 +2557,13 @@ impl Buffet {
         self.size = size;
         self.refill(gui, biomes);
         let (w, h) = size;
-        // The game gives no name to this field.
-        let mut field = TextField::new(chars(&format!("§7§o{}", t(gui, "createWorld.customize.buffet.search"))));
+        let hint = t(gui, "createWorld.customize.buffet.search");
+        let mut field = TextField::new(chars(&format!("§7§o{hint}")));
         field.replace(self.filter.chars().collect(), usize::MAX);
         // Header of 40: title (9) + 3 + search (15) centred, rounded to nearest (y 7, 19).
         let search =
-            Widget::new(B_SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, BUFFET_TITLE_Y + 12, 200, 15, Vec::new());
+            Widget::new(B_SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, BUFFET_TITLE_Y + 12, 200, 15, Vec::new())
+                .named(hint);
         let old = self.panel.list.take();
         let mut l = List::new(0, 40, w, h - 40 - 33, 220, 15);
         l.inworld = false;

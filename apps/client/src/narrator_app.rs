@@ -337,11 +337,15 @@ impl App {
 
 /// The chat: how to use it, then what is typed. Neither the field nor the "Leave Bed" button is read
 /// as a component, like in the game.
-pub(crate) fn narrate_chat(typed: &str, restricted: bool, out: &mut crate::narrator::Reader<'_>) {
+pub(crate) fn narrate_chat(
+    typed: &str,
+    restricted: Option<crate::chat::Restriction>,
+    out: &mut crate::narrator::Reader<'_>,
+) {
     let t = |key: &str| crate::widgets::tr(out.lang, key, &[]);
     let (title, mut usage) = (t("chat_screen.title"), t("chat_screen.usage"));
-    if restricted {
-        usage = format!("{usage}. {}", t("chat_screen.restricted.narration"));
+    if let Some(r) = restricted {
+        usage = format!("{usage}. {}", t(r.narration()));
     }
     out.title(&[&title]);
     out.add(Part::Usage, usage);

@@ -171,7 +171,7 @@ impl Widget {
                     out.tr(Part::Usage, &format!("narration.checkbox.usage.{at}.{to}"), &[]);
                 }
                 Kind::Label { .. } if say.is_some_and(|s| s.title.is_some()) => {}
-                Kind::Button | Kind::Icon(_) | Kind::IconText(..) | Kind::Sprite(_) | Kind::Label { .. } => {
+                Kind::Button | Kind::Icon(..) | Kind::IconText(..) | Kind::Sprite(_) | Kind::Label { .. } => {
                     out.tr(Part::Usage, &by("narration.button.usage.focused", "narration.button.usage.hovered"), &[]);
                 }
                 Kind::Field(_) | Kind::Title | Kind::TextArea(_) | Kind::Area { .. } => {}

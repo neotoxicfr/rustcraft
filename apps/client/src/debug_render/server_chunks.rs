@@ -53,6 +53,7 @@ fn status_name(status: Status) -> &'static str {
         Status::Empty => "minecraft:empty",
         Status::StructureStarts => "minecraft:structure_starts",
         Status::StructureReferences => "minecraft:structure_references",
+        Status::NoiseBiomes => "minecraft:noise_biomes",
         Status::Biomes => "minecraft:biomes",
         Status::Terrain => "minecraft:terrain",
         Status::Features => "minecraft:features",

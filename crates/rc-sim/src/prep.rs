@@ -27,6 +27,8 @@ pub enum Status {
     Empty,
     StructureStarts,
     StructureReferences,
+    /// Biomes at the density of the noise, then of the blocks.
+    NoiseBiomes,
     Biomes,
     Terrain,
     Features,
@@ -37,10 +39,11 @@ pub enum Status {
 }
 
 impl Status {
-    const ALL: [Status; 10] = [
+    const ALL: [Status; 11] = [
         Status::Empty,
         Status::StructureStarts,
         Status::StructureReferences,
+        Status::NoiseBiomes,
         Status::Biomes,
         Status::Terrain,
         Status::Features,
@@ -51,14 +54,14 @@ impl Status {
     ];
 
     /// Status of a chunk pulled by a full chunk at `d` chunks (cumulated dependencies of the full
-    /// status: light at 1, decorations at 1 from it, terrain, biomes, then structure starts at
-    /// 8 from the biomes).
+    /// status: light at 1, decorations at 1 from it, terrain, biomes of the noise, then structure
+    /// starts at 8 from them).
     pub(crate) fn around_full(d: i32) -> Option<Status> {
         match d {
             0 => Some(Status::Full),
             1 => Some(Status::InitializeLight),
             2 => Some(Status::Terrain),
-            3 => Some(Status::Biomes),
+            3 => Some(Status::NoiseBiomes),
             4..=REACH => Some(Status::StructureStarts),
             _ => None,
         }
@@ -399,7 +402,7 @@ mod tests {
         assert_eq!(at(3), Some(Status::Full));
         assert_eq!(at(4), Some(Status::InitializeLight));
         assert_eq!(at(5), Some(Status::Terrain));
-        assert_eq!(at(6), Some(Status::Biomes));
+        assert_eq!(at(6), Some(Status::NoiseBiomes));
         assert_eq!(at(7), Some(Status::StructureStarts));
         assert_eq!(at(14), Some(Status::StructureStarts));
         assert_eq!(at(15), None);

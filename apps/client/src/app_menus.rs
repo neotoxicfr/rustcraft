@@ -246,11 +246,11 @@ impl App {
         self.debug.modifier_down = false;
     }
 
-    /// Key of the social interactions in the game: the screen on a server or in a world open to the
+    /// Key of the other players in the game: the screen on a server or in a world open to the
     /// LAN, otherwise the message that says it is for multiplayer.
     pub(crate) fn social_key(&mut self) {
         if !menus::social_opens(self.solo.is_some(), self.open_to_lan()) {
-            let text = "multiplayer.socialInteractions.not_available";
+            let text = "multiplayer.other_players.not_available";
             self.chat.action_bar(rc_text::Component::translate(text, Vec::new()));
             return;
         }

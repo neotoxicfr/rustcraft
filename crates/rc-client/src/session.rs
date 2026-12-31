@@ -763,6 +763,11 @@ pub fn chat_disabled_by_profile() -> bool {
     !user_properties().flag(flag::CHAT_ALLOWED)
 }
 
+/// The account only reads the messages of its friends. Never waits: `false` until the account is read.
+pub fn chat_friends_only() -> bool {
+    account_read() && user_properties().flag(flag::CHAT_FRIENDS_ONLY)
+}
+
 /// Player messages allowed on a multiplayer server: neither `--disableChat`, nor chat refused
 /// by the account ("disabled by the launcher / by the profile" restrictions of the game).
 pub fn player_chat_allowed() -> bool {
