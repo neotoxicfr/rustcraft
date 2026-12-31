@@ -514,63 +514,81 @@ impl Server {
                     )
                 }
                 Some(ef) => {
-                    let id = args::id(&ef);
+                    let effects = self.effects_named(&ef)?;
                     for e in targets {
-                        if self.ent_is_living(e) {
-                            let r = self.take_effect(e, Some(&id));
-                            t.track(self.touched(e), i32::from(r));
-                        }
+                        let living = self.ent_is_living(e);
+                        let taken = effects.iter().filter(|id| living && self.take_effect(e, Some(id))).count();
+                        t.track(self.touched(e), taken as i32);
                     }
+                    if t.total == 0 {
+                        return Err(Fail(match t.pick(true) {
+                            (Some(only), _) => {
+                                tr!("commands.effect.clear.specific.failed.single", self.touched_name(only))
+                            }
+                            (None, n) => tr!("commands.effect.clear.specific.failed.multiple", n),
+                        }));
+                    }
+                    let taken = t.total;
                     self.track_feedback(
                         s,
                         &t,
                         false,
-                        Some(Fail(tr!("commands.effect.clear.specific.failed"))),
-                        |sv, n| {
-                            tr!("commands.effect.clear.specific.success.single", effect_name(&id), sv.touched_name(n))
-                        },
-                        |c| tr!("commands.effect.clear.specific.success.multiple", effect_name(&id), c),
+                        None,
+                        |sv, n| tr!("commands.effect.clear.specific.success.single", taken, sv.touched_name(n)),
+                        |c| tr!("commands.effect.clear.specific.success.multiple", taken, c),
                     )
                 }
             }
         } else {
-            let id = args::id(&p.arg(seg, "effect").unwrap_or_default());
+            let effects = self.effects_named(&p.arg(seg, "effect").unwrap_or_default())?;
             let infinite = w.contains(&"infinite");
             let secs: Option<i32> =
                 if infinite { Some(-1) } else { p.arg(seg, "seconds").and_then(|v| v.parse().ok()) };
-            let duration = match secs {
-                Some(v) if instant(&id) => v,
+            let duration = |id: &str| match secs {
+                Some(v) if instant(id) => v,
                 Some(-1) => -1,
                 Some(v) => v * 20,
-                None => {
-                    if instant(&id) {
-                        1
-                    } else {
-                        600
-                    }
-                }
+                None if instant(id) => 1,
+                None => 600,
             };
             let amplifier: i32 = p.arg(seg, "amplifier").and_then(|v| v.parse().ok()).unwrap_or(0);
             let hide = p.arg(seg, "hideParticles").as_deref() == Some("true");
             for e in targets {
-                if !self.ent_is_living(e) {
-                    continue;
+                let mut added = 0;
+                if self.ent_is_living(e) {
+                    for id in &effects {
+                        // The game ties the icon to the particles: hidden particles hide the icon too.
+                        let inst = Inst { visible: !hide, icon: !hide, ..Inst::new(id, duration(id), amplifier) };
+                        added += i32::from(self.give_effect(e, inst, s.entity));
+                    }
                 }
-                // The game ties the icon to the particles: hidden particles hide the icon too.
-                let inst = Inst { visible: !hide, icon: !hide, ..Inst::new(&id, duration, amplifier) };
-                let r = self.give_effect(e, inst, s.entity);
-                t.track(self.touched(e), i32::from(r));
+                t.track(self.touched(e), added);
             }
-            let d = duration / 20;
+            if t.total == 0 {
+                return Err(Fail(match t.pick(true) {
+                    (Some(only), _) => {
+                        tr!("commands.effect.give.failed.single", effects.len(), self.touched_name(only))
+                    }
+                    (None, n) => tr!("commands.effect.give.failed.multiple", effects.len(), n),
+                }));
+            }
+            let added = t.total;
             self.track_feedback(
                 s,
                 &t,
                 false,
-                Some(Fail(tr!("commands.effect.give.failed"))),
-                |sv, n| tr!("commands.effect.give.success.single", effect_name(&id), sv.touched_name(n), d),
-                |c| tr!("commands.effect.give.success.multiple", effect_name(&id), c, d),
+                None,
+                |sv, n| tr!("commands.effect.give.success.single", added, sv.touched_name(n)),
+                |c| tr!("commands.effect.give.success.multiple", added, c),
             )
         }
+    }
+
+    /// The effects an `effect` argument names: one, or those of a tag in its order.
+    fn effects_named(&self, text: &str) -> Result<Vec<String>, Fail> {
+        let Some(tag) = text.strip_prefix('#') else { return Ok(vec![args::id(text)]) };
+        let members = self.cmd.data.tag_members("minecraft:mob_effect", &args::id(tag)).to_vec();
+        if members.is_empty() { Err(Fail(tr!("commands.effect.no_effects"))) } else { Ok(members) }
     }
 
     fn cmd_enchant(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
@@ -920,11 +938,6 @@ fn to_e(e: Ent) -> E {
         Ent::Player => E::Player,
         Ent::Mob(i) => E::Mob(i),
     }
-}
-
-/// Translated name of an effect.
-pub fn effect_name(id: &str) -> Component {
-    tr!(&format!("effect.{}", id.replace(':', ".")))
 }
 
 /// Full name of an enchantment: level in Roman numerals

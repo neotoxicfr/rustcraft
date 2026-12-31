@@ -47,16 +47,17 @@ fn parts(text: &str) -> Vec<C> {
 
 /// Local position `^left ^up ^forward` (rotation and anchor of the source).
 fn local(s: &Server, src: &Src, l: [f64; 3]) -> [f64; 3] {
-    let deg = std::f64::consts::PI / 180.0;
-    let [xr, yr] = [f64::from(src.rot[0]), f64::from(src.rot[1])];
-    let y_cos = mcos((yr + 90.0) * deg);
-    let y_sin = msin((yr + 90.0) * deg);
-    let x_cos = mcos(-xr * deg);
-    let x_sin = msin(-xr * deg);
-    let x_cos_up = mcos((-xr + 90.0) * deg);
-    let x_sin_up = msin((-xr + 90.0) * deg);
-    let fw = [y_cos * x_cos, x_sin, y_sin * x_cos];
-    let up = [y_cos * x_cos_up, x_sin_up, y_sin * x_cos_up];
+    // Angles and directions in single precision, like the game; the rest is widened.
+    let trig = |degrees: f32| {
+        let angle = f64::from(degrees * (std::f64::consts::PI / 180.0) as f32);
+        (rc_data::java_math::cos(angle), rc_data::java_math::sin(angle))
+    };
+    let [xr, yr] = src.rot;
+    let (y_cos, y_sin) = trig(yr + 90.0);
+    let (x_cos, x_sin) = trig(-xr);
+    let (x_cos_up, x_sin_up) = trig(-xr + 90.0);
+    let fw = [y_cos * x_cos, x_sin, y_sin * x_cos].map(f64::from);
+    let up = [y_cos * x_cos_up, x_sin_up, y_sin * x_cos_up].map(f64::from);
     let cross = [fw[1] * up[2] - fw[2] * up[1], fw[2] * up[0] - fw[0] * up[2], fw[0] * up[1] - fw[1] * up[0]];
     let left = [-cross[0], -cross[1], -cross[2]];
     let p = src.anchor(s);
@@ -65,6 +66,15 @@ fn local(s: &Server, src: &Src, l: [f64; 3]) -> [f64; 3] {
         out[k] = p[k] + fw[k] * l[2] + up[k] * l[1] + left[k] * l[0];
     }
     out
+}
+
+/// Local position on the ground plane, `^left ^forward`: X and Z of the source moved along its yaw
+/// alone, whatever its pitch. `None` for other coordinates.
+fn local_xz(src: &Src, c: &[C]) -> Option<[f64; 2]> {
+    let (C::Local(left), C::Local(forward)) = (c.first()?, c.get(1)?) else { return None };
+    let angle = f64::from((src.rot[1] + 90.0) * (std::f64::consts::PI / 180.0) as f32);
+    let (cos, sin) = (mcos(angle), msin(angle));
+    Some([src.pos[0] + (cos * forward + sin * left), src.pos[2] + (sin * forward - cos * left)])
 }
 
 /// `vec3`: reals, `+0.5` in X and Z for an absolute integer.
@@ -123,6 +133,9 @@ pub fn block_pos(s: &Server, src: &Src, text: &str) -> [i32; 3] {
 /// `column_pos`: integer X Z.
 pub fn column(src: &Src, text: &str) -> [i32; 2] {
     let c = parts(text);
+    if let Some(p) = local_xz(src, &c) {
+        return p.map(|v| v.floor() as i32);
+    }
     let g = |i: usize, base: f64| match c.get(i) {
         Some(C::Abs(v, _)) => *v,
         Some(C::Rel(v)) => base + v,
@@ -135,6 +148,9 @@ pub fn column(src: &Src, text: &str) -> [i32; 2] {
 /// `f64`s returned are widened `f32`s, so 1.005 comes out as 1.00499999523162842.
 pub fn vec2(src: &Src, text: &str) -> [f64; 2] {
     let c = parts(text);
+    if let Some(p) = local_xz(src, &c) {
+        return p.map(|v| f64::from(v as f32));
+    }
     let g = |i: usize, base: f64| match c.get(i) {
         Some(C::Abs(v, dec)) => {
             if *dec {

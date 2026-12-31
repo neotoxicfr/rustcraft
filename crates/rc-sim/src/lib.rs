@@ -84,7 +84,7 @@ pub mod datapack;
 pub mod packs;
 mod world_presets; // world types, flat presets and biomes offered by the creation screen, data packs included
 mod pack_types; // dimension types, biomes and timelines in force, data packs included
-mod pack_check;
+pub mod pack_check;
 pub mod drops;
 mod block_loot;
 mod display; // G5-F05: display and interaction entities

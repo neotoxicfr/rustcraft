@@ -383,6 +383,7 @@ impl CommandUi {
             .map(|e| (e.clone(), format!("entity.{}", e.replacen(':', ".", 1))))
             .collect();
         data.error_text = Some(error_text);
+        data.definition_check = Some(rc_sim::pack_check::in_command);
         data.post_effects = POST_EFFECTS.map(|name| format!("minecraft:{name}")).to_vec();
         CommandUi {
             data,

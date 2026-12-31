@@ -17,7 +17,24 @@ pub struct BlockDef {
 /// Check of a particle's options: text `name{…}` → the game's error message.
 pub type ParticleCheck = fn(&Data, &str) -> Result<(), String>;
 
+/// Check of the fields of a loot definition written inline: its registry, its value → why the game
+/// refuses it.
+pub type DefinitionCheck = fn(&Data, &str, &crate::snbt::Value) -> Result<(), String>;
+
 type ReadFeature = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+
+/// Check that a loot definition a command holds only reads what the command gives: its registry, its
+/// text (an id or a definition written inline), the situation the command draws it in.
+#[derive(Clone)]
+pub struct SituationCheck(pub Arc<ReadInSituation>);
+
+type ReadInSituation = dyn Fn(&str, &str, &str) -> Result<(), String> + Send + Sync;
+
+impl std::fmt::Debug for SituationCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SituationCheck")
+    }
+}
 
 /// Check of a feature written inline (`{type:…}`): its text → why the game refuses it.
 #[derive(Clone)]
@@ -209,6 +226,11 @@ pub struct Data {
     pub particle_check: Option<ParticleCheck>,
     /// Same for the features written inline (`/place feature {…}`).
     pub feature_check: Option<FeatureCheck>,
+    /// Same for the loot tables, predicates, modifiers, number providers and slot sources written
+    /// inline.
+    pub definition_check: Option<DefinitionCheck>,
+    /// What the server also asks of those, named or inline, once the command is read.
+    pub situation_check: Option<SituationCheck>,
     /// Text of a command error (key, parameters), for the messages that quote one (a selector
     /// inside a text component). `None`: the key itself.
     pub error_text: Option<fn(&str, &[String]) -> String>,
