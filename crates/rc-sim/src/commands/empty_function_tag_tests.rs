@@ -66,8 +66,8 @@ fn function_on_a_tag_holding_no_function_answers_no_functions() {
 }
 
 /// `execute if|unless function` on a tag holding no function stops the chain, whatever the
-/// condition expects, and only an unknown one is told. Before: `unless` on the empty tag passed and
-/// ran its command.
+/// condition expects; an unknown one stops it too, untold like every failure of a forking step.
+/// Before: `unless` on the empty tag passed and ran its command.
 #[test]
 fn a_function_condition_on_a_tag_holding_no_function_stops_the_chain() {
     let mut p = new_world("condition");
@@ -77,8 +77,7 @@ fn a_function_condition_on_a_tag_holding_no_function_stops_the_chain() {
             let command = format!("execute {condition} function #{tag} run scoreboard players set {holder} lt 1");
             let (_, _, sent) = operator(&mut p, &command);
             assert_eq!(p.s.cmd.scores.get(&holder, "lt"), None, "{condition} {tag}: the chain went on");
-            let told = sent.contains("arguments.function.tag.unknown");
-            assert_eq!(told, tag == "lt:missing", "{condition} {tag}: {sent}");
+            assert!(!sent.contains("arguments.function.tag.unknown"), "{condition} {tag}: {sent}");
         }
     }
 }

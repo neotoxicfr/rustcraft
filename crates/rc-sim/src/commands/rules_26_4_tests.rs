@@ -55,6 +55,10 @@ fn suggested(p: &mut Probe, text: &str) -> Vec<String> {
 const FORM: &str = "argument.resource_or_id.failed_to_parse";
 const PLACE: &str = "argument.resource.validation_failed";
 
+/// A condition that reads the attacker, which no command gives.
+const READS_THE_ATTACKER: &str =
+    r#"{type:"int_value_check",value:{type:"score",target:{type:"context",target:"attacker"},score:"x"},test:1}"#;
+
 /// Every definition written in a command is read whole with it. Before: taken as it was, and the
 /// command did nothing, or something else.
 #[test]
@@ -83,17 +87,15 @@ fn a_definition_written_in_a_command_is_read_with_it() {
 }
 
 /// What a definition reads must exist where the command uses it, written in place or named: a
-/// block's table wants the tool, that `loot … loot` has not.
+/// block's table wants the tool, that `loot … loot` has not. A condition that asks for a missing
+/// thing by itself is no fault: it is never met.
 #[test]
 fn a_definition_reads_only_what_the_command_has() {
     let (mut p, dir) = new_world("rules-place");
     refused(&mut p, "loot give @s loot minecraft:blocks/coal_ore", PLACE);
-    refused(&mut p, r#"execute if predicate {type:"match_tool",predicate:{}}"#, PLACE);
-    refused(
-        &mut p,
-        r#"loot give @s loot {pools:[{rolls:1,entries:[{type:"item",name:"stone"}],conditions:[{type:"killed_by_player"}]}]}"#,
-        PLACE,
-    );
+    refused(&mut p, &format!("execute if predicate {READS_THE_ATTACKER}"), PLACE);
+    refused(&mut p, r#"loot give @s loot {pools:[],modifier:{type:"copy_name",source:"attacker"}}"#, PLACE);
+    refused(&mut p, r#"execute if predicate {type:"match_tool"}"#, "commands.execute.conditional.fail");
     let (ok, ..) = operator(&mut p, "loot give @s loot minecraft:chests/simple_dungeon");
     assert!(ok);
     crate::tests_g3f13::finish(p, dir);
@@ -103,11 +105,11 @@ fn a_definition_reads_only_what_the_command_has() {
 /// refused when it runs, with its own message.
 #[test]
 fn functions_with_a_wrong_definition_are_refused() {
-    let misplaced = r#"execute if predicate {type:"match_tool",predicate:{}} run seed"#;
-    let macro_line = format!("$say $(x)\n{}\n", r#"$execute if predicate {type:"$(what)",predicate:{}} run seed"#);
+    let misplaced = format!("execute if predicate {READS_THE_ATTACKER} run seed");
+    let macro_line = format!("$say $(x)\n$execute if predicate {} run seed\n", READS_THE_ATTACKER.replace("attacker", "$(who)"));
     let files = [
         ("r/function/form.mcfunction", "execute if predicate {type:\"nope\"} run seed\n"),
-        ("r/function/place.mcfunction", misplaced),
+        ("r/function/place.mcfunction", misplaced.as_str()),
         ("r/function/good.mcfunction", "execute if predicate {type:\"random_chance\",chance:1} run seed\n"),
         ("r/function/late.mcfunction", macro_line.as_str()),
     ];
@@ -115,8 +117,10 @@ fn functions_with_a_wrong_definition_are_refused() {
     for (name, loaded) in [("form", false), ("place", false), ("good", true), ("late", true)] {
         assert_eq!(p.s.cmd.functions.contains_key(&format!("r:{name}")), loaded, "{name}");
     }
-    refused(&mut p, r#"function r:late {x:1,what:"match_tool"}"#, "commands.function.error.validation");
-    refused(&mut p, r#"function r:late {x:1,what:"nope"}"#, "commands.function.error.parse");
+    refused(&mut p, r#"function r:late {x:1,who:"attacker"}"#, "commands.function.error.validation");
+    refused(&mut p, r#"function r:late {x:1,who:"nope"}"#, "commands.function.error.parse");
+    let (.., chat) = operator(&mut p, r#"function r:late {x:1,who:"this"}"#);
+    assert!(!chat.contains("commands.function.error"), "{chat}");
     crate::tests_g3f13::finish(p, dir);
 }
 
@@ -125,16 +129,16 @@ fn functions_with_a_wrong_definition_are_refused() {
 fn the_first_wrong_line_is_told() {
     let (p, dir) = new_world("rules-lines");
     let lvl = p.s.cmd.level(2);
-    let misplaced = r#"execute if predicate {type:"match_tool",predicate:{}} run seed"#;
+    let misplaced = &format!("execute if predicate {READS_THE_ATTACKER} run seed");
     let compile = |lines: &[&str]| super::functions::compile_function(lines, lvl, &p.s.cmd.data).err();
     let told = compile(&["seed", misplaced, "nothing"]).expect("refused");
     assert!(told.starts_with("Command on line 2 is not valid"), "{told}");
     let told = compile(&["nothing", misplaced]).expect("refused");
     assert!(told.starts_with("Whilst parsing command on line 1"), "{told}");
-    let say = |units: usize| format!("say {}", "a".repeat(units - 4));
-    assert_eq!(compile(&[&say(2_000_000)]), None);
-    let told = compile(&[&say(2_000_001)]).expect("refused");
-    assert!(told.starts_with("Command too long: 2000001 characters, contents: say aaa"), "{}", &told[..80]);
+    let long = |units: usize| format!("tag @s add {}", "a".repeat(units - 11));
+    assert_eq!(compile(&[&long(2_000_000)]), None);
+    let told = compile(&[&long(2_000_001)]).expect("refused");
+    assert!(told.starts_with("Command too long: 2000001 characters, contents: tag @s add aaa"), "{}", &told[..80]);
     drop(p);
     let _ = std::fs::remove_dir_all(dir);
 }
