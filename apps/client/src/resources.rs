@@ -984,7 +984,9 @@ mod tests {
         let (serial, par, _, _) = (run(false), run(true), run(false), run(true));
         eprintln!("faces {}, glyphs per font {:?}", serial.0, serial.1);
         assert_eq!(serial, par, "fonts or models changed by the parallel path");
-        assert_eq!(serial.0, 80_011, "unexpected faces");
+        // 26.3 had 80 011: 26.4.1 adds the 2 058 faces of its 25 new blocks (ices, icicle, calcite, soulshale and snow
+        // bricks), and one layer of snow lost the face seen from below; no other block changed.
+        assert_eq!(serial.0, 82_068, "unexpected faces");
         // Every font of the game, include fonts too (only the first four were loaded before).
         let want = [
             ("minecraft:alt", 54),
