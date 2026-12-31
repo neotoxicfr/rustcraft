@@ -1442,10 +1442,10 @@ mod tests {
         assert_eq!(focused(&p), SEARCH);
     }
 
-    /// Search typed, or a clicked pack switched by Enter: the mouse is still the last input. Tab and
-    /// the arrows change that, those that only walk the rows of a list included.
+    /// Search typed: the mouse is still the last input. Enter on a pack and the arrows change that,
+    /// those that only walk the rows of a list included.
     #[test]
-    fn only_tab_and_the_arrows_make_the_keyboard_the_last_input() {
+    fn the_search_does_not_make_the_keyboard_the_last_input() {
         let (mut p, mut rows, packs) = opened();
         let mut ev = Vec::new();
         keyboard(&mut p, &mut rows, &packs, KeyCode::KeyA, PLAIN, &mut ev);
@@ -1454,7 +1454,8 @@ mod tests {
         p.focus_widget(AVAILABLE);
         let toggle = keyboard(&mut p, &mut rows, &packs, KeyCode::Enter, PLAIN, &mut ev);
         assert_eq!(toggle, Some(PackKey::Toggle("a".into())));
-        assert!(!p.keyboard, "Enter on a pack");
+        assert!(p.keyboard, "Enter on a pack");
+        p.keyboard = false;
         keyboard(&mut p, &mut rows, &packs, KeyCode::ArrowDown, PLAIN, &mut ev);
         assert_eq!(rows[0], pack("b"));
         assert!(p.keyboard, "arrow inside the list");

@@ -188,14 +188,19 @@ impl SignEdit {
         let mut out = Vec::new();
         match (k, line) {
             (KeyCode::Enter | KeyCode::NumpadEnter, Some(i)) => {
-                self.panel.note_key(k);
                 self.panel.focus_widget((i as u32 + 1) % 4);
             }
             (KeyCode::KeyV, Some(_)) if ctrl && !alt && !mods.shift_key() => {
                 self.insert(gui, &rc_text::strip_codes(&crate::widgets::clipboard()));
             }
             _ => {
+                let keyboard = self.panel.keyboard;
                 self.panel.key(k, mods, &mut out);
+                // Only Tab makes the keyboard the last input here, and a line reached by the arrows is edited.
+                self.panel.keyboard = keyboard || k == KeyCode::Tab;
+                if let Some(i) = self.line() {
+                    self.field_mut(i).editing = true;
+                }
                 self.edited |= out.iter().any(|e| matches!(e, Event::Edit(_)));
                 // Character by character, like the game's keystrokes. Ctrl alone types nothing (winit
                 // nonetheless returns the letter); AltGr (Ctrl + Alt) gives real characters.
@@ -359,6 +364,26 @@ pub(crate) mod tests {
     fn place(s: &SignEdit) -> (usize, usize, usize) {
         let i = s.line().expect("a line");
         (i, s.field(i).cursor, s.field(i).anchor)
+    }
+
+    /// The screen takes every key: of those that move the focus only Tab makes the keyboard the last input,
+    /// and a line reached by the arrows is edited at once.
+    #[test]
+    fn a_line_reached_by_the_arrows_is_edited() {
+        let mut s = sign_of("a", false);
+        s.panel.screen = (300, 200);
+        for (i, w) in s.panel.widgets.iter_mut().enumerate() {
+            (w.x, w.y, w.w, w.h) = (100, 20 * i as i32, 90, 10);
+        }
+        s.key(None, KeyCode::ArrowDown, NONE, None);
+        s.key(None, KeyCode::KeyB, NONE, Some("b"));
+        s.key(None, KeyCode::ArrowLeft, NONE, None);
+        assert_eq!((s.lines()[1].as_str(), place(&s), s.panel.typing()), ("b", (1, 0, 0), true));
+        s.panel.focus_widget(DONE);
+        s.key(None, KeyCode::ArrowUp, NONE, None);
+        assert!(!s.panel.keyboard);
+        s.key(None, KeyCode::Tab, NONE, None);
+        assert!(s.panel.keyboard);
     }
 
     /// Fields like the others: deletion by word, selection with Shift, cut / paste, AltGr allowed; what

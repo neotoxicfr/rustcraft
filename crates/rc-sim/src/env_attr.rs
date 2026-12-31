@@ -269,9 +269,3 @@ enum EnvLayer<'v> {
         ticks: i64,
     },
 }
-
-/// `key` names an attribute the game can read as a number.
-pub(crate) fn is_number(key: &str) -> bool {
-    let name = key.strip_prefix("minecraft:").unwrap_or(key);
-    numeric(name).is_some_and(|n| matches!(n.kind, Kind::Float | Kind::Angle))
-}

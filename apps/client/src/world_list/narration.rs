@@ -56,7 +56,8 @@ impl Solo {
             }
             Some(Scr::Backup(b)) => {
                 b.layout(gui);
-                titled(&text_of(&b.title), &b.panel, out);
+                out.title(&[&text_of(&b.title), &rc_text::plain_string(&b.message, &gui.lang)]);
+                b.panel.narrate(out, true);
             }
             Some(Scr::LoadFailure(f)) => {
                 f.layout(gui);

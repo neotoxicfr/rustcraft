@@ -300,7 +300,7 @@ pub fn draw_front(cx: &mut Ctx<'_, '_>, c: &Container, s: Sp) {
             if let Some(i) = list_of(c, s, (gx, gy)).hit(&w.scroll, Some(m))
                 && let Some(Some(st)) = w.recipes.get(i)
             {
-                crate::special::item_tooltip(cx.gui, cx.queue, cx.it, cx.enchantments, st, m);
+                crate::special::item_tooltip(cx.gui, cx.queue, cx.it, cx.enchantments, st, m, true);
             }
         }
         Sp::Loom => {

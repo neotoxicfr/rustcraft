@@ -579,7 +579,7 @@ impl Screens {
         rules: &dyn Rules,
         now: Instant,
     ) -> Vec<Click> {
-        let selects = crate::special::activates_button(k.code) && !k.repeat;
+        let selects = crate::widgets::selection_key(k.code) && !k.repeat;
         if selects {
             self.skip_release = false;
         }
@@ -1000,9 +1000,8 @@ impl Screens {
             && (inv.carried.is_none() || contents.is_some())
         {
             let enchantments = &self.hasher.enchantments;
-            let tooltip = shared_cache::item_tooltip(st, it, enchantments, gui, self.advanced_tooltips, false);
+            let tooltip = shared_cache::item_tooltip(st, it, enchantments, gui, self.advanced_tooltips, false, true);
             let (mx, my) = (mx.floor() as i32, my.floor() as i32);
-            let style = tooltip.style.as_deref();
             let plays = |s: usize| slots[s].as_ref().is_some_and(|st| crate::tooltips::plays_in_a_jukebox(st, it));
             let playing = inv.container.as_ref().map_or(-1, |c| c.props[0]);
             match contents {
@@ -1011,14 +1010,14 @@ impl Screens {
                     let next = rc_text::Component::translate("record.playingNext", Vec::new());
                     lines.push(rc_text::styled_chars(&rc_text::flatten(&next, &gui.lang)));
                     let width = lines.iter().map(|l| rc_text::width(gui, l)).max().unwrap_or(0);
-                    draw_tooltip_ex(gui, queue, &lines, width, (mx, my), true, style);
+                    draw_tooltip_ex(gui, queue, &lines, width, (mx, my), tooltip.title_lines, tooltip.style.as_deref());
                 }
                 // Container (bundle): grid of the items under the name (`bundle.rs`).
                 Some(items) if !tooltip.lines.is_empty() => {
                     let sel = crate::bundle::selected(i);
-                    crate::bundle::draw_tooltip(gui, queue, it, &ctx, &tooltip.lines, &items, sel, (mx, my), style);
+                    crate::bundle::draw_tooltip(gui, queue, it, &ctx, &tooltip, &items, sel, (mx, my));
                 }
-                _ => draw_tooltip_ex(gui, queue, &tooltip.lines, tooltip.width, (mx, my), true, style),
+                _ => draw_item_tooltip(gui, queue, &tooltip, (mx, my)),
             }
         }
         if hover.is_none_or(|i| slots.get(i).is_none_or(Option::is_none)) {
@@ -1276,9 +1275,15 @@ fn slot_group(kind: Kind, i: usize, n: usize) -> u8 {
     }
 }
 
-/// Item tooltip (§ 4.7): 2 px gap under the name, default style.
-pub(crate) fn draw_tooltip(gui: &mut Gui, queue: &wgpu::Queue, lines: &[Vec<StyledChar>], w: i32, mx: i32, my: i32) {
-    draw_tooltip_ex(gui, queue, lines, w, (mx, my), true, None);
+/// Item tooltip (§ 4.7) beside the point `at`: 2 px gap under the lines of the name.
+pub(crate) fn draw_item_tooltip(
+    gui: &mut Gui,
+    queue: &wgpu::Queue,
+    tooltip: &shared_cache::ItemTooltip,
+    at: (i32, i32),
+) {
+    let style = tooltip.style.as_deref();
+    draw_tooltip_ex(gui, queue, &tooltip.lines, tooltip.width, at, tooltip.title_lines, style);
 }
 
 /// Text tooltip (screen hints): lines at a pitch of 10, no gap under the first.
@@ -1290,7 +1295,7 @@ pub(crate) fn draw_text_tooltip(
     mx: i32,
     my: i32,
 ) {
-    draw_tooltip_ex(gui, queue, lines, w, (mx, my), false, None);
+    draw_tooltip_ex(gui, queue, lines, w, (mx, my), 0, None);
 }
 
 /// Tooltip style of a stack (`tooltip_style` component, resource id).
@@ -1300,10 +1305,10 @@ pub(crate) fn tooltip_style(view: &crate::stack::StackRef<'_>) -> Option<String>
     rc_proto::read_str(&mut Reader::new(b), 32767).ok().map(str::to_owned)
 }
 
-/// Inner height of the tooltip: 10 per line, −2 at the end; the item name keeps its
-/// 2 px gap (`gap`) as soon as it is followed by other lines.
-pub(crate) fn tooltip_height(n: i32, gap: bool) -> i32 {
-    10 * n + if gap && n != 1 { 0 } else { -2 }
+/// Inner height of the tooltip: 10 per line, −2 at the end; the lines of the item name
+/// (`title_lines`, 0 for a plain text) keep their 2 px gap as soon as others follow.
+pub(crate) fn tooltip_height(n: usize, title_lines: usize) -> i32 {
+    10 * n as i32 + if (1..n).contains(&title_lines) { 0 } else { -2 }
 }
 
 /// Background and frame sprites: `tooltip/<path>_background` / `_frame` of the style.
@@ -1342,14 +1347,13 @@ pub(crate) fn draw_tooltip_ex(
     lines: &[Vec<StyledChar>],
     w: i32,
     (mx, my): (i32, i32),
-    gap: bool,
+    title_lines: usize,
     style: Option<&str>,
 ) {
     if lines.is_empty() {
         return;
     }
-    let n = lines.len() as i32;
-    let h = tooltip_height(n, gap);
+    let h = tooltip_height(lines.len(), title_lines);
     let (x, y) = tooltip_origin((mx, my), (w, h), (gui.width as i32, gui.height as i32));
     gui.tooltip_layer();
     let r = |v: i32| v as f32;
@@ -1359,7 +1363,7 @@ pub(crate) fn draw_tooltip_ex(
     let mut ty = y;
     for (k, l) in lines.iter().enumerate() {
         gui.text(queue, l, r(x), r(ty), 0xffff_ffff, true, 0);
-        ty += 10 + if gap && k == 0 { 2 } else { 0 };
+        ty += 10 + if k + 1 == title_lines { 2 } else { 0 };
     }
 }
 
@@ -1483,12 +1487,15 @@ mod tooltip_tests {
     #[test]
     fn heights_match_reference() {
         // Item: 1 line = 8, then 10 per line (the 2 px gap is in the drawing).
-        assert_eq!(tooltip_height(1, true), 8);
-        assert_eq!(tooltip_height(2, true), 20);
-        assert_eq!(tooltip_height(4, true), 40);
+        assert_eq!(tooltip_height(1, 1), 8);
+        assert_eq!(tooltip_height(2, 1), 20);
+        assert_eq!(tooltip_height(4, 1), 40);
+        // Name folded in two: no gap when nothing follows it.
+        assert_eq!(tooltip_height(2, 2), 18);
+        assert_eq!(tooltip_height(3, 2), 30);
         // Text: 10 per line minus 2.
-        assert_eq!(tooltip_height(1, false), 8);
-        assert_eq!(tooltip_height(3, false), 28);
+        assert_eq!(tooltip_height(1, 0), 8);
+        assert_eq!(tooltip_height(3, 0), 28);
     }
 
     #[test]

@@ -38,6 +38,8 @@ fn t_fs(o: TestOut) -> @location(0) vec4<f32> {
 fn drawn(rig: &Rig, reads: Reads, near: bool) -> Vec<[u8; 3]> {
     let device = &rig.device;
     let mut backdrop = Backdrop::new(device, FORMAT);
+    // The images of the frame are not read by the pass that draws one of them.
+    let nothing = Backdrop::new(device, FORMAT);
     backdrop.prepare(device, rig.size, Reads { sky: true, clouds: true, boats: true });
     let source = format!("{}\n{CASES}", crate::terrain_shader::terrain(crate::terrain_shader::ShaderOpts::NEW));
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -110,7 +112,7 @@ fn drawn(rig: &Rig, reads: Reads, near: bool) -> Vec<[u8; 3]> {
         let mut pass = backdrop.begin_boats(&mut enc, None);
         pass.set_pipeline(&depth_alone);
         pass.set_bind_group(0, &rig.camera_bind, &[]);
-        pass.set_bind_group(2, &backdrop.bind, &[]);
+        pass.set_bind_group(2, &nothing.bind, &[]);
         pass.draw(0..3, 0..1);
     }
     {

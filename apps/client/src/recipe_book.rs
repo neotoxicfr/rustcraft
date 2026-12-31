@@ -2097,7 +2097,8 @@ impl RecipeBook {
                 items.push((stack.clone(), scaled(x + 4, px), scaled(y + 4, py), scale, false, Owner::Nobody));
             }
             if over {
-                let tooltip = shared_cache::item_tooltip(&stack, it, ench, gui, crate::screens::advanced(), false);
+                let advanced = crate::screens::advanced();
+                let tooltip = shared_cache::item_tooltip(&stack, it, ench, gui, advanced, false, true);
                 let more = if crate::input_mode::keyboard() {
                     "gui.recipebook.moreRecipes.keyboard"
                 } else {
@@ -2253,8 +2254,7 @@ impl RecipeBook {
                     lines.push(translated_line(gui, more));
                 }
             });
-            // Recipe button: component tooltip (no gap under the name).
-            crate::screens::draw_text_tooltip(gui, queue, &tooltip.lines, tooltip.width, at.x, at.y);
+            crate::screens::draw_item_tooltip(gui, queue, tooltip, (at.x, at.y));
         } else if let Some((lines, r)) = hover.widget {
             crate::widgets::draw_tooltip(gui, queue, &lines, r, mouse);
         }
@@ -2278,7 +2278,7 @@ impl RecipeBook {
         }
     }
 
-    /// Ghost slot: component tooltip (no gap under the name), with the stack's style.
+    /// Ghost slot: same tooltip as a filled slot.
     fn draw_stack_tooltip(
         gui: &mut Gui,
         queue: &wgpu::Queue,
@@ -2287,9 +2287,8 @@ impl RecipeBook {
         s: &ItemStack,
         at: MouseAt,
     ) {
-        let tooltip = shared_cache::item_tooltip(s, it, ench, gui, crate::screens::advanced(), false);
-        let style = tooltip.style.as_deref();
-        crate::screens::draw_tooltip_ex(gui, queue, &tooltip.lines, tooltip.width, (at.x, at.y), false, style);
+        let tooltip = shared_cache::item_tooltip(s, it, ench, gui, crate::screens::advanced(), false, true);
+        crate::screens::draw_item_tooltip(gui, queue, &tooltip, (at.x, at.y));
     }
 
     /// Up-to-date layers then drawing of the pending items (x, y, scale, decorations).

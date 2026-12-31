@@ -122,6 +122,11 @@ pub struct TextField {
     /// Selection highlight with colour inversion (false: blue addition only).
     pub invert_highlight: bool,
     focus_at: Option<Instant>,
+    /// In a [`Panel`], the field with the focus takes the keys. False when the arrows brought the
+    /// focus: it is only highlighted, until Enter, Space or a click.
+    pub(crate) editing: bool,
+    /// Space has just started the edition: the character it types is not written.
+    ignore_space: bool,
     /// RGB colour per character (parsed command) and ghost suggestion text.
     pub colors: Option<Vec<u32>>,
     pub ghost: Option<String>,
@@ -162,6 +167,8 @@ impl TextField {
             uneditable_color: 0xff70_7070,
             invert_highlight: true,
             focus_at: None,
+            editing: true,
+            ignore_space: false,
             colors: None,
             ghost: None,
             centered: false,
@@ -565,10 +572,15 @@ pub(crate) fn clipboard() -> String {
     }
 }
 
-/// Keys that make the keyboard the last input: Tab and the arrows.
+/// Keys that move the focus: Tab and the arrows.
 pub(crate) fn keyboard_input(k: KeyCode) -> bool {
     use KeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Tab};
     matches!(k, Tab | ArrowUp | ArrowDown | ArrowLeft | ArrowRight)
+}
+
+/// Keys that press what has the focus.
+pub(crate) fn selection_key(k: KeyCode) -> bool {
+    matches!(k, KeyCode::Enter | KeyCode::Space | KeyCode::NumpadEnter)
 }
 
 /// Scroll bar 6 wide of an area: left edge of the bar, top and height of the area, height of its
@@ -677,8 +689,8 @@ pub enum Kind {
     Button,
     /// Cycle button "name: value" (§ 1.4): returns [`Event::Cycle`].
     Cycle,
-    /// Icon button (15 × 15 sprite centred; tooltip only if given).
-    Icon(&'static str),
+    /// Icon button (square sprite of that size centred; tooltip only if given).
+    Icon(&'static str, i32),
     /// Text and icon button: scrolling message on the left, sprite (width, height) at 2 px from the
     /// right edge.
     IconText(&'static str, i32, i32),
@@ -737,8 +749,6 @@ pub struct Widget {
     pub kind: Kind,
     /// In the scrolling list: `y` in content coordinates.
     pub in_list: bool,
-    /// Seconds the mouse or the focus stays on it before its tooltip shows.
-    pub tooltip_delay: f64,
 }
 
 impl Widget {
@@ -759,7 +769,6 @@ impl Widget {
             alpha: 1.0,
             kind,
             in_list: false,
-            tooltip_delay: 0.0,
         }
     }
 
@@ -851,6 +860,8 @@ pub struct List {
     pub inworld: bool,
     /// Entries drawn by the screen (`Panel::draw_with`): neither label nor selection here.
     pub custom_rows: bool,
+    /// Its entries can be chosen: the one under the mouse has a grey outline.
+    pub selectable: bool,
     /// The arrows outline an entry without choosing it (`Event::Highlight`).
     pub arrows_only_highlight: bool,
     /// The list has focus (entry clicked or chosen with the arrows, no component focused):
@@ -859,8 +870,8 @@ pub struct List {
     /// List background and separators drawn (false for the statistics lists).
     pub background: bool,
     pub separators: bool,
-    /// Pixels hidden at the top of the area (social interactions).
-    pub clip_top: i32,
+    /// Pixels between the rows and the scroll bar.
+    pub bar_gap: i32,
     /// How far a row reaches above and below its components. `None`: scrolling pane without rows
     /// (dialogs), whose components all keep their tooltip on focus, in view or not, like the game.
     pub row_margin: Option<(i32, i32)>,
@@ -887,11 +898,12 @@ impl List {
             selected: None,
             inworld: true,
             custom_rows: false,
+            selectable: true,
             arrows_only_highlight: false,
             focused: false,
             background: true,
             separators: true,
-            clip_top: 0,
+            bar_gap: 8,
             row_margin: Some((0, 0)),
             keyboard_reveal: None,
             rows: Vec::new(),
@@ -929,7 +941,7 @@ impl List {
     }
 
     fn bar_x(&self) -> i32 {
-        self.row_left() + self.row_width + 6 + 2
+        self.row_left() + self.row_width + self.bar_gap
     }
 
     fn bar_height(&self) -> i32 {
@@ -941,7 +953,7 @@ impl List {
     }
 
     /// Screen ordinate of a content ordinate.
-    fn screen_y(&self, y: i32) -> i32 {
+    pub(crate) fn screen_y(&self, y: i32) -> i32 {
         self.y - self.scroll.floor() as i32 + y
     }
 
@@ -1023,8 +1035,13 @@ pub struct Panel {
     /// Slider held by the mouse.
     dragging: Option<usize>,
     bar_drag: bool,
-    /// Last input = Tab or an arrow (tooltip on focus, initial focus); see [`Panel::note_key`].
+    /// The last input is the keyboard ([`Panel::note_key`]) and no longer the mouse: the focus is
+    /// highlighted and shows its tooltip, nothing is hovered, the mouse cursor is hidden.
     pub keyboard: bool,
+    /// Place of the mouse at its last motion.
+    mouse_at: Option<(f32, f32)>,
+    /// Place of the mouse when the keyboard became the last input.
+    mouse_rest: Option<(f32, f32)>,
     /// Clicks to sound.
     pub clicks: u32,
     last_select: Option<(Instant, usize)>,
@@ -1033,8 +1050,6 @@ pub struct Panel {
     pub(crate) last_click: ClickTimer,
     /// Text field held by the mouse (the selection follows the drag).
     drag_field: Option<usize>,
-    /// Component asking for its tooltip, and since when (`Widget::tooltip_delay`).
-    tooltip_since: Option<(u32, f64)>,
 }
 
 impl Panel {
@@ -1052,7 +1067,8 @@ impl Panel {
 
     /// A text field has the focus and takes what is typed.
     pub(crate) fn typing(&self) -> bool {
-        self.focus.and_then(|i| self.widgets.get(i)).is_some_and(|w| w.usable() && matches!(w.kind, Kind::Field(_)))
+        let edited = |k: &Kind| matches!(k, Kind::Field(t) if t.editing);
+        self.focus.and_then(|i| self.widgets.get(i)).is_some_and(|w| w.usable() && edited(&w.kind))
     }
 
     /// Focus imposed by the screen (input field on opening).
@@ -1072,11 +1088,6 @@ impl Panel {
     /// The focus is taken off its component (screen left for another one).
     pub(crate) fn clear_focus(&mut self) {
         self.set_focus(None, false);
-    }
-
-    /// The component under the mouse became another one: its tooltip waits for its delay again.
-    pub(crate) fn restart_tooltip(&mut self) {
-        self.tooltip_since = None;
     }
 
     /// Screen rectangle of a component (list: scrolling applied).
@@ -1106,7 +1117,7 @@ impl Panel {
         m.0 >= x && m.0 < x + ww && m.1 >= y && m.1 < y + hh
     }
 
-    fn at(&self, m: (f32, f32)) -> Option<usize> {
+    pub(crate) fn at(&self, m: (f32, f32)) -> Option<usize> {
         (0..self.widgets.len()).rev().find(|&i| self.hit(i, m))
     }
 
@@ -1119,7 +1130,7 @@ impl Panel {
                 *adjusting = false;
             }
             if let Kind::Field(t) = &mut old.kind {
-                t.focus_at = None;
+                (t.focus_at, t.editing) = (None, true);
             }
         }
         self.focus = f;
@@ -1129,7 +1140,7 @@ impl Panel {
         }
         match &mut self.widgets[i].kind {
             Kind::Slider { adjusting, .. } => *adjusting = by_mouse_or_tab,
-            Kind::Field(t) => t.focus_at = Some(Instant::now()),
+            Kind::Field(t) => (t.focus_at, t.editing) = (Some(Instant::now()), by_mouse_or_tab),
             _ => {}
         }
         if self.widgets[i].in_list {
@@ -1224,9 +1235,14 @@ impl Panel {
         }
     }
 
-    /// Mouse moved (GUI units).
+    /// Mouse moved (GUI units). After the keyboard, it is the last input again once more than 7 px
+    /// away from where it was left.
     pub fn motion(&mut self, m: (f32, f32), out: &mut Vec<Event>) {
-        self.keyboard = false;
+        self.mouse_at = Some(m);
+        if self.keyboard {
+            let rest = *self.mouse_rest.get_or_insert(m);
+            self.keyboard = !crate::input_mode::away(rest, m);
+        }
         if let Some(i) = self.dragging {
             self.slide_to(i, m.0, out);
         }
@@ -1320,7 +1336,7 @@ impl Panel {
         let (id, wx, ww) = (self.widgets[i].id, self.rect(&self.widgets[i]).0, self.widgets[i].w);
         let (wy, wh) = (self.rect(&self.widgets[i]).1, self.widgets[i].h);
         match &mut self.widgets[i].kind {
-            Kind::Button | Kind::Icon(_) | Kind::IconText(..) | Kind::Sprite(_) => {
+            Kind::Button | Kind::Icon(..) | Kind::IconText(..) | Kind::Sprite(_) => {
                 self.clicks += 1;
                 out.push(Event::Press(id));
             }
@@ -1338,6 +1354,7 @@ impl Panel {
                 self.slide_to(i, m.0, out);
             }
             Kind::Field(t) => {
+                t.editing = true;
                 // Character under the mouse (real widths of the displayed glyphs), Shift extends the
                 // selection, double click selects the word; then the selection follows the drag.
                 t.click(m.0.floor() as i32 - wx, ww, shift, double);
@@ -1375,8 +1392,11 @@ impl Panel {
 
     /// Wheel (notches, positive = upwards).
     pub fn wheel(&mut self, m: (f32, f32), dy: f64, out: &mut Vec<Event>) {
+        self.keyboard = false;
+        // A list or a text that has nothing to scroll leaves the wheel to what is under the mouse.
         if let Some(l) = &mut self.list
             && l.contains(m)
+            && l.max_scroll() > 0.0
         {
             l.set_scroll(l.scroll - dy * f64::from(l.step));
             return;
@@ -1397,10 +1417,12 @@ impl Panel {
         }
     }
 
-    /// Only Tab and the arrows make the keyboard the last input: after any other key (a letter typed
-    /// in a field, Enter, Shift), it is still what it was.
+    /// Tab makes the keyboard the last input; so do the arrows, Enter and Space, unless a text field
+    /// takes them. After any other key (a letter, Shift), it is still what it was.
     pub(crate) fn note_key(&mut self, k: KeyCode) {
-        self.keyboard |= keyboard_input(k);
+        if !self.keyboard && crate::input_mode::steers(k, self.typing()) {
+            (self.keyboard, self.mouse_rest) = (true, self.mouse_at);
+        }
     }
 
     /// Key pressed; returns false if it was not used (Escape, screen shortcuts).
@@ -1411,18 +1433,23 @@ impl Panel {
             && self.widgets[i].usable()
             && let Kind::Field(t) = &mut self.widgets[i].kind
         {
-            let (used, changed) = t.key(k, mods);
-            if changed {
-                out.push(Event::Edit(self.widgets[i].id));
-            }
-            if used {
+            t.ignore_space = false;
+            if t.editing {
+                let (used, changed) = t.key(k, mods);
+                if changed {
+                    out.push(Event::Edit(self.widgets[i].id));
+                }
+                if used {
+                    return true;
+                }
+            } else if selection_key(k) {
+                (t.editing, t.ignore_space) = (true, k == KeyCode::Space);
                 return true;
             }
         }
-        let select = matches!(k, KeyCode::Enter | KeyCode::Space | KeyCode::NumpadEnter);
         match k {
             KeyCode::Tab => self.tab(mods.shift_key()),
-            _ if select => {
+            _ if selection_key(k) => {
                 if let Some(i) = self.focus {
                     // An inactive or hidden widget leaves the key unused; only a slider still
                     // toggles its adjust mode, like the game's.
@@ -1431,7 +1458,7 @@ impl Panel {
                     }
                     let id = self.widgets[i].id;
                     match &mut self.widgets[i].kind {
-                        Kind::Button | Kind::Icon(_) | Kind::IconText(..) | Kind::Sprite(_) => {
+                        Kind::Button | Kind::Icon(..) | Kind::IconText(..) | Kind::Sprite(_) => {
                             self.clicks += 1;
                             out.push(Event::Press(id));
                         }
@@ -1518,6 +1545,8 @@ impl Panel {
             && self.widgets[i].usable()
             && let Kind::Field(t) = &mut self.widgets[i].kind
             && t.editable
+            && t.editing
+            && !(std::mem::take(&mut t.ignore_space) && s == " ")
             && let Some(s) = chat_typed(s)
         {
             // Content compared, not the length: a selection replaced by as many characters is an edit.
@@ -1546,9 +1575,12 @@ impl Panel {
         self.hover_at(mouse);
         self.screen = (gui.width as i32, gui.height as i32);
         self.request_cursor(mouse);
+        if self.keyboard {
+            request_cursor(Cursor::Hidden);
+        }
         if let Some(l) = &self.list {
-            draw_list_back(gui, q, l);
-            gui.set_clip(Some([l.x as f32, (l.y + l.clip_top) as f32, (l.x + l.w) as f32, (l.y + l.h) as f32]));
+            draw_list_back(gui, q, l, self.hover_row.filter(|_| !self.keyboard));
+            gui.set_clip(Some([l.x as f32, l.y as f32, (l.x + l.w) as f32, (l.y + l.h) as f32]));
             rows(gui, q, l);
             for i in 0..self.widgets.len() {
                 let w = &self.widgets[i];
@@ -1565,16 +1597,15 @@ impl Panel {
                 self.draw_widget(gui, q, i, time);
             }
         }
-        let target = self.tooltip_target(mouse);
-        if let (Some((i, by_mouse)), true) = (target, self.tooltip_due(target.map(|t| t.0), time)) {
+        if let Some((i, by_mouse)) = self.tooltip_target(mouse) {
             let w = &self.widgets[i];
             draw_tooltip(gui, q, w.shown_tooltip(), self.rect(w), mouse.filter(|_| by_mouse));
         }
     }
 
-    /// What is under the mouse, found at each draw.
+    /// What is under the mouse, found at each draw: no component after the keyboard.
     pub(crate) fn hover_at(&mut self, mouse: Option<(f32, f32)>) {
-        self.hover = mouse.and_then(|m| self.at(m));
+        self.hover = mouse.filter(|_| !self.keyboard).and_then(|m| self.at(m));
         self.hover_row = self
             .list
             .as_ref()
@@ -1582,32 +1613,24 @@ impl Panel {
             .and_then(|(l, m)| l.entry_at(m).or_else(|| l.component_row_at(&self.widgets, m)));
     }
 
-    /// The tooltip of component `i` (the one asking for it, if any) shows at `time` (seconds): asked
-    /// for as long as its delay.
-    fn tooltip_due(&mut self, i: Option<usize>, time: f64) -> bool {
-        let Some(w) = i.and_then(|i| self.widgets.get(i)) else {
-            self.tooltip_since = None;
-            return false;
-        };
-        let since = match self.tooltip_since {
-            Some((id, since)) if id == w.id => since,
-            _ => time,
-        };
-        self.tooltip_since = Some((w.id, since));
-        time - since >= w.tooltip_delay
-    }
-
-    /// Component whose tooltip is displayed, and whether the mouse places it: the focused one if the
-    /// last input is the keyboard and it is on screen, otherwise a hovered one. Only the components
+    /// Component whose tooltip is displayed, and whether the mouse places it: the focused one, on
+    /// screen, if the last input is the keyboard, otherwise a hovered one. The rows of a list (labels
+    /// under their control) answer the mouse whatever the last input. Only the components
     /// with a tooltip given by the screen count, like in the game: one without (an icon button, a
     /// list drawn by its screen, the button over a game rule row) does not hide the tooltip of
     /// another.
     pub(crate) fn tooltip_target(&self, mouse: Option<(f32, f32)>) -> Option<(usize, bool)> {
         let has_tooltip = |&i: &usize| !self.widgets[i].shown_tooltip().is_empty();
         let hovered = |&i: &usize| mouse.is_some_and(|m| self.hit(i, m));
-        let focus = self.focus.filter(|&i| self.keyboard && self.on_screen(i)).filter(has_tooltip);
-        let target = focus.or_else(|| (0..self.widgets.len()).filter(has_tooltip).find(hovered))?;
-        Some((target, hovered(&target)))
+        let mut with_tooltip = (0..self.widgets.len()).filter(has_tooltip);
+        if !self.keyboard {
+            return Some((with_tooltip.find(hovered)?, true));
+        }
+        if let Some(i) = self.focus.filter(|&i| self.on_screen(i)).filter(has_tooltip) {
+            return Some((i, false));
+        }
+        let row = |&i: &usize| self.widgets[i].in_list && matches!(self.widgets[i].kind, Kind::Label { .. });
+        Some((with_tooltip.filter(row).find(hovered)?, true))
     }
 
     /// The component is visible and, in a list, its row still touches the list area: the game does
@@ -1655,29 +1678,41 @@ impl Panel {
         request_cursor(c);
     }
 
+    /// Component `i` is drawn as the one the next press acts on: the hovered one after the mouse, the
+    /// one with the focus after the keyboard, never both.
+    pub(crate) fn highlighted(&self, i: usize) -> bool {
+        Some(i) == if self.keyboard { self.focus } else { self.hover }
+    }
+
+    /// [`Self::highlighted`] of the component `id`.
+    pub(crate) fn highlighted_id(&self, id: u32) -> bool {
+        self.widgets.iter().position(|w| w.id == id).is_some_and(|i| self.highlighted(i))
+    }
+
     fn draw_widget(&self, gui: &mut Gui, q: &wgpu::Queue, i: usize, time: f64) {
         let w = &self.widgets[i];
         let (x, y, ww, hh) = self.rect(w);
         let (xf, yf, wf, hf) = (x as f32, y as f32, ww as f32, hh as f32);
         let hovered = self.hover == Some(i);
         let focused = self.focus == Some(i);
+        let highlighted = self.highlighted(i);
         let a = ((w.alpha.clamp(0.0, 1.0) * 255.0) as u32) << 24;
         let tint = a | 0x00ff_ffff;
         let text_color = if w.active { tint } else { a | 0x00a0_a0a0 };
         match &w.kind {
-            Kind::Button | Kind::Cycle | Kind::Icon(_) | Kind::IconText(..) => {
+            Kind::Button | Kind::Cycle | Kind::Icon(..) | Kind::IconText(..) => {
                 let sprite = if !w.active {
                     crate::gui::Pre::BUTTON_DISABLED
-                } else if hovered || focused {
+                } else if highlighted {
                     crate::gui::Pre::BUTTON_HIGHLIGHTED
                 } else {
                     crate::gui::Pre::BUTTON
                 };
                 gui.sprite_pre(sprite, xf, yf, wf, hf, tint);
                 match w.kind {
-                    Kind::Icon(icon) => {
-                        let (ix, iy) = centered_icon((x, y, ww, hh), (15, 15));
-                        gui.sprite(icon, ix as f32, iy as f32, 15.0, 15.0, tint);
+                    Kind::Icon(icon, size) => {
+                        let (ix, iy) = centered_icon((x, y, ww, hh), (size, size));
+                        gui.sprite(icon, ix as f32, iy as f32, size as f32, size as f32, tint);
                     }
                     Kind::IconText(icon, sw, sh) => {
                         let (mid, zone, (ix, iy)) = icon_text_layout((x, y, ww, hh), (sw, sh));
@@ -1690,7 +1725,7 @@ impl Panel {
             Kind::Sprite(name) => {
                 let state = if !w.active {
                     "_disabled"
-                } else if hovered || focused {
+                } else if highlighted {
                     "_highlighted"
                 } else {
                     ""
@@ -1703,9 +1738,10 @@ impl Panel {
                 });
             }
             Kind::Slider { value, adjusting, .. } => {
-                let bg = if w.active && focused && !adjusting { "widget/slider_highlighted" } else { "widget/slider" };
+                let reached = w.active && focused && self.keyboard;
+                let bg = if reached && !adjusting { "widget/slider_highlighted" } else { "widget/slider" };
                 gui.sprite(bg, xf, yf, wf, 20.0, tint);
-                let handle = if w.active && (hovered || *adjusting) {
+                let handle = if w.active && (hovered || *adjusting && self.keyboard) {
                     "widget/slider_handle_highlighted"
                 } else {
                     "widget/slider_handle"
@@ -1715,7 +1751,7 @@ impl Panel {
                 scrolling_text(gui, q, &w.msg, x + 2, y, x + ww - 2, y + hh, text_color, time);
             }
             Kind::Checkbox { checked, lines } => {
-                let s = match (checked, focused) {
+                let s = match (checked, highlighted) {
                     (true, true) => "widget/checkbox_selected_highlighted",
                     (true, false) => "widget/checkbox_selected",
                     (false, true) => "widget/checkbox_highlighted",
@@ -1727,9 +1763,9 @@ impl Panel {
                     gui.text(q, l, xf + 21.0, (top + 9 * k as i32) as f32, text_color, true, 0);
                 }
             }
-            Kind::Field(t) => draw_field(gui, q, t, x, y, ww, hh, focused),
+            Kind::Field(t) => draw_field(gui, q, t, [x, y, ww, hh], focused && t.editing, highlighted),
             Kind::TextArea(a) => {
-                let frame = if focused { "widget/text_field_highlighted" } else { "widget/text_field" };
+                let frame = if highlighted { "widget/text_field_highlighted" } else { "widget/text_field" };
                 gui.sprite(frame, xf, yf, wf, hf, tint);
                 let old = gui.clip();
                 let r = [xf + 1.0, yf + 1.0, xf + wf - 1.0, yf + hf - 1.0];
@@ -1784,10 +1820,9 @@ impl Panel {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_field(gui: &mut Gui, q: &wgpu::Queue, t: &TextField, x: i32, y: i32, w: i32, h: i32, focused: bool) {
+fn draw_field(gui: &mut Gui, q: &wgpu::Queue, t: &TextField, rect: [i32; 4], editing: bool, highlighted: bool) {
     let blink = t.focus_at.is_some_and(|f| (f.elapsed().as_millis() / 300) % 2 == 0);
-    draw_field_blink(gui, q, t, [x, y, w, h], focused, blink);
+    draw_field_framed(gui, q, t, rect, editing, blink, editing || highlighted);
 }
 
 /// Cumulated widths (unrounded) of the characters of `chars` up to the first one whose rounded-up
@@ -1858,8 +1893,22 @@ pub(crate) fn draw_field_blink(
     focused: bool,
     blink: bool,
 ) {
+    draw_field_framed(gui, q, t, [x, y, w, h], focused, blink, focused);
+}
+
+/// [`draw_field_blink`] with a frame `lit` on its own: a field under the mouse, or reached by the
+/// arrows and not edited yet.
+fn draw_field_framed(
+    gui: &mut Gui,
+    q: &wgpu::Queue,
+    t: &TextField,
+    [x, y, w, h]: [i32; 4],
+    focused: bool,
+    blink: bool,
+    lit: bool,
+) {
     if t.bordered {
-        let s = if focused { "widget/text_field_highlighted" } else { "widget/text_field" };
+        let s = if lit { "widget/text_field_highlighted" } else { "widget/text_field" };
         gui.sprite(s, x as f32, y as f32, w as f32, h as f32, 0xffff_ffff);
     }
     let (tx, ty) = if t.bordered { (x + 4, y + (h - 8) / 2) } else { (x, y) };
@@ -2008,31 +2057,42 @@ pub fn scrolling_text_at(
     gui.set_clip(old);
 }
 
-/// Background and selectable entries of a list (§ 1.9, steps 1–2).
-fn draw_list_back(gui: &mut Gui, q: &wgpu::Queue, l: &List) {
+/// Background and selectable entries of a list (§ 1.9, steps 1–2); `hovered`: entry under the mouse.
+fn draw_list_back(gui: &mut Gui, q: &wgpu::Queue, l: &List, hovered: Option<usize>) {
     let bg = if l.inworld { "bg/inworld_menu_list_background" } else { "bg/menu_list_background" };
     let (x0, y0, x1, y1) = (l.x as f32, l.y as f32, (l.x + l.w) as f32, (l.y + l.h) as f32);
     if l.background {
         gui.sprite_tiled(bg, x0, y0, x1, y1, 32.0, 32.0, x1, y1 + l.scroll.floor() as f32);
     }
     gui.set_clip(Some([x0, y0, x1, y1]));
-    let left = l.row_left();
+    if let Some(i) = hovered
+        && l.selectable
+        && l.selected != Some(i)
+    {
+        outline_row(gui, l, i, selection_outline(false));
+    }
     for (i, e) in l.entries.iter().enumerate().filter(|_| !l.custom_rows) {
         let top = l.screen_y(2 + e.top);
         if top + e.h < l.y || top > l.y + l.h {
             continue;
         }
         if l.selected == Some(i) {
-            let (a, b) = (left + 2, left + l.row_width - 2);
-            let (t, bt) = (top - 2, top + e.h - 2);
-            gui.fill(a as f32, t as f32, b as f32, bt as f32, selection_outline(l.focused));
-            gui.fill((a + 1) as f32, (t + 1) as f32, (b - 1) as f32, (bt - 1) as f32, 0xff00_0000);
+            outline_row(gui, l, i, selection_outline(l.focused));
         }
         let tw = rc_text::width(gui, &e.label);
         let cx = l.x + l.w / 2 - tw / 2;
-        gui.text(q, &e.label, cx as f32, (top + e.h / 2 - 9 / 2 - 1) as f32, 0xffff_ffff, true, 0);
+        // Middle of the content: 2 px less than the row on each side.
+        gui.text(q, &e.label, cx as f32, (top + 2 + (e.h - 4) / 2 - 9 / 2) as f32, 0xffff_ffff, true, 0);
     }
     gui.set_clip(None);
+}
+
+/// Black row with a 1 px outline around its whole rectangle: the entry chosen or hovered.
+fn outline_row(gui: &mut Gui, l: &List, i: usize, color: u32) {
+    let Some((x, y, w, h)) = l.entry_rect(i) else { return };
+    let (x0, y0, x1, y1) = (x as f32, y as f32, (x + w) as f32, (y + h) as f32);
+    gui.fill(x0, y0, x1, y1, color);
+    gui.fill(x0 + 1.0, y0 + 1.0, x1 - 1.0, y1 - 1.0, 0xff00_0000);
 }
 
 /// Separators and scroll bar (§ 1.9, steps 3–4).
@@ -2179,7 +2239,8 @@ thread_local! {
     static CURSOR: std::cell::Cell<Cursor> = const { std::cell::Cell::new(Cursor::Arrow) };
 }
 
-/// Request of a cursor shape for the current frame (the last request wins).
+/// Request of a cursor shape for the current frame (the last request wins, but none shows a hidden
+/// cursor).
 pub fn request_cursor(c: Cursor) {
     if CURSOR.get() != Cursor::Hidden {
         CURSOR.set(c);
@@ -2664,7 +2725,7 @@ mod tests {
         assert_eq!(centered_icon((10, 10, 20, 20), (15, 15)), (13, 13));
         assert_eq!(icon_text_layout((0, 50, 150, 20), (16, 16)), (75, [2, 50, 130, 70], (132, 52)));
         assert_eq!(icon_text_layout((0, 50, 150, 20), (15, 15)).2, (133, 53));
-        let w = Widget::new(1, Kind::Icon("icon/language"), 0, 0, 20, 20, chars("Language"));
+        let w = Widget::new(1, Kind::Icon("icon/language", 15), 0, 0, 20, 20, chars("Language"));
         assert!(w.shown_tooltip().is_empty());
     }
 
@@ -2693,18 +2754,115 @@ mod tests {
         assert_eq!(p.tooltip_target(on_done), Some((2, true)));
         p.keyboard = true;
         assert_eq!(p.tooltip_target(on_done), Some((1, false)), "both have a tooltip");
-        assert_eq!(p.tooltip_target(Some((50.0, 130.0))), Some((1, true)), "focused and hovered");
+        assert_eq!(p.tooltip_target(Some((50.0, 130.0))), Some((1, false)), "nothing is hovered after the keyboard");
         p.widgets[1].visible = false;
-        assert_eq!(p.tooltip_target(on_done), Some((2, true)), "focused but hidden");
+        assert_eq!(p.tooltip_target(on_done), None, "focused but hidden");
+    }
+
+    /// Highlight, one component at most: under the mouse after the mouse, with the focus after the
+    /// keyboard. The mouse left at rest comes back only once more than 7 px away; a press or the wheel
+    /// bring it back at once.
+    #[test]
+    fn the_last_input_chooses_what_is_highlighted() {
+        let none = ModifiersState::empty();
+        let mut p = Panel::new(vec![Widget::button(1, 0, 0, 100, "a"), Widget::button(2, 0, 40, 100, "b")]);
+        let lit = |p: &mut Panel, m: (f32, f32)| {
+            p.hover_at(Some(m));
+            (0..2).filter(|&i| p.highlighted(i)).collect::<Vec<_>>()
+        };
+        let mut ev = Vec::new();
+        p.focus_widget(1);
+        let on_b = (50.0, 50.0);
+        p.motion(on_b, &mut ev);
+        assert_eq!(lit(&mut p, on_b), [1], "the focus does not show");
+        p.key(KeyCode::ShiftLeft, none, &mut ev);
+        assert_eq!(lit(&mut p, on_b), [1], "Shift changes nothing");
+        p.key(KeyCode::Enter, none, &mut ev);
+        assert_eq!(lit(&mut p, on_b), [0], "Enter: what it pressed");
+        p.motion((57.0, 50.0), &mut ev);
+        assert_eq!(lit(&mut p, (57.0, 50.0)), [0], "7 px: not yet");
+        p.motion((57.1, 50.0), &mut ev);
+        assert_eq!(lit(&mut p, (57.1, 50.0)), [1]);
+        for press in [true, false] {
+            p.key(KeyCode::Tab, none, &mut ev);
+            assert!(p.keyboard);
+            if press {
+                p.press(on_b, 0, false, &mut ev);
+            } else {
+                p.wheel(on_b, 1.0, &mut ev);
+            }
+            assert_eq!(lit(&mut p, on_b), [1]);
+        }
+    }
+
+    /// A field reached with the arrows is only highlighted: letters do nothing and the arrows go on.
+    /// Enter or Space start the edition, without writing the space. Tab and a click edit at once.
+    #[test]
+    fn a_field_reached_with_the_arrows_waits_to_be_edited() {
+        let none = ModifiersState::empty();
+        let panel = || {
+            let field = Widget::new(1, Kind::Field(Box::default()), 0, 40, 100, 20, Vec::new());
+            let mut p = Panel::new(vec![Widget::button(0, 0, 0, 100, "a"), field, Widget::button(2, 0, 80, 100, "c")]);
+            p.screen = (100, 100);
+            p.focus_widget(0);
+            p
+        };
+        let text = |p: &Panel| match &p.widgets[1].kind {
+            Kind::Field(t) => t.value(),
+            _ => unreachable!(),
+        };
+        let mut ev = Vec::new();
+        for start in [KeyCode::Enter, KeyCode::Space] {
+            let mut p = panel();
+            p.key(KeyCode::ArrowDown, none, &mut ev);
+            p.typed("x", &mut ev);
+            assert_eq!((p.focus, p.typing(), text(&p)), (Some(1), false, String::new()));
+            p.key(start, none, &mut ev);
+            if start == KeyCode::Space {
+                p.typed(" ", &mut ev);
+            }
+            p.key(KeyCode::KeyX, none, &mut ev);
+            p.typed("x", &mut ev);
+            p.key(KeyCode::Space, none, &mut ev);
+            p.typed(" ", &mut ev);
+            assert_eq!((p.typing(), text(&p)), (true, "x ".to_owned()), "{start:?}");
+        }
+        let mut p = panel();
+        p.key(KeyCode::ArrowDown, none, &mut ev);
+        p.key(KeyCode::ArrowDown, none, &mut ev);
+        assert_eq!(p.focus, Some(2), "the arrows go through it");
+        let mut p = panel();
+        p.key(KeyCode::Tab, none, &mut ev);
+        assert!(p.typing(), "Tab");
+        let mut p = panel();
+        p.key(KeyCode::ArrowDown, none, &mut ev);
+        p.press((50.0, 50.0), 0, false, &mut ev);
+        assert!(p.typing(), "click");
+    }
+
+    /// Wheel over a list with nothing to scroll: it goes to the button under the mouse.
+    #[test]
+    fn a_list_that_fits_leaves_the_wheel_to_its_buttons() {
+        for (content, cycled) in [(50, true), (500, false)] {
+            let mut w = Widget::new(1, Kind::Cycle, 0, 0, 100, 20, Vec::new());
+            w.in_list = true;
+            let mut p = Panel::new(vec![w]);
+            let mut l = List::new(0, 0, 200, 100, 100, 20);
+            l.content = content;
+            p.list = Some(l);
+            let mut ev = Vec::new();
+            p.wheel((50.0, 10.0), -1.0, &mut ev);
+            assert_eq!(ev.contains(&Event::Cycle(1, 1)), cycled, "{content}");
+        }
     }
 
     /// World name typed (its field has the focus) while the mouse rests on the game mode: the tooltip
-    /// of the game mode stays at the mouse. Only Tab and the arrows show the one of the focus, and a
-    /// key typed after them does not take it away.
+    /// of the game mode stays at the mouse. Only Tab shows the one of the focus from there, the field
+    /// taking the other keys, and a key typed after it does not take it away.
     #[test]
-    fn typing_keeps_the_hovered_tooltip_until_tab_or_an_arrow() {
+    fn typing_keeps_the_hovered_tooltip_until_tab() {
         let none = ModifiersState::empty();
-        for nav in [KeyCode::Tab, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight] {
+        for nav in [KeyCode::Tab, KeyCode::ArrowUp, KeyCode::ArrowDown] {
             let name = Widget::new(1, Kind::Field(Box::new(TextField::new(Vec::new()))), 0, 0, 200, 20, Vec::new());
             let mode = Widget::button(2, 0, 40, 200, "mode");
             let other = Widget::button(3, 0, 80, 200, "other");
@@ -2722,9 +2880,10 @@ mod tests {
             }
             p.key(nav, none, &mut ev);
             p.focus_widget(1);
-            assert_eq!(p.tooltip_target(Some(mouse)), Some((0, false)), "{nav:?}");
+            let shown = if nav == KeyCode::Tab { (0, false) } else { (1, true) };
+            assert_eq!(p.tooltip_target(Some(mouse)), Some(shown), "{nav:?}");
             p.key(KeyCode::KeyA, none, &mut ev);
-            assert_eq!(p.tooltip_target(Some(mouse)), Some((0, false)), "letter after {nav:?}");
+            assert_eq!(p.tooltip_target(Some(mouse)), Some(shown), "letter after {nav:?}");
         }
     }
 
@@ -2749,12 +2908,13 @@ mod tests {
         let mut ev = Vec::new();
         p.key(KeyCode::Tab, ModifiersState::empty(), &mut ev);
         let mouse = (20.0, 50.0);
-        assert_eq!(p.tooltip_target(Some(mouse)), Some((0, true)));
+        assert_eq!(p.tooltip_target(Some(mouse)), Some((0, false)));
         p.wheel(mouse, -4.0, &mut ev);
-        assert!(p.keyboard && p.focus == Some(0), "the wheel leaves the focus");
+        assert!(!p.keyboard && p.focus == Some(0), "the wheel leaves the focus");
         assert_eq!(p.at(mouse), Some(2));
         assert_eq!(p.tooltip_target(Some(mouse)), Some((2, true)));
-        assert_eq!(p.tooltip_target(None), None);
+        p.keyboard = true;
+        assert_eq!(p.tooltip_target(Some(mouse)), None);
         // The row ends 27 below the top of the content: drawn until then, though the button is not.
         let mut at_scroll = |s: f64| {
             p.list.as_mut().unwrap().set_scroll(s);

@@ -162,7 +162,7 @@ fn act(s: &mut Side, step: Step, attempt: i32) {
             for x in [43, 44] {
                 let c = format!(
                     "execute positioned {x} -60 7 if predicate \
-                     {{condition:\"minecraft:location_check\",predicate:{{light:{{light:{{min:14}}}}}}}}"
+                     {{type:\"minecraft:location_check\",predicate:{{light:{{light:{{min:14}}}}}}}}"
                 );
                 s.p.session.link.send_command(&c).expect("command sent");
             }

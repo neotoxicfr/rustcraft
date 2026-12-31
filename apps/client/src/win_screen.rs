@@ -142,7 +142,7 @@ impl WinScreen {
                     line = format!("{}§f§k{}{}", &line[..p], &"XXXXXXXX"[..n], &line[p + OBFUSCATE_TOKEN.len()..]);
                 }
                 let chars = plain(&line);
-                told.extend([line, String::new()]);
+                told.extend([crate::widgets::text_of(&chars), String::new()]);
                 // Empty line: no text line, only the line spacing that follows.
                 if !chars.is_empty() {
                     for l in rc_text::wrap(gui, &chars, 256.0) {
@@ -315,6 +315,17 @@ pub fn push_backdrop(fx: &mut crate::block_fx::FxFrame, shot: &crate::camera::Sh
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The narrator reads the poem without its formatting codes.
+    #[test]
+    fn the_poem_is_told_without_its_colors() {
+        let Some(e) = crate::gui::tests_opt::env() else { return };
+        let gui = crate::gui::tests_opt::gui(&e, crate::gui::tests_opt::ALL);
+        let mut w = WinScreen::new(true, "Amy", |p| {
+            p.ends_with("end.txt").then(|| "§3I see §lPLAYERNAME§r.\n\n§2Yes.".as_bytes().to_vec())
+        });
+        assert!(w.narration(&gui).starts_with("I see Amy.. . . . Yes.. "), "{}", w.narration(&gui));
+    }
 
     /// The lines kept as candidates contain every line the exact test lets through, for scrolls
     /// before, across and past the text.

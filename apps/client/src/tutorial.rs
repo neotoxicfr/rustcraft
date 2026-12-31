@@ -164,9 +164,9 @@ impl crate::App {
         Some(id)
     }
 
-    /// First multiplayer server (or world open to the LAN): social interactions
+    /// First multiplayer server (or world open to the LAN): other players
     /// notification (8 s, once and for all, `joinedFirstServer` saved),
-    /// removed when the social interactions screen opens. World tick (not while paused).
+    /// removed when their screen opens. World tick (not while paused).
     pub(crate) fn social_toast_tick(&mut self) {
         if self.menus.top() == Some(crate::menus::Id::Social)
             && let Some(id) = self.fx.tutorial.social_toast.take()
@@ -178,12 +178,12 @@ impl crate::App {
             return;
         }
         let Some(gui) = self.renderer.as_ref().map(|r| &r.gui) else { return };
-        let title = Component::translate("tutorial.socialInteractions.title", vec![]);
+        let title = Component::translate("tutorial.other_players.title", vec![]);
         let desc =
-            Component::translate("tutorial.socialInteractions.description", vec![key(&self.options, &gui.lang, "socialInteractions")]);
+            Component::translate("tutorial.other_players.description", vec![key(&self.options, &gui.lang, "otherPlayers")]);
         self.fx.tutorial.next_id += 1;
         let id = self.fx.tutorial.next_id;
-        self.toasts.tutorial(gui, id, "toast/social_interactions", &title, &desc, true, 8000);
+        self.toasts.tutorial(gui, id, "pause_menu/other_players", &title, &desc, true, 8000);
         self.fx.tutorial.social_toast = Some(id);
         let _ = self.options.set("joinedFirstServer", crate::options::Val::B(true));
         self.save_options();

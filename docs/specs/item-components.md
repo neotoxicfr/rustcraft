@@ -99,7 +99,8 @@ Reminders checked in the byte codecs:
 
 #### `minecraft:tooltip_display`
 - Encoding:
-  - `split_lines: bool` (default true)
+  - `split_lines: bool` (default true): the name, then the other lines together, are folded at 170
+    pixels; false: one line per text, however long
   - `hide_tooltip: bool`
   - `hidden_components: list(id(minecraft:data_component_type))` (ordered set, no bound)
 

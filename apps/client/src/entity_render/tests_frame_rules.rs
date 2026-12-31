@@ -337,17 +337,20 @@ fn pass_over<'a, D: FnOnce(&wgpu::BindGroup, &mut wgpu::RenderPass<'_>)>(
     });
     let draw = prepare(k, &black);
     let silhouettes = format == crate::entity_outline::TARGET_FORMAT;
+    // Without colours, the depths are the image.
+    let depths = format == wgpu::TextureFormat::Depth32Float;
     let mut encoder = device.create_command_encoder(&Default::default());
     {
         let color_view = color.create_view(&Default::default());
-        let depth_view = depth.create_view(&Default::default());
+        let depth_view = if depths { &color } else { &depth }.create_view(&Default::default());
+        let colors = [Some(wgpu::RenderPassColorAttachment {
+            view: &color_view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(background), store: wgpu::StoreOp::Store },
+        })];
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &color_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(background), store: wgpu::StoreOp::Store },
-            })],
+            color_attachments: if depths { &[] } else { &colors },
             depth_stencil_attachment: (!silhouettes).then_some(wgpu::RenderPassDepthStencilAttachment {
                 view: &depth_view,
                 depth_ops: Some(wgpu::Operations {

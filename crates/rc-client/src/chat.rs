@@ -113,17 +113,16 @@ pub fn player_message(
     visible: bool,
     now_ms: i64,
 ) -> (Option<PlayerLine>, bool) {
-    shown(m, types, verdict, visible, now_ms, only_secure())
+    message_line(m, types, verdict, (visible, only_secure()), now_ms)
 }
 
-/// [`player_message`], `only_secure` being the option of that name.
-pub(crate) fn shown(
+/// [`player_message`] with the option "only show secure chat" given (`(visible, only_secure)`).
+pub(crate) fn message_line(
     m: &PlayerChat,
     types: &[ChatType],
     verdict: crate::chat_verify::Verdict,
-    visible: bool,
+    (visible, only_secure): (bool, bool),
     now_ms: i64,
-    only_secure: bool,
 ) -> (Option<PlayerLine>, bool) {
     use crate::chat_verify::Verdict;
     let decorate_with =
@@ -335,10 +334,12 @@ pub(crate) fn asks_block_list(uuid: u128) -> bool {
     uuid != 0 && !is_local(uuid)
 }
 
-/// Account limited to chat between friends: only friends (active friends list) are read. Rustcraft
-/// keeps no friends list: no player is a friend, so all the others are hidden.
+/// Account limited to chat between friends: the messages of the players that the last friends list
+/// read does not hold are hidden.
 pub fn friend_only_restricted(uuid: u128) -> bool {
-    crate::session::user_properties().flag(crate::session::flag::CHAT_FRIENDS_ONLY) && !is_local(uuid)
+    crate::session::user_properties().flag(crate::session::flag::CHAT_FRIENDS_ONLY)
+        && !is_local(uuid)
+        && !crate::friends::is_friend(uuid)
 }
 
 /// Is a system message displayed? Sender guessed from the raw text (known `<username>`):

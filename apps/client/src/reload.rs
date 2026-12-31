@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use winit::event::{Ime, WindowEvent};
 
@@ -70,8 +70,9 @@ pub(crate) struct Reload {
     start: Instant,
     /// Resources applied (start of the exit fade).
     done: Option<Instant>,
-    /// Displayed progress (smoothed).
+    /// Displayed progress (smoothed), and when it last moved.
     shown: f32,
+    moved: Instant,
     /// Fades in over what was on screen (reload); the startup screen is opaque from the start.
     fade_in: bool,
 }
@@ -82,7 +83,8 @@ impl Reload {
     /// bar, then 1 s for the background and logo over the title screen) starts at once.
     pub fn startup() -> Reload {
         let progress = Arc::new(resources::LoadProgress::default());
-        Reload { rx: None, progress, start: Instant::now(), done: None, shown: 1.0, fade_in: false }
+        let now = Instant::now();
+        Reload { rx: None, progress, start: now, done: None, shown: 1.0, moved: now, fade_in: false }
     }
 
     /// Opaque over the screens below: from the end of the fade-in (reload; the whole time at
@@ -153,8 +155,9 @@ impl PackFailure {
 }
 
 const FADE_IN_MS: f32 = 500.0;
-/// Share of the displayed bar kept at each frame (the rest moves toward the real progress).
-const BAR_SMOOTHING: f32 = 0.95;
+/// Share of the way left to the real progress that the displayed bar keeps after each tick (50 ms),
+/// whatever the frame rate.
+const BAR_KEPT_PER_TICK: f32 = 0.85;
 const FADE_OUT_MS: f32 = 1000.0;
 
 impl Packs {
@@ -288,7 +291,9 @@ impl Reload {
         );
         gui.stratum(crate::gui::Blend::Normal);
         // Progress bar, faded out during the first second of the exit.
-        self.advance_bar();
+        let now = Instant::now();
+        self.advance_bar(now.duration_since(self.moved));
+        self.moved = now;
         if fade_out < 1.0 {
             let fade = 1.0 - fade_out.clamp(0.0, 1.0);
             let c = ((fade * 255.0).round() as u32) << 24 | 0xFF_FFFF;
@@ -303,11 +308,12 @@ impl Reload {
         }
     }
 
-    /// Bar of this frame, smoothed like the game toward the share of loading steps done (all of
-    /// them once the resources are applied).
-    fn advance_bar(&mut self) -> f32 {
+    /// Bar `elapsed` after the previous frame, smoothed like the game toward the share of loading
+    /// steps done (all of them once the resources are applied).
+    fn advance_bar(&mut self, elapsed: Duration) -> f32 {
         let actual = if self.done.is_some() { 1.0 } else { self.progress.fraction() };
-        self.shown = (self.shown * BAR_SMOOTHING + actual * (1.0 - BAR_SMOOTHING)).clamp(0.0, 1.0);
+        let kept = BAR_KEPT_PER_TICK.powf(elapsed.as_secs_f32() * 20.0);
+        self.shown = (self.shown * kept + actual * (1.0 - kept)).clamp(0.0, 1.0);
         self.shown
     }
 
@@ -377,7 +383,7 @@ impl App {
         }
         let start = Instant::now();
         let fade_in = !self.packs.recovering;
-        self.packs.reload = Some(Reload { rx: Some(rx), progress, start, done: None, shown: 0.0, fade_in });
+        self.packs.reload = Some(Reload { rx: Some(rx), progress, start, done: None, shown: 0.0, moved: start, fade_in });
     }
 
     /// On every frame, before drawing: resources ready → applied; end of the fade.
@@ -642,7 +648,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+
 
     /// Opacity of the loading screen on the frames that follow the application of the resources
     /// (60 Hz, 2.3 s): with the fade started after the application it does not depend on how long
@@ -729,11 +735,16 @@ mod tests {
         let mut r = Reload::startup();
         (r.fade_in, r.shown, r.start) = (true, 0.0, Instant::now() - Duration::from_secs(10));
         for _ in 0..100 {
-            r.advance_bar();
+            r.advance_bar(Duration::from_millis(100));
         }
         assert_eq!(r.shown, 0.0);
         r.done = Some(Instant::now());
-        let first = r.advance_bar();
-        assert!((first - 0.05).abs() < 1e-6, "smoothed step {first}");
+        let first = r.advance_bar(Duration::from_millis(50));
+        assert!((first - 0.15).abs() < 1e-6, "one tick {first}");
+        // Two frames of half a tick move it as much as one of a tick.
+        r.shown = 0.0;
+        r.advance_bar(Duration::from_millis(25));
+        let halves = r.advance_bar(Duration::from_millis(25));
+        assert!((halves - 0.15).abs() < 1e-6, "two halves {halves}");
     }
 }

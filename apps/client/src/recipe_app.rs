@@ -4,6 +4,7 @@ use rc_client::recipes::RecipeEvent;
 use winit::event::{ElementState, WindowEvent};
 
 use crate::App;
+use crate::keys::{CHAT, Input, REPEAT_RECIPE};
 use crate::recipe_book::{Ctx, book_type};
 
 impl App {
@@ -105,8 +106,7 @@ impl App {
             return false;
         }
         // The key that takes the last recipe again may be a button of the mouse.
-        let key = crate::options::mouse_name(b);
-        let repeats = key == self.options.s("key_key.repeatRecipeOrTrade") && self.env.game_mode != 3;
+        let repeats = self.binds.is(REPEAT_RECIPE, Input::Mouse(b)) && self.env.game_mode != 3;
         if repeats && self.book_repeat() {
             return true;
         }
@@ -206,9 +206,9 @@ impl App {
         if book_type(kind).is_none() {
             return false;
         }
-        let name = crate::widgets::physical_key(event).map(crate::options::key_name);
-        let bound = |option| name.is_some_and(|n| n == self.options.s(option));
-        let action = (bound("key_key.chat"), bound("key_key.repeatRecipeOrTrade"));
+        let key = crate::widgets::physical_key(event).map(Input::Key);
+        let bound = |action| key.is_some_and(|k| self.binds.is(action, k));
+        let action = (bound(CHAT), bound(REPEAT_RECIPE));
         let narrow = self.renderer.as_ref().is_some_and(|r| (r.gui.width as i32) < 379);
         let window = crate::screens::current(&self.inventory).2;
         let text = crate::widgets::typed_text(event, self.mods);

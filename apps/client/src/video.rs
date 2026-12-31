@@ -125,8 +125,6 @@ pub struct LimitIn {
     /// `inactivityFpsLimit` setting: "afk" (default) or "minimized".
     pub afk_limit: bool,
     pub minimized: bool,
-    pub focused: bool,
-    pub exclusive_fullscreen: bool,
     /// A world is loaded (otherwise out-of-world menus: 60 frames per second).
     pub in_world: bool,
 }
@@ -143,8 +141,7 @@ impl FrameLimiter {
 
     /// Effective limit (frames per second); `UNLIMITED` = none.
     pub fn limit(&self, i: &LimitIn) -> i32 {
-        // Minimised window, or exclusive fullscreen without focus: 10.
-        if i.minimized || (!i.focused && i.exclusive_fullscreen) {
+        if i.minimized {
             return 10;
         }
         if i.afk_limit {
@@ -465,8 +462,6 @@ pub struct VideoState {
     pub pacing: crate::frame_pacing::FramePacing,
     /// Inputs of the last loop turn that worked the video values out.
     applied_tick_inputs: Option<VideoTickInputs>,
-    /// Window in the foreground.
-    focused: bool,
     /// Mesh options in force (compared each time the settings are applied).
     pub mesh: rc_mesh::wire::MeshOptions,
     /// First pass done (music frequency set without a draw, as at startup).
@@ -534,9 +529,9 @@ impl VideoState {
         }
     }
 
-    /// Inputs and focus of the window (activity for the inactivity limit), and what the frame
+    /// Inputs of the window (activity for the inactivity limit), and what the frame
     /// pacing keeps between loop turns: any event that is not plain input may change what sets the
-    /// frame limit (focus, minimised or occluded window, another screen). The redraw event is one
+    /// frame limit (minimised or occluded window, another screen). The redraw event is one
     /// of them, so the limit is worked out again after every frame: what the frame itself changed
     /// (world joined or left, capture done, inactivity reached) is seen one frame later at most.
     pub fn on_window_event(&mut self, e: &winit::event::WindowEvent) {
@@ -546,7 +541,6 @@ impl VideoState {
                 self.note_input();
                 return;
             }
-            W::Focused(f) => self.focused = *f,
             // The window may be on another screen, or its screen in another video mode.
             W::Moved(_) | W::ScaleFactorChanged { .. } | W::Resized(_) => self.pacing.screen_refresh.forget(),
             _ => {}
@@ -605,8 +599,6 @@ impl crate::App {
             max_fps: self.options.i("maxFps"),
             afk_limit: self.options.s("inactivityFpsLimit") == "afk",
             minimized: r.window.is_minimized().unwrap_or(false),
-            focused: self.video.focused,
-            exclusive_fullscreen: matches!(r.window.fullscreen(), Some(winit::window::Fullscreen::Exclusive(_))),
             in_world: self.front.in_world,
         };
         self.video.limiter.limit(&input)
@@ -827,8 +819,6 @@ mod tests {
             max_fps: 120,
             afk_limit: true,
             minimized: false,
-            focused: true,
-            exclusive_fullscreen: false,
             in_world: true,
         }
     }
@@ -839,8 +829,6 @@ mod tests {
         assert_eq!(f.limit(&base()), 120);
         assert_eq!(f.limit(&LimitIn { in_world: false, ..base() }), 60);
         assert_eq!(f.limit(&LimitIn { minimized: true, ..base() }), 10);
-        assert_eq!(f.limit(&LimitIn { focused: false, ..base() }), 120);
-        assert_eq!(f.limit(&LimitIn { focused: false, exclusive_fullscreen: true, ..base() }), 10);
     }
 
     #[test]
@@ -946,15 +934,14 @@ mod tests {
     }
 
     /// Script of settings, window states and inputs: at every loop turn the frame limit kept
-    /// between turns is the one worked out afresh. Sabotage checked: the focus event no longer
-    /// forgetting the kept limit fails at the "focus lost" step, an input after inactivity no
+    /// between turns is the one worked out afresh. Sabotage checked: an input after inactivity no
     /// longer forgetting it fails at the "back at the keyboard" step, the revision of the settings
     /// left out of the kept value fails at the "maxFps lowered" step.
     #[test]
     fn kept_frame_limit_follows_settings_window_and_inputs() {
         use winit::event::WindowEvent as W;
         let mut video = VideoState::default();
-        let mut window = LimitIn { exclusive_fullscreen: true, ..base() };
+        let mut window = base();
         let mut revision = 1;
         // One loop turn: the limit through the kept value, against the limit worked out now.
         let turn = |video: &mut VideoState, window: &LimitIn, revision: u64, step: &str| {
@@ -972,13 +959,11 @@ mod tests {
         // Setting changed: the revision of the options moves.
         (window.max_fps, revision) = (90, 2);
         turn(&mut video, &window, revision, "maxFps lowered");
-        // Exclusive fullscreen without focus: 10.
-        window.focused = false;
+        // The focus alone no longer counts: only the minimised window goes down to 10.
         video.on_window_event(&W::Focused(false));
         turn(&mut video, &window, revision, "focus lost");
-        window.focused = true;
+        assert_eq!(video.limiter.limit(&window), 90);
         video.on_window_event(&W::Focused(true));
-        turn(&mut video, &window, revision, "focus back");
         // Minimised then restored: the window says so with a size or an occlusion event.
         window.minimized = true;
         video.on_window_event(&W::Occluded(true));

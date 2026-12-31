@@ -434,19 +434,10 @@ pub fn parse(ty: &ArgType, r: &mut Reader<'_>, data: &Data, src: Source) -> Resu
                 }
             }
         }
-        A::ResourceSelector(reg) => {
-            let s0 = r.cursor;
+        A::ResourceSelector(_) => {
+            // The elements are looked up when the command runs: a pattern that finds none reads.
             while r.can_read() && (is_id_char(r.peek()) || matches!(r.peek(), '*' | '?')) {
                 r.skip();
-            }
-            let mut pat = r.slice(s0, r.cursor);
-            if !pat.contains(':') {
-                pat = format!("minecraft:{pat}");
-            }
-            if let Some(entries) = data.registry(reg)
-                && !entries.iter().any(|e| glob(&pat, e))
-            {
-                return Err(r.err("argument.resource_selector.not_found", vec![pat, reg.clone()]));
             }
         }
         A::TemplateMirror => enum_word(r, &MIRRORS, "argument.enum.invalid", false)?,
@@ -499,8 +490,8 @@ pub(crate) fn coords(r: &mut Reader<'_>, n: usize, int: bool, rotation: bool) ->
         (2, _) => "argument.pos2d.incomplete",
         _ => "argument.pos3d.incomplete",
     };
-    if n == 3 && r.next_is('^') {
-        for i in 0..3 {
+    if !rotation && r.next_is('^') {
+        for i in 0..n {
             if !r.can_read() {
                 return Err(r.err0("argument.pos.missing.double"));
             }
@@ -512,7 +503,7 @@ pub(crate) fn coords(r: &mut Reader<'_>, n: usize, int: bool, rotation: bool) ->
             if r.can_read() && r.peek() != ' ' {
                 r.read_double()?;
             }
-            if i < 2 {
+            if i + 1 < n {
                 if !r.next_is(' ') {
                     r.cursor = start;
                     return Err(r.err0(incomplete));
@@ -782,6 +773,18 @@ fn signed_hex(slice: &str) -> Result<i32, String> {
     Ok(if negative { -value } else { value })
 }
 
+/// Registry of the loot definitions `ty` holds, those that only read what their command gives.
+pub fn loot_definition(ty: &ArgType) -> Option<&'static str> {
+    use ArgType as A;
+    match ty {
+        A::LootTable | A::LootPredicate | A::LootModifier | A::ContextFloatProvider | A::ContextIntProvider => {
+            Some(resource_or_id_registry(ty))
+        }
+        A::SlotSource => Some("minecraft:slot_source"),
+        _ => None,
+    }
+}
+
 fn resource_or_id_registry(ty: &ArgType) -> &'static str {
     match ty {
         ArgType::LootTable => "minecraft:loot_table",
@@ -819,6 +822,8 @@ fn resource_or_inline(r: &mut Reader<'_>, reg: &str, data: &Data) -> Result<(), 
             _ => Err(format!("Not a map: {}", crate::component_value::tag_text(&crate::component_value::tag_of(&value)))),
         };
         read.map_err(|detail| r.err("argument.resource_or_id.failed_to_parse", vec![detail]))?;
+    } else if let Some(check) = data.definition_check {
+        check(data, reg, &value).map_err(|detail| r.err("argument.resource_or_id.failed_to_parse", vec![detail]))?;
     }
     Ok(())
 }
@@ -1828,7 +1833,7 @@ mod tests {
 
     #[test]
     fn misc_args() {
-        let d = Data::default();
+        let mut d = Data::default();
         assert_eq!(run(&TIME, "1.5d", &d), Ok(4));
         assert_eq!(run(&TIME, "1x", &d), Err("argument.time.invalid_unit"));
         assert_eq!(run(&ArgType::Time(Bounds { min: Some(1), max: None }), "0", &d), Err("argument.time.tick_count_too_low"));
@@ -1850,6 +1855,8 @@ mod tests {
             run(&ArgType::Integer(Bounds { min: Some(1), max: Some(64) }), "65", &d),
             Err("argument.integer.big")
         );
+        // A pattern reads whatever it finds: the command says so when it runs.
+        d.set_registry("x", vec!["minecraft:bar".into()]);
         assert_eq!(run(&ArgType::ResourceSelector("x".into()), "foo*", &d), Ok(4));
         assert!(glob("minecraft:a*b?", "minecraft:axxbc"));
         assert!(!glob("minecraft:a*b", "minecraft:axxbc"));

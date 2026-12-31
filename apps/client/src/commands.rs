@@ -301,7 +301,8 @@ impl crate::App {
         let account_ok = self.solo.is_some() || rc_client::session::player_chat_allowed();
         self.cmd.allowed = (vis == 0 && account_ok, vis != 2);
         // Restricted chat prompt: at least one restriction (setting, launcher, account).
-        self.chat.restricted = vis != 0 || !account_ok;
+        self.chat.restricted =
+            crate::chat::Restriction::of(vis != 0 || !account_ok, rc_client::session::chat_friends_only());
     }
 }
 
@@ -383,6 +384,7 @@ impl CommandUi {
             .map(|e| (e.clone(), format!("entity.{}", e.replacen(':', ".", 1))))
             .collect();
         data.error_text = Some(error_text);
+        data.definition_check = Some(rc_sim::pack_check::in_command);
         data.post_effects = POST_EFFECTS.map(|name| format!("minecraft:{name}")).to_vec();
         CommandUi {
             data,
@@ -1010,7 +1012,7 @@ impl CommandUi {
     }
 }
 
-/// Left edge of the suggestion list or usage box: the abscissa of its start position, no further than
+/// Left edge of the suggestion list or usage box: the abscissa of its start position, lowered to
 /// the field's right edge minus the box width, never left of the screen.
 fn box_left(start_x: f32, field_left: f32, inner: f32, box_width: f32) -> f32 {
     start_x.min(field_left + inner - box_width).max(0.0)
@@ -1038,7 +1040,7 @@ fn gray(text: &str) -> Component {
 }
 
 /// Suggestion box of a command block field (left 100, 292 inner): starts at its position, bounded
-/// by the field's right edge, never below 0 unless the box is wider than the field (game order).
+/// by the field's right edge, never below 0, even when the box is wider than the field.
 #[test]
 fn suggestion_box_bounded_by_the_field_right_edge() {
     assert_eq!(box_left(130.0, 100.0, 292.0, 50.0), 130.0);

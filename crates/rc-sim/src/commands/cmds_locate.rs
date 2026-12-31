@@ -278,9 +278,6 @@ impl Server {
         };
         let printable = if is_tag { format!("#{id}") } else { id.clone() };
         let wanted: Vec<String> = if is_tag { self.cmd.locate.members(&id, 0) } else { vec![id.clone()] };
-        if wanted.is_empty() {
-            return Err(Fail(tr!("commands.locate.structure.invalid", printable)));
-        }
         let Some((p, sid)) = self.structure_search(&wanted, origin, 100) else {
             return Err(Fail(tr!("commands.locate.structure.not_found", printable)));
         };

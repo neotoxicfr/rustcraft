@@ -1,4 +1,5 @@
-//! Which of the mouse and the keyboard drives the open screen, one state for every screen.
+//! Which of the mouse and the keyboard drives the open screen: the rule of every screen, and the
+//! state of those with slots (a [`crate::widgets::Panel`] keeps its own).
 //!
 //! Tab, and the arrows and Enter / Space while no text field takes them, give the hand to the
 //! keyboard: nothing is hovered any more and the cursor hides. A button, the wheel, or the mouse
@@ -63,11 +64,21 @@ pub(crate) fn keyboard() -> bool {
     MODE.get().keyboard
 }
 
+/// The key gives the hand to the keyboard; `typing`: a text field takes the keys.
+pub(crate) fn steers(k: KeyCode, typing: bool) -> bool {
+    k == KeyCode::Tab || !typing && (crate::widgets::keyboard_input(k) || crate::widgets::selection_key(k))
+}
+
+/// The mouse at `m` has gone far enough from `anchor`, where the keyboard took over, to take the hand back.
+pub(crate) fn away(anchor: (f32, f32), m: (f32, f32)) -> bool {
+    let (dx, dy) = (m.0 - anchor.0, m.1 - anchor.1);
+    dx * dx + dy * dy > SWITCH_DISTANCE * SWITCH_DISTANCE
+}
+
 /// Key pressed on a screen, the mouse being at `mouse`. `typing`: a text field takes the keys.
 pub(crate) fn key(k: KeyCode, repeat: bool, typing: bool, mouse: Option<(f32, f32)>) {
-    let arrow = matches!(k, KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight);
-    let steers = !typing && !repeat && (arrow || crate::special::activates_button(k));
-    if (k == KeyCode::Tab || steers) && !keyboard() {
+    // Of the keys held, only Tab does.
+    if steers(k, typing || repeat) && !keyboard() {
         MODE.set(Mode { keyboard: true, anchor: mouse });
     }
 }
@@ -81,8 +92,7 @@ pub(crate) fn mouse() {
 pub(crate) fn moved(m: (f32, f32)) {
     let Mode { keyboard: true, anchor } = MODE.get() else { return };
     let Some(from) = anchor else { return MODE.set(Mode { keyboard: true, anchor: Some(m) }) };
-    let (dx, dy) = (m.0 - from.0, m.1 - from.1);
-    if dx * dx + dy * dy > SWITCH_DISTANCE * SWITCH_DISTANCE {
+    if away(from, m) {
         mouse();
     }
 }

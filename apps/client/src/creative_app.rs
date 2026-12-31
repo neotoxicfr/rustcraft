@@ -666,7 +666,7 @@ impl App {
     /// like a button of the mouse there (`Screens::focus_press`), any other key only continues a drag.
     pub(crate) fn creative_focus_press(&mut self, k: FocusKey, slot: usize, m: (f32, f32)) {
         let quick = self.screens.double_press(k, Some(slot), std::time::Instant::now());
-        if crate::special::activates_button(k.code) && !k.repeat {
+        if crate::widgets::selection_key(k.code) && !k.repeat {
             self.creative_press_with(key_button(k.ctrl, k.alt), m, quick);
         }
         if !quick {

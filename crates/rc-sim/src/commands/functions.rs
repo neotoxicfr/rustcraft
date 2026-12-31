@@ -6,7 +6,7 @@
 use std::sync::{Arc, OnceLock};
 
 use super::paths::CommandPaths;
-use super::{Level, Parsed};
+use super::{Level, Parsed, Wrong};
 
 /// The kept parse of a line: made at the line's first run (the load only checks the line, like
 /// before: no load time or memory for lines that never run), then reused by every run; shared by
@@ -133,7 +133,8 @@ impl Function {
     }
 
     /// Lines of a macro function for `values` (in parameter order): macro lines substituted and
-    /// checked at level 2; error = (substituted command, the parser's message).
+    /// checked at level 2; error = (substituted command, what is wrong with it): the first line that
+    /// cannot be read, or else the first misplaced definition.
     ///
     /// `MACROCACHE`: one parse per macro line gives the message and the command run, and the
     /// plain lines share their own. Otherwise the check's parse is thrown away and every line is
@@ -144,8 +145,9 @@ impl Function {
         lvl: Option<&Level>,
         data: &rc_commands::Data,
         paths: &CommandPaths,
-    ) -> Result<Arc<[ReadyLine]>, (String, String)> {
+    ) -> Result<Arc<[ReadyLine]>, (String, Wrong)> {
         let mut out = Vec::with_capacity(self.lines.len());
+        let mut misplaced = None;
         for line in &self.lines {
             let FunctionLine::Macro(m) = line else {
                 out.push(match line {
@@ -159,19 +161,27 @@ impl Function {
                 out.push(ReadyLine::text_only(&command));
                 continue;
             };
-            if paths.macro_cache {
+            let why = if paths.macro_cache {
                 match super::parse_function_line(lvl, data, &command, paths.parser_no_alloc) {
-                    Ok(p) => out.push(ReadyLine::parsed_now(command, p)),
-                    Err(msg) => return Err((command, msg)),
+                    Ok(p) => {
+                        out.push(ReadyLine::parsed_now(command, p));
+                        continue;
+                    }
+                    Err(why) => why,
                 }
             } else {
-                if let Some(msg) = super::syntax_message(lvl, data, &command, 2, paths.parser_no_alloc) {
-                    return Err((command, msg));
-                }
-                out.push(ReadyLine::text_only(&command));
+                let Some(why) = super::line_error(lvl, data, &command, 2, paths.parser_no_alloc) else {
+                    out.push(ReadyLine::text_only(&command));
+                    continue;
+                };
+                why
+            };
+            if let Wrong::Unreadable(_) = why {
+                return Err((command, why));
             }
+            misplaced.get_or_insert((command, why));
         }
-        Ok(out.into())
+        misplaced.map_or(Ok(out.into()), Err)
     }
 }
 
@@ -190,12 +200,12 @@ pub fn compile_function(raw: &[&str], lvl: Option<&Level>, data: &rc_commands::D
 pub(crate) struct SharedLines(hashbrown::HashMap<Arc<str>, KeptParse>);
 
 impl SharedLines {
-    fn line(&mut self, text: String, lvl: &Level, data: &rc_commands::Data, paths: &CommandPaths) -> Result<ReadyLine, String> {
+    fn line(&mut self, text: String, lvl: &Level, data: &rc_commands::Data, paths: &CommandPaths) -> Result<ReadyLine, Wrong> {
         if let Some((text, parsed)) = self.0.get_key_value(text.as_str()) {
             return Ok(ReadyLine { text: text.clone(), parsed: Some(parsed.clone()) });
         }
-        if let Some(msg) = super::syntax_message(lvl, data, &text, 2, paths.parser_no_alloc) {
-            return Err(msg);
+        if let Some(why) = super::line_error(lvl, data, &text, 2, paths.parser_no_alloc) {
+            return Err(why);
         }
         let text: Arc<str> = Arc::from(text);
         let parsed = KeptParse::default();
@@ -203,6 +213,9 @@ impl SharedLines {
         Ok(ReadyLine { text, parsed: Some(parsed) })
     }
 }
+
+/// Longest command line of a function, continuations joined (UTF-16 units).
+const MAX_LINE: usize = 2_000_000;
 
 pub(crate) fn compile_with(
     raw: &[&str],
@@ -226,6 +239,11 @@ pub(crate) fn compile_with(
             line.push_str(rc_text::java_trim(raw[i]));
         }
         i += 1;
+        let units = line.encode_utf16().count();
+        if units > MAX_LINE {
+            let start: String = line.chars().take(512).collect();
+            return Err(format!("Command too long: {units} characters, contents: {start}..."));
+        }
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -248,14 +266,17 @@ pub(crate) fn compile_with(
             shared.line(line, lvl, data, paths)
         } else {
             // Without the cache, the line is only checked and its text kept (the former way).
-            match super::syntax_message(lvl, data, &line, 2, paths.parser_no_alloc) {
-                Some(msg) => Err(msg),
+            match super::line_error(lvl, data, &line, 2, paths.parser_no_alloc) {
+                Some(why) => Err(why),
                 None => Ok(ReadyLine::text_only(&line)),
             }
         };
         match ready {
             Ok(r) => lines.push(FunctionLine::Command(r)),
-            Err(msg) => return Err(format!("Whilst parsing command on line {number}: {msg}")),
+            Err(Wrong::Unreadable(msg)) => return Err(format!("Whilst parsing command on line {number}: {msg}")),
+            Err(Wrong::Misplaced(why)) => {
+                return Err(format!("Command on line {number} is not valid: {why}"));
+            }
         }
     }
     if !params.is_empty() {

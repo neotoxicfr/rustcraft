@@ -340,7 +340,7 @@ pub fn draw_front(cx: &mut Ctx<'_, '_>, c: &Container) {
         if crate::input_mode::focus_rect().is_some() {
             let words = |s: &ItemStack| {
                 let advanced = crate::screens::advanced();
-                let tip = crate::tooltips::shared_cache::item_tooltip(s, cx.it, cx.enchantments, cx.gui, advanced, false);
+                let tip = crate::tooltips::shared_cache::item_tooltip(s, cx.it, cx.enchantments, cx.gui, advanced, false, false);
                 let plain = |l: &Vec<StyledChar>| l.iter().map(|c| c.c).collect::<String>();
                 tip.lines.iter().map(plain).collect::<Vec<_>>().join(" ")
             };
@@ -359,7 +359,7 @@ pub fn draw_front(cx: &mut Ctx<'_, '_>, c: &Container) {
             None
         };
         if let Some(st) = st {
-            crate::special::item_tooltip(cx.gui, cx.queue, cx.it, cx.enchantments, &st, m);
+            crate::special::item_tooltip(cx.gui, cx.queue, cx.it, cx.enchantments, &st, m, false);
         }
         return;
     }

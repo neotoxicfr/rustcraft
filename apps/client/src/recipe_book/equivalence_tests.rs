@@ -922,9 +922,11 @@ fn bench_search_index_with_busy_pool() {
 ///   it, search field that loses the focus to a page arrow (its hint shows), tabs that bounce around
 ///   their middle, no tooltip under the open variants. In the others the picture is the same: these new
 ///   names are drawn first, so some letters are elsewhere in the texture of the font.
+/// - The tooltip of a recipe leaves 2 pixels under the name of the item, like that of a slot. Without
+///   them the scenario gives 0xd7b8_4304_100d_846c.
 #[test]
 fn book_draws_its_frozen_frames() {
-    const FRAMES: u64 = 0xd7b8_4304_100d_846c;
+    const FRAMES: u64 = 0xeb48_f901_1e8f_ae9e;
     const PACKETS: u64 = 0xa37f_3f43_8577_05ae;
     let Some(server) = rc_testdata::need(server_book(), "whole recipe book from the integrated server") else { return };
     let Some(e) = tests_opt::env() else { return };

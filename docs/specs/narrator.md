@@ -193,7 +193,7 @@ chat through `Chat::add_client`: both are said without anything more to do.
   inline one (`chat.md` § 1.2); of origin `chat.type.text.narrate` (sender, content), `chat.type.emote` for
   an emote. A whisper one sends is said with one's own name.
 - It is said when its line is **shown**: after the chat delay, never if it is filtered or its sender hidden.
-- Content said: the one shown, that is the signed text with "only secure chat";
+- Content said: the one shown: with "only secure chat", the signed text, not the one decorated by the server;
   the filtered text if the server filtered a part of it. A refused message says `chat.validation_error`.
 - A system message is said as it is written, `overlay` ones included. The packet of the action bar
   (`/title … actionbar`) is **not** said.

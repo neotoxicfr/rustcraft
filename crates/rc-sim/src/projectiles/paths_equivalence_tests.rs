@@ -345,7 +345,9 @@ fn archers_trace_is_the_same_on_every_path() {
     // precision; with both put back 0xbd24_d21b_20e8_da0d comes back (checked).
     // Then the sine of 26.4.1, read at the nearest entry of its table; with the former one alone
     // 0x8a4e_d082_e571_1b2e comes back (checked).
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x705f_46e8_b911_91d7);
+    // Then the player pushes from where its own tick took its body; from the place its client gives
+    // 0x705f_46e8_b911_91d7 comes back (checked).
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0xb35d_5ed5_79a8_a328);
 }
 
 // ---------- Dimension change during a projectile's tick ----------

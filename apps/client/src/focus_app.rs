@@ -135,7 +135,7 @@ impl App {
 
     fn focus_key(&mut self, event: &KeyEvent) -> bool {
         let Some(k) = crate::widgets::edit_key(event, self.mods) else { return false };
-        let selects = crate::special::activates_button(k);
+        let selects = crate::widgets::selection_key(k);
         if event.state == ElementState::Released {
             if selects && input_mode::keyboard() {
                 self.slot_key_up();
@@ -179,7 +179,7 @@ impl App {
             return true;
         }
         let repeats = crate::widgets::physical_key(event)
-            .is_some_and(|p| crate::options::key_name(p) == self.options.s("key_key.repeatRecipeOrTrade"));
+            .is_some_and(|p| self.binds.is(crate::keys::REPEAT_RECIPE, crate::keys::Input::Key(p)));
         if repeats && self.trade_repeat() {
             return true;
         }

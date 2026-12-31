@@ -93,11 +93,17 @@ fn arg(c: Component) -> Arg {
     Arg::Component(c)
 }
 
+/// `tooltip_display.split_lines` (true without the component): the item components of the screens
+/// fold the lines longer than 170 px.
+pub(crate) fn splits_lines(view: &StackRef<'_>) -> bool {
+    view.patch_of(DataComponent::TooltipDisplay).and_then(|b| b.first()).is_none_or(|&b| b != 0)
+}
+
 /// Components hidden by `tooltip_display`: (whole tooltip hidden, types hidden).
 fn display(view: &StackRef<'_>) -> (bool, Vec<u16>) {
     let Some(b) = view.patch_of(DataComponent::TooltipDisplay) else { return (false, Vec::new()) };
     let mut r = Reader::new(b);
-    // Whether long lines are split, first.
+    // Whether long lines are split, first (`splits_lines`).
     let _ = r.u8();
     let hide = r.u8().is_ok_and(|v| v != 0);
     let n = read_varint(&mut r).unwrap_or(0).max(0);

@@ -4,9 +4,11 @@
 //! unknown type, item or tag, a definition that names one the stack does not hold, that reaches
 //! itself, or that reads what its situation does not give (`context.rs`). The files are only
 //! checked here, against the fields the game reads; their content is loaded where it is used. Item
-//! components, texts and particles are read by the same code as in the commands.
+//! components, texts and particles are read by the same code as in the commands. The definitions a
+//! command holds are checked here too (`in_command`, `context::Definitions`).
 
 use hashbrown::{HashMap, HashSet};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use rc_commands::component_value::{tag_of, tag_text};
@@ -17,6 +19,7 @@ use serde_json::{Map, Value};
 use crate::registries::{Jar, Tags};
 
 mod context;
+pub(crate) use context::Definitions;
 
 /// What a field holds.
 enum Kind {
@@ -1048,9 +1051,10 @@ pub(crate) struct Frozen<'a> {
 }
 
 struct Check<'a> {
-    frozen: Frozen<'a>,
+    /// `None` for a definition written in a command: its ids and its tags are asked of `names` alone.
+    frozen: Option<Frozen<'a>>,
     /// Data of the commands with the tags of the new stack, for the values the commands read too.
-    names: rc_commands::Data,
+    names: Cow<'a, rc_commands::Data>,
     /// Names of the tags of the new stack, by registry.
     tags: HashMap<&'a str, HashSet<&'a str>>,
     /// Ids of the definitions of the new stack, by folder.
@@ -1077,6 +1081,7 @@ pub(crate) fn refusal(jar: &Jar, frozen: Frozen<'_>, tags: &Tags) -> Option<Stri
         // Only their names are asked for.
         names.set_tags(registry, tags.iter().map(|tag| ((*tag).to_owned(), Vec::new().into())).collect());
     }
+    let (frozen, names) = (Some(frozen), Cow::Owned(names));
     let mut check = Check { frozen, names, tags, ids: HashMap::new(), folder_tags: HashMap::new() };
     let mut files = Vec::new();
     for folder in FOLDERS {
@@ -1099,6 +1104,39 @@ pub(crate) fn refusal(jar: &Jar, frozen: Frozen<'_>, tags: &Tags) -> Option<Stri
         }
     }
     context::refusal(&read, &check.folder_tags)
+}
+
+/// Why the game refuses to read the loot definition `v` written in a command, `registry` being the
+/// one of its argument. What a client does not know (a registry it never receives) passes.
+pub fn in_command(names: &rc_commands::Data, registry: &str, v: &snbt::Value) -> Result<(), String> {
+    let Some(folder) = context::followed(registry) else { return Ok(()) };
+    let names = Cow::Borrowed(names);
+    let (tags, ids, folder_tags) = (HashMap::new(), HashMap::new(), HashMap::new());
+    let mut check = Check { frozen: None, names, tags, ids, folder_tags };
+    match json(v) {
+        // A quoted id is a list of one, where a list is read.
+        v @ Value::String(_) if matches!(folder, MODIFIER | SLOTS) => check.several(folder, &v),
+        v => check.in_place(folder, &v),
+    }
+}
+
+/// A value of a command in the form of a file; there a boolean is a number.
+fn json(v: &snbt::Value) -> Value {
+    match v {
+        snbt::Value::Compound(fields) => Value::Object(fields.iter().map(|(k, v)| (k.clone(), json(v))).collect()),
+        snbt::Value::List(all) => all.iter().map(json).collect(),
+        snbt::Value::Array(_, all) => all.iter().copied().collect(),
+        snbt::Value::Str(s) => s.as_str().into(),
+        snbt::Value::Bool(b) => i32::from(*b).into(),
+        snbt::Value::Number(n) => match *n {
+            Num::Byte(n) => n.into(),
+            Num::Short(n) => n.into(),
+            Num::Int(n) => n.into(),
+            Num::Long(n) => n.into(),
+            Num::Float(n) => n.into(),
+            Num::Double(n) => n.into(),
+        },
+    }
 }
 
 /// The JSON of a file; `None` for one the game reads and our reader cannot (a number too large, a
@@ -1302,7 +1340,10 @@ impl Check<'_> {
             Kind::Any => Ok(()),
             Kind::Object => object(v).map(drop),
             Kind::Number => refused_if(!v.is_number(), "not a number"),
-            Kind::Bool => refused_if(!v.is_boolean(), "not a boolean"),
+            Kind::Bool => {
+                let boolean = if self.frozen.is_some() { v.is_boolean() } else { v.is_number() };
+                refused_if(!boolean, "not a boolean")
+            }
             Kind::Int(low, high) => {
                 let n = int(v)?;
                 if (*low..=*high).contains(&n) { Ok(()) } else { Err(format!("{n} is not between {low} and {high}")) }
@@ -1321,7 +1362,7 @@ impl Check<'_> {
             Kind::Text => text(v).map(drop),
             Kind::Short(longest) => refused_if(text(v)?.encode_utf16().count() > *longest, "too long"),
             Kind::Message => {
-                let text = rc_commands::text_schema::read(&tag_of(&data(v)?), Some(&self.names));
+                let text = rc_commands::text_schema::read(&tag_of(&data(v)?), Some(&*self.names));
                 text.error.map_or(Ok(()), Err)
             }
             Kind::Pages => {
@@ -1375,7 +1416,7 @@ impl Check<'_> {
             Kind::One(folder) => self.one(folder, v),
             Kind::Named(folder) => {
                 let named = id(text(v)?).ok_or("not an id")?;
-                if self.ids[folder].contains(&named) { Ok(()) } else { Err(format!("{folder} {named} does not exist")) }
+                self.exists(folder, &named)
             }
             Kind::Several(folder) => self.several(folder, v),
             Kind::LootEntry => {
@@ -1481,7 +1522,7 @@ impl Check<'_> {
         if FREE_DATA.contains(&id) && holds_null(v) {
             return Err("a null".into());
         }
-        rc_commands::components::check(id, &data(v)?, Some(&self.names))
+        rc_commands::components::check(id, &data(v)?, Some(&*self.names))
     }
 
     /// What components must be. A component without a predicate of its own only has to be there:
@@ -1505,10 +1546,13 @@ impl Check<'_> {
     /// checked.
     fn entry(&self, registry: &str, written: &str) -> Checked {
         let entry = id(written).ok_or_else(|| format!("{written} is not an id"))?;
-        let known = match self.frozen.synced.iter().find(|(name, _)| name == registry) {
-            Some((_, entries)) => entries.contains(&entry),
-            None if registry == STRUCTURE => self.frozen.structures.contains(&entry),
-            None => self.frozen.data.registry(registry).is_none_or(|r| r.id(&entry).is_some()),
+        let known = match &self.frozen {
+            None => !self.names.has_registry(registry) || self.names.contains(registry, &entry),
+            Some(frozen) => match frozen.synced.iter().find(|(name, _)| name == registry) {
+                Some((_, entries)) => entries.contains(&entry),
+                None if registry == STRUCTURE => frozen.structures.contains(&entry),
+                None => frozen.data.registry(registry).is_none_or(|r| r.id(&entry).is_some()),
+            },
         };
         if known { Ok(()) } else { Err(format!("unknown {registry} {entry}")) }
     }
@@ -1520,7 +1564,10 @@ impl Check<'_> {
         let written = text(v)?;
         let Some(tag) = written.strip_prefix('#') else { return self.entry(registry, written) };
         let tag = id(tag).ok_or_else(|| format!("{written} is not a tag"))?;
-        let known = self.tags.get(registry).is_none_or(|tags| tags.contains(tag.as_str()));
+        let known = match self.frozen {
+            None => !self.names.has_registry(registry) || self.names.has_tag(registry, &tag),
+            Some(_) => self.tags.get(registry).is_none_or(|tags| tags.contains(tag.as_str())),
+        };
         if known { Ok(()) } else { Err(format!("missing tag #{tag}")) }
     }
 
@@ -1531,10 +1578,19 @@ impl Check<'_> {
 
     fn one(&mut self, folder: &'static str, v: &Value) -> Checked {
         let Some(named) = v.as_str().and_then(id) else { return self.in_place(folder, v) };
-        if !self.ids[folder].contains(&named) {
-            return Err(format!("{folder} {named} does not exist"));
-        }
-        Ok(())
+        self.exists(folder, &named)
+    }
+
+    /// `named` is a definition of the folder.
+    fn exists(&self, folder: &'static str, named: &str) -> Checked {
+        let known = match self.frozen {
+            None => {
+                let registry = format!("minecraft:{folder}");
+                !self.names.has_registry(&registry) || self.names.contains(&registry, named)
+            }
+            Some(_) => self.ids[folder].contains(named),
+        };
+        if known { Ok(()) } else { Err(format!("{folder} {named} does not exist")) }
     }
 
     fn several(&mut self, folder: &'static str, v: &Value) -> Checked {
@@ -1547,7 +1603,13 @@ impl Check<'_> {
             Value::Array(all) => all.iter().try_for_each(|v| self.one(folder, v)),
             Value::String(s) if s.starts_with('#') => {
                 let tag = id(&s[1..]).ok_or_else(|| format!("{s} is not a tag"))?;
-                let known = self.folder_tags[folder].contains_key(&tag);
+                let known = match self.frozen {
+                    None => {
+                        let registry = format!("minecraft:{folder}");
+                        !self.names.has_registry(&registry) || self.names.has_tag(&registry, &tag)
+                    }
+                    Some(_) => self.folder_tags[folder].contains_key(&tag),
+                };
                 if known { Ok(()) } else { Err(format!("missing tag #{tag}")) }
             }
             _ => self.one(folder, v),

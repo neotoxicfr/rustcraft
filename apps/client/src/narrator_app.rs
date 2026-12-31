@@ -272,7 +272,7 @@ impl App {
         let (enchantments, creative) = (&self.screens.hasher.enchantments, on == On::Creative);
         let tooltip_of = |s: &ItemStack| {
             let advanced = crate::screens::advanced();
-            let tip = crate::tooltips::shared_cache::item_tooltip(s, &items, enchantments, gui, advanced, creative);
+            let tip = crate::tooltips::shared_cache::item_tooltip(s, &items, enchantments, gui, advanced, creative, false);
             let line = |l: &Vec<rc_text::StyledChar>| l.iter().map(|c| c.c).collect::<String>();
             tip.lines.iter().skip(1).map(line).collect::<Vec<_>>().join("\n")
         };
@@ -365,11 +365,15 @@ impl App {
 
 /// The chat: how to use it, then what is typed. Neither the field nor the "Leave Bed" button is read
 /// as a component, like in the game.
-pub(crate) fn narrate_chat(typed: &str, restricted: bool, out: &mut crate::narrator::Reader<'_>) {
+pub(crate) fn narrate_chat(
+    typed: &str,
+    restricted: Option<crate::chat::Restriction>,
+    out: &mut crate::narrator::Reader<'_>,
+) {
     let t = |key: &str| crate::widgets::tr(out.lang, key, &[]);
     let (title, mut usage) = (t("chat_screen.title"), t("chat_screen.usage"));
-    if restricted {
-        usage = format!("{usage}. {}", t("chat_screen.restricted.narration"));
+    if let Some(r) = restricted {
+        usage = format!("{usage}. {}", t(r.narration()));
     }
     out.title(&[&title]);
     out.add(Part::Usage, usage);

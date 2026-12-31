@@ -3,12 +3,16 @@
 //! that reads one its situation does not give refuses the whole reload, as one that reaches itself
 //! already did. Predicates, modifiers, slot sources and number providers of their own may read
 //! everything; a definition a table names is judged in the situation of the table. A condition
-//! that asks for a missing thing is never met: what it guards is not looked at.
+//! that asks for a missing thing is never met: what it guards is not looked at. A definition a
+//! command names or holds is judged the same way, in the situation of the command.
 
 use hashbrown::HashMap;
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::{Checked, Definition, FLOATS, FolderTags, INTS, MODIFIER, PREDICATE, SLOTS, TABLE, id};
+use crate::registries::Jar;
 
 const THIS: u32 = 1;
 const LAST_DAMAGE_PLAYER: u32 = 1 << 1;
@@ -31,6 +35,99 @@ const EVERYTHING: u32 = (1 << 16) - 1;
 /// The folders whose definitions are followed; the others name no loot definition that reads
 /// anything here.
 pub(super) const FOLLOWED: [&str; 6] = [PREDICATE, MODIFIER, SLOTS, TABLE, FLOATS, INTS];
+
+/// The folder of `registry`, when its definitions are followed.
+pub(super) fn followed(registry: &str) -> Option<&'static str> {
+    FOLLOWED.into_iter().find(|folder| registry.strip_prefix("minecraft:") == Some(folder))
+}
+
+/// The definitions of a pack stack, for the commands that name one or hold one.
+pub(crate) struct Definitions {
+    files: HashMap<Definition, Arc<[u8]>>,
+    tags: FolderTags,
+    /// Answers already given for the definitions named by their id, by situation.
+    named: Mutex<HashMap<(Definition, String), Checked>>,
+}
+
+impl Definitions {
+    pub(crate) fn of(jar: &Jar) -> Definitions {
+        let mut files = HashMap::new();
+        let mut tags = FolderTags::new();
+        for folder in FOLLOWED {
+            for (id, file, bytes) in jar.resources_in(folder) {
+                if file.ends_with(".json") {
+                    files.insert((folder, id), bytes.clone());
+                }
+            }
+            let raw = crate::packs::raw_tags(jar, folder);
+            let raw: BTreeMap<_, _> =
+                raw.iter().map(|(n, v)| (n.clone(), v.as_array().map_or(&[][..], Vec::as_slice))).collect();
+            let known = |id: &str| files.contains_key(&(folder, id.to_owned())).then(|| id.to_owned());
+            tags.insert(folder, crate::packs::resolve_tags(&raw, &known));
+        }
+        Definitions { files, tags, named: Mutex::default() }
+    }
+
+    /// Whether the definition `text` of an argument (an id, or written in place; already read)
+    /// only reads what `situation` gives, and does not reach itself.
+    pub(crate) fn check(&self, registry: &str, text: &str, situation: &str) -> Checked {
+        let Some(folder) = followed(registry) else { return Ok(()) };
+        let Some(name) = id(text) else {
+            let chars: Vec<char> = text.chars().collect();
+            let read = rc_commands::snbt::parse_argument(&mut rc_commands::reader::Reader::new(&chars, 0));
+            return read.map_or(Ok(()), |v| self.judge(folder, None, &super::json(&v), situation));
+        };
+        let key = ((folder, name), situation.to_owned());
+        if let Some(known) = self.named.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
+            return known.clone();
+        }
+        let answer = match self.read(&key.0) {
+            Some(v) => self.judge(folder, Some(&key.0.1), &v, situation),
+            None => Ok(()),
+        };
+        self.named.lock().unwrap_or_else(PoisonError::into_inner).insert(key, answer.clone());
+        answer
+    }
+
+    fn read(&self, of: &Definition) -> Option<Value> {
+        super::parse(self.files.get(of)?).ok()?
+    }
+
+    fn judge(&self, folder: &'static str, name: Option<&str>, v: &Value, situation: &str) -> Checked {
+        let mut files = HashMap::new();
+        self.gather(v, &mut files);
+        let path = name.map(|name| (folder, name)).into_iter().collect();
+        let mut walk = Walk { files: &files, tags: &self.tags, given: given(situation), path };
+        // Like a field that holds it: a list, or an id between quotes, is one too.
+        walk.field(folder, v).map_err(|why| format!("{folder} {}: {why}", name.unwrap_or("[unregistered]")))
+    }
+
+    /// Reads every definition `v` may name, and those they name in turn: each text of it that is
+    /// the id or the tag of one, wherever it stands.
+    fn gather(&self, v: &Value, files: &mut HashMap<Definition, Value>) {
+        match v {
+            Value::String(s) => {
+                for folder in FOLLOWED {
+                    let tag = s.strip_prefix('#').and_then(id);
+                    let members = tag.and_then(|tag| self.tags.get(folder)?.get(&tag));
+                    let one = id(s).into_iter();
+                    for name in members.into_iter().flatten().cloned().chain(one) {
+                        let named = (folder, name);
+                        if !files.contains_key(&named)
+                            && let Some(v) = self.read(&named)
+                        {
+                            files.insert(named, v.clone());
+                            self.gather(&v, files);
+                        }
+                    }
+                }
+            }
+            Value::Array(all) => all.iter().for_each(|v| self.gather(v, files)),
+            Value::Object(fields) => fields.values().for_each(|v| self.gather(v, files)),
+            _ => {}
+        }
+    }
+}
 
 /// What the situation `kind` of a loot table gives, what it may lack included; an unknown name is
 /// left out, like none at all.
@@ -210,8 +307,12 @@ impl<'a> Walk<'a> {
         if !self.passes(&v["condition"])? {
             return Ok(());
         }
-        let extra_cost =
-            if v["include_additional_cost_component"].as_bool() == Some(true) { EXTRA_COST } else { 0 };
+        // In a command, a boolean is a number.
+        let extra_cost = match &v["include_additional_cost_component"] {
+            Value::Bool(true) => EXTRA_COST,
+            Value::Number(n) if n.as_f64().is_some_and(|n| n as i64 as i8 != 0) => EXTRA_COST,
+            _ => 0,
+        };
         match kind(v) {
             "apply_bonus" => self.needs(TOOL),
             "copy_state" => self.needs(BLOCK_STATE),

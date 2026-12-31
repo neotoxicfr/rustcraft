@@ -42,14 +42,14 @@ impl Server {
             None => Retry::NONE,
             Some(n) => Retry { tries: n, halt: flag("untilFailed") },
         };
-        let tests = || self.selected_tests(&p.arg(seg, "tests").unwrap_or_default());
+        let tests = |sv: &Self| sv.selected_tests(&p.arg(seg, "tests").unwrap_or_default());
         match w.get(1).copied().unwrap_or("") {
             "run" => {
-                let f = Finder::Tests(tests());
+                let f = Finder::Tests(tests(self)?);
                 self.test_run(s, f, retry, int("rotationSteps").unwrap_or(0), int("testsPerRow").unwrap_or(8), 1)
             }
             "runmultiple" => {
-                let f = Finder::Tests(tests());
+                let f = Finder::Tests(tests(self)?);
                 self.test_run(s, f, Retry::NONE, 0, 8, int("amount").unwrap_or(1))
             }
             "runthese" => self.test_run(s, Finder::Near(FAR), retry, 0, 8, 1),
@@ -59,8 +59,14 @@ impl Server {
                 let f = Finder::Failed(flag("onlyRequiredTests"));
                 self.test_run(s, f, retry, int("rotationSteps").unwrap_or(0), int("testsPerRow").unwrap_or(8), 1)
             }
-            "verify" => self.test_verify(s, tests()),
-            "locate" => self.test_locate(s, tests()),
+            "verify" => {
+                let t = tests(self)?;
+                self.test_verify(s, t)
+            }
+            "locate" => {
+                let t = tests(self)?;
+                self.test_locate(s, t)
+            }
             "resetclosest" => self.test_reset(s, Finder::Nearest),
             "resetthese" => self.test_reset(s, Finder::Near(FAR)),
             "resetthat" => self.test_reset(s, Finder::LookedAt),
@@ -84,10 +90,15 @@ impl Server {
     }
 
     /// Tests of the registry matching a pattern (`*` and `?`, default namespace), in registry
-    /// order.
-    fn selected_tests(&self, pattern: &str) -> Vec<Arc<TestDef>> {
+    /// order; none is a failure, met when the command runs.
+    fn selected_tests(&self, pattern: &str) -> Result<Vec<Arc<TestDef>>, Fail> {
         let pat = if pattern.contains(':') { pattern.to_owned() } else { format!("minecraft:{pattern}") };
-        self.cmd.tests.tests.iter().filter(|t| rc_commands::args::glob(&pat, &t.id)).cloned().collect()
+        let found: Vec<_> =
+            self.cmd.tests.tests.iter().filter(|t| rc_commands::args::glob(&pat, &t.id)).cloned().collect();
+        if found.is_empty() {
+            return Err(Fail(tr!("argument.resource_selector.not_found", pat, "minecraft:test_instance")));
+        }
+        Ok(found)
     }
 
     /// Test instance blocks of a finder (source's dimension), and its tests.
@@ -190,17 +201,11 @@ impl Server {
     }
 
     /// Tests of the registry to lay out: structure checked, dimension known.
-    fn plan_tests(&mut self, s: &Src, tests: &[Arc<TestDef>], retry: Retry, steps: i32) -> Result<Vec<Planned>, Fail> {
+    fn plan_tests(&mut self, s: &Src, tests: &[Arc<TestDef>], retry: Retry, steps: i32) -> Vec<Planned> {
         let mut out = Vec::new();
         for t in tests {
             if !self.test_structure_exists(s, &t.structure.clone()) {
                 continue;
-            }
-            if !(0..=3).contains(&steps) {
-                // The game's error escapes the command: generic failure, its text on hover.
-                let mut c = tr!("command.failed");
-                hover_text(&mut c, lit(format!("rotationSteps must be a value from 0-3. Got value {steps}")));
-                return Err(Fail(c));
             }
             if !self.world_dimensions().contains(&t.dimension) {
                 self.fail(s, lit(format!("Could not resolve level for dimension: {}", t.dimension)));
@@ -208,7 +213,7 @@ impl Server {
             }
             out.push(Planned { test: t.clone(), rot: Rot::from_index(steps), dim: t.dimension.clone(), retry, pos: None });
         }
-        Ok(out)
+        out
     }
 
     fn test_run(&mut self, s: &Src, f: Finder, retry: Retry, steps: i32, per_row: i32, copies: i32) -> R {
@@ -223,10 +228,14 @@ impl Server {
         for q in positions {
             plans.extend(self.plan_at(s, q, retry));
         }
-        plans.extend(self.plan_tests(s, &tests, retry, steps)?);
+        plans.extend(self.plan_tests(s, &tests, retry, steps));
         if plans.is_empty() {
             self.ok(s, tr!("commands.test.no_tests"));
             return Ok(0);
+        }
+        // The tests kept for a run by hand only run when nothing else was asked for.
+        if plans.iter().any(|q| !q.test.manual_only) {
+            plans.retain(|q| !q.test.manual_only);
         }
         self.cmd.tests.forget_failed();
         self.ok(s, tr!("commands.test.run.running", plans.len()));
@@ -239,7 +248,7 @@ impl Server {
     /// batches, stopped at the first failure.
     fn test_verify(&mut self, s: &Src, tests: Vec<Arc<TestDef>>) -> R {
         self.tests_stop();
-        let base = self.plan_tests(s, &tests, Retry::NONE, 0)?;
+        let base = self.plan_tests(s, &tests, Retry::NONE, 0);
         self.cmd.tests.forget_failed();
         let mut plans = Vec::new();
         let mut groups = Vec::new();
