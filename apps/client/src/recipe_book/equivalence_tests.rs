@@ -910,13 +910,22 @@ fn bench_search_index_with_busy_pool() {
 /// Renewed when the search hint became grey, italic and shadowed, and a click on a page arrow or a
 /// recipe no longer took the focus of the search (its cursor keeps blinking). With these two put
 /// back as before, the scenario gave the former digest, 0x2e27_397e_3ed2_47ba.
-/// Last renewal: the interface atlas keeps one image of the animated portal instead of all of them, so
+/// Then: the interface atlas keeps one image of the animated portal instead of all of them, so
 /// the other sprites are elsewhere in it, and their places are in the digest. With all of them back,
 /// the scenario gives the former digest, 0xe65f_d838_5469_cd2b.
+/// Last renewal, for 26.4.1, icons and packets being compared by name, frame by frame:
+/// - Its new building blocks (calcite pillar, chiseled packed ice, polished calcite, packed ice and snow
+///   bricks) come between the others in the pages shown and push the last ones off them: 330 packets
+///   instead of 333, all of them recipes seen. The code of 26.3 sends the same 330 on this data, and
+///   draws the same icons; the frames without a new block keep their size.
+/// - The drawing then changes 245 frames: outline of the recipe under the mouse, name of the tab under
+///   it, search field that loses the focus to a page arrow (its hint shows), tabs that bounce around
+///   their middle, no tooltip under the open variants. In the others the picture is the same: these new
+///   names are drawn first, so some letters are elsewhere in the texture of the font.
 #[test]
 fn book_draws_its_frozen_frames() {
-    const FRAMES: u64 = 0x6815_90dd_516b_a34a;
-    const PACKETS: u64 = 0x66c0_d6f0_dc58_15c2;
+    const FRAMES: u64 = 0xd7b8_4304_100d_846c;
+    const PACKETS: u64 = 0xa37f_3f43_8577_05ae;
     let Some(server) = rc_testdata::need(server_book(), "whole recipe book from the integrated server") else { return };
     let Some(e) = tests_opt::env() else { return };
     let mut first = None;
@@ -931,7 +940,7 @@ fn book_draws_its_frozen_frames() {
         assert!(changing > 200, "the scenario barely moves: {changing} frames differ from the previous one");
         // The frozen values are checked under Windows only; the two paths are compared everywhere.
         if cfg!(windows) {
-            assert_eq!((all, packets, sent), (FRAMES, PACKETS, 333), "{name} path: frames or packets of the recipe book changed");
+            assert_eq!((all, packets, sent), (FRAMES, PACKETS, 330), "{name} path: frames or packets of the recipe book changed");
         }
         let run = (all, packets, sent);
         assert_eq!(*first.get_or_insert(run), run, "{name} path: frames or packets differ from the old path's");
