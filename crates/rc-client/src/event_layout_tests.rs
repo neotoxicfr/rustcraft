@@ -7,7 +7,8 @@ use rc_packets::entity::{Delta, Move};
 
 use crate::{EntityEvent, Event};
 
-/// Largest inline payload allowed: the sound packet (frequent, kept inline) is 88 bytes.
+/// Largest inline payload allowed: the sound packet (frequent, kept inline) is 96 bytes, with the distance
+/// a sound written in place carries.
 const MAX_EVENT_BYTES: usize = 96;
 
 #[test]
@@ -21,7 +22,7 @@ fn event_stays_small() {
 fn frequent_payloads_stay_inline() {
     // The frequent events must fit without a box: these are the sizes the limit was chosen from.
     assert!(size_of::<EntityEvent>() <= 80, "EntityEvent is {} bytes", size_of::<EntityEvent>());
-    assert!(size_of::<rc_packets::play::SoundPacket>() <= 88);
+    assert!(size_of::<rc_packets::play::SoundPacket>() <= MAX_EVENT_BYTES);
     assert!(size_of::<crate::misc::Misc>() <= 48, "Misc is {} bytes", size_of::<crate::misc::Misc>());
 }
 
