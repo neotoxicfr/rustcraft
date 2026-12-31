@@ -37,6 +37,7 @@ impl App {
         // New world: default rate, the server sends back its own just after (§ 2).
         if matches!(ev, Event::Joined { .. } | Event::Respawn { .. }) {
             self.exact.rate = Default::default();
+            self.entities.tick_speed = 1.0;
             // A new world puts the camera back on the player (§ 6).
             self.exact.camera = None;
         }

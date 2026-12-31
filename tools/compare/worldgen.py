@@ -234,6 +234,8 @@ def differences(game: Path, ours: Path, box: list[int]) -> tuple[dict[str, diff_
                 found.add(part, f"{place}: a chunk, only in the {'second' if at in sides[1] else 'first'}")
                 continue
             if kind == "region" and "Status" in sides[1][at]:
+                if x0 <= at[0] <= x1 and z0 <= at[1] <= z1:
+                    found.add("region: old format", f"{place}: left in its old format by our side")
                 continue
             compared += kind == "region"
             one, other = (cleaned(kind, side[at]) for side in sides)

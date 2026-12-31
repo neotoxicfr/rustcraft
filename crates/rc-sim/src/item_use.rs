@@ -1022,9 +1022,13 @@ impl Server {
             let off = crate::mobs::mounts::riding::passenger_average(m);
             self.mount_set_slot(m, i, None);
             self.sheared_by_player(m);
-            let r = &mut self.mobs.rng;
-            let vel = [r.next_double() * 0.2 - 0.1, 0.2, r.next_double() * 0.2 - 0.1];
-            self.spawn_item([m.pos()[0] + off[0], m.pos()[1] + off[1], m.pos()[2] + off[2]], vel, worn.clone(), 10);
+            // A stack worn to its end is lost.
+            if !self.life.items.broken(&worn) {
+                let r = &mut self.mobs.rng;
+                let vel = [r.next_double() * 0.2 - 0.1, 0.2, r.next_double() * 0.2 - 0.1];
+                let at = [m.pos()[0] + off[0], m.pos()[1] + off[1], m.pos()[2] + off[2]];
+                self.spawn_item(at, vel, worn.clone(), 10);
+            }
             self.trig_sheared_equipment(&worn, crate::progress::pred::Who::Mob(m));
             let sound = match &eq["shearing_sound"] {
                 Value::String(t) => t.clone(),

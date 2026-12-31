@@ -86,8 +86,10 @@ class Differences(InFolder):
 
         self.assertEqual(self.found({(4, 4): of([1, 2])}, {(4, 4): of([2, 1])})[0], {})
         self.assertEqual(len(self.found({(4, 4): of([1, 2])}, {(4, 4): of([1, 3])})[0]), 1)
-        # A chunk our side has not read.
-        self.assertEqual(self.found({(4, 4): chunk()}, {(4, 4): chunk("minecraft:sand", Status="full")}), ({}, 0))
+        # A chunk our side has not read: around those asked for only.
+        self.assertEqual(self.found({(3, 4): chunk()}, {(3, 4): chunk("minecraft:sand", Status="full")}), ({}, 0))
+        found, compared = self.found({(4, 4): chunk()}, {(4, 4): chunk(Status="full")})
+        self.assertEqual((list(found), compared), (["region: old format"], 0))
         # Heights which are only missing.
         one, other = ({"a": n("i", 1), **more} for more in ({}, {"b": n("i", 2)}))
         for status, count in (("minecraft:light", 0), ("minecraft:full", 1)):
