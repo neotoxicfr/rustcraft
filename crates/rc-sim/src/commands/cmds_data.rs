@@ -13,6 +13,7 @@ use rc_text::Component;
 
 use super::cmds_s9b::Holder;
 use super::ents::E;
+use super::slot_sources::SlotArg;
 use super::src::{Fail, Src};
 use super::{Parsed, R, Seg, args, snbt, text};
 use crate::server::Server;
@@ -1154,7 +1155,7 @@ impl Server {
     /// `execute if items`: number of matching items.
     pub fn count_items(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> Result<i32, Fail> {
         let pred = super::itempred::ItemPred::parse(&p.arg(seg, "item_predicate").unwrap_or_default());
-        let range = p.arg(seg, "slots").unwrap_or_default();
+        let slots = self.slot_arg(&p.arg(seg, "slots").unwrap_or_default())?;
         // Source like `/item … from`: entities (at least one) or loaded container; slots of the
         // range that each target owns, through the same slot table as `item` and `loot`
         // (cmds_s9b, mob equipment included).
@@ -1163,23 +1164,28 @@ impl Server {
             // Entities of every world, each counted where it lives (`entity_worlds.rs`).
             let found = self.step_entities_required(s, &p.arg(seg, "source").unwrap_or_default())?;
             let counts = self.read_found(&found, |sv, e| match e {
-                // Another player's slots are the server's own once it is installed.
-                E::OtherPlayer(_) => {
-                    sv.on_player(e, |x| x.items_matching(&Holder::Ents(vec![E::Player]), &pred, &range)).unwrap_or(0)
-                }
-                _ => sv.items_matching(&Holder::Ents(vec![e]), &pred, &range),
+                // Another player's slots are the server's own once it is installed. A slot source also
+                // names the entity that runs the command: nobody is installed for it.
+                E::OtherPlayer(_) if matches!(slots, SlotArg::Range(_)) => sv
+                    .on_player(e, |x| x.items_matching(s, &Holder::Ents(vec![E::Player]), &pred, &slots))
+                    .unwrap_or(0),
+                _ => sv.items_matching(s, &Holder::Ents(vec![e]), &pred, &slots),
             });
             return Ok(counts.into_iter().sum());
         }
         let h = self.item_target(s, p, seg, kind, "source")?;
-        Ok(self.items_matching(&h, &pred, &range))
+        Ok(self.items_matching(s, &h, &pred, &slots))
     }
 
-    /// Number of items matching `pred` in the slots of `range` that `h` owns.
-    fn items_matching(&mut self, h: &Holder, pred: &super::itempred::ItemPred, range: &str) -> i32 {
+    /// Number of items matching `pred` in the slots of `h` that `slots` names.
+    fn items_matching(&mut self, s: &Src, h: &Holder, pred: &super::itempred::ItemPred, slots: &SlotArg) -> i32 {
         let mut total = 0;
+        if let SlotArg::Source(source, _) = slots {
+            let stacks = self.slot_source_copies(s, h, source);
+            return stacks.iter().flatten().filter(|st| self.item_pred_test(pred, st)).map(|st| st.count).sum();
+        }
         let mut view = super::cmds_s9b::SlotView::default();
-        for slot in self.holder_slots(h, range).into_iter().flat_map(|(_, v)| v) {
+        for slot in self.holder_slots(h, slots.range()).into_iter().flat_map(|(_, v)| v) {
             // A read of the slot: a sealed loot container draws its loot (`if slots` does not).
             if let Some(st) = self.command_slot_read(slot, &mut view).filter(|st| self.item_pred_test(pred, st)) {
                 total += st.count;
@@ -1191,10 +1197,12 @@ impl Server {
     /// `execute if|unless slots`: number of slots of the range that the source owns (empty ones
     /// included), same sources as `count_items`.
     pub fn count_slots(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> Result<i32, Fail> {
-        let range = p.arg(seg, "slots").unwrap_or_default();
+        let slots = self.slot_arg(&p.arg(seg, "slots").unwrap_or_default())?;
         let kind = item_source_kind(seg);
-        let owned =
-            |sv: &Server, h: &Holder| sv.holder_slots(h, &range).iter().map(|(_, v)| v.len() as i32).sum::<i32>();
+        let owned = |sv: &mut Server, h: &Holder| match &slots {
+            SlotArg::Source(source, _) => sv.slot_source_len(s, h, source),
+            SlotArg::Range(name) => sv.holder_slots(h, name).iter().map(|(_, v)| v.len() as i32).sum::<i32>(),
+        };
         if kind == "entity" {
             let found = self.step_entities_required(s, &p.arg(seg, "source").unwrap_or_default())?;
             return Ok(self.read_found(&found, |sv, e| owned(sv, &Holder::Ents(vec![e]))).into_iter().sum());

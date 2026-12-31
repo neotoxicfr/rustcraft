@@ -351,10 +351,11 @@ impl Server {
         })
     }
 
-    /// The first adult armadillo in front brushed.
+    /// The first adult armadillo alive in front brushed.
     fn dispense_brush(&mut self, front: P, brush: &Stack) -> bool {
         use crate::mobs::brainy::armadillo::brush_off;
-        self.first_mob_in(&cell_box(front), |m| m.kind == MobKind::Armadillo, |s, m| brush_off(s, m, Some(brush)))
+        let wanted = |m: &Mob| m.kind == MobKind::Armadillo && m.alive();
+        self.first_mob_in(&cell_box(front), wanted, |s, m| brush_off(s, m, Some(brush)))
     }
 
     /// One `item` given to the first sulfur cube in front that takes it.

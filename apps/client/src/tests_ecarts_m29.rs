@@ -284,27 +284,10 @@ fn spawned(kind: &str) -> Entity {
 fn client_data(e: &Entity, all: &Entities) -> Nbt {
     use crate::tech_blocks::client_entity;
     let items = rc_data::Registry::new("minecraft:item", vec!["minecraft:air".into(), "minecraft:apple".into()]);
-    let none = rc_data::Registry::new("", Vec::new());
+    let data = rc_data::VersionData { registries: vec![items], ..Default::default() };
+    let received = crate::creative::Received::default();
     let names = client_entity::Names {
-        stacks: crate::hotbars::Names {
-            items: &items,
-            components: &none,
-            potions: &none,
-            effects: &none,
-            paintings: &[],
-            instruments: &[],
-            enchantments: &[],
-            banner_patterns: &[],
-            attributes: &none,
-            entities: &none,
-            block_entities: &none,
-            blocks: &none,
-            component_predicates: &none,
-            trim_materials: &[],
-            trim_patterns: &[],
-            songs: &[],
-            indexed: true,
-        },
+        stacks: crate::hotbars::Names::of(&data, &received, true),
         variant: &|registry, id| Some(format!("{registry}/{}", id.unwrap_or(-1))),
         fixed: &|registry, id| (id >= 0).then(|| format!("{registry}/{id}")),
     };

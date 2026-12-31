@@ -73,8 +73,9 @@ fn source(who: &Value) -> u32 {
         Some("block_entity") => BLOCK_ENTITY,
         Some("tool") => TOOL,
         Some("container") => CONTAINER,
-        // `{type: context, target}`; a storage, a fixed name or nobody asks for nothing.
-        _ if who.is_object() => source(&who["target"]),
+        // `{type: context, target}`. A storage or a fixed name asks for nothing, whatever else is
+        // written with it.
+        _ if kind(who) == "context" => source(&who["target"]),
         _ => 0,
     }
 }

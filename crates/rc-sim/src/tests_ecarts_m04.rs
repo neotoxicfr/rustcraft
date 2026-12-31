@@ -451,6 +451,9 @@ fn dispenser_brushes_an_armadillo() {
     clear(&mut p);
     let shot = shoot(&mut p, stack("minecraft:brush", 1));
     assert_eq!((shot.events, shot.thrown.len(), wear(&shot.left)), (REFUSED.to_vec(), 0, 0), "nobody to brush");
+    mob(&mut p, Kind::Armadillo, IN_FRONT, |m| m.health = 0.0);
+    let shot = shoot(&mut p, stack("minecraft:brush", 1));
+    assert_eq!((shot.events, shot.thrown.len(), wear(&shot.left)), (REFUSED.to_vec(), 0, 0), "a dying one");
     mob(&mut p, Kind::Armadillo, IN_FRONT, |_| {});
     let shot = shoot(&mut p, stack("minecraft:brush", 1));
     assert_eq!((shot.events, shot.thrown.len()), (DONE.to_vec(), 1), "brushed");

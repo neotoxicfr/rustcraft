@@ -407,7 +407,7 @@ on first access and rewritten entirely on each save:
 
 ```
 {
-  DataVersion: 5023,          // 26.3 data version
+  DataVersion: 5141,          // 26.4.1 data version
   "0": [ stack, stack, … ×9 ],  // hotbar 1
   …
   "8": [ … ]                  // hotbar 9
@@ -418,9 +418,18 @@ on first access and rewritten entirely on each save:
   is always written; `components` omitted if there is no difference from the default components
   (persistent form of components, `item-components.md`). Empty stack: **empty** compound `{}`.
 - The list must be exactly 9 elements, otherwise this hotbar is ignored (empty hotbar).
-- An unreadable stack (unknown item, invalid component) becomes empty, the others are kept.
-- File from an earlier version (`DataVersion` absent = 1343): the game updates it through its
-  converters. Rustcraft: read as is whatever decodes, the rest empty (uncertain point).
+- An unreadable stack (unknown item) becomes empty, the others are kept; an
+  invalid component is left out of its stack, which keeps its others, and a quantity out of 1 to 99
+  is 1. The rows are only read again
+  when they are shown or loaded: a save writes the other rows as they were in the (converted) file.
+- File from an earlier version (`DataVersion` absent = 1343): converted when it is read
+  (`datafix.md`), the file itself only being written by a save. Rustcraft: a file that cannot be
+  converted shows empty rows, and the first save keeps it as `hotbar.nbt.unconverted`.
+- The Rustcraft of 26.3 wrote the components it had no saved form for as
+  `rustcraft:network/<component>` (network bytes, with the numbers of 26.3). In a file of data version
+  5023 they are read with these numbers before the conversion (`hotbars/numbers_26_3.rs`); a component
+  that numbers a sound, whose order changed altogether, is left out, and in a file of any other
+  version all of them are.
 - A hotbar is "empty" if its 9 elements are exactly `{}`.
 
 ---
@@ -731,8 +740,7 @@ happens; slot −1 when the button comes up on the background).
 3. **Carried item on closing the creative screen**: the server does not know it; on the client
    side it stays in the local menu 0. Recommendation: empty it on closing (visible behaviour
    identical: the item disappears).
-4. **Conversion of old `hotbar.nbt` files** (`DataVersion` < 5023): no converters;
-   best-effort reading.
+4. **Conversion of old `hotbar.nbt` files**: settled, § 8.2.
 5. **"Craftable" assignment problem**: the game's algorithm was not examined in detail
    (augmenting path search); any exact matching algorithm gives the same yes/no.
 6. **Status effects** next to the creative inventory: layout not examined (same gap as

@@ -8,7 +8,7 @@ use rc_proto::nbt::Nbt;
 use rc_packets::entity::Meta;
 
 use crate::entities::{Entities, Entity, Kind};
-use crate::hotbars::{RAW, stack_to_nbt};
+use crate::hotbars::stack_to_nbt;
 
 /// Names behind the numeric ids of the entity's data.
 pub(crate) struct Names<'a> {
@@ -156,7 +156,7 @@ fn frame(e: &Entity, names: &Names<'_>, out: &mut Fields) {
     if let Some(Meta::Item(Some(stack))) = e.meta.get(&9)
         && stack.count > 0
     {
-        out.put("Item", without_raw_components(stack_to_nbt(Some(stack), &names.stacks)));
+        out.put("Item", stack_to_nbt(Some(stack), &names.stacks));
     }
     out.put("ItemRotation", Nbt::Byte(e.meta_int(10).unwrap_or(0) as i8));
     out.put("Facing", Nbt::Byte(e.attach_dir() as i8));
@@ -191,24 +191,11 @@ fn full_air(kind: &str) -> i32 {
 fn equipment(e: &Entity, names: &Names<'_>, out: &mut Fields) {
     let worn = SLOTS.iter().zip(&e.equipment).filter(|(_, stack)| stack.as_ref().is_some_and(|s| s.count > 0));
     let worn: Vec<(String, Nbt)> = worn
-        .map(|(slot, stack)| ((*slot).to_owned(), without_raw_components(stack_to_nbt(stack.as_ref(), &names.stacks))))
+        .map(|(slot, stack)| ((*slot).to_owned(), stack_to_nbt(stack.as_ref(), &names.stacks)))
         .collect();
     if !worn.is_empty() {
         out.put("equipment", Nbt::Compound(worn));
     }
-}
-
-/// The components our own files keep as raw bytes mean nothing to a command.
-fn without_raw_components(mut stack: Nbt) -> Nbt {
-    if let Nbt::Compound(fields) = &mut stack {
-        for (_, value) in fields.iter_mut().filter(|(key, _)| key == "components") {
-            if let Nbt::Compound(components) = value {
-                components.retain(|(name, _)| !name.starts_with(RAW));
-            }
-        }
-        fields.retain(|(key, value)| key != "components" || !matches!(value, Nbt::Compound(c) if c.is_empty()));
-    }
-    stack
 }
 
 /// Types that grow up, those of them that have no baby left out.
