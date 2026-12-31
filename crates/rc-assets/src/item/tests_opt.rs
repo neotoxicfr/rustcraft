@@ -509,7 +509,7 @@ fn evaluation_of_test_definitions() {
 ///
 /// The quads of the jar and the extrusion recorded again for one cause, the edges of flat items, which 26.4 draws as runs
 /// of pixels a little apart: with the code of the edges alone put back, both have their values before
-/// (`0x75c7_783b_94a6_f3d5`, `0xe2fe_268d_57f7_1f09`), and the models that are not flat items have the same quads.
+/// (`0x75c7_783b_94a6_f3d5`, `0xe2fe_268d_57f7_1f09`).
 const FP_EVAL_TRIAL: u64 = 0x1869_6b97_03da_63cf;
 const FP_EVAL_JAR: u64 = 0x05f9_f831_b321_6207;
 const FP_QUADS_JAR: u64 = 0xa3b8_b9ea_44cc_7ab0;
