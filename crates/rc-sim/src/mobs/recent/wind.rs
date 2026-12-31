@@ -169,7 +169,8 @@ impl Server {
         held: &mut [&mut super::super::mob::Mob],
     ) {
         self.game_event_src("minecraft:explode", center, src, None);
-        let silent = std::mem::take(&mut self.proj.blast_silent_next);
+        let silent = std::mem::take(&mut self.proj.blast_silent_next) || sound.is_empty();
+        let own_particle = self.proj.burst_particle_next.take();
         let paths = BlastPaths::current();
         // 1. Blocks hit, in the order first reached (shuffled below).
         let mut blast_cells = if paths.shared_walker {
@@ -254,12 +255,18 @@ impl Server {
         // 4. Knockback of each player, then the packet to those within 64 blocks.
         // Radius of at least 2 with interaction (trigger): big burst, otherwise small.
         let emitter = if radius >= 2.0 { "minecraft:gust_emitter_large" } else { "minecraft:gust_emitter_small" };
+        let particle = own_particle.as_ref().map_or(Some(emitter), Option::as_deref);
+        let sound = if sound.contains('@') {
+            self.sound_ref(sound)
+        } else {
+            Some(SoundRef::Id(self.sound_event_id(sound, paths.lookups_once)))
+        };
         let ex = rc_client::extra::Explosion {
             center,
             radius,
             blocks: blast_cells.len() as i32,
-            particle: Some(self.blast_particle(emitter, paths.lookups_once)),
-            sound: (!silent).then(|| SoundRef::Id(self.sound_event_id(sound, paths.lookups_once))),
+            particle: particle.map(|name| self.blast_particle(name, paths.lookups_once)),
+            sound: sound.filter(|_| !silent),
             block_particles: Vec::new(),
         };
         self.send_explosion(ex, player_kb, &peers);

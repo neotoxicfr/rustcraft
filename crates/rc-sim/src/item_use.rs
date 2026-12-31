@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::mobs::brains::InteractSwing;
 use crate::player::Stack;
 use crate::server::Server;
+use crate::sound_word::sound_word;
 
 /// Source of the damage in progress on the player, set by the caller just before `hurt` and
 /// consumed by it: position of the direct entity (shield angle), living direct
@@ -391,9 +392,9 @@ impl Server {
                     self.add_cooldown(&group, ticks);
                 }
                 self.stop_using();
-                if let Some(snd) = ba["disabled_sound"].as_str() {
+                if let Some(snd) = sound_word(&ba["disabled_sound"]) {
                     let pitch = 0.8 + self.life.rng.next_float() * 0.4;
-                    self.play_sound(snd, 7, self.pos, 0.8, pitch);
+                    self.play_sound(&snd, 7, self.pos, 0.8, pitch);
                 }
             }
         }
@@ -445,9 +446,9 @@ impl Server {
 
     /// Sound of the parried hit.
     pub(crate) fn blocked_sound(&mut self, ba: &Value) {
-        if let Some(snd) = ba["block_sound"].as_str() {
+        if let Some(snd) = sound_word(&ba["block_sound"]) {
             let pitch = 0.8 + self.life.rng.next_float() * 0.4;
-            self.play_sound(snd, 7, self.pos, 1.0, pitch);
+            self.play_sound(&snd, 7, self.pos, 1.0, pitch);
         }
     }
 
@@ -752,10 +753,7 @@ impl Server {
         let duration = def["use_duration"].as_f64().unwrap_or(0.0) as f32;
         let ticks = (duration * 20.0).floor() as i32;
         self.start_using(hand, ticks);
-        let sound = match &def["sound_event"] {
-            Value::String(t) => Some(t.clone()),
-            o => o["sound_id"].as_str().map(str::to_owned),
-        };
+        let sound = sound_word(&def["sound_event"]);
         let volume = def["range"].as_f64().unwrap_or(0.0) as f32 / 16.0;
         // The blowing player's client plays this sound itself (ours too): the others only.
         let pos = self.pos;
@@ -891,8 +889,8 @@ impl Server {
         let eq = new.and_then(|n| self.comp_json(n, "minecraft:equippable"));
         if let Some(eq) = &eq
             && eq["slot"].as_str() == Some(name)
+            && let Some(snd) = sound_word(&eq["equip_sound"])
         {
-            let snd = eq["equip_sound"].as_str().unwrap_or_default().to_owned();
             self.play_sound(&snd, 7, self.pos, 1.0, 1.0);
         }
         if (5..9).contains(&slot) {
@@ -1022,20 +1020,15 @@ impl Server {
             let off = crate::mobs::mounts::riding::passenger_average(m);
             self.mount_set_slot(m, i, None);
             self.sheared_by_player(m);
-            // A stack worn to its end is lost.
+            // Worn to its end, it is lost.
             if !self.life.items.broken(&worn) {
                 let r = &mut self.mobs.rng;
                 let vel = [r.next_double() * 0.2 - 0.1, 0.2, r.next_double() * 0.2 - 0.1];
-                let at = [m.pos()[0] + off[0], m.pos()[1] + off[1], m.pos()[2] + off[2]];
-                self.spawn_item(at, vel, worn.clone(), 10);
+                self.spawn_item([m.pos()[0] + off[0], m.pos()[1] + off[1], m.pos()[2] + off[2]], vel, worn.clone(), 10);
+                self.trig_sheared_equipment(&worn, crate::progress::pred::Who::Mob(m));
             }
-            self.trig_sheared_equipment(&worn, crate::progress::pred::Who::Mob(m));
-            let sound = match &eq["shearing_sound"] {
-                Value::String(t) => t.clone(),
-                o => o["sound_id"].as_str().unwrap_or_default().to_owned(),
-            };
             // Without a sound of its own (optional since 26.4.1), it comes off in silence.
-            if !sound.is_empty() {
+            if let Some(sound) = sound_word(&eq["shearing_sound"]) {
                 self.mob_sound(m, &sound, 1.0, 1.0);
             }
             return true;

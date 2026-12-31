@@ -99,6 +99,19 @@ fn lily_pad_and_frogspawn_on_water_only() {
     assert!(p.s.ray_item_use(0));
     assert_eq!(name_at(&p, [112, -59, 113]), "minecraft:frogspawn");
     assert_eq!(held(&p), None);
+    // One use counted for each (since 26.4.1).
+    let used = |p: &Probe, item: &str| p.s.prog.stats.get("minecraft:used", item);
+    assert_eq!((used(&p, "minecraft:lily_pad"), used(&p, "minecraft:frogspawn")), (1, 1));
+    // The ray that stops just above the water places nothing (since 26.4.1).
+    p.run("setblock 112 -59 113 minecraft:air\n");
+    p.s.pitch = 90.0;
+    let feet = -60.0 + 0.95 - 1.62 + 4.5;
+    (p.s.pos, p.s.yaw) = ([112.5, feet, 113.5], 0.0);
+    hold(&mut p, "minecraft:lily_pad", 1);
+    let hit = p.s.item_ray(rc_physics::ray::Fluids::SourceOnly);
+    assert!(hit.miss && hit.pos == [112, -60, 113], "{hit:?}");
+    assert!(p.s.ray_item_use(0));
+    assert_eq!(held(&p).map(|s| s.count), Some(1), "no lily pad out of reach");
     done(p, dir);
 }
 

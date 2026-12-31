@@ -80,8 +80,7 @@ impl Server {
     /// W8c: components of the stack applied to the placed block entity (contents of the
     /// Shulker box, name, banner patterns, bees, sherds, head profile…), before the reaction
     /// to the block placement.
-    pub(crate) fn placed_components(&mut self, pos: [i32; 3], s: &Stack) {
-        let op = self.can_use_game_master_blocks();
+    pub(crate) fn placed_components(&mut self, pos: [i32; 3], s: &Stack, op: bool) {
         // The only default of an item which is not what the block starts with: the four bricks of a pot.
         const FACES: &str = "minecraft:pot_decorations";
         let faces = match crate::items::component(s, FACES) {

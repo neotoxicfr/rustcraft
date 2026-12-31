@@ -77,8 +77,12 @@ impl Server {
         }
         let slot = self.hand_slot(hand);
         let Some(s) = self.slots[slot].clone() else { return false };
-        if let Some(kind) = crate::boat::placement::boat_kind_of_item(&s.id) {
-            self.boat_item_use(slot, &s, kind);
+        use crate::boat::placement::boat_kind_of_item;
+        if boat_kind_of_item(&s.id).is_some() {
+            // The boat is the one the stack's entity data names; without it, nothing is placed.
+            if let Some(kind) = self.egg_entity_type(&s).and_then(|id| boat_kind_of_item(&id)) {
+                self.boat_item_use(slot, &s, kind);
+            }
             return true;
         }
         match s.id.as_str() {
@@ -228,8 +232,12 @@ impl Server {
             return retry.is_some_and(|q| self.bucket_empty_at(q, water, None, by));
         }
         if water && self.water_evaporates_at(p) {
-            self.water_evaporates(p, by.is_some());
-            return true;
+            // Out of the world's height, the bucket stays full (since 26.4.1).
+            let inside = self.in_height(p[1]);
+            if inside {
+                self.water_evaporates(p, by.is_some());
+            }
+            return inside;
         }
         if container {
             if loggable && !self.view().get_bool(s, PropKey::Waterlogged) {
@@ -373,9 +381,15 @@ impl Server {
     /// check on this path (neither does the game: placement allowed in adventure).
     fn on_water_use(&mut self, slot: usize, item: &str) {
         let hit = self.item_ray(Fluids::SourceOnly);
+        if hit.miss {
+            return;
+        }
         let clicked = [hit.pos[0], hit.pos[1] + 1, hit.pos[2]];
         if self.place_item_from(slot, item, clicked, Dir::from_index(usize::from(hit.face.min(5))), hit.at, true) {
+            self.award_stat("minecraft:used", item, 1);
             self.mobs.interaction_swing = InteractSwing::Predicted;
+        } else if clicked[1] >= self.top_y() {
+            self.build_limit_message(true);
         }
     }
 }

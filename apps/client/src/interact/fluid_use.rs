@@ -245,10 +245,13 @@ impl crate::App {
         false
     }
 
-    /// Lily pad, frogspawn: placement above the targeted source (or the ray's arrival block
-    /// if it touches nothing), by the ordinary placement of a block item.
+    /// Lily pad, frogspawn: placement above the targeted source, by the ordinary placement of a
+    /// block item; nothing if the ray touches nothing.
     fn on_water_use(&mut self, hand: usize, lily: bool) -> UseRes {
         let hit = self.item_ray(Fluids::SourceOnly);
+        if hit.miss {
+            return UseRes::Pass;
+        }
         let clicked = [hit.pos[0], hit.pos[1] + 1, hit.pos[2]];
         let replaceable = |s: u32| self.data.state(s).is_some_and(|i| i.has(flags::REPLACEABLE));
         let target = if replaceable(self.act_state(clicked)) {
@@ -401,6 +404,10 @@ impl crate::App {
         let view =
             crate::environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         if water && self.env.water_evaporates_at(&view, c) {
+            // Out of the world's height, the bucket stays full.
+            if !(view.min_y..view.min_y + view.height).contains(&pos[1]) {
+                return false;
+            }
             // Evaporation: sound only (the particles come from the server).
             let pitch = 2.6 + (self.act.rand() as f32 - self.act.rand() as f32) * 0.8;
             if let Some(a) = self.audio.get() {

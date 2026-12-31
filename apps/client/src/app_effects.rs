@@ -70,7 +70,7 @@ impl App {
     pub(crate) fn play_sound(&mut self, s: rc_packets::play::SoundPacket) {
         let Some(audio) = self.audio.get() else { return };
         let name = match &s.sound {
-            rc_packets::play::SoundRef::Named(n) => n.clone(),
+            rc_packets::play::SoundRef::Named(n, _) => n.clone(),
             rc_packets::play::SoundRef::Id(i) => {
                 match self.data.registry("minecraft:sound_event").and_then(|r| r.entries.get(*i as usize)) {
                     Some(n) => n.clone(),

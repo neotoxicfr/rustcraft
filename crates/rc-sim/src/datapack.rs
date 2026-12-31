@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 /// Folders kept (the rest of the pack serves the registries and is not kept).
-const KEPT: [&str; 47] = [
+const KEPT: [&str; 48] = [
     // Dimensions declared by data packs, merged into the world's own at opening.
     "dimension/",
     // G6-F01: jukebox songs (duration, comparator output).
@@ -19,6 +19,8 @@ const KEPT: [&str; 47] = [
     // W8b: block transformers (axe, hoe, shovel), generator elements read back by
     // bone meal (radii, heights, biome flowers).
     "block_transformer/",
+    // What dispensers and droppers do with an item.
+    "dispense_behavior/",
     "worldgen/feature/",
     "worldgen/placed_feature/",
     "tags/worldgen/feature/",

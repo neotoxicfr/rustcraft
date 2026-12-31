@@ -877,6 +877,18 @@ impl Server {
             let near = self.players_near_particles(p.pos, p.force);
             return !near.is_empty() && self.to_audience(near, || self.send_to_players(e));
         }
+        // A sound described in place that sets how far it carries is not heard farther.
+        if let Event::Sound(rc_packets::play::SoundPacket {
+            sound: rc_packets::play::SoundRef::Named(_, Some(range)),
+            pos: Some(at),
+            ..
+        }) = &e
+            && !self.audience_chosen()
+        {
+            let (at, range) = (*at, f64::from(*range));
+            let near = self.players_here_where(|pos| (0..3).map(|i| (pos[i] - at[i]).powi(2)).sum::<f64>() < range * range);
+            return !near.is_empty() && self.to_audience(near, || self.send_to_players(e));
+        }
         self.send_to_players(e)
     }
 
@@ -891,6 +903,11 @@ impl Server {
             let d2: f64 = (0..3).map(|i| (feet[i] - at[i]).powi(2)).sum();
             d2 < reach * reach
         };
+        self.players_here_where(near)
+    }
+
+    /// The players of the world the server works in whose feet pass `near`.
+    fn players_here_where(&self, near: impl Fn([f64; 3]) -> bool) -> crate::lan::Audience {
         let mut to = crate::lan::Audience { host: false, guests: 0 };
         let mut add = |seat: Option<usize>| match seat {
             None => to.host = true,

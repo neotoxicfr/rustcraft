@@ -206,6 +206,7 @@ fn to_persistent(ty: &str, b: &[u8], n: &Names<'_>) -> Option<Nbt> {
             Nbt::Compound(m)
         }
         "tooltip_display" => {
+            let split = bool_(r)?;
             let hide = bool_(r)?;
             let k = vi(r)?;
             let mut l = Vec::new();
@@ -213,6 +214,7 @@ fn to_persistent(ty: &str, b: &[u8], n: &Names<'_>) -> Option<Nbt> {
                 l.push(name_of(&n.components.entries, vi(r)?)?);
             }
             Nbt::Compound(vec![
+                ("split_lines".into(), Nbt::Byte(i8::from(split))),
                 ("hide_tooltip".into(), Nbt::Byte(i8::from(hide))),
                 ("hidden_components".into(), Nbt::List(l)),
             ])
@@ -752,6 +754,7 @@ fn to_network(ty: &str, v: &Nbt, n: &Names<'_>, how: Reading) -> Option<Vec<u8>>
             }
         }
         "tooltip_display" => {
+            w.push(u8::from(v.get("split_lines").and_then(int).unwrap_or(1) != 0));
             w.push(u8::from(v.get("hide_tooltip").and_then(int).unwrap_or(0) != 0));
             let empty = Vec::new();
             let l = match v.get("hidden_components") {

@@ -1010,8 +1010,11 @@ impl Server {
         create_inventory(m);
     }
 
-    /// Item dropped at the position, random velocity (world random).
+    /// Item dropped at the position, random velocity (world random); worn to its end, it is lost.
     pub(crate) fn mount_spawn_at(&mut self, m: &Mob, s: Stack) {
+        if self.life.items.broken(&s) {
+            return;
+        }
         let r = &mut self.mobs.rng;
         let v = [r.next_double() * 0.2 - 0.1, 0.2, r.next_double() * 0.2 - 0.1];
         self.spawn_item(m.pos(), v, s, 10);

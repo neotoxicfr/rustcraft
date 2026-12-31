@@ -89,7 +89,7 @@ fn sounds(p: &Probe) -> Vec<(String, f32, f32)> {
             Event::Sound(s) => Some((
                 match &s.sound {
                     SoundRef::Id(i) => reg.entries.get(*i as usize).cloned().unwrap_or_default(),
-                    SoundRef::Named(n) => n.clone(),
+                    SoundRef::Named(n, _) => n.clone(),
                 },
                 s.volume,
                 s.pitch,

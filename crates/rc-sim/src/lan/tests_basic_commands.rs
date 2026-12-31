@@ -227,7 +227,7 @@ fn playsound_direct_sound() {
         _ => None,
     });
     assert!(
-        matches!(named, Some(rc_packets::play::SoundRef::Named(ref n)) if n == "minecraft:block.note_block.harp"),
+        matches!(named, Some(rc_packets::play::SoundRef::Named(ref n, _)) if n == "minecraft:block.note_block.harp"),
         "{named:?}"
     );
     assert!(!run(&mut t, "execute in minecraft:the_nether run playsound minecraft:block.note_block.harp master @s").0);

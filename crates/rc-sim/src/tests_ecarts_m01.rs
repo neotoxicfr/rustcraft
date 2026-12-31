@@ -100,7 +100,7 @@ fn heard(p: &Probe) -> Vec<String> {
         })
         .map(|s| match &s.sound {
             SoundRef::Id(i) => sounds.entries[*i as usize].clone(),
-            SoundRef::Named(n) => format!("{n:?}"),
+            SoundRef::Named(n, _) => format!("{n:?}"),
         })
         .collect()
 }

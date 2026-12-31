@@ -14,18 +14,11 @@ use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::server::Server;
+use crate::sound_word::sound_word;
 
 const WAX_ON_SOUND: &str = "minecraft:item.honeycomb.wax_on";
 /// World event of the wax particles.
 const WAX_ON_EVENT: i32 = 3003;
-
-/// Sound of a block transformer (`sound`: an identifier, or an inline sound with `sound_id`).
-pub(crate) fn transform_sound(v: &Value) -> Option<&str> {
-    match v {
-        Value::String(s) => Some(s),
-        o => o["sound_id"].as_str(),
-    }
-}
 
 /// World event of a transformer's particles (`particle`): scraping, wax on, wax off; 0 for none.
 pub(crate) fn transform_particle_event(particle: Option<&str>) -> i32 {
@@ -716,16 +709,30 @@ impl Server {
         Some((*v).clone())
     }
 
-    /// First transformer whose face is allowed and
-    /// whose rule gives a state; interaction loot, wear (or consumption of a
-    /// stackable item), placement with flags 11, sound and particles (not to the acting player: their client
-    /// predicts them), `block_change` event.
+    /// Transformer `t` used by the player with the stack of `slot` on face `face` of `p`.
     fn transform_use(&mut self, slot: usize, stack: &Stack, t: &Value, p: P, face: Dir) -> bool {
         // Shield in the off hand without sneaking: the intent is to parry.
         if self.slots[45].as_ref().is_some_and(|o| self.stack_has(o, "minecraft:blocks_attacks")) && !self.sneaking
         {
             return false;
         }
+        self.transform_block(Some(slot), stack, t, p, face).is_some()
+    }
+
+    /// First transformer whose face is allowed and
+    /// whose rule gives a state; interaction loot, wear (or consumption of a
+    /// stackable item), placement with flags 11, sound and particles (not to the acting player: their client
+    /// predicts them), `block_change` event. `slot`: the player's, `None` for a dispenser, which
+    /// gets back what is left of the stack. `None`: nothing to transform.
+    pub(super) fn transform_block(
+        &mut self,
+        slot: Option<usize>,
+        stack: &Stack,
+        t: &Value,
+        p: P,
+        face: Dir,
+    ) -> Option<Option<Stack>> {
+        let by = slot.map(|_| Ent::Player);
         let mut rng = self.mobs.rng;
         let found = t.as_array().and_then(|list| {
             list.iter().filter(|data| allows_face(data, face)).find_map(|data| {
@@ -739,7 +746,9 @@ impl Server {
             } else {
                 ns
             };
-            self.trig_location("minecraft:item_used_on_block", p, Some(stack));
+            if slot.is_some() {
+                self.trig_location("minecraft:item_used_on_block", p, Some(stack));
+            }
             let old = self.get(p);
             if let Some(table) = data["loot"].as_str() {
                 let drops = self.block_interact_drops(table, p, old, stack);
@@ -752,39 +761,50 @@ impl Server {
                     }
                 }
             }
+            let mut rest = Some(stack.clone());
             if self.life.items.max_stack(stack) > 1 {
                 if data["consume_on_use"].as_bool().unwrap_or(true) {
-                    self.consume_held(slot);
+                    match slot {
+                        Some(slot) => self.consume_held(slot),
+                        None => rest = super::dispense_behaviors::shrink(stack.clone()),
+                    }
                 }
             } else {
                 let n = data["item_damage_per_use"].as_i64().unwrap_or(0) as i32;
                 if n > 0 {
-                    self.hurt_item(slot, n);
+                    match slot {
+                        Some(slot) => self.hurt_item(slot, n),
+                        None => rest = self.hurt_dispensed(stack.clone(), n),
+                    }
                 }
             }
             self.set_block(p, ns, 11);
             // Sound and particles to everyone except the player (their own client plays them).
-            if let Some(sound) = transform_sound(&data["sound"]) {
-                self.block_sound_for_others(p, sound, 1.0, 1.0);
+            if let Some(sound) = sound_word(&data["sound"]) {
+                match slot {
+                    Some(_) => self.block_sound_for_others(p, &sound, 1.0, 1.0),
+                    None => self.block_sound(p, &sound, 1.0, 1.0),
+                }
             }
             let particles = transform_particle_event(data["particle"].as_str());
-            if particles != 0 {
-                self.level_event_for_others(particles, p, 0);
-            }
-            self.game_event_block("minecraft:block_change", p, Some(Ent::Player), Some(ns));
+            let show = |s: &mut Server, at: P| match slot {
+                _ if particles == 0 => {}
+                Some(_) => s.level_event_for_others(particles, at, 0),
+                None => s.level_event(particles, at, 0),
+            };
+            show(self, p);
+            self.game_event_block("minecraft:block_change", p, by, Some(ns));
             if data["transform_type"].as_str() == Some("copper_chest")
                 && self.view().get(old, PropKey::Type).is_some_and(|t| t != "single")
             {
                 let q = self.connected_chest(p, old);
                 let qs = self.get(q);
-                self.game_event_block("minecraft:block_change", q, Some(Ent::Player), Some(qs));
-                if particles != 0 {
-                    self.level_event_for_others(particles, q, 0);
-                }
+                self.game_event_block("minecraft:block_change", q, by, Some(qs));
+                show(self, q);
             }
-            return true;
+            return Some(rest);
         }
-        false
+        None
     }
 
     /// Interaction loot table with a block (tool = held item), drawn in its sequence.

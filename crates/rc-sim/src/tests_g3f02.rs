@@ -612,7 +612,7 @@ fn crafted_decorated_pot_drops_its_faces_in_order() {
     assert_eq!(crafted.id, "minecraft:decorated_pot");
     let pot = st(&t.s, "minecraft:decorated_pot");
     t.s.set_block(p, pot, 3);
-    t.s.placed_components(p, &crafted);
+    t.s.placed_components(p, &crafted, t.s.can_use_game_master_blocks());
     hold(&mut t.s, item("minecraft:iron_pickaxe"));
     t.s.try_break(p);
     let dropped: Vec<&str> =

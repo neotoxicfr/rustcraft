@@ -798,7 +798,7 @@ impl Server {
 
     // ---------- Placement ----------
 
-    /// The minecart an item places.
+    /// The minecart of an entity type (the item that places it has the same name).
     pub(crate) fn cart_kind_of_item(id: &str) -> Option<CKind> {
         Some(match id {
             "minecraft:minecart" => CKind::Rideable,
@@ -813,10 +813,11 @@ impl Server {
 
     /// Placement of a minecart by its item on the block `clicked`: a rail
     /// is required; centre of the rail, + 0.5 on a slope. Returns the identifier of the placed minecart
-    /// (the caller removes the item, except in creative), `None` if refused.
+    /// (the caller removes the item, except in creative), `None` if refused. The minecart is the one
+    /// the stack's entity data names.
     // Called by the use of an item on a block (`item_use_on`, blocks/growth.rs).
     pub(crate) fn place_minecart(&mut self, item: &Stack, clicked: [i32; 3]) -> Option<i32> {
-        let kind = Self::cart_kind_of_item(&item.id)?;
+        let kind = Self::cart_kind_of_item(&self.egg_entity_type(item)?)?;
         if !self.btag_id(clicked, crate::tag_bits::TagId::Rails) {
             return None;
         }

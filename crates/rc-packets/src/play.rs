@@ -452,11 +452,12 @@ pub fn read_player_chat(r: &mut Reader<'_>) -> Result<PlayerChat> {
     })
 }
 
-/// Sound event (`sounds.md` § 1.1): identifier from the frozen registry, or inline-defined name.
+/// Sound event (`sounds.md` § 1.1): identifier from the frozen registry, or inline-defined name
+/// with the distance it carries, if it sets one.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SoundRef {
     Id(i32),
-    Named(String),
+    Named(String, Option<f32>),
 }
 
 pub fn read_sound_ref(r: &mut Reader<'_>) -> Result<SoundRef> {
@@ -465,10 +466,8 @@ pub fn read_sound_ref(r: &mut Reader<'_>) -> Result<SoundRef> {
         return Ok(SoundRef::Id(k - 1));
     }
     let name = rc_proto::read_str(r, 32767)?.to_owned();
-    if bool::decode(r)? {
-        let _range = f32::decode(r)?;
-    }
-    Ok(SoundRef::Named(name))
+    let range = if bool::decode(r)? { Some(f32::decode(r)?) } else { None };
+    Ok(SoundRef::Named(name, range))
 }
 
 /// `sound` (position at 1/8 block) or `sound_entity` (entity).

@@ -308,7 +308,12 @@ impl Writer<'_> {
             }
             Shape::Block => self.record(BLOCK_PREDICATE, v)?,
             // Never sent apart from the NBT of the value that holds them.
-            Shape::NamedMap(..) | Shape::BlockProperties | Shape::Bounds(_) | Shape::Collection(_) => return None,
+            Shape::NamedMap(..)
+            | Shape::BlockProperties
+            | Shape::Bounds(_)
+            | Shape::Collection(_)
+            | Shape::FloatProvider(_)
+            | Shape::Reals(_) => return None,
         }
         Some(())
     }
@@ -621,7 +626,12 @@ impl ValueReader<'_, '_> {
                 Nbt::Compound(out)
             }
             Shape::Block => self.record(BLOCK_PREDICATE, Vec::new())?,
-            Shape::NamedMap(..) | Shape::BlockProperties | Shape::Bounds(_) | Shape::Collection(_) => return None,
+            Shape::NamedMap(..)
+            | Shape::BlockProperties
+            | Shape::Bounds(_)
+            | Shape::Collection(_)
+            | Shape::FloatProvider(_)
+            | Shape::Reals(_) => return None,
         })
     }
 

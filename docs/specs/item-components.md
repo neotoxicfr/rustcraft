@@ -346,7 +346,8 @@ Synchronized registries (network list of the registry data loader) useful here: 
 
 #### `minecraft:dispense_behavior`
 - No network codec of its own, like `custom_data`: its save form as network NBT, the identifier of an entry
-  of the `minecraft:dispense_behavior` registry (the game also takes a list written in place).
+  of the `minecraft:dispense_behavior` registry, or a list of behaviours written in place
+  (`{type, …}`, tried one after the other, see `block-behaviours.md` § 3.13).
 
 #### `minecraft:stored_enchantments`
 - Encoding: see Shared types "Enchantments" (same encoding as `minecraft:enchantments`).

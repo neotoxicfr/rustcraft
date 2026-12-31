@@ -337,7 +337,7 @@ fn sign_written_in_a_loaded_world_is_resolved() {
     let data = written(&format!("{{id:\"minecraft:sign\",allow_op_features:1b,{faces}}}"));
     let front = written("{messages:[\"c\",\"\",\"\",\"\"]}");
     let placed = stack("oak_sign", vec![("block_entity_data", data), ("sign_text_front", front)]);
-    p.s.placed_components([4, -60, 2], &placed);
+    p.s.placed_components([4, -60, 2], &placed, p.s.can_use_game_master_blocks());
     assert_eq!(line(&p, [4, -60, 2], "front_text", "messages", 0), Nbt::String("c".into()));
     assert_eq!(p.s.be_get([4, -60, 2]).and_then(|b| b.get("back_text")), None);
 }
@@ -560,7 +560,7 @@ fn placed_block_keeps_only_its_own_data() {
     let place = |p: &mut crate::blocks::probe::Probe, block: &str, data: &str, more: Vec<(&str, Nbt)>| {
         assert!(run(p, &format!("setblock 2 -60 2 {block}")));
         let data = vec![("block_entity_data", written(data))];
-        p.s.placed_components([2, -60, 2], &stack(block, data.into_iter().chain(more).collect()));
+        p.s.placed_components([2, -60, 2], &stack(block, data.into_iter().chain(more).collect()), p.s.can_use_game_master_blocks());
         p.s.be_get([2, -60, 2]).expect("block data").clone()
     };
     let stick = "[{Slot:0b,id:\"minecraft:stick\",count:1}]";
@@ -693,7 +693,7 @@ fn items_join_a_stack_written_by_a_command() {
     assert_eq!(contents(&p, pot, "item"), Stack { count: 2, ..named }.to_nbt(None));
     assert!(run(&mut p, "setblock 6 -60 2 minecraft:shulker_box"));
     let inside = "[{slot:1,item:{id:\"minecraft:stick\",count:1,components:{\"minecraft:max_stack_size\":64}}}]";
-    p.s.placed_components([6, -60, 2], &stack("shulker_box", vec![("container", written(inside))]));
+    p.s.placed_components([6, -60, 2], &stack("shulker_box", vec![("container", written(inside))]), p.s.can_use_game_master_blocks());
     let plain = written("[{Slot:1b,id:\"minecraft:stick\",count:1}]");
     assert_eq!(contents(&p, [6, -60, 2], "Items"), plain, "a value equal to the default stays in the way");
 }
@@ -916,7 +916,7 @@ fn a_waxed_sign_shows_both_faces() {
             p.s.slots[36] = Some(stack("honeycomb", vec![]));
             assert!(p.s.sign_use_item(at, 36));
         } else {
-            p.s.placed_components(at, &stack("oak_sign", vec![("waxed", written("{}"))]));
+            p.s.placed_components(at, &stack("oak_sign", vec![("waxed", written("{}"))]), p.s.can_use_game_master_blocks());
         }
         assert!(run(&mut p, &format!("data get block {x} -60 2 back_text")), "no back, by hand: {by_hand}");
         for data in [p.s.data_of_block(at).unwrap(), p.s.block_data_view(at).unwrap().into_owned()] {

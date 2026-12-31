@@ -442,6 +442,8 @@ pub struct Projs {
     pub blast_name_next: Option<rc_text::Component>,
     /// What is about to explode is silent: so is its explosion (a mob says it by itself).
     pub blast_silent_next: bool,
+    /// Particle of the next wind burst when the effect that causes it names its own, or none.
+    pub burst_particle_next: Option<Option<String>>,
     /// That name during its explosion, for the deaths it causes; `None`: somebody is behind it, or
     /// no entity explodes (bed, respawn anchor).
     pub blast_name: Option<rc_text::Component>,

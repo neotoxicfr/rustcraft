@@ -206,10 +206,10 @@ fn a_tag_gives_its_members() {
     assert_eq!(count(&drawn(&mut p, None, &entry), "minecraft:bone"), 9, "four and five");
 }
 
-/// A group of a single entry fails when this entry does: the next choice is taken. Fails on the
-/// code before: the group succeeded with nothing.
+/// A group always succeeds, one of a single entry included (since 26.4.1): the next choice is not
+/// taken. Fails on the code before: the group of one failed with its entry.
 #[test]
-fn a_group_of_one_fails_with_its_entry() {
+fn a_group_of_one_always_succeeds() {
     let mut p = world("m22-group");
     let never = json!({"type": "minecraft:random_chance", "chance": 0.0});
     let bone = json!({"type": "minecraft:item", "name": "minecraft:bone", "condition": never});
@@ -218,7 +218,7 @@ fn a_group_of_one_fails_with_its_entry() {
         json!([{"type": "minecraft:alternatives", "children": [
         {"type": "minecraft:group", "children": group}, coal.clone()]}])
     };
-    assert_eq!(count(&drawn(&mut p, None, &choice(json!([bone]))), "minecraft:coal"), 1, "a group of one");
+    assert_eq!(count(&drawn(&mut p, None, &choice(json!([bone]))), "minecraft:coal"), 0, "a group of one");
     assert_eq!(count(&drawn(&mut p, None, &choice(json!([bone, bone]))), "minecraft:coal"), 0, "a group of two");
 }
 

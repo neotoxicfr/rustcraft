@@ -60,7 +60,7 @@ fn sounds(p: &Probe, events: &[Event]) -> Vec<String> {
         .filter_map(|e| match e {
             Event::Sound(s) => Some(match &s.sound {
                 SoundRef::Id(i) => reg.entries.get(*i as usize).cloned().unwrap_or_default(),
-                SoundRef::Named(n) => n.clone(),
+                SoundRef::Named(n, _) => n.clone(),
             }),
             _ => None,
         })

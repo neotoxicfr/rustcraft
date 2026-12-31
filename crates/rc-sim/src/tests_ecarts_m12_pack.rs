@@ -196,7 +196,7 @@ fn a_creatures_quick_crossbow_has_its_sounds() {
             .into_iter()
             .filter_map(|e| match e {
                 Event::Sound(s) => match s.sound {
-                    SoundRef::Named(name) => panic!("{name} sent by its name"),
+                    SoundRef::Named(name, _) => panic!("{name} sent by its name"),
                     SoundRef::Id(id) => ids.iter().position(|&i| i == id).map(|k| known[k]),
                 },
                 _ => None,

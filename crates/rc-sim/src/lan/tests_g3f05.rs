@@ -1462,7 +1462,7 @@ pub(super) fn sound_ids(events: &[Event]) -> Vec<i32> {
         .filter_map(|e| match e {
             Event::Sound(s) => match s.sound {
                 rc_packets::play::SoundRef::Id(i) => Some(i),
-                rc_packets::play::SoundRef::Named(_) => None,
+                rc_packets::play::SoundRef::Named(_, _) => None,
             },
             _ => None,
         })

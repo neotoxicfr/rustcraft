@@ -185,6 +185,7 @@ pub mod randsrc;
 pub mod commands;
 // Advancements and statistics (S9).
 pub mod progress;
+pub(crate) mod sound_word; // sounds named by data: a registry entry, or one described in place
 mod resource_id; // identifiers compared and completed with their default namespace, without allocating
 pub mod stats;
 pub mod score_criteria;

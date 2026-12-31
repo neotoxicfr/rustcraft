@@ -132,9 +132,9 @@ struct WeaponReach {
     margin: f64,
 }
 
-/// Sound of a component field: an identifier, or an object with `sound_id`.
+/// Sound of a component field.
 fn sound_name(v: &serde_json::Value) -> Option<String> {
-    v.as_str().or_else(|| v["sound_id"].as_str()).map(crate::commands::args::id)
+    crate::sound_word::sound_word(v).map(std::borrow::Cow::into_owned)
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {

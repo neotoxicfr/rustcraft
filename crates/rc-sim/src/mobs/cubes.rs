@@ -1338,12 +1338,17 @@ impl Server {
         }
     }
 
-    /// Drops the body item at the passengers' attachment point.
-    fn sulfur_eject(&mut self, m: &Mob, s: Stack) {
+    /// Drops the body item at the passengers' attachment point; false for one worn to its end,
+    /// which is lost.
+    fn sulfur_eject(&mut self, m: &Mob, s: Stack) -> bool {
+        if self.life.items.broken(&s) {
+            return false;
+        }
         let pos = [m.pos()[0], m.pos()[1] + f64::from(m.height()), m.pos()[2]];
         let r = &mut self.mobs.rng;
         let v = [r.next_double() * 0.2 - 0.1, 0.2, r.next_double() * 0.2 - 0.1];
         self.spawn_item(pos, v, s, 10);
+        true
     }
 
     /// Sulfur cube age: forced growth particles.
@@ -1481,8 +1486,9 @@ impl Server {
 
     /// Shearing of a full cube: its item falls, and it picks nothing up for 5 seconds.
     pub(super) fn sulfur_shear(&mut self, m: &mut Mob) {
-        if let Some(removed) = self.mob_set_item_slot(m, BODY, None) {
-            self.sulfur_eject(m, removed);
+        if let Some(removed) = self.mob_set_item_slot(m, BODY, None)
+            && self.sulfur_eject(m, removed)
+        {
             self.cube_sound(m, "minecraft:entity.sulfur_cube.eject", 1.0, 1.0);
             m.cube.pickup_timer = 100;
         }
@@ -1630,6 +1636,7 @@ fn parse_archetype(id: &str, v: &Value) -> Archetype {
     });
     let k = &v["knockback_modifiers"];
     let s = &v["sound_settings"];
+    let named = |key: &str| crate::sound_word::sound_word(&s[key]).map(std::borrow::Cow::into_owned);
     let d = Sounds::default();
     Archetype {
         id: id.to_owned(),
@@ -1643,8 +1650,8 @@ fn parse_archetype(id: &str, v: &Value) -> Archetype {
             k["vertical_power"].as_f64().unwrap_or(0.06) as f32,
         ),
         sound: Sounds {
-            hit: if s.is_object() { s["hit_sound"].as_str().map(str::to_owned) } else { d.hit },
-            push: if s.is_object() { s["push_sound"].as_str().map(str::to_owned) } else { d.push },
+            hit: if s.is_object() { named("hit_sound") } else { d.hit },
+            push: if s.is_object() { named("push_sound") } else { d.push },
             push_threshold: s["push_sound_impulse_threshold"].as_f64().map_or(d.push_threshold, |x| x as f32),
             push_cooldown: s["push_sound_cooldown"].as_f64().map_or(d.push_cooldown, |x| x as f32),
         },

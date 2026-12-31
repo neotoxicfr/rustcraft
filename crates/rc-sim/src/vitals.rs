@@ -4,7 +4,7 @@
 use rc_client::{EntityEvent, Event};
 use rc_physics::FallRule;
 use rc_proto::nbt::Nbt;
-use rc_packets::play::{SoundPacket, SoundRef};
+use rc_packets::play::SoundPacket;
 
 use crate::blocks::rules::*;
 use crate::mobs::recent::shrieker::Tracker;
@@ -569,7 +569,7 @@ impl Server {
             return;
         }
         if let Some(e) = self.sound_event(name, category, pos, volume, pitch) {
-            self.send_others_near(pos, 16.0 * f64::from(volume.max(1.0)), e);
+            self.send_others_near(pos, crate::sound_word::reach(name, volume), e);
         }
     }
 
@@ -589,7 +589,7 @@ impl Server {
         }
         if let Some(Event::Sound(mut s)) = self.sound_event(name, category, pos, volume, pitch) {
             (s.pos, s.entity) = (None, Some(entity));
-            self.send_others_near(pos, 16.0 * f64::from(volume.max(1.0)), Event::Sound(s));
+            self.send_others_near(pos, crate::sound_word::reach(name, volume), Event::Sound(s));
         }
     }
 
@@ -608,9 +608,8 @@ impl Server {
     }
 
     fn sound_event(&self, name: &str, category: i32, pos: [f64; 3], volume: f32, pitch: f32) -> Option<Event> {
-        let id = self.data.registry("minecraft:sound_event").and_then(|r| r.entries.iter().position(|e| e == name))?;
         Some(Event::Sound(SoundPacket {
-            sound: SoundRef::Id(id as i32),
+            sound: self.sound_ref(name)?,
             category,
             pos: Some(pos),
             entity: None,
@@ -2299,14 +2298,18 @@ impl Server {
         if self.lan.is_none() || left.is_some_and(|left| left % 4 != 0) {
             return;
         }
-        let Some(c) = self.slots[slot].as_ref().and_then(|s| self.stack_consumable(s)) else { return };
+        let Some(stack) = self.slots[slot].as_ref() else { return };
+        let Some(c) = self.stack_consumable(stack) else { return };
         if left.is_some_and(|left| !consume_sound_due(c.seconds, left)) {
             return;
         }
-        let (sound, drink) = (c.sound.clone(), c.is_drink());
-        if sound.is_empty() {
+        if c.sound.is_empty() {
             return;
         }
+        // A patch may describe its sound in place, with the distance it carries.
+        let own = crate::items::component(stack, "minecraft:consumable")
+            .and_then(|patch| crate::sound_word::sound_word_nbt(patch.get("sound")?));
+        let (sound, drink) = (own.unwrap_or_else(|| c.sound.clone()), c.is_drink());
         let r = &mut self.life.rng;
         let (volume, pitch) = if drink {
             (0.5, r.next_float() * 0.1 + 0.9)
@@ -2342,14 +2345,10 @@ impl Server {
         if let Some((nutrition, sat, _)) = self.life.items.food(&s) {
             // Food: the consumable's sound, if it has one, made by the eater like the burp that
             // follows (its own client plays both): volume 1, triangular pitch around 1 (spread 0.4).
-            let sound = match &cons["sound"] {
-                serde_json::Value::String(t) => Some(t.as_str()),
-                o => o["sound_id"].as_str(),
-            };
-            if let Some(sound) = sound {
+            if let Some(sound) = crate::sound_word::sound_word(&cons["sound"]) {
                 let rng = &mut self.life.rng;
                 let pitch = 1.0 + 0.4 * (rng.next_float() - rng.next_float());
-                self.play_sound_for_others(sound, 7, self.pos, 1.0, pitch);
+                self.play_sound_for_others(&sound, 7, self.pos, 1.0, pitch);
             }
             let v = &mut self.life.vit;
             v.food = (v.food + nutrition).clamp(0, 20);

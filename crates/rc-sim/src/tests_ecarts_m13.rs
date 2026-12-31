@@ -71,7 +71,7 @@ fn heard(p: &Probe) -> Vec<(String, SoundPacket)> {
     let sounds = p.s.data.registry("minecraft:sound_event").expect("sound registry");
     let named = |s: SoundPacket| match &s.sound {
         SoundRef::Id(i) => (sounds.entries[*i as usize].clone(), s),
-        SoundRef::Named(n) => (format!("{n:?}"), s),
+        SoundRef::Named(n, _) => (format!("{n:?}"), s),
     };
     p.take_events()
         .into_iter()

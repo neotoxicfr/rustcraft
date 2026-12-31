@@ -12,7 +12,7 @@ use crate::resource_id::full_id;
 use crate::server::Server;
 
 /// Attributes with one value for the whole dimension; the others are read at a place.
-const NOT_POSITIONAL: [&str; 2] = ["gameplay/fast_lava", "gameplay/sky_light_level"];
+pub(crate) const NOT_POSITIONAL: [&str; 2] = ["gameplay/fast_lava", "gameplay/sky_light_level"];
 
 /// Booleans the client does not follow: name, default value.
 const BOOLEANS: [(&str, bool); 12] = [

@@ -1279,7 +1279,7 @@ impl Server {
                 if !self.w_living(w) {
                     return false;
                 }
-                ["head", "chest", "legs", "feet", "body", "mainhand", "offhand"]
+                ["head", "chest", "legs", "feet", "body", "saddle", "mainhand", "offhand"]
                     .iter()
                     .all(|s| v.get(*s).is_none_or(|ip| self.p_item(ip, self.w_equipment(w, s).as_ref())))
             }

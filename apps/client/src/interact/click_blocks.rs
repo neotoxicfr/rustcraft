@@ -329,7 +329,11 @@ impl crate::App {
         match effect {
             ItemEffect::SetBlock(at, state) => self.act_set_block(at, state),
             ItemEffect::UseOne => self.use_one_held(hand),
-            ItemEffect::TurnOneInto(item) => self.fill_held(hand, item, true),
+            ItemEffect::TurnOneInto(item) => {
+                if !self.world_sounds.instabuild {
+                    self.fill_held(hand, item, false);
+                }
+            }
             ItemEffect::BlockSound(name, at) => {
                 if let Some(a) = self.audio.get() {
                     let c = at.map(|v| f64::from(v) + 0.5);

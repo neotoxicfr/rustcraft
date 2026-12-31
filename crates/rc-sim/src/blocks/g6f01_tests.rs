@@ -456,7 +456,8 @@ fn light_block_cycles_level() {
     assert_eq!(w.p.s.view().get_int(w.p.s.get(at), PropKey::Level), 0, "15 → 0");
 }
 
-/// Water bottle on dirt: mud, empty bottle, sounds, 5 drops; from below: nothing.
+/// Water bottle on dirt: mud, empty bottle, sounds, 5 drops; from below: nothing. In creative the
+/// water stays in hand and no bottle is given (26.3 gave one).
 #[test]
 fn water_bottle_makes_mud() {
     let mut w = world("mud");
@@ -480,6 +481,14 @@ fn water_bottle_makes_mud() {
     assert_eq!(w.sounds(&evs, "minecraft:entity.generic.splash"), 1);
     assert_eq!(w.sounds(&evs, "minecraft:item.bottle.empty"), 1);
     assert_eq!(particles(&w, &evs, "minecraft:splash").len(), 5);
+    w.p.s.game_mode = 1;
+    w.set(at, "minecraft:dirt");
+    w.hold(Some(water));
+    w.click(at, Dir::Up, [0.5, 1.0, 0.5]);
+    assert_eq!(w.name(at), "minecraft:mud");
+    assert_eq!(w.held().map(|s| s.id), Some("minecraft:potion".to_owned()));
+    let bottles = w.p.s.slots.iter().flatten().filter(|s| s.id == "minecraft:glass_bottle").count();
+    assert_eq!(bottles, 0, "creative");
 }
 
 /// Sounds: copper bulb that lights up, dried ghast drowned by a bucket.

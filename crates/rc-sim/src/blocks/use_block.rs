@@ -321,7 +321,8 @@ impl Server {
             return false;
         }
         self.block_sound(p, "minecraft:entity.generic.splash", 1.0, 1.0);
-        self.filled_result(slot, stack("minecraft:glass_bottle"), true);
+        // The empty bottle is what the use leaves behind (since 26.4.1): none in creative.
+        self.consume_held(slot);
         for _ in 0..5 {
             let x = f64::from(p[0]) + self.life.rng.next_double();
             let z = f64::from(p[2]) + self.life.rng.next_double();

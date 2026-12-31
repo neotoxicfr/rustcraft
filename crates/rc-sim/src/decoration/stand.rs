@@ -428,8 +428,8 @@ impl Server {
         let eqp = new.and_then(|s| self.comp_json(s, "minecraft:equippable"));
         if let Some(q) = &eqp
             && q["slot"].as_str() == Some(slot)
+            && let Some(sound) = crate::sound_word::sound_word(&q["equip_sound"])
         {
-            let sound = q["equip_sound"].as_str().unwrap_or_default().to_owned();
             self.deco_sound(e, &sound, 6, 1.0, 1.0);
         }
         let at = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();

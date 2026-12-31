@@ -339,7 +339,7 @@ fn step(p: &mut Probe, id: i32, on: [i32; 3]) -> Vec<(String, f32, f32)> {
     let sounds = events.iter().filter_map(|e| match e {
         Event::Sound(s) => Some(match &s.sound {
             SoundRef::Id(i) => (registry.entries[*i as usize].clone(), s.volume, s.pitch),
-            SoundRef::Named(n) => (n.clone(), s.volume, s.pitch),
+            SoundRef::Named(n, _) => (n.clone(), s.volume, s.pitch),
         }),
         _ => None,
     });
