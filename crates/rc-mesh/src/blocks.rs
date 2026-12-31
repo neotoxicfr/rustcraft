@@ -19,6 +19,16 @@ pub const NO_TINT: u32 = 0xffff_ffff;
 /// Default blend radius of the biome colours (2 → 5 × 5 blocks); setting: `MeshOptions::blend`.
 pub const BIOME_BLEND: i32 = 2;
 
+/// Ices that hide the faces between them, whichever they are (block tag `minecraft:face_occluding_ice_blocks`, as the
+/// game ships it).
+const FACE_OCCLUDING_ICE: [&str; 3] = ["minecraft:ice", "minecraft:brittle_ice", "minecraft:frosted_ice"];
+
+fn skip_groups(d: &VersionData) -> Vec<u16> {
+    let is_ice = |b: u16| FACE_OCCLUDING_ICE.contains(&d.blocks[b as usize].name.as_str());
+    let ice = d.states.iter().map(|s| s.block).find(|&b| is_ice(b));
+    d.states.iter().map(|s| ice.filter(|_| is_ice(s.block)).unwrap_or(s.block)).collect()
+}
+
 /// Per-state tables useful to the meshing, built once.
 pub struct Tables {
     pub models: Arc<BlockModels>,
@@ -28,7 +38,9 @@ pub struct Tables {
     /// Bit d (`Dir` order): face d of the state fully covers the side and hides the neighbour.
     pub covers: Vec<u8>,
     pub seed_offset: Vec<[i32; 3]>,
-    pub block: Vec<u16>,
+    /// Blocks of the same group hide the faces they share where [`ClientState::skip_self`] says so: the block itself,
+    /// and one group for [`FACE_OCCLUDING_ICE`].
+    pub skip_group: Vec<u16>,
     /// Empty if the client jar was missing at preparation (then no tint nor removal between identical blocks).
     pub client: Vec<ClientState>,
     pub fluid: crate::fluid::FluidTables,
@@ -681,7 +693,7 @@ impl Tables {
             models,
             covers,
             seed_offset: d.states.iter().map(|s| s.seed_offset()).collect(),
-            block: d.states.iter().map(|s| s.block).collect(),
+            skip_group: skip_groups(d),
             client: d.client_states.clone(),
             fluid,
         }
@@ -1978,10 +1990,10 @@ fn mesh_with(job: &MeshJob, t: &Tables, palette: &BiomePalette, min_y: i32, fast
                 }
                 let skip_self = client.map_or(0, |cs| cs.skip_self) & need & !hidden;
                 if skip_self != 0 {
-                    let me = t.block.get(state as usize);
+                    let me = t.skip_group.get(state as usize);
                     for d in Dir::ALL {
                         let n = state_grid[c0.wrapping_add_signed(PAD_STEP[d as usize])];
-                        if skip_self >> d as u8 & 1 == 1 && n != OUTSIDE && t.block.get(n as usize) == me {
+                        if skip_self >> d as u8 & 1 == 1 && n != OUTSIDE && t.skip_group.get(n as usize) == me {
                             hidden |= 1 << d as u8;
                         }
                     }
@@ -2012,7 +2024,7 @@ fn mesh_with(job: &MeshJob, t: &Tables, palette: &BiomePalette, min_y: i32, fast
                         };
                         let same = client.is_some_and(|cs| {
                             cs.skip_self >> cull as u8 & 1 == 1
-                                && t.block.get(n as usize) == t.block.get(state as usize)
+                                && t.skip_group.get(n as usize) == t.skip_group.get(state as usize)
                         });
                         if covered || same || (opaque_leaves && is_leaves(n)) {
                             continue;
