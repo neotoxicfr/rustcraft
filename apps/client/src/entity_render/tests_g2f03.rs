@@ -74,12 +74,34 @@ fn raw_world_ignores_visibility() {
 #[test]
 fn copper_golem_head_and_antenna_offsets() {
     close(
-        head_item_frame("copper_golem"),
+        head_item_frame("copper_golem", false),
         Mat4::from_translation(Vec3::new(0.0, 0.125, 0.0)) * Mat4::from_scale(Vec3::splat(1.0625)),
     );
-    close(head_item_frame("zombie"), Mat4::IDENTITY);
+    close(head_item_frame("zombie", false), Mat4::IDENTITY);
     close(antenna_block_offset(true), Mat4::from_translation(Vec3::new(0.25, 0.0, 0.25)));
     close(antenna_block_offset(false), Mat4::IDENTITY);
+}
+
+/// What a baby wears on its head is drawn smaller than on an adult: 0.75 on the zombies, 0.85 on the
+/// villagers, 0.9 on the piglins; the brute and the skeletons have no baby.
+#[test]
+fn babies_shrink_what_they_wear_on_the_head() {
+    let scaled = |s: f32| Mat4::from_scale(Vec3::splat(s));
+    for (kind, scale) in [
+        ("zombie", 0.75),
+        ("husk", 0.75),
+        ("drowned", 0.75),
+        ("frostbite", 0.75),
+        ("villager", 0.85),
+        ("zombie_villager", 0.85),
+        ("piglin", 0.9),
+        ("zombified_piglin", 0.9),
+        ("piglin_brute", 1.0),
+        ("skeleton", 1.0),
+    ] {
+        close(head_item_frame(kind, true), scaled(scale));
+        close(head_item_frame(kind, false), Mat4::IDENTITY);
+    }
 }
 
 /// Translucent allay; wolf collar and animal equipment without damage overlay; wool and

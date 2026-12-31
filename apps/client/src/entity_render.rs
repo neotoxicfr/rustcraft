@@ -2007,13 +2007,19 @@ fn spear_mob(k: &str) -> bool {
 }
 
 /// Model-specific frame under the head, for the item worn on the head: copper golem
-/// raised by 2 pixels and enlarged by 1/16, the others unchanged.
-fn head_item_frame(kind: &str) -> Mat4 {
-    if kind == "copper_golem" {
-        Mat4::from_translation(Vec3::new(0.0, 0.125, 0.0)) * Mat4::from_scale(Vec3::splat(1.0625))
-    } else {
-        Mat4::IDENTITY
-    }
+/// raised by 2 pixels and enlarged by 1/16, the big heads of the babies shrinking what they wear,
+/// the others unchanged.
+fn head_item_frame(kind: &str, baby: bool) -> Mat4 {
+    let scale = match kind {
+        "copper_golem" => {
+            return Mat4::from_translation(Vec3::new(0.0, 0.125, 0.0)) * Mat4::from_scale(Vec3::splat(1.0625));
+        }
+        "zombie" | "husk" | "drowned" | "frostbite" if baby => 0.75,
+        "villager" | "zombie_villager" if baby => 0.85,
+        "piglin" | "zombified_piglin" if baby => 0.9,
+        _ => return Mat4::IDENTITY,
+    };
+    Mat4::from_scale(Vec3::splat(scale))
 }
 
 /// Offset of the model of a block placed on the copper golem's antenna: flower beds
@@ -4125,6 +4131,11 @@ impl EntityRenderer {
             "giant" => one("minecraft:giant#main", "entity/zombie/zombie"),
             "zombified_piglin" | "piglin" | "piglin_brute" => {
                 // Translucent body; the brute is always adult.
+                // The frozen shell of the frostbite: the adult only.
+                if k == "frostbite" && !baby {
+                    let (m, t) = ("minecraft:frostbite#outer", "entity/zombie/frostbite_outer_layer");
+                    v.push((m.into(), t.into(), Pass::Cutout, Wool::None));
+                }
                 let b = baby && k != "piglin_brute";
                 let m = if b { format!("minecraft:{k}_baby#main") } else { format!("minecraft:{k}#main") };
                 let t = if b { format!("entity/piglin/{k}_baby") } else { format!("entity/piglin/{k}") };
@@ -5526,6 +5537,7 @@ impl EntityRenderer {
                 if e.kind == "player" {
                     self.push_shoulder_parrots(e, m, &state, packed);
                 }
+                    let h = h * head_item_frame(&e.kind, state.baby);
                 if avatar {
                     self.push_stuck(e, base, packed);
                     let skin = self.arena[layers].first().map_or([0.0; 4], |r| r.rect);
@@ -5823,6 +5835,7 @@ impl EntityRenderer {
         e: &Entity,
         m: Mat4,
         head: Mat4,
+    /// `head`: with [`head_item_frame`].
         models: Option<&rc_assets::item::ItemModels>,
         light: u32,
         walk: f32,
@@ -5867,7 +5880,7 @@ impl EntityRenderer {
             "piglin" | "piglin_brute" | "zombified_piglin" => (0.0, 0.0, 1.001_953_1, 1.0),
             _ => (0.0, 0.0, 1.0, 1.0),
         };
-        let head = m * Mat4::from_scale(Vec3::new(hs, vs, hs)) * m.inverse() * head * head_item_frame(&e.kind);
+        let head = m * Mat4::from_scale(Vec3::new(hs, vs, hs)) * m.inverse() * head;
         let view =
             crate::stack::StackRef { stack, info, ids: &self.ids, data: &source, hold: crate::stack::Hold::NONE };
         if let Some(kind) = SKULLS.iter().position(|s| s.0 == name) {
