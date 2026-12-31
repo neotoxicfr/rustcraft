@@ -1636,19 +1636,23 @@ impl Panel {
     }
 
     /// Component whose tooltip is displayed, and whether the mouse places it: the focused one, on
-    /// screen, if the last input is the keyboard, otherwise a hovered one. Only the components
+    /// screen, if the last input is the keyboard, otherwise a hovered one. The rows of a list (labels
+    /// under their control) answer the mouse whatever the last input. Only the components
     /// with a tooltip given by the screen count, like in the game: one without (an icon button, a
     /// list drawn by its screen, the button over a game rule row) does not hide the tooltip of
     /// another.
     pub(crate) fn tooltip_target(&self, mouse: Option<(f32, f32)>) -> Option<(usize, bool)> {
         let has_tooltip = |&i: &usize| !self.widgets[i].shown_tooltip().is_empty();
         let hovered = |&i: &usize| mouse.is_some_and(|m| self.hit(i, m));
-        let target = if self.keyboard {
-            self.focus.filter(|&i| self.on_screen(i)).filter(has_tooltip)
-        } else {
-            (0..self.widgets.len()).filter(has_tooltip).find(hovered)
-        };
-        Some((target?, !self.keyboard))
+        let mut with_tooltip = (0..self.widgets.len()).filter(has_tooltip);
+        if !self.keyboard {
+            return Some((with_tooltip.find(hovered)?, true));
+        }
+        if let Some(i) = self.focus.filter(|&i| self.on_screen(i)).filter(has_tooltip) {
+            return Some((i, false));
+        }
+        let row = |&i: &usize| self.widgets[i].in_list && matches!(self.widgets[i].kind, Kind::Label { .. });
+        Some((with_tooltip.filter(row).find(hovered)?, true))
     }
 
     /// The component is visible and, in a list, its row still touches the list area: the game does
