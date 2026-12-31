@@ -99,13 +99,13 @@ impl App {
         if *state == ElementState::Released && self.recipe_book.release() {
             return true;
         }
-        let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse()) else { return false };
+        let Some(m) = self.gui_mouse() else { return false };
         self.screens.over_book_tabs = self.recipe_book.over_tabs(m);
         if *state == ElementState::Released {
             return false;
         }
         // The key that takes the last recipe again may be a button of the mouse.
-        let key = crate::options::mouse_name(*button);
+        let key = crate::options::mouse_name(b);
         let repeats = key == self.options.s("key_key.repeatRecipeOrTrade") && self.env.game_mode != 3;
         if repeats && self.book_repeat() {
             return true;
@@ -207,7 +207,7 @@ impl App {
             return false;
         }
         let name = crate::widgets::physical_key(event).map(crate::options::key_name);
-        let bound = |option| name.as_deref().is_some_and(|n| n == self.options.s(option));
+        let bound = |option| name.is_some_and(|n| n == self.options.s(option));
         let action = (bound("key_key.chat"), bound("key_key.repeatRecipeOrTrade"));
         let narrow = self.renderer.as_ref().is_some_and(|r| (r.gui.width as i32) < 379);
         let window = crate::screens::current(&self.inventory).2;

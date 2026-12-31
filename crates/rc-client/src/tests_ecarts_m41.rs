@@ -6,7 +6,7 @@ use rc_packets::play::{ChatTypeRef, PlayerChat};
 use rc_text::{Component, Lang, plain_string};
 
 use crate::ChatTag;
-use crate::chat::{chat_type, decorate, player_message};
+use crate::chat::{chat_type, decorate, player_message, shown};
 use crate::chat_verify::Verdict;
 
 fn words() -> Lang {
@@ -72,6 +72,9 @@ fn a_message_changed_filtered_or_refused_is_said_as_it_is_shown() {
     };
     let accepted = Verdict::Accepted { signed: false };
     assert_eq!(told(&m, accepted), (false, "Ann says HELLO".into()));
+    // With secure chat only, the text signed is the one shown and said.
+    let line = shown(&m, &types, Verdict::Accepted { signed: true }, true, 0, true).0.expect("shown");
+    assert_eq!([&line.component, &line.told].map(|c| plain_string(c, &words())), ["<Ann> hello", "Ann says hello"]);
     m.filter = (2, vec![0b11]);
     assert_eq!(told(&m, accepted), (false, "Ann says ##llo".into()));
     assert_eq!(told(&m, Verdict::Rejected), (true, "Ann says refused".into()));

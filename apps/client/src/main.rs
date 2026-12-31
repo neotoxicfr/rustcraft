@@ -126,6 +126,7 @@ mod sky;
 mod sky_mesh;
 mod scroll_list;
 mod slot_focus;
+mod slot_narration;
 mod small_layers;
 mod item_regs;
 mod spear_anim;

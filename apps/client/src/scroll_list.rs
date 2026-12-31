@@ -19,6 +19,12 @@ impl Scroll {
         Scroll { amount, held: None }
     }
 
+    /// The bar held, at the top.
+    #[cfg(test)]
+    pub(crate) fn grabbed() -> Scroll {
+        Scroll { amount: 0.0, held: Some(0.0) }
+    }
+
     pub(crate) fn amount(&self) -> f64 {
         self.amount
     }

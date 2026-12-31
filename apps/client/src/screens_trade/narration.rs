@@ -1,7 +1,9 @@
 //! What the narrator reads of the trades (`docs/specs/narrator.md` § 7).
 
 use super::{ItemStack, Offer, Rules, Trade, adjusted_a, offer_list, out_of_stock};
-use crate::widgets::{Kind, Widget, tr};
+use crate::narrator::Reader;
+use crate::slot_narration::{self, Around, Group};
+use crate::widgets::tr;
 
 /// An offer in words: its costs, its result, and whether it is sold out; `words`: a stack's own.
 pub(super) fn offer_words(
@@ -20,20 +22,20 @@ pub(super) fn offer_words(
     if out_of_stock(o) { tr(lang, "narration.trade_offer.out_of_stock", &[offer]) } else { offer }
 }
 
-/// The buttons of the offers, named by the offer.
-pub(crate) fn told_buttons(
+/// The list of the offers, each told in words, tooltips of its stacks included.
+pub(crate) fn told_offers(
     t: &Trade,
     corner: (i32, i32),
     rules: &dyn Rules,
-    lang: &rc_text::Lang,
-    words: &dyn Fn(&ItemStack) -> String,
-) -> Vec<Widget> {
-    let list = offer_list(t, corner);
-    let button = |(i, o): (usize, &Offer)| {
-        let (x, y, w, h) = list.cell(&t.scroll, i);
-        // An offer is read without the word "button".
-        let title = Some(offer_words(o, rules, lang, words));
-        Widget::new(i as u32 + 1, Kind::Button, x, y, w, h, Vec::new()).saying(|s| s.title = title)
+    around: &Around<'_>,
+    out: &Reader<'_>,
+) -> Group {
+    let words = |s: &ItemStack| {
+        let lines = [(around.name_of)(s), (around.tooltip_of)(s).replace('\n', " ")];
+        lines.join(" ").trim_end().to_owned()
     };
-    t.offers.iter().enumerate().map(button).collect()
+    // An offer is read without the word "button".
+    let read = |i: usize| (offer_words(&t.offers[i], rules, out.lang, &words), None);
+    let list = offer_list(t, corner).node(super::BEFORE_INPUT_TAB, &t.scroll);
+    slot_narration::of_buttons(&list, (t.offers.len(), 1, "trade"), around, out, &read)
 }

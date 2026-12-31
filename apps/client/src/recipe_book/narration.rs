@@ -5,6 +5,7 @@ use crate::dialog::NameOf;
 use crate::gui::Gui;
 use crate::narrator::{Part, Priority, Reader};
 use crate::slot_focus::Target;
+use crate::slot_narration::{Around, Group};
 use crate::widgets::tr;
 
 /// Component of the book under the mouse at the last draw.
@@ -22,19 +23,18 @@ pub(super) enum Hovered {
 }
 
 impl RecipeBook {
-    /// The two elements of the screen, whose image is at the abscissa `x`: the button of the book,
-    /// then what the mouse or the keyboard is on in the book.
-    #[allow(clippy::too_many_arguments)]
+    /// The elements of the screen, whose image is at the abscissa `x`: the button of the book, what the
+    /// mouse or the keyboard is on in the book, then the groups of `slots`.
     pub(crate) fn narrate(
         &self,
         gui: &Gui,
         kind: Kind,
         x: i32,
-        name_of: NameOf<'_>,
-        focus: Option<Target>,
-        mouse: Option<(f32, f32)>,
+        around: &Around<'_>,
+        slots: Vec<Group>,
         out: &mut Reader<'_>,
     ) {
+        let Around { focus, mouse, name_of, .. } = *around;
         let over = |(bx, by)| MouseAt::of(mouse).over(bx, by, 20, 18);
         let button = if focus == Some(Target::Button(super::TOGGLE)) {
             Priority::Focused
@@ -50,11 +50,15 @@ impl RecipeBook {
             Hovered::Nothing => Priority::None,
             _ => Priority::Hovered,
         };
-        let Some(k) = out.choose(&[(0, button), (1, book)], None) else { return out.screen_usage() };
-        let focused = [button, book][k] == Priority::Focused;
-        out.screen_position(k, 2, focused);
+        let elements: Vec<_> = [button, book].into_iter().chain(slots.iter().map(|g| g.priority)).collect();
+        let items: Vec<_> = elements.iter().enumerate().map(|(k, &p)| (k as u64, p)).collect();
+        let Some(k) = out.choose(&items, None) else { return out.screen_usage() };
+        let focused = elements[k] == Priority::Focused;
+        out.screen_position(k, elements.len(), focused);
         let mut out = out.nest();
-        if k == 0 {
+        if k > 1 {
+            slots[k - 2].narrate(&mut out);
+        } else if k == 0 {
             let state = tr(&gui.lang, if self.visible { OPEN[0] } else { OPEN[1] }, &[]);
             let name = tr(&gui.lang, "narrator.button.recipe_book", &[]);
             let name = tr(&gui.lang, "gui.narrate.button", &[name]);

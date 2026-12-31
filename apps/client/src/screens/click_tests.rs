@@ -274,7 +274,13 @@ fn enter_takes_the_stack_of_the_focused_slot() {
     assert_eq!(taken(FocusKey { ctrl: true, ..key(ENTER) }), [(9, 1, 0)]);
     assert_eq!(taken(FocusKey { shift: true, ..key(ENTER) }), [(9, 0, 1)]);
     assert_eq!(taken(FocusKey { alt: true, ..key(ENTER) }), [(9, 0, 3)]);
-    assert_eq!(taken(FocusKey { repeat: true, ..key(ENTER) }), []);
+    // The key held, then coming up with the stack it took.
+    let mut h = Hand::new();
+    h.inv.menu[9] = Some(stack(1, 10));
+    assert_eq!(h.key(key(ENTER), 9, 1000), [(9, 0, 0)]);
+    h.inv.carried = h.inv.menu[9].take();
+    assert_eq!(h.key(FocusKey { repeat: true, ..key(ENTER) }, 9, 500), []);
+    assert_eq!(h.key_up(9, false, false), []);
 }
 
 /// Enter held with an item in the hand while the arrows go from slot to slot shares the item between

@@ -154,7 +154,23 @@ impl Node {
         Node { tab, rect, kind: NodeKind::Group { children, tab_inside: true, entry: rect, chosen: None } }
     }
 
-    fn holds(&self, target: Target) -> bool {
+    /// The slots of a group of them, in order.
+    pub(crate) fn slots(&self) -> Option<Vec<(usize, Rect)>> {
+        let NodeKind::Group { children, .. } = &self.kind else { return None };
+        let slot = |c: &Node| if let NodeKind::One(Target::Slot(i)) = c.kind { Some((i, c.rect)) } else { None };
+        children.iter().map(slot).collect::<Option<Vec<_>>>().filter(|s| !s.is_empty())
+    }
+
+    /// First button of the element.
+    pub(crate) fn first_button(&self) -> Option<u32> {
+        match &self.kind {
+            NodeKind::One(Target::Button(id)) => Some(*id),
+            NodeKind::One(_) => None,
+            NodeKind::Group { children, .. } => children.iter().find_map(Node::first_button),
+        }
+    }
+
+    pub(crate) fn holds(&self, target: Target) -> bool {
         self.find(target).is_some()
     }
 
@@ -429,12 +445,40 @@ mod tests {
     #[test]
     fn a_tab_row_is_entered_by_the_chosen_tab() {
         let row = |x: i32| (Target::Button(x as u32), (100 + 27 * x, 10, 26, 32));
-        let mut all = vec![Node::tabs(0, Target::Button(2), (0..5).map(row).collect())];
+        let mut all = vec![Node::tabs(0, Some(Target::Button(2)), (0..5).map(row).collect())];
         all.extend(nodes(Kind::Chest(3), 63));
         assert_eq!(tab(&all, None, false), Some(Target::Button(2)));
         assert_eq!(arrow(&all, Some(Target::Slot(8)), SCREEN, UP), Some(Target::Button(2)));
         assert_eq!(arrow(&all, Some(Target::Button(2)), SCREEN, RIGHT), Some(Target::Button(3)));
         assert_eq!(tab(&all, Some(Target::Button(2)), false), Some(Target::Slot(0)));
+    }
+
+    /// A row of tabs that does not hold the chosen one (the creative screen has two): Tab passes over
+    /// it, an arrow enters by the tab it faces.
+    #[test]
+    fn a_tab_row_without_the_chosen_tab_is_passed_over() {
+        let row = |x: i32| (Target::Button(x as u32), (100 + 27 * x, 10, 26, 32));
+        let mut all = vec![Node::tabs(0, None, (0..5).map(row).collect())];
+        all.extend(nodes(Kind::Chest(3), 63));
+        assert_eq!(tab(&all, None, false), Some(Target::Slot(0)));
+        assert_eq!(arrow(&all, Some(Target::Slot(8)), SCREEN, UP), Some(Target::Button(4)));
+        let row: Vec<Target> = (0..5).map(Target::Button).collect();
+        assert_eq!(tabs_around(&all, Target::Button(3)), Some(row));
+        assert_eq!(tabs_around(&all, Target::Slot(8)), None);
+    }
+
+    /// A slot reacts on its 18 px; a row scrolled out of its area does not.
+    #[test]
+    fn the_mouse_finds_what_it_is_on() {
+        let mut all = nodes(Kind::Chest(3), 63);
+        let rows = (0..4).map(|k| (Target::Button(k), (10, 30 + 20 * k as i32, 80, 20))).collect();
+        all.push(Node::area(0, (10, 50, 80, 40), 80, rows));
+        let (x, y, ..) = rect_of(&all, Target::Slot(1)).expect("slot 1");
+        let found = |dx: f32, dy: f32| at(&all, (x as f32 + dx, y as f32 + dy));
+        assert_eq!((found(0.0, 0.0), found(17.9, 17.9)), (Some(Target::Slot(1)), Some(Target::Slot(1))));
+        assert_eq!((found(18.0, 0.0), found(0.0, -0.1)), (Some(Target::Slot(2)), None));
+        let rows = [40.0, 55.0, 89.9, 95.0].map(|y| at(&all, (20.0, y)));
+        assert_eq!(rows, [None, Some(Target::Button(1)), Some(Target::Button(2)), None]);
     }
 
     /// In a panel Tab visits every child, a group of it counting for one.

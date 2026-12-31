@@ -15,7 +15,7 @@ use crate::special::{Ctx, TITLE_COLOR, inside};
 
 mod narration;
 
-pub(crate) use narration::told_buttons;
+pub(crate) use narration::told_offers;
 
 /// Experience thresholds of the merchant levels.
 const XP_LEVELS: [i32; 5] = [0, 10, 70, 150, 250];
@@ -340,10 +340,9 @@ pub fn draw_front(cx: &mut Ctx<'_, '_>, c: &Container) {
         if crate::input_mode::focus_rect().is_some() {
             let words = |s: &ItemStack| {
                 let advanced = crate::screens::advanced();
-                let lines =
-                    crate::tooltips::shared_cache::item_tooltip(s, cx.it, cx.enchantments, cx.gui, advanced, false).lines;
+                let tip = crate::tooltips::shared_cache::item_tooltip(s, cx.it, cx.enchantments, cx.gui, advanced, false);
                 let plain = |l: &Vec<StyledChar>| l.iter().map(|c| c.c).collect::<String>();
-                lines.iter().map(plain).collect::<Vec<_>>().join(" ")
+                tip.lines.iter().map(plain).collect::<Vec<_>>().join(" ")
             };
             let line = narration::offer_words(o, &rules, &cx.gui.lang, &words);
             let line = rc_text::styled_chars(&rc_text::flatten(&rc_text::Component::text(line), &cx.gui.lang));

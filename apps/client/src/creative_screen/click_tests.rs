@@ -165,8 +165,8 @@ fn the_keyboard_goes_through_the_creative_screen() {
 #[test]
 fn the_grid_scrolls_under_the_keyboard() {
     let data = rc_testdata::version_data().expect("version data missing (extraction)");
-    let mut c = CreativeScreen::default();
-    c.tab = data.creative.tabs.iter().position(|t| t.kind == CreativeKind::Search).expect("search");
+    let tab = data.creative.tabs.iter().position(|t| t.kind == CreativeKind::Search).expect("search");
+    let mut c = CreativeScreen { tab, ..Default::default() };
     // Seven rows: two hidden.
     c.show_stacks(&vec![Some(stack(1)); 63]);
     let (low, high) = (Hit::Grid(27), Hit::Grid(17));

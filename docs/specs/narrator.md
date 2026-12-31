@@ -129,7 +129,19 @@ rank is read.
 - Title and message: alerts, confirmations, disconnection, warnings, experiments, backups.
 - Title screen: `narrator.screen.title`. Edited book: title and page. Read book: title, page, text of the
   page. End poem and credits: the whole text, at the opening.
-- Containers: the title, then the ordinary rule; the slots are **never** read.
+- Containers: the title, then the ordinary rule. Each group of slots (those Tab crosses in one step) is an
+  element, in the Tab order, read by its slot under the mouse, or with the focus after a key:
+  `narration.slot.title.named` or `.named.located` with what it holds (`narration.slot.empty`,
+  `narration.count_and_item`), its name (`narration.slot.name.*`: armour, offhand, furnace, brewing stand,
+  mount) or that of its group (`narration.slot_group.*`; the screen's title for the slots of a container) and
+  its place (`narrator.position.grid` in a full grid, `narrator.position.slot` otherwise, nothing when alone);
+  the tooltip below the name; what the left button or Enter does (`narration.slot.usage.*`, `narration.crafter_slot.usage.*`),
+  not to a spectator. A group with the focus tells the arrows that go through it.
+- Trades, patterns of the loom, recipes of the stonecutter and enchantments: each list is one element, even
+  empty, read by its button (its place in the list, or in a grid of 4 columns; `narrator.select` for the one
+  chosen); with the focus it tells the arrows that go through it (`narration.group_navigation.usage.*`).
+- Creative inventory: the slots of the grid say their tab and their place in its whole list
+  (`narration.creative_item.located`), the slot that destroys says only its name.
 - No title (the sentence starts with ". "): connection, world loading, progress, poem, command block, jigsaw,
   game mode switcher.
 - Chat: `chat_screen.title`, `chat_screen.usage`, and the text being typed by `chat_screen.message`.
@@ -174,7 +186,7 @@ chat through `Chat::add_client`: both are said without anything more to do.
   inline one (`chat.md` § 1.2); of origin `chat.type.text.narrate` (sender, content), `chat.type.emote` for
   an emote. A whisper one sends is said with one's own name.
 - It is said when its line is **shown**: after the chat delay, never if it is filtered or its sender hidden.
-- Content said: the one decorated by the server, even with "only secure chat" which shows the signed text;
+- Content said: the one shown, that is the signed text with "only secure chat";
   the filtered text if the server filtered a part of it. A refused message says `chat.validation_error`.
 - A system message is said as it is written, `overlay` ones included. The packet of the action bar
   (`/title … actionbar`) is **not** said.

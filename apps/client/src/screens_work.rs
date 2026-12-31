@@ -20,7 +20,7 @@ use crate::special::{Ctx, ModelReq, inside, tr};
 
 mod narration;
 
-pub(crate) use narration::{names_an_item, told_widgets};
+pub(crate) use narration::{names_an_item, told_list, told_widgets};
 
 /// A drawn text kept as long as the menu data it was made from (`from`) and the text context stay
 /// the same.
@@ -307,12 +307,8 @@ pub fn draw_front(cx: &mut Ctx<'_, '_>, c: &Container, s: Sp) {
             let w = &c.extra.work;
             let list = list_of(c, s, (gx, gy));
             if let Some(i) = list.hit(&w.scroll, Some(m)) {
-                let p = w.patterns[i];
-                let dye =
-                    c.slots.get(1).and_then(Option::as_ref).and_then(|d| dye_index(name_of(cx.it, d))).unwrap_or(0);
-                let key =
-                    PATTERNS.read().unwrap_or_else(|p| p.into_inner()).get(p).map(|e| e.2.clone()).unwrap_or_default();
-                let line = tr(cx.gui, &format!("{key}.{}", DYES[dye]));
+                let dye = c.slots.get(1).and_then(Option::as_ref).and_then(|d| dye_index(name_of(cx.it, d)));
+                let line = tr(cx.gui, &pattern_key(w.patterns[i], dye));
                 widget_tooltip(cx, &[line], list.cell(&w.scroll, i), m);
             }
         }
@@ -355,6 +351,12 @@ pub fn draw_front(cx: &mut Ctx<'_, '_>, c: &Container, s: Sp) {
         }
         _ => {}
     }
+}
+
+/// Key of the name of pattern `p` in the colour `dye`.
+fn pattern_key(p: usize, dye: Option<usize>) -> String {
+    let patterns = PATTERNS.read().unwrap_or_else(|p| p.into_inner());
+    format!("{}.{}", patterns.get(p).map_or("", |e| &e.2), DYES[dye.unwrap_or(0)])
 }
 
 /// Empty slot under the mouse, and its rectangle.
@@ -972,50 +974,52 @@ fn draw_enchant(cx: &mut Ctx<'_, '_>, c: &Container) {
 }
 
 fn enchant_tooltip(cx: &mut Ctx<'_, '_>, c: &Container, m: (f32, f32)) {
-    let (gx, gy) = (cx.gx, cx.gy);
-    let w = &c.extra.work;
     for i in 0..3usize {
-        let r @ (x, y, bw, bh) = enchant_line((gx, gy), i);
+        let r @ (x, y, bw, bh) = enchant_line((cx.gx, cx.gy), i);
         if !inside(Some(m), x, y, bw, bh) {
             continue;
         }
-        let (cost, ench, lvl) = (c.props[i], c.props[4 + i], c.props[7 + i]);
-        if cost <= 0 || ench < 0 {
-            return;
-        }
-        // Full name: grey (red if curse), level omitted for a single-level enchantment.
-        let Some(name) = crate::tooltips::enchantment_line(ench, lvl, cx.enchantments, &crate::screens::SINGLE_LEVEL)
-        else {
-            return;
-        };
-        let mut clue = rc_text::Component::translate("container.enchant.clue", vec![rc_text::Arg::Component(name)]);
-        clue.style.color = Some(0xff_ffff);
-        let mut lines = vec![crate::special::chars(cx.gui, &clue)];
-        if !w.creative {
-            lines.push(Vec::new());
-            let need = i as i32 + 1;
-            if w.level < cost {
-                let mut l = rc_text::Component::translate(
-                    "container.enchant.level.requirement",
-                    vec![rc_text::Arg::Text(cost.to_string())],
-                );
-                l.style.color = Some(0xff_5555);
-                lines.push(crate::special::chars(cx.gui, &l));
-            } else {
-                let lapis = c.slots.get(1).and_then(Option::as_ref).map_or(0, |s| s.count);
-                let key = if need == 1 { "container.enchant.lapis.one" } else { "container.enchant.lapis.many" };
-                let mut l = rc_text::Component::translate(key, vec![rc_text::Arg::Text(need.to_string())]);
-                l.style.color = Some(if lapis >= need { 0xaa_aaaa } else { 0xff_5555 });
-                lines.push(crate::special::chars(cx.gui, &l));
-                let key = if need == 1 { "container.enchant.level.one" } else { "container.enchant.level.many" };
-                let mut l = rc_text::Component::translate(key, vec![rc_text::Arg::Text(need.to_string())]);
-                l.style.color = Some(0xaa_aaaa);
-                lines.push(crate::special::chars(cx.gui, &l));
-            }
+        let Some(texts) = enchant_lines(c, i, cx.enchantments) else { return };
+        let mut lines: Vec<_> = texts.iter().map(|l| crate::special::chars(cx.gui, l)).collect();
+        if lines.len() > 1 {
+            // Between the enchantment and its cost.
+            lines.insert(1, Vec::new());
         }
         widget_tooltip(cx, &lines, r, m);
         return;
     }
+}
+
+/// The enchantment offered on line `i`, then what it costs (nothing in creative mode); `None`: no offer.
+fn enchant_lines(c: &Container, i: usize, enchantments: &[String]) -> Option<Vec<rc_text::Component>> {
+    let w = &c.extra.work;
+    let (cost, ench, lvl) = (c.props[i], c.props[4 + i], c.props[7 + i]);
+    if cost <= 0 || ench < 0 {
+        return None;
+    }
+    // Full name: grey (red if curse), level omitted for a single-level enchantment.
+    let name = crate::tooltips::enchantment_line(ench, lvl, enchantments, &crate::screens::SINGLE_LEVEL)?;
+    let line = |key: &str, arg: rc_text::Arg, colour: u32| {
+        let mut l = rc_text::Component::translate(key, vec![arg]);
+        l.style.color = Some(colour);
+        l
+    };
+    let mut lines = vec![line("container.enchant.clue", rc_text::Arg::Component(name), 0xff_ffff)];
+    let need = i as i32 + 1;
+    let number = |n: i32| rc_text::Arg::Text(n.to_string());
+    if w.creative {
+        return Some(lines);
+    }
+    if w.level < cost {
+        lines.push(line("container.enchant.level.requirement", number(cost), 0xff_5555));
+    } else {
+        let lapis = c.slots.get(1).and_then(Option::as_ref).map_or(0, |s| s.count);
+        let key = if need == 1 { "container.enchant.lapis.one" } else { "container.enchant.lapis.many" };
+        lines.push(line(key, number(need), if lapis >= need { 0xaa_aaaa } else { 0xff_5555 }));
+        let key = if need == 1 { "container.enchant.level.one" } else { "container.enchant.level.many" };
+        lines.push(line(key, number(need), 0xaa_aaaa));
+    }
+    Some(lines)
 }
 
 /// Button of the enchantment `i`, for the image's corner.

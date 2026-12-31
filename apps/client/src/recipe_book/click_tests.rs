@@ -205,7 +205,7 @@ fn tab_goes_through_the_book() {
         focus = tab(&nodes, focus, false);
         reached.push(focus);
     }
-    let expected = [TABS + 2, SEARCH, FILTER, RECIPES, PREVIOUS, NEXT, TABS + 2];
+    let expected = [TABS + 2, SEARCH, super::FILTER, RECIPES, PREVIOUS, super::NEXT, TABS + 2];
     assert_eq!(reached, expected.map(|b| Some(Target::Button(b))));
 }
 

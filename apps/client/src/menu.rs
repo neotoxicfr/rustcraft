@@ -256,7 +256,7 @@ impl Menu<'_> {
         self.kind.container_size().unwrap_or_else(|| self.slots.len().saturating_sub(36))
     }
 
-    fn may_place(&self, i: usize, s: &ItemStack) -> bool {
+    pub(crate) fn may_place(&self, i: usize, s: &ItemStack) -> bool {
         if i < 9 && self.disabled & (1 << i) != 0 {
             return false;
         }

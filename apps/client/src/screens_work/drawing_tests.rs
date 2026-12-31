@@ -94,7 +94,7 @@ pub(crate) fn stonecutter(recipes: usize, dragging: bool) -> Step {
         c.slots[0] = stack(world, "stone", 1);
         c.props[0] = 0;
         c.extra.work.recipes = vec![stack(world, "stone_bricks", 1); recipes];
-        c.extra.work.dragging = dragging;
+        c.extra.work.scroll = if dragging { Scroll::grabbed() } else { Scroll::default() };
     })
 }
 
@@ -103,7 +103,7 @@ pub(crate) fn full_loom(patterns: usize, dragging: bool) -> Step {
     Box::new(move |world, c| {
         loom(&[0], false)(world, c);
         c.extra.work.patterns = vec![0; patterns];
-        c.extra.work.dragging = dragging;
+        c.extra.work.scroll = if dragging { Scroll::grabbed() } else { Scroll::default() };
     })
 }
 

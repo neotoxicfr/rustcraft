@@ -27,6 +27,8 @@ pub(crate) enum Extra {
     Text { before: u32, text: String, hovered: bool, focused: bool },
     /// Selection list placed before the component `before`.
     Rows { before: u32, rows: Vec<String>, hovered: Option<usize>, selected: Option<usize>, focused: bool },
+    /// Group of slots placed before the component `before`, or after all of them.
+    Slots { before: Option<u32>, group: crate::slot_narration::Group },
 }
 
 impl Extra {
@@ -38,12 +40,14 @@ impl Extra {
             Extra::Tabs { hovered: Some(_), .. }
             | Extra::Rows { hovered: Some(_), .. }
             | Extra::Text { hovered: true, .. } => Priority::Hovered,
+            Extra::Slots { group, .. } => group.priority,
             _ => Priority::None,
         }
     }
 
     fn narrate(&self, out: &mut Reader<'_>) {
         match self {
+            Extra::Slots { group, .. } => group.narrate(out),
             // The tab under the mouse, otherwise the one shown.
             Extra::Tabs { names, shown, hovered, focused, hint } => {
                 let k = hovered.unwrap_or(*shown);
@@ -311,7 +315,11 @@ impl Panel {
             {
                 out.push(element);
             }
-            let here = |e: &(usize, &Extra)| matches!(e.1, Extra::Rows { before, .. } | Extra::Text { before, .. } if *before == w.id);
+            let here = |e: &(usize, &Extra)| match e.1 {
+                Extra::Rows { before, .. } | Extra::Text { before, .. } => *before == w.id,
+                Extra::Slots { before, .. } => *before == Some(w.id),
+                Extra::Tabs { .. } => false,
+            };
             out.extend(extras.iter().enumerate().filter(here).map(extra));
             if !w.visible || !w.active || !w.told() || (w.in_list && !pane) {
                 continue;
@@ -319,6 +327,8 @@ impl Panel {
             out.push((Element::Widget(i), self.told_id(i), self.priority(i)));
         }
         out.extend(list.map(|l| l.1));
+        let last = |e: &(usize, &Extra)| matches!(e.1, Extra::Slots { before: None, .. });
+        out.extend(extras.iter().enumerate().filter(last).map(extra));
         out
     }
 

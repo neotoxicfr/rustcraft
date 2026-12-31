@@ -2490,19 +2490,20 @@ mod tests {
         assert_eq!(sent(&peer).len(), 1);
     }
 
-    /// Enter / Space place the last recipe again without hiding the narrow book.
+    /// The repeat key places the last recipe again like a click on it: the narrow book goes away.
     #[test]
-    fn enter_in_narrow_mode_keeps_the_book_shown() {
+    fn repeat_in_narrow_mode_hides_the_book() {
         let Some((s, peer)) = link() else { return };
         let mut b = RecipeBook::new();
         b.settings[0] = (true, false);
         b.on_screen(Kind::Crafting);
         b.last_recipe = Some(5);
         let none = winit::keyboard::ModifiersState::empty();
-        let used = b.key(winit::keyboard::KeyCode::Enter, none, None, false, true, (Kind::Crafting, 2), false, &s.link);
+        let used = b.key(winit::keyboard::KeyCode::Enter, none, None, (false, true), true, 2, false, &s.link);
         assert_eq!((used, b.clicks), (true, 1));
-        assert!(b.visible && b.settings[0].0);
-        assert_eq!(sent(&peer).len(), 1, "placement only");
+        assert!(!b.visible);
+        let sent = sent(&peer);
+        assert_eq!((sent.len(), &sent[1]), (2, &settings_packet(&s, 0, false, false)), "placement, then the book closed");
     }
 
     /// The server opens the book: the screen follows at the tick and echoes the settings;
@@ -2522,7 +2523,7 @@ mod tests {
         b.follow_settings(&s.link);
         assert!(sent(&peer).is_empty(), "no change, nothing sent");
         let none = winit::keyboard::ModifiersState::empty();
-        let _ = b.key(winit::keyboard::KeyCode::Escape, none, None, false, true, (Kind::Furnace(0), 1), false, &s.link);
+        let _ = b.key(winit::keyboard::KeyCode::Escape, none, None, (false, false), true, 1, false, &s.link);
         assert!(!b.visible);
         assert_eq!(sent(&peer), vec![settings_packet(&s, 1, false, true)]);
     }
@@ -2538,7 +2539,7 @@ mod tests {
         b.on_screen(Kind::Player);
         b.focused = true;
         let none = winit::keyboard::ModifiersState::empty();
-        let _ = b.key(winit::keyboard::KeyCode::KeyW, none, Some("wood"), false, false, (Kind::Player, 0), false, &s.link);
+        let _ = b.key(winit::keyboard::KeyCode::KeyW, none, Some("wood"), (false, false), false, 0, false, &s.link);
         assert_eq!(b.search.value(), "wood");
         (b.tab, b.page, b.time) = (2, 1, 95);
         assert!(b.place(9, 1, false, &s.link), "first placement asked");

@@ -813,7 +813,13 @@ fn containers_read_their_title_and_their_components() {
     let _one_at_a_time = world_inputs_lock();
     let world = TooltipWorld::new();
     let book = crate::recipe_book::RecipeBook::new();
-    let hear = |sp: Sp, step: Option<work::Step>, at: (i32, i32)| {
+    let rules = crate::screens::ItemRules {
+        infos: &world.data.items,
+        names: &world.item_names,
+        ids: &world.ids,
+        data: &world.data,
+    };
+    let hear_at = |sp: Sp, step: Option<work::Step>, at: (i32, i32), focus| {
         let mut inventory = PlayerInventory::default();
         inventory.open(1, Kind::Special(sp), Some(Component::text("Title")));
         if let Some(step) = step {
@@ -824,14 +830,37 @@ fn containers_read_their_title_and_their_components() {
         let mouse = Some(((corner.0 + at.0) as f32, (corner.1 + at.1) as f32));
         let mut ears = Ears::new();
         ears.hear(&s.gui.lang, OPENED, |out| {
-            crate::screens::narration::narrate(&s.gui, &inventory, &book, &|_| String::new(), mouse, out);
+            let (name_of, tooltip_of) = (&|_: &_| String::new(), &|_: &_| String::new());
+            let around = crate::slot_narration::Around { focus, mouse, name_of, tooltip_of, enchantments: &[], spectator: false };
+            crate::screens::narration::narrate(&s.gui, &inventory, &book, &rules, &around, out);
         })
     };
+    let hear = |sp: Sp, step, at| hear_at(sp, step, at, None);
     assert_eq!(hear(Sp::Loom, None, (0, 0)), s.opened("Title"));
+    // The name has the focus only once it is clicked.
+    assert_eq!(hear(Sp::Anvil, Some(work::naming(true)), (0, 0)), s.opened("Title"));
     let field = s.with("gui.narrate.editBox", &[&s.t("container.repair"), "Sting"]);
-    assert_eq!(hear(Sp::Anvil, Some(work::naming(true)), (0, 0)), format!("Title. {field}"));
+    let name = hear(Sp::Anvil, Some(work::naming(true)), (70, 28));
+    assert!(name.starts_with(&format!("Title. {field}")), "{name}");
+    // The offers are one element, like each group of slots (costs, result, inventory, hotbar).
     let offer = hear(Sp::Merchant, Some(work::merchant(1, true)), (10, 25));
-    assert_eq!(offer, format!("Title. {}", s.hovered("", (1, 2))));
+    let words = |s: &Stage, n: &str| s.with("narration.count_and_item", &[n, ""]);
+    let title = s.with("narration.trade_offer.one_cost", &[&words(&s, "20"), &words(&s, "6")]);
+    let list = |n: &str| s.with("narrator.position.list", &["1", n]);
+    let usage = s.t("narration.button.usage.hovered");
+    assert_eq!(offer, format!("Title. {title}. {}. {}. {usage}", s.rank(1, 5), list("2")));
+    let focus = Some(crate::slot_focus::Target::Button(0));
+    let focused = hear_at(Sp::Merchant, Some(work::merchant(1, true)), (0, 0), focus);
+    let arrows = s.t("narration.group_navigation.usage.direction.vertical");
+    assert!(focused.contains(&s.with("narration.group_navigation.usage.trade", &[&arrows])), "{focused}");
+    // The recipe chosen; the patterns; the enchantment nobody can read here, and its cost.
+    let recipe = hear(Sp::Stonecutter, Some(work::stonecutter(6, false)), (55, 20));
+    let name = s.with("narration.recipe", &[&s.with("gui.narrate.button", &[""])]);
+    assert!(recipe.starts_with(&format!("Title. {}. ", s.with("narrator.select", &[&name]))), "{recipe}");
+    let cell = s.with("narrator.position.grid", &["1", "4", "1", "2"]);
+    assert!(recipe.contains(&cell), "{recipe}");
+    let empty = hear(Sp::Loom, None, (14, 27));
+    assert!(empty.contains(&s.rank(1, 5)), "the list without patterns still counts: {empty}");
     // An effect of the beacon is not called a button.
     let effect = hear(Sp::Beacon, Some(work::beacon(4, None)), (60, 30));
     let name = s.t("effect.minecraft.speed");
