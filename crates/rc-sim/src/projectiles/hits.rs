@@ -657,8 +657,11 @@ impl Server {
         p.needs_sync = true;
     }
 
-    /// Item on the ground without random velocity, delay 10.
+    /// Item on the ground without random velocity, delay 10; worn to its end, it is lost.
     pub(crate) fn proj_spawn_at(&mut self, pos: [f64; 3], s: Stack, y_off: f32) {
+        if self.life.items.broken(&s) {
+            return;
+        }
         let at = [pos[0], pos[1] + f64::from(y_off), pos[2]];
         let r = &mut self.life.rng;
         let v = [r.next_double() * 0.2 - 0.1, 0.2, r.next_double() * 0.2 - 0.1];

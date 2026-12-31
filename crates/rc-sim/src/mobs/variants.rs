@@ -626,8 +626,11 @@ impl Server {
         self.game_mode == 3 || super::mth::dist2(self.pos, c) >= r * r
     }
 
-    /// Item dropped at a given height (with offset).
+    /// Item dropped at a given height (with offset); worn to its end, it is lost.
     pub(crate) fn drop_at_height(&mut self, m: &Mob, s: Stack, dy: f64) {
+        if self.life.items.broken(&s) {
+            return;
+        }
         let r = &mut self.mobs.rng;
         let v = [r.next_double() * 0.2 - 0.1, 0.2, r.next_double() * 0.2 - 0.1];
         self.spawn_item([m.pos()[0], m.pos()[1] + dy, m.pos()[2]], v, s, 10);

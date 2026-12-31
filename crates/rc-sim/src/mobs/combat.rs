@@ -4,7 +4,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_packets::entity::{LevelParticles, Particle};
-use rc_packets::play::{SoundPacket, SoundRef};
+use rc_packets::play::SoundPacket;
 
 use super::mob::{Ent, Hit, Mob};
 use super::mth::{DEG, cos, sin};
@@ -135,10 +135,10 @@ impl Server {
     /// Sound played by the world at a mob's position: heard even if it is silent.
     pub(crate) fn mob_sound_unmuted(&self, m: &Mob, name: &str, volume: f32, pitch: f32) {
         let seed = crate::vitals::sound_seed();
-        let Some(id) = self.sound_id(name) else { return };
+        let Some(sound) = self.sound_ref(name) else { return };
         let category = Self::mob_sound_source(m);
         let _ = self.send(Event::Sound(SoundPacket {
-            sound: SoundRef::Id(id),
+            sound,
             category,
             pos: Some(m.pos()),
             entity: None,
@@ -170,7 +170,7 @@ impl Server {
             // A cat's variant has no step sound to name: it walks with the block's.
             None if m.kind == Kind::Cat && key == "step_sound" => None,
             None => Some(String::new()),
-            Some(sound) => sound.as_str().or_else(|| sound["sound_id"].as_str()).map(str::to_owned),
+            Some(sound) => crate::sound_word::sound_word(sound).map(std::borrow::Cow::into_owned),
         }
     }
 
@@ -193,9 +193,9 @@ impl Server {
     /// the entity (`sound_entity` packet).
     pub(crate) fn entity_sound(&mut self, id: i32, name: &str, category: i32, volume: f32, pitch: f32) {
         let seed = crate::vitals::sound_seed();
-        let Some(sid) = self.sound_id(name) else { return };
+        let Some(sound) = self.sound_ref(name) else { return };
         let _ = self.send(Event::Sound(SoundPacket {
-            sound: SoundRef::Id(sid),
+            sound,
             category,
             pos: None,
             entity: Some(id),
@@ -207,9 +207,9 @@ impl Server {
 
     pub(crate) fn world_sound(&mut self, name: &str, category: i32, pos: [f64; 3], volume: f32, pitch: f32) {
         let seed = crate::vitals::sound_seed();
-        let Some(id) = self.sound_id(name) else { return };
+        let Some(sound) = self.sound_ref(name) else { return };
         let _ = self.send(Event::Sound(SoundPacket {
-            sound: SoundRef::Id(id),
+            sound,
             category,
             pos: Some(pos),
             entity: None,

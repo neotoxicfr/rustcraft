@@ -658,7 +658,7 @@ impl Server {
         self.ensure_loaded(&near);
     }
 
-    fn in_height(&self, y: i32) -> bool {
+    pub(crate) fn in_height(&self, y: i32) -> bool {
         let h = self.dim.height;
         (h.min_y..h.min_y + h.sections as i32 * 16).contains(&y)
     }

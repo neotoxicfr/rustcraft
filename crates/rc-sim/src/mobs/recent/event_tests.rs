@@ -73,7 +73,7 @@ fn sounds(p: &Probe, events: &[Event]) -> Vec<Snd> {
             Event::Sound(s) => {
                 let name = match &s.sound {
                     SoundRef::Id(i) => reg.entries.get(*i as usize).cloned().unwrap_or_default(),
-                    SoundRef::Named(n) => n.clone(),
+                    SoundRef::Named(n, _) => n.clone(),
                 };
                 Some((name, s.entity, s.pos, s.seed))
             }

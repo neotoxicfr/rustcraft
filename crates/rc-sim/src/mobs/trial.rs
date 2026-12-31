@@ -1438,26 +1438,22 @@ impl Server {
     /// rockets, trident).
     fn ominous_item_release(&mut self, o: &OminousItem, stack: Stack) {
         let bp = block_of(o.pos);
-        let shot = match stack.id.trim_start_matches("minecraft:") {
-            "arrow" | "tipped_arrow" => Some((PKind::Arrow, 1.1f32, 6.0f32)),
-            "spectral_arrow" => Some((PKind::SpectralArrow, 1.1, 6.0)),
-            "snowball" => Some((PKind::Snowball, 1.1, 6.0)),
-            "ice_ball" => Some((PKind::IceBall, 1.1, 6.0)),
-            "egg" | "blue_egg" | "brown_egg" => Some((PKind::Egg, 1.1, 6.0)),
-            "splash_potion" => Some((PKind::SplashPotion, 1.1 * 1.25, 6.0 * 0.5)),
-            "lingering_potion" => Some((PKind::LingeringPotion, 1.1 * 1.25, 6.0 * 0.5)),
-            "experience_bottle" => Some((PKind::XpBottle, 1.1 * 1.25, 6.0 * 0.5)),
-            "trident" => Some((PKind::Trident, 1.1, 6.0)),
-            "firework_rocket" => Some((PKind::Firework, 0.5, 1.0)),
-            "fire_charge" => Some((PKind::SmallFireball, 1.0, 6.666_666_5)),
-            "wind_charge" => Some((PKind::WindCharge, 1.0, 6.666_666_5)),
-            _ => None,
-        };
-        if let Some((kind, pow, unc)) = shot {
-            let rng = &mut self.mobs.rng;
-            let short = stack.id.trim_start_matches("minecraft:");
-            if let Some((name, volume, pitch)) = crate::projectiles::dispense::shot_sound(short, || rng.next_float()) {
-                self.play_sound(name, 6, o.pos, volume, pitch);
+        if let Some(kind) = crate::projectiles::dispense::projectile_of(&stack.id) {
+            // Shot like a dispenser would, with the first shot among the item's behaviours; without
+            // one, the usual shot and no sound.
+            use crate::projectiles::dispense::Shot;
+            let list = self.dispense_list(&stack);
+            let of_item = list.as_deref().and_then(serde_json::Value::as_array).and_then(|l| {
+                l.iter().find(|b| b["type"].as_str().is_some_and(|t| crate::resource_id::id_eq(t, "minecraft:shoot_projectile")))
+            });
+            let shot = of_item.map_or(Shot::DEFAULT, Shot::read);
+            if let Some(sound) = of_item.and_then(|b| b.get("sound"))
+                && let Some(name) = crate::sound_word::sound_word(&sound["sound"])
+            {
+                let rng = &mut self.mobs.rng;
+                let volume = crate::ench_fx::sample(&sound["volume"], rng);
+                let pitch = crate::ench_fx::sample(&sound["pitch"], rng);
+                self.play_sound(&name, 6, o.pos, volume, pitch);
             }
             let one = Stack { count: 1, ..stack };
             let mut pr = match kind {
@@ -1484,7 +1480,7 @@ impl Server {
                 let net = self.net(Some(&one));
                 pr.set_meta(8, Meta::Item(net));
             }
-            pr.shoot([0.0, -1.0, 0.0], pow, unc);
+            pr.shoot([0.0, -1.0, 0.0], shot.power, shot.uncertainty);
             self.proj_spawn(pr, &one);
         } else {
             self.spawn_item_random(o.pos, stack, 0);

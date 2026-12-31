@@ -985,7 +985,7 @@ impl Server {
             "custom_head" => {
                 let custom = self.be_get(above(p)).and_then(|b| b.get("note_block_sound")?.as_str().map(str::to_owned));
                 let Some(id) = custom else { return false };
-                (rc_packets::play::SoundRef::Named(id), 1.0)
+                (rc_packets::play::SoundRef::Named(id, None), 1.0)
             }
             "zombie" | "skeleton" | "creeper" | "dragon" | "wither_skeleton" | "piglin" => {
                 let mob = if inst == "dragon" { "ender_dragon" } else { inst };

@@ -147,10 +147,16 @@ struct Shot {
     thrown: Vec<(String, i32)>,
     /// Sounds an entity made: entity, name, category.
     sounds: Vec<(i32, String, i32)>,
+    /// Sounds made at a place: name, volume.
+    placed_sounds: Vec<(String, f32)>,
 }
 
-const DONE: [i32; 2] = [1000, 2000];
+/// Smoke then click of a behaviour that worked (26.4.1).
+const DONE: [i32; 2] = [2000, 1000];
+/// Click then smoke of an item none of whose behaviours worked.
 const REFUSED: [i32; 2] = [1001, 2000];
+/// The smoke alone, of a behaviour with a sound of its own.
+const OWN_SOUND: [i32; 1] = [2000];
 
 /// The dispenser shoots `item`, alone in it.
 fn shoot(p: &mut Probe, item: Stack) -> Shot {
@@ -160,14 +166,16 @@ fn shoot(p: &mut Probe, item: Stack) -> Shot {
     p.s.mobs.rec.vib.log.clear();
     let state = p.s.get(DISPENSER);
     p.s.dispense_from(state, DISPENSER);
-    let (mut events, mut sounds) = (Vec::new(), Vec::new());
+    let (mut events, mut sounds, mut placed_sounds) = (Vec::new(), Vec::new(), Vec::new());
     for e in p.take_events() {
         match e {
             Event::LevelEvent { kind: kind @ (1000 | 1001 | 2000), .. } => events.push(kind),
             Event::Sound(s) => {
-                if let (Some(entity), SoundRef::Id(id)) = (s.entity, s.sound) {
-                    let names = &p.s.data.registry("minecraft:sound_event").expect("sounds").entries;
-                    sounds.push((entity, names[id as usize].clone(), s.category));
+                let SoundRef::Id(id) = s.sound else { continue };
+                let name = p.s.data.registry("minecraft:sound_event").expect("sounds").entries[id as usize].clone();
+                match s.entity {
+                    Some(entity) => sounds.push((entity, name, s.category)),
+                    None => placed_sounds.push((name, s.volume)),
                 }
             }
             _ => {}
@@ -175,7 +183,7 @@ fn shoot(p: &mut Probe, item: Stack) -> Shot {
     }
     let left = p.s.slots(DISPENSER)[0].as_ref().and_then(Stack::from_nbt);
     let thrown = p.s.life.drops.iter().map(|d| (d.stack.id.clone(), d.stack.count)).collect();
-    Shot { events, left, thrown, sounds }
+    Shot { events, left, thrown, sounds, placed_sounds }
 }
 
 fn wear(s: &Option<Stack>) -> i64 {
@@ -307,7 +315,7 @@ fn carts(p: &Probe) -> Vec<&Cart> {
 }
 
 /// A minecart is put on the rail in front, higher on a slope, or on the rail a block lower over
-/// air; without a rail it is thrown, and the minecart's own click and smoke still follow. Its
+/// air; without a rail it is thrown like any other item. Its
 /// entity data counts when it is of its type, a command block minecart's never does without an
 /// operator. Before: always thrown.
 #[test]
@@ -338,7 +346,8 @@ fn dispenser_places_minecarts() {
         ("minecraft:chest_minecart[entity_data={id:\"minecraft:chest_minecart\",Invulnerable:1b}]", true),
         // An id written without its namespace names the same type.
         ("minecraft:chest_minecart[entity_data={id:\"chest_minecart\",Invulnerable:1b}]", true),
-        ("minecraft:chest_minecart[entity_data={id:\"minecraft:minecart\",Invulnerable:1b}]", false),
+        // The data names the minecart that is placed, whatever the item (since 26.4.1).
+        ("minecraft:chest_minecart[entity_data={id:\"minecraft:minecart\",Invulnerable:1b}]", true),
         (
             "minecraft:command_block_minecart[entity_data={id:\"minecraft:command_block_minecart\",Invulnerable:1b}]",
             false,
@@ -348,6 +357,7 @@ fn dispenser_places_minecarts() {
         let item = given(&p, text);
         shoot(&mut p, item);
         assert_eq!(carts(&p)[0].invulnerable, kept, "{text}");
+        assert_eq!(carts(&p)[0].kind == CKind::Rideable, text.contains("id:\"minecraft:minecart"), "{text}");
     }
     // On a slope, then over air with the rail below (the dispenser one block higher).
     p.s.carts.list.clear();
@@ -367,17 +377,18 @@ fn dispenser_places_minecarts() {
     let shot = shoot(&mut p, stack("minecraft:minecart", 2));
     assert!(carts(&p).is_empty(), "a minecart without a rail");
     assert_eq!(shot.thrown, [("minecraft:minecart".to_owned(), 1)]);
-    assert_eq!((shot.events, shot.left.map(|s| s.count)), ([DONE, DONE].concat(), Some(1)), "two clicks, two smokes");
+    assert_eq!((shot.events, shot.left.map(|s| s.count)), (DONE.to_vec(), Some(1)), "one click, one smoke");
 }
 
-/// An armor stand is put up in front, facing the way the dispenser does, in silence and with its
-/// item's name. Before: thrown.
+/// An armor stand is put up in front, facing the way the dispenser does, with the sound of its
+/// placement and its item's name.
 #[test]
 fn dispenser_places_an_armor_stand() {
     let mut p = dispenser_world("m04-stand");
     let item = p.s.item_input("minecraft:armor_stand[custom_name=\"Guard\"]", 2).expect("item");
     let shot = shoot(&mut p, item);
     assert_eq!((shot.events, shot.thrown.len(), shot.left.map(|s| s.count)), (DONE.to_vec(), 0, Some(1)));
+    assert_eq!(shot.placed_sounds, [("minecraft:entity.armor_stand.place".to_owned(), 0.75)]);
     let e = p.s.deco_nbt(stand_in_front(&p)).expect("armor stand");
     assert_eq!(e.get("id").and_then(Nbt::as_str), Some("minecraft:armor_stand"));
     assert_eq!(crate::nbtio::f64s::<3>(e.get("Pos")), Some(IN_FRONT));
@@ -410,7 +421,7 @@ fn entity_data_may_leave_out_the_namespace() {
     assert_eq!(p.s.net(Some(&short)), p.s.net(Some(&full)), "told to the client");
 }
 
-/// A chest goes on the tamed donkey in front, not on a wild one. Before: thrown.
+/// A chest goes on the tamed donkey in front, with the donkey's sound, not on a wild one.
 #[test]
 fn dispenser_puts_a_chest_on_a_tamed_donkey() {
     let mut p = dispenser_world("m04-donkey");
@@ -420,13 +431,14 @@ fn dispenser_puts_a_chest_on_a_tamed_donkey() {
     with_mob(&mut p, donkey, |_, m| m.mount.set_flag(FLAG_TAME, true));
     let shot = shoot(&mut p, stack("minecraft:chest", 2));
     assert_eq!((shot.events, shot.thrown.len(), shot.left.map(|s| s.count)), (DONE.to_vec(), 0, Some(1)));
+    assert_eq!(shot.placed_sounds, [("minecraft:entity.donkey.chest".to_owned(), 1.0)]);
     assert!(seen(&p, donkey).mount.chest, "no chest on the donkey");
     assert_eq!(seen(&p, donkey).mount.inventory.len(), 15, "its slots");
     assert_eq!(shoot(&mut p, stack("minecraft:chest", 1)).thrown.len(), 1, "a second chest is thrown");
 }
 
-/// A brush takes a scute from the adult armadillo in front and wears by 16. Once it found none, the
-/// rule keeps its refusal click, even when it brushes again. Before: thrown.
+/// A brush takes a scute from the adult armadillo in front and wears by 16; it stays, unworn, when
+/// there is none, and the next one that brushes clicks again (26.3 kept the click of the failure).
 #[test]
 fn dispenser_brushes_an_armadillo() {
     let mut p = dispenser_world("m04-brush");
@@ -441,7 +453,7 @@ fn dispenser_brushes_an_armadillo() {
     assert_eq!((shot.events, shot.thrown.len(), wear(&shot.left)), (REFUSED.to_vec(), 0, 0), "nobody to brush");
     mob(&mut p, Kind::Armadillo, IN_FRONT, |_| {});
     let shot = shoot(&mut p, stack("minecraft:brush", 1));
-    assert_eq!((shot.events, shot.thrown.len()), (REFUSED.to_vec(), 1), "brushed, with the click of the failure");
+    assert_eq!((shot.events, shot.thrown.len()), (DONE.to_vec(), 1), "brushed");
 }
 
 /// A block a sulfur cube swallows goes into the one in front, TNT included, and flint and steel
@@ -465,28 +477,31 @@ fn dispenser_feeds_and_lights_a_sulfur_cube() {
     assert_eq!((body(&p), primed_tnt(&p)), (holds("minecraft:tnt", 1), 0));
     ticks(&mut p, 1);
     let shot = shoot(&mut p, stack("minecraft:flint_and_steel", 1));
-    assert_eq!((shot.events, wear(&shot.left)), (DONE.to_vec(), 1));
+    assert_eq!((shot.events, wear(&shot.left)), (OWN_SOUND.to_vec(), 1));
+    let lit = [("minecraft:entity.tnt.primed".to_owned(), 0.4), ("minecraft:item.flintandsteel.use".to_owned(), 1.0)];
+    assert_eq!(shot.placed_sounds, lit);
     assert!(seen(&p, cube).is_primed(), "cube not lit");
     assert!(p.s.view().is_air(p.s.get(FRONT)), "fire under the cube");
     // TNT again is refused by the cube: primed in front, as without it.
     let shot = shoot(&mut p, stack("minecraft:tnt", 1));
     assert_eq!((shot.events, primed_tnt(&p)), (DONE.to_vec(), 1), "primed");
-    // The rule off keeps the TNT and leaves its refusal click to a later one a cube swallows.
+    // The rule off keeps the TNT.
     run(&mut p, "gamerule minecraft:tnt_explodes false");
     let shot = shoot(&mut p, stack("minecraft:tnt", 1));
     assert_eq!((shot.events, shot.left.map(|s| s.count)), (REFUSED.to_vec(), Some(1)));
     clear(&mut p);
-    // A cube the rule keeps from lighting still takes the shot.
+    // A cube the rule keeps from lighting: the fire goes under it.
     let cube = mob(&mut p, Kind::SulfurCube, IN_FRONT, |m| m.equipment[BODY] = Some(stack("minecraft:tnt", 1)));
     ticks(&mut p, 1);
     let shot = shoot(&mut p, stack("minecraft:flint_and_steel", 1));
-    assert_eq!((shot.events, wear(&shot.left)), (DONE.to_vec(), 1), "lighter worn for nothing");
+    assert_eq!((shot.events, wear(&shot.left)), (OWN_SOUND.to_vec(), 1), "fire lit");
+    assert_eq!(p.s.state_name(p.s.get(FRONT)), "minecraft:fire");
     assert!(!seen(&p, cube).is_primed(), "lit against the rule");
     run(&mut p, "gamerule minecraft:tnt_explodes true");
     clear(&mut p);
     mob(&mut p, Kind::SulfurCube, IN_FRONT, |_| {});
     let shot = shoot(&mut p, stack("minecraft:tnt", 1));
-    assert_eq!((shot.events, shot.left), (REFUSED.to_vec(), None), "swallowed, with the click of the refusal");
+    assert_eq!((shot.events, shot.left), (DONE.to_vec(), None), "swallowed");
 }
 
 /// Equipment goes to the animal that wears it and to the armor stand in front; a hand without arms
@@ -743,7 +758,9 @@ fn a_cube_that_changes_its_block_can_be_lit_at_once() {
     ticks(&mut p, 1);
     shoot(&mut p, stack("minecraft:tnt", 1));
     let shot = shoot(&mut p, stack("minecraft:flint_and_steel", 1));
-    assert_eq!((shot.events, wear(&shot.left)), (DONE.to_vec(), 1));
+    assert_eq!((shot.events, wear(&shot.left)), (OWN_SOUND.to_vec(), 1));
+    let lit = [("minecraft:entity.tnt.primed".to_owned(), 0.4), ("minecraft:item.flintandsteel.use".to_owned(), 1.0)];
+    assert_eq!(shot.placed_sounds, lit);
     assert!(seen(&p, cube).is_primed(), "cube not lit");
 }
 

@@ -2986,48 +2986,18 @@ impl Server {
             }
         }
         let Some(i) = chosen else {
-            // Empty reservoir: failure click; the dispenser also emits `block_activate`.
+            // Empty reservoir: failure click and `block_activate`.
             self.level_event(1001, p, 0);
-            if kind != Kind::Dropper {
-                self.game_event_block("minecraft:block_activate", p, None, Some(s));
-            }
+            self.game_event_block("minecraft:block_activate", p, None, Some(s));
             return;
         };
         let Some(stack) = slots[i].as_ref().and_then(crate::player::Stack::from_nbt) else { return };
         let f = self.view().facing(s);
-        let rest = if kind == Kind::Dropper { self.drop_from(p, f, stack) } else { self.dispense_item(p, f, i, stack) };
+        let rest = if kind == Kind::Dropper { self.drop_from(p, f, i, stack) } else { self.dispense_item(p, f, i, stack) };
         let mut slots = self.slots(p);
         if let Some(slot) = slots.get_mut(i) {
             *slot = rest.filter(|r| r.count > 0).map(|r| r.to_nbt(None));
             self.store_slots(p, &slots);
-        }
-    }
-
-    /// Dropper: one copy poured into the container in front, a block or else a container
-    /// vehicle in that cell (chest or hopper minecart, chest boat; the same search as a hopper's)
-    /// (no sound, stack untouched if refused), otherwise thrown like by the dispenser.
-    fn drop_from(&mut self, p: P, f: Dir, stack: crate::player::Stack) -> Option<crate::player::Stack> {
-        let front = rel(p, f);
-        let one = crate::player::Stack { count: 1, ..stack.clone() }.to_nbt(None);
-        let taken = match self.composter_put(front, &one, f.opposite()) {
-            Some(t) => Some(t),
-            None => match self.container_at(front) {
-                Some(dest) => {
-                    self.unseal_all(&dest); // S8: sealed loot drawn
-                    let was_empty = self.hopper_is_empty(front);
-                    let ok = self.insert_one(&dest, &one, Some(f.opposite()));
-                    if ok && was_empty {
-                        self.hopper_filled(front, None);
-                    }
-                    Some(ok)
-                }
-                None => self.cart_container_at(front).map(|cart| self.pour_one_into_cart(cart, &stack)),
-            },
-        };
-        match taken {
-            Some(true) => super::dispense_behaviors::shrink(stack),
-            Some(false) => Some(stack),
-            None => self.dispense_default(p, f, stack),
         }
     }
 

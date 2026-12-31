@@ -418,6 +418,40 @@ impl JavaRandom {
     }
 }
 
+/// For the numbers data describes (volume and pitch of a dispenser's sound).
+impl crate::randsrc::Rand for JavaRandom {
+    fn next_int(&mut self) -> i32 {
+        JavaRandom::next_int(self)
+    }
+    fn next_int_bound(&mut self, bound: i32) -> i32 {
+        JavaRandom::next_int_bound(self, bound)
+    }
+    fn next_long(&mut self) -> i64 {
+        let high = i64::from(JavaRandom::next_int(self)) << 32;
+        high.wrapping_add(i64::from(JavaRandom::next_int(self)))
+    }
+    fn next_float(&mut self) -> f32 {
+        JavaRandom::next_float(self)
+    }
+    fn next_double(&mut self) -> f64 {
+        JavaRandom::next_double(self)
+    }
+    fn next_bool(&mut self) -> bool {
+        JavaRandom::next_bool(self)
+    }
+    /// The second value of each pair is not kept for the next draw.
+    fn next_gaussian(&mut self) -> f64 {
+        loop {
+            let a = 2.0 * JavaRandom::next_double(self) - 1.0;
+            let b = 2.0 * JavaRandom::next_double(self) - 1.0;
+            let s = a * a + b * b;
+            if s < 1.0 && s != 0.0 {
+                return a * (-2.0 * s.ln() / s).sqrt();
+            }
+        }
+    }
+}
+
 /// Placement flags (§ 1.8).
 pub(crate) mod flag {
     pub const NEIGHBORS: u32 = 1;

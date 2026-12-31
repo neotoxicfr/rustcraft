@@ -1388,7 +1388,7 @@ impl Server {
             // Always a direct sound with variable range, even when the registry knows it (the
             // game does not take the fixed range of the registry entry). To the targeted player only.
             let sound_event = Event::Sound(rc_packets::play::SoundPacket {
-                sound: rc_packets::play::SoundRef::Named(sound.clone()),
+                sound: rc_packets::play::SoundRef::Named(sound.clone(), None),
                 category: cat,
                 pos: Some(lp),
                 entity: None,

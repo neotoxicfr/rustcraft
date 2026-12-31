@@ -712,10 +712,10 @@ impl Server {
                 use rc_packets::play::SoundRef;
                 let sref = |w: &mut Vec<u8>| match &s.sound {
                     SoundRef::Id(i) => write_varint(w, i + 1),
-                    SoundRef::Named(n) => {
+                    SoundRef::Named(n, range) => {
                         write_varint(w, 0);
                         write_str(w, n);
-                        false.encode(w);
+                        range.encode(w);
                     }
                 };
                 match (s.pos, s.entity) {
@@ -988,10 +988,10 @@ impl Server {
                 match &x.sound {
                     None => {}
                     Some(rc_packets::play::SoundRef::Id(i)) => write_varint(w, i + 1),
-                    Some(rc_packets::play::SoundRef::Named(n)) => {
+                    Some(rc_packets::play::SoundRef::Named(n, range)) => {
                         write_varint(w, 0);
                         write_str(w, n);
-                        false.encode(w);
+                        range.encode(w);
                     }
                 }
                 write_varint(w, x.block_particles.len() as i32);

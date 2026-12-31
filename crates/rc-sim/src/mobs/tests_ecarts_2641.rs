@@ -425,7 +425,7 @@ fn sounds(p: &Probe) -> Vec<String> {
     let name = |e| match e {
         Event::Sound(s) => Some(match s.sound {
             SoundRef::Id(i) => reg.entries.get(i as usize).cloned().unwrap_or_default(),
-            SoundRef::Named(n) => n,
+            SoundRef::Named(n, _) => n,
         }),
         _ => None,
     };
@@ -500,7 +500,10 @@ fn a_variant_may_leave_a_sound_out() {
     let mut m = mob(&mut p, Kind::Pig, [216.5, -59.0, 216.5]);
     let classic = |e: &String| e == "minecraft:classic";
     m.sound_variant = p.s.regs.entries("minecraft:pig_sound_variant").iter().position(classic).expect("classic") as i32;
-    assert_eq!(p.s.variant_sound(&m, "ambient_sound").as_deref(), Some("test:oink"));
+    let oink = p.s.variant_sound(&m, "ambient_sound").expect("written in full");
+    let _ = p.take_events();
+    p.s.make_sound(&mut m, &oink);
+    assert_eq!(sounds(&p), ["test:oink"]);
     assert_eq!(p.s.variant_sound(&m, "death_sound").as_deref(), Some(""));
     let _ = p.take_events();
     let draws = m.rng.clone().next_float();
@@ -566,6 +569,31 @@ fn equipment_worn_to_its_end_is_lost() {
         let before = p.s.life.drops.len();
         assert_eq!(p.s.drop_mob_item(&m, with(damage)), dropped, "damage {damage}");
         assert_eq!(p.s.life.drops.len() - before, usize::from(dropped), "damage {damage}");
+    }
+    // Shears take it off all the same; what a cube held goes without its eject sound.
+    let slot = 36 + p.s.held as usize;
+    p.s.slots[slot] = Some(stack("minecraft:shears"));
+    for (damage, dropped) in [(9, 1), (10, 0)] {
+        let worn = ["max_damage", "damage"].iter().zip([10, damage]);
+        let worn = worn.map(|(k, v)| (format!("minecraft:{k}"), Nbt::Int(v))).collect();
+        let worn = Stack { components: Some(Nbt::Compound(worn)), ..stack("minecraft:saddle") };
+        let mut pig = mob(&mut p, Kind::Pig, [216.5, -59.0, 206.5]);
+        pig.equipment[7] = Some(worn.clone());
+        let before = p.s.life.drops.len();
+        assert!(p.s.shear_equipment(&mut pig, slot), "damage {damage}");
+        assert_eq!((pig.equipment[7].is_none(), p.s.life.drops.len() - before), (true, dropped), "damage {damage}");
+        let before = p.s.life.drops.len();
+        p.s.mount_spawn_at(&pig, worn.clone());
+        p.s.drop_at_height(&pig, worn.clone(), 0.0);
+        p.s.proj_spawn_at([216.5, -59.0, 206.5], worn.clone(), 0.1);
+        assert_eq!(p.s.life.drops.len() - before, 3 * dropped, "damage {damage}");
+        let mut cube = mob(&mut p, Kind::SulfurCube, [216.5, -59.0, 206.5]);
+        cube.equipment[6] = Some(worn);
+        let before = p.s.life.drops.len();
+        p.s.sulfur_shear(&mut cube);
+        assert!(cube.equipment[6].is_none(), "damage {damage}");
+        assert_eq!(p.s.life.drops.len() - before, dropped, "damage {damage}");
+        assert_eq!(cube.cube.pickup_timer, if dropped == 1 { 100 } else { 0 }, "damage {damage}");
     }
 }
 

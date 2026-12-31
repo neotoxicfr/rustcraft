@@ -64,6 +64,40 @@ fn damage_immunity_is_read_from_the_definition() {
     assert_eq!(p.s.life.vit.health, 15.0);
 }
 
+/// The burst of an enchantment has the sound and the particle its definition gives, and none
+/// without them (both optional since 26.4.1).
+#[test]
+fn a_burst_may_have_neither_sound_nor_particle() {
+    let (mut p, _dir) = open("burst");
+    let particle = |name: &str| p.s.data.registry("minecraft:particle_type").and_then(|r| r.id(name)).expect("particle") as i32;
+    let (flame, smoke) = (particle("minecraft:flame"), particle("minecraft:smoke"));
+    let named = r#""small_particle":{"type":"flame"},"large_particle":{"type":"smoke"},"sound":{"sound_id":"t:own","range":9.0}"#;
+    for (radius, more, seen, sound) in [
+        (1.0, format!(",{named}"), Some(flame), Some(("t:own", Some(9.0)))),
+        (3.0, format!(",{named}"), Some(smoke), Some(("t:own", Some(9.0)))),
+        (1.0, String::new(), None, None),
+    ] {
+        let effects = format!(
+            r#"{{"minecraft:tick":[{{"effect":{{"type":"minecraft:explode","block_interaction":"trigger","radius":{radius}{more}}}}}]}}"#
+        );
+        p.s.life.pack.insert_test_file("test:enchantment/burst", &enchantment("feet", &effects));
+        p.s.slots[8] = Some(enchanted("minecraft:iron_boots", "test:burst"));
+        p.take_events();
+        p.s.vitals_tick();
+        let blast = p.take_events().into_iter().find_map(|e| match e {
+            rc_client::Event::Explode(blast) => Some(blast),
+            _ => None,
+        });
+        let blast = blast.unwrap_or_else(|| panic!("no burst, radius {radius}"));
+        assert_eq!(blast.particle.as_ref().map(|p| p.kind), seen, "radius {radius}{more}");
+        let heard = blast.sound.as_ref().map(|s| match s {
+            rc_packets::play::SoundRef::Named(name, range) => (name.as_str(), *range),
+            rc_packets::play::SoundRef::Id(_) => ("registry", None),
+        });
+        assert_eq!(heard, sound, "radius {radius}{more}");
+    }
+}
+
 /// Total value of the orbs lying in the world.
 fn orb_value(p: &Probe) -> i32 {
     p.s.life.orbs.iter().map(|o| o.value * o.count).sum()

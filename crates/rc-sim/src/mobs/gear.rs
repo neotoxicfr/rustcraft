@@ -265,10 +265,10 @@ impl Server {
 
     /// Sound at a mob's position, in its sound source, with a seed drawn by the caller.
     fn mob_sound_with_seed(&self, m: &Mob, name: &str, seed: i64) {
-        use rc_packets::play::{SoundPacket, SoundRef};
-        let Some(id) = self.sound_id(name) else { return };
+        use rc_packets::play::SoundPacket;
+        let Some(sound) = self.sound_ref(name) else { return };
         let _ = self.send(rc_client::Event::Sound(SoundPacket {
-            sound: SoundRef::Id(id),
+            sound,
             category: Self::mob_sound_source(m),
             pos: Some(m.pos()),
             entity: None,

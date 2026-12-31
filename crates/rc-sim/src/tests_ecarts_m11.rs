@@ -67,7 +67,7 @@ fn equip_sounds(p: &Probe) -> usize {
     let is = |e: &Event| match e {
         Event::Sound(s) => match &s.sound {
             SoundRef::Id(i) => reg.entries.get(*i as usize).is_some_and(|n| n == generic),
-            SoundRef::Named(n) => n == generic,
+            SoundRef::Named(n, _) => n == generic,
         },
         _ => false,
     };
