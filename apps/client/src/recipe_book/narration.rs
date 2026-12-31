@@ -4,6 +4,7 @@ use super::{ItemStack, Kind, MouseAt, RecipeBook};
 use crate::dialog::NameOf;
 use crate::gui::Gui;
 use crate::narrator::{Part, Priority, Reader};
+use crate::slot_focus::Target;
 use crate::widgets::tr;
 
 /// Component of the book under the mouse at the last draw.
@@ -15,51 +16,67 @@ pub(super) enum Hovered {
     Recipe(ItemStack, bool),
     Search,
     Filter,
-    Tab,
+    Tab(usize),
+    /// Page arrow, by the end of its translation key.
+    Arrow(&'static str),
 }
 
 impl RecipeBook {
     /// The two elements of the screen, whose image is at the abscissa `x`: the button of the book,
-    /// then the book itself, which counts as hovered as long as it is open.
+    /// then what the mouse or the keyboard is on in the book.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn narrate(
         &self,
         gui: &Gui,
         kind: Kind,
         x: i32,
         name_of: NameOf<'_>,
+        focus: Option<Target>,
         mouse: Option<(f32, f32)>,
         out: &mut Reader<'_>,
     ) {
         let over = |(bx, by)| MouseAt::of(mouse).over(bx, by, 20, 18);
-        let button = if self.button_focused {
+        let button = if focus == Some(Target::Button(super::TOGGLE)) {
             Priority::Focused
         } else if Self::button_pos(gui, kind, x).is_some_and(over) {
             Priority::Hovered
         } else {
             Priority::None
         };
-        let book = if self.visible { Priority::Hovered } else { Priority::None };
+        let in_book = matches!(focus, Some(Target::Button(b)) if b != super::TOGGLE);
+        let book = match self.hovered {
+            _ if !self.visible => Priority::None,
+            _ if in_book => Priority::Focused,
+            Hovered::Nothing => Priority::None,
+            _ => Priority::Hovered,
+        };
         let Some(k) = out.choose(&[(0, button), (1, book)], None) else { return out.screen_usage() };
-        let focused = k == 0 && button == Priority::Focused;
+        let focused = [button, book][k] == Priority::Focused;
         out.screen_position(k, 2, focused);
         let mut out = out.nest();
         if k == 0 {
-            unnamed_button(focused, &mut out);
+            let state = tr(&gui.lang, if self.visible { OPEN[0] } else { OPEN[1] }, &[]);
+            let name = tr(&gui.lang, "narrator.button.recipe_book", &[]);
+            let name = tr(&gui.lang, "gui.narrate.button", &[name]);
+            out.add_pieces(Part::Title, vec![name, state]);
+            let does = if self.visible { "close" } else { "open" };
+            out.tr(Part::Usage, &format!("narration.button.usage.{}.{does}", by(focused)), &[]);
         } else {
-            self.narrate_inside(gui, name_of, &mut out.nest());
+            self.narrate_inside(gui, name_of, focused, &mut out.nest());
         }
     }
 
-    fn narrate_inside(&self, gui: &Gui, name_of: NameOf<'_>, out: &mut Reader<'_>) {
+    fn narrate_inside(&self, gui: &Gui, name_of: NameOf<'_>, focused: bool, out: &mut Reader<'_>) {
         let t = |key: &str, args: &[String]| tr(&gui.lang, key, args);
         match &self.hovered {
             _ if self.focused => self.narrate_search(out),
             Hovered::Nothing => {}
             Hovered::Recipe(stack, several) => {
                 out.tr(Part::Title, "narration.recipe", &[name_of(stack)]);
-                let usage = t("narration.button.usage.hovered", &[]);
+                let usage = t(&format!("narration.button.usage.{}", by(focused)), &[]);
                 if *several {
-                    out.add_pieces(Part::Usage, vec![usage, t("narration.recipe.usage.more", &[])]);
+                    let more = if focused { "narration.recipe.usage.more.keyboard" } else { "narration.recipe.usage.more" };
+                    out.add_pieces(Part::Usage, vec![usage, t(more, &[])]);
                 } else {
                     out.add(Part::Usage, usage);
                 }
@@ -67,18 +84,27 @@ impl RecipeBook {
             Hovered::Search => self.narrate_search(out),
             Hovered::Filter => {
                 let filter = self.settings[self.book].1;
-                // Named by its value alone, which is that of its tooltip.
-                let value = |filter| t("options.generic_value", &[String::new(), t(self.filter_key(filter), &[])]);
+                let name = || t("gui.recipebook.filter", &[]);
+                let value = |filter| t("options.generic_value", &[name(), t(self.filter_key(filter), &[])]);
                 out.tr(Part::Title, "gui.narrate.button", &[value(filter)]);
-                out.tr(Part::Usage, "narration.cycle_button.usage.hovered", &[value(!filter)]);
+                out.tr(Part::Usage, &format!("narration.cycle_button.usage.{}", by(focused)), &[value(!filter)]);
                 out.add(Part::Hint, t(self.filter_key(filter), &[]));
             }
-            Hovered::Tab => unnamed_button(false, out),
+            Hovered::Tab(tab) => {
+                let name = t(&super::tab_name(self.book, *tab), &[]);
+                out.tr(Part::Title, "gui.narrate.tab", &[name]);
+            }
+            Hovered::Arrow(key) => {
+                let name = t("gui.narrate.button", &[t(&format!("gui.recipebook.{key}"), &[])]);
+                let pages = [self.page + 1, self.drawn.pages].map(|n| n.to_string());
+                out.add_pieces(Part::Title, vec![name, t("narration.recipe_book.current_page", &pages)]);
+                out.tr(Part::Usage, &format!("narration.button.usage.{}", by(focused)), &[]);
+            }
         }
     }
 
     fn narrate_search(&self, out: &mut Reader<'_>) {
-        let name = tr(out.lang, "itemGroup.search", &[]);
+        let name = tr(out.lang, "gui.recipebook.search_box", &[]);
         out.tr(Part::Title, "gui.narrate.editBox", &[name, self.search.value()]);
     }
 
@@ -94,9 +120,9 @@ impl RecipeBook {
     }
 }
 
-/// A button drawn by an image, which has no name in the game either.
-fn unnamed_button(focused: bool, out: &mut Reader<'_>) {
-    out.tr(Part::Title, "gui.narrate.button", &[String::new()]);
-    let by = if focused { "narration.button.usage.focused" } else { "narration.button.usage.hovered" };
-    out.tr(Part::Usage, by, &[]);
+/// Said after the name of the book's button.
+const OPEN: [&str; 2] = ["narration.button.state.open", "narration.button.state.closed"];
+
+fn by(focused: bool) -> &'static str {
+    if focused { "focused" } else { "hovered" }
 }

@@ -945,10 +945,10 @@ fn a_message_is_said_when_it_is_shown() {
     assert_eq!(chat.visible_messages(), before + 2);
 }
 
-/// Ctrl+B in the creative inventory: the tab of the search makes the field take what is typed, but only
-/// a click makes it the component of the screen with the focus.
+/// Ctrl+B in the creative inventory: the search has the focus from the opening of its tab on, until
+/// another tab, or the keyboard, takes it.
 #[test]
-fn the_search_of_the_creative_screen_holds_the_shortcut_once_clicked() {
+fn the_search_of_the_creative_screen_holds_the_shortcut() {
     use rc_data::CreativeKind::{Category, Search};
     let mut data = rc_data::VersionData::default();
     for kind in [Search, Category] {
@@ -957,22 +957,22 @@ fn the_search_of_the_creative_screen_holds_the_shortcut_once_clicked() {
     let mut c = crate::creative_screen::CreativeScreen::default();
     let click = |c: &mut crate::creative_screen::CreativeScreen, x: f32| c.search_press((0, 0), (x, 10.0), false, false);
     assert_eq!(c.kind(&data), Search);
-    assert!(!c.typing(&data), "tab shown");
     assert!(!click(&mut c, 10.0) && !c.typing(&data), "beside the field");
     assert!(click(&mut c, 100.0) && c.typing(&data));
-    // Another tab hides it, coming back shows it with its focus.
+    // Another tab hides it; the tab just chosen has the focus.
+    c.search.set_value("stone");
     c.select(&data, 1, &[]);
     assert!(!c.typing(&data));
     c.select(&data, 0, &[]);
-    assert!(c.typing(&data));
-    // Laid out again, or opened again: a new field.
+    assert!(!c.typing(&data) && c.search.text.is_empty());
+    // Laid out again, or opened again: the focus of a new screen.
     c.laid_out_again(&data, &[]);
-    assert!(!c.typing(&data));
-    click(&mut c, 100.0);
+    assert!(c.typing(&data));
+    c.editing = false;
     let params = crate::creative::Params { features: Vec::new(), permission: false, generation: 0 };
     c.open_remembered_tab(&data, &Default::default(), params, &[]);
     c.tab = 0;
-    assert!(!c.typing(&data), "opened again");
+    assert!(c.typing(&data), "opened again");
 }
 
 /// Social interactions, a search nobody matches: the action of a tab clicked comes before the focus

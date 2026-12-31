@@ -267,13 +267,13 @@ impl Binds {
         self.bound[i] == Some(inp)
     }
 
-    /// Hotbar slots an input swaps the hovered one with in a container screen: 40 (the offhand) alone,
-    /// else those of every hotbar key it is bound to.
+    /// Hotbar slot an input swaps the hovered one with in a container screen: 40 (the offhand), else
+    /// that of the first hotbar key it is bound to.
     pub fn screen_swaps(&self, inp: Input) -> Vec<i8> {
         if self.is(SWAP, inp) {
             return vec![40];
         }
-        (0..9i8).filter(|&i| self.is(HOTBAR + i as usize, inp)).collect()
+        (0..9i8).find(|&i| self.is(HOTBAR + i as usize, inp)).into_iter().collect()
     }
 
     /// Slot swapped by a key typed in the search field of the creative inventory: a digit, of the main

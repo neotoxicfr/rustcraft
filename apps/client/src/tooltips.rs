@@ -555,6 +555,14 @@ fn default_component(view: &StackRef<'_>, component: DataComponent) -> bool {
     !view.stack.removed.contains(&id) && view.info.is_none_or(|i| i.components.contains(&id))
 }
 
+/// A jukebox takes this stack as a disc.
+pub(crate) fn plays_in_a_jukebox(stack: &rc_packets::item::ItemStack, it: &crate::hud::HotbarItems<'_>) -> bool {
+    let info = usize::try_from(stack.item).ok().and_then(|i| it.infos.get(i));
+    let view = StackRef { stack, info, ids: it.ids, data: it.data, hold: crate::stack::Hold::NONE };
+    let playable = DataComponent::JukeboxPlayable;
+    view.patch_of(playable).is_some() || default_component(&view, playable)
+}
+
 /// Lines of the tooltip after the name (excluded), in the game's order.
 pub(crate) fn details(
     view: &StackRef<'_>,

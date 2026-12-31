@@ -255,7 +255,8 @@ impl App {
         let back = due == Due::Whole { back: true };
         // A screen that opens has not been drawn: nothing in it is under the mouse yet.
         let drawn = matches!(due, Due::Changed(_)) || back && !on.made_again();
-        let mouse = self.gui_mouse().filter(|_| drawn);
+        let mouse = self.acting_mouse().filter(|_| drawn);
+        let focus = self.focus();
         let Some(gui) = self.renderer.as_ref().map(|r| &r.gui) else { return };
         let o = &self.options;
         let name_of = |s: &ItemStack| {
@@ -279,9 +280,16 @@ impl App {
                     narrate_chat(&typed, restricted, out);
                 }
                 On::Container => {
-                    crate::screens::narration::narrate(gui, &self.inventory, &self.recipe_book, &name_of, mouse, out);
+                    let (inv, book) = (&self.inventory, &self.recipe_book);
+                    let rules = crate::screens::ItemRules {
+                        infos: &self.data.items,
+                        names: &self.item_names,
+                        ids: &self.component_ids,
+                        data: &self.data,
+                    };
+                    crate::screens::narration::narrate(gui, inv, book, &name_of, &rules, focus, mouse, out);
                 }
-                On::Creative => self.creative_ui.narrate(gui, &self.data, out),
+                On::Creative => self.creative_ui.narrate(gui, &self.data, focus, mouse, out),
                 On::Overlay => match &mut self.special.overlay {
                     Some(Overlay::Book(b)) => b.narrate(gui, mouse, out),
                     Some(Overlay::Sign(s)) => s.narrate(gui, mouse, out),

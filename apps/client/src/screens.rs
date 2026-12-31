@@ -16,6 +16,7 @@ use crate::gui::{Blend, Gui};
 use crate::hud::HotbarItems;
 use crate::inventory::PlayerInventory;
 use crate::menu::{self, Kind, Menu, Rules};
+use crate::slot_focus::{self, Target};
 use crate::tooltips::{Audience, shared_cache};
 
 pub(crate) mod narration;
@@ -41,6 +42,38 @@ impl ClickClock {
     pub fn press(&mut self, button: MouseButton, now: Instant) {
         self.quick = self.last.is_some_and(|(t, b)| b == button && now.duration_since(t).as_millis() < 250);
         self.last = Some((now, button));
+    }
+}
+
+/// Key pressed on a screen with slots the keyboard drives.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FocusKey {
+    pub code: winit::keyboard::KeyCode,
+    pub repeat: bool,
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+}
+
+/// Where the item held is drawn under the keyboard: it glides from one element to the next.
+#[derive(Default)]
+pub(crate) struct HeldItem(Option<([f32; 2], Instant)>);
+
+impl HeldItem {
+    /// Its corner at `now`: under the mouse, or gliding to the focused element (50 ms time constant)
+    /// while the keyboard drives the screen.
+    pub(crate) fn corner(&mut self, mouse: Option<(f32, f32)>, now: Instant) -> Option<(f32, f32)> {
+        let Some((x, y, ..)) = crate::input_mode::focus_rect() else {
+            self.0 = None;
+            return crate::input_mode::real_mouse(mouse).map(|(mx, my)| (mx.floor() - 8.0, my.floor() - 8.0));
+        };
+        let target = [(x + 2) as f32, (y - 2) as f32];
+        let at = self.0.map_or(target, |(from, then)| {
+            let part = 1.0 - (-now.duration_since(then).as_secs_f32() / 0.05).exp();
+            [0, 1].map(|a| from[a] + part * (target[a] - from[a]))
+        });
+        self.0 = Some((at, now));
+        Some(((at[0] + 0.5).floor(), (at[1] + 0.5).floor()))
     }
 }
 
@@ -79,8 +112,15 @@ pub struct Screens {
     double: bool,
     /// Stack of the last slot moved by Shift-click (filter of Shift + double click).
     last_quick_moved: Option<ItemStack>,
-    /// Shift + double click in progress: (part aimed at, filter stack, next slot to examine).
-    sweep: Option<(u8, ItemStack, usize)>,
+    /// Shift + double click in progress: (filter stack, slots still to examine).
+    sweep: Option<(ItemStack, std::vec::IntoIter<usize>)>,
+    /// Element the keyboard acts on (`slot_focus`).
+    pub(crate) focus: Option<Target>,
+    /// Last key pressed: when, which one, on which slot.
+    last_key: Option<(Instant, winit::keyboard::KeyCode, Option<usize>)>,
+    /// That key was the second one of a double press.
+    double_key: bool,
+    held: HeldItem,
     cache: Vec<Option<Cached>>,
     carried_cache: Option<Cached>,
     titles: Option<(i32, Vec<StyledChar>, Vec<StyledChar>)>,
@@ -89,7 +129,7 @@ pub struct Screens {
     /// Recipe book of the screen: (visible, narrow screen) (`creative-inventory.md` § 11.1).
     pub book: (bool, bool),
     /// The mouse is over the chosen tab of that book: a click there is not outside the screen.
-    pub over_chosen_tab: bool,
+    pub over_book_tabs: bool,
     /// Entity of the local player, drawn in the inventory (interface model).
     pub player_model: Option<i32>,
 }
@@ -232,10 +272,17 @@ pub(crate) fn origin(gui: &Gui, kind: Kind, n: usize, book: (bool, bool)) -> (i3
     (gx, (gui.height as i32 - h) / 2, w, h)
 }
 
+/// Slot of the disc a jukebox plays after the one of slot `playing` (-1: none): the next one that
+/// `plays`, from the first again after the last.
+fn playing_next(playing: i32, plays: impl Fn(usize) -> bool) -> Option<usize> {
+    let playing = playing.clamp(-1, 27);
+    (1..=27).map(|step| ((playing + step) % 27) as usize).find(|&s| plays(s))
+}
+
 /// Position `(mx, my)` from the corner of a screen of size `(w, h)` where a click throws the item
-/// held: around the screen, around its `book` too, but not on the chosen tab of the book.
-fn outside_screen((mx, my): (i32, i32), (w, h): (i32, i32), book: bool, over_chosen_tab: bool) -> bool {
-    let in_book = book && (mx > -147 && mx < 0 && my > 0 && my < h || over_chosen_tab);
+/// held: around the screen, around its `book` too, but not on the tabs of the book.
+fn outside_screen((mx, my): (i32, i32), (w, h): (i32, i32), book: bool, over_book_tabs: bool) -> bool {
+    let in_book = book && (mx > -147 && mx < 0 && my > 0 && my < h || over_book_tabs);
     (mx < 0 || my < 0 || mx >= w || my >= h) && !in_book
 }
 
@@ -281,7 +328,7 @@ impl Screens {
         let (kind, slots, _, _) = current(inv);
         let (gx, gy, w, h) = origin(gui, kind, slots.len(), self.book);
         let (mx, my) = (mouse.0.floor() as i32 - gx, mouse.1.floor() as i32 - gy);
-        let outside = outside_screen((mx, my), (w, h), self.book.0, self.over_chosen_tab);
+        let outside = outside_screen((mx, my), (w, h), self.book.0, self.over_book_tabs);
         // A book shown alone (narrow screen) covers the slots.
         if self.book.0 && self.book.1 {
             return (None, outside);
@@ -303,6 +350,10 @@ impl Screens {
         self.clicks = ClickClock::default();
         self.last_slot = None;
         self.titles = None;
+        self.focus = None;
+        (self.double_key, self.last_key) = (false, None);
+        // A screen opened from the game is the mouse's.
+        crate::input_mode::mouse();
     }
 
     pub fn hide(&mut self) {
@@ -381,8 +432,16 @@ impl Screens {
 
     /// Cursor moved: slots added to the drag (§ 2.7).
     pub fn motion(&mut self, gui: &Gui, inv: &PlayerInventory, mouse: (f32, f32), rules: &dyn Rules) {
-        let Some(drag) = &self.drag else { return };
+        if self.drag.is_none() {
+            return;
+        }
         let (Some(s), _) = self.hovered(gui, inv, mouse) else { return };
+        self.drag_over(inv, s, rules);
+    }
+
+    /// Slot `s` joins the drag if it takes the item held.
+    fn drag_over(&mut self, inv: &PlayerInventory, s: usize, rules: &dyn Rules) {
+        let Some(drag) = &self.drag else { return };
         if drag.slots.contains(&s) {
             return;
         }
@@ -428,17 +487,7 @@ impl Screens {
             && pick_all_allowed(kind, s, slots.len())
         {
             self.double = false;
-            self.drag = None;
-            if !shift {
-                return vec![Click { slot: s as i16, button: 0, mode: 6 }];
-            }
-            // Shift + double click: Shift-click on each slot of the same part (container or
-            // inventory) that carries the same stack as the last one moved by Shift-click.
-            let Some(last) = &self.last_quick_moved else { return Vec::new() };
-            // Each slot is re-evaluated just before its click (`next_sweep`), because the
-            // previous clicks are predicted at once and change the contents of the slots.
-            self.sweep = Some((slot_group(kind, s, slots.len()), last.clone(), 0));
-            return Vec::new();
+            return self.gather(inv, s, shift);
         }
         // Another button than the drag's: the game gives the drag up, nothing is distributed, and
         // the release of the drag's own button does nothing either.
@@ -450,15 +499,8 @@ impl Screens {
         if std::mem::take(&mut self.skip_release) {
             return Vec::new();
         }
-        if let Some(drag) = self.drag.take()
-            && !drag.slots.is_empty()
-        {
-            let k = (drag.kind as i8) << 2;
-            let mut out = vec![Click { slot: -999, button: k, mode: 5 }];
-            out.extend(drag.slots.iter().map(|&s| Click { slot: s as i16, button: k | 1, mode: 5 }));
-            out.push(Click { slot: -999, button: k | 2, mode: 5 });
-            self.drag_sent = drag.slots;
-            return out;
+        if let Some(shares) = self.distribute() {
+            return shares;
         }
         // An item on the cursor is put down where the button comes up, whatever the press aimed at.
         // On the background of the screen the click still goes to the server, with slot -1.
@@ -476,21 +518,131 @@ impl Screens {
         vec![Click { slot: target, button: button.number(), mode: i32::from(quick) }]
     }
 
-    /// Next Shift-click of the Shift + double click: first slot, starting from the last one examined,
-    /// that carries the filter stack in the same part, according to the CURRENT contents of the slots.
-    pub fn next_sweep(&mut self, inv: &PlayerInventory) -> Option<Click> {
-        let (kind, slots) = (current(inv).0, current(inv).1);
-        let (group, last, from) = self.sweep.as_mut()?;
-        let found = (*from..slots.len()).find(|&t| {
-            slots[t].as_ref().is_some_and(|st| menu::same(st, last))
-                && may_pickup(kind, t)
-                && slot_group(kind, t, slots.len()) == *group
-        });
-        match found {
-            Some(t) => {
-                *from = t + 1;
-                Some(Click { slot: t as i16, button: 0, mode: 1 })
+    /// Double click or double press on slot `s`: everything like the item held is gathered; with
+    /// Shift, Shift-click on each slot of the same part (container or inventory) that carries the
+    /// same stack as the last one moved by Shift-click.
+    fn gather(&mut self, inv: &PlayerInventory, s: usize, shift: bool) -> Vec<Click> {
+        self.drag = None;
+        if !shift {
+            return vec![Click { slot: s as i16, button: 0, mode: 6 }];
+        }
+        let Some(last) = &self.last_quick_moved else { return Vec::new() };
+        let (kind, n) = (current(inv).0, current(inv).1.len());
+        let group = slot_group(kind, s, n);
+        let mut part: Vec<usize> = (0..n).filter(|&t| slot_group(kind, t, n) == group && may_pickup(kind, t)).collect();
+        part.sort_by_key(|&t| slot_focus::section(kind, t, n));
+        // Each slot is re-evaluated just before its click (`next_sweep`), because the
+        // previous clicks are predicted at once and change the contents of the slots.
+        self.sweep = Some((last.clone(), part.into_iter()));
+        Vec::new()
+    }
+
+    /// End of a drag that crossed slots: the clicks that share the item held between them.
+    fn distribute(&mut self) -> Option<Vec<Click>> {
+        let drag = self.drag.take().filter(|d| !d.slots.is_empty())?;
+        let k = (drag.kind as i8) << 2;
+        let mut out = vec![Click { slot: -999, button: k, mode: 5 }];
+        out.extend(drag.slots.iter().map(|&s| Click { slot: s as i16, button: k | 1, mode: 5 }));
+        out.push(Click { slot: -999, button: k | 2, mode: 5 });
+        self.drag_sent = drag.slots;
+        Some(out)
+    }
+
+    /// Slot that has the focus while the keyboard drives the screen.
+    pub(crate) fn focused_slot(&self) -> Option<usize> {
+        match self.focus {
+            Some(Target::Slot(s)) if crate::input_mode::keyboard() => Some(s),
+            _ => None,
+        }
+    }
+
+    /// Key `k` pressed at `now` on slot `slot`: true if it is the second press of a double one.
+    pub(crate) fn double_press(&mut self, k: FocusKey, slot: Option<usize>, now: Instant) -> bool {
+        if !k.repeat {
+            self.double_key = self
+                .last_key
+                .is_some_and(|(t, code, s)| s == slot && code == k.code && now.duration_since(t).as_millis() < 250);
+            self.last_key = Some((now, k.code, slot));
+        }
+        self.double_key
+    }
+
+    /// Key pressed, slot `slot` having the focus once the key has moved it. Enter or Space acts like
+    /// a mouse button there: Ctrl the right one, Shift the quick move, Alt the copy of the creative
+    /// mode; with an item held it starts a drag, to which every key then adds the slot it reaches.
+    pub(crate) fn focus_press(
+        &mut self,
+        inv: &PlayerInventory,
+        k: FocusKey,
+        slot: Option<usize>,
+        creative: bool,
+        rules: &dyn Rules,
+        now: Instant,
+    ) -> Vec<Click> {
+        let selects = crate::special::activates_button(k.code) && !k.repeat;
+        if selects {
+            self.skip_release = false;
+        }
+        self.double_press(k, slot, now);
+        let Some(s) = slot else { return Vec::new() };
+        let mut clicks = Vec::new();
+        if selects && self.drag.is_none() {
+            let (button, clones) = (u8::from(k.ctrl), k.alt && creative);
+            if inv.carried.is_none() {
+                let mode = if clones { 3 } else { i32::from(k.shift) };
+                if mode == 1 {
+                    self.last_quick_moved = current(inv).1.get(s).cloned().flatten();
+                }
+                clicks.push(Click { slot: s as i16, button: button as i8, mode });
+                self.skip_release = true;
+            } else {
+                let kind = if k.ctrl { 1 } else { 2 * u8::from(clones) };
+                self.drag = Some(Drag { button, kind, slots: Vec::new() });
             }
+        }
+        if !self.double_key {
+            self.drag_over(inv, s, rules);
+        }
+        clicks
+    }
+
+    /// Enter or Space comes up, slot `slot` having the focus.
+    pub(crate) fn focus_release(
+        &mut self,
+        inv: &PlayerInventory,
+        slot: Option<usize>,
+        shift: bool,
+        ctrl: bool,
+    ) -> Vec<Click> {
+        let (kind, slots) = (current(inv).0, current(inv).1);
+        if self.double_key
+            && !ctrl
+            && let Some(s) = slot
+            && pick_all_allowed(kind, s, slots.len())
+        {
+            self.double_key = false;
+            return self.gather(inv, s, shift);
+        }
+        if std::mem::take(&mut self.skip_release) {
+            return Vec::new();
+        }
+        if let Some(shares) = self.distribute() {
+            return shares;
+        }
+        let Some(s) = slot.filter(|_| inv.carried.is_some()) else { return Vec::new() };
+        if shift {
+            self.last_quick_moved = slots.get(s).cloned().flatten();
+        }
+        vec![Click { slot: s as i16, button: i8::from(ctrl), mode: i32::from(shift) }]
+    }
+
+    /// Next Shift-click of the Shift + double click: first slot left to examine that carries the
+    /// filter stack, according to the CURRENT contents of the slots.
+    pub fn next_sweep(&mut self, inv: &PlayerInventory) -> Option<Click> {
+        let slots = current(inv).1;
+        let (last, left) = self.sweep.as_mut()?;
+        match left.find(|&t| slots.get(t).is_some_and(|s| s.as_ref().is_some_and(|st| menu::same(st, last)))) {
+            Some(t) => Some(Click { slot: t as i16, button: 0, mode: 1 }),
             None => {
                 self.sweep = None;
                 None
@@ -507,6 +659,11 @@ impl Screens {
         mouse: (f32, f32),
         keys: &crate::keys::ScreenKeys,
     ) -> Option<Click> {
+        if let Some(s) = self.focused_slot() {
+            // On the focused slot, dropping and cloning click even when it is empty.
+            let (button, mode) = keys.click(inv.carried.is_some())?;
+            return Some(Click { slot: s as i16, button, mode });
+        }
         let (Some(s), _) = self.hovered(gui, inv, mouse) else { return None };
         key_on_slot(inv, s, keys)
     }
@@ -601,9 +758,10 @@ impl Screens {
         gui.next_layer();
         crate::widgets::ingame_ui_background(gui);
         match kind {
-            Kind::Chest(_) | Kind::Generic => {
+            Kind::Chest(_) | Kind::Jukebox | Kind::Generic => {
                 let rows = match kind {
                     Kind::Chest(r) => i32::from(r),
+                    Kind::Jukebox => 3,
                     _ => menu::generic_rows(n),
                 };
                 let name = "container_bg/generic_54";
@@ -637,7 +795,7 @@ impl Screens {
                     && let Some(id) = self.player_model
                 {
                     let rect = [f(gx + 26), f(gy + 8), f(gx + 75), f(gy + 78)];
-                    let mouse = mouse.unwrap_or(((rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0));
+                    let mouse = crate::input_mode::real_mouse(mouse).unwrap_or(((rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0));
                     let req = crate::special::ModelReq::Entity { id, rect, size: 30.0, offset: 0.0625, mouse };
                     crate::special::request_model(gui, req);
                 }
@@ -816,14 +974,14 @@ impl Screens {
             gui.sprite("container/slot_highlight_front", f(gx + d.x - 4), f(gy + d.y - 4), 24.0, 24.0, 0xffff_ffff);
         }
         // Carried item (§ 4.5).
-        if let (Some((mx, my)), Some(c)) = (mouse, &self.carried_cache) {
-            let (x, y) = (mx.floor() - 8.0, my.floor() - 8.0);
-            if preview.is_some() && remaining <= 0 {
-                gui.next_layer();
-                let chars = count_text(0, true);
-                let tw = rc_text::width(gui, &chars);
-                gui.text(queue, &chars, x + 17.0 - tw as f32, y + 9.0, 0xffff_ffff, true, 0);
-            } else {
+        if inv.carried.is_none() {
+            self.held = HeldItem::default();
+        }
+        if let Some(c) = &self.carried_cache
+            && let Some((x, y)) = self.held.corner(mouse, Instant::now())
+        {
+            // A drag that leaves nothing in the hand draws nothing.
+            if preview.is_none() || remaining > 0 {
                 gui.stratum(Blend::Premultiplied);
                 if !c.layers.is_empty() {
                     gui.item(c.key, &c.layers, x, y, 0.0);
@@ -845,7 +1003,16 @@ impl Screens {
             let tooltip = shared_cache::item_tooltip(st, it, enchantments, gui, self.advanced_tooltips, false);
             let (mx, my) = (mx.floor() as i32, my.floor() as i32);
             let style = tooltip.style.as_deref();
+            let plays = |s: usize| slots[s].as_ref().is_some_and(|st| crate::tooltips::plays_in_a_jukebox(st, it));
+            let playing = inv.container.as_ref().map_or(-1, |c| c.props[0]);
             match contents {
+                _ if kind == Kind::Jukebox && playing_next(playing, plays) == Some(i) => {
+                    let mut lines = tooltip.lines.clone();
+                    let next = rc_text::Component::translate("record.playingNext", Vec::new());
+                    lines.push(rc_text::styled_chars(&rc_text::flatten(&next, &gui.lang)));
+                    let width = lines.iter().map(|l| rc_text::width(gui, l)).max().unwrap_or(0);
+                    draw_tooltip_ex(gui, queue, &lines, width, (mx, my), true, style);
+                }
                 // Container (bundle): grid of the items under the name (`bundle.rs`).
                 Some(items) if !tooltip.lines.is_empty() => {
                     let sel = crate::bundle::selected(i);
@@ -1153,7 +1320,11 @@ pub(crate) fn tooltip_sprites(style: Option<&str>) -> (String, String) {
 
 /// Common tooltip positioner: text at (+12, −12) from the anchor, folded to the left if it
 /// overflows on the right (4 px from the edge at least), raised if it overflows at the bottom.
+/// Under the keyboard the tooltip hangs from the focused element instead of the mouse.
 pub(crate) fn tooltip_origin((mx, my): (i32, i32), (w, h): (i32, i32), (sw, sh): (i32, i32)) -> (i32, i32) {
+    if let Some(rect) = crate::input_mode::focus_rect() {
+        return crate::widgets::tooltip_under(rect, (w, h), (sw, sh));
+    }
     let mut x = mx + 12;
     let mut y = my - 12;
     if x + w > sw {

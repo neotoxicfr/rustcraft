@@ -127,3 +127,54 @@ fn search_index_ignores_the_player_and_the_world() {
         assert!(text.contains(part), "in the world: {text}");
     }
 }
+
+/// Five rows of tabs and slots reached by Tab: the tabs of the row that holds the chosen one, the search
+/// field, the grid by its first slot, the hotbar. The arrows reach the other row.
+#[test]
+fn the_keyboard_goes_through_the_creative_screen() {
+    use crate::slot_focus::{arrow, tab};
+    let data = rc_testdata::version_data().expect("version data missing (extraction)");
+    let mut c = CreativeScreen::default();
+    let params = Params { features: vec!["minecraft:vanilla".to_owned()], permission: false, generation: 0 };
+    c.update_lists(&data, &Received::default(), params, &[], None);
+    let place = |kind| data.creative.tabs.iter().position(|t| t.kind == kind).expect("tab");
+    let (search, inventory) = (place(CreativeKind::Search), place(CreativeKind::Inventory));
+    let target = |k: usize| Target::Button(TABS + k as u32);
+    c.select(&data, search, &[]);
+    let nodes = c.nodes_from((100, 60), &data);
+    let mut focus = None;
+    let mut reached = Vec::new();
+    for _ in 0..5 {
+        focus = tab(&nodes, focus, false);
+        reached.push(focus.expect("target"));
+    }
+    let (grid, bar) = (Target::Slot(hit_key(Hit::Grid(0))), Target::Slot(36));
+    assert_eq!(reached, [target(search), Target::Button(SEARCH), grid, bar, target(search)]);
+    // From the last slot of the bar, down: a tab of the bottom row, though none of it is chosen.
+    let below = arrow(&nodes, Some(Target::Slot(44)), (427, 240), (0, 1)).expect("tab");
+    let Target::Button(b) = below else { panic!("{below:?}") };
+    assert_eq!(data.creative.tabs[(b - TABS) as usize].row, 1);
+    c.select(&data, inventory, &[]);
+    let nodes = c.nodes_from((100, 60), &data);
+    let first = tab(&nodes, Some(target(inventory)), false);
+    assert_eq!(first, Some(Target::Slot(5)), "the armour first");
+}
+
+/// Down on the last rows of a grid that scrolls, Up on its first ones: a row at a time under the focus,
+/// until there is nothing left.
+#[test]
+fn the_grid_scrolls_under_the_keyboard() {
+    let data = rc_testdata::version_data().expect("version data missing (extraction)");
+    let mut c = CreativeScreen::default();
+    c.tab = data.creative.tabs.iter().position(|t| t.kind == CreativeKind::Search).expect("search");
+    // Seven rows: two hidden.
+    c.show_stacks(&vec![Some(stack(1)); 63]);
+    let (low, high) = (Hit::Grid(27), Hit::Grid(17));
+    assert!(!c.scroll_row(&data, Hit::Grid(26), true), "third row");
+    assert!(!c.scroll_row(&data, high, false), "already at the top");
+    assert!(c.scroll_row(&data, low, true) && c.scroll == 0.5);
+    assert!(c.scroll_row(&data, low, true) && c.scroll == 1.0);
+    assert!(!c.scroll_row(&data, low, true), "at the end");
+    assert!(!c.scroll_row(&data, Hit::Menu(36), true));
+    assert!(c.scroll_row(&data, high, false) && c.scroll == 0.5);
+}

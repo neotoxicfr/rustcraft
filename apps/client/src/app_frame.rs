@@ -235,7 +235,7 @@ impl App {
         self.hud.main_left = self.options.s("mainHand") == "left";
         self.hud_frame(hit);
         let outline = self.outline_target(hit);
-        let screen_mouse = self.gui_mouse();
+        let screen_mouse = self.screen_mouse();
         // F3 screen: lines collected as soon as an entry is active (text or not).
         let debug_text = self.debug_collect(hit);
         self.hud.crosshair_3d = self.debug.is_on("3d_crosshair") && !self.camera.view.detached();

@@ -610,7 +610,10 @@ impl crate::App {
 
     fn special_press(&mut self, s: Sp, m: (f32, f32), b: u8) -> bool {
         match s {
-            Sp::Merchant => self.trade_press(m, b),
+            Sp::Merchant => {
+                let repeats = crate::options::mouse_name(b) == self.options.s("key_key.repeatRecipeOrTrade");
+                repeats && self.trade_repeat() || self.trade_press(m, b)
+            }
             Sp::Mount(_) => false,
             _ => self.work_press(s, m, b),
         }
@@ -643,8 +646,6 @@ impl crate::App {
     fn special_key(&mut self, s: Sp, k: KeyCode, text: Option<&str>) -> bool {
         match s {
             Sp::Anvil => self.anvil_key(k, text),
-            Sp::Merchant if activates_button(k) => self.trade_button(),
-            Sp::Beacon if activates_button(k) => self.beacon_button(),
             _ => false,
         }
     }

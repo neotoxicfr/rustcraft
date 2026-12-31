@@ -2043,6 +2043,19 @@ fn draw_list_front(gui: &mut Gui, l: &List) {
     }
 }
 
+/// Corner of a tooltip of size `(w, h)` hung from the element the keyboard is on: under it, or above
+/// where the screen `(sw, sh)` ends.
+pub(crate) fn tooltip_under(
+    (rx, ry, rw, rh): (i32, i32, i32, i32),
+    (w, h): (i32, i32),
+    (sw, sh): (i32, i32),
+) -> (i32, i32) {
+    let y = ry + rh + 4;
+    let y = if y + h + 3 > sh { ry - h - 4 } else { y };
+    let x = if rx + 3 + w > sw { (rx + rw - w - 3).max(4) } else { rx + 3 };
+    (x, y)
+}
+
 /// Component tooltip (§ 1.8): box of `inventories.md` § 4.7, placed near the mouse
 /// (or under the component with the keyboard).
 pub fn draw_tooltip(
@@ -2055,8 +2068,9 @@ pub fn draw_tooltip(
     let w = lines.iter().map(|l| rc_text::width(gui, l)).max().unwrap_or(0);
     let h = 10 * lines.len() as i32 - 2;
     let (sw, sh) = (gui.width as i32, gui.height as i32);
-    let (rx, ry, rw, rh) = r;
-    let (x, y) = match mouse {
+    let (_, ry, _, rh) = r;
+    // Under the keyboard it hangs from the focused element.
+    let (x, y) = match mouse.filter(|_| crate::input_mode::focus_rect().is_none()) {
         Some((mx, my)) => {
             let (sx, sy) = (mx.floor() as i32, my.floor() as i32);
             let mut x = sx + 12;
@@ -2076,16 +2090,7 @@ pub fn draw_tooltip(
             }
             (x, y)
         }
-        None => {
-            let (mut x, mut y) = (rx + 3, ry + rh + 4);
-            if y + h + 3 > sh {
-                y = ry - h - 4;
-            }
-            if x + w > sw {
-                x = (rx + rw - w - 3).max(4);
-            }
-            (x, y)
-        }
+        None => tooltip_under(r, (w, h), (sw, sh)),
     };
     gui.tooltip_layer();
     let f = |v: i32| v as f32;
@@ -2151,6 +2156,8 @@ pub enum Cursor {
     ResizeEw,
     ResizeNs,
     ResizeAll,
+    /// No cursor at all: the last input is the keyboard.
+    Hidden,
 }
 
 thread_local! {
@@ -2160,7 +2167,9 @@ thread_local! {
 
 /// Request of a cursor shape for the current frame (the last request wins).
 pub fn request_cursor(c: Cursor) {
-    CURSOR.set(c);
+    if CURSOR.get() != Cursor::Hidden {
+        CURSOR.set(c);
+    }
 }
 
 /// Shape requested since the last call (reset to the arrow).

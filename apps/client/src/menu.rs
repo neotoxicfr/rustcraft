@@ -10,6 +10,8 @@ pub enum Kind {
     Player,
     /// Chest of 1 to 6 rows.
     Chest(u8),
+    /// Chest above a jukebox, three rows; property 0: slot of the disc it plays, -1 without one.
+    Jukebox,
     /// Dispenser / dropper.
     Dispenser,
     Hopper,
@@ -32,8 +34,7 @@ impl Kind {
         match id {
             0..=5 => Kind::Chest(id as u8 + 1),
             6 => Kind::Dispenser,
-            // Chest above a jukebox.
-            8 => Kind::Chest(3),
+            8 => Kind::Jukebox,
             11 => Kind::Furnace(1),
             12 => Kind::Brewing,
             13 => Kind::Crafting,
@@ -49,6 +50,7 @@ impl Kind {
         Some(match self {
             Kind::Player => 9,
             Kind::Chest(n) => 9 * n as usize,
+            Kind::Jukebox => 27,
             Kind::Dispenser => 9,
             Kind::Hopper => 5,
             Kind::Crafting => 10,
@@ -110,6 +112,7 @@ fn standard(p: usize, t: i32) -> SlotDef {
 pub fn image_size(kind: Kind, n: usize) -> (i32, i32) {
     match kind {
         Kind::Chest(r) => (176, 114 + 18 * i32::from(r)),
+        Kind::Jukebox => (176, 168),
         Kind::Hopper => (176, 133),
         Kind::Generic => (176, 114 + 18 * generic_rows(n)),
         Kind::Special(s) => crate::menu_special::image_size(s),
@@ -150,13 +153,14 @@ pub fn slot_def(kind: Kind, i: usize, n: usize) -> SlotDef {
         _ if i >= c => {
             let top = match kind {
                 Kind::Chest(r) => 31 + 18 * i32::from(r),
+                Kind::Jukebox => 85,
                 Kind::Generic => 31 + 18 * generic_rows(n),
                 Kind::Hopper => 51,
                 _ => 84,
             };
             standard(i - c, top)
         }
-        Kind::Chest(_) | Kind::Generic => SlotDef::at(8 + 18 * (i as i32 % 9), 18 + 18 * (i as i32 / 9)),
+        Kind::Chest(_) | Kind::Jukebox | Kind::Generic => SlotDef::at(8 + 18 * (i as i32 % 9), 18 + 18 * (i as i32 / 9)),
         Kind::Dispenser => SlotDef::at(62 + 18 * (i as i32 % 3), 17 + 18 * (i as i32 / 3)),
         Kind::Hopper => SlotDef::at(44 + 18 * i as i32, 20),
         Kind::Crafting => match i {
@@ -638,7 +642,7 @@ impl Menu<'_> {
                     }
                 }
             },
-            Kind::Chest(_) | Kind::Generic | Kind::Dispenser | Kind::Hopper => {
+            Kind::Chest(_) | Kind::Jukebox | Kind::Generic | Kind::Dispenser | Kind::Hopper => {
                 if i < c {
                     self.move_to(&mut s, c, n, true)
                 } else {
@@ -848,6 +852,17 @@ mod tests {
         assert_eq!((carried.clone(), slots[10].as_ref().unwrap().count), (None, 6));
     }
 
+    /// The jukebox has the slots of a chest of three rows.
+    #[test]
+    fn the_jukebox_is_laid_out_like_a_chest() {
+        assert_eq!(image_size(Kind::Jukebox, 63), image_size(Kind::Chest(3), 63));
+        assert_eq!(Kind::Jukebox.total_size(), 63);
+        for i in 0..63 {
+            let [a, b] = [Kind::Jukebox, Kind::Chest(3)].map(|k| slot_def(k, i, 63));
+            assert_eq!((a.x, a.y, a.accept), (b.x, b.y, b.accept), "slot {i}");
+        }
+    }
+
     /// Each number of the game's menu registry gives its screen (`jukebox`, new in 26.4.1, came in at
     /// 8 and moved the following ones by one).
     #[test]
@@ -860,7 +875,7 @@ mod tests {
             ("generic_9x6", Kind::Chest(6)),
             ("generic_3x3", Kind::Dispenser),
             ("crafter_3x3", Kind::Special(Sp::Crafter)),
-            ("jukebox", Kind::Chest(3)),
+            ("jukebox", Kind::Jukebox),
             ("anvil", Kind::Special(Sp::Anvil)),
             ("beacon", Kind::Special(Sp::Beacon)),
             ("blast_furnace", Kind::Furnace(1)),

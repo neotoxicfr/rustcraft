@@ -73,6 +73,9 @@ impl ApplicationHandler for App {
         {
             self.screens.clicks.press(*button, Instant::now());
         }
+        if self.focus_event(&event) {
+            return;
+        }
         if !self.menus.is_open() && self.special_window_event(&event) {
             return;
         }
@@ -202,7 +205,7 @@ impl ApplicationHandler for App {
                 }
                 // The second step sees the slots as the first one left them.
                 for keys in keys.steps() {
-                    let click = match (&self.renderer, self.gui_mouse()) {
+                    let click = match (&self.renderer, self.acting_mouse()) {
                         (Some(r), Some(m)) => self.screens.key(&r.gui, &self.inventory, m, &keys),
                         _ => None,
                     };

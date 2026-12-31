@@ -763,7 +763,8 @@ impl crate::App {
     /// container screen; creative screen: menu slot, or grid slot `CREATIVE_GRID + i`.
     fn hovered_key(&self) -> Option<usize> {
         let gui = self.renderer.as_ref().map(|r| &r.gui)?;
-        let m = self.gui_mouse()?;
+        // Under the keyboard no slot is hovered.
+        let m = self.gui_mouse().filter(|_| !crate::input_mode::keyboard())?;
         if self.creative_ui.open {
             return match self.creative_ui.hovered(gui, &self.data, m)? {
                 crate::creative_screen::Hit::Trash => None,

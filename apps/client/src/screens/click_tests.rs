@@ -198,3 +198,131 @@ fn the_strip_left_of_the_book_is_outside() {
     assert!(outside_screen((-100, 100), size, false, false), "no book");
     assert!(!outside_screen((50, 50), size, true, false), "screen");
 }
+
+/// The jukebox plays its discs in the order of the slots, round and round; alone, a disc comes again.
+#[test]
+fn the_next_disc_of_a_jukebox() {
+    let next = |playing: i32, discs: &[usize]| playing_next(playing, |s| discs.contains(&s));
+    assert_eq!(next(-1, &[0, 5]), Some(0));
+    assert_eq!(next(0, &[0, 5]), Some(5));
+    assert_eq!(next(5, &[0, 5]), Some(0));
+    assert_eq!(next(26, &[3]), Some(3));
+    assert_eq!(next(5, &[5]), Some(5));
+    assert_eq!(next(27, &[0, 1]), Some(1), "past the last slot");
+    assert_eq!(next(4, &[]), None);
+}
+
+/// Every stack goes everywhere, 64 at most.
+struct Any;
+
+impl Rules for Any {
+    fn max_stack(&self, _: &ItemStack) -> i32 {
+        64
+    }
+    fn equip_slot(&self, _: &ItemStack) -> u8 {
+        0
+    }
+    fn is_fuel(&self, _: &ItemStack) -> bool {
+        true
+    }
+    fn smeltable(&self, _: &ItemStack) -> bool {
+        true
+    }
+    fn is_potion(&self, _: &ItemStack) -> bool {
+        true
+    }
+    fn brew_fuel(&self, _: &ItemStack) -> bool {
+        true
+    }
+    fn brew_ingredient(&self, _: &ItemStack) -> bool {
+        true
+    }
+}
+
+const ENTER: winit::keyboard::KeyCode = winit::keyboard::KeyCode::Enter;
+const RIGHT_ARROW: winit::keyboard::KeyCode = winit::keyboard::KeyCode::ArrowRight;
+
+fn key(code: winit::keyboard::KeyCode) -> FocusKey {
+    FocusKey { code, repeat: false, shift: false, ctrl: false, alt: false }
+}
+
+impl Hand {
+    /// Key pressed `ms` after the previous one, slot `slot` having the focus.
+    fn key(&mut self, k: FocusKey, slot: usize, ms: u64) -> Vec<(i16, i8, i32)> {
+        self.now += Duration::from_millis(ms);
+        sent(&self.screens.focus_press(&self.inv, k, Some(slot), true, &Any, self.now))
+    }
+
+    fn key_up(&mut self, slot: usize, shift: bool, ctrl: bool) -> Vec<(i16, i8, i32)> {
+        sent(&self.screens.focus_release(&self.inv, Some(slot), shift, ctrl))
+    }
+}
+
+/// Enter on a slot, the hand empty: left click; with Ctrl the right one, with Shift the quick move,
+/// with Alt the copy of the creative mode. The key coming up then does nothing.
+#[test]
+fn enter_takes_the_stack_of_the_focused_slot() {
+    let taken = |k: FocusKey| {
+        let mut h = Hand::new();
+        h.inv.menu[9] = Some(stack(1, 10));
+        let clicks = h.key(k, 9, 1000);
+        h.inv.carried = Some(stack(1, 10));
+        assert_eq!(h.key_up(9, k.shift, k.ctrl), [], "{k:?}");
+        clicks
+    };
+    assert_eq!(taken(key(ENTER)), [(9, 0, 0)]);
+    assert_eq!(taken(FocusKey { ctrl: true, ..key(ENTER) }), [(9, 1, 0)]);
+    assert_eq!(taken(FocusKey { shift: true, ..key(ENTER) }), [(9, 0, 1)]);
+    assert_eq!(taken(FocusKey { alt: true, ..key(ENTER) }), [(9, 0, 3)]);
+    assert_eq!(taken(FocusKey { repeat: true, ..key(ENTER) }), []);
+}
+
+/// Enter held with an item in the hand while the arrows go from slot to slot shares the item between
+/// them when it comes up; pressed and let go on one slot, it puts it down there.
+#[test]
+fn enter_held_shares_the_item_between_the_slots() {
+    let mut h = Hand::new();
+    h.inv.carried = Some(stack(1, 10));
+    assert_eq!(h.key(key(ENTER), 9, 1000), []);
+    assert_eq!(h.key(key(RIGHT_ARROW), 10, 1000), []);
+    assert_eq!(h.key(key(RIGHT_ARROW), 11, 1000), []);
+    let shared = h.key_up(11, false, false);
+    assert_eq!(shared, [(-999, 0, 5), (9, 1, 5), (10, 1, 5), (11, 1, 5), (-999, 2, 5)]);
+    let right = FocusKey { ctrl: true, ..key(ENTER) };
+    assert_eq!(h.key(right, 12, 1000), []);
+    assert_eq!(h.key_up(12, false, true), [(-999, 4, 5), (12, 5, 5), (-999, 6, 5)]);
+}
+
+/// Enter twice in less than 250 ms on the same slot gathers the stack; not after an arrow, nor later.
+#[test]
+fn a_double_press_gathers() {
+    let gathered = |between: Option<usize>, ms: u64| {
+        let mut h = Hand::new();
+        h.inv.menu[9] = Some(stack(1, 10));
+        h.key(key(ENTER), 9, 1000);
+        h.inv.carried = h.inv.menu[9].take();
+        h.key_up(9, false, false);
+        if let Some(slot) = between {
+            h.key(key(RIGHT_ARROW), slot, 10);
+        }
+        h.key(key(ENTER), 9, ms);
+        h.key_up(9, false, false) == [(9, 0, 6)]
+    };
+    assert!(gathered(None, 249));
+    assert!(!gathered(None, 250));
+    assert!(!gathered(Some(10), 10));
+}
+
+/// Under the keyboard the item held glides to the focused slot: 63 % of the way in 50 ms.
+#[test]
+fn the_held_item_glides_to_the_focus() {
+    let mut held = HeldItem::default();
+    let now = Instant::now();
+    crate::input_mode::frame(Some((5.0, 5.0)), Some(Some((100, 40, 18, 18))));
+    assert_eq!(held.corner(None, now), Some((102.0, 38.0)));
+    crate::input_mode::frame(Some((5.0, 5.0)), Some(Some((200, 40, 18, 18))));
+    let then = now + Duration::from_millis(50);
+    assert_eq!(held.corner(None, then), Some((165.0, 38.0)));
+    crate::input_mode::frame(Some((30.5, 40.5)), None);
+    assert_eq!(held.corner(Some((30.5, 40.5)), then), Some((22.0, 32.0)), "back under the mouse");
+}

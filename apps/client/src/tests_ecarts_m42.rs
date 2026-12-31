@@ -243,7 +243,7 @@ fn screen_button(options: &str, index: u8) -> (bool, Vec<i8>) {
     (binds.is(crate::keys::PICK, input), binds.screen_swaps(input))
 }
 
-/// A side button bound to hotbar keys swaps the hovered slot with each of them, the offhand key alone
+/// A side button bound to hotbar keys swaps the hovered slot with the first of them, the offhand key alone
 /// when it is bound to it; with an item held it puts nothing down, its release sends its own number,
 /// which the menu ignores.
 #[test]
@@ -251,7 +251,7 @@ fn side_buttons_do_what_their_screen_keys_do() {
     let side = 3;
     assert_eq!(screen_button("", side), (false, vec![]));
     let two = "key_key.hotbar.3:key.mouse.4\nkey_key.hotbar.7:key.mouse.4";
-    assert_eq!(screen_button(two, side), (false, vec![2, 6]));
+    assert_eq!(screen_button(two, side), (false, vec![2]));
     assert_eq!(screen_button(&format!("{two}\nkey_key.swapOffhand:key.mouse.4"), side), (false, vec![40]));
     assert_eq!(screen_button("key_key.pickItem:key.mouse.4", side), (true, vec![]));
 
@@ -259,10 +259,10 @@ fn side_buttons_do_what_their_screen_keys_do() {
     let mut inv = PlayerInventory::default();
     inv.menu[9] = stack(1);
     let mut screens = Screens::default();
-    let swaps = [2, 6];
+    let swaps = [2];
     let button = ScreenButton { index: side, picks: false, swaps: &swaps };
     let swapped = screens.press_at(&inv, button, Some(9), false, false, false);
-    assert_eq!(swapped, [2, 6].map(|to| Click { slot: 9, button: to, mode: 2 }));
+    assert_eq!(swapped, [Click { slot: 9, button: 2, mode: 2 }]);
     assert_eq!(screens.press_at(&inv, button, None, true, false, false), [], "outside the screen");
     let pick = ScreenButton { index: side, picks: true, swaps: &[] };
     let cloned = screens.press_at(&inv, pick, Some(9), false, false, true);
@@ -557,7 +557,7 @@ fn container_screens_shape_the_mouse() {
     }
 }
 
-/// The creative inventory: the other tabs (inside their outline), the scroll bar and the search field.
+/// The creative inventory: the other tabs, the scroll bar and the search field.
 #[test]
 fn creative_inventory_shapes_the_mouse() {
     use crate::creative::{Params, Received};
@@ -585,8 +585,9 @@ fn creative_inventory_shapes_the_mouse() {
     let params = Params { features: vec!["minecraft:vanilla".to_owned()], permission: false, generation: 0 };
     screen.update_lists(&world.data, &Received::default(), params, &[], None);
     assert_eq!(at(&mut screen, (10, -20)), Cursor::Arrow, "the tab shown");
-    assert_eq!(at(&mut screen, (28, -27)), Cursor::Hand, "the next one");
-    assert_eq!(at(&mut screen, (27, -27)), Cursor::Arrow, "its outline");
+    assert_eq!(at(&mut screen, (27, -28)), Cursor::Hand, "the next one");
+    assert_eq!(at(&mut screen, (26, -27)), Cursor::Arrow, "between them");
+    assert_eq!(at(&mut screen, (27, -29)), Cursor::Arrow, "above");
     assert_eq!(at(&mut screen, (188, 129)), Cursor::Hand);
     screen.bar_drag = true;
     assert_eq!(at(&mut screen, (188, 129)), Cursor::ResizeNs);
