@@ -262,6 +262,35 @@ impl App {
         self.debug.modifier_down = false;
     }
 
+    /// Key of the friends list in the game.
+    pub(crate) fn friends_key(&mut self) {
+        if menus::friends_available() {
+            self.menus.open_over_game(menus::Id::Friends);
+            self.keys.clear();
+            self.grab(false);
+            self.debug.modifier_down = false;
+        }
+    }
+
+    /// Key of the friends list over the title screen or in a menu; false if it is not for it (another
+    /// screen, a text being typed).
+    pub(crate) fn friends_key_in_menus(&mut self) -> bool {
+        if !menus::friends_available() || self.exact.dialog.is_some() || self.chat.confirm.is_some() {
+            return false;
+        }
+        if self.menus.is_open() {
+            let Some(actions) = self.menus.friends_key(&mut self.options) else { return false };
+            self.menu_actions(actions);
+            return true;
+        }
+        let title = self.front.is_open() && self.front.on_title() && self.front.gives_way();
+        if title {
+            self.menus.outside = true;
+            self.menus.open(menus::Id::Friends, false);
+        }
+        title
+    }
+
     /// Writing of `options.txt`, then `client_information` if the information changed
     /// since the last send (§ 4.4).
     pub(crate) fn save_options(&mut self) {

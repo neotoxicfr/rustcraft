@@ -69,6 +69,7 @@ pub const CHAT: usize = 11;
 pub const PLAYERLIST: usize = 12;
 pub const PICK: usize = 13;
 pub const COMMAND: usize = 14;
+pub const FRIENDS: usize = 15;
 pub const SOCIAL: usize = 16;
 pub const TOGGLE_GUI: usize = 17;
 pub const SPECTATOR_SHADER: usize = 18;
@@ -93,6 +94,7 @@ const N: usize = 42;
 pub(crate) enum Opens {
     Advancements,
     Social,
+    Friends,
     SpectatorMenu,
 }
 
@@ -101,6 +103,7 @@ pub(crate) fn opens(i: usize) -> Option<Opens> {
     match i {
         ADVANCEMENTS => Some(Opens::Advancements),
         SOCIAL => Some(Opens::Social),
+        FRIENDS => Some(Opens::Friends),
         SPECTATOR_HOTBAR => Some(Opens::SpectatorMenu),
         _ => None,
     }
@@ -461,7 +464,8 @@ impl App {
         false
     }
 
-    /// Global keys (all screens, except F3 held): fullscreen and screenshot.
+    /// Global keys (all screens, except F3 held): fullscreen, screenshot, and the friends list over the
+    /// title screen and the pause menu.
     fn global_input(&mut self, inp: Input) -> bool {
         if self.debug.modifier_down {
             return false;
@@ -477,7 +481,7 @@ impl App {
             self.take_screenshot();
             return true;
         }
-        false
+        self.binds.is(FRIENDS, inp) && self.friends_key_in_menus()
     }
 
     /// Window closing: refused if Alt+F4 is held and `quitShortcuts` disabled.
@@ -609,6 +613,7 @@ impl App {
                     self.debug.modifier_down = false;
                 }
                 Some(Opens::Social) => self.social_key(),
+                Some(Opens::Friends) => self.friends_key(),
                 Some(Opens::SpectatorMenu) => self.act.spectator_press(),
                 None => {}
             },
@@ -780,6 +785,7 @@ mod tests {
             (PLAYERLIST, "key.playerlist"),
             (PICK, "key.pickItem"),
             (COMMAND, "key.command"),
+            (FRIENDS, "key.friends"),
             (SOCIAL, "key.otherPlayers"),
             (TOGGLE_GUI, "key.toggleGui"),
             (SPECTATOR_SHADER, "key.toggleSpectatorShaderEffects"),

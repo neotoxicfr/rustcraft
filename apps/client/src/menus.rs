@@ -991,6 +991,19 @@ impl Menus {
         !self.stack.is_empty()
     }
 
+    /// Key of the friends list with a menu open: it opens the list over the pause menu and closes it,
+    /// unless it goes to its search field. `None`: the key is not for it.
+    pub(crate) fn friends_key(&mut self, o: &mut Options) -> Option<Vec<Action>> {
+        let top = self.stack.last()?;
+        let mut out = Vec::new();
+        match top.id {
+            Id::Friends if !top.panel.typing() => self.pop(o, &mut out),
+            Id::Pause => self.open(Id::Friends, false),
+            _ => return None,
+        }
+        Some(out)
+    }
+
     /// True if the top screen is waiting for the key of a reassignment (physical code required).
     pub fn waiting_key(&self) -> bool {
         self.stack.last().is_some_and(|s| s.waiting.is_some())
@@ -1529,6 +1542,8 @@ impl Menus {
                 let below = &mut self.stack[n - 2];
                 widgets::centered(gui, q, &below.title, gui.width as i32 / 2, title_y(below.id), 0xffff_ffff);
                 below.panel.draw(gui, q, None, time);
+                // The screen below asks for no cursor: only the one on top has the last input.
+                widgets::take_cursor();
                 gui.next_layer();
             }
             gui.blur(blur);
@@ -1541,6 +1556,7 @@ impl Menus {
             let below = &mut self.stack[n - 2];
             widgets::centered(gui, q, &below.title, gui.width as i32 / 2, 12, 0xffff_ffff);
             below.panel.draw(gui, q, None, time);
+            widgets::take_cursor();
             gui.next_layer();
             widgets::ingame_background(gui);
             gui.next_layer();

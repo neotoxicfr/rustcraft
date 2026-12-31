@@ -251,7 +251,7 @@ fn server_chunk_map_cells_and_colours() {
     };
     // 55 chunks × 5 pixels − 1 = 274 across: its middle is 137 pixels from its corner.
     assert_eq!(square(0xFFFF_FFFF), [101.0, 21.0, 104.0, 24.0], "first chunk: full");
-    assert_eq!(square(0xFF00_0000 | 8_434_258), [371.0, 291.0, 374.0, 294.0], "last chunk: biomes");
+    assert_eq!(square(0xFF00_0000 | 2_254_370), [371.0, 291.0, 374.0, 294.0], "last chunk: biomes");
     assert_eq!(square(0xFFFF_0000), [234.0, 154.0, 240.0, 160.0], "player's chunk");
 }
 

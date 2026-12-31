@@ -158,6 +158,7 @@ impl App {
                 if shown.is_some_and(crate::world_options::is_overlay) {
                     // Friends opened from the title screen: it stays around the panel.
                     self.front.draw(&mut r.gui, &q, &self.options, None, time);
+                    crate::widgets::take_cursor();
                 }
                 if shown.is_some() {
                     let er = r.entities.as_mut();

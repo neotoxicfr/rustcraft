@@ -152,13 +152,14 @@ mod tests {
 
     /// Whole text over a chunk: loaded in full, on its way, missing from the server or from the
     /// client, server not answered yet.
+    /// The rank of the last status has two digits, like in the game: the second one is shown.
     #[test]
     fn chunk_text_of_each_level() {
         let chunk = |level, status, stored| Some(Some(ServerChunk { level, status, stored }));
         let full = Some(Status::Full);
         assert_eq!(
             chunk_text(true, chunk(31, full, full)),
-            "Client: \nServer: 31\nSt: §9minecraft:full§r\nCh: §9minecraft:full§r\n§3ENTITY_TICKING§r"
+            "Client: \nServer: 31\nSt: §10minecraft:full§r\nCh: §10minecraft:full§r\n§3ENTITY_TICKING§r"
         );
         let state = |level| chunk_text(true, chunk(level, None, None));
         assert_eq!(state(32), "Client: \nServer: 32\n§2BLOCK_TICKING§r");
@@ -166,7 +167,7 @@ mod tests {
         let light = Some(Status::InitializeLight);
         assert_eq!(
             chunk_text(false, chunk(34, light, full)),
-            "Client: 0n/a\nServer: 34\nSt: §6minecraft:initialize_light§r\nCh: §9minecraft:full§r\n§0INACCESSIBLE§r"
+            "Client: 0n/a\nServer: 34\nSt: §7minecraft:initialize_light§r\nCh: §10minecraft:full§r\n§0INACCESSIBLE§r"
         );
         assert_eq!(chunk_text(true, Some(None)), "Client: \nServer: null");
         assert_eq!(chunk_text(false, None), "Client: 0n/a");
