@@ -569,6 +569,29 @@ fn equipment_worn_to_its_end_is_lost() {
     }
 }
 
+/// So is the armor that shears take off a wolf.
+#[test]
+fn sheared_equipment_worn_to_its_end_is_lost() {
+    let Some(mut p) = world("2641-shears-broken") else { return };
+    let slot = 36 + p.s.held as usize;
+    let body = super::mob::slot_index("body").expect("slot");
+    let max = p.s.life.items.max_damage(&stack("minecraft:wolf_armor"));
+    assert_eq!(max, 64);
+    for (damage, dropped) in [(max - 1, 1), (max, 0)] {
+        p.s.slots[slot] = Some(stack("minecraft:shears"));
+        let mut m = mob(&mut p, Kind::Wolf, [216.5, -59.0, 216.5]);
+        m.owner = Some(p.s.uuid);
+        m.equipment[body] = Some(Stack {
+            components: Some(Nbt::Compound(vec![("minecraft:damage".into(), Nbt::Int(damage))])),
+            ..stack("minecraft:wolf_armor")
+        });
+        let before = p.s.life.drops.len();
+        assert!(p.s.shear_equipment(&mut m, slot), "damage {damage}");
+        assert!(m.equipment[body].is_none(), "damage {damage}");
+        assert_eq!(p.s.life.drops.len() - before, dropped, "damage {damage}");
+    }
+}
+
 /// The dust of a landing is that of the block as it was before the mob stepped on it: ore still
 /// unlit.
 #[test]
