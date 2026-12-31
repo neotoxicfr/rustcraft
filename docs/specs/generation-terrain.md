@@ -734,7 +734,8 @@ outside the server the block tags are not bound
 7. (Settled) **Next to old chunks** (§ 11): compared with chunks the official server made next to
    and in worlds of 26.3 (same seed, then another one) and of before 1.18 (scenes `worldgen/old-*` of `tools/compare`).
    One thing depends on the order of the game: a decorated chunk of the old world gives its neighbours
-   its quarts or, once it has been read again up to its decoration, the biomes of its blocks. We always give the quarts.
+   its quarts or, once it has been read again up to its decoration, the biomes of its blocks (§ 11.3). We always give
+   those of the blocks.
 8. **Biome of the caves**: read at the quart y = 0 of the source chunk's corner, without blur; the value cached
    per chunk in the region is the same computation (assumed).
 9. Content specific to 26.3 (`sulfur_caves`, `cinnabar`, `sulfur`, `dappled_forest`): rules taken

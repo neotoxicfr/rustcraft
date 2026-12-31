@@ -1125,10 +1125,10 @@ impl Entity {
                 if path.linear || target.0 == last.0 {
                     st.push(target, interval as f32);
                 } else {
-                    let total: i32 = path.steps.iter().map(|s| s.1).sum();
-                    let mut covered = 0;
+                    let total: i32 = path.steps.iter().fold(0, |sum, s| sum.saturating_add(s.1));
+                    let mut covered = 0i32;
                     for &(to, took) in &path.steps {
-                        covered += took;
+                        covered = covered.saturating_add(took);
                         // It turns along the whole way.
                         let (y, x) = if (yaw, pitch) == (last.1, last.2) || total <= 0 {
                             (yaw, pitch)

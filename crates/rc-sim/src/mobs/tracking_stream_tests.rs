@@ -335,8 +335,10 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// pushes once, sources and running part together; with both put back "21a27f08…265d", 332,328 comes
 /// back, with the sine alone "7ca1eb7c…19f9", 332,446 (checked). With the sine
 /// of 26.4.1 the former current changes nothing here (checked).
+/// Then by the stare, the spat item and the gift of a cat, aimed with that same table; without it there
+/// "ae9553f9…4ce6", 344,043 comes back (checked).
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("ae9553f98ef2cb581877b95301346cea0e3d9916e2157b88e7a15fe8ca004ce6", 344_043);
+    ("a5469c77eb3a8d6e081eff0b5bb01918945c8ed73c7680cdc7c0556e6150801d", 344_043);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).
