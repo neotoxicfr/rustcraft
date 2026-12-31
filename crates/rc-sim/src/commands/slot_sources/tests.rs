@@ -278,3 +278,21 @@ fn a_count_does_not_open_a_sealed_chest() {
     let _ = operator(&mut p, &format!("execute if slots block 2 -60 2 {}", only(all, "dirt")));
     assert!(!sealed(&p), "not opened by a read");
 }
+
+/// `this` in another world than the command: its slots are read, and written, where it is.
+#[test]
+fn this_is_read_in_its_own_world() {
+    let (mut p, _dir) = new_world("slot-source-worlds");
+    fill_hotbar(&mut p, &[("apple", 3)]);
+    let mine = "{type:slot_range,source:this,slots:\"hotbar.0\"}";
+    let there = "execute in minecraft:the_nether run";
+    assert_eq!(result(&mut p, &format!("{there} execute if items entity @s {mine} apple")), 3);
+    assert_eq!(result(&mut p, &format!("{there} item modify entity @s {mine} {{type:set_count,count:7}}")), 1);
+    assert_eq!(hotbar(&p)[0], "apple 7");
+    // A stand of the overworld, the command in the Nether.
+    result(&mut p, "summon minecraft:armor_stand 2 -60 2");
+    result(&mut p, "item replace entity @e[type=minecraft:armor_stand,limit=1] weapon.mainhand with stone 5");
+    let held = "{type:slot_range,source:this,slots:\"weapon.mainhand\"}";
+    let stand = "execute as @e[type=minecraft:armor_stand,limit=1] in minecraft:the_nether";
+    assert_eq!(result(&mut p, &format!("{stand} if items entity @s {held} stone")), 5);
+}

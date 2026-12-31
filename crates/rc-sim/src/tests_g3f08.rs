@@ -155,7 +155,7 @@ fn compute_values_errors_and_messages() {
         (r, last(t))
     };
     let (r, m) = c(&mut t, "compute default integer {type:\"minecraft:sub\",left:-2147483648,right:1}");
-    f.eq("sub overflow", (r, m), ((false, 0), ("command.compute.result.unnamed.invalid".into(), vec!["integer overflow".into()])));
+    f.eq("sub overflow", (r, m), ((false, 0), ("commands.compute.result.unnamed.invalid".into(), vec!["integer overflow".into()])));
     let (r, m) = c(&mut t, "compute default integer {type:\"minecraft:div\",left:-2147483648,right:-1}");
     // Since 26.4.1 (26.3 gave the lowest number back).
     f.eq("div overflow", (r, m.1), ((false, 0), vec!["integer overflow".to_owned()]));
@@ -174,19 +174,19 @@ fn compute_values_errors_and_messages() {
     f.eq("bare number", (r, keys), ((false, 0), vec!["argument.resource_or_id.no_such_element".into(), String::new()]));
     let k = |v: &str| format!("{{type:\"minecraft:constant\",value:{v}}}");
     let (r, m) = c(&mut t, &format!("compute default float {}", k("2.5")));
-    f.eq("rounded", (r, m), ((true, 2), ("command.compute.result.unnamed.rounded".into(), vec!["2.5".into(), "2".into()])));
+    f.eq("rounded", (r, m), ((true, 2), ("commands.compute.result.unnamed.rounded".into(), vec!["2.5".into(), "2".into()])));
     let (r, m) = c(&mut t, &format!("compute default float {}", k("3.0")));
-    f.eq("exact float", (r, m.0), ((true, 3), "command.compute.result.unnamed.exact".into()));
+    f.eq("exact float", (r, m.0), ((true, 3), "commands.compute.result.unnamed.exact".into()));
     // Scaled: compared with the unscaled value, so "rounded" although 3 × 2 is exact.
     let (r, m) = c(&mut t, &format!("compute default float {} 2", k("3.0")));
-    f.eq("scaled", (r, m.0), ((true, 6), "command.compute.result.unnamed.rounded".into()));
+    f.eq("scaled", (r, m.0), ((true, 6), "commands.compute.result.unnamed.rounded".into()));
     let (r, m) = c(&mut t, "compute default float {type:\"minecraft:div\",left:1,right:0}");
     f.eq("infinite", (r, m.1), ((false, 0), vec!["Infinity".to_owned()]));
     // Ceiling and rounding through an integer: NaN gives 0.
     let (r, _) = c(&mut t, "compute default float {type:\"minecraft:ceil\",input:{type:\"minecraft:mod\",left:1,right:0}}");
     f.eq("ceil NaN", r, (true, 0));
     let (r, m) = c(&mut t, "compute default integer t:five");
-    f.eq("named", (r, m), ((true, 5), ("command.compute.result.named.exact".into(), vec!["t:five".into(), "5".into()])));
+    f.eq("named", (r, m), ((true, 5), ("commands.compute.result.named.exact".into(), vec!["t:five".into(), "5".into()])));
     let (r, _) = c(&mut t, &format!("compute entity @s integer {}", k("4")));
     f.eq("entity context", r, (true, 4));
     f.done();

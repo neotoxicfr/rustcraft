@@ -1245,15 +1245,10 @@ impl Server {
         let reg = provider_registry(float);
         let text = p.arg(seg, "provider").unwrap_or_default();
         let t = text.trim();
-        let (name, provider) = if t.starts_with('{') || t.starts_with('[') {
+        // Like the argument: an identifier as soon as it reads as one (`5`), or else a value (`+5`).
+        let (name, provider) = if crate::pack_check::id(t).is_none() {
             let n = snbt::parse(t).map_err(|_| Fail(tr!("argument.resource_or_id.failed_to_parse", t.to_owned())))?;
-            let v = super::cmds_s9b::nbt_to_json(&n);
-            // The game decodes the content as soon as the argument is read and refuses what it cannot read.
-            let exists = |r: &str, id: &str| self.life.pack.get(r, &args::id(id)).is_some();
-            if !provider_direct_ok(&v, float, &exists) {
-                return Err(Fail(tr!("argument.resource_or_id.failed_to_parse", t.to_owned())));
-            }
-            (None, v)
+            (None, super::cmds_s9b::nbt_to_json(&n))
         } else {
             let id = args::id(t);
             if self.life.pack.get(reg, &id).is_none() {
@@ -1451,75 +1446,6 @@ impl Server {
 /// Registry of a context numeric provider.
 fn provider_registry(float: bool) -> &'static str {
     if float { "context_float_provider" } else { "context_int_provider" }
-}
-
-/// Numeric provider written inline, as the game's decoder accepts it: a number, or a
-/// compound whose `type` is known and whose required fields are present and readable (nested
-/// providers are checked in turn; conditions, targets, attributes and paths
-/// are only checked for presence). `exists(registry, id)`: element of the data registry.
-fn provider_direct_ok(v: &serde_json::Value, float: bool, exists: &dyn Fn(&str, &str) -> bool) -> bool {
-    use serde_json::Value;
-    let o = match v {
-        Value::Number(_) | Value::Bool(_) => return true,
-        Value::Object(o) => o,
-        _ => return false,
-    };
-    let Some(ty) = o.get("type").and_then(Value::as_str) else { return false };
-    let ty = args::id(ty);
-    let Some(ty) = ty.strip_prefix("minecraft:") else { return false };
-    // Nested provider: existing registry reference, or inline content.
-    let holder = |x: &Value, f: bool| match x {
-        Value::String(id) => exists(provider_registry(f), id),
-        _ => provider_direct_ok(x, f, exists),
-    };
-    let req = |k: &str, f: bool| o.get(k).is_some_and(|x| holder(x, f));
-    let opt = |k: &str, f: bool| o.get(k).is_none_or(|x| holder(x, f));
-    let present = |k: &str| o.contains_key(k);
-    let string = |k: &str| o.get(k).is_some_and(Value::is_string);
-    // List of providers, or a single one (the `#…` tags of this registry do not exist).
-    let set = |k: &str| match o.get(k) {
-        Some(Value::Array(a)) => a.iter().all(|x| holder(x, float)),
-        Some(x) => holder(x, float),
-        None => false,
-    };
-    match ty {
-        "constant" => o.get("value").is_some_and(|x| x.is_number() || x.is_boolean()),
-        "abs" | "negate" => req("input", float),
-        "ceil" | "cos" | "floor" | "round" | "sin" | "sqrt" | "truncate" if float => req("input", true),
-        "from_int" if float => req("input", false),
-        "from_float" if !float => req("input", true),
-        "avg" | "max" | "min" | "mul" | "add" => set("inputs"),
-        "length" if float => set("inputs"),
-        "sub" | "mod" | "div" => req("left", float) && req("right", float),
-        "floor_mod" | "floor_div" if !float => req("left", false) && req("right", false),
-        "pow" => req("base", float) && req("exponent", float),
-        "uniform" => req("min", float) && req("max", float),
-        "binomial" if !float => req("n", false) && req("p", true),
-        "conditional" => present("condition") && req("on_true", float) && opt("on_false", float),
-        "number_dispatcher" => {
-            let cases = match o.get("cases") {
-                Some(Value::Array(a)) => {
-                    a.iter().all(|c| c.get("condition").is_some() && c.get("value").is_some_and(|x| holder(x, float)))
-                }
-                _ => false,
-            };
-            cases && opt("default", float)
-        }
-        "weighted_list" => match o.get("distribution") {
-            Some(Value::Array(a)) if !a.is_empty() => a.iter().all(|w| {
-                w.get("data").is_some_and(|x| holder(x, float))
-                    && w.get("weight").and_then(Value::as_f64).is_some_and(|x| x as i32 >= 0)
-            }),
-            _ => false,
-        },
-        "environment_attribute" if float => {
-            o.get("attribute").and_then(Value::as_str).is_some_and(crate::env_attr::is_number)
-        }
-        "enchantment_level" if float => present("amount"),
-        "storage" => string("storage") && string("path") && opt("fallback", float),
-        "score" if !float => present("target") && string("score") && opt("fallback", false),
-        _ => false,
-    }
 }
 
 fn as_f64(v: &Nbt) -> Option<f64> {
@@ -1733,9 +1659,14 @@ mod tests {
     /// Inline providers: what the game's decoder accepts or refuses.
     #[test]
     fn inline_providers() {
-        let exists = |r: &str, id: &str| r == "context_int_provider" && args::id(id) == "minecraft:known";
+        let version = std::sync::Arc::new(rc_testdata::version_data().expect("game data cache missing"));
+        let mut names = rc_commands::Data::from_shared_version(&version);
+        names.set_registry("minecraft:context_int_provider", vec!["minecraft:known".to_owned()]);
+        names.set_registry("minecraft:context_float_provider", Vec::new());
         let ok = |s: &str, f: bool| {
-            provider_direct_ok(&super::super::cmds_s9b::nbt_to_json(&snbt::parse(s).unwrap()), f, &exists)
+            let text: Vec<char> = s.chars().collect();
+            let v = rc_commands::snbt::parse_argument(&mut rc_commands::reader::Reader::new(&text, 0)).unwrap();
+            crate::pack_check::in_command(&names, &format!("minecraft:{}", provider_registry(f)), &v).is_ok()
         };
         assert!(ok("{type:\"minecraft:constant\",value:7}", false));
         assert!(ok("{type:constant,value:1b}", true));
@@ -1760,7 +1691,8 @@ mod tests {
         assert!(ok("{type:weighted_list,distribution:[{data:1,weight:2}]}", false));
         assert!(!ok("{type:weighted_list,distribution:[]}", false));
         assert!(!ok("{type:weighted_list,distribution:[{data:1,weight:-1}]}", false));
-        assert!(ok("{type:conditional,condition:{condition:\"minecraft:survives_explosion\"},on_true:1}", false));
+        assert!(ok("{type:conditional,condition:{type:\"minecraft:survives_explosion\"},on_true:1}", false));
+        assert!(!ok("{type:conditional,condition:{type:nope},on_true:1}", false));
         assert!(!ok("{type:conditional,on_true:1}", false));
         assert!(ok("{type:number_dispatcher,cases:[{condition:x,value:1}],default:2}", true));
         assert!(!ok("{type:storage,storage:\"t:t\"}", false));

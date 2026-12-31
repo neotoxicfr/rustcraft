@@ -241,6 +241,8 @@ mod tests {
             "test:predicate/yes",
             r#"{"type":"minecraft:inverted","term":{"type":"minecraft:killed_by_player"}}"#,
         );
+        let ids = ["a", "b", "by_value", "twice", "yes"].map(|name| format!("test:{name}"));
+        p.s.cmd.data.set_registry("minecraft:predicate", ids.to_vec());
         let refused = [
             "{type:\"minecraft:all_of\",terms:[\"test:a\"]}",
             "{type:\"minecraft:inverted\",term:\"test:b\"}",

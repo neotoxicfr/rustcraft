@@ -399,6 +399,13 @@ fn suggestion_list_owns_its_edges() {
             right
         };
     }
+    // The right button takes nothing: the text stays, the list too.
+    let typed = |chat: &crate::chat::Chat| chat.input.as_ref().map(|i| i.text.iter().collect::<String>());
+    let before = typed(&chat);
+    let mut bed = Bed::default();
+    let clicked = click_in_chat(&mut cmd, &mut chat, &mut bed, &gui, (10.0, 220.0), false, false);
+    assert_eq!((clicked, typed(&chat)), (ChatClick::Done, before));
+    assert!(cmd.has_list());
     for (point, inside) in [
         ((right as f32 + 0.5, 210.0), true),
         ((right as f32 + 1.0, 210.0), false),

@@ -121,13 +121,14 @@ fn tp_moves_an_entity_of_the_source_world_there() {
 fn a_predicate_reads_this_where_it_lives_and_the_place_in_the_source_world() {
     let mut p = pig_in_each_world("predicate");
     run(&mut p, "execute in minecraft:the_nether run setblock 0 70 0 minecraft:gold_block");
-    let is_pig = "{condition:\"minecraft:entity_properties\",entity:\"this\",predicate:{type:\"minecraft:pig\"}}";
-    let on_gold = "{condition:\"minecraft:location_check\",predicate:{block:{blocks:\"minecraft:gold_block\"}}}";
+    let is_pig = "{type:\"minecraft:entity_properties\",entity:\"this\",predicate:{entity_type:\"minecraft:pig\"}}";
+    let on_gold = "{type:\"minecraft:location_check\",predicate:{block:{blocks:\"minecraft:gold_block\"}}}";
+    let both = format!("{{type:\"minecraft:all_of\",terms:[{is_pig},{on_gold}]}}");
     let pig_in_nether = "execute as @e[tag=overworld] in minecraft:the_nether positioned 0 70 0";
     assert_eq!(count(&mut p, &format!("{pig_in_nether} if predicate {is_pig}")), 1, "this read where it lives");
-    assert_eq!(count(&mut p, &format!("{pig_in_nether} if predicate [{is_pig},{on_gold}]")), 1, "both worlds");
+    assert_eq!(count(&mut p, &format!("{pig_in_nether} if predicate {both}")), 1, "both worlds");
     let pig_in_overworld = "execute as @e[tag=overworld] positioned 0 70 0";
-    assert_eq!(count(&mut p, &format!("{pig_in_overworld} if predicate [{is_pig},{on_gold}]")), 0, "no gold there");
+    assert_eq!(count(&mut p, &format!("{pig_in_overworld} if predicate {both}")), 0, "no gold there");
 }
 
 /// The location parts of an entity predicate on `this` read the SOURCE's world at the coordinates
@@ -140,7 +141,7 @@ fn a_location_inside_entity_properties_reads_the_source_world() {
     p.s.in_world(NETHER, |s| s.load_now(&[(1, 0)]));
     run(&mut p, "execute in minecraft:the_nether run setblock 20 70 0 minecraft:gold_block");
     let located = |inside: &str| {
-        format!("{{condition:\"minecraft:entity_properties\",entity:\"this\",predicate:{{location:{{{inside}}}}}}}")
+        format!("{{type:\"minecraft:entity_properties\",entity:\"this\",predicate:{{location:{{{inside}}}}}}}")
     };
     let in_overworld = located("dimension:\"minecraft:overworld\"");
     let in_nether = located("dimension:\"minecraft:the_nether\"");

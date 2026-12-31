@@ -526,7 +526,7 @@ impl Server {
     /// Item modifier (registry identifier or inline content) → JSON functions.
     fn arg_item_modifier(&self, text: &str) -> Result<Value, Fail> {
         let t = text.trim();
-        if t.starts_with('{') || t.starts_with('[') {
+        if t.starts_with(['{', '[', '"', '\'']) {
             let n = super::snbt::parse(t).map_err(|_| Fail(tr!("argument.nbt.expected.compound")))?;
             return Ok(nbt_to_json(&n));
         }
@@ -1176,7 +1176,7 @@ impl Server {
 
     /// Every modifier an attribute holds (saved, equipment, effects, mode), as the lookups of
     /// `/attribute … modifier` see them.
-    fn attr_all_mods(&self, e: E, attr: &str) -> Vec<(String, f64, i32)> {
+    pub(super) fn attr_all_mods(&self, e: E, attr: &str) -> Vec<(String, f64, i32)> {
         match e {
             E::Player => self.player_mods(attr),
             E::Other(i) => {

@@ -198,7 +198,7 @@ fn a_command_effect_protects_a_mannequin_until_it_ends() {
     run(&mut p, &format!("effect give {HIM} minecraft:resistance 1 3"));
     let level = |p: &mut Probe, amplifier: i32, duration: i32| {
         let effect = format!("{{\"minecraft:resistance\":{{amplifier:{amplifier},duration:{duration}}}}}");
-        let predicate = format!("{{condition:\"minecraft:entity_properties\",entity:\"this\",predicate:{{effects:{effect}}}}}");
+        let predicate = format!("{{type:\"minecraft:entity_properties\",entity:\"this\",predicate:{{effects:{effect}}}}}");
         let saved = format!("{{active_effects:[{{id:\"minecraft:resistance\",amplifier:{amplifier}b,duration:{duration}}}]}}");
         run(p, &format!("execute as {HIM} if predicate {predicate}"));
         run(p, &format!("execute if entity @e[type=minecraft:mannequin,nbt={saved}]"));
@@ -229,7 +229,7 @@ fn a_predicate_reads_the_effects_of_a_mob() {
     run(&mut p, "effect give @e[type=minecraft:pig] minecraft:speed infinite 2");
     let has = |amplifier: i32| {
         format!(
-            "execute as @e[type=minecraft:pig] if predicate {{condition:\"minecraft:entity_properties\",entity:\"this\",\
+            "execute as @e[type=minecraft:pig] if predicate {{type:\"minecraft:entity_properties\",entity:\"this\",\
              predicate:{{effects:{{\"minecraft:speed\":{{amplifier:{amplifier}}}}}}}}}"
         )
     };
@@ -255,7 +255,7 @@ fn a_fire_longer_than_its_saved_short_burns_on() {
     assert_eq!(p.s.deco_fire_at(i), 160 * 256 - 1, "one tick burnt");
     let saved = (160 * 256 - 1) as u16 as i16;
     assert_eq!(compound(&p, i).get("Fire"), Some(&Nbt::Short(saved)), "the game's saved form");
-    let burning = "execute as @e[type=minecraft:mannequin] if predicate {condition:\"minecraft:entity_properties\",\
+    let burning = "execute as @e[type=minecraft:mannequin] if predicate {type:\"minecraft:entity_properties\",\
                    entity:\"this\",predicate:{flags:{is_on_fire:true}}}";
     run(&mut p, burning);
     // Announced to a client that comes back in view: burning.

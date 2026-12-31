@@ -7,12 +7,6 @@ use rc_text::{Component, Content};
 
 /// Translation keys of the successes kept for the source alone (sorted, binary search).
 pub(crate) const QUIET: [&str; 100] = [
-    "command.compute.result.named.exact",
-    "command.compute.result.named.invalid",
-    "command.compute.result.named.rounded",
-    "command.compute.result.unnamed.exact",
-    "command.compute.result.unnamed.invalid",
-    "command.compute.result.unnamed.rounded",
     "commands.attribute.base_value.get.success",
     "commands.attribute.base_value.reset.success",
     "commands.attribute.base_value.set.success",
@@ -25,6 +19,12 @@ pub(crate) const QUIET: [&str; 100] = [
     "commands.banlist.none",
     "commands.bossbar.list.bars.none",
     "commands.bossbar.list.bars.some",
+    "commands.compute.result.named.exact",
+    "commands.compute.result.named.invalid",
+    "commands.compute.result.named.rounded",
+    "commands.compute.result.unnamed.exact",
+    "commands.compute.result.unnamed.invalid",
+    "commands.compute.result.unnamed.rounded",
     "commands.data.block.get",
     "commands.data.block.query",
     "commands.data.entity.get",

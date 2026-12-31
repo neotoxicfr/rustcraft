@@ -190,8 +190,9 @@ impl Held {
 
 /// One slot of the walk.
 enum Place<'a> {
-    /// A slot of an entity, or of a container (`None`).
-    World(Option<E>, Slot),
+    /// A slot of an entity, or of a container (`None`), and the world that holds it when it is not
+    /// the one the server works in.
+    World(Option<E>, Slot, Option<&'a str>),
     Held(&'a mut Held, usize),
     /// The slot a holding stack would add at its end.
     New,
@@ -200,7 +201,11 @@ enum Place<'a> {
 impl Place<'_> {
     fn get(&self, w: &mut Walk<'_>) -> Option<Stack> {
         match self {
-            Place::World(of, slot) => w.sv.command_slot_read_of(*of, *slot, &mut w.view).and_then(filled),
+            Place::World(of, slot, None) => w.sv.command_slot_read_of(*of, *slot, &mut w.view).and_then(filled),
+            Place::World(of, slot, Some(world)) => {
+                let read = |sv: &mut Server| sv.command_slot_read_of(*of, *slot, &mut SlotView::default());
+                w.sv.in_world(world, read).and_then(filled)
+            }
             Place::Held(held, at) => held.list[*at].clone(),
             Place::New => None,
         }
@@ -208,7 +213,10 @@ impl Place<'_> {
 
     fn set(&mut self, w: &mut Walk<'_>, v: Option<Stack>) -> bool {
         match self {
-            Place::World(of, slot) => w.sv.command_slot_write_of(*of, *slot, v, &mut w.view),
+            Place::World(of, slot, None) => w.sv.command_slot_write_of(*of, *slot, v, &mut w.view),
+            Place::World(of, slot, Some(world)) => {
+                w.sv.in_world(world, |sv| sv.command_slot_write_of(*of, *slot, v, &mut SlotView::default()))
+            }
             Place::Held(held, at) => held.set(&w.sv.life.items, *at, v),
             Place::New => false,
         }
@@ -218,7 +226,10 @@ impl Place<'_> {
     /// nothing to accept and makes no sound.
     fn changed_inside(&mut self, w: &mut Walk<'_>, v: Stack) {
         match self {
-            Place::World(of, slot) => w.sv.command_slot_rewrite(*of, *slot, v, &mut w.view),
+            Place::World(of, slot, None) => w.sv.command_slot_rewrite(*of, *slot, v, &mut w.view),
+            Place::World(of, slot, Some(world)) => {
+                w.sv.in_world(world, |sv| sv.command_slot_rewrite(*of, *slot, v, &mut SlotView::default()));
+            }
             Place::Held(held, at) => held.list[*at] = Some(v),
             Place::New => {}
         }
@@ -412,16 +423,24 @@ impl Walk<'_> {
     /// The slots of the entity or the container of the command, or of the entity that runs it.
     fn row(&mut self, source: &Value, choose: &mut Choose<'_>, act: &mut dyn Act) {
         let range = source["slots"].as_str().unwrap_or("");
+        // The world of the entity that runs the command, when it is another one (`execute in`). A
+        // player's slots are read wherever they stand.
+        let mut world = None;
         let slots = match (source["source"].as_str().unwrap_or("container"), self.this) {
             ("container", _) => self.sv.holder_slots(self.owner, range),
-            ("this", Some(e)) => vec![(Some(e), self.sv.entity_slot_range(e, range))],
+            ("this", Some(e)) => {
+                if !e.is_player() {
+                    world = self.sv.other_world_holding(e).map(str::to_owned);
+                }
+                vec![(Some(e), self.sv.in_entity_world(e, |sv| sv.entity_slot_range(e, range)))]
+            }
             _ => Vec::new(),
         };
         for (of, slot) in slots.into_iter().flat_map(|(of, slots)| slots.into_iter().map(move |s| (of, s))) {
             if act.is_over() {
                 break;
             }
-            let mut place = Place::World(of, slot);
+            let mut place = Place::World(of, slot, world.as_deref());
             if choose(self, &mut place) {
                 act.on(self, &mut place);
             }
@@ -437,56 +456,16 @@ impl Server {
             return Ok(SlotArg::Range(t.to_owned()));
         }
         let unread = || Fail(tr!("argument.resource_or_id.failed_to_parse", t.to_owned()));
-        if t.starts_with(['{', '[']) {
-            let source = nbt_to_json(&snbt::parse(t).map_err(|_| unread())?);
-            self.check_source(&source, &unread)?;
-            return Ok(SlotArg::Source(source, None));
+        if t.starts_with(['{', '[', '"', '\'']) {
+            // Checked when the command was read: neither badly written nor reading what a command
+            // does not give.
+            return Ok(SlotArg::Source(nbt_to_json(&snbt::parse(t).map_err(|_| unread())?), None));
         }
         let id = args::id(t);
         if self.life.pack.get("slot_source", &id).is_none() {
             return Err(unread());
         }
-        let source = Value::String(id.clone());
-        self.check_source(&source, &unread)?;
-        Ok(SlotArg::Source(source, Some(id)))
-    }
-
-    /// A source that is badly written (`unread`), or that reads what a command does not give, is refused
-    /// before anything moves: taken for a source without slots, `item override` would empty its target.
-    fn check_source(&self, source: &Value, unread: &dyn Fn() -> Fail) -> Result<(), Fail> {
-        let inner = || self.check_source(&source["slot_source"], unread);
-        let written = |good: bool| if good { Ok(()) } else { Err(unread()) };
-        match source {
-            Value::String(id) => {
-                let members = match id.strip_prefix('#') {
-                    Some(tag) => self.life.pack.tag("slot_source", tag).to_vec(),
-                    None => vec![id.clone()],
-                };
-                members.iter().try_for_each(|id| {
-                    self.check_source(&*self.life.pack.enter("slot_source", id).ok_or_else(unread)?, unread)
-                })
-            }
-            Value::Array(terms) => terms.iter().try_for_each(|term| self.check_source(term, unread)),
-            _ => match source["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
-                "empty" => Ok(()),
-                "group" => self.check_source(&source["terms"], unread),
-                "slot_range" => {
-                    written(source["slots"].as_str().is_some_and(|s| rc_commands::args::slot_count(s).is_some()))?;
-                    match &source["source"] {
-                        Value::Null => Ok(()),
-                        Value::String(s) if s == "container" || s == "this" => Ok(()),
-                        _ => Err(Fail(tr!("argument.resource.validation_failed"))),
-                    }
-                }
-                "filtered" => written(source["item_filter"].is_object()).and_then(|()| inner()),
-                "limit_slots" => written(whole(&source["limit"]).is_some_and(|n| n > 0)).and_then(|()| inner()),
-                "contents" => {
-                    let holds = |key: &str| HOLDERS.contains(&args::id(key).as_str());
-                    written(source["component"].as_str().is_some_and(holds)).and_then(|()| inner())
-                }
-                _ => Err(unread()),
-            },
-        }
+        Ok(SlotArg::Source(Value::String(id.clone()), Some(id)))
     }
 
     /// Does `act` on every slot of `source`; number of slots that got through its filters.

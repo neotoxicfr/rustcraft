@@ -1119,7 +1119,7 @@ fn partial_predicates_read_every_number_type() {
     p.s.slots[36 + p.s.held as usize] = Some(Stack { count: 64, ..stack("stick", vec![]) });
     let holds = |count: &str| {
         format!(
-            "execute as @a if predicate {{condition:\"minecraft:entity_properties\",entity:\"this\",\
+            "execute as @a if predicate {{type:\"minecraft:entity_properties\",entity:\"this\",\
              predicate:{{\"minecraft:equipment\":{{mainhand:{{count:{count}}}}}}}}}"
         )
     };

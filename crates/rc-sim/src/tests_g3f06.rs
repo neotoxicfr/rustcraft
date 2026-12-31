@@ -83,6 +83,10 @@ fn write_pack(world: &std::path::Path) {
             r#"{"type":"block_based","environment":{"type":"game_rules","rules":{"advance_time":false}},"structure":"gt:fail","max_ticks":20}"#,
         ),
         ("nofn", r#"{"type":"function","function":"gt:nope","environment":"minecraft:default","structure":"minecraft:empty","max_ticks":5}"#),
+        (
+            "byhand",
+            r#"{"type":"block_based","environment":"minecraft:default","structure":"gt:accept","max_ticks":20,"manual_only":true}"#,
+        ),
     ];
     for (name, body) in tests {
         std::fs::write(pack.join(format!("data/gt/test_instance/{name}.json")), body).expect("test instance");
@@ -206,6 +210,19 @@ fn run_always_pass_lays_out_ticks_and_reports() {
     assert_eq!(w.data(FIRST).status, 2, "finished");
     assert_eq!(w.name(wall), "minecraft:air", "barriers removed after the pass");
     assert!(w.p.s.cmd.tests.runner.as_ref().is_none_or(|r| r.ticked_len() == 0), "nothing left to tick");
+}
+
+/// A test meant for a run by hand stays out as soon as another one is asked for, and runs when it is
+/// alone. Before: it ran with the others.
+#[test]
+fn a_manual_test_only_runs_when_alone() {
+    let mut w = world("manual");
+    for (pattern, count) in [("gt:byhand", "1"), ("gt:*", "3"), ("gt:?yhand", "1")] {
+        assert!(w.cmd(&format!("test run {pattern}")), "{pattern}");
+        let chats = w.chats();
+        let running = chats.iter().find(|c| key(c).as_deref() == Some("commands.test.run.running")).expect("running");
+        assert!(plain(running).contains(count), "{pattern}: {}", plain(running));
+    }
 }
 
 /// Block-based test from a data pack (its template read from the pack): the start block powers
