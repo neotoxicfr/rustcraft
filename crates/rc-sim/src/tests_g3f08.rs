@@ -157,7 +157,8 @@ fn compute_values_errors_and_messages() {
     let (r, m) = c(&mut t, "compute default integer {type:\"minecraft:sub\",left:-2147483648,right:1}");
     f.eq("sub overflow", (r, m), ((false, 0), ("command.compute.result.unnamed.invalid".into(), vec!["integer overflow".into()])));
     let (r, m) = c(&mut t, "compute default integer {type:\"minecraft:div\",left:-2147483648,right:-1}");
-    f.eq("min / -1 wraps", (r, m.0), ((true, i32::MIN), "command.compute.result.unnamed.exact".into()));
+    // Since 26.4.1 (26.3 gave the lowest number back).
+    f.eq("div overflow", (r, m.1), ((false, 0), vec!["integer overflow".to_owned()]));
     let (r, m) = c(&mut t, "compute default integer {type:\"minecraft:mod\",left:7,right:0}");
     f.eq("mod 0", (r, m.1), ((false, 0), vec!["/ by zero".to_owned()]));
     let (r, m) = c(&mut t, "compute default integer {type:\"minecraft:pow\",base:2,exponent:-1}");
