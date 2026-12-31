@@ -8,7 +8,7 @@
 //! thrown away one block in two (their depth stays cleared), then translucent water blended after
 //! the sky in both orders. The two images must be equal to the byte. Views: day (sun), dawn (glow),
 //! night (moon, stars), End sky (box and flash, cut by the far plane of render distance 2), under
-//! water (close sky fog), horizon (dark disc), render distance 2 with cloud range 2 (far plane 128:
+//! water (close sky fog), horizon (its bottom hidden), render distance 2 with cloud range 2 (far plane 128:
 //! the dome is cut), render distance 4 with cloud range 16 (far plane 256), leaves against the sky,
 //! cave (everything hidden). Each view first proves it shows what it is named after (its image
 //! changes without it). The title panorama is left out: it covers the whole screen after everything
@@ -30,6 +30,9 @@ use crate::sky::{Sky, SkyAssets, SkyFrame, SkyOrder};
 
 #[path = "tests_ecarts_sh12.rs"]
 mod tests_ecarts_sh12;
+
+#[path = "backdrop_test.rs"]
+mod backdrop_tests;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Far plane of render distance 2 with cloud range 2: max(64 × 2, 16 × 2).
@@ -95,6 +98,8 @@ struct View {
     sky_fog_end: f32,
     frame: SkyFrame,
     parts: SkyParts,
+    /// Angles of what hides the bottom of the sky.
+    hidden: [f32; 2],
     quads: Vec<Quad>,
 }
 
@@ -112,7 +117,7 @@ fn overworld_frame(sun_deg: f32) -> SkyFrame {
     }
 }
 
-const OVERWORLD: SkyParts = SkyParts { dome: true, dark_disc: true, end: false };
+const OVERWORLD: SkyParts = SkyParts { dome: true, occluder: true, end: false };
 
 /// Mountain on the left, a far mountain behind the sky's own depth, leaves in the middle, water on
 /// the right, ground: seen from `yaw`.
@@ -138,6 +143,7 @@ fn day() -> View {
         sky_fog_end: 192.0,
         frame: overworld_frame(60.0),
         parts: OVERWORLD,
+        hidden: [-1.0, -8.0],
         quads: landscape(90.0),
     }
 }
@@ -173,7 +179,7 @@ fn views() -> Vec<(View, View)> {
         sky_color: [0.0; 4],
         fog_color: [0.06, 0.05, 0.08, 1.0],
         frame: SkyFrame { end: Some((0.8, 10.0, 20.0)), ..overworld_frame(0.0) },
-        parts: SkyParts { dome: false, dark_disc: false, end: true },
+        parts: SkyParts { dome: false, occluder: false, end: true },
         quads: landscape(45.0),
         ..day.clone()
     };
@@ -181,9 +187,11 @@ fn views() -> Vec<(View, View)> {
     let underwater =
         View { name: "under water", pitch: -60.0, fog_color: [0.02, 0.1, 0.4, 1.0], sky_fog_end: 24.0, ..day.clone() };
     list.push((underwater.clone(), View { sky_fog_end: 192.0, ..underwater.clone() }));
-    let horizon = View { name: "horizon", yaw: 200.0, pitch: 12.0, quads: Vec::new(), ..day.clone() };
-    let without_disc = SkyParts { dark_disc: false, ..OVERWORLD };
-    list.push((horizon.clone(), View { parts: without_disc, ..horizon.clone() }));
+    // The sun sets behind it.
+    let horizon =
+        View { name: "horizon", pitch: 5.0, quads: Vec::new(), frame: overworld_frame(97.0), ..day.clone() };
+    let not_hidden = SkyParts { occluder: false, ..OVERWORLD };
+    list.push((horizon.clone(), View { parts: not_hidden, ..horizon.clone() }));
     // The far plane cuts the dome a few degrees above the horizon (the plane at 16 blocks of height
     // is farther than the far plane there); a thin sky fog keeps the cut part unlike the fog colour.
     let short = View {
@@ -263,7 +271,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 }
 ";
 
-/// The sky pipelines of one order: dome and disc pipeline, bodies.
+/// The sky pipelines of one order: that of the dome, bodies.
 struct SkyDraw {
     plain_sky: wgpu::RenderPipeline,
     sky: Sky,
@@ -407,6 +415,8 @@ impl Rig {
         };
         self.queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera));
         let mut up = Uploader::new(&self.device, true);
+        let hidden = view.parts.occluder.then_some((view.hidden, view.fog_color));
+        draw.sky.hide_bottom(&self.queue, sky_vp, hidden);
         draw.sky.prepare(&self.device, &self.queue, &mut up, sky_vp, &view.frame, view.parts.dome, [0.0, 64.0, 0.0]);
         up.submit(&self.queue, self.device.create_command_encoder(&Default::default()).finish());
     }
@@ -460,7 +470,7 @@ impl Rig {
             if draw.own_depth {
                 encode_sky(&mut pass, &draw.plain_sky, &draw.sky, &self.camera_bind, view.parts);
             } else {
-                let sky = WorldSky { parts: view.parts, world_viewport: PassViewport::full(self.size) };
+                let sky = WorldSky { parts: view.parts, world_viewport: PassViewport::full(self.size), drawn: false };
                 encode_sky_behind_terrain(&mut pass, &draw.plain_sky, &draw.sky, &self.camera_bind, sky);
             }
         }
@@ -627,7 +637,7 @@ fn sky_after_the_opaque_terrain_renders_identically_on_gpu() {
     // Cave: the sky is wholly hidden (same image as a frame without sky).
     let find = |name: &str| views.iter().find(|(v, _)| v.name == name).map(|(v, _)| v.clone()).expect("view");
     let cave = find("cave");
-    let no_sky = View { parts: SkyParts { dome: false, dark_disc: false, end: false }, ..cave.clone() };
+    let no_sky = View { parts: SkyParts { dome: false, occluder: false, end: false }, ..cave.clone() };
     assert!(rig.render(&cave, &mut after) == rig.render(&no_sky, &mut after), "cave: some sky shows");
     let day = find("day");
     // Sabotage: "less" in place of "greater or equal": the dome is never drawn.

@@ -19,8 +19,8 @@ pub(super) struct Targets {
 
 /// Lays the depths of the boats where our own water tests them.
 struct Bridge {
-    /// Among the world, then on the depth alone.
-    pipelines: [wgpu::RenderPipeline; 2],
+    /// On the depth alone.
+    pipeline: wgpu::RenderPipeline,
     group: Option<wgpu::BindGroup>,
 }
 
@@ -67,7 +67,7 @@ impl Targets {
             self.boats = None;
         } else if self.boats.is_none() {
             let view = image("inside of the boats, for a pack", wgpu::TextureFormat::R32Float);
-            let bridge = self.bridge.get_or_insert_with(|| Bridge::new(device, self.frame));
+            let bridge = self.bridge.get_or_insert_with(|| Bridge::new(device));
             bridge.follow(device, &view);
             self.boats = Some(view);
         }
@@ -88,7 +88,7 @@ impl Targets {
 }
 
 impl Bridge {
-    fn new(device: &wgpu::Device, frame: wgpu::TextureFormat) -> Bridge {
+    fn new(device: &wgpu::Device) -> Bridge {
         let label = Some("inside of the boats, for our water");
         let source = wgpu::ShaderSource::Wgsl(BRIDGE.into());
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label, source });
@@ -108,44 +108,40 @@ impl Bridge {
             bind_group_layouts: &[Some(&group)],
             ..Default::default()
         });
-        let untouched =
-            [Some(wgpu::ColorTargetState { format: frame, blend: None, write_mask: wgpu::ColorWrites::empty() })];
-        let pipeline = |targets| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label,
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("vs"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some("fs"),
-                    compilation_options: Default::default(),
-                    targets,
-                }),
-                primitive: Default::default(),
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        Bridge { pipelines: [pipeline(&untouched), pipeline(&[])], group: None }
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label,
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        Bridge { pipeline, group: None }
     }
 
     fn follow(&mut self, device: &wgpu::Device, boats: &wgpu::TextureView) {
         self.group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("inside of the boats, for our water"),
-            layout: &self.pipelines[0].get_bind_group_layout(0),
+            layout: &self.pipeline.get_bind_group_layout(0),
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(boats) }],
         }));
     }
@@ -157,15 +153,13 @@ impl PackShaders {
         self.terrain.is_none() && self.draws.len(Family::Entities, Layer::Last) > 0
     }
 
-    /// Hides our own water behind the boats that the packs draw, in the pass of the world. Changes the pipeline and the
-    /// group 0.
+    /// Hides our own water behind the boats that the packs draw, in the depth of a pass without colours. Changes the
+    /// pipeline and the group 0.
     pub fn hide_water(&self, pass: &mut wgpu::RenderPass<'_>) {
-        // With improved transparency, the pass has no colours.
-        let which = usize::from(self.draws.in_stages());
-        if let Some(Bridge { pipelines, group: Some(group) }) =
+        if let Some(Bridge { pipeline, group: Some(group) }) =
             self.targets.bridge.as_ref().filter(|_| self.hides_our_water())
         {
-            pass.set_pipeline(&pipelines[which]);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, group, &[]);
             pass.draw(0..3, 0..1);
         }

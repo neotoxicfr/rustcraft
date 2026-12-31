@@ -503,8 +503,8 @@ pub struct Anim {
     /// Swinging bell, direction hit.
     pub shaking: bool,
     pub dir: u8,
-    /// Pot: start of the wobble (game time) and duration.
-    pub wobble: Option<(i64, i32)>,
+    /// Pot: start of the wobble (game time), and whether it took what was held out to it.
+    pub wobble: Option<(i64, bool)>,
     /// Gateway: age and cooldown.
     pub age: i64,
     pub cooldown: i32,
@@ -1167,7 +1167,7 @@ impl BlockEntities {
                 e.anim.shaking = true;
                 e.anim.dir = b1;
             }
-            Kind::DecoratedPot => e.anim.wobble = Some((game_time, if b1 == 0 { 7 } else { 10 })),
+            Kind::DecoratedPot if b1 <= 1 => e.anim.wobble = Some((game_time, b1 == 0)),
             Kind::EndGateway => e.anim.cooldown = 40,
             // Mob spawned by the server: the client restarts from the minimum delay.
             Kind::Spawner => {

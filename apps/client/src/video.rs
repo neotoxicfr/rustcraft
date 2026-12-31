@@ -671,6 +671,7 @@ impl crate::App {
         // (immediate); mip levels on leaving the video screen (`sampler_tick`).
         r.rgss = o.i("textureFiltering") == 1;
         r.improved_transparency = o.b("improvedTransparency");
+        r.improved_fog = o.b_or("improvedFog", true);
         self.sampler_tick();
         let Some(r) = &mut self.renderer else { return };
         let o = &self.options;

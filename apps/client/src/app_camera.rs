@@ -108,7 +108,8 @@ impl App {
     /// Camera over `feet`, pulled back by `distance` in third person.
     fn shot_from(&mut self, pt: f32, feet: [f64; 3], (yaw, pitch): (f32, f32), distance: f64) -> camera::Shot {
         let view = environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
-        self.camera.place(&self.data, pt, feet, yaw, pitch, distance, &|x, y, z| view.state(x, y, z))
+        let aspect = self.renderer.as_ref().map_or(16.0 / 9.0, |r| r.aspect());
+        self.camera.place(&self.data, pt, feet, yaw, pitch, distance, aspect, &|x, y, z| view.state(x, y, z))
     }
 
     /// Crosshair aiming of the frame.

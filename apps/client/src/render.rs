@@ -25,6 +25,7 @@ use rc_assets::BlockModels;
 
 use crate::pack_shaders::terrain::{Place, Terrain};
 
+pub(crate) mod backdrop;
 mod capture;
 mod column_upload;
 mod compiled_sections;
@@ -158,15 +159,13 @@ impl CameraUniform {
     }
 }
 
-/// Environment of the frame: fog, sky colour, dome and dark disc to draw.
+/// Environment of the frame: fog, sky colour, what to draw of the sky.
 #[derive(Debug, Clone, Copy)]
 pub struct FrameEnv {
     pub fog: rc_env::Fog,
     pub sky: [f32; 4],
     pub dome: bool,
-    pub disc: bool,
-    /// Angles over the horizon, in degrees, where what hides the bottom of the sky starts and ends: for the shaders of
-    /// packs, ours draw [`FrameEnv::disc`].
+    /// Angles over the horizon, in degrees, where what hides the bottom of the sky starts and ends.
     pub occluder: Option<[f32; 2]>,
     /// Celestial bodies and clouds.
     pub bodies: crate::sky::SkyFrame,
@@ -409,6 +408,7 @@ pub struct Renderer {
     /// Translucents drawn in sorted order (indices to the region's fluid quads).
     sorted_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
+    sky_image: wgpu::RenderPipeline,
     sky: crate::sky::Sky,
     /// 2D interface, filled by the app before `render`.
     pub gui: crate::gui::Gui,
@@ -634,7 +634,11 @@ pub struct Renderer {
     pub drawn: (usize, u64),
     /// Improved transparency requested (option); effective if the GPU blends RGBA32F.
     pub improved_transparency: bool,
-    /// The shaders of the packs take part in it.
+    /// Improved fog requested (option): the far end of the fog lets the sky through.
+    pub improved_fog: bool,
+    /// What the terrain reads at its own pixel.
+    backdrop: backdrop::Backdrop,
+    /// The shaders of the packs take part in improved transparency.
     packs_draw_stages: bool,
     oit_ok: bool,
     oit: Option<crate::oit::Oit>,
@@ -809,11 +813,13 @@ impl Renderer {
         let gui_bind = make_bind(CAM_GUI);
         let totem_bind = make_bind(CAM_TOTEM);
         let sky_order = crate::sky::SkyOrder::from_switch();
-        let TerrainPipelines { blocks: pipelines, fluids: fluid_pipelines, sorted: sorted_pipeline, sky: sky_pipeline } =
+        let backdrop = backdrop::Backdrop::new(&device, config.format);
+        let TerrainPipelines { blocks: pipelines, fluids: fluid_pipelines, sorted: sorted_pipeline, sky: sky_pipeline, sky_image } =
             terrain_pipelines(
                 &device,
                 &camera_layout,
                 &column_layout,
+                &backdrop.layout,
                 config.format,
                 wire_mode,
                 shader_opts,
@@ -955,6 +961,7 @@ impl Renderer {
             fluid_pipelines,
             sorted_pipeline,
             sky_pipeline,
+            sky_image,
             sky,
             gui,
             entities,
@@ -1012,6 +1019,8 @@ impl Renderer {
             can_capture,
             drawn: (0, 0),
             improved_transparency: false,
+            improved_fog: false,
+            backdrop,
             packs_draw_stages: false,
             oit_ok,
             oit: None,

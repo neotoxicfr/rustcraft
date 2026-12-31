@@ -1253,6 +1253,9 @@ impl Entity {
                 self.body = self.yaw;
                 self.head = self.yaw;
             }
+            Kind::Living if self.facts.body_rule == BodyRule::IsYaw => {
+                (self.body_o, self.body) = (self.yaw_o, self.yaw);
+            }
             Kind::Living => {
                 let mut target = self.body;
                 if d2 > 0.002_500_000_2 {
@@ -1820,13 +1823,15 @@ impl Entities {
                     .unwrap_or_default();
                 let (interp, class) = classify(&kind);
                 let living = class != Kind::Other;
-                let (yaw, mut body) = if living { (a.yaw, a.head_yaw) } else { (a.yaw, a.yaw) };
+                let facts = KindFacts::of(&kind);
+                // An armor stand faces its yaw at once, whatever head yaw comes with it.
+                let head = if facts.body_rule == BodyRule::IsYaw { a.yaw } else { a.head_yaw };
+                let (yaw, mut body) = if living { (a.yaw, head) } else { (a.yaw, a.yaw) };
                 // Shulker: body reset to 0° on spawn.
                 if kind == "shulker" {
                     body = 0.0;
                 }
                 let pitch = if living { a.pitch.clamp(-90.0, 90.0) } else { a.pitch };
-                let facts = KindFacts::of(&kind);
                 // An improved minecart only goes along the steps it receives.
                 let way = (self.improved_minecarts && kind.ends_with("minecart")).then(Default::default);
                 let interp = if way.is_some() { Interp::None } else { interp };
@@ -1854,8 +1859,8 @@ impl Entities {
                         pitch_o: pitch,
                         body,
                         body_o: body,
-                        head: a.head_yaw,
-                        head_o: a.head_yaw,
+                        head,
+                        head_o: head,
                         velocity: a.velocity,
                         velocity_target: None,
                         on_ground: false,
@@ -2555,6 +2560,32 @@ mod size_tests {
         e.meta.insert(15, Meta::Byte(0x01));
         let s = e.size(&[[0.5, 1.975, 1.7775, 1.975]]);
         assert_eq!((s.w, s.eye), (0.25, 0.9875));
+    }
+
+    /// An armor stand appears facing its yaw, not the head yaw it comes with, and turns all of a piece with it.
+    #[test]
+    fn an_armor_stand_faces_its_yaw_from_the_first_frame() {
+        let mut all = Entities { type_names: vec!["minecraft:armor_stand".into()], ..Default::default() };
+        all.apply(EntityEvent::Add(Box::new(rc_packets::entity::AddEntity {
+            id: 1,
+            uuid: 1,
+            kind: 0,
+            pos: [0.0, 64.0, 0.0],
+            velocity: [0.0; 3],
+            pitch: 0.0,
+            yaw: 135.0,
+            head_yaw: 20.0,
+            data: 0,
+        })));
+        let e = all.map.get_mut(&1).expect("armor stand");
+        assert_eq!((e.body_o, e.body, e.head_o, e.head), (135.0, 135.0, 135.0, 135.0));
+        e.tick(1.0);
+        assert_eq!((e.body_o, e.body), (135.0, 135.0));
+        // Pushed sideways while it turns by 60 degrees: no lag, no turn towards where it goes.
+        e.yaw = 195.0;
+        e.stepper.cancel();
+        e.tick(1.0);
+        assert_eq!((e.body_o, e.body), (195.0, 195.0));
     }
 
     /// A standing mob whose first passenger is a mob keeps its body rotation when its head

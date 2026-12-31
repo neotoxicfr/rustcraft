@@ -285,7 +285,7 @@ pub(super) fn prep(k: &mut Kit, ents: &[Entity], opt: EntOpt) {
     );
 }
 
-/// Expected fingerprint of the scene (26.3 data and game): any change to what `prepare`
+/// Expected fingerprint of the scene (26.4.1 data and game): any change to what `prepare`
 /// places makes it fail. Batch 5 integration: 0xf3e2_3c99_f7b8_6fb5 -> current value, sole
 /// cause G2-F05 fidelity (items and blocks drawn as entities; fixed white biome tint
 /// in `prep`), verified on c3-m11 + g2-f05 alone: same value, all variants equal.
@@ -298,23 +298,28 @@ pub(super) fn prep(k: &mut Kit, ents: &[Entity], opt: EntOpt) {
 /// ECART-M32: the five changed for one cause, the raised trident arm of the drowned swaying once
 /// and not twice; with the second sway alone put back, the test passes with the values before (the
 /// scene now says what the renderer used to guess: who swims, the camel's dash, the dragon's crystal).
-const GOLDEN_LIBRARY_SINE: u64 = 0x7058_46b0_111b_a2ff;
+/// 26.4.1: the five changed for three rules of the game and for its data. The rules: the edges of flat
+/// items drawn as runs of pixels (fewer vertices), the armor stand facing its yaw from its first frame,
+/// the sine read at the nearest entry of its table. With the three put back as in 26.3, every matrix,
+/// instance, shadow and texture size of the 92 entities is the one of 26.3, in both sines; what is left
+/// is where the vertices and the textures lie in their shared buffer and sheet, which follows the data.
+const GOLDEN_LIBRARY_SINE: u64 = 0x1819_5158_1938_88af;
 
 /// The scene animated through the game's sine table, library rotations. Validated against the
 /// game by its parts: the table is the game's bit for bit (`frozen_table_is_the_game_table`),
 /// each animation site was checked in the game's code to read that table (the few that take
 /// the library sine in double precision do so here too), and the cow and zombie walk angles
 /// equal the game's formulas (`walk_angles_follow_the_game_sine_table`).
-const GOLDEN: u64 = 0x81dc_2045_2bd7_ba2a;
+const GOLDEN: u64 = 0x33e3_5cf9_7320_67ec;
 
 /// Every exact path new and the polynomial root rotations (the default before C3-M23).
-const GOLDEN_POLY_ROTATIONS: u64 = 0x0858_406d_b011_047f;
+const GOLDEN_POLY_ROTATIONS: u64 = 0x4b19_e14a_3176_f7aa;
 
 /// The polynomial root rotations and the closed-form part rotations, layers placed one by one.
-const GOLDEN_ROUNDED_ROTATIONS: u64 = 0x7f27_b9ab_482a_41c8;
+const GOLDEN_ROUNDED_ROTATIONS: u64 = 0xbc2d_f456_4452_0753;
 
 /// Every path new (the default): the rounded rotations and the layers sharing their matrices.
-const GOLDEN_DEFAULT: u64 = 0x9795_530c_11f9_3971;
+const GOLDEN_DEFAULT: u64 = 0xb486_21a6_4d60_5006;
 
 /// Largest difference between two lists of part matrices, relative to each entry's size
 /// (at least 1: translations of a few blocks are compared absolutely).

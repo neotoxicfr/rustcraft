@@ -592,3 +592,44 @@ fn buried_share() {
     );
     assert_eq!(n[1] + n[2], n[0]);
 }
+
+/// Ice, brittle ice and frosted ice hide the faces between them, whichever the two are; the other blocks that only hide
+/// the faces of their own kind still do.
+#[test]
+fn the_ices_hide_the_faces_between_them() {
+    let Some((d, cols, t, palette)) = common::load() else { return };
+    let key = cols.keys().copied().min().expect("a column");
+    let empty = (*cols[&key]).clone();
+    let top = empty.sections.len() - 1;
+    let ice = state(&d, "minecraft:ice", &[]);
+    let brittle = d.default_state_of("minecraft:brittle_ice").expect("brittle ice");
+    let frosted = state(&d, "minecraft:frosted_ice", &[("age", "2")]);
+    let packed = state(&d, "minecraft:packed_ice", &[]);
+    let [glass, red] = ["minecraft:glass", "minecraft:red_stained_glass"].map(|name| state(&d, name, &[]));
+    // (first block, block to its east, faces of the two together)
+    for (a, b, expected) in [
+        (ice, ice, 10),
+        (ice, brittle, 10),
+        (brittle, ice, 10),
+        (frosted, ice, 10),
+        (brittle, frosted, 10),
+        (ice, packed, 11),
+        (ice, glass, 12),
+        (glass, red, 12),
+        (glass, glass, 10),
+    ] {
+        let mut c = empty.clone();
+        let at = |x: u16| 8 << 8 | 8 << 4 | x;
+        c.sections[top].set_blocks(&[(at(7), a), (at(8), b)], 15, |s| t.is_air(s));
+        let count = |c: &rc_world::Column, cull: CullPaths, reference: bool| {
+            let world: Cols = [(key, Arc::new(c.clone()))].into_iter().collect();
+            let job = job_with(&world, key.0, key.1, cull);
+            let made = if reference { mesh_reference(&job, &t, &palette, MIN_Y) } else { mesh(&job, &t, &palette, MIN_Y) };
+            made.len()
+        };
+        for (cull, reference) in [(CullPaths::DEFAULT, false), (CullPaths::DEFAULT, true), (CullPaths::OLD, false)] {
+            let names = [a, b].map(|s| d.blocks[d.states[s as usize].block as usize].name.as_str());
+            assert_eq!(count(&c, cull, reference) - count(&empty, cull, reference), expected, "{names:?}, {cull:?}");
+        }
+    }
+}

@@ -318,7 +318,7 @@ impl App {
         let Some(e) = self.entities.map.get(&item) else { return };
         let silent = |e: &crate::entities::Entity| e.meta_bool(4);
         if !silent(e)
-            && !self.entities.map.get(&collector).is_some_and(silent)
+            && !entity(&self.entities, collector).is_some_and(silent)
             && let Some(a) = self.audio.get()
         {
             let (r1, r2) = (self.world_random.f(), self.world_random.f());

@@ -217,6 +217,11 @@ has never been one; an impact is only recorded if more than 10 ticks have elapse
 **"Stab" attack** (after A(hh)): st = easeInOutSine(prog(a, 0, 0.05)); md = easeOutBack(prog(a, 0.05,
 0.2)); en = easeInOutExpo(prog(a, 0.4, 1));
 T(0.1 i (st − md), −0.075 (st − en), 0.65 (st − md)); Rx(−70 (st − en)); T(0, 0, −0.25 (en − md)).
+The maps turn it around a point τ above them: τ added to the y of the first translation, removed in the second.
+
+**Gesture** (`swing_animation` of the item that swings: whack, stab, none): applies to the hand that
+swings whatever it holds, crossbow, maps and empty arm included. Empty arm: whack = the swing of § 2.4;
+stab = § 2.4 with a = 0, then the attack above right after Ry(45 i); none = § 2.4 with a = 0.
 
 ### 2.9 Maps (item with `map_id` component)
 Map in the main hand **and** empty secondary hand → two-handed map; otherwise one-handed map
@@ -231,13 +236,15 @@ scope) in this frame (0..128).
 
 One hand: T(0.125 i, −0.125, 0); if not invisible: [Rz(10 i); full arm §2.4 with hh and a]
 (isolated); then isolated: T(0.51 i, −0.08 − 1.2 hh, −0.75); x = sin(sπ);
-T(−0.5 x i, 0.4 sin(2πs) − 0.3 x, −0.3 sin(aπ)); Rx(−45 x); Ry(−30 i x); C(arm = main arm).
+[whack: T(−0.5 x i, 0.4 sin(2πs) − 0.3 x, −0.3 sin(aπ)); Rx(−45 x); Ry(−30 i x)] [stab: § 2.8, τ = −0.3];
+C(arm = main arm).
 
-Two hands: T(0, 0.1 sin(aπ), −0.4 sin(sπ)); tilt m: k = clamp(1 − pitch/45 + 0.1, 0,
+Two hands: [whack: T(0, 0.1 sin(aπ), −0.4 sin(sπ))] [stab: § 2.8 as a right hand, without the
+rotation]; tilt m: k = clamp(1 − pitch/45 + 0.1, 0,
 1), m = 0.5 − 0.5 cos(kπ); T(0, 0.04 − 1.2 hh − 0.5 m, −0.72); Rx(−85 m);
 if not invisible: isolated [Ry(90); right hand; left hand], each "map hand" = isolated
 [Ry(92); Rx(45); Rz(−41 i); T(0.3 i, −1.1, 0.45); arm (step 4 of §2.4 only)];
-then Rx(20 sin(sπ)); S(2); C(main).
+then Rx(20 sin(sπ)) unless the gesture is "none"; S(2); C(main).
 
 ### 2.10 Invisibility, water, miscellaneous
 - Invisible: no arm (empty, map); the **items** and the map stay drawn normally.
@@ -271,11 +278,11 @@ re-evaluated (removed in third person).
   (default **4**, clamped [0, 32], synchronised by the server) if it is living, otherwise 1 × 4; if
   it is a passenger of a living mount, d₂ = scale × `camera_distance` of the mount;
   d = max(d₁, d₂).
-- Pull-back ("max zoom"): 8 rays, one per corner of a cube of half-side 0.1: start = camera
-  position + (±0.1, ±0.1, ±0.1), end = start − forward × d; cast against the blocks with the
-  **visual shape** (fluids ignored, context = camera entity). If hit and
-  |impact − camera position|² < d²: d = that distance (measured from the camera position, not the
-  ray start). The smallest is kept.
+- Pull-back ("max zoom"): 8 rays, one per corner of a cube of half-side e = max(0.1, distance from
+  the camera to a corner of the near plane, for the field max(fov, option)): start = camera
+  position + (±e, ±e, ±e), end = start − forward × d; cast against the blocks with the
+  **visual shape** (fluids ignored, context = camera entity). If hit and |impact − start|² < d²: d =
+  that distance. The smallest is kept.
 - Visual shape = collision shape, except: glass and "transparent" blocks → empty; bars
   (iron, copper…) → empty; powder snow → empty; mud and soul sand → full cube; fences →
   outline shape; snow layers → outline shape depending on the number of layers. So the camera
@@ -309,9 +316,9 @@ Target (camera entity = player; otherwise 1):
 Smoothing: previous = mod; mod += (target − mod) × 0.5; mod = clamp(mod, 0.1, 1.5).
 
 ### 4.3 fov per frame
-- fov = fov option × lerp(pt, previous mod, mod) (90 in panorama mode, no other modification).
+- fov = min(135, fov option × lerp(pt, previous mod, mod)) (90 in panorama mode, no other modification).
 - Death: if the camera entity is living and dying, d = min(death_time + pt, 20),
-  fov /= (1 − 500/(d + 500)) × 2 + 1.
+  fov /= lerp(fovEffectScale, 1, (1 − 500/(d + 500)) × 2 + 1).
 - Fluid in the camera (`environment.md`) water or lava: fov × lerp(fovEffectScale, 1, 6/7)
   (0.85714287). Powder snow: nothing.
 - hand_fov = 70 with the same two corrections (death, fluid).

@@ -516,7 +516,8 @@ Units: "model px" = 1/16 of a block; the JSON models are in model px (0..16), th
 - Transparency of the layer's material = transparency of the **whole** sprite (opaque / cutout / translucent, computed on the entire image at load), or translucent if `force_translucent`. It selects the render type (§ 5.4).
 
 #### 2.2 Front and back faces
-Box `from = (0, 0, 7.5)`, `to = (16, 16, 8.5)` (model px), i.e. a thickness of 1 px centered on z = 8.
+Box `from = (0, 0, 7.5)`, `to = (16, 16, 8.5)` (model px), i.e. a thickness of 1 px centered on z = 8;
+the two faces are drawn 0.01 px inside it (z = 7.51 and 8.49; the 0.46875 and 0.53125 below are the box's).
 - **South** face (+Z, z = 8.5/16 = 0.53125): UV `(0, 0) → (16, 16)` (whole image, top-left at top-left seen from +Z).
 - **North** face (−Z, z = 7.5/16 = 0.46875): UV `(16, 0) → (0, 16)` (image flipped horizontally, so seen from behind it reads correctly as a consistent mirror).
 - Vertices (after /16) in the order of the standard face template (see § 3.2): south = `(0,1,z1) (0,0,z1) (1,0,z1) (1,1,z1)` with UV `(0,0) (0,1) (1,1) (1,0)`; north = `(1,1,z0) (1,0,z0) (0,0,z0) (0,1,z0)` with UV `(1,0) (1,1) (0,1) (0,0)` (UV as a fraction of the sprite, converted to atlas by `u_atlas = u0 + (u1 − u0)·u`).
@@ -538,7 +539,9 @@ Notation: sprite of `w × h` pixels (size of **one** image, not of the animated 
    - LEFT: vertical plane `x = X0`, y `Yb..Yh`, z `7.5..8.5`, final normal **−X** (outward).
    - RIGHT: vertical plane `x = X1`, y `Yb..Yh`, z `7.5..8.5`, final normal **+X**.
    (Baking detail: LEFT is built with the "east" template and RIGHT with the "west" template, but with `from.y > to.y`; the vertex order is reversed, the recomputed normal points outward and the final template is "west" for LEFT, "east" for RIGHT. The result to reproduce is the one above: faces oriented outward.)
-   - **UV** (in sprite px then ×s to go to 0..16, then /16): `u ∈ [x + 0.1, x + 0.9]·sx`; for TOP/BOTTOM `v` from `(y + 0.1)·sy` to `(y + 0.9)·sy`, for LEFT/RIGHT from `(y + 0.9)·sy` to `(y + 0.1)·sy`. In other words each edge samples **the inside of its own pixel** (0.1 px margin), so with nearest filtering it takes the solid color of that pixel (of the current animation image).
+   - Neighboring edges of the same type along the same line are **one face**: a run of pixels, from its first to its last.
+   - Layer `n` sticks out by `0.001·n` px on every side of the run, so that the edges of two layers do not overlap.
+   - **UV** (in sprite px then ×s to go to 0..16, then /16): same as before 26.4 over the whole run, with a margin of 0.01 px instead of 0.1. Each edge samples **the inside of its own pixels**, so with nearest filtering it takes their solid colors (of the current animation image).
    - Tint index, material, render type: those of the layer.
 4. All generated faces are "non-cullable" (no `cullface`).
 

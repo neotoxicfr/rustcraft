@@ -98,7 +98,6 @@ fn frame_without_sky(fog: Fog) -> FrameEnv {
         fog,
         sky: [0.0; 4],
         dome: false,
-        disc: false,
         occluder: None,
         bodies: bodies(None),
         far: 2048.0,
@@ -532,13 +531,15 @@ fn the_sky_switches_let_sections_go_under_a_drawn_sky() {
     let below_rim = reach(&dome, BELOW_SKY_RIM).expect("a reach");
     assert_eq!((below_rim.sphere, below_rim.cylinder), (96.0, 512.0));
     assert!((below_rim.steepest_slope - 0.193_75).abs() < 1e-12, "{}", below_rim.steepest_slope);
-    // The dark disc and the End sky are fog-coloured nowhere: that path keeps everything.
-    assert_eq!(reach(&FrameEnv { disc: true, ..dome }, BELOW_SKY_RIM), None);
+    // What hides the bottom of the dome has the colour of the fog: it changes nothing.
+    let hidden = FrameEnv { occluder: Some([-1.0, -8.0]), ..dome };
+    assert_eq!(reach(&hidden, BELOW_SKY_RIM), Some(below_rim));
+    // The End sky is fog-coloured nowhere: that path keeps everything.
     let end_sky =
         FrameEnv { bodies: SkyFrame { end: Some((0.0, 0.0, 0.0)), ..bodies(None) }, ..frame_without_sky(water) };
     assert_eq!(reach(&end_sky, BELOW_SKY_RIM), None);
     // Against the sky: every hidden section goes, under any sky.
-    for frame in [dome, FrameEnv { disc: true, ..dome }, end_sky, frame_under_sky(water)] {
+    for frame in [dome, hidden, end_sky, frame_under_sky(water)] {
         let expected = FogReach { sphere: 96.0, cylinder: 512.0, steepest_slope: f64::INFINITY };
         assert_eq!(reach(&frame, AGAINST_SKY), Some(expected));
     }
@@ -643,6 +644,7 @@ const SHADERS_IN_PLAIN_FOG: [(&str, InPlainFog); 43] = {
         ("blur_compute.wgsl", SCREEN),
         ("border.wgsl", Condition("no fog: the border wall is a fog-piercing draw")),
         ("border_oit.wgsl", STAGES),
+        ("clouds_oit.wgsl", STAGES),
         ("crack.wgsl", Condition("multiplied into the pixel: fog-piercing, measured by `Cracks::farthest_vertex`")),
         ("crack_oit.wgsl", STAGES),
         ("debug_lines.wgsl", Condition("filled faces and points without fog: fog-piercing (`draws_without_fog`)")),
@@ -669,7 +671,6 @@ const SHADERS_IN_PLAIN_FOG: [(&str, InPlainFog); 43] = {
         ("particles_oit.wgsl", STAGES),
         ("post_fx.wgsl", SCREEN),
         ("sky.wgsl", Condition("sun, moon, stars, End sky, clouds: the sky and cloud rules of the frame")),
-        ("sky_oit.wgsl", STAGES),
         ("tech_cells.wgsl", Elsewhere("vertex stage only: its fragments are the fogged segments of debug_lines.wgsl")),
         ("terrain.wgsl", Condition("the sky dome it also draws: the sky rules of the frame")),
         ("terrain_oit.wgsl", STAGES),

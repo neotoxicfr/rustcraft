@@ -75,6 +75,8 @@ pub enum BodyRule {
     Common,
     /// Silverfish, endermite: the body starts every tick on the entity's yaw.
     FollowsYaw,
+    /// Armor stand: the body has the entity's yaw, all of it, now and one tick ago.
+    IsYaw,
     /// Shulker: nothing turns it.
     Still,
     /// Creaking: nothing turns it while it is watched.
@@ -171,6 +173,7 @@ fn pick_rule(name: &str, living: bool, vehicle_like: bool) -> PickRule {
 fn body_rule(name: &str) -> BodyRule {
     match name {
         "silverfish" | "endermite" => BodyRule::FollowsYaw,
+        "armor_stand" => BodyRule::IsYaw,
         "shulker" => BodyRule::Still,
         "creaking" => BodyRule::Creaking,
         "armadillo" => BodyRule::Armadillo,

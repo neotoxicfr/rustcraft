@@ -2007,13 +2007,19 @@ fn spear_mob(k: &str) -> bool {
 }
 
 /// Model-specific frame under the head, for the item worn on the head: copper golem
-/// raised by 2 pixels and enlarged by 1/16, the others unchanged.
-fn head_item_frame(kind: &str) -> Mat4 {
-    if kind == "copper_golem" {
-        Mat4::from_translation(Vec3::new(0.0, 0.125, 0.0)) * Mat4::from_scale(Vec3::splat(1.0625))
-    } else {
-        Mat4::IDENTITY
-    }
+/// raised by 2 pixels and enlarged by 1/16, the big heads of the babies shrinking what they wear,
+/// the others unchanged.
+fn head_item_frame(kind: &str, baby: bool) -> Mat4 {
+    let scale = match kind {
+        "copper_golem" => {
+            return Mat4::from_translation(Vec3::new(0.0, 0.125, 0.0)) * Mat4::from_scale(Vec3::splat(1.0625));
+        }
+        "zombie" | "husk" | "drowned" | "frostbite" if baby => 0.75,
+        "villager" | "zombie_villager" if baby => 0.85,
+        "piglin" | "zombified_piglin" if baby => 0.9,
+        _ => return Mat4::IDENTITY,
+    };
+    Mat4::from_scale(Vec3::splat(scale))
 }
 
 /// Offset of the model of a block placed on the copper golem's antenna: flower beds
@@ -2889,6 +2895,9 @@ pub struct EntityRenderer {
     translucent: wgpu::RenderPipeline,
     eyes: wgpu::RenderPipeline,
     water_mask: wgpu::RenderPipeline,
+    /// Same without any colour, and whether the caller draws it apart ([`Self::keep_water_mask_apart`]).
+    water_mask_alone: Option<wgpu::RenderPipeline>,
+    water_mask_apart: bool,
     /// Additive blend (lightning).
     additive: wgpu::RenderPipeline,
     /// Cutout with dissolve (dying dragon).
@@ -3723,6 +3732,8 @@ impl EntityRenderer {
             eyes: culled("entity eyes", "fs_eyes", blend, false),
             // Water mask: depth only (shader without discard, no colour written).
             water_mask: pipeline_masked("water mask", "fs_eyes", None, true, wgpu::ColorWrites::empty()),
+            water_mask_alone: None,
+            water_mask_apart: false,
             // Lightning: depth written, back faces culled.
             additive: culled("additive entities", "fs_bolt", additive_blend, true),
             dissolve: pipeline("dissolving entities", "fs_dissolve", None, true),
@@ -4118,6 +4129,11 @@ impl EntityRenderer {
                     } else {
                         ("minecraft:drowned#outer", "entity/zombie/drowned_outer_layer")
                     };
+                    v.push((m.into(), t.into(), Pass::Cutout, Wool::None));
+                }
+                // The frozen shell of the frostbite: the adult only.
+                if k == "frostbite" && !baby {
+                    let (m, t) = ("minecraft:frostbite#outer", "entity/zombie/frostbite_outer_layer");
                     v.push((m.into(), t.into(), Pass::Cutout, Wool::None));
                 }
                 v
@@ -5521,6 +5537,7 @@ impl EntityRenderer {
                 if let Some(h) = head_m {
                     // The jaw or the ears of a head worn by a rider follow the steps of its mount.
                     let steps = e.mount_view().map_or(walk_pos, |v| v.walk_pos_at(pt));
+                    let h = h * head_item_frame(&e.kind, state.baby);
                     self.push_head(e, m, h, items, packed, steps);
                 }
                 if e.kind == "player" {
@@ -5818,6 +5835,7 @@ impl EntityRenderer {
     /// heads by their model (kind-specific lift, scale 1.1875; jaw and ears
     /// following the walk; player head with the skin of its profile), other items by their model
     /// in the "head" context (0.625, flipped). Villager: head lowered; piglins: widened.
+    /// `head`: with [`head_item_frame`].
     fn push_head(
         &mut self,
         e: &Entity,
@@ -5867,7 +5885,7 @@ impl EntityRenderer {
             "piglin" | "piglin_brute" | "zombified_piglin" => (0.0, 0.0, 1.001_953_1, 1.0),
             _ => (0.0, 0.0, 1.0, 1.0),
         };
-        let head = m * Mat4::from_scale(Vec3::new(hs, vs, hs)) * m.inverse() * head * head_item_frame(&e.kind);
+        let head = m * Mat4::from_scale(Vec3::new(hs, vs, hs)) * m.inverse() * head;
         let view =
             crate::stack::StackRef { stack, info, ids: &self.ids, data: &source, hold: crate::stack::Hold::NONE };
         if let Some(kind) = SKULLS.iter().position(|s| s.0 == name) {
@@ -7262,7 +7280,7 @@ impl EntityRenderer {
                 3 => Half::Last,
                 _ => Half::Blended,
             };
-            if half != Half::Both && half != of {
+            if half != Half::Both && half != of || of == Half::Last && self.water_mask_apart && !hand {
                 continue;
             }
             // Beams (opaque) after the cutouts and the dissolve, in the world pass.

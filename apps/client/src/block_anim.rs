@@ -1153,13 +1153,15 @@ impl BlockAnim {
                 let r = &mut self.anim_rng;
                 let (name, v, pitch);
                 if c.is(s, "drag", "true") {
-                    ps.spawn_visible(K::CurrentDown, &o, [b[0] + 0.5, b[1] + 0.8, b[2]], none);
+                    let swirl = Options { scale: 0.5, ..o };
+                    ps.spawn_visible(K::CurrentDown, &swirl, [b[0] + 0.5, b[1] + 0.8, b[2]], none);
                     if r.int(200) != 0 {
                         return;
                     }
                     name = "minecraft:block.bubble_column.whirlpool_ambient";
                 } else {
-                    let up = [0.0, 0.04, 0.0];
+                    // One bubble in two pops on leaving the water.
+                    let (o, up) = (Options { scale: 0.5, ..o }, [0.0, 0.04, 0.0]);
                     ps.spawn_visible(K::BubbleColumnUp, &o, [b[0] + 0.5, b[1], b[2] + 0.5], up);
                     let at = [b[0] + f64::from(r.f()), b[1] + f64::from(r.f()), b[2] + f64::from(r.f())];
                     ps.spawn_visible(K::BubbleColumnUp, &o, at, up);

@@ -654,7 +654,6 @@ impl EnvState {
             }
         }
         let dome = self.skybox == 1 && !matches!(kind, FogKind::Lava | FogKind::PowderSnow) && !sky_blocked;
-        let horizon = if self.flat { f64::from(w.min_y) } else { 63.0 };
         let (game_time, rain) = (self.env.clocks.game_time, self.env.weather.rain);
         let mut get = |a: Attr| self.probe.get(&mut self.env, a, pt);
         let (sun_deg, moon_deg, star_deg) = (get(Attr::SunAngle)[0], get(Attr::MoonAngle)[0], get(Attr::StarAngle)[0]);
@@ -693,7 +692,6 @@ impl EnvState {
             fog,
             sky,
             dome,
-            disc: dome && kind != FogKind::Water && eye[1] - horizon < 0.0,
             occluder,
             bodies,
             far,

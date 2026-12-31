@@ -192,13 +192,21 @@ fn arm_offset(i: f32, hh: f32) -> Mat4 {
     t(0.56 * i, -0.52 - 0.6 * hh, -0.72)
 }
 
-/// Complete empty arm (§ 2.4, steps 1 to 3); step 4 (part of the model) is `Draw::Arm`.
-fn full_arm(i: f32, hh: f32, a: f32) -> Mat4 {
-    let s = a.sqrt();
-    t(i * (-0.3 * (s * PI).sin() + 0.64), 0.4 * (2.0 * PI * s).sin() - 0.6 - 0.6 * hh, -0.4 * (a * PI).sin() - 0.72)
-        * ry(45.0 * i)
-        * ry(70.0 * i * (s * PI).sin())
-        * rz(-20.0 * i * (a * a * PI).sin())
+/// Complete empty arm (§ 2.4, steps 1 to 3) making the gesture `kind`; step 4 (part of the model) is `Draw::Arm`.
+fn full_arm(i: f32, hh: f32, kind: i32, a: f32) -> Mat4 {
+    let still = t(i * 0.64, -0.6 - 0.6 * hh, -0.72) * ry(45.0 * i);
+    let gesture = match kind {
+        WHACK => {
+            let s = a.sqrt();
+            t(i * -0.3 * (s * PI).sin(), 0.4 * (2.0 * PI * s).sin(), -0.4 * (a * PI).sin())
+                * still
+                * ry(70.0 * i * (s * PI).sin())
+                * rz(-20.0 * i * (a * a * PI).sin())
+        }
+        STAB => still * stab(i, a),
+        _ => still,
+    };
+    gesture
         * t(-i, 3.6, 3.5)
         * rz(120.0 * i)
         * rx(200.0)
@@ -214,6 +222,10 @@ fn map_frame() -> Mat4 {
         * t(-0.5, -0.5, 0.0)
         * Mat4::from_scale(Vec3::splat(1.0 / 128.0))
 }
+
+/// Gestures of an arm swing ("swing_animation" component): the third one, 0, moves nothing.
+const WHACK: i32 = 1;
+const STAB: i32 = 2;
 
 /// "Whack" swing W(a).
 fn whack(i: f32, a: f32) -> Mat4 {
@@ -239,8 +251,22 @@ fn eat_jiggle_power(scaled: f32) -> f32 {
     }
 }
 
+/// Swing of an item held.
+fn item_swing(i: f32, kind: i32, a: f32) -> Mat4 {
+    match kind {
+        WHACK => whack(i, a),
+        STAB => stab(i, a),
+        _ => Mat4::IDENTITY,
+    }
+}
+
 /// "Stab" attack (spear, § 2.8).
 fn stab(i: f32, a: f32) -> Mat4 {
+    stab_around(i, a, 0.0, true)
+}
+
+/// Stab turning around a point `pivot` above the item, or only thrust without `turn`.
+fn stab_around(i: f32, a: f32, pivot: f32, turn: bool) -> Mat4 {
     let prog = |v: f32, lo: f32, hi: f32| ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
     let in_out_sine = |x: f32| (1.0 - (PI * x).cos()) / 2.0;
     let out_back = |x: f32| 1.0 + 2.70158 * (x - 1.0).powi(3) + 1.70158 * (x - 1.0).powi(2);
@@ -258,9 +284,9 @@ fn stab(i: f32, a: f32) -> Mat4 {
     let de = in_out_sine(prog(a, 0.0, 0.05));
     let mi = out_back(prog(a, 0.05, 0.2));
     let fi = in_out_expo(prog(a, 0.4, 1.0));
-    t(0.1 * i * (de - mi), -0.075 * (de - fi), 0.65 * (de - mi))
-        * rx(-70.0 * (de - fi))
-        * t(0.0, 0.0, -0.25 * (fi - mi))
+    t(0.1 * i * (de - mi), -0.075 * (de - fi) + pivot, 0.65 * (de - mi))
+        * if turn { rx(-70.0 * (de - fi)) } else { Mat4::IDENTITY }
+        * t(0.0, -pivot, -0.25 * (fi - mi))
 }
 
 /// Crossbow charging: hand stretched towards the string, shaking then stretching according to the
@@ -531,7 +557,8 @@ impl HandState {
         let right_handed = me.meta_int(15).is_none_or(|v| v != 0);
         let invisible = me.flags() & 0x20 != 0;
         let swing_hand = me.swing.map_or(0, |s| s.0.clamp(0, 1) as usize);
-        let swing_kind = me.swing.map_or(1, |s| s.1);
+        // Gesture of a hand: none for the one that does not swing.
+        let gesture_of = |k: usize| me.swing.filter(|_| swing_hand == k).map_or(0, |s| s.1);
         let hh_of = |k: usize| c.scale[k] * (1.0 - (self.h_o[k] + c.pt * (self.h[k] - self.h_o[k])));
         let swing_of = |k: usize| if swing_hand == k { me.swing_at(c.pt) } else { 0.0 };
         // Two-handed map: map in the main hand, off hand empty (§ 2.9).
@@ -540,8 +567,14 @@ impl HandState {
             let s = a.sqrt();
             let k = (1.0 - c.pitch / 45.0 + 0.1).clamp(0.0, 1.0);
             let tilt = 0.5 - 0.5 * (k * PI).cos();
+            let gesture = me.swing.map_or(0, |s| s.1);
+            let swung = match gesture {
+                WHACK => t(0.0, 0.1 * (a * PI).sin(), -0.4 * (s * PI).sin()),
+                STAB => stab_around(1.0, a, 0.0, false),
+                _ => Mat4::IDENTITY,
+            };
             let m = base
-                * t(0.0, 0.1 * (a * PI).sin(), -0.4 * (s * PI).sin())
+                * swung
                 * t(0.0, 0.04 - 1.2 * hh - 0.5 * tilt, -0.72)
                 * rx(-85.0 * tilt);
             if !invisible {
@@ -550,7 +583,8 @@ impl HandState {
                     out(Draw::Arm { right, m: arm });
                 }
             }
-            let m = m * rx(20.0 * (s * PI).sin()) * Mat4::from_scale(Vec3::splat(2.0)) * map_frame();
+            let nod = if matches!(gesture, WHACK | STAB) { 20.0 * (s * PI).sin() } else { 0.0 };
+            let m = m * rx(nod) * Mat4::from_scale(Vec3::splat(2.0)) * map_frame();
             out(Draw::Map { stack, m });
             return;
         }
@@ -565,7 +599,7 @@ impl HandState {
             let Some(stack) = self.shown[k].as_ref() else {
                 // Empty arm: main hand only, player visible (§ 2.4).
                 if k == 0 && !invisible {
-                    out(Draw::Arm { right, m: base * full_arm(i, hh, a) });
+                    out(Draw::Arm { right, m: base * full_arm(i, hh, gesture_of(k), a) });
                 }
                 continue;
             };
@@ -573,31 +607,35 @@ impl HandState {
                 // One-handed map (§ 2.9): complete arm tilted, map in front.
                 let m = base * t(0.125 * i, -0.125, 0.0);
                 if !invisible {
-                    out(Draw::Arm { right, m: m * rz(10.0 * i) * full_arm(i, hh, a) });
+                    out(Draw::Arm { right, m: m * rz(10.0 * i) * full_arm(i, hh, gesture_of(k), a) });
                 }
-                let s = a.sqrt();
-                let x = (s * PI).sin();
-                let m = m
-                    * t(0.51 * i, -0.08 - 1.2 * hh, -0.75)
-                    * t(-0.5 * x * i, 0.4 * (2.0 * PI * s).sin() - 0.3 * x, -0.3 * (a * PI).sin())
-                    * rx(-45.0 * x)
-                    * ry(-30.0 * i * x)
-                    * map_frame();
+                let gesture = match gesture_of(k) {
+                    WHACK => {
+                        let s = a.sqrt();
+                        let x = (s * PI).sin();
+                        t(-0.5 * x * i, 0.4 * (2.0 * PI * s).sin() - 0.3 * x, -0.3 * (a * PI).sin())
+                            * rx(-45.0 * x)
+                            * ry(-30.0 * i * x)
+                    }
+                    STAB => stab_around(i, a, -0.3, true),
+                    _ => Mat4::IDENTITY,
+                };
+                let m = m * t(0.51 * i, -0.08 - 1.2 * hh, -0.75) * gesture * map_frame();
                 out(Draw::Map { stack, m });
                 continue;
             }
             // Use of this hand with ticks remaining (otherwise ordinary pose).
             let using = c.using.filter(|u| u.0 == k && u.2 > 0.0);
             if stack.item == self.crossbow {
-                // Crossbow (§ 2.7): charging (not loaded), hand on the string; otherwise "whack"
-                // swing whatever the kind, and aiming if loaded.
+                // Crossbow (§ 2.7): charging (not loaded), hand on the string; otherwise its
+                // swing, and aiming if loaded.
                 let mut m = base * arm_offset(i, hh);
                 match using {
                     Some((_, UseAnim::Crossbow(charge), rem, dur)) if !c.charged_crossbow[k] => {
                         m *= crossbow_charge(i, c.pt, rem, dur, charge);
                     }
                     _ => {
-                        m *= whack(i, a);
+                        m *= item_swing(i, gesture_of(k), a);
                         if c.charged_crossbow[k] && a < 0.001 && k == 0 {
                             m *= t(-0.641864 * i, 0.0, 0.0) * ry(10.0 * i);
                         }
@@ -618,11 +656,7 @@ impl HandState {
                     m *= whack(i, a);
                 }
             } else if a > 0.0 && !c.spin {
-                match swing_kind {
-                    1 => m *= whack(i, a),
-                    2 => m *= stab(i, a),
-                    _ => {}
-                }
+                m *= item_swing(i, gesture_of(k), a);
             }
             out(Draw::Item { stack, right, m });
         }
@@ -1031,5 +1065,55 @@ mod tests {
         a.added.push((2, Box::new([10])));
         b.added.push((2, Box::new([20])));
         assert!(!same_ignoring(&a, &b, h.ignore));
+    }
+
+    /// Half-way through a swing, the gesture of the item (none, whack, stab) moves the empty arm, the maps and the
+    /// crossbow too. Places worked out by hand from the game's formulas.
+    #[test]
+    fn the_gesture_of_the_item_moves_arm_maps_and_crossbow() {
+        let mut h = state();
+        (h.h, h.h_o) = ([1.0; 2], [1.0; 2]);
+        let mut me = crate::debug_render::tests::test_entity("player");
+        me.swing_anim = (0.5, 0.5);
+        let mut place = |held: [Option<i32>; 2], map: bool, kind: i32, at: [f32; 3]| {
+            h.shown = held.map(|i| i.map(stack));
+            me.swing = Some((0, kind, 6, 3));
+            let c = HandCtx {
+                me: &me,
+                pt: 0.0,
+                scale: [1.0; 2],
+                charged_crossbow: [false; 2],
+                is_map: [map, false],
+                draw: [true, true],
+                pitch: 45.0,
+                using: None,
+                spin: false,
+                kinetic_ticks: 0.0,
+            };
+            let mut last = None;
+            // The main hand: the arm, or the map in front of it.
+            h.build(Mat4::IDENTITY, &c, |d| match d {
+                Draw::Item { right: false, .. } | Draw::Arm { .. } if map => {}
+                Draw::Item { m, .. } | Draw::Arm { m, .. } | Draw::Map { m, .. } => {
+                    last.get_or_insert_with(|| m.transform_point3(Vec3::from(at)));
+                }
+            });
+            last.expect("main hand")
+        };
+        let near = |a: Vec3, b: [f32; 3], what: &str| {
+            assert!((a - Vec3::from(b)).abs().max_element() < 1e-3, "{what}: {a}, expected {b:?}");
+        };
+        let o = [0.0; 3];
+        // -1 is the crossbow of these tests.
+        near(place([Some(-1), None], false, 0, o), [0.56, -0.52, -0.72], "crossbow, none");
+        near(place([Some(-1), None], false, 2, o), [0.56, -0.361_38, -0.633_51], "crossbow, stab");
+        near(place([None, None], false, 0, o), [0.347_27, -1.106_45, -0.739_8], "arm, none");
+        near(place([None, None], false, 2, o), [0.846_14, -0.824_66, -0.240_93], "arm, stab");
+        // Centre of the map, one-handed then two-handed.
+        let mid = [64.0, 64.0, 0.0];
+        near(place([Some(5), Some(7)], true, 0, mid), [0.635, -0.205, -0.75], "map, none");
+        near(place([Some(5), Some(7)], true, 2, mid), [0.635, -0.242_08, -0.944_8], "map, stab");
+        near(place([Some(5), None], true, 0, mid), [0.0, 0.027_76, -0.72], "map in both hands, none");
+        near(place([Some(5), None], true, 2, o), [-0.38, 0.322_11, -0.380_37], "map in both hands, stab");
     }
 }
