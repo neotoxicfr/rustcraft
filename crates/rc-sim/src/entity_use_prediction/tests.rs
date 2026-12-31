@@ -396,6 +396,9 @@ fn saddles_on_pigs() {
     assert_eq!(outcome(&saddled, &held("minecraft:shears")), SWING, "saddle sheared off");
     let ridden = Fake { passengers: 1, ..Fake::mob(Kind::Pig, adult).wearing(slot::SADDLE, "minecraft:saddle", true) };
     assert_eq!(outcome(&ridden, &held("minecraft:shears")), Outcome::Pass, "not while carrying someone");
+    // Nothing comes off a villager: its trades open on the server.
+    let villager = Fake::mob(Kind::Villager, adult).wearing(slot::SADDLE, "minecraft:saddle", true);
+    assert_eq!(outcome(&villager, &held("minecraft:shears")), outcome(&villager, &bare_hand()));
 }
 
 /// Creeper and flint and steel: the ignition sound for the actor, pitch 0.8 to 1.2.

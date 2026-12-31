@@ -527,10 +527,8 @@ impl Server {
     // ---------- Trading ----------
 
     /// Click on a villager or a trader; `None`: generic behavior.
-    pub(crate) fn npc_interact(&mut self, m: &mut Mob, item: &str) -> Option<bool> {
-        // Both traders let the VILLAGER spawn egg through (the wandering trader too).
-        if item == "minecraft:villager_spawn_egg" || !m.alive() || self.npc_trading(m) || self.npc_sleeping(m).is_some()
-        {
+    pub(crate) fn npc_interact(&mut self, m: &mut Mob) -> Option<bool> {
+        if !m.alive() || self.npc_trading(m) || self.npc_sleeping(m).is_some() {
             return None;
         }
         if m.is_baby() {

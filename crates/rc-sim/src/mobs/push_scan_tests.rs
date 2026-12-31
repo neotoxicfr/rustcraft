@@ -462,8 +462,10 @@ fn crowded_pen_after(ticks: i32) -> (String, usize) {
 /// Then by 26.4.1: a new path leaves the stuck counter alone, and a creature is made with a yaw of its
 /// random times 360, a cube with a direction of 180 times it over pi; with these two rules put back
 /// "d899b03a…f584", 728 comes back, with one of them missing it does not (checked).
+/// Then the sine of 26.4.1, read at the nearest entry of its table; with the former one alone
+/// "6c0d59de…6812", 737 comes back (checked).
 /// Recorded on Windows, and compared there only.
-const CROWDED_PEN: (&str, usize) = ("6c0d59de95bbdaf4ee4f1ee20fe55392f71d2927e4ed8d30fcbc4b37024e6812", 737);
+const CROWDED_PEN: (&str, usize) = ("e3ccaf01c1c11687e96b51bced9498296de640ae98ab8410a5662713d7cf0454", 748);
 
 /// 1,000 mobs, 200 ticks with the cramming rule at 3: same mobs, minecarts and player as the
 /// stored fingerprint, in a fresh thread (the per-thread test seed restarts there).

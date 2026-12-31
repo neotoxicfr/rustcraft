@@ -1133,9 +1133,9 @@ impl Server {
         self.track_turned(t, id, pos, vel, on_ground, interval, [0.0; 2], false, Exact::Never);
     }
 
-    /// Same tracking for an entity rotated once and for all: the full sync carries its rotation (`rot`:
-    /// yaw, pitch). `living` (armour stand, mannequin): its moves carry the ticks they last. `exact`:
-    /// how one stopped by blocks is told its full place.
+    /// Same tracking for an entity that has a rotation (`rot`: yaw, pitch). `living` (armour stand,
+    /// mannequin): its moves carry the ticks they last. `exact`: how one stopped by blocks is told its
+    /// full place.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn track_turned(
         &self,
@@ -1166,6 +1166,10 @@ impl Server {
         }
         t.was_riding = false;
         let tick = t.tick;
+        let (yaw, pitch) = (pack_degrees(rot[0]), pack_degrees(rot[1]));
+        if tick == 0 {
+            (t.last_yaw, t.last_pitch) = (yaw, pitch);
+        }
         let pass = tick % interval == 0 || t.needs_sync;
         t.look(pos);
         if pass {
@@ -1181,11 +1185,14 @@ impl Server {
                 t.was_on_ground = on_ground;
                 t.teleport_delay = 0;
             }
+            let turned = (yaw, pitch) != (t.last_yaw, t.last_pitch);
+            let turn = turned.then(|| (unpack(yaw), unpack(pitch)));
+            (t.last_yaw, t.last_pitch) = (yaw, pitch);
             if full || send_pos {
                 let delta = if full { None } else { way.delta(t.base, pos) };
                 let delta = delta.filter(|d| !matches!(d, Delta::Linear(e) if exact.step_too_coarse(pos, *e)));
                 let step = match delta {
-                    Some(_) => EntityEvent::Move(Move { id, on_ground, delta, rot: None }),
+                    Some(_) => EntityEvent::Move(Move { id, on_ground, delta, rot: turn }),
                     None => {
                         let (path, yaw, pitch) = (way.path(pos), rot[0], rot[1]);
                         // Only a living being has a head.
@@ -1195,6 +1202,8 @@ impl Server {
                 };
                 let _ = self.send(Event::Entity(step));
                 t.base = pos;
+            } else if turned {
+                let _ = self.send(Event::Entity(EntityEvent::Move(Move { id, on_ground, delta: None, rot: turn })));
             }
             if velocity_changed(t.last_vel, vel) {
                 t.last_vel = vel;

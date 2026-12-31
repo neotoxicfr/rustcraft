@@ -343,7 +343,9 @@ fn archers_trace_is_the_same_on_every_path() {
     // (measured).
     // Then by two rules of 26.4.1: the push of a current and the aim of a skeleton, 0.2 in double
     // precision; with both put back 0xbd24_d21b_20e8_da0d comes back (checked).
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x8a4e_d082_e571_1b2e);
+    // Then the sine of 26.4.1, read at the nearest entry of its table; with the former one alone
+    // 0x8a4e_d082_e571_1b2e comes back (checked).
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0x705f_46e8_b911_91d7);
 }
 
 // ---------- Dimension change during a projectile's tick ----------
@@ -789,7 +791,9 @@ fn fishing_is_the_same_on_every_path() {
     // (measured).
     // Then by the bobber of 26.4.1 (its random seeded once, the dive of a bite, the water read by its
     // fluid); with the former rules alone 0x04a0_feca_1067_bffe comes back (checked).
-    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x8cc1_25a2_b9e5_961e);
+    // Then the sine of 26.4.1, read at the nearest entry of its table; with the former one alone
+    // 0x8cc1_25a2_b9e5_961e comes back (checked).
+    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0xd35c_07e2_b3c6_275c);
 }
 
 // ---------- Mace smash of a mob ----------

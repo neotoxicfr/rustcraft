@@ -331,8 +331,12 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// the falls of the stands and mannequins, a burning creature that does not freeze, and the parrots that
 /// leave silent mobs out before drawing one. With all of them put back "38348f57…5421", 330,303 comes
 /// back, packet by packet (checked).
+/// Then by the sine of 26.4.1, read at the nearest entry of its table, and the current of the water that
+/// pushes once, sources and running part together; with both put back "21a27f08…265d", 332,328 comes
+/// back, with the sine alone "7ca1eb7c…19f9", 332,446 (checked). With the sine
+/// of 26.4.1 the former current changes nothing here (checked).
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("21a27f086befbca6cb6e33f726da1572d35284f353cd15bad43d2218e5fd265d", 332_328);
+    ("ae9553f98ef2cb581877b95301346cea0e3d9916e2157b88e7a15fe8ca004ce6", 344_043);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).
@@ -531,7 +535,8 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // of the tick, in the tracker.
         // 26.4.1: +32, the freezing and the conversion by it in the variants (+16), the water its movements
         // went through, the yaw held for a tick.
-        ("Mob", size_of::<Mob>(), 6736),
+        // Then -16: the chest of a copper golem keeps no list of its halves.
+        ("Mob", size_of::<Mob>(), 6720),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         // +8 each: the boxed equipment modifiers of the attributes kept without being simulated, the
@@ -545,8 +550,9 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         ("cubes::CubeState", size_of::<super::cubes::CubeState>(), 248),
         ("surface::Surf", size_of::<super::surface::Surf>(), 176),
         ("mounts::Mount", size_of::<super::mounts::Mount>(), 272),
-        // L18-P2-10: -32, the anger reference (UUID and relink flag) moved to the mob.
-        ("golems::Golem", size_of::<super::golems::Golem>(), 592),
+        // L18-P2-10: -32, the anger reference (UUID and relink flag) moved to the mob. -16: the chest it goes to
+        // keeps no list of its halves.
+        ("golems::Golem", size_of::<super::golems::Golem>(), 576),
         ("illagers::Ill", size_of::<super::illagers::Ill>(), 176),
         ("aquatic::Aqua", size_of::<super::aquatic::Aqua>(), 36),
         ("sealife::Aqua", size_of::<super::sealife::Aqua>(), 176),

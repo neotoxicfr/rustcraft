@@ -50,6 +50,17 @@ fn click_slot(
     info.map(|i| i.equip_slot).filter(|&slot| slot != 0 && !removed && !from_inventory)
 }
 
+/// Shears take `stack` off the equipment slot `worn`: its `equippable` component (id `component`),
+/// otherwise its item, allows it and names that slot.
+fn shears_take(stack: &ItemStack, info: Option<&rc_data::ItemInfo>, component: Option<u16>, worn: usize) -> bool {
+    let (code, comes_off) = match component.and_then(|i| stack.component(i)) {
+        Some(b) => crate::stack::equippable_rules(b).map_or((0, false), |r| (r.slot_code, r.can_be_sheared)),
+        None if component.is_some_and(|i| stack.removed.contains(&i)) => return false,
+        None => info.map_or((0, false), |i| (i.equip_slot, i.equip_can_be_sheared)),
+    };
+    comes_off && worn_slot_of_code(code) == Some(worn)
+}
+
 /// A client entity as the prediction reads it.
 struct ClientSeen<'a> {
     entity: &'a Entity,
@@ -147,16 +158,10 @@ impl crate::App {
     fn seen_entity<'a>(&'a self, id: i32, e: &'a Entity) -> ClientSeen<'a> {
         let worn = std::array::from_fn(|s| e.equipment[s].as_ref().map(|st| self.item_name(st.item)));
         let worn_comes_off_with_shears = std::array::from_fn(|s| {
-            let Some(stack) = &e.equipment[s] else { return false };
-            let component = self.component_ids.equippable;
-            match component.and_then(|i| stack.component(i)) {
-                Some(b) => crate::stack::equippable_rules(b).is_some_and(|rules| rules.can_be_sheared),
-                None if component.is_some_and(|i| stack.removed.contains(&i)) => false,
-                None => usize::try_from(stack.item)
-                    .ok()
-                    .and_then(|i| self.data.items.get(i))
-                    .is_some_and(|i| i.equip_can_be_sheared),
-            }
+            e.equipment[s].as_ref().is_some_and(|stack| {
+                let info = usize::try_from(stack.item).ok().and_then(|i| self.data.items.get(i));
+                shears_take(stack, info, self.component_ids.equippable, s)
+            })
         });
         let attributes = self.data.registry("minecraft:attribute").map_or(&[][..], |r| r.entries.as_slice());
         let health = match e.meta.get(&9) {
@@ -455,12 +460,30 @@ mod tests {
         assert_eq!(slot(&plain, 5, "minecraft:carved_pumpkin"), None);
         assert_eq!(slot(&plain, 5, "minecraft:zombie_head"), None);
         assert_eq!(slot(&plain, 0, "minecraft:stick"), None);
-        // Slot 3 (chest), registry sound 1, no look, no overlay, everyone, five flags.
-        let own = |swappable| ItemStack { added: vec![(ID, [3, 1, 0, 0, 0, 1, swappable, 1, 0, 0].into())], ..plain.clone() };
+        // Slot 3 (chest), with registry sound 1, no look, no overlay, everyone, five flags.
+        let own =
+            |swappable| ItemStack { added: vec![(ID, [3, 1, 2, 0, 0, 0, 1, swappable, 1, 0, 0].into())], ..plain.clone() };
         assert_eq!(slot(&own(1), 0, "minecraft:stick"), Some(4));
         assert_eq!(slot(&own(0), 4, "minecraft:elytra"), None);
         let removed = ItemStack { removed: vec![ID], ..plain.clone() };
         assert_eq!(slot(&removed, 4, "minecraft:elytra"), None);
+    }
+
+    /// Shears take a saddle off the back, not out of the hands of a fox or a zombie that holds it; the
+    /// same for the slot a stack's own component names.
+    #[test]
+    fn shears_take_what_is_in_its_own_slot() {
+        const ID: u16 = 30;
+        let saddle = rc_data::ItemInfo { equip_slot: 8, equip_can_be_sheared: true, ..Default::default() };
+        let plain = ItemStack { item: 1, count: 1, added: vec![], removed: vec![] };
+        let takes = |s: &ItemStack, worn| shears_take(s, Some(&saddle), Some(ID), worn);
+        assert!(takes(&plain, 7), "on the back");
+        assert!(!takes(&plain, 0) && !takes(&plain, 1), "in a hand");
+        // Slot 3 (chest), no sound, no look, no overlay, everyone, five flags.
+        let own = |sheared| ItemStack { added: vec![(ID, [3, 0, 0, 0, 0, 1, 1, 1, 0, sheared].into())], ..plain.clone() };
+        assert!(takes(&own(1), 4) && !takes(&own(1), 7), "its own slot");
+        assert!(!takes(&own(0), 4), "never comes off");
+        assert!(!takes(&ItemStack { removed: vec![ID], ..plain.clone() }, 7), "no longer worn");
     }
 
     fn pig_food(item: &str, tag: &str) -> bool {

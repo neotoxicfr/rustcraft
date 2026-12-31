@@ -461,6 +461,11 @@ impl Items {
         if worn == 0 { 0 } else { worn.clamp(0, self.max_damage(s).max(0)) }
     }
 
+    /// Worn to its end: no entity drops it.
+    pub fn broken(&self, s: &Stack) -> bool {
+        self.damageable(s) && self.damage(s) >= self.max_damage(s)
+    }
+
     /// Usable: durability, wear tracked, not unbreakable (§ 3.1). Wear tracked = a `damage`
     /// component, on the stack or by default (items with a durability carry one) and not removed.
     pub fn damageable(&self, s: &Stack) -> bool {

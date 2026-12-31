@@ -860,7 +860,11 @@ impl Server {
     }
 
     /// Item dropped by a hung entity: shifted by 0.15 towards the face, 0.25 down from a ceiling.
+    /// A stack worn to its end is lost.
     fn deco_drop_at(&mut self, e: &Nbt, d: Option<Dir>, s: Stack) {
+        if self.life.items.broken(&s) {
+            return;
+        }
         let mut pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
         if let Some(d) = d {
             let st = step(d);

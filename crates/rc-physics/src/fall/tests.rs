@@ -281,9 +281,9 @@ impl World for Stream {
     }
 }
 
-/// A body across a source and running water is pushed by each of them, like by two fluids.
+/// A body across a source and running water is pushed once: both are the same water.
 #[test]
-fn sources_and_running_water_push_apart() {
+fn sources_and_running_water_push_once() {
     let mut t = tables();
     t.fluids.source[WATER as usize] = true;
     let pushed = |x: f64| {
@@ -294,7 +294,7 @@ fn sources_and_running_water_push_apart() {
     };
     assert!((pushed(0.5) - 0.014).abs() < 1.0e-12, "source: {}", pushed(0.5));
     assert!((pushed(1.5) - 0.014).abs() < 1.0e-12, "running: {}", pushed(1.5));
-    assert!((pushed(1.0) - 0.028).abs() < 1.0e-12, "both: {}", pushed(1.0));
+    assert!((pushed(1.0) - 0.014).abs() < 1.0e-12, "both: {}", pushed(1.0));
 }
 
 /// Against the wall of a pool, only a player that jumps climbs out of it.
@@ -311,6 +311,50 @@ fn a_player_leaves_the_water_by_jumping_only() {
     };
     assert_eq!(out(Input { jump: true, ..Input::default() }), f64::from(0.3f32));
     assert!(out(Input { forward: true, ..Input::default() }) < 0.0);
+}
+
+/// One block deep over a floor, `0` west of x = 1 and `1` east of it.
+struct Pair(u32, u32);
+
+impl World for Pair {
+    fn state(&self, x: i32, y: i32, _: i32) -> Option<u32> {
+        Some(match y {
+            0 if x < 1 => self.0,
+            0 => self.1,
+            _ => AIR,
+        })
+    }
+
+    fn collision(&self, _: i32, y: i32, _: i32, out: &mut Vec<Aabb>) -> bool {
+        if y < 0 {
+            out.push(Aabb { min: [0.0; 3], max: [1.0; 3] });
+        }
+        false
+    }
+}
+
+/// Standing in water and lava, the player swims up as soon as either is deep enough, and jumps from
+/// the ground when both are films.
+#[test]
+fn a_player_swims_up_in_any_fluid_deep_enough() {
+    let mut t = tables();
+    for s in [LOW_WATER, LOW_LAVA] {
+        t.fluids.height[s as usize] = 2.0 / 9.0;
+    }
+    let rise = |west: u32, east: u32| {
+        let mut p = Player::new([1.0, 0.0, 0.5], 0.0, 0.0);
+        let w = Pair(west, east);
+        for _ in 0..3 {
+            p.tick(Input::default(), &w, &t);
+        }
+        let from = p.pos[1];
+        p.tick(Input { jump: true, ..Input::default() }, &w, &t);
+        p.pos[1] - from
+    };
+    for (west, east) in [(WATER, LOW_LAVA), (LOW_WATER, LAVA), (WATER, LAVA)] {
+        assert!((0.0..0.1).contains(&rise(west, east)), "{west} and {east}: {}", rise(west, east));
+    }
+    assert!(rise(LOW_WATER, LOW_LAVA) > 0.3, "{}", rise(LOW_WATER, LOW_LAVA));
 }
 
 /// A horse pushed against a wall behind a ladder does not climb, a pig does; the ladder forgets the

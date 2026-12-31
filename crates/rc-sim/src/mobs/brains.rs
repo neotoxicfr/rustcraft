@@ -809,7 +809,9 @@ impl Server {
             "minecraft:item.golden_dandelion.unuse"
         };
         let p = m.block_pos().map(|v| f64::from(v) + 0.5);
-        self.world_sound(snd, 7, p, 1.0, 1.0);
+        if !m.x.silent {
+            self.world_sound(snd, 7, p, 1.0, 1.0);
+        }
         true
     }
 
@@ -971,7 +973,7 @@ impl Server {
         }
         // F05: trading (villager, wandering trader).
         if super::villager::is_npc(m.kind)
-            && let Some(r) = self.npc_interact(m, &item)
+            && let Some(r) = self.npc_interact(m)
         {
             return r;
         }
@@ -1393,8 +1395,10 @@ impl Server {
         }
         if (m.cat_lying || m.cat_relax) && m.tick_count % 5 == 0 {
             let s = self.variant_sound(m, "purr_sound").unwrap_or_else(|| "minecraft:entity.cat.purr".into());
-            let v = 0.6 + 0.4 * (m.rng.next_float() - m.rng.next_float());
-            self.mob_sound(m, &s, v, 1.0);
+            if !s.is_empty() {
+                let v = 0.6 + 0.4 * (m.rng.next_float() - m.rng.next_float());
+                self.mob_sound(m, &s, v, 1.0);
+            }
         }
     }
 }

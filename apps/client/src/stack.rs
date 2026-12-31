@@ -411,8 +411,8 @@ pub fn equippable_rules(b: &[u8]) -> Option<EquippableRules> {
 fn equippable_head<'a>(r: &mut Reader<'a>) -> Option<(u8, Option<&'a str>, Option<&'a str>)> {
     // Id out of bounds: main hand, like the game.
     let slot = u8::try_from(read_varint(r).ok()?).ok().filter(|&s| s < 8).unwrap_or(0) + 1;
-    // Equip sound: 0 = direct sound (id, optional range), otherwise number + 1.
-    if read_varint(r).ok()? == 0 {
+    // Equip sound, if any: 0 = direct sound (id, optional range), otherwise number + 1.
+    if r.u8().ok()? != 0 && read_varint(r).ok()? == 0 {
         rc_proto::read_str(r, 32767).ok()?;
         if r.u8().ok()? != 0 {
             r.take(4).ok()?;
@@ -1345,6 +1345,7 @@ mod tests {
     fn equippable_bytes(allowed: &[u8], flags: [u8; 5]) -> Vec<u8> {
         let mut b = Vec::new();
         rc_proto::varint::write_varint(&mut b, 7);
+        b.push(1);
         rc_proto::varint::write_varint(&mut b, 5);
         b.push(1);
         rc_proto::write_str(&mut b, "minecraft:saddle");
@@ -1373,6 +1374,9 @@ mod tests {
         assert_eq!(anyone.allowed, AllowedEntities::Any);
         assert!(anyone.on_interact && !anyone.can_be_sheared);
         assert_eq!(super::equippable_overlay(&equippable_bytes(&[0], [0; 5])), Some((8, None)));
+        // Without an equip sound (optional since 26.4.1).
+        let silent = equippable_rules(&[3, 0, 0, 0, 0, 1, 1, 0, 0, 1]).expect("silent");
+        assert!(silent.slot_code == 4 && silent.swappable && !silent.on_interact && silent.can_be_sheared);
         assert_eq!(equippable_rules(&[7]), None, "cut short");
     }
 

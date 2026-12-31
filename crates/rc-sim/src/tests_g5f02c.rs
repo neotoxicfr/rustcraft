@@ -299,13 +299,15 @@ fn player_block_sound_and_dust() {
 fn dust_at_block_edge() {
     let w = world("edge");
     let _ = w.p.take_events();
-    w.p.s.fall_dust([9.1, f64::from(Y), 8.5], [8, Y - 1, 8], 4.0, 3.0);
+    let on = w.p.s.st([8, Y - 1, 8]);
+    w.p.s.fall_dust([9.1, f64::from(Y), 8.5], [8, Y - 1, 8], on, 4.0, 3.0);
     let evs = w.p.take_events();
     let d = dust(&w, &evs);
     assert_eq!(d.len(), 1);
     assert!((d[0].2[0] - 9.0).abs() < 1e-12 && (d[0].2[2] - 8.5).abs() < 1e-12, "{:?}", d[0].2);
     // On air: nothing.
-    w.p.s.fall_dust([9.1, f64::from(Y), 8.5], [8, Y, 8], 4.0, 3.0);
+    let on = w.p.s.st([8, Y, 8]);
+    w.p.s.fall_dust([9.1, f64::from(Y), 8.5], [8, Y, 8], on, 4.0, 3.0);
     assert!(dust(&w, &w.p.take_events()).is_empty());
 }
 

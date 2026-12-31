@@ -97,7 +97,8 @@ pub trait SeenEntity {
     fn data(&self, index: u8) -> Option<&Meta>;
     /// Item worn in network slot `slot` (see [`slot`]), `None` when empty.
     fn worn(&self, slot: usize) -> Option<&str>;
-    /// The item worn in `slot` comes off with shears (`equippable.can_be_sheared`).
+    /// The item worn in `slot` comes off with shears (`equippable.can_be_sheared`), being in the slot
+    /// its component names.
     fn worn_comes_off_with_shears(&self, slot: usize) -> bool;
     /// Maximum health (synced attribute).
     fn max_health(&self) -> f32;
@@ -261,11 +262,12 @@ impl Click<'_> {
         }
     }
 
-    /// Shears on a mob: something it wears comes off (its owner only for a wolf, never while
-    /// it carries a passenger).
+    /// Shears on a mob: something it wears comes off (its owner only for a wolf, nobody for a
+    /// villager or a wandering trader, never while it carries a passenger).
     fn shears_take_equipment(&self) -> bool {
         let may = match self.kind {
             Some(Kind::Wolf) => self.owned_by_player(),
+            Some(Kind::Villager | Kind::WanderingTrader) => false,
             _ => self.seen.passengers() == 0,
         };
         may && (0..8).any(|s| self.seen.worn(s).is_some() && self.seen.worn_comes_off_with_shears(s))

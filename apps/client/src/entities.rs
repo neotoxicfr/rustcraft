@@ -24,8 +24,8 @@ pub(crate) use subsets::{entity_subsets_on, rare_kind_lists_on};
 /// Interpolation method of an entity type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Interp {
-    /// Living: queue of steps, default duration in ticks.
-    Stepped(u32),
+    /// Living: queue of steps covered in `ticks`, a step without a duration weighing `interval`.
+    Stepped { ticks: u32, interval: u32 },
     /// Boats, minecarts, orbs: N linear steps.
     Linear(u32),
     /// Direct placement.
@@ -110,10 +110,11 @@ pub fn classify(name: &str) -> (Interp, Kind) {
         return (Interp::None, Kind::Other);
     }
     match name {
-        "player" | "mannequin" => (Interp::Stepped(2), Kind::Living),
-        "armor_stand" => (Interp::Stepped(3), Kind::Living),
-        "allay" => (Interp::Stepped(2), Kind::Mob),
-        _ => (Interp::Stepped(3), Kind::Mob),
+        "player" => (Interp::Stepped { ticks: 3, interval: 2 }, Kind::Living),
+        "mannequin" => (Interp::Stepped { ticks: 2, interval: 2 }, Kind::Living),
+        "armor_stand" => (Interp::Stepped { ticks: 3, interval: 3 }, Kind::Living),
+        "allay" => (Interp::Stepped { ticks: 2, interval: 2 }, Kind::Mob),
+        _ => (Interp::Stepped { ticks: 3, interval: 3 }, Kind::Mob),
     }
 }
 
@@ -171,23 +172,68 @@ fn lerp3(t: f64, a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| a[i] + t * (b[i] - a[i]))
 }
 
+/// A place on the way of an entity (position, yaw, pitch).
+type Place = ([f64; 3], f32, f32);
+
 #[derive(Debug, Clone)]
 struct Step {
-    pos: [f64; 3],
-    yaw: f32,
-    pitch: f32,
-    ticks: f32,
+    to: Place,
+    /// Its share of the way still to be covered.
+    weight: f32,
 }
 
-/// Step-by-step interpolation state (§ 4.4.3).
+/// Step-by-step interpolation state (§ 4.4.3): the steps received are covered in a set number of
+/// ticks, which starts again with each packet, each step in proportion to its weight.
 #[derive(Debug, Clone, Default)]
 struct Stepper {
     steps: std::collections::VecDeque<Step>,
-    start: Option<([f64; 3], f32, f32)>,
-    t_step: f32,
+    /// Where it is between the last step covered and the next one.
+    at: Place,
+    /// Where the last packet took it: kept once arrived, the next one starts from it.
+    target: Place,
+    /// Ticks left to cover the steps; none: it stands.
     remaining: f32,
-    speed: f32,
-    last: Option<([f64; 3], f32, f32)>,
+    /// Weight of the steps left.
+    weight: f32,
+}
+
+impl Stepper {
+    fn active(&self) -> bool {
+        self.remaining > 0.0
+    }
+
+    /// Forgets the way left, not the target.
+    fn cancel(&mut self) {
+        self.steps.clear();
+        (self.remaining, self.weight) = (0.0, 0.0);
+    }
+
+    fn push(&mut self, to: Place, weight: f32) {
+        self.steps.push_back(Step { to, weight });
+        self.weight += weight;
+    }
+
+    /// Goes on for `ticks`.
+    fn advance(&mut self, ticks: f32) {
+        let mut by = ticks * self.weight / self.remaining;
+        self.weight -= by;
+        self.remaining -= ticks;
+        while let Some(s) = self.steps.front_mut() {
+            if by < s.weight {
+                let a = by / s.weight;
+                if a > 0.0 {
+                    let ((pos, yaw, pitch), to) = (self.at, s.to);
+                    self.at = (lerp3(f64::from(a), pos, to.0), rot_lerp(a, yaw, to.1), pitch + a * (to.2 - pitch));
+                }
+                s.weight -= by;
+                return;
+            }
+            by -= s.weight;
+            self.at = s.to;
+            self.steps.pop_front();
+        }
+        self.cancel();
+    }
 }
 
 /// Metadata of an entity indexed by their index (below 32): direct read, without
@@ -1006,17 +1052,16 @@ impl Entity {
 
     /// Target position: current interpolation target, otherwise current position.
     pub fn target_pos(&self) -> [f64; 3] {
-        let stepping = self.stepper.start.is_some();
-        self.linear.map(|l| l.0).or_else(|| self.stepper.last.filter(|_| stepping).map(|l| l.0)).unwrap_or(self.pos)
+        self.interp_target().0
     }
 
     /// Where the interpolation in progress is heading (position, yaw, pitch): the linear target,
-    /// else the last stepped target, else the current state. A packet that omits a component, or
+    /// else the stepped one, else the current state. A packet that omits a component, or
     /// moves relative to the entity, builds on it.
     fn interp_target(&self) -> ([f64; 3], f32, f32) {
         self.linear
             .map(|l| (l.0, l.1, l.2))
-            .or(self.stepper.last)
+            .or_else(|| self.stepper.active().then_some(self.stepper.target))
             .unwrap_or((self.pos, self.yaw, self.pitch))
     }
 
@@ -1033,7 +1078,7 @@ impl Entity {
         crate::entity_render::shulker_teleported(self, old);
         self.yaw = yaw;
         self.pitch = pitch;
-        self.stepper = Stepper::default();
+        self.stepper.cancel();
         self.linear = None;
     }
 
@@ -1064,40 +1109,38 @@ impl Entity {
                 }
                 self.linear = Some((target.0, target.1, target.2, n));
             }
-            Interp::Stepped(n) => {
-                if path.now {
-                    self.stepper = Stepper::default();
-                }
+            Interp::Stepped { ticks, interval } => {
                 let st = &mut self.stepper;
-                let nf = n as f32;
-                if st.steps.is_empty() {
-                    st.start = Some((self.pos, self.yaw, self.pitch));
-                    st.t_step = 1.0;
+                let target = (path.end(), yaw, pitch);
+                if st.active() && st.target == target {
+                    return;
                 }
-                let last = st.last.unwrap_or((self.pos, self.yaw, self.pitch));
-                let end = path.end();
-                if end == last.0 || path.linear {
-                    st.steps.push_back(Step { pos: end, yaw, pitch, ticks: nf });
-                    st.remaining += nf;
+                if path.now {
+                    st.cancel();
+                }
+                if !st.active() {
+                    st.at = (self.pos, self.yaw, self.pitch);
+                }
+                let last = st.target;
+                if path.linear || target.0 == last.0 {
+                    st.push(target, interval as f32);
                 } else {
                     let total: i32 = path.steps.iter().map(|s| s.1).sum();
-                    let mut acc = 0;
-                    for &(p, t) in &path.steps {
-                        acc += t;
-                        let a = if total > 0 { acc as f32 / total as f32 } else { 1.0 };
-                        let (sy, sp) = if (yaw, pitch) == (last.1, last.2) {
+                    let mut covered = 0;
+                    for &(to, took) in &path.steps {
+                        covered += took;
+                        // It turns along the whole way.
+                        let (y, x) = if (yaw, pitch) == (last.1, last.2) || total <= 0 {
                             (yaw, pitch)
                         } else {
+                            let a = covered as f32 / total as f32;
                             (rot_lerp(a, last.1, yaw), last.2 + a * (pitch - last.2))
                         };
-                        st.steps.push_back(Step { pos: p, yaw: sy, pitch: sp, ticks: t.max(1) as f32 });
-                        st.remaining += t.max(1) as f32;
+                        st.push((to, y, x), took.max(0) as f32);
                     }
                 }
-                st.last = Some((end, yaw, pitch));
-                if st.speed == 0.0 {
-                    st.speed = 1.0;
-                }
+                st.target = target;
+                st.remaining = ticks as f32;
             }
         }
     }
@@ -1122,23 +1165,21 @@ impl Entity {
             return;
         }
         let shift = |p: &mut [f64; 3]| (0..3).for_each(|i| p[i] += delta[i]);
-        // Stepped interpolation: its start, its queued steps and its target move together (the
-        // target being where the room is tested).
+        // Stepped interpolation: where it is, its steps and its target move together (the target
+        // being where the room is tested).
         let st = &mut self.stepper;
-        let Some(last) = st.last.filter(|_| st.start.is_some()) else { return };
-        let mut target = last.0;
+        let mut target = st.target.0;
         shift(&mut target);
         if !free(target) {
             return;
         }
-        st.last = Some((target, last.1, last.2));
-        if let Some(start) = &mut st.start {
-            shift(&mut start.0);
-        }
-        st.steps.iter_mut().for_each(|s| shift(&mut s.pos));
+        st.target.0 = target;
+        shift(&mut st.at.0);
+        st.steps.iter_mut().for_each(|s| shift(&mut s.to.0));
     }
 
-    fn step_interpolation(&mut self) {
+    /// `speed`: client ticks' worth of world a tick covers (over 1 in a world sped up by `/tick`).
+    fn step_interpolation(&mut self, speed: f32) {
         if let Some((p, yaw, pitch, n)) = self.linear {
             let a = 1.0 / n as f64;
             self.pos = lerp3(a, self.pos, p);
@@ -1146,44 +1187,11 @@ impl Entity {
             self.pitch += a as f32 * (pitch - self.pitch);
             self.linear = if n > 1 { Some((p, yaw, pitch, n - 1)) } else { None };
         }
-        if let Interp::Stepped(n) = self.interp {
-            let st = &mut self.stepper;
-            if st.start.is_none() {
-                return;
-            }
-            // Displayed state.
-            let mut state = None;
-            while let Some(s) = st.steps.front() {
-                if st.t_step < s.ticks {
-                    let a = st.t_step / s.ticks;
-                    let (p0, y0, x0) = st.start.unwrap_or((s.pos, s.yaw, s.pitch));
-                    state = Some((lerp3(f64::from(a), p0, s.pos), rot_lerp(a, y0, s.yaw), x0 + a * (s.pitch - x0)));
-                    break;
-                }
-                st.t_step -= s.ticks;
-                st.start = Some((s.pos, s.yaw, s.pitch));
-                st.steps.pop_front();
-            }
-            let (p, y, x) = state.or(st.last).unwrap_or((self.pos, self.yaw, self.pitch));
-            self.pos = p;
-            self.yaw = y;
-            self.pitch = x;
-            // Advance (catch-up if packets pile up).
-            let nf = n as f32;
-            let target = (st.remaining / nf).max(1.0);
-            st.speed += (target - st.speed) / nf;
-            let step = if st.speed < st.remaining {
-                st.speed
-            } else {
-                st.speed = 1.0;
-                st.remaining
-            };
-            st.t_step += step;
-            st.remaining -= step;
-            if st.steps.is_empty() && st.remaining <= 0.0 {
-                st.start = None;
-                st.remaining = 0.0;
-            }
+        if self.stepper.active() {
+            self.stepper.advance(speed);
+            (self.pos, self.yaw, self.pitch) = self.stepper.at;
+        } else {
+            self.stepper.cancel();
         }
     }
 
@@ -1216,7 +1224,7 @@ impl Entity {
     }
 
     /// One client tick (§ 1.1 of part 3).
-    fn tick(&mut self) {
+    fn tick(&mut self, speed: f32) {
         self.age += 1;
         if self.facts.body_rule == BodyRule::FollowsYaw {
             self.body = self.yaw;
@@ -1227,7 +1235,7 @@ impl Entity {
         self.pitch_o = self.pitch;
         self.body_o = self.body;
         self.head_o = self.head;
-        self.step_interpolation();
+        self.step_interpolation(speed);
         self.step_way();
         crate::entity_render::display_tick(self);
         if let Some((target, n)) = self.head_target {
@@ -1489,6 +1497,9 @@ pub struct Entities {
     pub local_was_wet: Option<bool>,
     /// The world has the improved minecarts experiment.
     pub improved_minecarts: bool,
+    /// Server ticks per client tick when the world runs faster than 20 ticks per second (0 or 1:
+    /// it does not).
+    pub tick_speed: f32,
     /// Body yaw the local player's seat gives them at the end of their tick (horses, chicken,
     /// boats: `riding.rs`), `None` when it leaves the body alone.
     pub my_seat_body: Option<f32>,
@@ -1599,7 +1610,7 @@ impl Entities {
         if e.vehicle.is_none() && step <= 10.0 {
             e.walked.1 += 0.6 * step as f32;
         }
-        e.tick();
+        e.tick(self.tick_speed.max(1.0));
         e.head_o = e.head - wrap_degrees(e.head - head_before);
         if let Some(body) = self.my_seat_body {
             e.body = body;
@@ -1621,8 +1632,9 @@ impl Entities {
 
     pub fn tick(&mut self) {
         self.mark_mob_riders();
+        let speed = self.tick_speed.max(1.0);
         for e in self.map.values_mut() {
-            e.tick();
+            e.tick(speed);
         }
         crate::entity_render::wither_track(self);
         self.subsets.drop_stale(&self.map);
@@ -1658,9 +1670,10 @@ impl Entities {
     /// Tick of these entities only (world frozen, `ticking.rs`).
     pub fn tick_some(&mut self, ids: &[i32]) {
         self.mark_mob_riders();
+        let speed = self.tick_speed.max(1.0);
         for id in ids {
             if let Some(e) = self.map.get_mut(id) {
-                e.tick();
+                e.tick(speed);
             }
         }
         crate::entity_render::wither_track(self);
@@ -2231,12 +2244,12 @@ mod size_tests {
         for kind in ["player", "mannequin"] {
             let mut e = spawn(kind, [4.0, 0.0, 0.0], 0);
             e.on_ground = true;
-            e.tick();
+            e.tick(1.0);
             assert!(close(e.cape[0], 1.0), "{kind} : {:?}", e.cape);
             assert!(close(e.cape_o[0], 0.0), "{kind} : {:?}", e.cape_o);
             e.pos = [40.0, 0.0, 0.0];
             e.bob = 0.5;
-            e.tick();
+            e.tick(1.0);
             assert!(close(e.cape[0], 40.0) && close(e.cape_o[0], 40.0), "{kind} : {:?}", e.cape);
             // Motionless: the player's swing falls back towards 0; the mannequin's does not move.
             assert_eq!(e.bob == 0.5, kind == "mannequin", "{kind} : {}", e.bob);
@@ -2357,7 +2370,7 @@ mod size_tests {
         let mut all = boats(&[1], 9);
         let go = Move { id: 1, on_ground: false, delta: Some(Delta::Linear([12288, 0, 0])), rot: Some((90.0, 10.0)) };
         all.apply(EntityEvent::Move(go));
-        all.map.get_mut(&1).expect("boat").step_interpolation();
+        all.map.get_mut(&1).expect("boat").step_interpolation(1.0);
         let e = &all.map[&1];
         assert!(close(e.pos[0], 1.0) && e.linear.is_some_and(|l| l.0 == [3.0, 0.0, 0.0]));
         all
@@ -2641,6 +2654,41 @@ mod size_tests {
         assert!(close(b.max[0] - b.min[0], 2.0) && close(b.max[1], 64.0 + 2.0 + 2.0), "{b:?}");
     }
 
+    /// The steps on the way are covered in the entity's own number of ticks (3 for a pig or a player),
+    /// each in proportion to its weight, and a packet received on the way starts that time again with
+    /// what is left: no more catching up. By hand, from the game's rule.
+    #[test]
+    fn steps_are_covered_in_a_set_time() {
+        let path = |now: bool, steps: &[([f64; 3], i32)]| PositionPath { linear: false, now, steps: steps.to_vec() };
+        let run = |e: &mut Entity, speed: f32, axis: usize| {
+            e.step_interpolation(speed);
+            e.pos[axis]
+        };
+        let (a, b) = ([3.0, 64.0, 0.0], [3.0, 64.0, 4.0]);
+        let mut pig = spawn("pig", [0.0, 64.0, 0.0], 0);
+        pig.interpolate(&path(false, &[(a, 2), (b, 1)]), 90.0, 0.0);
+        assert!(close(run(&mut pig, 1.0, 0), 1.5) && close(f64::from(pig.yaw), 30.0), "{:?} {}", pig.pos, pig.yaw);
+        // Weight 2 left, 3 more: 5/3 a tick.
+        pig.interpolate(&PositionPath::straight([3.0, 64.0, 7.0]), 90.0, 0.0);
+        assert!(close(run(&mut pig, 1.0, 2), 8.0 / 3.0) && close(pig.pos[0], 3.0), "{:?}", pig.pos);
+        assert!(close(run(&mut pig, 1.0, 2), 16.0 / 3.0), "{:?}", pig.pos);
+        assert!(close(run(&mut pig, 1.0, 2), 7.0) && !pig.stepper.active(), "{:?}", pig.pos);
+        // Thrown about: the steps on the way are dropped, it leaves from where it is.
+        pig.interpolate(&PositionPath::straight([3.0, 64.0, 10.0]), 90.0, 0.0);
+        assert!(close(run(&mut pig, 1.0, 2), 8.0));
+        pig.interpolate(&path(true, &[([6.0, 64.0, 8.0], 1)]), 90.0, 0.0);
+        assert!(close(run(&mut pig, 1.0, 0), 4.0) && close(pig.pos[2], 8.0), "{:?}", pig.pos);
+        // A player takes 3 ticks too, not the 2 between two of its packets.
+        let mut player = spawn("player", [0.0, 64.0, 0.0], 0);
+        player.interpolate(&PositionPath::straight(a), 0.0, 0.0);
+        let way: [f64; 3] = std::array::from_fn(|_| run(&mut player, 1.0, 0));
+        assert!((0..3).all(|i| close(way[i], [1.0, 2.0, 3.0][i])), "{way:?}");
+        // A world at 40 ticks per second: twice as far per client tick.
+        let mut fast = spawn("pig", [0.0, 64.0, 0.0], 0);
+        fast.interpolate(&PositionPath::straight(a), 0.0, 0.0);
+        assert!(close(run(&mut fast, 2.0, 0), 2.0) && close(run(&mut fast, 2.0, 0), 3.0), "{:?}", fast.pos);
+    }
+
     /// A piston push the client gave the entity is added to its interpolation, like the game's
     /// prediction: a pig walking to x 2.5 and pushed by 0.51 ends at 3.01, its stepped target
     /// moved too; a boat's linear target likewise, but not into a box without room. Before: the
@@ -2650,10 +2698,10 @@ mod size_tests {
         let to = |x: f64| PositionPath::straight([x, 64.0, 0.5]);
         let mut pig = spawn("pig", [0.5, 64.0, 0.5], 0);
         pig.interpolate(&to(2.5), 0.0, 0.0);
-        pig.step_interpolation();
+        pig.step_interpolation(1.0);
         pig.pos[0] += 0.51;
         pig.add_predicted_movement([0.51, 0.0, 0.0], |_| true);
-        (0..10).for_each(|_| pig.step_interpolation());
+        (0..10).for_each(|_| pig.step_interpolation(1.0));
         assert!(close(pig.pos[0], 3.01), "pig at {}", pig.pos[0]);
         let mut boat = spawn("oak_boat", [0.5, 64.0, 0.5], 0);
         boat.interpolate(&to(2.5), 0.0, 0.0);

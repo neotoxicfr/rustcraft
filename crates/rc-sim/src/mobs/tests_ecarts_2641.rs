@@ -2,6 +2,7 @@
 //! test world (`RUSTCRAFT_SOLO_WORLD`, zone 200..231).
 
 use rc_client::{EntityEvent, Event};
+use rc_packets::play::SoundRef;
 use rc_proto::nbt::Nbt;
 
 use super::end::phases::Phase;
@@ -10,7 +11,9 @@ use super::species::Kind;
 use crate::blocks::probe::Probe;
 use crate::commands::ents::E;
 use crate::player::Stack;
+use crate::projectiles::physics::{EntityHit, Target};
 use crate::projectiles::{PKind, Proj};
+use crate::server::Server;
 
 fn world(tag: &str) -> Option<Probe> {
     let (world, data) = (crate::tests::test_world()?, rc_testdata::version_data()?);
@@ -284,6 +287,64 @@ fn a_silent_creeper_explodes_in_silence() {
     assert_eq!(heard, [true, false]);
 }
 
+/// Shears take a saddle off a back, not out of the paws of a fox that holds it, and nothing off a
+/// villager or a wandering trader.
+#[test]
+fn shears_take_what_is_worn_not_what_is_held() {
+    let Some(mut p) = world("2641-shears") else { return };
+    let slot = 36 + p.s.held as usize;
+    p.s.slots[slot] = Some(stack("minecraft:shears"));
+    let cases = [
+        (Kind::Fox, 0, false),
+        (Kind::Zombie, 1, false),
+        (Kind::Pig, 7, true),
+        (Kind::Villager, 7, false),
+        (Kind::WanderingTrader, 7, false),
+    ];
+    for (kind, worn, sheared) in cases {
+        let mut m = mob(&mut p, kind, [216.5, -59.0, 206.5]);
+        m.equipment[worn] = Some(stack("minecraft:saddle"));
+        assert_eq!(p.s.shear_equipment(&mut m, slot), sheared, "{kind:?}");
+        assert_eq!(m.equipment[worn].is_none(), sheared, "{kind:?}");
+    }
+}
+
+/// An arrow or a trident that a seated dragon stops burns for a second; a flying one lights neither.
+#[test]
+fn a_seated_dragon_lights_the_trident_it_stops() {
+    let Some(mut p) = world("2641-dragon-trident") else { return };
+    for (phase, fire) in [(Phase::SittingScanning, 20), (Phase::HoldingPattern, 0)] {
+        let mut d = mob(&mut p, Kind::EnderDragon, [216.5, -40.0, 216.5]);
+        d.end.dragon.as_mut().expect("dragon").set_phase(phase);
+        let id = d.id;
+        p.s.add_mob(d);
+        for (kind, item) in [(PKind::Trident, "minecraft:trident"), (PKind::Arrow, "minecraft:arrow")] {
+            let mut thrown = Proj::new(kind, 900_642, [216.5, -39.0, 214.0], stack(item));
+            thrown.vel = [0.0, 0.0, 1.0];
+            let hit = EntityHit { ent: Target::Part(id, 0), loc: [216.5, -39.0, 215.0] };
+            p.s.proj_hit_entity(&mut thrown, hit);
+            assert_eq!(thrown.fire, fire, "{kind:?}, {phase:?}");
+        }
+        let i = p.s.mob_index(id).expect("dragon");
+        let _ = p.s.mobs.list.take(i);
+        p.s.mobs.drop_empty_slots();
+    }
+}
+
+/// A wandering trader clicked with a villager's spawn egg opens its trades, like with anything else.
+#[test]
+fn a_villager_egg_opens_the_trades_of_the_trader() {
+    let Some(mut p) = world("2641-trader-egg") else { return };
+    let slot = 36 + p.s.held as usize;
+    p.s.slots[slot] = Some(stack("minecraft:villager_spawn_egg"));
+    let m = mob(&mut p, Kind::WanderingTrader, [216.5, -59.0, 204.5]);
+    let id = m.id;
+    p.s.add_mob(m);
+    assert!(p.s.player_interact(id, 0), "click refused");
+    assert!(p.s.life.menu.as_ref().is_some_and(|m| m.merchant.is_some()), "no trades");
+    assert!(p.s.slots[slot].is_some(), "egg spent");
+}
+
 /// A snowball that hurts nobody still lands on a player: it pushes, and a raised shield parries it
 /// whole. An egg does neither.
 #[test]
@@ -357,4 +418,218 @@ fn a_hit_on_a_piloted_vehicle_goes_to_its_pilot() {
     let c = p.s.cart_ref(id).expect("still there");
     assert_eq!((c.vel, c.track.sync_velocity), ([0.0; 3], false));
     assert_eq!(told(&p), [id]);
+}
+
+fn sounds(p: &Probe) -> Vec<String> {
+    let reg = p.s.data.registry("minecraft:sound_event").expect("sounds");
+    let name = |e| match e {
+        Event::Sound(s) => Some(match s.sound {
+            SoundRef::Id(i) => reg.entries.get(i as usize).cloned().unwrap_or_default(),
+            SoundRef::Named(n) => n,
+        }),
+        _ => None,
+    };
+    p.take_events().into_iter().filter_map(name).collect()
+}
+
+/// A silent mob keeps quiet when thorns prick it, when it breaks an egg or strikes with a mace; the
+/// egg's pitch is then not even drawn.
+#[test]
+fn a_silent_mob_makes_none_of_these_sounds() {
+    let Some(mut p) = world("2641-silent") else { return };
+    let at = [216.5, -59.0, 216.5];
+    let cell = [216, -59, 216];
+    for silent in [false, true] {
+        let heard = |p: &Probe, name: &str| {
+            let all = sounds(p);
+            assert_eq!(all.iter().any(|s| s == name), !silent, "{name}, silent {silent}: {all:?}");
+        };
+        let mut m = mob(&mut p, Kind::Zombie, at);
+        m.x.silent = silent;
+        let _ = p.take_events();
+        assert!(p.s.mob_hurt(&mut m, "minecraft:thorns", 1.0, None, None));
+        heard(&p, "minecraft:enchant.thorns.hit");
+
+        cmd(&mut p, "setblock 216 -59 216 minecraft:turtle_egg");
+        let _ = p.take_events();
+        let draws = p.s.mobs.rng.clone().next_float();
+        p.s.egg_eat(&mut m, cell, true, 61);
+        assert_eq!(p.s.mobs.rng.clone().next_float() == draws, silent, "pitch drawn, silent {silent}");
+        heard(&p, "minecraft:entity.turtle.egg_break");
+
+        let struck = crate::mace::Struck {
+            ent: Ent::Player,
+            uuid: 1,
+            pos: at,
+            bbox: m.bbox(),
+            on_ground: false,
+            on_pos: [216, -60, 216],
+        };
+        p.s.mob_smash(&mut m, &struck);
+        heard(&p, "minecraft:item.mace.smash_air");
+    }
+}
+
+/// An effect that has a sound of its own is heard on the mob that catches it, not on one that has it
+/// already, nor on a silent one.
+#[test]
+fn an_effect_is_heard_on_the_mob_that_catches_it() {
+    let Some(mut p) = world("2641-effect-sound") else { return };
+    let mut m = mob(&mut p, Kind::Zombie, [216.5, -59.0, 216.5]);
+    let caught = |m: &mut Mob, id: &str, time: i32| {
+        let _ = p.take_events();
+        assert!(p.s.add_mob_effect(m, crate::effects::Inst::new(id, time, 0)));
+        sounds(&p)
+    };
+    assert_eq!(caught(&mut m, "minecraft:trial_omen", 100), ["minecraft:event.mob_effect.trial_omen"]);
+    assert!(caught(&mut m, "minecraft:trial_omen", 200).is_empty(), "already caught");
+    assert!(caught(&mut m, "minecraft:speed", 100).is_empty(), "no sound of its own");
+    m.x.silent = true;
+    assert!(caught(&mut m, "minecraft:raid_omen", 100).is_empty(), "silent");
+}
+
+/// The sounds of a variant may be left out or written in full: without one the mob keeps quiet (and
+/// draws no pitch), it does not take the usual sound of its species.
+#[test]
+fn a_variant_may_leave_a_sound_out() {
+    let Some(mut p) = world("2641-variant-sound") else { return };
+    p.s.life.pack.insert_test_file(
+        "pig_sound_variant/classic",
+        r#"{"adult_sounds":{"ambient_sound":{"sound_id":"test:oink"}},"baby_sounds":{}}"#,
+    );
+    let mut m = mob(&mut p, Kind::Pig, [216.5, -59.0, 216.5]);
+    let classic = |e: &String| e == "minecraft:classic";
+    m.sound_variant = p.s.regs.entries("minecraft:pig_sound_variant").iter().position(classic).expect("classic") as i32;
+    assert_eq!(p.s.variant_sound(&m, "ambient_sound").as_deref(), Some("test:oink"));
+    assert_eq!(p.s.variant_sound(&m, "death_sound").as_deref(), Some(""));
+    let _ = p.take_events();
+    let draws = m.rng.clone().next_float();
+    p.s.make_sound(&mut m, "");
+    assert_eq!(m.rng.clone().next_float(), draws, "pitch drawn");
+    assert!(sounds(&p).is_empty());
+    // A cat never names a step: the block it walks on is heard.
+    let cat = mob(&mut p, Kind::Cat, [216.5, -59.0, 216.5]);
+    assert_eq!(p.s.variant_sound(&cat, "step_sound"), None);
+}
+
+/// In water and lava at once, what flies is slowed by the one that slows the most.
+#[test]
+fn two_fluids_slow_like_the_thicker_one() {
+    let Some(mut p) = world("2641-two-fluids") else { return };
+    for (kind, travel) in [
+        (Kind::Ghast, super::nether::ghast::travel as fn(&mut Server, &mut Mob)),
+        (Kind::Allay, super::brainy::allay::travel),
+        (Kind::Phantom, |s, m| s.phantom_travel(m)),
+    ] {
+        for (water, lava, kept) in [(true, 0.0, 0.8f32), (false, 0.5, 0.5), (true, 0.5, 0.5)] {
+            let mut m = mob(&mut p, kind, [216.5, -53.0, 216.5]);
+            (m.in_water, m.lava_height, m.vel) = (water, lava, [0.1, 0.0, 0.0]);
+            travel(&mut p.s, &mut m);
+            assert!((m.vel[0] - 0.1 * f64::from(kept)).abs() < 1.0e-9, "{kind:?} {water} {lava}: {:?}", m.vel);
+        }
+    }
+}
+
+/// Standing in two fluids, a mob swims up in either that is deep enough; a magma cube leaps out of
+/// lava alone.
+#[test]
+fn a_mob_jumps_in_any_fluid_deep_enough() {
+    let Some(mut p) = world("2641-jump-fluids") else { return };
+    let mut up = |kind, on_ground, water: f64, lava: f64| {
+        let mut m = mob(&mut p, kind, [216.5, -59.0, 216.5]);
+        (m.jumping, m.on_ground, m.nav.can_float) = (true, on_ground, true);
+        (m.in_water, m.water_height, m.lava_height) = (water > 0.0, water, lava);
+        p.s.mob_jump(&mut m);
+        m.vel[1]
+    };
+    let swims = f64::from(0.04f32);
+    assert_eq!(up(Kind::Pig, true, 0.9, 0.1), swims, "deep water, a film of lava");
+    assert_eq!(up(Kind::Pig, true, 0.1, 0.9), swims, "deep lava, a film of water");
+    assert!(up(Kind::Pig, true, 0.1, 0.1) > 0.3, "two films: a jump from the ground");
+    assert_eq!(up(Kind::Pig, false, 0.1, 0.0), swims, "off the ground, any water");
+    let lava_leap = up(Kind::MagmaCube, true, 0.0, 0.9);
+    assert!(lava_leap > swims);
+    assert_eq!(up(Kind::MagmaCube, true, 0.1, 0.9), swims, "so low, any water counts");
+}
+
+/// What a mob wears comes off worn: worn to its very end, it is lost instead of dropped.
+#[test]
+fn equipment_worn_to_its_end_is_lost() {
+    let Some(mut p) = world("2641-broken") else { return };
+    let with = |damage: i32| Stack {
+        components: Some(Nbt::Compound(vec![("minecraft:damage".into(), Nbt::Int(damage))])),
+        ..stack("minecraft:iron_sword")
+    };
+    let max = p.s.life.items.max_damage(&stack("minecraft:iron_sword"));
+    let m = mob(&mut p, Kind::Zombie, [216.5, -59.0, 216.5]);
+    for (damage, dropped) in [(max - 1, true), (max, false)] {
+        let before = p.s.life.drops.len();
+        assert_eq!(p.s.drop_mob_item(&m, with(damage)), dropped, "damage {damage}");
+        assert_eq!(p.s.life.drops.len() - before, usize::from(dropped), "damage {damage}");
+    }
+}
+
+/// The dust of a landing is that of the block as it was before the mob stepped on it: ore still
+/// unlit.
+#[test]
+fn landing_dust_shows_the_block_before_it_reacts() {
+    let Some(mut p) = world("2641-landing") else { return };
+    cmd(&mut p, "fill 215 -60 215 217 -60 217 minecraft:redstone_ore");
+    let unlit = p.s.get([216, -60, 216]);
+    let mut m = mob(&mut p, Kind::Zombie, [216.5, -52.0, 216.5]);
+    m.on_ground = false;
+    let _ = p.take_events();
+    for _ in 0..40 {
+        p.s.tick_mob(&mut m);
+    }
+    assert!(m.on_ground, "never landed");
+    assert_ne!(p.s.get([216, -60, 216]), unlit, "the ore lights up");
+    let dust = |e| if let Event::Particles(d) = e { Some(d.particle.state) } else { None };
+    let dust: Vec<i32> = p.take_events().into_iter().filter_map(dust).filter(|s| *s > 0).collect();
+    assert_eq!(dust, [unlit as i32]);
+}
+
+/// An entity that only turns tells it, in the steps of its interval; one that stands still tells
+/// nothing.
+#[test]
+fn an_entity_that_only_turns_tells_it() {
+    let Some(p) = world("2641-turn") else { return };
+    let mut t = super::track::Tracker::default();
+    let at = [216.5, -59.0, 216.5];
+    let mut told = |yaw: f32, x: f64| {
+        let pos = [at[0] + x, at[1], at[2]];
+        p.s.track_turned(&mut t, 900_700, pos, [0.0; 3], true, 1, [yaw, 0.0], false, super::track::Exact::Never);
+        let moves = |e| if let Event::Entity(EntityEvent::Move(m)) = e { Some((m.delta.is_some(), m.rot)) } else { None };
+        p.take_events().into_iter().filter_map(moves).collect::<Vec<_>>()
+    };
+    told(0.0, 0.0);
+    assert_eq!(told(0.0, 0.0), []);
+    assert_eq!(told(90.0, 0.0), [(false, Some((90.0, 0.0)))]);
+    assert_eq!(told(90.0, 0.0), []);
+    assert_eq!(told(180.0, 1.0), [(true, Some((-180.0, 0.0)))]);
+    assert_eq!(told(180.0, 2.0), [(true, None)]);
+}
+
+/// A pearl that goes through an End gateway counts for its thrower: they entered the gateway and
+/// their fall is forgotten.
+#[test]
+fn a_pearl_in_a_gateway_counts_for_its_thrower() {
+    let Some(mut p) = world("2641-pearl-gateway") else { return };
+    let gateway = serde_json::json!({ "block": "minecraft:end_gateway" });
+    let criterion = serde_json::json!({ "trigger": "minecraft:enter_block", "conditions": gateway });
+    let raw = std::collections::BTreeMap::from([(
+        "test:gateway".to_owned(),
+        serde_json::json!({ "criteria": { "enter": criterion } }),
+    )]);
+    p.s.prog.reload(std::sync::Arc::new(crate::progress::Tree::build(raw)));
+    cmd(&mut p, "setblock 216 -55 216 minecraft:end_gateway");
+    for (kind, counts) in [(PKind::Snowball, false), (PKind::EnderPearl, true)] {
+        p.s.life.vit.fall = 7.0;
+        let mut pearl = thing(kind, [216.5, -54.5, 216.5]);
+        pearl.owner = Some(p.s.uuid);
+        p.s.proj_blocks_effects_from(&mut pearl, [216.5, -54.5, 214.0]);
+        assert_eq!(p.s.life.vit.fall == 0.0, counts, "{kind:?}");
+        let gateway = p.s.prog.tree.index["test:gateway"];
+        assert_eq!(p.s.prog.done(gateway), counts, "{kind:?}");
+    }
 }

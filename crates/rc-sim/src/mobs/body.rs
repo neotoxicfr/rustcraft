@@ -774,10 +774,15 @@ impl Server {
             return;
         }
         if m.fall_distance > 0.0 {
-            let effect_pos = self.mob_below(m, 0.2);
+            let (effect_pos, on) = match self.mobs.landing.take() {
+                Some((id, pos, cell, state)) if id == m.id && pos == m.pos() => (cell, state),
+                _ => {
+                    let cell = self.mob_below(m, 0.2);
+                    (cell, self.st(cell))
+                }
+            };
             // Landing dust: before the block's rule.
-            self.fall_dust(m.pos(), effect_pos, m.fall_distance, m.attrs.safe_fall.value());
-            let on = self.st(effect_pos);
+            self.fall_dust(m.pos(), effect_pos, on, m.fall_distance, m.attrs.safe_fall.value());
             let (w, h) = m.dims_wh();
             // Once trampled, the mob is raised onto the dirt before its damage (fall sound
             // and landing at the new height).
@@ -785,7 +790,7 @@ impl Server {
             self.turtle_egg_fall_on(effect_pos, Some(m.kind)); // turtle eggs crack before the damage
             self.fall_on(m, on, m.fall_distance);
             // Landing: state of the main supporting block, otherwise of the block at 0.2.
-            let st = self.st(m.support.unwrap_or(effect_pos));
+            let st = m.support.map_or(on, |p| self.st(p));
             self.mob_body_event(m, "minecraft:hit_ground", Some(st));
         }
         m.fall_distance = 0.0;
@@ -1252,6 +1257,9 @@ impl Server {
             }
             _ => self.mob_below(m, 0.2),
         };
+        if m.fall_distance > 0.0 || m.pos()[1] < m.old[1] {
+            self.mobs.landing = Some((m.id, m.pos(), p, self.st(p)));
+        }
         let careful = m.steps_carefully();
         // A slime block holds back the sideways speed of a mob walking on it.
         let vy = m.vel[1].abs();
@@ -1469,31 +1477,26 @@ impl Server {
             m.no_jump_delay = 0;
             return;
         }
-        let in_lava = m.lava_height > 0.0;
-        let fh = if in_lava { m.lava_height } else { m.water_height };
-        let water_h = m.in_water && fh > 0.0;
-        let thr = self.fluid_jump_threshold(m);
-        if !water_h || (m.on_ground && fh <= thr) {
-            if !in_lava || (m.on_ground && m.lava_height <= thr) {
-                if (m.on_ground || (water_h && fh <= thr)) && m.no_jump_delay == 0 {
-                    self.jump_from_ground(m);
-                    m.no_jump_delay = 10;
-                }
-            } else {
-                self.jump_in_liquid(m);
-            }
-        } else {
-            self.jump_in_liquid(m);
+        // The fluids it swims up in: each on its own, over the threshold when it stands.
+        let from = if m.on_ground { self.fluid_jump_threshold(m) } else { 0.0 };
+        let water = m.in_water && m.water_height > from;
+        let lava = m.lava_height > from;
+        if water || lava {
+            self.jump_in_liquid(m, lava && !water);
+        } else if m.on_ground && m.no_jump_delay == 0 {
+            self.jump_from_ground(m);
+            m.no_jump_delay = 10;
         }
     }
 
-    fn jump_in_liquid(&self, m: &mut Mob) {
+    /// `only_lava`: the one fluid it swims up in is lava.
+    fn jump_in_liquid(&self, m: &mut Mob, only_lava: bool) {
         // The bee only rises by 0.01.
         if super::wild::jump_in_liquid(m) {
             return;
         }
         // Magma in lava: imposed velocity according to size.
-        if m.kind == Kind::MagmaCube && m.lava_height > 0.0 && !(m.in_water && m.water_height > 0.0) {
+        if m.kind == Kind::MagmaCube && only_lava {
             m.vel[1] = f64::from(0.22f32 + m.cube.size as f32 * 0.05);
             m.needs_sync = true;
             return;

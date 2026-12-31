@@ -404,7 +404,7 @@ fn farmer_trading_in_a_minecart(p: &mut Probe, pos: [f64; 3]) -> (i32, i32) {
 /// A click on a trader opens its screen.
 #[track_caller]
 fn trade_with(s: &mut Server, id: i32) {
-    with_mob(s, id, |s, m| assert_eq!(s.npc_interact(m, ""), Some(true)));
+    with_mob(s, id, |s, m| assert_eq!(s.npc_interact(m), Some(true)));
     assert!(trades(s, id), "the trader trades");
     assert!(s.life.menu.as_ref().is_some_and(|m| m.merchant.is_some()), "its screen is open");
 }

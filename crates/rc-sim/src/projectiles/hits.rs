@@ -378,11 +378,7 @@ impl Server {
         // a dragon part is not a living being: the memory is cleared.
         self.set_last_hurt_mob(owner, (!matches!(h.ent, Target::Part(..))).then_some(t));
         let kb = (-p.vel[0], -p.vel[2]);
-        // F15: the seated dragon sets the arrow on fire (1 s) which does not hurt it.
-        if matches!(h.ent, Target::Part(..)) && crate::mobs::end::sitting_dragon(self, t) {
-            p.fire = p.fire.max(20);
-            p.sync_fire_flag();
-        }
+        self.lit_by_a_seated_dragon(p, t);
         if t == Ent::Player {
             // W8c: arrow at its position; piercing, never parried.
             self.prog.dmg_src =
@@ -774,12 +770,21 @@ impl Server {
         p.sync_arrow_flags();
     }
 
+    /// F15: the seated dragon sets the arrow or the trident on fire (1 s) which does not hurt it.
+    fn lit_by_a_seated_dragon(&self, p: &mut Proj, t: Ent) {
+        if crate::mobs::end::sitting_dragon(self, t) {
+            p.fire = p.fire.max(20);
+            p.sync_fire_flag();
+        }
+    }
+
     /// 8 damage (+ impaling), the enchantments of the trident, bounce.
     fn trident_hit_entity(&mut self, p: &mut Proj, t: Ent) {
         let owner = self.proj_owner(p);
         let dmg = self.ench_damage(&p.item, p.kind, self.target_kind(t), 8.0);
         p.dealt_damage = true;
         let kb = (-p.vel[0], -p.vel[2]);
+        self.lit_by_a_seated_dragon(p, t);
         let hurt = self.proj_damage(p, t, "minecraft:trident", dmg, owner, kb);
         if hurt {
             // Thorns of the struck player or mob, then the enchantments of the trident (Channeling).

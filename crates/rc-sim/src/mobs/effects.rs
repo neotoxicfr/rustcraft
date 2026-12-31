@@ -171,7 +171,11 @@ impl Server {
             return false;
         }
         let (id, amp) = (e.id.clone(), e.amp);
+        let sound = def(&id).and_then(|d| d.sound).filter(|_| m.x.effects.iter().all(|e| e.id != id));
         let shown = add(&mut m.x.effects, e);
+        if let Some(sound) = sound {
+            self.mob_sound(m, sound, 1.0, 1.0);
+        }
         if shown.is_some() {
             apply_mob_modifiers(m);
         }

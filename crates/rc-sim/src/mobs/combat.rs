@@ -113,8 +113,8 @@ impl Server {
     /// Sound played by a mob: nothing if it is silent (`Silent`); the callers' pitch
     /// draws are still made. The seed comes from the sound-only generator, like the official game: a
     /// sound never shifts the world's random source (spawns, finalizations).
-    pub(crate) fn mob_sound(&mut self, m: &Mob, name: &str, volume: f32, pitch: f32) {
-        if m.x.silent {
+    pub(crate) fn mob_sound(&self, m: &Mob, name: &str, volume: f32, pitch: f32) {
+        if m.x.silent || name.is_empty() {
             return;
         }
         self.mob_sound_unmuted(m, name, volume, pitch);
@@ -133,7 +133,7 @@ impl Server {
     }
 
     /// Sound played by the world at a mob's position: heard even if it is silent.
-    pub(crate) fn mob_sound_unmuted(&mut self, m: &Mob, name: &str, volume: f32, pitch: f32) {
+    pub(crate) fn mob_sound_unmuted(&self, m: &Mob, name: &str, volume: f32, pitch: f32) {
         let seed = crate::vitals::sound_seed();
         let Some(id) = self.sound_id(name) else { return };
         let category = Self::mob_sound_source(m);
@@ -149,7 +149,8 @@ impl Server {
     }
 
     /// Game sound of the sound variant (pig, cow, chicken, wolf, cat): "baby" or
-    /// "adult" set when the variant has two, `key` = `ambient_sound`, `hurt_sound`…
+    /// "adult" set when the variant has two, `key` = `ambient_sound`, `hurt_sound`… Empty: the
+    /// variant names none, the mob stays quiet there. `None`: no such sound in its species' variants.
     pub(crate) fn variant_sound(&self, m: &Mob, key: &str) -> Option<String> {
         let reg = match m.kind {
             Kind::Pig => "pig",
@@ -165,7 +166,12 @@ impl Server {
         let v = self.life.pack.get(&dir, id)?;
         let set = if m.is_baby() { "baby_sounds" } else { "adult_sounds" };
         let sounds = v.get(set).unwrap_or_else(|| v.as_ref());
-        sounds.get(key)?.as_str().map(str::to_owned)
+        match sounds.get(key) {
+            // A cat's variant has no step sound to name: it walks with the block's.
+            None if m.kind == Kind::Cat && key == "step_sound" => None,
+            None => Some(String::new()),
+            Some(sound) => sound.as_str().or_else(|| sound["sound_id"].as_str()).map(str::to_owned),
+        }
     }
 
     /// `shear` event on the sheared mob, attributed to the player.
@@ -226,8 +232,11 @@ impl Server {
         super::surface::voice_pitch(m, p)
     }
 
-    /// Volume of the species, voice pitch.
+    /// Volume of the species, voice pitch (nothing drawn without a sound).
     pub(crate) fn make_sound(&mut self, m: &mut Mob, name: &str) {
+        if name.is_empty() {
+            return;
+        }
         let v = m.sound_volume();
         let p = Self::voice_pitch(m);
         self.mob_sound(m, name, v, p);
@@ -584,7 +593,7 @@ impl Server {
                     .or_else(|| self.variant_sound(m, "death_sound"))
                     .unwrap_or_else(|| m.death_sound().to_owned());
                 self.make_sound(m, &d);
-                self.thorns_hit_sound(ty, 5, m.pos());
+                self.mob_thorns_sound(m, ty);
             }
             self.mob_die(m, ty, by);
         } else if full {
@@ -602,7 +611,7 @@ impl Server {
                 .or_else(|| self.variant_sound(m, "hurt_sound"))
                 .unwrap_or_else(|| m.hurt_sound().to_owned());
             self.make_sound(m, &h);
-            self.thorns_hit_sound(ty, 5, m.pos());
+            self.mob_thorns_sound(m, ty);
         }
         m.last_hit = Some(Hit { ty: ty.to_owned(), by, tick: self.time as u64 });
         self.mob_hurt_effects(m); // infestation
@@ -951,7 +960,11 @@ impl Server {
         r
     }
 
-    fn drop_mob_item(&mut self, m: &Mob, s: Stack) {
+    /// Drops `s`; false for a stack worn to its end, which is lost.
+    pub(super) fn drop_mob_item(&mut self, m: &Mob, s: Stack) -> bool {
+        if self.life.items.broken(&s) {
+            return false;
+        }
         // At the position, raised by 0, random velocity.
         let pos = [m.pos()[0], m.pos()[1], m.pos()[2]];
         let r = &mut self.mobs.rng;
@@ -961,6 +974,7 @@ impl Server {
         #[cfg(test)]
         crate::compare_probe::own_draws_end(false);
         self.spawn_item(pos, v, s, 10);
+        true
     }
 
     fn drop_loot(&mut self, m: &mut Mob, ty: &str, by: Option<Ent>, player_killed: bool) {
@@ -980,8 +994,9 @@ impl Server {
             return;
         }
         for d in self.entity_loot(m, ty, by, false, "minecraft:charged_creeper/root") {
-            self.drop_mob_item(m, d);
-            self.mobs.charged_skull = Some((cid, true));
+            if self.drop_mob_item(m, d) {
+                self.mobs.charged_skull = Some((cid, true));
+            }
         }
     }
 
@@ -1987,6 +2002,13 @@ impl Server {
         let team_spares =
             |t: &crate::commands::scores::Team| !t.friendly_fire && t.players.iter().any(|p| p == attacker);
         !self.rule("minecraft:pvp", true) || self.cmd.scores.team_of(victim).is_some_and(team_spares)
+    }
+
+    /// The sound of thorns on a mob, muted when it is silent.
+    fn mob_thorns_sound(&mut self, m: &Mob, ty: &str) {
+        if !m.x.silent {
+            self.thorns_hit_sound(ty, 5, m.pos());
+        }
     }
 
     /// G5-F04: second hurt sound of a full hit of thorns, at the hurt entity, category players (7)

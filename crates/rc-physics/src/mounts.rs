@@ -655,10 +655,11 @@ impl Mount {
                 let s = self.attrs.flying_speed as f32 * 5.0 / 3.0;
                 self.move_relative(s, input);
                 self.do_move(self.vel, w, t, self.step());
-                let k = if in_water {
-                    f64::from(0.8f32)
-                } else if in_lava {
+                // In two fluids, the one that slows the most.
+                let k = if in_lava {
                     0.5
+                } else if in_water {
+                    f64::from(0.8f32)
                 } else {
                     f64::from(0.91f32)
                 };

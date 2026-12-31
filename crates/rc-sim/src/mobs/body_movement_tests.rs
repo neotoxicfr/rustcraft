@@ -304,8 +304,10 @@ fn crowd_on_course(n: usize, ticks: i32) -> (String, usize) {
 /// and orbs), out of a fluid only for who swims or jumps, freezing that slows in the air too, a new path
 /// that leaves the stuck counter alone, one hiss per second. With all of them put back "988ee49a…ef43",
 /// 24,968 comes back, with any one of them missing it does not (checked).
+/// Then the sine of 26.4.1, read at the nearest entry of its table; with the former one alone
+/// "f536810a…368e", 24,608 comes back (checked).
 const CROWD_ON_COURSE: (&str, usize) =
-    ("f536810a630d41bc9365753099e0ee489c9210e3a017b0d4bf29e16a7a30368e", 24_608);
+    ("d874524dfc116612b3e4d889c6ad4fcf936f6056d47c73a388ed40cf1db85128", 24_771);
 
 /// 1,000 mobs, 400 ticks on the course: same bodies and sounds as the stored fingerprint, in a
 /// fresh thread (the per-thread test seed restarts there).

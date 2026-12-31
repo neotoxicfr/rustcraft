@@ -6,8 +6,6 @@
 //! start of the stopped behaviors by priority (core then idle at equal priority), tick of the
 //! running behaviors in the same order.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 
@@ -61,11 +59,6 @@ pub enum Look {
     Entity(Ent),
 }
 
-/// Block entity of a removed half.
-fn lock(be: &Mutex<Nbt>) -> MutexGuard<'_, Nbt> {
-    be.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// Behavior with a duration: running, end.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Run {
@@ -82,28 +75,12 @@ pub enum TState {
     Interacting,
 }
 
-/// Chest the golem goes to, as it stood when chosen.
-#[derive(Debug, Clone)]
+/// Chest the golem goes to. Its container is looked up again each time the golem uses it.
+#[derive(Debug, Clone, Copy)]
 pub struct Target {
     pub pos: [i32; 3],
-    /// Block state when chosen.
+    /// Block state when chosen: the side of its other half, and the block that half must be.
     pub block: u32,
-    /// Its container, right half first. Like the game, the exchange goes on with these halves
-    /// even if the other one is obstructed or removed in the meantime.
-    pub halves: Vec<Half>,
-}
-
-/// One half of the chosen chest.
-#[derive(Debug, Clone)]
-pub enum Half {
-    /// Still in place.
-    Here([i32; 3]),
-    /// Removed since (`Server::golem_chest_removed`): its block entity as it was taken away, empty
-    /// after a break (contents thrown), still full after a removal without side effects (`setblock`,
-    /// `fill`, `clone`, a placed structure). The exchange goes on in it, whatever stands there now,
-    /// and what is left in it is lost with it. Shared by the golems that chose this chest, so that
-    /// its stacks are not taken twice.
-    Removed([i32; 3], Arc<Mutex<Nbt>>),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -819,87 +796,69 @@ impl Server {
         Some(crate::blocks::rel(p, d))
     }
 
-    /// Chest container (double if linked): halves in the game's order (right first);
-    /// `None` if blocked or without a block entity.
-    fn chest_halves(&self, p: [i32; 3]) -> Option<Vec<[i32; 3]>> {
+    /// Container of the chest at `p`, of state `chest`: its halves in the game's order (right
+    /// first), the one at `p` alone without a matching half beside it; `None` if blocked (either
+    /// half) or without a block entity.
+    fn chest_halves(&self, p: [i32; 3], chest: u32) -> Option<Vec<[i32; 3]>> {
         self.block_entity(p)?;
         if self.chest_blocked_at(p) {
             return None;
         }
-        let Some(o) = self.chest_other(p) else { return Some(vec![p]) };
-        let name = self.state_name(self.st(p)).to_owned();
-        let oname = self.state_name(self.st(o)).to_owned();
-        let compatible = if is_source(&name) { is_source(&oname) } else { oname == name };
-        if !compatible || self.block_entity(o).is_none() {
+        let v = self.view();
+        let side = v.get(chest, PropKey::Type).unwrap_or("single");
+        if side == "single" {
+            return Some(vec![p]);
+        }
+        let f = v.facing(chest);
+        let o = crate::blocks::rel(p, if side == "left" { f.clockwise() } else { f.counter_clockwise() });
+        let other = self.st(o);
+        let linked = v.block(other) == v.block(chest)
+            && v.facing(other) == f
+            && v.get(other, PropKey::Type).is_some_and(|t| t != "single" && t != side);
+        if !linked {
             return Some(vec![p]);
         }
         if self.chest_blocked_at(o) {
             return None;
         }
-        let right_first = self.view().get(self.st(p), PropKey::Type) == Some("right");
-        Some(if right_first { vec![p, o] } else { vec![o, p] })
+        if self.block_entity(o).is_none() {
+            return Some(vec![p]);
+        }
+        Some(if side == "right" { vec![p, o] } else { vec![o, p] })
     }
 
-    /// The chest at `p` is gone, broken or replaced, with its block entity `removed`: the golems
-    /// that chose it look for another one, even if a chest stands there again; those that chose its
-    /// linked half go on with the block entity taken away.
-    pub(crate) fn golem_chest_removed(&mut self, p: [i32; 3], removed: Nbt) {
-        let removed = Arc::new(Mutex::new(removed));
+    /// The block entity of the chest at `p` is gone, broken or replaced: the golems that chose it
+    /// look for another one, even if a chest stands there again.
+    pub(crate) fn golem_chest_removed(&mut self, p: [i32; 3]) {
         for m in self.mobs.of_kind_mut(Kind::CopperGolem) {
             let target = &mut m.golem.brain.transport.target;
             if target.as_ref().is_some_and(|t| t.pos == p) {
                 *target = None;
-            } else if let Some(h) =
-                target.iter_mut().flat_map(|t| &mut t.halves).find(|h| matches!(h, Half::Here(q) if *q == p))
-            {
-                *h = Half::Removed(p, Arc::clone(&removed));
             }
         }
     }
 
     /// Slots of one half; empty without a block entity.
-    fn half_items(&self, h: &Half) -> Vec<Option<Stack>> {
-        match h {
-            Half::Here(p) => {
-                self.block_entity(*p).map_or_else(|| vec![None; HALF], |b| crate::containers::read_items(b, HALF))
-            }
-            Half::Removed(_, be) => crate::containers::read_items(&lock(be), HALF),
-        }
+    fn half_items(&self, p: [i32; 3]) -> Vec<Option<Stack>> {
+        self.block_entity(p).map_or_else(|| vec![None; HALF], |b| crate::containers::read_items(b, HALF))
     }
 
     /// Writes one half.
-    fn write_half(&mut self, h: &Half, items: &[Option<Stack>]) {
-        match h {
-            Half::Here(p) => {
-                if let Some(be) = self.be_get_mut(*p) {
-                    crate::containers::write_items(be, items);
-                }
-            }
-            Half::Removed(_, be) => crate::containers::write_items(&mut lock(be), items),
-        }
-    }
-
-    /// Sealed loot of one half drawn, like at any access to its slots.
-    fn unseal_half(&mut self, h: &Half) {
-        match h {
-            Half::Here(p) => {
-                self.unseal_for_access(*p);
-            }
-            Half::Removed(p, be) => {
-                self.unpack_loot_of(&mut lock(be), *p, false);
-            }
+    fn write_half(&mut self, p: [i32; 3], items: &[Option<Stack>]) {
+        if let Some(be) = self.be_get_mut(p) {
+            crate::containers::write_items(be, items);
         }
     }
 
     /// Slots of the chosen chest, searched in the game's order for what the golem wants (any stack
     /// to pick up, the item it holds to put down). Sealed loot is drawn half by half: the second
     /// half stays sealed when the first one is enough.
-    fn search_chest(&mut self, m: &Mob, halves: &[Half]) -> Vec<Option<Stack>> {
+    fn search_chest(&mut self, m: &Mob, halves: &[[i32; 3]]) -> Vec<Option<Stack>> {
         let mut items = Vec::with_capacity(halves.len() * HALF);
         let mut found = false;
-        for h in halves {
+        for &h in halves {
             if !found {
-                self.unseal_half(h);
+                self.unseal_for_access(h);
             }
             let half = self.half_items(h);
             found |= if Self::picking(m) { half.iter().any(Option::is_some) } else { Self::has_matching(m, &half) };
@@ -1031,7 +990,11 @@ impl Server {
     }
 
     fn start_reached(&mut self, m: &mut Mob) {
-        let items = self.search_chest(m, &Self::target_halves(m));
+        let Some(halves) = self.target_halves(m) else {
+            Self::stop_targeting(m);
+            return;
+        };
+        let items = self.search_chest(m, &halves);
         let empty = items.iter().all(Option::is_none);
         let i = if Self::picking(m) {
             if !empty { 0 } else { 1 }
@@ -1044,9 +1007,9 @@ impl Server {
         m.golem.brain.transport.state = TState::Interacting;
     }
 
-    /// Halves of the chosen chest.
-    fn target_halves(m: &Mob) -> Vec<Half> {
-        m.golem.brain.transport.target.as_ref().map_or_else(Vec::new, |t| t.halves.clone())
+    /// Halves of the chosen chest as they stand now; `None` when it cannot be used any more.
+    fn target_halves(&self, m: &Mob) -> Option<Vec<[i32; 3]>> {
+        m.golem.brain.transport.target.and_then(|t| self.chest_halves(t.pos, t.block))
     }
 
     fn has_matching(m: &Mob, items: &[Option<Stack>]) -> bool {
@@ -1084,7 +1047,10 @@ impl Server {
             }
         }
         if ticks >= 60 {
-            let halves = Self::target_halves(m);
+            let Some(halves) = self.target_halves(m) else {
+                Self::stop_targeting(m);
+                return;
+            };
             let mut items = self.search_chest(m, &halves);
             if Self::picking(m) {
                 // First non-empty stack: 16 at most.
@@ -1099,7 +1065,7 @@ impl Server {
                         items[slot] = None;
                     }
                     let k = slot / HALF;
-                    self.write_half(&halves[k], &items[k * HALF..(k + 1) * HALF]);
+                    self.write_half(halves[k], &items[k * HALF..(k + 1) * HALF]);
                     self.halves_changed(&halves);
                     // Through the equipment reaction, like the game (`unequip`, or `equip` for
                     // a wearable stack taken).
@@ -1125,26 +1091,19 @@ impl Server {
         }
     }
 
-    /// Marks the halves changed, like the game after an exchange: their comparators read again,
-    /// even around a removed half.
-    fn halves_changed(&mut self, halves: &[Half]) {
-        for h in halves {
-            match h {
-                Half::Here(p) => self.container_changed(*p),
-                Half::Removed(p, _) => {
-                    let block = self.view().block(self.st(*p));
-                    self.update_neighbour_for_output_signal(*p, block);
-                }
-            }
+    /// Marks the halves changed, like the game after an exchange: their comparators read again.
+    fn halves_changed(&mut self, halves: &[[i32; 3]]) {
+        for &p in halves {
+            self.container_changed(p);
         }
     }
 
     /// Held stack put into the halves in order, loot still sealed in a half drawn when its slots
-    /// are reached. What goes into a removed half is lost. Returns what is left in hand.
-    fn put_down(&mut self, m: &mut Mob, halves: &[Half]) -> Option<Stack> {
+    /// are reached. Returns what is left in hand.
+    fn put_down(&mut self, m: &mut Mob, halves: &[[i32; 3]]) -> Option<Stack> {
         let mut left = m.equipment[0].clone();
-        for h in halves {
-            self.unseal_half(h);
+        for &h in halves {
+            self.unseal_for_access(h);
             let mut items = self.half_items(h);
             left = self.add_to_container(m, &mut items);
             self.write_half(h, &items);
@@ -1311,8 +1270,10 @@ impl Server {
                     if !inside {
                         continue;
                     }
-                    let Some(halves) = self.chest_halves(p) else { continue };
                     let block = self.st(p);
+                    if self.chest_halves(p, block).is_none() {
+                        continue;
+                    }
                     if !Self::wanted_block(m, self.state_name(block)) {
                         continue;
                     }
@@ -1334,7 +1295,7 @@ impl Server {
                     if self.block_entity(p).is_some_and(|be| be.get("lock").is_some()) {
                         continue;
                     }
-                    best = Some(Target { pos: p, block, halves: halves.into_iter().map(Half::Here).collect() });
+                    best = Some(Target { pos: p, block });
                     closest = d;
                 }
             }

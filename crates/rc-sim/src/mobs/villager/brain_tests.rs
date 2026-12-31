@@ -547,7 +547,7 @@ fn trading_session(tag: &'static str, switches: VillagerSwitches) -> Option<Vec<
         // From here on the data is there: a lost trader fails the run instead of skipping it.
         let i = p.s.mob_index(id).expect("trader added");
         let mut vm = p.s.mobs.list.take(i).expect("trader added");
-        p.s.npc_interact(&mut vm, "");
+        p.s.npc_interact(&mut vm);
         p.s.mobs.list.put(i, vm);
         out.extend(p.take_events().iter().map(|e| format!("{e:?}")));
         for (offer, purchases) in [(0, 2), (1, 1)] {
