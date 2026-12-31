@@ -113,6 +113,17 @@ pub fn player_message(
     visible: bool,
     now_ms: i64,
 ) -> (Option<PlayerLine>, bool) {
+    message_line(m, types, verdict, (visible, only_secure()), now_ms)
+}
+
+/// [`player_message`] with the option "only show secure chat" given (`(visible, only_secure)`).
+pub(crate) fn message_line(
+    m: &PlayerChat,
+    types: &[ChatType],
+    verdict: crate::chat_verify::Verdict,
+    (visible, only_secure): (bool, bool),
+    now_ms: i64,
+) -> (Option<PlayerLine>, bool) {
     use crate::chat_verify::Verdict;
     let decorate_with =
         |content: Component| decorate(&m.chat_type, types, content, m.sender_name.as_ref(), m.target_name.as_ref());
@@ -130,7 +141,6 @@ pub fn player_message(
         }
         Verdict::Accepted { signed } => signed,
     };
-    let only_secure = only_secure();
     let unsigned = m.unsigned.as_ref().map(|n| rc_text::from_nbt(n).unwrap_or_else(|| Component::text("")));
     // Secure chat only: the content decorated by the server is ignored.
     let displayed = if only_secure { None } else { unsigned.clone() };
@@ -156,9 +166,6 @@ pub fn player_message(
     let mut component = decorated;
     if m.filter.0 == 2 {
         (component, told) = decorate_with(filtered(&m.content, &m.filter.1));
-    } else if only_secure && let Some(u) = unsigned {
-        // The content decorated by the server is still the one said, like in the game.
-        told = decorate_with(u).1;
     }
     let original = (tag == ChatTag::Modified).then(|| m.content.clone());
     (Some(PlayerLine { component, tag, original, told }), true)

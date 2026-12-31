@@ -7,8 +7,9 @@
 //! compared is the one written in the link (relative or not), system separators; on
 //! Windows, case-insensitive patterns.
 //!
-//! Known difference: a Windows junction counts here as a link (the game walks it as a
-//! folder); the standard library does not tell them apart.
+//! Known difference: a Windows junction counts here as a link, refused unless its target is allowed
+//! (the game always refuses it, even the folder of the world itself); the standard library does not
+//! tell them apart.
 
 use std::path::{Path, PathBuf};
 

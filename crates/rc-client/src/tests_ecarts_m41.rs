@@ -72,6 +72,11 @@ fn a_message_changed_filtered_or_refused_is_said_as_it_is_shown() {
     };
     let accepted = Verdict::Accepted { signed: false };
     assert_eq!(told(&m, accepted), (false, "Ann says HELLO".into()));
+    // Only secure chat: what the player signed is shown, and it is what is said.
+    let signed = Verdict::Accepted { signed: true };
+    let line = crate::chat::message_line(&m, &types, signed, (true, true), 0).0.expect("shown");
+    let texts = [&line.component, &line.told].map(|c| plain_string(c, &words()));
+    assert_eq!(texts, ["<Ann> hello", "Ann says hello"]);
     m.filter = (2, vec![0b11]);
     assert_eq!(told(&m, accepted), (false, "Ann says ##llo".into()));
     assert_eq!(told(&m, Verdict::Rejected), (true, "Ann says refused".into()));
