@@ -169,7 +169,15 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// Then 26.4.1: the data of the game (the version written in every file with it) and its generation,
 /// terrain, decoration and structures, each compared with the game by the references of `rc-worldgen`;
 /// the chunks no longer hold the same creatures, water and lava. No part was measured alone.
-const EXPECTED_NEW: (&str, usize) = ("5ac0ae41778b4340515f25fb27b6343a6dda4c6167f5f4ca448291b4d9b06e70", 724);
+/// Then three sets of rules of 26.4.1, the saved worlds compared field by field after each: no block differs.
+/// Lava drops the loot of the block it carries away: roots in the Nether, whose loot draws from the thread's
+/// sequence, so other creatures appear after it (47f37f2d…7e91, 727; with the former rule 5ac0ae41…6e70, 724
+/// comes back, measured). The creatures (39003bca…6523, 727): the fields of the freezing of zombies and of the
+/// boost of pigs and striders, no drowning fields where nothing drowns, the fall distance of bats and bees, and
+/// the game's new sine, which turns squids and moves some others; not measured one by one. Leaves schedule
+/// their tick in another order, some no longer: only `block_ticks` changes, the value below (with the former
+/// rule 39003bca…6523 comes back, measured).
+const EXPECTED_NEW: (&str, usize) = ("169afbcac56915f01518abf7f61d37d482bb608f354453a8217c8f0f56bf2cb2", 727);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -386,7 +394,9 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// cab928e6…7026, 376 comes back (measured).
 /// Then 26.4.1, its data and its generation (see `EXPECTED_NEW`). The changed chunks of `poi/`, two at once here,
 /// were written in the order of a set, another one in each process: sorted.
-const EXPECTED_MECH: (&str, usize) = ("a039d55c6351af9575e03cc1007b1ee8a40257aa56e5e43d1365dd026b3751d3", 390);
+/// Then the creatures (73f312fe…2925: the freezing fields of a zombie, the fall distance of a bee) and the
+/// ticks of the leaves, the value below (see `EXPECTED_NEW`); lava carries nothing away here.
+const EXPECTED_MECH: (&str, usize) = ("66e5907c457ef3167c6ed1110d25091653bddc8e9a6cae4dc4c2e908503fdfbd", 390);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
@@ -614,7 +624,10 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// Then 26.4.1 (see `EXPECTED_NEW`), the same under the six variants: its data on the terrain of before
 /// gave 9259417a, 1244; the generation gives the value below, where the mushrooms which hold without the
 /// light and the icicles are the last to count (faa95a0f, 1244 before them).
-const EXPECTED_REGIONS: (&str, usize) = ("86a2b9ffe64de8f241219f89b5519b21030bec810d1ef0fabca02fe199077f90", 1244);
+/// Then the three sets of rules of `EXPECTED_NEW`: what a fluid carries away breaks first, which changes the
+/// order of the fluid ticks of one chunk (9050a717…2bb3; with the former rule 86a2b9ff…7f90 comes back,
+/// measured), the creatures (5db1df67…f10a), then the ticks of the leaves, the value below.
+const EXPECTED_REGIONS: (&str, usize) = ("aef97eafa0d380d5a8da5095a9a184a2f3d24e793d1c20476fd0e6a25af473ed", 1244);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and
