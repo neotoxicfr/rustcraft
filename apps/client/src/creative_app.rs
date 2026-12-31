@@ -646,13 +646,13 @@ impl App {
         let picks = self.binds.is(crate::keys::PICK, crate::keys::Input::Mouse(index));
         // Any press since undoes the double click, even one that a tab or the scroll bar took.
         self.creative_ui.double &= self.screens.clicks.quick;
-        self.creative_release_with(ScreenButton { index, picks, swaps: &[] }, m);
+        self.creative_release_with(ScreenButton { index, picks, swaps: &[] }, Some(m));
     }
 
-    fn creative_release_with(&mut self, button: ScreenButton<'_>, m: (f32, f32)) {
+    fn creative_release_with(&mut self, button: ScreenButton<'_>, m: Option<(f32, f32)>) {
         let Some(r) = &self.renderer else { return };
-        let hit = self.creative_ui.hovered(&r.gui, &self.data, m);
-        let outside = self.creative_ui.outside(&r.gui, &self.data, m);
+        let hit = m.and_then(|m| self.creative_ui.hovered(&r.gui, &self.data, m));
+        let outside = m.is_some_and(|m| self.creative_ui.outside(&r.gui, &self.data, m));
         let (holds, shift) = (self.inventory.carried.is_some(), self.mods.shift_key());
         match self.creative_ui.release_at(button, (hit, outside), holds, shift) {
             Release::Nothing => {}
@@ -675,7 +675,7 @@ impl App {
     }
 
     /// Enter or Space comes up there; the end of a drag does not depend on the keys held with it.
-    pub(crate) fn creative_focus_release(&mut self, m: (f32, f32)) {
+    pub(crate) fn creative_focus_release(&mut self, m: Option<(f32, f32)>) {
         let dragged = self.creative_ui.drag.as_ref().map(|d| d.0);
         let button = dragged.map_or_else(|| key_button(self.mods.control_key(), false), |b| key_button(b == 1, b == 2));
         self.creative_release_with(button, m);
@@ -711,14 +711,17 @@ impl App {
     /// Keys while hovering outside the search: 1-9 / F swap, Q drops (Ctrl: whole stack), "Pick
     /// Block" clones.
     fn creative_key(&mut self, k: KeyCode) {
-        let Some(m) = self.acting_mouse() else { return };
-        let Some(r) = &self.renderer else { return };
-        let Some(hit) = self.creative_ui.hovered(&r.gui, &self.data, m) else { return };
         // The second step sees the slots as the first one left them.
         for keys in self.screen_key_actions(k).steps() {
-            if let Some((button, mode)) = self.creative_ui.key_on(&self.inventory, hit, &keys) {
-                self.creative_click(Some(hit), false, button as u8, mode);
-            }
+            self.screen_key_step(&keys);
+        }
+    }
+
+    pub(crate) fn creative_key_step(&mut self, m: (f32, f32), keys: &crate::keys::ScreenKeys) {
+        let Some(r) = &self.renderer else { return };
+        let Some(hit) = self.creative_ui.hovered(&r.gui, &self.data, m) else { return };
+        if let Some((button, mode)) = self.creative_ui.key_on(&self.inventory, hit, keys) {
+            self.creative_click(Some(hit), false, button as u8, mode);
         }
     }
 

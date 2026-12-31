@@ -137,12 +137,20 @@ impl App {
         let Some(k) = crate::widgets::edit_key(event, self.mods) else { return false };
         let selects = crate::widgets::selection_key(k);
         if event.state == ElementState::Released {
-            if selects && input_mode::keyboard() {
+            if selects {
+                input_mode::key(k, false, self.typed_field().is_some(), self.gui_mouse());
                 self.slot_key_up();
             }
             return false;
         }
         let typing = self.typed_field().is_some();
+        // The keys of the game are for the screen while no field takes them.
+        let game = crate::widgets::physical_key(event).filter(|_| !typing);
+        let repeats = game.is_some_and(|p| self.binds.is(crate::keys::REPEAT_RECIPE, crate::keys::Input::Key(p)));
+        if repeats && self.trade_repeat() {
+            return true;
+        }
+        let game = game.filter(|_| !event.repeat);
         input_mode::key(k, event.repeat, typing, self.gui_mouse());
         let (shift, ctrl) = (self.mods.shift_key(), self.mods.control_key());
         let key = FocusKey { code: k, repeat: event.repeat, shift, ctrl, alt: self.mods.alt_key() };
@@ -161,7 +169,7 @@ impl App {
         if arrow.is_some() || k == KeyCode::Tab {
             if !self.scroll_under_focus(arrow) {
                 self.move_focus(arrow, shift);
-                self.slot_key(key);
+                self.slot_key_of_game(key, game);
             }
             return true;
         }
@@ -173,14 +181,14 @@ impl App {
             && let Some(focus) = self.focus()
         {
             match focus {
-                Target::Button(b) => self.activate_focused(b, ctrl),
-                Target::Slot(_) => self.slot_key(key),
+                Target::Button(b) => {
+                    self.activate_focused(b, ctrl);
+                    if game.is_some_and(|p| self.screen_key_actions(p).close) {
+                        self.close_screen();
+                    }
+                }
+                Target::Slot(_) => self.slot_key_of_game(key, game),
             }
-            return true;
-        }
-        let repeats = crate::widgets::physical_key(event)
-            .is_some_and(|p| self.binds.is(crate::keys::REPEAT_RECIPE, crate::keys::Input::Key(p)));
-        if repeats && self.trade_repeat() {
             return true;
         }
         self.slot_key(key);
@@ -291,6 +299,32 @@ impl App {
         true
     }
 
+    /// [`App::slot_key`] of a key that steers the screens and that the player may have given to an
+    /// action of the game (`game`): it closes the screen, or swaps, before it acts on the slot; it
+    /// drops or copies after.
+    fn slot_key_of_game(&mut self, k: FocusKey, game: Option<KeyCode>) {
+        let keys = game.map(|p| self.screen_key_actions(p)).unwrap_or_default();
+        if keys.close {
+            return self.close_screen();
+        }
+        let [swap, other] = keys.steps();
+        self.screen_key_step(&swap);
+        self.slot_key(k);
+        self.screen_key_step(&other);
+    }
+
+    /// One step of a key of the game (`ScreenKeys::steps`) where the keys act.
+    pub(crate) fn screen_key_step(&mut self, keys: &crate::keys::ScreenKeys) {
+        let Some(m) = self.acting_mouse() else { return };
+        if self.creative_ui.open {
+            return self.creative_key_step(m, keys);
+        }
+        let click = self.renderer.as_ref().and_then(|r| self.screens.key(&r.gui, &self.inventory, m, keys));
+        if let Some(c) = click {
+            self.screen_clicks(vec![c]);
+        }
+    }
+
     /// Key pressed, for the slot that has the focus once the key has moved it.
     fn slot_key(&mut self, k: FocusKey) {
         let slot = self.screens.focused_slot().filter(|_| self.typed_field().is_none());
@@ -314,10 +348,9 @@ impl App {
     fn slot_key_up(&mut self) {
         let slot = self.screens.focused_slot().filter(|_| self.typed_field().is_none());
         if self.creative_ui.open {
-            if let Some(m) = slot.and_then(|_| self.focused_rect()).map(input_mode::middle) {
-                self.creative_focus_release(m);
-            }
-            return;
+            // On no slot, the end of a drag all the same.
+            let m = slot.and_then(|_| self.focused_rect()).map(input_mode::middle);
+            return self.creative_focus_release(m);
         }
         let (shift, ctrl) = (self.mods.shift_key(), self.mods.control_key());
         let clicks = self.screens.focus_release(&self.inventory, slot, shift, ctrl);

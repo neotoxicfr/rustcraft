@@ -99,7 +99,12 @@ impl PlayerInventory {
             Inventory::Cursor(stack) => self.carried = stack,
             Inventory::Content { container, state, slots, carried } if Some(container) == open => {
                 if let Some(c) = &mut self.container {
-                    c.slots = slots;
+                    if c.kind == Kind::Generic {
+                        c.slots = slots;
+                    } else {
+                        // The type of the menu gives its size, whatever the server sends.
+                        c.slots.iter_mut().zip(slots).for_each(|(slot, stack)| *slot = stack);
+                    }
                     c.state = state;
                 }
                 self.carried = carried;
@@ -254,5 +259,19 @@ mod tests {
         // Another window is ignored.
         inv.apply(Inventory::Slot { container: 2, state: 1, slot: 0, stack: st(1) });
         assert_eq!(inv.container.as_ref().unwrap().slots[0], None);
+    }
+
+    /// A content of another size than the menu fills the slots there are.
+    #[test]
+    fn content_keeps_the_size_of_the_menu() {
+        let mut inv = PlayerInventory::default();
+        inv.open(3, Kind::Jukebox, None);
+        let size = inv.container.as_ref().unwrap().slots.len();
+        for sent in [2, size + 5] {
+            inv.apply(Inventory::Content { container: 3, state: 1, slots: vec![st(9); sent], carried: None });
+            let slots = &inv.container.as_ref().unwrap().slots;
+            assert_eq!((slots.len(), slots.iter().flatten().count()), (size, sent.min(size)));
+        }
+        assert_eq!(inv.menu[44], st(9));
     }
 }
