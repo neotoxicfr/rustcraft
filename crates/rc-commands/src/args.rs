@@ -1833,7 +1833,7 @@ mod tests {
 
     #[test]
     fn misc_args() {
-        let d = Data::default();
+        let mut d = Data::default();
         assert_eq!(run(&TIME, "1.5d", &d), Ok(4));
         assert_eq!(run(&TIME, "1x", &d), Err("argument.time.invalid_unit"));
         assert_eq!(run(&ArgType::Time(Bounds { min: Some(1), max: None }), "0", &d), Err("argument.time.tick_count_too_low"));
